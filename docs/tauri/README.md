@@ -25,8 +25,10 @@ services; 4 docking; 5 developer tools.
 ## Paused (owner, 2026-11-09 about 23:00)
 
 All Tauri work is paused, and the pause overrides the 2026-11-10 deadline. Nothing is released or tagged. `main`,
-`engine-rust` and PR #17 are untouched. Every branch below is committed, unpushed unless noted, and kept with its
-worktree. More detail, including incidents and accepted risks, is in `perf/tauri-handoff.md` and
+`engine-rust` and PR #17 are untouched. Every branch below is committed and unpushed unless noted. The worktrees
+were removed on 2026-11-10 at the owner's request to free the disk: the branches stay, a resumed area starts in a new
+worktree of its branch and compiles from nothing, and the few uncommitted files found are kept in
+`perf/worktree-cleanup-2026-11-10/`, outside the repository. More detail, including incidents and accepted risks, is in `perf/tauri-handoff.md` and
 `perf/tauri-polish.md`, outside the repository.
 
 **Merged and pushed on `tauri`, every merge with a green pass:**
