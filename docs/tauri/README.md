@@ -22,6 +22,80 @@ packaging and updater (the crate, the bridge, the web host, window, single insta
 updater); 2 files, library, recovery and user-data migration; 3 export, audio, fonts, localization and the remaining
 services; 4 docking; 5 developer tools.
 
+## Paused (owner, 2026-11-09 about 23:00)
+
+All Tauri work is paused, and the pause overrides the 2026-11-10 deadline. Nothing is released or tagged. `main`,
+`engine-rust` and PR #17 are untouched. Every branch below is committed, unpushed unless noted, and kept with its
+worktree. More detail, including incidents and accepted risks, is in `perf/tauri-handoff.md` and
+`perf/tauri-polish.md`, outside the repository.
+
+**Merged and pushed on `tauri`, every merge with a green pass:**
+
+| Merge | What it brought | Pass |
+|---|---|---|
+| 3c069c9b | the decision and the IPC inventory (this file) | — |
+| 4f32197f | area 4: docking | `npm test` 2,704 passed |
+| e15ad79b | area 0: the engine-crate fixes from `native-app` | `npm test` 2,727 passed, plus the engine crates' tests |
+| f5891b67 | area 1, stage 1: the shell runs the app (WebView2 cross-origin isolated, WebGPU, the IPC fast path, the bridge, a harness on scratch profiles) | `npm test` 2,736 passed |
+| b48ee0d3 | the crate compiles on a fresh checkout | the same, plus 20 crate tests |
+| 9c04c534 | area 1, stage 2: Setup and Portable (44 MB each), the signed updater, `stykanimate://` registered only by an installed copy | the same |
+
+**Branches not merged:**
+
+| Branch | Head | State |
+|---|---|---|
+| `t3/tauri-files-library-migration` (area 2: files, library, recovery, migration) | b6d78616 | Sol's save blocker fixed, with a commit gate: per-file sequence numbers, under the lock, registered, not cancelled and newest. Waits for Sol's re-check of it. The library JSON mitigation isn't done (accepted risk). The real-window parity pass of file flows is paused, on local throwaway `t3/parity-files`. Earlier head e741d538 had a green pass. |
+| `t3/tauri-services` (area 3: export, audio, fonts, services) | 44d2a426 | Telemetry is native again: consent, the endpoint and validation are in Rust, and the generic get, set and send are removed. Waits for Sol's re-check. Merges after area 2; five shared files to resolve. |
+| `t3/tauri-smokes` (area 3's 12 smokes) | ad9da681 | Ported. Three pass. Two fail on a stale engine build. Six fail or have unconfirmed finishes, uninvestigated. `smoke-updates` wasn't run. |
+| `t3/tauri-smokes-files` (area 0's 14 smokes) | f2fcb120 | Ported. 9 pass, 2 port bugs, 1 hook gap, 2 stale against today's Electron too. Needs area 1's harness, which is now merged. |
+| `t3/tauri-legacy-storage` (Electron localStorage carry-over) | 4cd886d6 | Sol's findings fixed or accepted. Verified, including a kill before Chromium commits. Ready to merge after area 2. |
+| `t3/tauri-devtools` (area 5) | 43dbe3fd | Steps 1-2 done: a docked panel in the developer build only, and no tracing cost in shipping. Step 3 (desktop checks of the tools) left. |
+| `t3/tauri-devtools-engine-spans` | ec8d9847 | WIP. Needs: shipping `.wasm` byte-identical, no slower `engine:build`, `styk-engine` tests. |
+| `t3/tauri-dxc` | eb85898d | The shader-freeze fix, not measured in the app yet. |
+| `t3/tauri-audit` (performance audit harness) | 96b704b2 | Harness only. Results are outside the repository in `perf/audit/`. |
+| `t3/tauri-shell` | 0edddde7 | Fully merged as 9c04c534. |
+| `t3/parity-files`, `t3/tmp-smokes-int` | local | Throwaway integration branches, kept. |
+
+**Open (fix before the owner's hands-on build):**
+- **Effects freeze.** WebView2 157's sandboxed GPU process can't load DXC (error 87; it doesn't preload `dxcompiler.dll` the way Chrome 156 does). So shaders compile on FXC, and the first effect draw stalls 7-30 s, against 0.6 s on Electron.
+  - **The fix on `t3/tauri-dxc`:** one effects pipeline per operation, plus Dawn's `d3d_skip_shader_optimizations`.
+  - **Measured so far, in WebView2 alone:** about 0.1 s per effect, worst 0.37 s, and pixels identical to DXC on 81 of 81 outputs.
+  - **To check:** the effect in the app, and playback cost of the stage shaders without optimisation.
+  - Turning the GPU sandbox off is ruled out.
+- **Partial early audit** (pre-merge developer build, noisy):
+  - saving is 4-14x slower (2.3 s becomes 31.8 s on the large document), and the time isn't in the engine;
+  - idle CPU is 55-77 % of a core, even with nothing open;
+  - large drag has one 76 ms frame;
+  - flicker: none;
+  - stress-scene interaction: better.
+
+  These need a clean rerun and a root cause.
+- **Sol, area 1, data loss:**
+  - [blocker] an update restart (`shell/updates.rs:315-354`) can close other windows without asking about their unsaved work (Electron's installer has the same gap);
+  - [major] the page stays editable after the last restart checkpoint.
+- **Port bugs from the smokes:**
+  - Home lists a closed tab as open: Tauri runs commands concurrently, where Electron answered a page's calls in order;
+  - Pivot export of an edited 30 MB project never finishes;
+  - area 3: `public-library` ("Export needs the version…"), `shared-clipboard` ("Invalid clipboard wire"), `sprite-builder` (timeout).
+- **Hook gaps:** a trash hook, recording the close question, holding a save chooser open.
+- **Polish:** the hidden native menu (Alt) Electron has; the `URL:stykanimate` description.
+- **The before side still to finish:** the third stress run needs the packaged Electron copy, which rewrites the link handler, so the orchestrator must watch the key around it.
+
+**Rules learned (in `perf/briefs/tauri/common.md`):**
+- every app run uses a scratch `STYK_USER_DATA_DIR` and `STYK_LIBRARY_DIR`;
+- a packaged exe must contain 304907b8 or later, and the agent checks `HKCU\Software\Classes\stykanimate\shell\open\command` after each run;
+- never run the installer here;
+- the owner's documents are never committed or named in the repository.
+
+**To resume:**
+1. Sol re-checks area 2's save gate (b6d78616). Then merge area 2, then legacy storage, then area 3 (after Sol's telemetry re-check), then the two smokes branches, then area 5. Each gets its pass: `perf/tauri-pass.sh <sha> styk-desktop`.
+2. Then fix:
+   - the update-restart findings;
+   - the save slowdown and idle CPU, after a clean audit rerun (`scripts/benchmark-desktop-audit.mjs`, on the guarded integration build);
+   - the effects freeze (`t3/tauri-dxc`);
+   - the smoke port bugs.
+3. Then `perf/tauri-try-build.sh <sha>` writes the Setup and Portable into `perf/try/` for the owner. Never run the installer on this machine.
+
 ## The 86 IPC channels in `desktop/main.cjs` (85 invoke, 1 send), by area
 
 | # | Channel | main.cjs line | Kind | Area |
