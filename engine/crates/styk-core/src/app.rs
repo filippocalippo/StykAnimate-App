@@ -1071,6 +1071,10 @@ impl Core {
                 }
                 Phase::Invoke => self.run(CommandId::Play),
             }
+        } else if let Some(hold) = Self::stage_hold(invocation.command) {
+            // R, CapsLock and D are held while a stage drag reads them (today's `handle-edit-hold`, `isolate-hold`, `depth-hold`).
+            if let Some(tools) = &mut self.tools { tools.set_hold(hold, matches!(invocation.phase, Phase::Press)); }
+            Vec::new()
         } else if matches!(invocation.phase, Phase::Release { .. }) { Vec::new() }
         else if invocation.command.info().owner == Owner::Timeline {
             let payload = if self.focus.area() != Some(crate::focus::FocusArea::Timeline) && matches!(invocation.command, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) {
@@ -1708,7 +1712,8 @@ impl Core {
         let on = |id| self.settings.value(id).as_bool().unwrap_or(false);
         let wanted = [(Switch::Joints, on(S::ShowHandles)), (Switch::Paths, on(S::MotionPaths)), (Switch::Grid, on(S::CanvasGrid))];
         let bounds = self.settings.value(S::MarqueeSelection).as_str() == Some("bounds");
-        if let Some(tools) = &mut self.tools { tools.set_marquee_bounds(bounds); }
+        let unique = self.settings.value(S::AltDragDuplicate).as_str() == Some("unique");
+        if let Some(tools) = &mut self.tools { tools.set_marquee_bounds(bounds); tools.set_unique_duplicates(unique); }
         let Some(stage) = self.stage() else { return; };
         // When the interface is not steering the playhead (no playback, scrub or seek on its way), the stage shows the
         // document's: an open, an undo or any edit that moved it is on show at once, not when the playhead next moves.
@@ -1740,6 +1745,16 @@ impl Core {
     }
 
     /// The registry's stage commands (the rail's tools, the zoom), as the stage events they are.
+    /// The holds a stage drag reads.
+    fn stage_hold(id: CommandId) -> Option<crate::tools::Hold> {
+        match id {
+            CommandId::HandleEditHold => Some(crate::tools::Hold::HandleEdit),
+            CommandId::IsolateHold => Some(crate::tools::Hold::Isolate),
+            CommandId::DepthHold => Some(crate::tools::Hold::Depth),
+            _ => None,
+        }
+    }
+
     fn stage_command(id: CommandId, view: Option<crate::stage::View>, viewport: Option<crate::stage::Viewport>) -> Option<crate::stage::Event> {
         use crate::stage::{Event, Tool};
         let centre = viewport.map_or([0.0; 2], |viewport| [viewport.size[0] / 2.0, viewport.size[1] / 2.0]);
@@ -1820,6 +1835,11 @@ impl Core {
             return Vec::new();
         }
         if id == CommandId::Cancel && self.draw.discard() { return vec![Effect::RequestFrame]; }
+        // Isolate (`toggle-isolate`): every joint drag after it poses the joint alone, until it is turned off.
+        if id == CommandId::ToggleIsolate {
+            if let Some(tools) = &mut self.tools { let on = !tools.hold(crate::tools::Hold::IsolateMode); tools.set_hold(crate::tools::Hold::IsolateMode, on); }
+            return Vec::new();
+        }
         // The mark opens its menu at once, as today's `showMenu`: it finishes nothing, the command a row runs does.
         if id.info().owner == Owner::Menu { return self.open_mark_menu(); }
         if id == CommandId::Cancel && self.vfx.cancellable() { return self.vfx.cancel(&mut self.documents, &mut self.session); }
@@ -1928,9 +1948,12 @@ impl Core {
             Owner::Selection => { let depth = self.settings.value(crate::settings::SettingId::PasteDepth); crate::selection_actions::run(&mut context, id, self.shift, depth.as_str().unwrap_or("same")) }
             Owner::Camera => crate::camera_actions::run(&mut context, id),
             Owner::ViewState => {
-                // `toggle-range-edit`: Edit together on or off.
-                let on = !context.view.apply_range() && context.view.edit_range().len() > 1;
-                context.view.set_apply_range(on);
+                // `toggle-range-edit`: Edit together on or off. The stage's holds act on their press and release
+                // (`Core::invoke`), and Isolate before this (`toggle-isolate`).
+                if id == CommandId::ToggleRangeEdit {
+                    let on = !context.view.apply_range() && context.view.edit_range().len() > 1;
+                    context.view.set_apply_range(on);
+                }
                 return effects;
             }
             Owner::Timeline | Owner::Vfx | Owner::NotYet => {

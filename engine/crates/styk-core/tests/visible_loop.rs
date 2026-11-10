@@ -353,9 +353,10 @@ fn dragging_a_figure_and_a_joint_edits_the_document_once_per_gesture() {
     until(&mut core, &progress, |c| !c.tools_pending());
     assert_eq!(core.documents.active().unwrap().selection().unwrap().uid, Some(1));
     press(&mut core, PointerPhase::Move, [500., 280.]);
-    let revision = core.documents.active().unwrap().revision();
+    let (revision, before) = (core.documents.active().unwrap().revision(), core.documents.active().unwrap().frame_records().unwrap());
     press(&mut core, PointerPhase::Move, [520., 290.]);
-    assert_eq!(core.documents.active().unwrap().revision(), revision, "the figures are drawn moved; the document waits for the release");
+    assert_ne!(core.documents.active().unwrap().frame_records().unwrap(), before, "the session moves the figure on the move itself");
+    assert_eq!(core.documents.active().unwrap().revision(), revision, "a drag in progress is no new revision until its release");
     press(&mut core, PointerPhase::Up, [520., 290.]);
     settle(&mut core, &progress);
     assert_eq!(core.inspector().model().unwrap().kind, Kind::Figure);
