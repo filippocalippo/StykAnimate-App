@@ -564,6 +564,19 @@ fn row_key(id: &RowId) -> String {
     format!("{:x}", hasher.finish())
 }
 
+/// Whether two of the core's panel models draw the same: all but the frame they were made for (`identity`, not drawn)
+/// and `pending`, which is set while the worker reads each new frame and cleared when its rows land: drawing it would
+/// dim the panel's selects for a frame on every frame of playback (a flicker), and the rows that land run the view.
+/// Nor `gizmos`: the stage's compositor draws the handles from the core's overlay on every frame. Every field is named,
+/// so a field added to the model is compared until it is decided otherwise.
+pub fn same_drawn(a: &m::Panel, b: &m::Panel) -> bool {
+    let m::Panel { identity: _, visible, pending: _, target, target_icon, scope, scopes, filter, filters, query, total, locked, warnings, actions, rows, rows_offset, rows_total, empty, empty_text, empty_actions, viewport, row_drag, suggestions, keys, popup, presets, aim, gizmos: _ } = a;
+    *visible == b.visible && *target == b.target && *target_icon == b.target_icon && *scope == b.scope && *scopes == b.scopes && *filter == b.filter && *filters == b.filters
+        && *query == b.query && *total == b.total && *locked == b.locked && *warnings == b.warnings && *actions == b.actions && *rows == b.rows && *rows_offset == b.rows_offset
+        && *rows_total == b.rows_total && *empty == b.empty && *empty_text == b.empty_text && *empty_actions == b.empty_actions && *viewport == b.viewport && *row_drag == b.row_drag
+        && *suggestions == b.suggestions && *keys == b.keys && *popup == b.popup && *presets == b.presets && *aim == b.aim
+}
+
 /// Over the window: an open menu or select of the panel, the catalogue, the key filter, the preset dialogs.
 pub fn overlay(s: &State, p: &Palette) -> Vec<El> {
     popup::overlay(s, p)

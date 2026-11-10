@@ -8,7 +8,7 @@
 use super::{edit, words};
 use crate::State;
 use crate::ui::{BODY, LABEL, SMALL, c, ic};
-use rune::shape::{LineCap, Path, Shape};
+use rune::shape::{LineCap, Shape};
 use rune::{Align, Color, Drag, El, Phase as DragPhase, Side, Tx, canvas, col, el, row, text};
 use trial_shell::core::timeline::easing::{Easing, Mode};
 use trial_shell::core::timeline::{Edit, Onion, audio::Edit as A};
@@ -68,14 +68,14 @@ fn from_well([x, y]: [f32; 2]) -> [f64; 2] {
 
 fn curve(easing: &Easing, p: &Palette) -> Shape {
     let mut shape = Shape::new();
-    let frame = Path::new().move_to(to_well([0.0, 1.0])).line_to(to_well([0.0, 0.0])).line_to(to_well([1.0, 0.0]));
-    shape = shape.stroke_path(&frame, 1.0, LineCap::Butt, c(p.line_2));
+    // Redrawn on every move while a handle is dragged: analytic segments, never a stroked path (tessellated each frame).
+    shape = shape
+        .line(to_well([0.0, 1.0]), to_well([0.0, 0.0]), 1.0, LineCap::Butt, c(p.line_2))
+        .line(to_well([0.0, 0.0]), to_well([1.0, 0.0]), 1.0, LineCap::Butt, c(p.line_2));
     let points = easing.curve(100);
-    let mut path = Path::new().move_to(to_well(points[0]));
-    for point in &points[1..] {
-        path = path.line_to(to_well(*point));
+    for pair in points.windows(2) {
+        shape = shape.line(to_well(pair[0]), to_well(pair[1]), 3.0, LineCap::Round, c(p.accent));
     }
-    shape = shape.stroke_path(&path, 3.0, LineCap::Round, c(p.accent));
     if easing.mode == Mode::Bezier {
         let [x1, y1, x2, y2] = easing.bezier;
         let (a, b) = (to_well([x1, y1]), to_well([x2, y2]));

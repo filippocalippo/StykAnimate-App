@@ -199,6 +199,7 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
         // The middle button presses and drags the stage too: it pans, as Space and the Hand tool do (the core decides).
         .pointer_buttons([PointerButton::Middle])
         .on_drag(|s: &mut State, drag: &mut Drag, tx: &mut Tx| {
+            let menu = s.stage_ui.zoom_menu;
             let phase = match drag.phase {
                 DragPhase::Down => {
                     s.stage_ui.zoom_menu = false;
@@ -209,14 +210,23 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
                 DragPhase::Up => Phase::Up,
             };
             let button = if tx.button() == PointerButton::Middle { MouseButton::Middle } else { MouseButton::Left };
-            s.session.pointer(phase, button, [f64::from(drag.x), f64::from(drag.y)], keys(tx.mods()));
+            crate::perf::time("input.stage", || s.session.pointer(phase, button, [f64::from(drag.x), f64::from(drag.y)], keys(tx.mods())));
             // The second press of a double click (a movieclip under it is entered).
             if drag.phase == DragPhase::Down && drag.clicks == 2 && button == MouseButton::Left {
                 s.send(Command::Stage(Event::DoubleClick { point: [f64::from(drag.x), f64::from(drag.y)] }));
             }
+            // The picture, its handles, the canvas and Draw's ink follow in the compositor: the view runs only when
+            // something it draws changed (the pointer's shape, the zoom, the selection's panels, Build's preview).
+            if !menu && !s.changed() {
+                tx.live_only();
+            }
         })
-        .on_wheel(|s: &mut State, wheel: WheelEvent, _tx: &mut Tx| {
-            s.session.wheel(None, Some([f64::from(wheel.dx), f64::from(wheel.dy)]), [f64::from(wheel.x), f64::from(wheel.y)], keys(wheel.mods));
+        .on_wheel(|s: &mut State, wheel: WheelEvent, tx: &mut Tx| {
+            crate::perf::time("input.stage", || s.session.wheel(None, Some([f64::from(wheel.dx), f64::from(wheel.dy)]), [f64::from(wheel.x), f64::from(wheel.y)], keys(wheel.mods)));
+            // A pan moves only the picture: no view. A zoom changes the header's percentage, and runs it.
+            if !s.changed() {
+                tx.live_only();
+            }
             true
         })
         // A trackpad pinch zooms about the fingers; a two-finger double tap toggles 100% and the fitted canvas.
@@ -243,6 +253,8 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
     area = area.children(crate::build::surface(s, size[0], size[1], p));
     // The picture, its backing and its handles, at their place in painter order: under the floating controls.
     area = area.child(effect(STAGE).key("stage-picture").absolute(0.0, 0.0).w_full().h_full());
+    // A point bound to `Local::redraw`, which draws a frame when only what the compositor draws over the picture changed.
+    area = area.child(el().key("stage-redraw").absolute(0.0, 0.0).size(1.0, 1.0).fill(Color::TRANSPARENT).live_opacity(&s.stage_ui.redraw));
     area = area.children(crate::build::preview(s, size[0], size[1], p));
 
     // The tool rail, where the docking model puts it: Draw's tools in Draw, else the Animate tools of today's rail.
@@ -318,23 +330,33 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
 }
 
 /// What the stage keeps for itself between frames: only what is the view's own (an open menu).
-#[derive(Default)]
 pub struct Local {
     pub zoom_menu: bool,
     /// The Grid and guides popover (the Grid switch's chevron) is open.
     pub guides: bool,
     /// The overlay last drawn (`Core::stage_overlay`), to know when it changed.
     pub overlay: trial_shell::core::stage::overlay::Overlay,
+    /// Bound in the stage: setting it draws a frame without running the view (the compositor draws the overlay).
+    redraw: rune::Live<f32>,
+}
+
+impl Default for Local {
+    fn default() -> Local {
+        Local { zoom_menu: false, guides: false, overlay: Default::default(), redraw: rune::Live::new(0.0) }
+    }
 }
 
 /// This part's turn in the frame loop. True when the view must run again.
-pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
+pub fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
     // What is drawn over the picture (a marquee being drawn, the grid): a change is a new frame, on the frame of the input.
+    // The compositor draws it from the core on every frame, so a change needs a frame, not the view: a pointer's move,
+    // playback or a picture arriving draw one anyway, and the live value below draws one when nothing else does (a VFX
+    // handle moved by its worker).
     let overlay = s.session.core().stage_overlay();
     if overlay != s.stage_ui.overlay {
         s.stage_ui.overlay = overlay;
-        tx.instant();
-        return true;
+        let redraw = &s.stage_ui.redraw;
+        redraw.set(if redraw.get() == 0.0 { 1.0 } else { 0.0 });
     }
     false
 }

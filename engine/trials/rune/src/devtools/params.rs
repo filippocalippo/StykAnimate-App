@@ -37,6 +37,8 @@ pub struct Params {
     scroll_zooms: bool,
     smooth: bool,
     pub error: Option<String>,
+    /// Counts changes to the values, so the panel is built again only when one changed (`memo`).
+    version: u64,
 }
 
 fn float(name: &str, min: f64, max: f64, default: f64, unit: &str) -> Descriptor {
@@ -87,7 +89,7 @@ impl Default for Params {
         add(integer("overlay.refresh_hz", 1, 60, 10, "Hz"), |_| Some(Apply::Own), &send);
         add(integer("capture.cap_mb", 1, 256, 64, "MiB"), |_| Some(Apply::Own), &send);
         add(float("capture.seconds", 1.0, 30.0, 5.0, "s"), |_| Some(Apply::Own), &send);
-        Params { registry, applies, budget_ms: 16.7, freeze_ms: 50.0, refresh_hz: 10.0, capture_mb: 64, capture_seconds: 5.0, scroll_zooms: false, smooth: false, error: None }
+        Params { registry, applies, budget_ms: 16.7, freeze_ms: 50.0, refresh_hz: 10.0, capture_mb: 64, capture_seconds: 5.0, scroll_zooms: false, smooth: false, error: None, version: 0 }
     }
 }
 
@@ -109,6 +111,7 @@ impl Params {
     }
 
     fn read_own(&mut self) {
+        self.version += 1;
         let f = |r: &Registry, name: &str, or: f64| r.get(name).and_then(Value::as_f64).unwrap_or(or);
         self.budget_ms = f(&self.registry, "overlay.budget_ms", 16.7);
         self.freeze_ms = f(&self.registry, "overlay.freeze_ms", 50.0);
@@ -160,6 +163,7 @@ pub fn poll(s: &mut State) -> bool {
         let now = s.devtools.now_ms();
         s.devtools.logs.push(super::logs::Level::Info, "parameters", line, now);
     }
+    s.devtools.params.version += 1;
     true
 }
 
@@ -183,6 +187,11 @@ fn step_of(kind: &Kind, name: &str) -> f64 {
 }
 
 pub fn view(s: &State, body: El, p: &Palette) -> El {
+    let version = (s.devtools.params.version, s.devtools.params.error.as_deref(), crate::ui::look_key(s, p));
+    body.child(rune::memo::memo("dev-params-list", version, || list(s, p)))
+}
+
+fn list(s: &State, p: &Palette) -> El {
     let params = &s.devtools.params;
     let rows = params.registry.page(0);
     let mut list = col().w_full().gap(14.0).padding(12.0);
@@ -268,5 +277,5 @@ pub fn view(s: &State, body: El, p: &Palette) -> El {
     }
     let total = params.registry.len();
     list = list.child(text(msg(s, &Msg::new("dev.params.counts").with("from", usize::from(total > 0)).with("to", total).with("total", total))).font(SMALL).color(c(p.text_3)));
-    body.child(list.absolute(0.0, 0.0).w_full().h_full().scroll(ScrollSpec { stick_bottom: false }))
+    list.key("dev-params-scroll").absolute(0.0, 0.0).w_full().h_full().scroll(ScrollSpec { stick_bottom: false })
 }

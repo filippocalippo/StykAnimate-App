@@ -76,6 +76,8 @@ fn main() {
                 stage.present(&mut pass);
             }
             queue.submit([encoder.finish()]);
+            // As a window says when its frame was drawn: the playback picture in it is acknowledged now.
+            stage.submitted();
         }
         lap(2);
         if no_pause.get() {
@@ -345,7 +347,9 @@ fn main() {
     while start.elapsed() < Duration::from_secs(3) {
         turn(&mut session);
         if std::env::var_os("PROBE_TRACE").is_some() && start.elapsed() < Duration::from_millis(if std::env::var_os("PROBE_TRACE_ALL").is_some() { 3000 } else { 200 }) {
-            println!("  {:>5.1} ms: {:?} playhead {} shown {:?} ready {}", start.elapsed().as_secs_f64() * 1000.0, session.core().timeline().model().transport.state, session.view().timeline.tick, session.shown_tick(), session.stage_ready());
+            let stats = session.stage().and_then(|stage| stage.measures()).and_then(|measures| measures.frames);
+            let stats = stats.map(|s| format!("cache {} frames {:.1} MiB, queued {}, in flight {}, prepared {}, hits {}, discarded {}", s.cached_frames, s.cached_bytes as f64 / 1048576.0, s.queued, s.inflight, s.prepared, s.cache_hits, s.discarded)).unwrap_or_default();
+            println!("  {:>5.1} ms: {:?} playhead {} shown {:?} ready {} {stats}", start.elapsed().as_secs_f64() * 1000.0, session.core().timeline().model().transport.state, session.view().timeline.tick, session.shown_tick(), session.stage_ready());
         }
         if started.is_none() && session.shown_tick().is_some_and(|tick| tick > 0.0) {
             started = Some(start.elapsed());

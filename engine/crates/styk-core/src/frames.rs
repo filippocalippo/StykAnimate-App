@@ -290,6 +290,18 @@ struct Request {
     submitted: Duration,
 }
 
+/// Playback frames this near the playhead (the next two, `Playback(0)` and `Playback(1)`) are what playback shows next;
+/// those after them are built ahead.
+const NEAR_PLAYBACK: usize = 2;
+
+impl Request {
+    /// Built ahead of need: around a still playhead, or playback frames past the next two. A pool never gives all its
+    /// workers to these (`State::next_demand`).
+    fn speculative(&self) -> bool {
+        self.priority == Priority::Nearby || (self.priority == Priority::Playback && self.slot > NEAR_PLAYBACK)
+    }
+}
+
 struct Entry {
     key: Key,
     fingerprint: u64,
@@ -355,6 +367,20 @@ struct State {
 
 impl State {
     /// Worker-only collision check. The interface never compares full keys.
+    /// The demand a worker takes next: the most urgent one queued, while one worker always stays free of speculative
+    /// builds (frames ahead around a still playhead, playback frames past the next two). The stage's own demand and the
+    /// next frames of playback are often frames already built, answered in microseconds: they must never wait behind a
+    /// pool busy building frames far ahead, or playback misses its refresh (a 60 Hz display lost 6 to 9 frames of 63).
+    fn next_demand(&self, workers: usize) -> Option<usize> {
+        let speculate = self.speculating < workers.saturating_sub(1);
+        self.demands
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, d)| d.as_ref().filter(|d| d.queued && (speculate || !d.request.speculative())).map(|d| (d.request.priority, slot)))
+            .min()
+            .map(|(_, slot)| slot)
+    }
+
     fn find(&self, request: &Request) -> Option<usize> {
         self.cache.iter().position(|entry| {
             entry.fingerprint == request.fingerprint && keys_equal(&entry.key, &request.key)
@@ -370,7 +396,7 @@ impl State {
     fn unbuild(&mut self, request: &Request) {
         if let Some(at) = self.building.iter().position(|b| b.slot == request.slot && b.stamp == request.stamp) {
             self.building.swap_remove(at);
-            if request.priority == Priority::Nearby {
+            if request.speculative() {
                 self.speculating -= 1;
             }
         }
@@ -536,6 +562,10 @@ struct Shared {
     epoch: AtomicU64,
     tokens: [AtomicU64; SLOTS],
     lookahead_bytes: AtomicUsize,
+    /// The bytes of a playback frame of this document, as the workers last measured them (a running average; 0 before
+    /// the first): the lookahead asks for no more frames than its budget holds. The stage's own frames carry handles and
+    /// are larger; they are not counted.
+    frame_bytes: AtomicUsize,
     cache_bytes: usize,
     reuse_bytes: usize,
     clock: Arc<dyn Clock>,
@@ -612,6 +642,7 @@ impl Frames {
             listener: Mutex::new(None),
             tokens: std::array::from_fn(|_| AtomicU64::new(0)),
             lookahead_bytes: AtomicUsize::new(config.lookahead_bytes.min(config.cache_bytes)),
+            frame_bytes: AtomicUsize::new(0),
             cache_bytes: config.cache_bytes,
             reuse_bytes: config.cache_bytes / config.workers.max(1),
             clock,
@@ -836,6 +867,11 @@ impl Frames {
             // Budget maintenance still needs a worker even when all requests match.
             self.shared.changed.notify_all();
         }
+        // No more frames than the budget holds at the size this document's frames are: asking for more only made the
+        // workers build frames the budget then refused or evicted, and build them again on the next turn, while the frame
+        // playback showed next waited (a scene of 1,500 figures a frame buffered for over 100 ms at 7 fps).
+        let frame = self.shared.frame_bytes.load(Ordering::Relaxed);
+        let count = if frame > 0 { count.min((limit / frame).max(2)) } else { count };
         let span = range.end.saturating_sub(range.start);
         let mut queued = 0;
         if span > 0 && bytes > 0 {
@@ -851,8 +887,13 @@ impl Frames {
                 queued += 1;
             }
         }
+        // Only slots still asked for: cancelling the others again on every turn rewrote the queue under its lock each
+        // turn, and the paint worker, which only tries that lock, lost turns to it (playback while panning dropped 5 of
+        // 63 frames whenever fewer than all 48 slots were in use).
         for slot in (1 + queued)..=LOOKAHEAD {
-            self.cancel_slot(slot);
+            if self.wanted[slot].is_some() {
+                self.cancel_slot(slot);
+            }
         }
         self.flush();
         Ok(queued)
@@ -1171,19 +1212,9 @@ impl Shared {
         let (request, source, stale) = {
             let mut state = styk_doc::lock::spinning(&self.state);
             let stale = state.maintain(self);
-            let speculate = state.speculating < self.workers.saturating_sub(1);
-            let next = state
-                .demands
-                .iter()
-                .enumerate()
-                .filter_map(|(slot, d)| {
-                    d.as_ref()
-                        .filter(|d| d.queued && (speculate || d.request.priority != Priority::Nearby))
-                        .map(|d| (d.request.priority, slot))
-                })
-                .min();
-            let request = next
-                .and_then(|(_, slot)| state.demands[slot].as_mut())
+            let request = state
+                .next_demand(self.workers)
+                .and_then(|slot| state.demands[slot].as_mut())
                 .map(|demand| {
                     demand.queued = false;
                     demand.request.clone()
@@ -1214,7 +1245,7 @@ impl Shared {
             if state.building.iter().any(|other| other.fingerprint == request.fingerprint && keys_equal(&other.key, &request.key)) {
                 return true;
             }
-            if request.priority == Priority::Nearby {
+            if request.speculative() {
                 state.speculating += 1;
             }
             state.building.push(request.clone());
@@ -1293,6 +1324,10 @@ impl Shared {
             Ok(None) => Status::Pending,
             Ok(Some((frame, handles, bytes))) => {
                 state.stats.prepared += 1;
+                if request.priority == Priority::Playback {
+                    let average = self.frame_bytes.load(Ordering::Relaxed);
+                    self.frame_bytes.store(if average == 0 { bytes } else { (average * 7 + bytes) / 8 }, Ordering::Relaxed);
+                }
                 let limit = if request.priority == Priority::Playback {
                     self.lookahead_bytes
                         .load(Ordering::Acquire)

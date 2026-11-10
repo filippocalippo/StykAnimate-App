@@ -115,6 +115,126 @@ pub struct Local {
     pub pictures: std::cell::RefCell<std::collections::HashMap<u64, rune::Pixels>>,
     /// The card under the pointer in Simple mode.
     pub card_hover: Option<usize>,
+    pub follow: Follow,
+}
+
+/// What follows the playhead on every frame without the view running: the playhead's line and tab (and its line through
+/// the sound lane), the onion range on the ruler, the cell the sheet selects while nothing is chosen, Simple mode's line
+/// along the current card's duration bar, the frame number on the tab and the time read-out. Playback and a scrub move
+/// the playhead on every frame; only these move with it (docs/native/performance.md).
+pub struct Follow {
+    /// How far the playhead moved, in points, from the frame the view placed it at.
+    pub offset: rune::Live<[f32; 2]>,
+    /// How far Simple mode's line moved along the current card's duration bar.
+    pub card: rune::Live<[f32; 2]>,
+    pub number: rune::LiveText,
+    pub readout: rune::LiveText,
+    /// The frame the view placed the playhead at.
+    placed: std::cell::Cell<f64>,
+    /// Points per frame along the current card's bar, as the view placed it (Simple mode).
+    card_step: std::cell::Cell<f64>,
+    /// What the last turn set: the frame, where it was placed, the width of a frame and the card's step.
+    set: std::cell::Cell<[f64; 4]>,
+}
+
+impl Default for Follow {
+    fn default() -> Follow {
+        Follow { offset: rune::Live::new([0.0, 0.0]), card: rune::Live::new([0.0, 0.0]), number: rune::LiveText::new("1"), readout: rune::LiveText::new("00:00:00"), placed: std::cell::Cell::new(0.0), card_step: std::cell::Cell::new(0.0), set: std::cell::Cell::new([f64::NAN; 4]) }
+    }
+}
+
+/// The frame the playhead is on.
+fn frame(model: &trial_shell::core::timeline::Model) -> f64 {
+    model.tick.floor().max(0.0)
+}
+
+/// Whether the view leaves the playhead to [`Follow`]. In the Advanced sheet nothing else it draws depends on the frame
+/// on show, but for the onion range while it is clamped at the first frame (the playhead closer to it than the frames
+/// before). In Simple mode the line along the current card's bar follows; a new current card runs the view.
+pub fn follows(model: &trial_shell::core::timeline::Model) -> bool {
+    match model.mode {
+        TimelineMode::Advanced => !model.onion.on || frame(model) >= f64::from(model.onion.before),
+        TimelineMode::Simple => true,
+    }
+}
+
+/// What of the playhead the view draws itself: whether it is in view, and how many digits its tab holds (the sheet's).
+pub fn playhead_key(model: &trial_shell::core::timeline::Model) -> (bool, usize) {
+    if model.mode == TimelineMode::Simple {
+        return (false, 0);
+    }
+    let g = &model.geometry;
+    let x = g.label_width + (frame(model) + 0.5) * g.tick_width - g.scroll_x;
+    (x >= g.label_width - 1.0 && x <= g.width, (frame(model) as i64 + 1).to_string().len())
+}
+
+/// Whether two models draw the same once the playhead is left to [`Follow`]: equal but for the frame on show, the
+/// transport's count of frames shown and whether it is waiting for a frame (the header draws only playing or paused),
+/// and in the Advanced sheet what follows the cell under the playhead while nothing is chosen but the sheet does not
+/// draw: the card under it, the chosen keys' easing and whether they can be copied (read when a menu opens), and the
+/// exposure's grip unless it shows (`grip_shown`: the pointer is on its row, or it is being dragged). Copies only on a
+/// turn where those differ.
+pub fn same_but_playhead(seen: &trial_shell::core::timeline::Model, now: &trial_shell::core::timeline::Model, grip_shown: bool) -> bool {
+    use trial_shell::core::timeline::transport::State as Transport;
+    let advanced = now.mode == TimelineMode::Advanced;
+    if seen.tick == now.tick && seen.transport == now.transport && seen.current_card == now.current_card && (!advanced || (seen.grip == now.grip && seen.easing == now.easing && seen.can_copy == now.can_copy)) {
+        return seen == now;
+    }
+    if !advanced && seen.current_card != now.current_card {
+        return false;
+    }
+    let mut now = now.clone();
+    now.tick = seen.tick;
+    now.transport.shown_frames = seen.transport.shown_frames;
+    now.transport.measured_fps = seen.transport.measured_fps;
+    if (seen.transport.state == Transport::Paused) == (now.transport.state == Transport::Paused) {
+        now.transport.state = seen.transport.state;
+    }
+    if advanced {
+        now.current_card = seen.current_card.clone();
+        now.easing = seen.easing;
+        now.can_copy = seen.can_copy;
+        if !grip_shown {
+            now.grip = seen.grip.clone();
+        }
+    }
+    *seen == now
+}
+
+/// Whether the sheet draws the exposure's grip now: the pointer is on the grip's row, or the grip is being dragged.
+pub fn grip_shown(s: &State) -> bool {
+    let model = s.session.core().timeline().model();
+    let on_row = |grip: &trial_shell::core::timeline::Grip| model.layers.iter().find(|layer| layer.id == grip.layer).is_some_and(|layer| s.timeline_ui.hover.is_some_and(|(row, _)| row == layer.index));
+    matches!(s.timeline_ui.gesture, Gesture::Resize { .. }) || model.grip.as_ref().is_some_and(on_row)
+}
+
+/// The view placed the playhead at the frame on show; `card_step` is Simple mode's points per frame along the current
+/// card's bar (0 in the sheet).
+pub fn placed(s: &State, card_step: f64) {
+    let model = s.session.core().timeline().model();
+    let follow = &s.timeline_ui.follow;
+    follow.placed.set(frame(model));
+    follow.card_step.set(card_step);
+    follow.set.set([f64::NAN; 4]);
+    follow.offset.set([0.0, 0.0]);
+    follow.card.set([0.0, 0.0]);
+    follow.number.set((frame(model) as i64 + 1).to_string());
+    follow.readout.set(timecode(model.tick, model.fps));
+}
+
+/// Every turn, and after an input that moved the playhead: what follows it is moved to the frame on show.
+pub fn follow(s: &State) {
+    let model = s.session.core().timeline().model();
+    let follow = &s.timeline_ui.follow;
+    let now = [frame(model), follow.placed.get(), model.geometry.tick_width, follow.card_step.get()];
+    if follow.set.replace(now) == now {
+        return;
+    }
+    let moved = frame(model) - follow.placed.get();
+    follow.offset.set([(moved * model.geometry.tick_width) as f32, 0.0]);
+    follow.card.set([(moved * follow.card_step.get()) as f32, 0.0]);
+    follow.number.set((frame(model) as i64 + 1).to_string());
+    follow.readout.set(timecode(model.tick, model.fps));
 }
 
 /// This part's turn in the frame loop. True when the view must run again.

@@ -111,27 +111,9 @@ pub fn key(_s: &mut State, _event: &KeyEvent) -> bool {
 pub fn view(s: &State, body: El, p: &Palette) -> El {
     let logs = &s.devtools.logs;
     let labels = [words(s, "dev.level.all"), words(s, "dev.level.error"), words(s, "dev.level.warn"), words(s, "dev.level.info")];
-    let matching: Vec<&Line> = logs.lines.iter().filter(|line| logs.matches(line)).collect();
-    let first = matching.len().saturating_sub(SHOWN);
-    let mut list = col().key("dev-logs-lines").w_full().grow(1.0).gap(2.0).scroll(ScrollSpec { stick_bottom: true });
-    if matching.is_empty() {
-        list = list.child(text(words(s, "dev.logs.empty")).font(SMALL).color(c(p.text_3)));
-    }
-    for line in &matching[first..] {
-        let ink = match line.level {
-            Level::Error => c(p.danger_text),
-            Level::Warn => c(p.warning_text),
-            Level::Info => c(p.text_2),
-        };
-        list = list.child(
-            row().gap(8.0).w_full()
-                .child(text(format!("{:>9.1}", line.at_ms / 1000.0)).font(SMALL).color(c(p.text_3)))
-                .child(text(line.level.word()).font(SMALL).color(ink))
-                .child(text(line.module).font(SMALL).color(c(p.text_3)))
-                .child(text(line.text.clone()).font(SMALL).color(c(p.text_1)).grow(1.0).wrap()),
-        );
-    }
-    let counts = msg(s, &Msg::new("dev.logs.counts").with("from", first + usize::from(!matching.is_empty())).with("to", matching.len()).with("total", logs.lines.len()));
+    // The lines are filtered and built again only when a line arrives or the filter changes, not on every run of the view.
+    let version = (logs.lines.len(), logs.dropped, logs.level, logs.filter.text.as_str(), crate::ui::look_key(s, p));
+    let (list, counts) = (rune::memo::memo("dev-logs-list", &version, || lines(s, p).0), rune::memo::memo("dev-logs-counts", &version, || lines(s, p).1));
     body.child(
         col().absolute(0.0, 0.0).w_full().h_full().padding(12.0).gap(8.0)
             .child(
@@ -153,6 +135,33 @@ pub fn view(s: &State, body: El, p: &Palette) -> El {
                     .child(super::profiler::button("dev-logs-export", "export", &words(s, "dev.export.log"), true, p).on_press_tx(|s: &mut State, tx: &mut Tx| super::export::log(s, tx))),
             )
             .child(list)
-            .child(row().gap(12.0).child(text(counts).font(SMALL).color(c(p.text_3))).child(if logs.dropped > 0 { text(msg(s, &Msg::new("dev.logs.dropped").with("count", logs.dropped.to_string()))).font(SMALL).color(c(p.warning_text)) } else { text("") })),
+            .child(row().gap(12.0).child(counts).child(if logs.dropped > 0 { text(msg(s, &Msg::new("dev.logs.dropped").with("count", logs.dropped.to_string()))).font(SMALL).color(c(p.warning_text)) } else { text("") })),
     )
+}
+
+/// The newest lines that match, and the words that count them.
+fn lines(s: &State, p: &Palette) -> (El, El) {
+    let logs = &s.devtools.logs;
+    let matching: Vec<&Line> = logs.lines.iter().filter(|line| logs.matches(line)).collect();
+    let first = matching.len().saturating_sub(SHOWN);
+    let mut list = col().key("dev-logs-lines").w_full().grow(1.0).gap(2.0).scroll(ScrollSpec { stick_bottom: true });
+    if matching.is_empty() {
+        list = list.child(text(words(s, "dev.logs.empty")).font(SMALL).color(c(p.text_3)));
+    }
+    for line in &matching[first..] {
+        let ink = match line.level {
+            Level::Error => c(p.danger_text),
+            Level::Warn => c(p.warning_text),
+            Level::Info => c(p.text_2),
+        };
+        list = list.child(
+            row().gap(8.0).w_full()
+                .child(text(format!("{:>9.1}", line.at_ms / 1000.0)).font(SMALL).color(c(p.text_3)))
+                .child(text(line.level.word()).font(SMALL).color(ink))
+                .child(text(line.module).font(SMALL).color(c(p.text_3)))
+                .child(text(line.text.clone()).font(SMALL).color(c(p.text_1)).grow(1.0).wrap()),
+        );
+    }
+    let counts = msg(s, &Msg::new("dev.logs.counts").with("from", first + usize::from(!matching.is_empty())).with("to", matching.len()).with("total", logs.lines.len()));
+    (list, text(counts).font(SMALL).color(c(p.text_3)))
 }

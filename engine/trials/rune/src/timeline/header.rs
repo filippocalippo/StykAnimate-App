@@ -133,7 +133,8 @@ pub fn header(s: &State, p: &Palette) -> El {
                 s.timeline_ui.goto = field;
                 s.timeline_ui.goto_open = true;
             })
-            .child(text(timecode(model.tick, model.fps)).font(TITLE.features("'tnum' 1")).color(c(p.text_1)))
+            // The time follows the playhead on every frame without the view (`super::Follow`).
+            .child(text(timecode(model.tick, model.fps)).key("timeline-readout").live_text(&s.timeline_ui.follow.readout).font(TITLE.features("'tnum' 1")).color(c(p.text_1)))
     };
     let fps = if s.timeline_ui.fps_open {
         text_input(&s.timeline_ui.fps, SMALL)
