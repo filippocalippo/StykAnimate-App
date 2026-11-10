@@ -74,6 +74,8 @@ pub enum Event {
     AddMenu { at: [f64; 4] },
     /// The Tweener's corner tick: its types, the one in use checked (`at`: the button's rectangle in window pixels).
     TweenMenu { at: [f64; 4] },
+    /// The second press of a double click, at this stage point (a movieclip under it is entered).
+    DoubleClick { point: [f64; 2] },
     /// Fit selection with the selection's bounds in document units (`None`: nothing measurable, the canvas is fitted).
     FitSelection(Option<[f64; 4]>),
     /// The view eases one frame on: sent on each redraw while [`Surface::moving`] says the view is moving.

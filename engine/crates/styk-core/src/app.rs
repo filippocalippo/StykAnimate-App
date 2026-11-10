@@ -899,6 +899,16 @@ impl Core {
             }
         }
         if let Some((window, hit)) = self.tools.as_mut().and_then(crate::tools::Tools::take_menu) { effects.extend(self.open_stage_menu(window, hit)); }
+        // A double click on a movieclip enters it (today's `movieclip-edit` on a double click).
+        if let Some(Some((uid, _))) = self.tools.as_mut().and_then(crate::tools::Tools::take_twice)
+            && self.movieclip_of(uid).is_some() && let Some(document) = self.documents.active().map(|d| d.id()) {
+            let mut options = styk_doc::Obj::new();
+            options.set("toggle", styk_doc::Value::Bool(false)); options.set("add", styk_doc::Value::Bool(false));
+            match crate::answers::call(&mut self.documents, document, "select", &[styk_doc::Value::Num(f64::from(uid)), styk_doc::Value::Num(-1.0), styk_doc::Value::object(options)], &mut self.session) {
+                Ok(_) => effects.extend(self.dispatch(Command::Run(CommandId::MovieclipEdit))),
+                Err(message) => effects.push(warn(message)),
+            }
+        }
         self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
         effects.extend(self.vfx_event(crate::vfx::Event::Wake { now }));
@@ -1175,6 +1185,13 @@ impl Core {
             if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.context_menu(point, window, &mut self.documents, &stage, &self.view) { effects.push(warn(message)); }
             return effects;
         }
+        // A double click: a movieclip under it is entered once its pick answers (`wake`).
+        if let crate::stage::Event::DoubleClick { point } = event {
+            let stage = self.stage();
+            let mut effects = Vec::new();
+            if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.double_click(point, &mut self.documents, &stage, &self.view) { effects.push(warn(message)); }
+            return effects;
+        }
         // The rail's +: the Add menu opens beside it (today's `showAddMenu`, placed right-start).
         if let crate::stage::Event::AddMenu { at: [x, y, width, height] } = event {
             if let Some(open) = self.overlays.menu_of(crate::stage::ids::RAIL_ADD) { return self.overlay_event(crate::overlay::host::Event::CloseOverlay(open), self.now); }
@@ -1270,6 +1287,22 @@ impl Core {
         if let Some(corners) = stage.camera_corners() { quads.extend(crate::stage::overlay::camera_outline(corners, viewport.size)); }
         let over = self.tools.as_ref().and_then(crate::tools::Tools::marquee).map(crate::stage::overlay::marquee).unwrap_or_default();
         (quads, over)
+    }
+
+    /// The figure type of the movieclip this figure on the frame on show is, if it is one (a read of what the session
+    /// already holds: never an evaluation).
+    fn movieclip_of(&self, uid: u32) -> Option<f64> {
+        use styk_doc::Value;
+        let doc = self.documents.active()?;
+        let frame = doc.frame_records_ready()?;
+        let object = frame.get("objects")?.as_arr()?.iter().find(|o| o.get("unique_id").and_then(Value::as_f64) == Some(f64::from(uid)))?.clone();
+        let type_id = object.get("figure_type_id")?.as_f64()?;
+        doc.figure_ready(type_id as u32)?.movieclip.is_some().then_some(type_id)
+    }
+
+    /// The movieclip the stage is inside, by name, while one is entered (the header's scope path "Scene › name").
+    pub fn stage_scope(&self) -> Option<String> {
+        self.documents.active().filter(|doc| doc.scope_depth() > 0).map(|doc| doc.name().to_string())
     }
 
     /// The stage's context menu at a window point, for the figure its pick selected (empty canvas when none).
@@ -1476,6 +1509,22 @@ impl Core {
                 return effects;
             }
             _ => {}
+        }
+        // A movieclip: Edit enters the selected one (the session of its own document, on the stage), Done and Cancel
+        // leave it, publishing the edit or not.
+        if matches!(id, CommandId::MovieclipEdit | CommandId::MovieclipDone | CommandId::MovieclipCancel) {
+            let Some(document) = self.documents.active().map(|d| d.id()) else { return effects; };
+            let request = if id == CommandId::MovieclipEdit {
+                let selected = self.documents.active().and_then(|doc| doc.view().ok().and_then(|view| view.selection.uid));
+                match selected.and_then(|uid| self.movieclip_of(uid)) {
+                    Some(type_id) => crate::documents::Request::EnterMovieclip { document, type_id },
+                    None => { effects.push(warn(Msg::new("errors.editorMovieclips.selectAMovieclip"))); return effects; }
+                }
+            } else {
+                crate::documents::Request::LeaveMovieclip { document, save: id == CommandId::MovieclipDone }
+            };
+            effects.extend(self.file_request(request));
+            return effects;
         }
         // Undo, redo, a selection or camera action on a project that is on its worker waits its turn behind that work.
         if matches!(id.info().owner, Owner::History | Owner::Selection | Owner::Camera) && self.documents.active().is_some_and(|document| document.view().is_err()) {

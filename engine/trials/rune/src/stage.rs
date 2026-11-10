@@ -40,10 +40,7 @@ pub fn header(s: &State, p: &Palette) -> El {
     let zoom = view.map(|view| format!("{:.0}%", view.zoom * 100.0)).unwrap_or_else(|| "—".to_string());
     let open = s.stage_ui.zoom_menu;
     row().w_full().h_full().px(12.0).gap(6.0).items_center()
-        .child(ic("scene", 15.0, c(p.text_2)))
-        .child(text(msg(s, &Msg::new("app.scene"))).font(LABEL).color(c(p.text_1)))
-        .child(text(size).font(BODY).color(c(p.text_3)))
-        .child(el().size(18.0, 12.0).radius(3.0).fill(Color::WHITE))
+        .child(crumb(s, size, p))
         .child(el().grow(1.0))
         .child(switch(s, "joints", "joints", &msg(s, &Msg::new("chrome.joints")), Switch::Joints, p))
         .child(switch(s, "paths", "motion-path", &msg(s, &Msg::new("chrome.paths")), Switch::Paths, p))
@@ -65,6 +62,28 @@ pub fn header(s: &State, p: &Palette) -> El {
         .child(icon_button("fit", "fit", 28.0, 15.0, p).on_press(|s: &mut State| s.run(CommandId::ZoomReset)))
 }
 
+
+/// The header's location (today's crumb): "Scene 960 × 540" and the background's chip; inside a movieclip, the scope path
+/// "Scene › name", whose Scene goes back to the scene (Done).
+fn crumb(s: &State, size: String, p: &Palette) -> El {
+    let scope = s.session.core().stage_scope();
+    let mut crumb = row().key("crumb").h(28.0).px(6.0).gap(6.0).items_center().radius(8.0).hover(c(p.surface_hover))
+        .child(ic("scene", 15.0, c(p.text_2)))
+        .child(text(msg(s, &Msg::new("app.scene"))).font(LABEL).color(if scope.is_some() { c(p.text_2) } else { c(p.text_1) }));
+    match scope {
+        Some(name) => {
+            crumb = crumb.on_press(|s: &mut State| s.run(CommandId::MovieclipDone));
+            row().items_center().gap(6.0)
+                .child(crumb)
+                .child(text("›").font(BODY).color(c(p.text_3)))
+                .child(ic("frame", 15.0, c(p.text_2)))
+                .child(text(name).font(LABEL).color(c(p.text_1)))
+        }
+        None => row().items_center().gap(6.0)
+            .child(crumb.on_press(|s: &mut State| s.run(CommandId::SceneSettings)).child(text(size).font(BODY).color(c(p.text_3))))
+            .child(el().size(18.0, 12.0).radius(3.0).fill(Color::WHITE)),
+    }
+}
 /// The zoom menu (today's `showZoomMenu`): its rows run the registry's commands.
 fn zoom_menu(s: &State, width: f32, p: &Palette) -> El {
     let rows: [(&str, &str, String, &str, CommandId); 8] = [
@@ -126,6 +145,10 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
             };
             let button = if tx.button() == PointerButton::Middle { MouseButton::Middle } else { MouseButton::Left };
             s.session.pointer(phase, button, [f64::from(drag.x), f64::from(drag.y)], keys(tx.mods()));
+            // The second press of a double click (a movieclip under it is entered).
+            if drag.phase == DragPhase::Down && drag.clicks == 2 && button == MouseButton::Left {
+                s.send(Command::Stage(Event::DoubleClick { point: [f64::from(drag.x), f64::from(drag.y)] }));
+            }
         })
         .on_wheel(|s: &mut State, wheel: WheelEvent, _tx: &mut Tx| {
             s.session.wheel(None, Some([f64::from(wheel.dx), f64::from(wheel.dy)]), [f64::from(wheel.x), f64::from(wheel.y)], keys(wheel.mods));

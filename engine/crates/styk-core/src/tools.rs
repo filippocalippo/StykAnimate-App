@@ -22,6 +22,8 @@ enum Job {
     Bounds(Vec<u32>),
     /// A right press: the pick under it, then the context menu at this window point.
     Menu([f64; 2]),
+    /// A double click: the pick under it (a movieclip there is entered).
+    Twice,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Answer { Hit(Option<(u32, i32)>), Ids(Vec<u32>), Bounds(Option<[f64; 4]>) }
@@ -77,6 +79,8 @@ pub struct Tools {
     fit: Option<Option<[f64; 4]>>,
     /// A context menu its pick answered: the window point, and the figure and joint it selected.
     menu: Option<([f64; 2], Option<(u32, i32)>)>,
+    /// What a double click's pick named, until the core takes it.
+    twice: Option<Option<(u32, i32)>>,
 }
 
 impl Tools {
@@ -110,6 +114,14 @@ impl Tools {
 
     /// The context menu a pick answered, once.
     pub fn take_menu(&mut self) -> Option<([f64; 2], Option<(u32, i32)>)> { self.menu.take() }
+
+    /// A double click on the stage: its pick is asked; [`Tools::take_twice`] has what it named.
+    pub fn double_click(&mut self, point: [f64; 2], documents: &mut Documents, surface: &Surface, view_state: &crate::view_state::ViewState) -> Result<(), Msg> {
+        self.submit_job(Job::Twice, point, Modifiers::NONE, documents, surface, view_state)
+    }
+
+    /// What a double click named, once.
+    pub fn take_twice(&mut self) -> Option<Option<(u32, i32)>> { self.twice.take() }
 }
 
 fn rect(a: [f64; 2], b: [f64; 2]) -> [f64; 4] { [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])] }
@@ -119,7 +131,7 @@ impl Tools {
         Self::start_query(spawner, wake, pick)
     }
     fn start_query(spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>, query: impl FnMut(Request) -> Reply + Send + 'static) -> Result<Self, SpawnError> {
-        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None, tween: TweenType::Breakdown })
+        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None, twice: None, tween: TweenType::Breakdown })
     }
     pub fn cancel(&mut self) {
         if let Some((_, cancel)) = self.current.take() { cancel.cancel(); }
@@ -244,6 +256,7 @@ impl Tools {
                 return Ok(true);
             }
             (Job::Bounds(_), Answer::Bounds(bounds)) => { self.fit = Some(bounds); return Ok(true); }
+            (Job::Twice, Answer::Hit(hit)) => { self.twice = Some(hit); return Ok(true); }
             (Job::Menu(window), Answer::Hit(hit)) => {
                 // Today's canvas menu selects the figure under it first, unless it is part of a selection of several.
                 if let Some((uid, joint)) = hit && (!view.selection.uids.contains(&uid) || view.selection.uids.len() <= 1) {
@@ -444,7 +457,7 @@ fn unavailable() -> Msg { Msg::new("errors.editorSessions.finishTheCurrentOperat
 
 fn pick(request: Request) -> Reply {
     let answer = match &request.job {
-        Job::Press | Job::Menu(_) => query(&request).map(Answer::Hit),
+        Job::Press | Job::Menu(_) | Job::Twice => query(&request).map(Answer::Hit),
         Job::Marquee { rect, bounds, .. } => marquee(&request, *rect, *bounds).map(Answer::Ids),
         Job::Bounds(uids) => selection_bounds(&request, uids).map(Answer::Bounds),
     };
