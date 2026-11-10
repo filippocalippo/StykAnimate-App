@@ -170,6 +170,8 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     if s.drawn == [0.0, 0.0] {
         tx.wake_after(std::time::Duration::from_millis(30));
     } else if s.window != s.drawn {
+        // The person is steering the window's size: what follows it lands on the frame, with no spring.
+        tx.instant();
         s.window = s.drawn;
         s.dock(DockEvent::Resized { width: f64::from(s.drawn[0]), height: f64::from(s.drawn[1]), scale: 1.0 });
     }
