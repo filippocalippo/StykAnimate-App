@@ -12,11 +12,15 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod band;
+mod devtools;
 mod dock;
+mod library;
 mod properties;
+mod shell;
 mod stage;
 mod timeline;
 mod ui;
+mod vfx;
 
 use rune::{App, AppSpec, Compositor, Cx, El, Frame, Key, KeyEvent, Tx, el, text};
 use std::sync::Arc;
@@ -56,13 +60,17 @@ pub struct State {
     pub window: [f32; 2],
     /// The window's size in points, as the last frame was drawn.
     drawn: [f32; 2],
-    /// The tool the rail shows as chosen.
-    pub tool: usize,
-    /// The stage header's switches (looks only, until their settings are wired).
-    pub joints: bool,
-    pub paths: bool,
-    pub grid: bool,
-    pub effects: bool,
+    /// What each part of the interface keeps for itself (a hover, an open popup, a field being typed in). Anything a
+    /// feature depends on belongs to the core, not here.
+    pub band: band::Local,
+    pub dock_ui: dock::Local,
+    pub stage_ui: stage::Local,
+    pub timeline_ui: timeline::Local,
+    pub properties_ui: properties::Local,
+    pub vfx_ui: vfx::Local,
+    pub library_ui: library::Local,
+    pub shell: shell::Local,
+    pub devtools: devtools::Local,
     /// The last message for the person, and when it arrived.
     pub notice: Option<(String, Instant)>,
     /// Headless (`--snap`, `--script`): each frame waits a little, so the workers' real time passes.
@@ -122,7 +130,7 @@ fn init() -> State {
     let launch = Launch::from_env();
     let session = Session::start(&launch).expect("the application starts");
     let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
-    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], tool: 1, joints: true, paths: false, grid: false, effects: true, notice: None, headless }
+    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), notice: None, headless }
 }
 
 fn setup(s: &mut State, waker: rune::Waker) {
@@ -151,6 +159,17 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
         }
     }
     s.session.frame();
+    // Each part's own turn: timers, results of its own workers, sizes it reports to the core.
+    let mut touched = false;
+    touched |= band::poll(s, tx);
+    touched |= dock::poll(s, tx);
+    touched |= stage::poll(s, tx);
+    touched |= timeline::poll(s, tx);
+    touched |= properties::poll(s, tx);
+    touched |= vfx::poll(s, tx);
+    touched |= library::poll(s, tx);
+    touched |= shell::poll(s, tx);
+    touched |= devtools::poll(s, tx);
     if let Some(words) = s.session.take_notice() {
         s.notice = Some((words, Instant::now()));
         tx.wake_after(std::time::Duration::from_millis(2600));
@@ -164,11 +183,15 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     if changed {
         s.seen = seen;
     }
-    woken || changed || expired || s.headless
+    woken || changed || expired || touched || s.headless
 }
 
 /// The keys the application takes when no field has them.
-fn on_key(s: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
+fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    // A part that has something open (a popup, a dialog, a field) hears the key first, the shell before the panels.
+    if shell::key(s, event, tx) || devtools::key(s, event, tx) || dock::key(s, event, tx) || stage::key(s, event, tx) || timeline::key(s, event, tx) || properties::key(s, event, tx) || vfx::key(s, event, tx) || library::key(s, event, tx) || band::key(s, event, tx) {
+        return true;
+    }
     let mods = event.mods;
     match &event.key {
         Key::Text(key) if key == " " => s.run(CommandId::Play),
@@ -193,6 +216,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut root = el().key("root").w_full().h_full().fill(c(p.surface_field)).instant_changes();
     root = root.child(band::view(s, p));
     root = root.children(dock::view(s, p));
+    // Over the docked window: the developer tools' overlay, then whatever the shell has open (Home, a menu, a dialog).
+    root = root.children(devtools::overlay(s, p));
+    root = root.children(shell::overlay(s, p));
     if let Some((words, _)) = &s.notice {
         root = root.child(
             el().key("notice-row").absolute(0.0, 64.0).w_full().center().child(el().key("notice").h(34.0).px(16.0).radius(17.0).center().fill(c(p.surface_inverse)).child(text(words.clone()).font(ui::BODY).color(c(p.text_inverse)))),

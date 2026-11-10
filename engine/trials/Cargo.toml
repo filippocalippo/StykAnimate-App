@@ -2,7 +2,7 @@
 # (docs/native/trials.md). A workspace of its own, so a toolkit's dependencies never enter engine/Cargo.lock.
 [workspace]
 resolver = "3"
-members = ["shell", "egui", "slint", "rune", "probe"]
+members = ["shell", "rune", "probe"]
 
 [workspace.package]
 edition = "2024"

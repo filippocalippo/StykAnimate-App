@@ -24,10 +24,10 @@ pub fn header(s: &State, p: &Palette) -> El {
         .child(text(size).font(BODY).color(c(p.text_3)))
         .child(el().size(18.0, 12.0).radius(3.0).fill(Color::WHITE))
         .child(el().grow(1.0))
-        .child(chip("joints", "joints", "Joints", s.joints, p).on_press(|s: &mut State| s.joints = !s.joints))
-        .child(chip("paths", "motion-path", "Paths", s.paths, p).on_press(|s: &mut State| s.paths = !s.paths))
-        .child(chip("grid", "grid", "Grid", s.grid, p).on_press(|s: &mut State| s.grid = !s.grid))
-        .child(chip("effects", "fx", "Effects", s.effects, p).on_press(|s: &mut State| s.effects = !s.effects))
+        .child(chip("joints", "joints", "Joints", s.stage_ui.joints, p).on_press(|s: &mut State| s.stage_ui.joints = !s.stage_ui.joints))
+        .child(chip("paths", "motion-path", "Paths", s.stage_ui.paths, p).on_press(|s: &mut State| s.stage_ui.paths = !s.stage_ui.paths))
+        .child(chip("grid", "grid", "Grid", s.stage_ui.grid, p).on_press(|s: &mut State| s.stage_ui.grid = !s.stage_ui.grid))
+        .child(chip("effects", "fx", "Effects", s.stage_ui.effects, p).on_press(|s: &mut State| s.stage_ui.effects = !s.stage_ui.effects))
         .child(el().w(4.0))
         .child(icon_button("zoom-out", "zoom-out", 28.0, 15.0, p).on_press(|s: &mut State| zoom_by(s, 1.0 / 1.25)))
         .child(el().w(44.0).center().child(text(zoom).font(LABEL).color(c(p.text_1))))
@@ -76,14 +76,14 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
     if let Some(rail) = s.session.core().dock().tool_rail() {
         let tools = [("plus", "Add"), ("cursor", "Select"), ("nodes", "Edit nodes"), ("hand", "Pan")];
         let buttons = tools.iter().enumerate().map(|(index, (name, _))| {
-            let on = s.tool == index;
+            let on = s.stage_ui.tool == index;
             el().key(format!("tool-{index}"))
                 .size(40.0, 40.0)
                 .radius(12.0)
                 .center()
                 .fill(if on { c(p.accent) } else { Color::TRANSPARENT })
                 .hover(if on { c(p.accent_strong) } else { c(p.surface_hover) })
-                .on_press(move |s: &mut State| s.tool = index)
+                .on_press(move |s: &mut State| s.stage_ui.tool = index)
                 .child(ic(name, 19.0, if on { c(p.text_on_accent) } else { c(p.text_2) }))
         });
         area = area.child(
@@ -102,4 +102,31 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
         );
     }
     area
+}
+
+/// What the stage keeps for itself between frames.
+pub struct Local {
+    /// The tool the rail shows as chosen.
+    pub tool: usize,
+    /// The header's switches (looks only, until their settings are wired).
+    pub joints: bool,
+    pub paths: bool,
+    pub grid: bool,
+    pub effects: bool,
+}
+
+impl Default for Local {
+    fn default() -> Local {
+        Local { tool: 1, joints: true, paths: false, grid: false, effects: true }
+    }
+}
+
+/// This part's turn in the frame loop. True when the view must run again.
+pub fn poll(_s: &mut State, _tx: &mut rune::Tx) -> bool {
+    false
+}
+
+/// A key nobody above took. True when this part used it.
+pub fn key(_s: &mut State, _event: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
+    false
 }

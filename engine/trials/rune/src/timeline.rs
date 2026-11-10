@@ -158,3 +158,17 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         }),
     )
 }
+
+/// What this part keeps for itself between frames.
+#[derive(Default)]
+pub struct Local {}
+
+/// This part's turn in the frame loop. True when the view must run again.
+pub fn poll(_s: &mut State, _tx: &mut rune::Tx) -> bool {
+    false
+}
+
+/// A key nobody above took. True when this part used it.
+pub fn key(_s: &mut State, _event: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
+    false
+}

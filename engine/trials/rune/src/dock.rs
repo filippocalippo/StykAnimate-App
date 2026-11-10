@@ -115,7 +115,23 @@ fn group_view(s: &State, group: &TabGroup, rect: Rect, p: &Palette) -> El {
     panel.child(match active {
         "stage" => stage::body(s, body, [rect.x as f32, rect.y as f32 + HEADER], p),
         "properties" => properties::body(s, body, p),
+        "vfx" => crate::vfx::body(s, body, p),
+        "library" => crate::library::body(s, body, p),
         "timeline" => timeline::body(s, body, [w, (h - HEADER).max(0.0)], p),
         other => body.center().child(text(format!("{} is not built yet", title(s, other))).font(crate::ui::BODY).color(c(p.text_3))),
     })
+}
+
+/// What this part keeps for itself between frames.
+#[derive(Default)]
+pub struct Local {}
+
+/// This part's turn in the frame loop. True when the view must run again.
+pub fn poll(_s: &mut State, _tx: &mut rune::Tx) -> bool {
+    false
+}
+
+/// A key nobody above took. True when this part used it.
+pub fn key(_s: &mut State, _event: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
+    false
 }
