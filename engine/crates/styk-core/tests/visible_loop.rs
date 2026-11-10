@@ -13,6 +13,9 @@ fn opened() -> (Core, Arc<Progress>, Arc<styk_services::files::fake::MemoryFiles
     opened_bytes(STARTUP)
 }
 fn opened_bytes(bytes: &[u8]) -> (Core, Arc<Progress>, Arc<styk_services::files::fake::MemoryFiles>) {
+    opened_named(bytes, "Blue.json")
+}
+fn opened_named(bytes: &[u8], name: &str) -> (Core, Arc<Progress>, Arc<styk_services::files::fake::MemoryFiles>) {
     let spawner = Arc::new(platform_spawn::ThreadSpawner);
     let progress = Progress::new();
     let files = Arc::new(styk_services::files::fake::MemoryFiles::default());
@@ -24,7 +27,7 @@ fn opened_bytes(bytes: &[u8]) -> (Core, Arc<Progress>, Arc<styk_services::files:
     }).unwrap();
     let mut core = Core::new(documents);
     core.start_runtime(spawner, Arc::new(FixedClock::new()), progress.clone()).unwrap();
-    core.dispatch_document(Request::OpenBytes { bytes: bytes.into(), name: "Blue.json".into() }).map_err(|(e, _)| e).unwrap();
+    core.dispatch_document(Request::OpenBytes { bytes: bytes.into(), name: name.into() }).map_err(|(e, _)| e).unwrap();
     until(&mut core, &progress, |core| core.stage().is_some() && !core.inspector().pending() && core.inspector().model().is_some());
     (core, progress, files)
 }
@@ -333,4 +336,85 @@ fn instance_style_facts_and_pending_context_survive_without_a_colour_commit_path
     assert_eq!(shown_colour(&core), Some([210, 40, 70]));
     send(&mut core, Command::Run(CommandId::Undo)); settle(&mut core, &progress);
     assert_eq!(shown_colour(&core), Some([13, 153, 255]));
+}
+
+fn press(core: &mut Core, phase: PointerPhase, point: [f64; 2]) {
+    let stage = core.stage().unwrap();
+    let point = stage.view().unwrap().document_to_stage(point, [960, 540], None);
+    send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE })));
+}
+
+#[test]
+fn dragging_a_figure_and_a_joint_edits_the_document_once_per_gesture() {
+    use styk_core::inspector::{model::Kind, property::PropertyKey};
+    let (mut core, progress, _) = opened();
+    // A figure: pressed, its pick answers while the button is down, then two moves and the release.
+    press(&mut core, PointerPhase::Down, [480., 280.]);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    assert_eq!(core.documents.active().unwrap().selection().unwrap().uid, Some(1));
+    press(&mut core, PointerPhase::Move, [500., 280.]);
+    let revision = core.documents.active().unwrap().revision();
+    press(&mut core, PointerPhase::Move, [520., 290.]);
+    assert_eq!(core.documents.active().unwrap().revision(), revision, "the figures are drawn moved; the document waits for the release");
+    press(&mut core, PointerPhase::Up, [520., 290.]);
+    settle(&mut core, &progress);
+    assert_eq!(core.inspector().model().unwrap().kind, Kind::Figure);
+    let root = |c: &Core, key| c.inspector().model().unwrap().number(key).unwrap().value;
+    assert_eq!((root(&core, PropertyKey::RootX), root(&core, PropertyKey::RootY)), (520., 290.));
+    assert_eq!(core.documents.active().unwrap().view().unwrap().history.undo, 1, "one gesture, one history entry");
+    // Its top joint, now 40 to the right and 10 down: posed on every move, one history entry for the gesture.
+    press(&mut core, PointerPhase::Down, [520., 212.]);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    assert_eq!(core.documents.active().unwrap().selection().unwrap().joint, 0);
+    let before = core.documents.active().unwrap().frame_records().unwrap();
+    press(&mut core, PointerPhase::Move, [560., 230.]);
+    assert_ne!(core.documents.active().unwrap().frame_records().unwrap(), before, "a joint is posed on the move itself");
+    press(&mut core, PointerPhase::Move, [580., 250.]);
+    press(&mut core, PointerPhase::Up, [580., 250.]);
+    settle(&mut core, &progress);
+    assert_eq!(core.documents.active().unwrap().view().unwrap().history.undo, 2);
+    assert_eq!(core.documents.active().unwrap().selection().unwrap().joint, 0);
+    // A click on the figure that does not move it adds nothing to the history.
+    click(&mut core, [520., 290.]);
+    settle(&mut core, &progress);
+    assert_eq!(core.documents.active().unwrap().view().unwrap().history.undo, 2);
+}
+
+#[test]
+fn the_rail_tools_and_the_zoom_commands_drive_the_stage() {
+    use styk_core::stage::Tool;
+    let (mut core, progress, _) = opened();
+    settle(&mut core, &progress);
+    let zoom = |c: &Core| c.stage().unwrap().view().unwrap().zoom;
+    send(&mut core, Command::Run(CommandId::ToolHand));
+    assert_eq!(core.tool(), Tool::Hand);
+    // With Pan the tool, a left press pans and picks nothing.
+    let before = core.stage().unwrap().view().unwrap().pan;
+    let stage_point = core.stage().unwrap().view().unwrap().document_to_stage([480., 280.], [960, 540], None);
+    for (phase, dx) in [(PointerPhase::Down, 0.), (PointerPhase::Move, 30.), (PointerPhase::Up, 30.)] {
+        send(&mut core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point: [stage_point[0] + dx, stage_point[1]], button: Button::Left, modifiers: Modifiers::NONE })));
+    }
+    assert!(!core.tools_pending());
+    assert!((core.stage().unwrap().view().unwrap().pan[0] - (before[0] + 30.)).abs() < 1e-9);
+    // V, the registry's shortcut, makes Select the tool again.
+    send(&mut core, Command::KeyPressed { chord: styk_core::text_entry::Chord::new("KeyV", false, false, false), repeat: false, prevented: false });
+    send(&mut core, Command::KeyReleased { key: "KeyV".into(), cancelled: false });
+    settle(&mut core, &progress);
+    assert_eq!(core.tool(), Tool::Select);
+    let fitted = zoom(&core);
+    send(&mut core, Command::Run(CommandId::ZoomIn));
+    assert!((zoom(&core) - fitted * 1.2).abs() < 1e-9);
+    send(&mut core, Command::Run(CommandId::Zoom200));
+    assert!((zoom(&core) - 2.0).abs() < 1e-9);
+    send(&mut core, Command::Run(CommandId::ZoomReset));
+    assert!((zoom(&core) - fitted).abs() < 1e-12);
+}
+
+#[test]
+fn the_stage_opens_on_the_documents_playhead() {
+    // A Pivot file opens on its last frame; the stage shows that frame, not frame 1.
+    let (core, _, _) = opened_named(include_bytes!("../../styk-piv/tests/fixtures/legacy-v3.piv"), "legacy.piv");
+    let tick = core.documents.active().unwrap().view().unwrap().tick;
+    assert!(tick > 0.0, "the fixture opens past its first frame");
+    assert_eq!(core.stage().unwrap().tick(), Some(tick));
 }

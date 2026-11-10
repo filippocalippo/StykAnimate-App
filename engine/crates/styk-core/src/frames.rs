@@ -18,7 +18,13 @@ pub const LOOKAHEAD: usize = 48;
 pub const ONIONS: usize = 48;
 pub const PREVIEWS: usize = 8;
 pub const THUMBNAILS: usize = 8;
-const SLOTS: usize = 1 + LOOKAHEAD + ONIONS + PREVIEWS + THUMBNAILS;
+/// Frames built ahead around the one on show, on a spare worker, so a step, a seek or a scrub to a frame near it is
+/// already built. Each frame has the slot of its tick modulo this, so moving the playhead by one keeps the others.
+pub const NEARBY: usize = 10;
+/// Frames ahead by tick use the first eight slots; the last two hold the playhead and the next frame as playback draws
+/// them, so Play starts from frames already built.
+const AHEAD: usize = 8;
+const SLOTS: usize = 1 + LOOKAHEAD + ONIONS + PREVIEWS + THUMBNAILS + NEARBY;
 const MAX_HIDDEN: usize = 65_536;
 
 /// K-doc supplies this seam. Snapshot and picture access run ONLY on workers. Return the immutable
@@ -43,6 +49,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub enum Priority {
     Stage,
     Playback,
+    Nearby,
     Onion,
     Preview,
     Thumbnail,
@@ -56,6 +63,7 @@ pub enum Consumer {
     Onion(u8),
     Preview(u8),
     Thumbnail(u8),
+    Nearby(u8),
 }
 
 impl Consumer {
@@ -70,6 +78,7 @@ impl Consumer {
             Self::Thumbnail(i) if usize::from(i) < THUMBNAILS => {
                 Some(1 + LOOKAHEAD + ONIONS + PREVIEWS + usize::from(i))
             }
+            Self::Nearby(i) if usize::from(i) < NEARBY => Some(1 + LOOKAHEAD + ONIONS + PREVIEWS + THUMBNAILS + usize::from(i)),
             _ => None,
         }
     }
@@ -80,6 +89,7 @@ impl Consumer {
             Self::Onion(_) => Priority::Onion,
             Self::Preview(_) => Priority::Preview,
             Self::Thumbnail(_) => Priority::Thumbnail,
+            Self::Nearby(_) => Priority::Nearby,
         }
     }
 }
@@ -165,6 +175,8 @@ impl Key {
             background,
             translations,
             onions,
+            shown,
+            handles,
         } = &inputs.scene;
         let mut hash = DefaultHasher::new();
         (document, revision, resource_epoch).hash(&mut hash);
@@ -177,6 +189,8 @@ impl Key {
                 number(&mut hash, *value);
             }
         }
+        shown.as_ref().map(|shown| shown.serial).hash(&mut hash);
+        handles.hash(&mut hash);
         onions.len().hash(&mut hash);
         for Onion {
             tick,
@@ -217,7 +231,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            workers: 2,
+            workers: 3,
             cache_bytes: 128 << 20,
             lookahead_bytes: 32 << 20,
         }
@@ -279,6 +293,8 @@ struct Request {
 struct Entry {
     key: Key,
     fingerprint: u64,
+    /// The joint handles made with the frame, when its inputs asked for them.
+    handles: Option<Arc<styk_eval::picking::Handles>>,
     /// The creating request's checked, document-lifetime-unique serial.
     id: u64,
     epoch: u64,
@@ -320,6 +336,14 @@ impl Default for Outcome {
 
 struct State {
     source: Option<Arc<dyn FrameDocument>>,
+    /// The stage request whose frame is `outcome[0]`: the newest stage frame that was completed, which may be older
+    /// than the newest demand (a newer demand does not throw away a frame being built; it is shown on the way).
+    stage_ready: Option<Request>,
+    /// The requests being built now. A demand for a key already being built waits for it instead of building it again.
+    building: Vec<Request>,
+    /// How many of them are frames built ahead ([`Consumer::Nearby`]): at most one worker fewer than the pool, so a
+    /// demand of the stage always finds a worker.
+    speculating: usize,
     // Retain current demand after preparation: its playback slot is the nearest-
     // first order, including a wrapped range. No second playhead is inferred.
     demands: Vec<Option<Demand>>,
@@ -337,7 +361,66 @@ impl State {
         })
     }
 
+    /// Whether a completed stage request may become `outcome[0]`: only one at least as new as the one there, so the
+    /// stage's frames arrive in the order they were asked for. Every other slot publishes its newest request only.
+    fn publishes(&self, request: &Request) -> bool {
+        request.slot != 0 || request.stamp >= self.outcome[0].stamp
+    }
+
+    fn unbuild(&mut self, request: &Request) {
+        if let Some(at) = self.building.iter().position(|b| b.slot == request.slot && b.stamp == request.stamp) {
+            self.building.swap_remove(at);
+            if request.priority == Priority::Nearby {
+                self.speculating -= 1;
+            }
+        }
+    }
+
+    /// Demands that wait for the frame `request` was building for its own consumer (taken from the queue, not being
+    /// built, not yet answered, the same key).
+    fn waiters(&self, request: &Request, shared: &Shared) -> Vec<Request> {
+        self.demands
+            .iter()
+            .flatten()
+            .filter(|d| {
+                !d.queued
+                    && d.request.slot != request.slot
+                    && d.request.fingerprint == request.fingerprint
+                    && self.outcome[d.request.slot].stamp != d.request.stamp
+                    && !self.building.iter().any(|b| b.slot == d.request.slot && b.stamp == d.request.stamp)
+                    && shared.current(&d.request)
+                    && keys_equal(&d.request.key, &request.key)
+            })
+            .map(|d| d.request.clone())
+            .collect()
+    }
+
+    /// The frame the waiters waited for is in the cache at `index`.
+    fn answer(&mut self, waiters: &[Request], index: usize, shared: &Shared) {
+        for waiter in waiters {
+            if self.publishes(waiter) {
+                self.publish_ready(waiter, index);
+                shared.supersede(waiter);
+            }
+        }
+    }
+
+    /// The frame the waiters waited for was not kept: they go back to the queue. True when one did.
+    fn requeue(&mut self, waiters: &[Request]) -> bool {
+        let mut any = false;
+        for waiter in waiters {
+            if let Some(demand) = self.demands[waiter.slot].as_mut().filter(|d| d.request.stamp == waiter.stamp) {
+                demand.queued = true;
+                any = true;
+            }
+        }
+        any
+    }
+
     fn publish_ready(&mut self, request: &Request, index: usize) {
+        if request.slot == 0 {
+            self.stage_ready = Some(request.clone());
+        }
         self.outcome[request.slot] = Outcome {
             stamp: request.stamp,
             status: Status::Ready,
@@ -375,6 +458,7 @@ impl State {
         self.demands[0]
             .as_ref()
             .is_some_and(|demand| Self::matches(entry, &demand.request, shared))
+            || self.outcome[0].ready.is_some_and(|ticket| ticket.id == entry.id)
     }
 
     fn playback_rank(&self, entry: &Entry, shared: &Shared) -> usize {
@@ -456,7 +540,13 @@ struct Shared {
     reuse_bytes: usize,
     clock: Arc<dyn Clock>,
     progress: AtomicU64,
+    /// Stage requests older than this are obsolete: a newer stage frame was completed, or the stage was cancelled.
+    /// Newer ones stay valid until then even when a newer demand replaced them, so a frame being built is finished.
+    stage_floor: AtomicU64,
     wake: Wake,
+    workers: usize,
+    /// The document's playable ticks, once a worker has seen its generation (0 before): frames built ahead stop there.
+    playable: AtomicU64,
     /// Woken with every completion, on the worker that completed: the paint worker listens here, so a finished frame
     /// reaches it without waiting for the interface's next turn or for its own timer.
     listener: Mutex<Option<Wake>>,
@@ -507,6 +597,9 @@ impl Frames {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 source: Some(source.clone()),
+                stage_ready: None,
+                building: Vec::new(),
+                speculating: 0,
                 demands: vec![None; SLOTS],
                 outcome: vec![Outcome::default(); SLOTS],
                 cache: Vec::with_capacity(SLOTS),
@@ -523,6 +616,9 @@ impl Frames {
             reuse_bytes: config.cache_bytes / config.workers.max(1),
             clock,
             progress: AtomicU64::new(0),
+            stage_floor: AtomicU64::new(0),
+            workers: config.workers,
+            playable: AtomicU64::new(0),
             wake,
         });
         for _ in 0..config.workers {
@@ -567,6 +663,21 @@ impl Frames {
         self.shared.epoch.store(epoch, Ordering::Release);
         self.revision = revision;
         self.resource_epoch = resource_epoch;
+        for slot in 0..SLOTS {
+            self.cancel_slot(slot);
+        }
+        self.flush();
+        Ok(())
+    }
+
+    /// The document was republished at the same revision with other content (a drag in progress): every ticket and
+    /// frame made so far is obsolete, as on a new revision.
+    pub fn republish(&mut self) -> Result<(), Error> {
+        if self.shared.closed.load(Ordering::Acquire) {
+            return Err(Error::Closed);
+        }
+        let epoch = self.shared.epoch.load(Ordering::Relaxed).checked_add(1).ok_or(Error::IdentityExhausted)?;
+        self.shared.epoch.store(epoch, Ordering::Release);
         for slot in 0..SLOTS {
             self.cancel_slot(slot);
         }
@@ -626,6 +737,33 @@ impl Frames {
         Ok(key)
     }
 
+    /// Builds the frames around `tick` ahead (and, with `playback`, the playhead and the next frame as playback draws
+    /// them), on a spare worker and below every other demand but onion skins,
+    /// previews and thumbnails: two before it and five after. A frame keeps its slot while it stays near the
+    /// playhead, so moving by one frame keeps what is being built. Stops at the document's last frame.
+    pub fn around(&mut self, tick: f64, inputs: Arc<Inputs>, playback: Option<Arc<Inputs>>) -> Result<(), Error> {
+        if !tick.is_finite() || tick < 0.0 || tick.fract() != 0.0 {
+            return Ok(());
+        }
+        let playable = self.shared.playable.load(Ordering::Acquire);
+        for offset in [1i64, -1, 2, 3, -2, 4, 5] {
+            let at = tick as i64 + offset;
+            if at < 0 || (playable > 0 && at as u64 >= playable) {
+                continue;
+            }
+            let slot = at.rem_euclid(AHEAD as i64) as u8;
+            self.request(Consumer::Nearby(slot), at as f64, inputs.clone())?;
+        }
+        if let Some(playback) = playback {
+            for (slot, at) in [(AHEAD, tick as u64), (AHEAD + 1, tick as u64 + 1)] {
+                if playable == 0 || at < playable {
+                    self.request(Consumer::Nearby(slot as u8), at as f64, playback.clone())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn cancel(&mut self, consumer: Consumer) -> Result<(), Error> {
         let slot = consumer.slot().ok_or(Error::InvalidRequest)?;
         self.cancel_slot(slot);
@@ -634,6 +772,10 @@ impl Frames {
     }
 
     fn cancel_slot(&mut self, slot: usize) {
+        if slot == 0 {
+            // Every stage request made so far is obsolete; the next one is newer than all of them.
+            self.shared.stage_floor.fetch_max(self.serial.saturating_add(1), Ordering::AcqRel);
+        }
         self.shared.tokens[slot].store(0, Ordering::Release);
         self.wanted[slot] = None;
         self.dirty[slot] = true;
@@ -651,17 +793,23 @@ impl Frames {
             (self.shared.wake)();
             return false;
         };
+        let mut queued = 0;
         for slot in 0..SLOTS {
             if self.dirty[slot] {
                 state.demands[slot] = self.wanted[slot].clone().map(|request| Demand {
                     request,
                     queued: true,
                 });
+                queued += usize::from(state.demands[slot].is_some());
                 self.dirty[slot] = false;
             }
         }
         drop(state);
-        self.shared.changed.notify_all();
+        // As many workers as there are new demands: waking the whole pool for one demand only makes the others
+        // contend for the queue the interface reads.
+        for _ in 0..queued.clamp(1, self.shared.workers) {
+            self.shared.changed.notify_one();
+        }
         true
     }
 
@@ -794,6 +942,10 @@ pub(crate) struct WorkerFrame {
     pub frame: FrameData,
     pub generation: Arc<Generation>,
     pub pictures: Option<styk_engine::Engine>,
+    /// From its request to its frame being complete on the scheduler (queue, snapshot and build).
+    pub latency: Duration,
+    /// The joint handles made with the frame, when its inputs asked for them.
+    pub handles: Option<Arc<styk_eval::picking::Handles>>,
 }
 
 impl WorkerTicket {
@@ -818,6 +970,37 @@ impl WorkerTicket {
     pub fn current(&self) -> bool {
         self.shared.current(&self.request)
     }
+    /// Whether a frame read for this ticket is still worth finishing: same revision, consumer not cancelled.
+    pub fn alive(&self) -> bool {
+        self.shared.alive(&self.request)
+    }
+    /// Why this ticket's own request failed, once it has. Never waits for the queue.
+    pub fn failure(&self) -> Option<Error> {
+        let state = self.shared.state.try_lock().ok()?;
+        let outcome = state.outcome[self.request.slot];
+        match outcome.status {
+            Status::Failed(error) if outcome.stamp == self.request.stamp && self.current() => Some(error),
+            _ => None,
+        }
+    }
+    /// The serial of the request, in the order requests were made.
+    pub fn stamp(&self) -> u64 {
+        self.request.stamp
+    }
+    /// The newest completed stage frame of this ticket's revision, which may be older than this ticket's own demand:
+    /// the stage shows it while the newer one is still being built. Never waits for the queue.
+    pub fn newest_stage(&self) -> Option<Self> {
+        let request = {
+            let state = self.shared.state.try_lock().ok()?;
+            let request = state.stage_ready.as_ref()?;
+            if state.outcome[0].stamp != request.stamp || state.outcome[0].status != Status::Ready {
+                return None;
+            }
+            request.clone()
+        };
+        (request.key.document == self.request.key.document && request.epoch == self.request.epoch && self.shared.current(&request))
+            .then(|| Self { shared: self.shared.clone(), request })
+    }
     pub fn key(&self) -> &Key {
         &self.request.key
     }
@@ -839,7 +1022,7 @@ impl WorkerTicket {
         if !self.current() {
             return Ok(None);
         }
-        let (frame, source) = {
+        let (frame, source, latency, handles) = {
             let Ok(state) = self.shared.state.try_lock() else {
                 return Ok(None);
             };
@@ -871,7 +1054,7 @@ impl WorkerTicket {
                 background: entry.frame.background,
                 ms: entry.frame.ms,
             };
-            (frame, state.source.clone())
+            (frame, state.source.clone(), entry.latency, entry.handles.clone())
         };
         let pictures = source.as_ref().and_then(|source| source.picture_engine());
         let generation = source
@@ -888,6 +1071,8 @@ impl WorkerTicket {
             frame,
             generation,
             pictures,
+            latency,
+            handles,
         }))
     }
 }
@@ -900,9 +1085,27 @@ impl Drop for Frames {
 
 impl Shared {
     fn current(&self, request: &Request) -> bool {
+        if request.slot == 0 {
+            return self.alive(request) && request.stamp >= self.stage_floor.load(Ordering::Acquire);
+        }
         !self.closed.load(Ordering::Acquire)
             && self.epoch.load(Ordering::Acquire) == request.epoch
             && self.tokens[request.slot].load(Ordering::Acquire) == request.stamp
+    }
+
+    /// Whether the request's revision is still the document's and its consumer was not cancelled: a frame read for it
+    /// is still worth finishing, even if a newer one was asked for since.
+    fn alive(&self, request: &Request) -> bool {
+        !self.closed.load(Ordering::Acquire)
+            && self.epoch.load(Ordering::Acquire) == request.epoch
+            && self.tokens[request.slot].load(Ordering::Acquire) != 0
+    }
+
+    /// A stage frame was completed: older stage requests still being built are no longer worth finishing.
+    fn supersede(&self, request: &Request) {
+        if request.slot == 0 {
+            self.stage_floor.fetch_max(request.stamp, Ordering::AcqRel);
+        }
     }
 
     fn notify(&self) {
@@ -968,13 +1171,14 @@ impl Shared {
         let (request, source, stale) = {
             let mut state = styk_doc::lock::spinning(&self.state);
             let stale = state.maintain(self);
+            let speculate = state.speculating < self.workers.saturating_sub(1);
             let next = state
                 .demands
                 .iter()
                 .enumerate()
                 .filter_map(|(slot, d)| {
                     d.as_ref()
-                        .filter(|d| d.queued)
+                        .filter(|d| d.queued && (speculate || d.request.priority != Priority::Nearby))
                         .map(|d| (d.request.priority, slot))
                 })
                 .min();
@@ -996,12 +1200,24 @@ impl Shared {
         {
             let mut state = styk_doc::lock::spinning(&self.state);
             if let Some(index) = state.find(&request) {
-                state.publish_ready(&request, index);
+                if state.publishes(&request) {
+                    state.publish_ready(&request, index);
+                    self.supersede(&request);
+                }
                 state.stats.cache_hits += 1;
                 drop(state);
                 self.notify();
                 return true;
             }
+            // The same frame is being built for another consumer (the stage asks for a frame built ahead): this
+            // demand waits for it, and `finish` answers it or queues it again.
+            if state.building.iter().any(|other| other.fingerprint == request.fingerprint && keys_equal(&other.key, &request.key)) {
+                return true;
+            }
+            if request.priority == Priority::Nearby {
+                state.speculating += 1;
+            }
+            state.building.push(request.clone());
             state.stats.inflight += 1;
         }
         let answer = source
@@ -1009,6 +1225,7 @@ impl Shared {
             .filter(|generation| generation.revision == request.key.revision)
             .ok_or(Error::RevisionUnavailable)
             .and_then(|generation| {
+                self.playable.store(u64::from(generation.playable_ticks()), Ordering::Release);
                 if request.key.tick >= f64::from(generation.playable_ticks()) {
                     return Err(Error::InvalidRequest);
                 }
@@ -1024,25 +1241,36 @@ impl Shared {
                 let Some(frame) = frame else {
                     return Ok(None);
                 };
+                let handles = builder.take_handles();
+                let handle_bytes = handles.as_ref().map_or(0, |h| h.handles.capacity() * std::mem::size_of::<styk_eval::picking::Handle>() + h.groups.capacity() * std::mem::size_of::<styk_eval::picking::Group>());
                 let bytes = styk_eval::drawlist::retained_bytes_checked(&frame.list)
                     .map_err(|_| Error::Accounting)?
+                    .checked_add(handle_bytes)
+                    .ok_or(Error::Accounting)?
                     .checked_add(std::mem::size_of::<Entry>())
                     .and_then(|bytes| bytes.checked_add(request.key.inputs.retained_bytes()))
                     .ok_or(Error::Accounting)?;
-                Ok(Some((frame, bytes)))
+                Ok(Some((frame, handles, bytes)))
             });
         self.finish(request, answer);
         true
     }
 
-    fn finish(&self, request: Request, answer: Result<Option<(FrameData, usize)>, Error>) {
+    fn finish(&self, request: Request, answer: Result<Option<(FrameData, Option<Arc<styk_eval::picking::Handles>>, usize)>, Error>) {
         let mut retired = Vec::new();
         let mut state = styk_doc::lock::spinning(&self.state);
         state.stats.inflight -= 1;
-        if !self.current(&request) {
+        state.unbuild(&request);
+        let waiters = state.waiters(&request, self);
+        if !self.current(&request) || !state.publishes(&request) {
             state.stats.discarded += 1;
+            // The frame is not kept: what waited for it is built on its own.
+            let requeued = state.requeue(&waiters);
             drop(state);
             drop(answer);
+            if requeued {
+                self.changed.notify_all();
+            }
             self.notify();
             return;
         }
@@ -1051,6 +1279,8 @@ impl Shared {
         retired.extend(state.maintain(self));
         if let Some(index) = state.find(&request) {
             state.publish_ready(&request, index);
+            self.supersede(&request);
+            state.answer(&waiters, index, self);
             state.stats.cache_hits += 1;
             drop(state);
             drop(retired);
@@ -1061,7 +1291,7 @@ impl Shared {
         let status = match answer {
             Err(error) => Status::Failed(error),
             Ok(None) => Status::Pending,
-            Ok(Some((frame, bytes))) => {
+            Ok(Some((frame, handles, bytes))) => {
                 state.stats.prepared += 1;
                 let limit = if request.priority == Priority::Playback {
                     self.lookahead_bytes
@@ -1128,6 +1358,7 @@ impl Shared {
                     retired.push(Entry {
                         key: request.key.clone(),
                         fingerprint: request.fingerprint,
+                        handles,
                         id: request.stamp,
                         epoch: request.epoch,
                         frame,
@@ -1147,6 +1378,7 @@ impl Shared {
                     state.cache.push(Entry {
                         key: request.key.clone(),
                         fingerprint: request.fingerprint,
+                        handles,
                         id: request.stamp,
                         epoch: request.epoch,
                         frame,
@@ -1157,19 +1389,26 @@ impl Shared {
                     });
                     let index = state.cache.len() - 1;
                     state.publish_ready(&request, index);
+                    self.supersede(&request);
+                    state.answer(&waiters, index, self);
                     Status::Ready
                 }
             }
         };
-        if status != Status::Ready {
+        // A stage build given up on keeps the stage frame completed before it on show.
+        if status != Status::Ready && !(request.slot == 0 && status == Status::Pending) {
             state.outcome[request.slot] = Outcome {
                 stamp: request.stamp,
                 status,
                 ready: None,
             };
         }
+        let requeued = status != Status::Ready && state.requeue(&waiters);
         drop(state);
         drop(retired);
+        if requeued {
+            self.changed.notify_all();
+        }
         self.notify();
     }
 }

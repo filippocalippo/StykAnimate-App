@@ -365,6 +365,12 @@ impl Documents {
         let (stamp, generation) = self.host.as_ref()?.published?;
         (self.active == Some(stamp.id) && self.matches(stamp)).then_some((stamp.id, stamp.revision, generation))
     }
+    /// The published document's content: its revision and the edit epoch it was published at. A drag edits the records
+    /// without a new revision; the epoch tells the stage its frames changed.
+    pub fn published_content(&self) -> Option<(DocumentId, u64, u64)> {
+        let (stamp, _) = self.host.as_ref()?.published?;
+        (self.active == Some(stamp.id) && self.matches(stamp)).then_some((stamp.id, stamp.revision, stamp.epoch))
+    }
     pub fn successor(&self, id: DocumentId) -> Option<DocumentId> { self.recent.iter().copied().find(|other| *other != id) }
     pub fn neighbour(&self, step: isize) -> Option<DocumentId> {
         let at = self.tabs.iter().position(|tab| Some(tab.id) == self.active)?;

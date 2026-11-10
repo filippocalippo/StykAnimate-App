@@ -114,6 +114,27 @@ compositor. Both windowed and headless creation try the engine's `native_gpu`
 backend/compiler descriptors, including fallback after device negotiation fails.
 iced still owns surface, device, features and limits. See `vendor/iced/VENDOR.md`.
 
+## Pipelining, handles and drags (2026-11-10)
+
+- The paint worker no longer waits for the interface to take a picture: it publishes into the one `ready` slot, and a
+  picture the interface never took comes back to it for reuse (three outputs rotate). It publishes a picture when it
+  is submitted, since the interface draws it on the same queue, and then waits for the GPU before painting anything
+  else. Picture decoders wake it (`Engine::listen_pictures`).
+- `Surface::request` sends every demand at once and asks for the frames around the tick when not playing.
+- The picture carries its joint handles and the matrix it was painted with; `Surface::marks` places the handles with
+  that matrix, so a front end drawing them in the stage's pass right after the picture cannot show them a frame apart
+  (the Rune front end: `trials/rune/src/marks.rs`, beside the canvas backing). No handles while playing; none for
+  figures the pick leaves out (hidden or locked layers, outside the layer focus).
+- A press goes to `tools`: its pick selects; if the button is still down, a joint is posed by the session on every
+  move (`poseJoint`) and the stage draws the session's frame on show (`Surface::set_shown`), and figures are drawn
+  moved (`Surface::set_translations`) and committed on release (`moveSelection` from the start, `commitDrag`). What a
+  drag drew ends with the revision that holds the edit (`release_translations`).
+- Editing shows the canvas itself; only playback looks through the scene camera. A new stage opens on the
+  document's playhead.
+- The header's switches are the stage's (`Event::Switch`); the rail's tools are `Event::Tool` and the registry's
+  `tool-select`, `tool-pose`, `tool-hand`; the zoom commands (`zoom-in`, `zoom-out`, `zoom-reset`, `zoom-25`..`200`)
+  are stage events.
+
 ## Automation and verification
 
 The shared K-shell `styk_core::automation` parser owns the line-oriented

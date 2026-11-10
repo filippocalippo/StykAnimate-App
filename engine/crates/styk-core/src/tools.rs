@@ -16,6 +16,13 @@ struct Request { press: Press, source: Arc<dyn FrameDocument>, records: Value }
 impl std::ops::Deref for Request { type Target = Press; fn deref(&self) -> &Press { &self.press } }
 struct Reply { serial: u64, key: Key, modifiers: Modifiers, hit: Result<Option<(u32, i32)>, Msg> }
 
+/// A press on the stage, from Down to Up: once its pick names a joint or a figure, the press drags it.
+struct Gesture { pointer: u32, start: [f64; 2], last: [f64; 2], held: bool, drag: Option<Drag> }
+/// A joint is posed by the session on every move; figures are drawn moved by the stage until the release commits the
+/// move, as today's app does. Either is one history entry, from `beginDrag` to `commitDrag`.
+struct Drag { document: DocumentId, kind: DragKind, start: [f64; 2], moved: bool }
+enum DragKind { Joint, Figures(Vec<u32>) }
+
 /// One submitted query and one latest waiting press. Superseding input invalidates by event identity.
 pub struct Tools {
     lane: Option<Worker<Request, Reply>>,
@@ -26,6 +33,16 @@ pub struct Tools {
     waiting: Option<Press>,
     submitted: bool,
     ready: Option<Reply>,
+    gesture: Option<Gesture>,
+    /// The serial of the last session frame handed to the stage.
+    shown: u64,
+    tool: crate::stage::Tool,
+}
+
+impl Tools {
+    /// The rail's tool. Only Select and pose picks and drags; Pan is the stage's navigation; the Tweener's drag is not built.
+    pub fn tool(&self) -> crate::stage::Tool { self.tool }
+    pub fn set_tool(&mut self, tool: crate::stage::Tool) { self.tool = tool; }
 }
 
 impl Tools {
@@ -33,7 +50,7 @@ impl Tools {
         Self::start_query(spawner, wake, pick)
     }
     fn start_query(spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>, query: impl FnMut(Request) -> Reply + Send + 'static) -> Result<Self, SpawnError> {
-        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None })
+        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select })
     }
     pub fn cancel(&mut self) {
         if let Some((_, cancel)) = self.current.take() { cancel.cancel(); }
@@ -42,10 +59,32 @@ impl Tools {
     pub fn cancel_pointer(&mut self, pointer: Option<u32>) { if pointer.is_none() || pointer == self.pointer { self.cancel(); } }
     pub fn pending(&self) -> bool { self.waiting.is_some() || self.submitted || self.ready.is_some() }
 
-    pub fn pointer(&mut self, pointer: Pointer, documents: &Documents, surface: &Surface, view_state: &crate::view_state::ViewState) -> Result<(), Msg> {
-        if pointer.phase == PointerPhase::Cancel { self.cancel_pointer(Some(pointer.id)); return Ok(()); }
-        if pointer.phase != PointerPhase::Down || pointer.button != Button::Left { return Ok(()); }
+    /// Whether a press is dragging a joint or figures now.
+    pub fn dragging(&self) -> bool { self.gesture.as_ref().is_some_and(|gesture| gesture.drag.is_some()) }
+
+    pub fn pointer(&mut self, pointer: Pointer, documents: &mut Documents, surface: &Surface, view_state: &crate::view_state::ViewState, session: &mut answers::Session) -> Result<(), Msg> {
+        if pointer.phase == PointerPhase::Cancel {
+            self.cancel_pointer(Some(pointer.id));
+            if self.gesture.as_ref().is_some_and(|gesture| gesture.pointer == pointer.id) { self.abort(documents, surface, session); }
+            return Ok(());
+        }
+        if pointer.phase == PointerPhase::Move || pointer.phase == PointerPhase::Up {
+            let Some(gesture) = self.gesture.as_mut().filter(|gesture| gesture.pointer == pointer.id) else { return Ok(()); };
+            gesture.last = pointer.point;
+            if pointer.phase == PointerPhase::Up { gesture.held = false; }
+            let result = self.apply(documents, surface, session);
+            if pointer.phase == PointerPhase::Up {
+                let finished = self.finish(documents, surface, session);
+                // A press whose pick has not answered yet still selects when it does, without dragging.
+                if self.gesture.as_ref().is_some_and(|gesture| gesture.drag.is_some() || !self.pending()) { self.gesture = None; }
+                return result.and(finished);
+            }
+            return result;
+        }
+        if pointer.phase != PointerPhase::Down || pointer.button != Button::Left || self.tool != crate::stage::Tool::Select { return Ok(()); }
         self.cancel();
+        if self.gesture.is_some() { self.abort(documents, surface, session); }
+        self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None });
         self.pointer = Some(pointer.id);
         let document = documents.active().ok_or_else(unavailable)?;
         let view = document.view().map_err(|_| unavailable())?;
@@ -98,7 +137,90 @@ impl Tools {
         let mut options = styk_doc::Obj::new();
         options.set("toggle", Value::Bool(toggle)); options.set("add", Value::Bool(!toggle && add));
         answers::call(documents, id, "select", &[uid, Value::Num(if toggle { -1. } else { f64::from(joint) }), Value::object(options)], session)?;
+        // A press released before its pick answered was a click: it selects and drags nothing.
+        if self.gesture.as_ref().is_some_and(|gesture| !gesture.held) { self.gesture = None; }
+        if let (Some((_, joint)), false, Some(surface)) = (hit, toggle, surface) {
+            self.begin(id, joint, documents, surface, session)?;
+        }
         Ok(true)
+    }
+
+    /// The press's pick named a joint or a figure and the button is still down: the drag begins, and catches up with
+    /// the pointer if it already moved.
+    fn begin(&mut self, document: DocumentId, joint: i32, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) -> Result<(), Msg> {
+        let Some(gesture) = self.gesture.as_ref().filter(|gesture| gesture.held && gesture.drag.is_none()) else { return Ok(()); };
+        let Some(start) = document_point(surface, gesture.start) else { return Ok(()); };
+        let kind = if joint >= 0 {
+            answers::call(documents, document, "beginDrag", &[Value::str("Pose joint")], session)?;
+            DragKind::Joint
+        } else {
+            answers::call(documents, document, "beginTranslationDrag", &[Value::str("Move connected figures")], session)?;
+            let uids = documents.active().and_then(|doc| doc.view().ok()).map(|view| view.selection.uids.clone()).unwrap_or_default();
+            DragKind::Figures(uids)
+        };
+        if let Some(gesture) = self.gesture.as_mut() {
+            gesture.drag = Some(Drag { document, kind, start, moved: false });
+        }
+        self.apply(documents, surface, session)
+    }
+
+    /// The drag follows the pointer: a joint is posed by the session, figures are drawn moved by the stage.
+    fn apply(&mut self, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) -> Result<(), Msg> {
+        let Some(gesture) = self.gesture.as_mut() else { return Ok(()); };
+        let Some(drag) = gesture.drag.as_mut() else { return Ok(()); };
+        let (Some(point), Some(view)) = (document_point(surface, gesture.last), surface.view()) else { return Ok(()); };
+        if point == drag.start && !drag.moved { return Ok(()); }
+        drag.moved = true;
+        match &drag.kind {
+            DragKind::Joint => {
+                let mut options = styk_doc::Obj::new();
+                options.set("snapTolerance", Value::Num(6.0 / view.zoom));
+                options.set("pixel", Value::Num(1.0 / view.zoom));
+                let mut anchor = styk_doc::Obj::new();
+                anchor.set("x", Value::Num(drag.start[0])); anchor.set("y", Value::Num(drag.start[1]));
+                options.set("anchor", Value::object(anchor));
+                let document = drag.document;
+                answers::call(documents, document, "poseJoint", &[Value::Num(point[0]), Value::Num(point[1]), Value::object(options)], session)?;
+                // The stage draws the session's posed frame at once; the document holds the pose when the drag commits.
+                if let Some(shown) = documents.shown_scene(document) {
+                    self.shown = self.shown.wrapping_add(1);
+                    surface.set_shown(Some(crate::engine::Shown { serial: self.shown, prepared: shown.prepared.clone(), frame: shown.frame.clone(), scene: shown.scene.clone() }));
+                }
+            }
+            DragKind::Figures(uids) => {
+                let delta = [point[0] - drag.start[0], point[1] - drag.start[1]];
+                surface.set_translations(uids.iter().map(|&uid| (uid, delta)).collect());
+            }
+        }
+        Ok(())
+    }
+
+    /// The button went up: the drag is committed as one history entry.
+    fn finish(&mut self, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) -> Result<(), Msg> {
+        let Some(drag) = self.gesture.as_mut().and_then(|gesture| gesture.drag.take()) else { return Ok(()); };
+        if let DragKind::Joint = &drag.kind && drag.moved { surface.release_translations(); }
+        if let DragKind::Figures(_) = &drag.kind {
+            let point = self.gesture.as_ref().and_then(|gesture| document_point(surface, gesture.last));
+            if let (true, Some(point)) = (drag.moved, point) {
+                let mut options = styk_doc::Obj::new();
+                options.set("fromStart", Value::Bool(true));
+                let moved = answers::call(documents, drag.document, "moveSelection", &[Value::Num(point[0] - drag.start[0]), Value::Num(point[1] - drag.start[1]), Value::object(options)], session);
+                if moved.is_err() { surface.set_translations(Vec::new()); }
+                moved?;
+            }
+            // The offsets end with the revision that holds the move, so no frame shows the figures twice.
+            surface.release_translations();
+        }
+        answers::call(documents, drag.document, "commitDrag", &[], session).map(drop)
+    }
+
+    /// The press ended without a release (the pointer was lost, the window blurred): the drag is undone.
+    pub fn abort(&mut self, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) {
+        let Some(gesture) = self.gesture.take() else { return; };
+        if let Some(drag) = gesture.drag {
+            match drag.kind { DragKind::Figures(_) => surface.set_translations(Vec::new()), DragKind::Joint => surface.set_shown(None) }
+            let _ = answers::call(documents, drag.document, "cancelDrag", &[], session);
+        }
     }
 }
 
@@ -107,6 +229,11 @@ impl Drop for Tools {
         self.cancel();
         if let Some(lane) = self.lane.take() { lane.shutdown(Box::new(std::mem::take(&mut self.retired))); }
     }
+}
+
+/// A point of the stage in document units, as the view on show places the canvas.
+fn document_point(surface: &Surface, point: [f64; 2]) -> Option<[f64; 2]> {
+    Some(surface.view()?.stage_to_document(point, surface.canvas()?, None))
 }
 
 fn unavailable() -> Msg { Msg::new("errors.editorSessions.finishTheCurrentOperationFirst") }

@@ -34,6 +34,46 @@ pub struct Options {
     pub translations: Vec<(u32, [f64; 2])>,
     /// Far to near, as in the engine's onion composition. Camera mode hides onions.
     pub onions: Vec<Onion>,
+    /// The frame an editing session shows (a gesture in progress), drawn instead of the document at the tick.
+    pub shown: Option<Shown>,
+    /// The handles to make with the frame ([`FrameBuilder::take_handles`]); `None` makes none.
+    pub handles: Option<HandleRequest>,
+}
+
+/// The joint handles to place over a frame (`styk_eval::picking::handles`), made from the same frame and scene as its draw
+/// list so the two always agree. Radii are at a zoom of 1; the stage scales them to its view.
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
+pub struct HandleRequest {
+    pub selected_uid: Option<u32>,
+    pub selected_uids: Vec<u32>,
+    pub selected_joint: i32,
+    pub show_unselected: bool,
+    /// Layers whose figures take no presses (locked): their handles are not shown, as the stage's pick skips them.
+    pub locked_layers: Vec<String>,
+    /// When a layer focus is on, the only layers whose handles show.
+    pub focus_layers: Option<Vec<String>>,
+}
+
+/// An editing session's frame on show and the scene built from it (`styk_edit::ShownScene`), for the views it was made
+/// against. Used only while those are the generation's; the serial is its identity in a frame's key.
+#[derive(Clone)]
+pub struct Shown {
+    pub serial: u64,
+    pub prepared: Arc<styk_eval::eval::Prepared>,
+    pub frame: Arc<styk_eval::eval::Frame>,
+    pub scene: Arc<Scene>,
+}
+
+impl PartialEq for Shown {
+    fn eq(&self, other: &Self) -> bool {
+        self.serial == other.serial
+    }
+}
+
+impl std::fmt::Debug for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shown").field("serial", &self.serial).finish()
+    }
 }
 
 impl Default for Options {
@@ -46,6 +86,8 @@ impl Default for Options {
             background: None,
             translations: Vec::new(),
             onions: Vec::new(),
+            shown: None,
+            handles: None,
         }
     }
 }
@@ -59,6 +101,7 @@ pub struct FrameBuilder {
     memory: BuildMemory,
     scene: Option<Scene>,
     encoded: EncodeMemory,
+    handles: Option<Arc<styk_eval::picking::Handles>>,
 }
 
 impl FrameBuilder {
@@ -67,6 +110,11 @@ impl FrameBuilder {
     pub fn retained_bytes(&self) -> usize {
         self.memory.retained_bytes().saturating_add(self.scene.as_ref().map_or(0, |s| s.retained_bytes))
             .saturating_add(self.encoded.retained_bytes_checked().unwrap_or(usize::MAX))
+    }
+
+    /// The handles made with the last frame [`FrameBuilder::prepare`] returned, when its options asked for them.
+    pub fn take_handles(&mut self) -> Option<Arc<styk_eval::picking::Handles>> {
+        self.handles.take()
     }
 
     pub fn release_over(&mut self, bytes: usize) {
@@ -117,11 +165,21 @@ impl FrameBuilder {
         }
         let prepared = &generation.prepared;
         let doc = &prepared.doc;
-        let frame = prepared.evaluate(tick);
+        // A session's frame on show, typed and built, is drawn as it is: only what its gesture moved was built again.
+        let shown = options.shown.as_ref().filter(|shown| Arc::ptr_eq(&shown.prepared, prepared));
+        let evaluated;
+        let frame: &styk_eval::eval::Frame = match shown {
+            Some(shown) => &shown.frame,
+            None => {
+                evaluated = prepared.evaluate(tick);
+                &evaluated
+            }
+        };
         if cancelled() {
             return None;
         }
-        if reuse {
+        if shown.is_some() {
+        } else if reuse {
             match &self.scene {
                 Some(previous) => {
                     if let Some(scene) =
@@ -135,11 +193,50 @@ impl FrameBuilder {
         } else {
             self.scene = Some(build(doc, &frame));
         }
-        let scene = self.scene.as_ref()?;
+        let scene: &Scene = match shown {
+            Some(shown) => &shown.scene,
+            None => self.scene.as_ref()?,
+        };
         if cancelled() {
             return None;
         }
         let hidden = crate::frames::hidden_slots(generation, &frame, &options.hidden_uids);
+        self.handles = options.handles.as_ref().and_then(|request| {
+            use std::collections::HashSet;
+            // The same figures the stage's pick leaves out (`styk_core::tools`): hidden layers, locked layers, layers
+            // outside the focus.
+            let mut hidden: HashSet<u32> = options.hidden_uids.iter().copied().collect();
+            let mut locked: HashSet<u32> = HashSet::new();
+            if let Some(layers) = &doc.layers {
+                for object in &frame.objects {
+                    let layer = layers.layer_of(object.uid);
+                    if layers.hidden.iter().any(|id| id == layer) {
+                        hidden.insert(object.uid);
+                    }
+                    if request.locked_layers.iter().any(|id| id == layer) || request.focus_layers.as_ref().is_some_and(|focus| !focus.iter().any(|id| id == layer)) {
+                        locked.insert(object.uid);
+                    }
+                }
+            }
+            let selected: HashSet<u32> = request.selected_uids.iter().copied().collect();
+            let handle_options = styk_eval::picking::HandleOptions {
+                selected_uid: request.selected_uid,
+                selected_uids: Some(&selected),
+                selected_joint: request.selected_joint,
+                hidden_uids: Some(&hidden),
+                locked_uids: Some(&locked),
+                show_unselected: request.show_unselected,
+                ..Default::default()
+            };
+            let mut handles = styk_eval::picking::handles(scene, frame, &handle_options).ok()?;
+            // A figure drawn moved by a drag carries its handles with it.
+            for handle in &mut handles.handles {
+                if let Some((_, offset)) = options.translations.iter().find(|(uid, _)| *uid == handle.uid) {
+                    handle.point = [handle.point[0] + offset[0], handle.point[1] + offset[1]];
+                }
+            }
+            Some(Arc::new(handles))
+        });
         let moved: Vec<_> = options
             .translations
             .iter()

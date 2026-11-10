@@ -77,6 +77,80 @@ pub enum Event {
     Blur,
     /// Show this tick of the animation.
     Frame(f64),
+    /// One of the stage header's switches was turned on or off.
+    Switch(Switch, bool),
+    /// A rail tool became the tool.
+    Tool(Tool),
+}
+
+/// The Animate rail's tools (today's `RAIL_TOOLS.animate` after the +): Select and pose, the Tweener, Pan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Select,
+    Tweener,
+    Hand,
+}
+
+/// The stage header's switches (today's `Joints`, `Paths`, `Grid`, `Effects`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    Joints,
+    Paths,
+    Grid,
+    Effects,
+}
+
+/// What the switches are: the joint handles, the motion paths, the grid over the canvas and the effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Switches {
+    pub joints: bool,
+    pub paths: bool,
+    pub grid: bool,
+    pub effects: bool,
+}
+
+impl Default for Switches {
+    fn default() -> Switches {
+        Switches { joints: true, paths: false, grid: false, effects: true }
+    }
+}
+
+impl Switches {
+    pub fn get(self, switch: Switch) -> bool {
+        match switch {
+            Switch::Joints => self.joints,
+            Switch::Paths => self.paths,
+            Switch::Grid => self.grid,
+            Switch::Effects => self.effects,
+        }
+    }
+    pub fn set(&mut self, switch: Switch, on: bool) {
+        match switch {
+            Switch::Joints => self.joints = on,
+            Switch::Paths => self.paths = on,
+            Switch::Grid => self.grid = on,
+            Switch::Effects => self.effects = on,
+        }
+    }
+}
+
+/// A joint handle over the picture on show, placed at that picture's view (logical stage pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub at: [f32; 2],
+    pub radius: f32,
+    /// Its colour (today's `PIVOT_HANDLE_COLORS`).
+    pub color: [u8; 3],
+    /// The joint or figure is selected.
+    pub selected: bool,
+    /// A connector, drawn as a diamond.
+    pub connector: bool,
+    /// An IK joint, drawn with a blue ring.
+    pub ik: bool,
+    /// The figure and the joint it stands for (-1: the figure itself).
+    pub uid: u32,
+    pub joint: i32,
 }
 
 /// What an event came to, for the owner that routes input the stage does not keep.

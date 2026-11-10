@@ -135,8 +135,7 @@ The Electron app's recorded figures for the same scene (`perf/baseline`, branch 
 the median and 44 ms at the 95th percentile, 1,697 MiB settled. The native application holds 437 MB with the scene
 open and uses no CPU at rest.
 
-Not done: two pictures in flight at once (one being painted while the next frame is built for a second scheduler
-slot), which would show a picture on every turn when painting fits in one; `styk-probe --pace 6.9` is the gate for it.
+Pipelining is now built (next section).
 
 ## The application on Rune
 
@@ -154,3 +153,26 @@ core's view models.
   commands.
 - **No motion** except what a control needs to answer: every press, scrub and switch lands on its frame.
 - The joint handles over the stage are not there: that work is on the paused branch `t3/stage-tools`.
+
+## Pipelining (2026-11-10, branch `port/stage`)
+
+A frame being built is finished when a newer one is asked for, the paint worker paints the newest finished frame
+without waiting for the interface to take the last, publishes at submission, and spare workers build the frames
+around the one on show ([frames.md](frames.md), [stage.md](stage.md)). `styk-probe --pace 6.9` on the heavy scene;
+the probe counts the input's own turn, so 2 turns is a picture on show at the very next refresh (≈7 ms at 144 Hz).
+The previous build was run interleaved with the new one under the same load.
+
+| | Before | After |
+| --- | --- | --- |
+| Scrub, turns showing a new frame | 36 to 46% | 96 to 99% |
+| One seek, to the picture on show | 2 turns, p95 3 to 4 | 2 turns, p95 2 (≈15 ms incl. the input's own turn) |
+| A random jump (the stage asked directly) | 3 turns | 2 turns |
+| Pan, zoom | not measured | 2 turns, p95 2; a new view on 119 to 120 of 120 turns panning every turn |
+| Drag a joint, drag a figure | not built | 2 turns, p95 2; one history entry per gesture |
+| Playback while panning every turn, turns the view moved | 160 to 184 of 385 | 384 to 401 of 390 to 401 |
+| Playback at 21 fps, pictures of 63 | 52 to 63 | 63 |
+| Open to first picture | 3.4 to 5.9 s (loaded machine) | 2.2 to 3.7 s; 1.1 s on a quiet machine |
+
+Where a random jump's time goes (quiet machine): its frame is built in about 4 ms, painted and submitted in about
+1 ms, and shown at the next refresh. The open is the engine's decode (~0.7 s), editor preparation (~0.7 s) and typed
+views (~0.5 s), now with the engine's second worker helping.

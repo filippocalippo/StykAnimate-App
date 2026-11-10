@@ -59,14 +59,24 @@ struct Inner {
     scene: SceneOptions,
     /// The host's demand is not yet known to the painter (a view, size, tick or painter changed).
     dirty: bool,
-    /// When the picture now being painted was asked for, in milliseconds. While one is on its way a newer demand
-    /// waits its turn (the newest only), so every picture that is started is shown.
-    inflight: Option<f64>,
+    /// When the oldest demand not yet on show was made, on the stage's clock, in milliseconds: what the developer
+    /// tools read as the time from a demand to its picture.
+    asked: Option<f64>,
     status: PaintStatus,
     closed: bool,
     transport: Option<crate::timeline::transport::Demand>,
     encoded: Option<crate::timeline::transport::Demand>,
     submitted: Option<crate::timeline::transport::Demand>,
+    /// The figures a drag moves, drawn moved by these offsets until the document holds the move: cleared by the next
+    /// revision once the drag let go of them ([`Surface::release_translations`]), so no frame shows them twice or not at all.
+    release_translations: bool,
+    /// The edit epoch of the records the frames are made from.
+    epoch: u64,
+    switches: super::Switches,
+    /// Playback is running (from its first frame to `end_transport`).
+    playing: bool,
+    /// The document's selection, for the handles: the figure, the figures, the joint; its locked layers and focus.
+    selection: (Option<u32>, Vec<u32>, i32, Vec<String>, Option<Vec<String>>),
     #[cfg(feature = "testing")]
     calls: Vec<Call>,
 }
@@ -114,14 +124,20 @@ impl Surface {
                 tick: 0.0,
                 quality: 1.0,
                 samples: 4,
-                scene: SceneOptions::default(),
+                // Editing shows the canvas itself; only playback looks through the scene camera (`transport_frame`).
+                scene: SceneOptions { camera: false, clip_to_canvas: false, ..SceneOptions::default() },
                 dirty: true,
-                inflight: None,
+                asked: None,
                 status: PaintStatus::Pending,
                 closed: false,
                 transport: None,
                 encoded: None,
                 submitted: None,
+                release_translations: false,
+                epoch: 0,
+                switches: super::Switches::default(),
+                playing: false,
+                selection: (None, Vec::new(), -1, Vec::new(), None),
                 #[cfg(feature = "testing")]
                 calls: Vec::new(),
             }),
@@ -135,7 +151,7 @@ impl Surface {
         self.with(|inner| Measures {
             frames: inner.host.frames().stats(),
             paint_ms: inner.painter.as_ref().and_then(|painter| painter.paint_ms()),
-            asked: inner.inflight,
+            asked: inner.asked,
             now: inner.clock.now().as_secs_f64() * 1000.0,
             status: inner.status.clone(),
             painter: inner.painter.is_some(),
@@ -175,7 +191,13 @@ impl Surface {
     /// Playback metadata only. The frame scheduler retains and prepares every lookahead packet.
     pub fn prepare_playback(&self, start: u32, range: std::ops::Range<u32>, looping: bool, startup: bool, fps: f64) -> Result<bool, frames::Error> {
         self.with(|inner| {
-            let mut scene = inner.scene.clone(); scene.camera = true; scene.clip_to_canvas = true;
+            if !inner.playing {
+                // Playback has its own lookahead: the frames built around a still playhead stop taking workers.
+                inner.playing = true;
+                inner.handle_request();
+                for slot in 0..frames::NEARBY { let _ = inner.host.frames_mut().cancel(frames::Consumer::Nearby(slot as u8)); }
+            }
+            let mut scene = inner.scene.clone(); scene.camera = true; scene.clip_to_canvas = true; scene.handles = None;
             let frames = inner.host.frames_mut();
             frames.lookahead(start, range.clone(), looping, frames::LOOKAHEAD, frames::Config::default().lookahead_bytes, Arc::new(frames::Inputs { scene }))?;
             let mut compile = 0.;
@@ -201,6 +223,12 @@ impl Surface {
     pub fn transport_frame(&self, demand: crate::timeline::transport::Demand) {
         self.with(|inner| {
             inner.transport = Some(demand); inner.scene.camera = true; inner.scene.clip_to_canvas = true;
+            if !inner.playing {
+                // Playback has its own lookahead: the frames built around a still playhead stop taking workers.
+                for slot in 0..frames::NEARBY { let _ = inner.host.frames_mut().cancel(frames::Consumer::Nearby(slot as u8)); }
+            }
+            inner.playing = true;
+            inner.handle_request();
             inner.tick = demand.tick; inner.dirty = true; inner.request();
         });
     }
@@ -213,21 +241,97 @@ impl Surface {
         self.with(|inner| {
             inner.transport = None; inner.encoded = None; inner.submitted = None;
             inner.quality = 1.; inner.samples = 4; inner.scene.camera = false; inner.scene.clip_to_canvas = false;
+            inner.playing = false;
+            inner.handle_request();
             for slot in 0..frames::LOOKAHEAD { let _ = inner.host.frames_mut().cancel(frames::Consumer::Playback(slot as u8)); }
             inner.dirty = true;
         });
     }
-    /// The document was republished. A republication of the revision on show (the playhead moved, nothing was edited)
-    /// changes no frame: the picture on its way stays valid and nothing is asked again.
-    pub fn revise(&self, revision: u64) {
+    /// The document was republished at `revision`, with its records as they were at edit `epoch`. A republication of
+    /// the content on show (the playhead moved, nothing was edited) changes no frame: the picture on its way stays valid
+    /// and nothing is asked again. A drag edits the records without a new revision: a new epoch is new frames.
+    pub fn revise(&self, revision: u64, epoch: u64) {
         self.with(|inner| {
-            if inner.host.frames().revision() == revision {
+            if inner.host.frames().revision() == revision && inner.epoch == epoch {
                 return;
             }
-            let _ = inner.host.frames_mut().revise(revision, 0);
+            if inner.host.frames().revision() == revision {
+                let _ = inner.host.frames_mut().republish();
+            } else {
+                let _ = inner.host.frames_mut().revise(revision, 0);
+            }
+            inner.epoch = epoch;
             inner.dirty = true;
-            inner.inflight = None;
+            if std::mem::take(&mut inner.release_translations) {
+                inner.scene.translations.clear();
+                inner.scene.shown = None;
+            }
         });
+    }
+
+    /// Draws these figures moved by these offsets in document units (a figure drag before it is committed): a new frame,
+    /// no document edit. An empty list ends the preview at once.
+    pub fn set_translations(&self, translations: Vec<(u32, [f64; 2])>) {
+        self.with(|inner| {
+            inner.release_translations = false;
+            if inner.scene.translations != translations {
+                inner.scene.translations = translations;
+                inner.dirty = true;
+                inner.request();
+            }
+        });
+    }
+
+    /// Draws the editing session's frame on show (a joint being posed) instead of the document at the playhead.
+    pub fn set_shown(&self, shown: Option<crate::engine::Shown>) {
+        self.with(|inner| {
+            inner.release_translations = false;
+            if inner.scene.shown != shown {
+                inner.scene.shown = shown;
+                inner.dirty = true;
+                inner.request();
+            }
+        });
+    }
+
+    /// The drag was committed: what it drew moved (offsets, the session's frame) ends with the next revision, the one
+    /// that holds the edit, so no frame shows it twice or not at all.
+    pub fn release_translations(&self) {
+        self.with(|inner| inner.release_translations = !inner.scene.translations.is_empty() || inner.scene.shown.is_some());
+    }
+
+    /// The document's selection, which the handles show.
+    /// `locked` and `focus` are the layers whose figures take no presses (as the pick has them): no handles there.
+    pub fn set_selection(&self, uid: Option<u32>, uids: &[u32], joint: i32, locked: &[String], focus: Option<&[String]>) {
+        self.with(|inner| {
+            if inner.selection.0 != uid || inner.selection.1 != uids || inner.selection.2 != joint || inner.selection.3 != locked || inner.selection.4.as_deref() != focus {
+                inner.selection = (uid, uids.to_vec(), joint, locked.to_vec(), focus.map(<[String]>::to_vec));
+                if inner.handle_request() {
+                    inner.request();
+                }
+            }
+        });
+    }
+
+    /// The frame of the animation the stage asks for (the picture follows it).
+    pub fn tick(&self) -> Option<f64> {
+        self.with(|inner| inner.tick)
+    }
+
+    /// The header's switches as they are.
+    pub fn switches(&self) -> super::Switches {
+        self.with(|inner| inner.switches).unwrap_or_default()
+    }
+
+    /// The joint handles over the picture on show, placed at that picture's view, so they never lag the figures they
+    /// belong to. None while the picture is a camera view (playback) or the Joints switch is off.
+    pub fn marks(&self) -> Vec<super::Mark> {
+        self.with(|inner| inner.painter.as_ref().and_then(Painter::marks)).flatten().unwrap_or_default()
+    }
+
+    /// The canvas in document units.
+    pub fn canvas(&self) -> Option<[u32; 2]> {
+        self.with(|inner| inner.host.canvas())
     }
 
     /// Runs one event. Navigation changes the view and demands the frame it needs.
@@ -323,6 +427,11 @@ impl Surface {
         self.with(|inner| inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.tick)).flatten()
     }
 
+    /// How long the picture on show took to build and to paint, in milliseconds (the probe's breakdown).
+    pub fn timings(&self) -> Option<[f64; 7]> {
+        self.with(|inner| inner.painter.as_ref().and_then(Painter::timings)).flatten()
+    }
+
     /// Whether the picture on show answers the newest demand.
     pub fn ready(&self) -> bool {
         self.status() == PaintStatus::Ready
@@ -378,10 +487,26 @@ pub struct Gpu<'a> {
     pub format: wgpu::TextureFormat,
 }
 
-/// How long a picture may be on its way before a newer demand stops waiting for it.
-const STALLED_MS: f64 = 250.0;
-
 impl Inner {
+    /// Asks for the handles the switches and the selection call for. True when that changed the demand.
+    fn handle_request(&mut self) -> bool {
+        // No handles while playing, as today.
+        let request = (self.switches.joints && !self.playing).then(|| crate::engine::HandleRequest {
+            selected_uid: self.selection.0,
+            selected_uids: self.selection.1.clone(),
+            selected_joint: self.selection.2,
+            show_unselected: true,
+            locked_layers: self.selection.3.clone(),
+            focus_layers: self.selection.4.clone(),
+        });
+        if self.scene.handles == request {
+            return false;
+        }
+        self.scene.handles = request;
+        self.dirty = true;
+        true
+    }
+
     fn now_ms(&self) -> f64 {
         self.clock.now().as_secs_f64() * 1000.0
     }
@@ -437,6 +562,21 @@ impl Inner {
                 self.host.cancel_gestures();
                 Ok(())
             }
+            Event::Tool(tool) => {
+                self.navigation.pan_tool = tool == super::Tool::Hand;
+                outcome.changed = true;
+                Ok(())
+            }
+            Event::Switch(switch, on) => {
+                if self.switches.get(switch) != on {
+                    self.switches.set(switch, on);
+                    self.scene.effects = self.switches.effects;
+                    self.handle_request();
+                    self.dirty = true;
+                    outcome.changed = true;
+                }
+                Ok(())
+            }
             Event::Frame(tick) => {
                 if !tick.is_finite() || tick < 0.0 {
                     return Err(Error::Invalid);
@@ -478,24 +618,28 @@ impl Inner {
         }
         #[cfg(feature = "testing")]
         self.calls.push(Call::Request);
-        // One picture at a time, the newest demand next. A demand that replaced the one being painted on every input
-        // would never let a picture finish while the inputs keep coming. A picture that takes implausibly long (its
-        // frame was dropped under it) no longer holds the next one back.
-        let now = self.now_ms();
-        if self.painter.is_some() && self.inflight.is_some_and(|since| now - since < STALLED_MS) {
-            self.dirty = true;
+        self.handle_request();
+        // Every demand goes out at once: the frame scheduler finishes a frame it is building even when a newer one
+        // is asked for, and the paint worker paints the newest finished frame while the next is being built.
+        let Some(key) = self.fault.is_none().then(|| self.host.request(self.tick, self.quality, self.samples, self.scene.clone()).ok()).flatten() else {
             return;
-        }
-        if self.fault.is_some() || self.host.request(self.tick, self.quality, self.samples, self.scene.clone()).is_err() {
-            return;
+        };
+        // Outside playback the frames around this one are built ahead, so a step, a seek or a scrub nearby shows on
+        // the next turn. Playback has its own lookahead.
+        if !self.playing && self.scene.shown.is_none() && self.scene.translations.is_empty() {
+            let mut playback = self.scene.clone();
+            playback.camera = true;
+            playback.clip_to_canvas = true;
+            playback.handles = None;
+            let _ = self.host.frames_mut().around(self.tick, key.prepared.inputs.clone(), Some(Arc::new(frames::Inputs { scene: playback })));
         }
         match self.painter.as_mut() {
             Some(painter) => {
                 if painter.request(&self.host).is_ok() {
                     self.dirty = false;
-                    self.inflight = Some(now);
                     // A newer demand than the picture on show: pending until the painter reports its own.
                     self.status = PaintStatus::Pending;
+                    if self.asked.is_none() { self.asked = Some(self.now_ms()); }
                 }
             }
             // Without a painter the demand waits for the one `prepare` creates.
@@ -553,14 +697,7 @@ impl Inner {
             #[cfg(feature = "testing")]
             self.calls.push(Call::Update);
             self.status = painter.update();
-        }
-        // The picture that was on its way arrived (or failed): the demand that waited behind it goes out now, in the
-        // same turn, so the next picture is being painted while this one is on show.
-        if self.inflight.is_some() && self.status != PaintStatus::Pending {
-            self.inflight = None;
-            if self.dirty {
-                self.request();
-            }
+            if self.status != PaintStatus::Pending { self.asked = None; }
         }
     }
 

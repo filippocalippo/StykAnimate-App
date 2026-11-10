@@ -25,7 +25,14 @@ fn main() {
     let launch = Launch::from_env();
     let mut session = Session::start(&launch).expect("the application starts");
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("an adapter");
+    // `--gpu <name>`: the adapter whose name contains it (the window uses the display's GPU; wgpu's default may differ).
+    let wanted = std::env::args().skip_while(|arg| arg != "--gpu").nth(1).map(|name| name.to_lowercase());
+    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    let adapter = match wanted.and_then(|name| adapters.into_iter().find(|a| a.get_info().name.to_lowercase().contains(&name))) {
+        Some(adapter) => adapter,
+        None => pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("an adapter"),
+    };
+    println!("adapter: {} ({:?})", adapter.get_info().name, adapter.get_info().backend);
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("a device");
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -85,11 +92,19 @@ fn main() {
     };
 
     let opened = Instant::now();
+    let (mut staged, mut pictured) = (None, None);
     while !(session.stage_ready() && !session.timeline_pending()) {
         turn(&mut session);
+        if staged.is_none() && session.stage().is_some() {
+            staged = Some(opened.elapsed());
+        }
+        if pictured.is_none() && session.shown_tick().is_some() {
+            pictured = Some(opened.elapsed());
+        }
         assert!(opened.elapsed() < Duration::from_secs(60), "the project never showed");
     }
-    println!("open to first picture: {:.0} ms", opened.elapsed().as_secs_f64() * 1000.0);
+    let ms = |at: Option<Duration>| at.map_or(f64::NAN, |at| at.as_secs_f64() * 1000.0);
+    println!("open to first picture: {:.0} ms (the document open and its stage made at {:.0} ms, its first picture on show at {:.0} ms)", opened.elapsed().as_secs_f64() * 1000.0, ms(staged), ms(pictured));
     for _ in 0..50 {
         turn(&mut session);
     }
@@ -161,7 +176,7 @@ fn main() {
         }
     }
     let seconds = start.elapsed().as_secs_f64();
-    println!("seek every turn: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second), {refusals} refusals {why:?}", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds);
+    println!("seek every turn: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second, a new one on {:.0}% of turns), {refusals} refusals {why:?}", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds, 100.0 * f64::from(shown) / f64::from(steps));
     for _ in 0..200 {
         turn(&mut session);
     }
@@ -184,7 +199,7 @@ fn main() {
     }
     session.scrub(2, 0.0);
     let seconds = start.elapsed().as_secs_f64();
-    println!("scrub command: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second), {refusals} refusals", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds);
+    println!("scrub command: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second, a new one on {:.0}% of turns), {refusals} refusals", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds, 100.0 * f64::from(shown) / f64::from(steps));
     for _ in 0..200 {
         turn(&mut session);
     }
@@ -208,6 +223,69 @@ fn main() {
     }
     report("stage asked directly, to picture on show (ms)", &mut direct);
     report("loop turns per direct frame", &mut direct_turns);
+    let mut phases: [Vec<f64>; 7] = Default::default();
+    for step in 1..=30u32 {
+        let tick = f64::from((step * 11) % total);
+        session.show_frame(tick);
+        let start = Instant::now();
+        loop {
+            turn(&mut session);
+            if session.shown_tick() == Some(tick) || start.elapsed() > Duration::from_secs(5) {
+                break;
+            }
+        }
+        if let Some(timings) = session.stage().and_then(|stage| stage.timings()) {
+            for (phase, value) in phases.iter_mut().zip(timings) {
+                phase.push(value);
+            }
+        }
+    }
+    if !phases[0].is_empty() {
+        let names = ["from its request to its frame complete", "the frame built on the scheduler", "painting it, all of it", "  planning", "  pictures (uploads, decodes)", "  recording and submitting", "  waiting for the GPU"];
+        for (name, values) in names.iter().zip(phases.iter_mut()) {
+            report(&format!("  where it goes: {name} (ms)"), values);
+        }
+    }
+
+    // One navigation input, then turns until its picture is on show: pan, zoom.
+    let navigate = |session: &mut Session, name: &str, act: &dyn Fn(&mut Session, u32)| {
+        let mut turns = Vec::new();
+        for step in 0..40u32 {
+            act(session, step);
+            let Some(stage) = session.stage() else { return };
+            let want = stage.view().expect("a view");
+            let mut count = 0u32;
+            loop {
+                turn(session);
+                count += 1;
+                let shown = stage.artboard();
+                let on_show = shown.is_some_and(|[x, y, ..]| (x - want.pan[0]).abs() < 0.01 && (y - want.pan[1]).abs() < 0.01);
+                if on_show || count > 600 {
+                    break;
+                }
+            }
+            turns.push(f64::from(count));
+        }
+        report(&format!("{name}: turns from the input to its picture on show"), &mut turns);
+    };
+    navigate(&mut session, "pan", &|session, step| session.wheel(None, Some([if step % 2 == 0 { 8.0 } else { -8.0 }, 4.0]), [300.0, 200.0], Default::default()));
+    navigate(&mut session, "zoom", &|session, step| session.zoom(if step % 2 == 0 { 1.1 } else { 1.0 / 1.1 }, [300.0, 200.0]));
+    // Pan on every turn: how often a turn shows a newer view.
+    let (mut moved, mut board) = (0u32, None);
+    for step in 0..120u32 {
+        session.wheel(None, Some([if step % 40 < 20 { 6.0 } else { -6.0 }, 0.0]), [300.0, 200.0], Default::default());
+        turn(&mut session);
+        let now = session.stage().and_then(|stage| stage.artboard());
+        if now != board {
+            moved += 1;
+            board = now;
+        }
+    }
+    println!("pan on every turn: a new view on show on {moved} of 120 turns");
+    session.fit();
+    for _ in 0..50 {
+        turn(&mut session);
+    }
 
     // Playback: what the timeline's view model does while it plays.
     session.seek(0.0);
@@ -218,8 +296,15 @@ fn main() {
     let start = Instant::now();
     let (mut turns, mut pending, mut empty, mut ticks, mut last) = (0u32, 0u32, 0u32, 0u32, -1.0f64);
     let (mut pictures, mut picture) = (0u32, -1.0f64);
+    let mut started = None;
     while start.elapsed() < Duration::from_secs(3) {
         turn(&mut session);
+        if std::env::var_os("PROBE_TRACE").is_some() && start.elapsed() < Duration::from_millis(if std::env::var_os("PROBE_TRACE_ALL").is_some() { 3000 } else { 200 }) {
+            println!("  {:>5.1} ms: {:?} playhead {} shown {:?} ready {}", start.elapsed().as_secs_f64() * 1000.0, session.core().timeline().model().transport.state, session.view().timeline.tick, session.shown_tick(), session.stage_ready());
+        }
+        if started.is_none() && session.shown_tick().is_some_and(|tick| tick > 0.0) {
+            started = Some(start.elapsed());
+        }
         turns += 1;
         let view = session.view();
         if session.timeline_pending() {
@@ -243,6 +328,7 @@ fn main() {
         std::hint::black_box(session.view());
     }
     println!("a turn on the interface thread: wake {:.2} ms, frame() {:.2} ms, prepare+present+submit {:.2} ms; reading the view data {:.2} ms", woken / count, frame / count, draw / count, start.elapsed().as_secs_f64() * 1000.0 / 200.0);
+    println!("playback showed its second frame {:.0} ms after Play", started.map_or(f64::NAN, |at| at.as_secs_f64() * 1000.0));
     println!("playing 3 s at {:.0} fps: {turns} turns, playhead changed {ticks} times, {pictures} pictures shown, timeline pending on {pending} turns, its layers empty on {empty} turns", session.view().timeline.fps);
     session.toggle_play();
     for _ in 0..200 {
@@ -274,6 +360,53 @@ fn main() {
         }
     }
     println!("playing 3 s while panning every turn: {pictures} pictures shown, the view moved on show {views} times in {step} turns, playhead at frame {}", session.view().timeline.tick.floor() as i64 + 1);
+    session.toggle_play();
+    for _ in 0..200 {
+        turn(&mut session);
+    }
+
+    // Dragging a joint and a figure, through the pointer events the interface sends: a press on a handle of the picture
+    // on show, its pick, then a move on every turn. How many turns from a move to its picture on show?
+    use trial_shell::{Keys, MouseButton, Phase};
+    let marks = session.stage().map(|stage| stage.marks()).unwrap_or_default();
+    let inside = |at: [f32; 2]| at[0] > 60.0 && at[1] > 60.0 && at[0] < 1000.0 && at[1] < 500.0;
+    let joint = marks.iter().find(|mark| mark.joint >= 0 && inside(mark.at)).copied();
+    let figure = marks.iter().find(|mark| mark.joint < 0 && inside(mark.at)).copied();
+    for (name, mark) in [("drag a joint", joint), ("drag a figure", figure)] {
+        let Some(mark) = mark else {
+            println!("{name}: no handle on show to press");
+            continue;
+        };
+        let at = [f64::from(mark.at[0]), f64::from(mark.at[1])];
+        let undo = |session: &Session| session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.history.undo)).unwrap_or(0);
+        let before = undo(&session);
+        session.pointer(Phase::Down, MouseButton::Left, at, Keys::default());
+        let mut waited = 0;
+        while session.core().tools_pending() && waited < 600 {
+            turn(&mut session);
+            waited += 1;
+        }
+        let mut turns = Vec::new();
+        for step in 1..=40u32 {
+            let to = [at[0] + f64::from(step) * 2.0, at[1] + f64::from(step)];
+            session.pointer(Phase::Move, MouseButton::Left, to, Keys::default());
+            let mut count = 0u32;
+            loop {
+                turn(&mut session);
+                count += 1;
+                if session.stage_ready() || count > 600 {
+                    break;
+                }
+            }
+            turns.push(f64::from(count));
+        }
+        session.pointer(Phase::Up, MouseButton::Left, [at[0] + 80.0, at[1] + 40.0], Keys::default());
+        for _ in 0..100 {
+            turn(&mut session);
+        }
+        println!("{name}: its pick took {waited} turns, history entries added {}", undo(&session) - before);
+        report(&format!("{name}: turns from a move to its picture on show"), &mut turns);
+    }
 
 }
 

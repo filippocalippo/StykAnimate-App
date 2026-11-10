@@ -126,7 +126,9 @@ impl PreparedDocument {
 
 
     fn open_application(engine: &Engine, bytes: Arc<[u8]>, name: &str, cancel: &dyn Fn() -> bool) -> Result<Self, OpenError> {
-        let mut opened = engine.open_document(OpenSource::File { bytes: &bytes, name }, OpenOptions { layer_timeline: true }, cancel)?;
+        // The engine's other worker reads, checks and converts beside this one, and computes a Pivot file's fingerprint
+        // while the document is prepared instead of after it. The document is the same either way.
+        let mut opened = engine.open_document_with(OpenSource::File { bytes: &bytes, name }, OpenOptions { layer_timeline: true }, cancel, 1)?;
         if opened.source.is_some() { opened.attach_source(bytes)?; }
         Self::prepare(opened, true, cancel)
     }
@@ -325,6 +327,13 @@ impl Documents {
 
     /// Today's command name/arguments and optional view inputs. A session refusal is `answer.result`,
     /// with its original `EditError` and events. A host refusal means no session was called.
+    /// The frame the session of `id` shows (a gesture in progress, else the document at the playhead), typed and built.
+    /// Only what changed since its last frame is built again, so a drag builds the figure it moves.
+    pub fn shown_scene(&mut self, id: DocumentId) -> Option<Arc<styk_edit::ShownScene>> {
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == id)?;
+        tab.prepared.session.get_mut().ok()?.show("null", false).ok()
+    }
+
     pub fn call(&mut self, id: DocumentId, method: &str, args: &[Value], view: &Value) -> Result<CallAnswer, DocumentsError> {
         if self.edits_locked() { return Err(DocumentsError::Busy); }
         if matches!(method, "@setClipboard" | "copySelection" | "cutSelection" | "sheetCopyFrames" | "copyCameraMotion" | "copyCamera" | "copySegmentValues" | "copyVfxClip" | "copyAudioClip" | "cutAudioClip" | "pasteSelection" | "pasteFiguresInFrames" | "sheetPasteFrames" | "pasteCamera" | "pasteCameraMotion" | "pasteSegmentValues" | "pasteAudioClip" | "pasteVfxClip") {

@@ -54,6 +54,21 @@ not stop the document engine or its other jobs.
   renderer preparation under the ready-cache lock. Ticket currency is checked at
   lookup, publication and handoff. See [stage.md](stage.md) for its extra retained
   list and GPU byte bounds.
+- **The stage pipelines.** A newer stage demand does not end a stage frame being built: it is finished, and kept as
+  the stage's newest finished frame (`WorkerTicket::newest_stage`) if no newer one finished first. A finished stage
+  frame makes every older stage request obsolete (`stage_floor`), so frames reach the stage in the order they were
+  asked for. The paint worker paints that newest finished frame while the next is built.
+- **Frames ahead.** `around(tick, inputs)` asks for the frames two before and five after the stage's tick in
+  `Consumer::Nearby` slots (a frame keeps the slot of its tick modulo eight, so moving by one keeps the rest), below
+  every demand but onions, previews and thumbnails, on at most one worker fewer than the pool. A demand for a key
+  already being built for another consumer waits for that build instead of starting another. The pool has three
+  workers.
+- `republish` makes every request and frame obsolete when the document was published again at the same revision
+  with other records (a drag in progress: the documents' edit epoch moved).
+- A request may carry a handle request (`HandleRequest`): the worker makes the joint handles from the same frame and
+  scene as the draw list and the paint worker hands them over with the picture.
+- A request may carry an editing session's frame on show (`Shown`: its typed frame and built scene, identified by
+  a serial): it is drawn instead of evaluating the tick, while it was made against the generation's views.
 - `cancel`, `revise`, `close` and Drop never wait for a worker. Close is irrevocable;
   a reopened document gets a new scheduler/document identity. Workers release ready
   frames, their reuse state, and the source on all shutdown paths.
