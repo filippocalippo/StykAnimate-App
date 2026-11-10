@@ -52,3 +52,10 @@ pub fn poll(s: &mut State) {
         eprintln!("timing: tab switch to its picture {:.1} ms", since.elapsed().as_secs_f64() * 1000.0);
     }
 }
+
+/// A step of starting up, with `STYK_TIMING=1`: when it happened, in milliseconds from the start of the process.
+pub fn mark(step: &str) {
+    if on() {
+        eprintln!("timing: {step} {:.0} ms", start().elapsed().as_secs_f64() * 1000.0);
+    }
+}

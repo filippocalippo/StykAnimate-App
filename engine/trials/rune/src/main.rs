@@ -232,11 +232,13 @@ impl Wake for Wake0 {
 }
 
 fn init() -> State {
+    shell::timing::mark("init");
     // The developer tools' trace clock, before any instrumented worker starts (nothing without the feature).
     devtools::initialize();
     // The file it was started with (a file association, a drop on the program, `STYK_FILE`), else Home.
     let file = Launch::file_from_env();
     let mut session = Session::start_app(file.clone(), Launch::frame_from_env()).expect("the application starts");
+    shell::timing::mark("core started");
     if file.is_none() {
         session.host_mut().shell_event(trial_shell::core::shell::Event::Home);
     }
@@ -245,6 +247,7 @@ fn init() -> State {
 }
 
 fn setup(s: &mut State, waker: rune::Waker) {
+    shell::timing::mark("setup");
     s.shell.home.images = Some(rune::ImageCache::new(waker.clone()));
     s.waker = Waker::from(Arc::new(Wake0(waker)));
 }
@@ -369,6 +372,9 @@ impl Compositor<State> for Stage {
             self.gpu += 1;
             self.backing = None;
             self.marks = None;
+            // The engine's renderer for the stage, made now on a worker of its own: a project's first picture no longer
+            // waits for its shaders to compile (over a second), whether it opens with the window or later from Home.
+            trial_shell::core::stage::warm(f.device, f.queue, f.format, &styk_platform::spawn::ThreadSpawner);
         }
         let (device, queue, format, size) = (f.device, f.queue, f.format, f.size);
         let rt = &mut *f.rt;
@@ -478,5 +484,6 @@ fn main() {
         app = app.window_options(rune::WindowOptions { position: Some((-16000, -16000)), ..Default::default() }).open_inactive();
     }
     let _ = HANDLE.set(app.handle());
+    shell::timing::mark("run");
     app.run();
 }

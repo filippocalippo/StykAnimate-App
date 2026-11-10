@@ -431,3 +431,16 @@ fn load_pictures(
     }
     panic!("bounded picture service did not settle");
 }
+
+/// A window makes the engine renderer as soon as it has its device (`warm`); the stage's paint worker on that device
+/// and format takes it, once, instead of compiling the engine's shaders when its first picture is due.
+#[test]
+fn a_renderer_made_ahead_is_taken_once_by_its_device_and_format() {
+    let gpu=styk_render::native_gpu::native_gpu(false,"Painter warm",|a|wgpu::Limits::default().using_resolution(a.limits())).unwrap();
+    let format=wgpu::TextureFormat::Rgba8Unorm;
+    super::warm(&gpu.device,&gpu.queue,format,&platform_spawn::ThreadSpawner);
+    super::warm(&gpu.device,&gpu.queue,format,&platform_spawn::ThreadSpawner);
+    assert!(super::take_warm(&gpu.device,wgpu::TextureFormat::Bgra8Unorm).is_none(),"a renderer for another format is not served");
+    assert!(super::take_warm(&gpu.device,format).is_some(),"the paint worker takes the renderer made ahead, waiting for it if it is still being made");
+    assert!(super::take_warm(&gpu.device,format).is_none(),"a renderer is taken once, and a second warm made none");
+}
