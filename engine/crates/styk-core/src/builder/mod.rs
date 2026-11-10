@@ -479,6 +479,27 @@ impl Builder {
     pub fn bound_uid(&self) -> Option<u32> {
         self.bound.as_ref().and_then(|bound| bound.uid)
     }
+
+    /// The parts Highlight part draws a guide over: the selected part, or its whole branch while the branch scope is
+    /// on, each with its parent (-1: the origin), as joints of the definition.
+    pub fn highlight(&self, joint: i64) -> Vec<(i32, i32)> {
+        let Ok(joint) = usize::try_from(joint) else { return Vec::new() };
+        if joint >= self.parents.len() { return Vec::new(); }
+        let mut parts = vec![joint];
+        if self.aids.branch {
+            let mut inside = vec![false; self.parents.len()];
+            inside[joint] = true;
+            loop {
+                let mut grew = false;
+                for (child, parent) in self.parents.iter().enumerate() {
+                    if !inside[child] && parent.is_some_and(|parent| inside[parent]) { inside[child] = true; grew = true; }
+                }
+                if !grew { break; }
+            }
+            parts = (0..self.parents.len()).filter(|&i| inside[i]).collect();
+        }
+        parts.into_iter().map(|part| (part as i32, self.parents[part].map_or(-1, |parent| parent as i32))).collect()
+    }
     /// Whether a press on the stage is the builder's (a construction tool, or a draft open).
     pub fn takes_pointer(&self) -> bool {
         self.bound.is_some() && (self.tool.constructs() || self.chain.is_some() || self.polygon.is_some())

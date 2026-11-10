@@ -230,3 +230,15 @@ fn every_build_command_of_the_registry_has_an_owner_here() {
     }
     assert_eq!(in_build(CommandId::Delete), CommandId::DeleteSingleSegment);
 }
+
+#[test]
+fn highlight_guides_the_selected_part_or_with_whole_branch_everything_under_it() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    // The left upper arm (index 2) hangs from the torso (0); its forearm (3) hangs from it.
+    assert_eq!(builder.highlight(2), [(2, 0)]);
+    assert_eq!(builder.highlight(0), [(0, -1)], "a root part's guide starts at the origin");
+    builder.run(CommandId::ToggleBuilderBranch, false, &mut documents, &mut session).unwrap();
+    assert_eq!(builder.highlight(2), [(2, 0), (3, 2)]);
+    assert!(builder.highlight(-1).is_empty());
+}

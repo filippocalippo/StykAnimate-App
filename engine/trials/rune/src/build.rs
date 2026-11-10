@@ -255,6 +255,8 @@ fn tree_row(s: &State, model: &Model, index: usize, p: &Palette) -> El {
 }
 
 fn footer(s: &State, model: &Model, p: &Palette) -> El {
+    // The Timeline button shows and hides the docked timeline (Build hides it by default).
+    let timeline = s.session.core().dock().solution().visible.contains(&trial_shell::core::layout::PanelId::new("timeline"));
     let button = |key: &'static str, icon: &'static str, words: String, on: bool| {
         row().key(key).h(28.0).px(8.0).gap(5.0).grow(1.0).center().radius(7.0)
             .fill(if on { c(p.surface_selected) } else { Color::TRANSPARENT })
@@ -264,8 +266,8 @@ fn footer(s: &State, model: &Model, p: &Palette) -> El {
     };
     row().key("builder-footer").w_full().h(40.0).px(6.0).gap(4.0).items_center().border_sides([1.0, 0.0, 0.0, 0.0], c(p.line_1))
         .child(button("builder-snap", "builder-snap", msg(s, &Msg::new("builderOutliner.snap")), model.aids.snap).help(msg(s, &Msg::new("builderOutliner.smartSnappingAltToBypass"))).on_press(|s: &mut State| send(s, Event::Toggle(Aid::Snap))))
-        .child(button("builder-timeline", "timeline", msg(s, &Msg::new("builderOutliner.timeline")), model.aids.timeline).help(msg(s, &Msg::new("builderOutliner.showAnimationTimeline"))).on_press(|s: &mut State| send(s, Event::Toggle(Aid::Timeline))))
-        .child(button("builder-fit", "fit", msg(s, &Msg::new("builderOutliner.fit")), false).help(msg(s, &Msg::new("builderOutliner.fitFigureShift2"))).on_press(|s: &mut State| s.run(CommandId::ZoomReset)))
+        .child(button("builder-timeline", "timeline", msg(s, &Msg::new("builderOutliner.timeline")), timeline).help(msg(s, &Msg::new(if timeline { "builderMode.hideAnimationTimeline" } else { "builderMode.showAnimationTimeline" }))).on_press(|s: &mut State| s.run(CommandId::PanelToggleTimeline)))
+        .child(button("builder-fit", "fit", msg(s, &Msg::new("builderOutliner.fit")), false).help(msg(s, &Msg::new("builderOutliner.fitFigureShift2"))).on_press(|s: &mut State| s.run(CommandId::ZoomSelection)))
 }
 
 // ---- The rail -----------------------------------------------------------------------------------------------------
@@ -393,7 +395,9 @@ pub fn surface(s: &State, width: f32, height: f32, p: &Palette) -> Option<El> {
 pub fn preview(s: &State, width: f32, height: f32, p: &Palette) -> Option<El> {
     let model = model(s);
     let preview = &model.preview;
-    if !model.active || (preview.path.is_empty() && preview.band.is_none() && preview.circle.is_none()) {
+    // Highlight part (F12): the core gives the guides in stage points.
+    let guides = s.session.core().build_highlight();
+    if !model.active || (preview.path.is_empty() && preview.band.is_none() && preview.circle.is_none() && guides.is_empty()) {
         return None;
     }
     let stage = s.session.stage()?;
@@ -408,6 +412,9 @@ pub fn preview(s: &State, width: f32, height: f32, p: &Palette) -> Option<El> {
         _ => (blue, 1.0),
     };
     let mut shape = Shape::new();
+    for [a, b] in &guides {
+        shape = shape.line([a[0] as f32, a[1] as f32], [b[0] as f32, b[1] as f32], 1.5, LineCap::Round, crate::ui::rgb([0x00, 0x00, 0xff]));
+    }
     if preview.path.len() >= 2 {
         let mut points: Vec<[f32; 2]> = preview.path.iter().map(|q| at(*q)).collect();
         if preview.closed {

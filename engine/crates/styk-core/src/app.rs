@@ -667,6 +667,7 @@ impl Core {
         // Build follows the document: a replaced one ends the session, a create session adopts its first figure.
         drop(self.builder.sync(&self.documents));
         self.builder.refresh(&self.documents);
+        self.inspector.set_branch_scope(self.builder.branch());
         let stage_view = self.stage().and_then(|s| s.view()).unwrap_or_default();
         self.vfx.refresh(&self.documents, source, &self.view, stage_view, self.timeline.playing(), true, self.presentation.locale(), &self.overlays);
         let mut effects = self.inspector.sync_dialog(&mut self.documents, &mut self.overlays, &mut self.focus);
@@ -803,6 +804,8 @@ impl Core {
             Command::Overlay { event, now } => self.overlay_event(event, now),
             // The layer move's Cancel is a terminal action: it reaches the move while the session is out on the worker
             // (an ordinary edit waits for it instead).
+            // Properties' Whole branch switch is Build's scope.
+            Command::Inspector(crate::inspector::Event::Toggle(crate::inspector::model::Toggle::BuilderBranch, _)) => self.build_event(crate::builder::Event::Toggle(crate::builder::Aid::Branch)),
             Command::Inspector(event @ crate::inspector::Event::CancelLayerMove) => {
                 self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event)
             }
@@ -964,7 +967,7 @@ impl Core {
         let scopes = if building { let mut scopes = scopes; if !in_library { scopes.insert(0, Scope::Builder); if self.builder.drafting() { scopes.insert(0, Scope::Polygon); } } scopes } else { scopes };
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || (building && crate::builder::handles(crate::builder::in_build(id))) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || (building && (crate::builder::handles(crate::builder::in_build(id)) || id == CommandId::ZoomSelection)) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -1262,6 +1265,42 @@ impl Core {
         self.build_outcome(result, effects);
     }
 
+    /// The bound figure's handles on show, in stage points, by joint (-1: its origin).
+    fn build_marks(&self, stage: &Surface) -> Vec<(i32, [f64; 2])> {
+        let uid = self.builder.bound_uid();
+        stage.marks().into_iter().filter(|mark| Some(mark.uid) == uid).map(|mark| (mark.joint, [f64::from(mark.at[0]), f64::from(mark.at[1])])).collect()
+    }
+
+    /// Highlight part (F12): the guides over the selected part, or its whole branch while the branch scope is on, in
+    /// stage points (`drawBuilderHighlight`). Empty when the aid is off or nothing is selected.
+    pub fn build_highlight(&self) -> Vec<[[f64; 2]; 2]> {
+        if !self.builder.active() || !self.builder.aids().highlight { return Vec::new(); }
+        let Some(stage) = self.stage() else { return Vec::new() };
+        let joint = self.documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
+        let marks = self.build_marks(&stage);
+        let at = |joint: i32| marks.iter().find(|(j, _)| *j == joint).map(|(_, p)| *p);
+        self.builder.highlight(joint).into_iter().filter_map(|(child, parent)| Some([at(parent)?, at(child)?])).collect()
+    }
+
+    /// Fit figure (Shift+2, Structure's Fit): the bound instance's handles fill the stage with a margin.
+    fn build_fit(&mut self) -> Vec<Effect> {
+        let Some(stage) = self.stage() else { return Vec::new() };
+        let (Some(view), Some(viewport)) = (stage.view(), stage.viewport()) else { return Vec::new() };
+        let marks = self.build_marks(&stage);
+        if marks.is_empty() { return Vec::new(); }
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for (_, p) in &marks { for axis in 0..2 { low[axis] = low[axis].min(p[axis]); high[axis] = high[axis].max(p[axis]); } }
+        // The handles are inside the drawing, not around it: half again as much room, and at least a third of the stage, so a
+        // small figure or a single joint does not zoom in without limit.
+        let size = [((high[0] - low[0]) * 1.5).max(viewport.size[0] / 3.0), ((high[1] - low[1]) * 1.5).max(viewport.size[1] / 3.0)];
+        let factor = ((viewport.size[0] * 0.8 / size[0]).min(viewport.size[1] * 0.8 / size[1])).clamp(crate::stage::MIN_ZOOM / view.zoom, crate::stage::MAX_ZOOM / view.zoom);
+        let centre = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+        let mut effects = self.stage_event(crate::stage::Event::Zoom { factor, at: centre });
+        effects.extend(self.stage_event(crate::stage::Event::Pan([viewport.size[0] / 2.0 - centre[0], viewport.size[1] / 2.0 - centre[1]])));
+        effects.push(Effect::RequestFrame);
+        effects
+    }
+
     /// A registry command Build answers: `None` when it is not Build's.
     fn build_run(&mut self, id: CommandId) -> Option<Vec<Effect>> {
         use crate::builder::{Event as B, Tool};
@@ -1278,6 +1317,7 @@ impl Core {
             _ => None,
         };
         if let Some(tool) = tool { return Some(self.build_event(B::Tool(tool))); }
+        if id == CommandId::ZoomSelection { return Some(self.build_fit()); }
         // Escape steps out of a draft before it reaches anything else.
         if id == CommandId::Cancel && self.builder.drafting() { return Some(self.build_event(B::Cancel)); }
         if !crate::builder::handles(id) { return None; }
