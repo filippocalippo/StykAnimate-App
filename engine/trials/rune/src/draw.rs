@@ -26,6 +26,11 @@ pub struct Local {
     seen: (u64, bool),
 }
 
+/// Changes whenever Draw's state does: a view that memoises Draw's panel keys it with this.
+pub fn version(s: &State) -> u64 {
+    s.session.core().draw().studio().version()
+}
+
 /// Draw is the workspace.
 pub fn active(s: &State) -> bool {
     s.session.core().dock().workspace() == trial_shell::core::layout::Workspace::Draw
@@ -370,7 +375,7 @@ pub fn properties(s: &State, p: &Palette) -> El {
             // The pen pressure curve: today's three presets (the curve editor's handles are not built).
             let curve = studio.curve();
             let mut curves = row().w_full().gap(4.0);
-            for (name, preset) in [("drawingView.linear", LINEAR_CURVE), ("drawingView.soft", SOFT_CURVE), ("drawingView.firm", FIRM_CURVE)] {
+            for (name, preset) in [("drawingPressureCurve.linear", LINEAR_CURVE), ("drawingPressureCurve.soft", SOFT_CURVE), ("drawingPressureCurve.firm", FIRM_CURVE)] {
                 let on = curve == preset;
                 curves = curves.child(soft_button(format!("draw-curve-{name}"), msg(s, &Msg::new(name)), on, p).grow(1.0).on_press(move |s: &mut State| draw(s, Event::Curve(preset))));
             }

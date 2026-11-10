@@ -553,7 +553,9 @@ pub fn body(s: &State, body: El, p: &Palette) -> El {
     let versions = local.versions(&inspector.sections);
     let mut first = inspector.quick.is_some() == false;
     for (index, (one, version)) in inspector.sections.iter().zip(versions).enumerate() {
-        let built = memo_with_hash(format!("section-{}", one.id), version ^ local_version.rotate_left(17) ^ index as u64, || section_view(s, one, first, p));
+        // Draw's tool panel is drawn from Draw's own state, whose version is not the inspector's.
+        let draw = if one.id == "drawing" { crate::draw::version(s).rotate_left(29) } else { 0 };
+        let built = memo_with_hash(format!("section-{}", one.id), version ^ local_version.rotate_left(17) ^ index as u64 ^ draw, || section_view(s, one, first, p));
         list = list.child(built);
         first = false;
     }
