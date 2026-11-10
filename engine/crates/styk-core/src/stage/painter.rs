@@ -85,12 +85,14 @@ impl<T> Drop for Slot<T> {
 struct Ticket {
     frame: WorkerTicket,
     key: PaintKey,
-    navigation: Arc<std::sync::atomic::AtomicU64>,
     serial: u64,
 }
 impl Ticket {
     fn current(&self) -> bool {
-        self.frame.current() && self.navigation.load(Ordering::Acquire) == self.serial
+        // A newer view does not end a picture that is being painted: it is finished and shown, and the newer one
+        // follows it (`Surface` holds a newer demand back until this one is on show). Aborting on every change
+        // starves a scrub or a pan whose pictures take longer than the gap between two inputs.
+        self.frame.current()
     }
     fn identity(&self) -> (u64, u64, u64, u64) {
         let (document, epoch, stamp) = self.frame.identity();
@@ -121,7 +123,9 @@ struct Shared {
     closed: AtomicBool,
     exited: AtomicBool,
     changed: Condvar,
-    idle: Mutex<()>,
+    /// Whether something happened since the worker last looked. Set and read under `idle`, so a kick between the
+    /// worker's last look and its wait is never lost to the timeout.
+    idle: Mutex<bool>,
     wake: frames::Wake,
     #[cfg(test)]
     probe: tests::Probe,
@@ -132,14 +136,49 @@ impl Shared {
     fn wait(&self) {
         #[cfg(test)]
         self.probe.waiting();
-        if let Ok(guard) = self.idle.lock() {
-            drop(self.changed.wait_timeout(guard, Duration::from_millis(4)));
+        if let Ok(mut kicked) = self.idle.lock() {
+            if !*kicked {
+                // The timeout is a floor under a missed notification, not the pace: every producer kicks.
+                if let Ok((guard, _)) = self.changed.wait_timeout(kicked, Duration::from_millis(4)) {
+                    kicked = guard;
+                } else {
+                    return;
+                }
+            }
+            *kicked = false;
         }
+    }
+
+    /// Like `wait`, for at most `limit`: the pace of the GPU-completion loop.
+    fn wait_for(&self, limit: Duration) {
+        #[cfg(test)]
+        self.probe.waiting();
+        if let Ok(mut kicked) = self.idle.lock() {
+            if !*kicked {
+                if let Ok((guard, _)) = self.changed.wait_timeout(kicked, limit) {
+                    kicked = guard;
+                } else {
+                    return;
+                }
+            }
+            *kicked = false;
+        }
+    }
+
+    /// Wakes the worker: a new request, an acknowledged picture, a finished frame, completed GPU work, a close.
+    /// The lock is only ever held for these few instructions, by either side.
+    fn kick(&self) {
+        if let Ok(mut kicked) = self.idle.lock() {
+            *kicked = true;
+        }
+        self.changed.notify_one();
     }
 }
 
 pub struct Painter {
     shared: Arc<Shared>,
+    /// Whether the frame scheduler already wakes this painter's worker.
+    listening: bool,
     shown: Option<Box<Delivery>>,
     requested: Option<(u64, u64, u64, u64)>,
     status: PaintStatus,
@@ -165,7 +204,7 @@ impl Painter {
             closed: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             changed: Condvar::new(),
-            idle: Mutex::new(()),
+            idle: Mutex::new(false),
             wake,
             #[cfg(test)]
             probe: tests::Probe::default(),
@@ -178,6 +217,7 @@ impl Painter {
             Box::new(move || run(worker, device, queue, format, clock, limits)),
         )?;
         Ok(Self {
+            listening: false,
             shared,
             shown: None,
             requested: None,
@@ -189,6 +229,15 @@ impl Painter {
     pub fn request(&mut self, host: &Host) -> Result<(), PaintError> {
         if self.shared.closed.load(Ordering::Acquire) {
             return Err(PaintError::Closed);
+        }
+        if !self.listening {
+            self.listening = true;
+            let worker = Arc::downgrade(&self.shared);
+            host.frames().listen(Arc::new(move || {
+                if let Some(shared) = worker.upgrade() {
+                    shared.kick();
+                }
+            }));
         }
         let ticket = host
             .frames()
@@ -203,7 +252,6 @@ impl Painter {
                     .ok_or(PaintError::Frame(frames::Error::InvalidRequest))?,
             },
             frame: ticket,
-            navigation: host.navigation.clone(),
             serial: host.navigation.load(Ordering::Acquire),
         };
         if self.requested.is_some_and(|id| id.0 != ticket.identity().0) {
@@ -217,7 +265,7 @@ impl Painter {
         self.requested = Some(ticket.identity());
         self.status = PaintStatus::Pending;
         drop(self.shared.request.replace(Some(Box::new(ticket))));
-        self.shared.changed.notify_one();
+        self.shared.kick();
         Ok(())
     }
 
@@ -253,7 +301,7 @@ impl Painter {
         // No previous return can be here: the worker must take it to publish.
         debug_assert!(self.shared.returned.0.load(Ordering::Acquire).is_null());
         drop(self.shared.returned.replace(Some(delivery)));
-        self.shared.changed.notify_one();
+        self.shared.kick();
         self.status.clone()
     }
 
@@ -300,7 +348,7 @@ impl Painter {
             drop(self.shared.shutdown_frame.replace(Some(shown)));
         }
         self.shared.closed.store(true, Ordering::Release);
-        self.shared.changed.notify_one();
+        self.shared.kick();
         self.status = PaintStatus::Closed;
     }
 }
@@ -579,13 +627,15 @@ fn finish_gpu(device: &wgpu::Device, queue: &wgpu::Queue, shared: &Arc<Shared>, 
             #[cfg(test)]
             if shared.probe.hold_completion(done.clone()) { return; }
             done.store(true, Ordering::Release);
-            shared.changed.notify_one();
+            shared.kick();
             return;
         }
         done.store(true, Ordering::Release);
     });
-    // Only this worker services GPU completion. No blocking poll, no growing
-    // submission queue, no partial/deadline publication.
+    // Only this worker services GPU completion. No blocking poll (a wait inside the device would hold its lock
+    // against the interface's own submissions), no growing submission queue, no partial or deadline publication.
+    // The poll is cheap, so it is asked often: a picture is published within a fraction of a millisecond of the GPU
+    // finishing it, not at the next tick of a slow timer.
     while !completed.load(Ordering::Acquire) {
         if shared.closed.load(Ordering::Acquire) || ticket.is_some_and(|ticket| !ticket.current()) {
             return Err(PaintError::Closed);
@@ -593,7 +643,7 @@ fn finish_gpu(device: &wgpu::Device, queue: &wgpu::Queue, shared: &Arc<Shared>, 
         device.poll(wgpu::PollType::Poll)
             .map_err(|e| PaintError::Device(e.to_string()))?;
         if !completed.load(Ordering::Acquire) {
-            shared.wait();
+            shared.wait_for(Duration::from_micros(300));
         }
     }
     Ok(())

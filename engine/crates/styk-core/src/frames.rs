@@ -457,6 +457,9 @@ struct Shared {
     clock: Arc<dyn Clock>,
     progress: AtomicU64,
     wake: Wake,
+    /// Woken with every completion, on the worker that completed: the paint worker listens here, so a finished frame
+    /// reaches it without waiting for the interface's next turn or for its own timer.
+    listener: Mutex<Option<Wake>>,
 }
 
 /// One document lifetime and a bounded pool. K-doc owns this beside its session;
@@ -474,6 +477,13 @@ pub struct Frames {
 impl Frames {
     /// A small ticket for the stage's paint worker, never a CPU frame lease on
     /// the interface. Full-key checks and dense ownership stay on workers.
+    /// The one listener woken, on a worker, whenever a frame completes. Replacing it drops the one before.
+    pub(crate) fn listen(&self, wake: Wake) {
+        if let Ok(mut listener) = self.shared.listener.lock() {
+            *listener = Some(wake);
+        }
+    }
+
     pub(crate) fn stage_ticket(&self) -> Option<WorkerTicket> {
         self.wanted[0].as_ref().map(|request| WorkerTicket {
             shared: self.shared.clone(),
@@ -506,6 +516,7 @@ impl Frames {
             changed: Condvar::new(),
             closed: AtomicBool::new(false),
             epoch: AtomicU64::new(1),
+            listener: Mutex::new(None),
             tokens: std::array::from_fn(|_| AtomicU64::new(0)),
             lookahead_bytes: AtomicUsize::new(config.lookahead_bytes.min(config.cache_bytes)),
             cache_bytes: config.cache_bytes,
@@ -531,6 +542,11 @@ impl Frames {
             wanted: vec![None; SLOTS],
             dirty: [false; SLOTS],
         })
+    }
+
+    /// The document revision the requests are made for.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// A new revision or resource state immediately invalidates every ticket,
@@ -891,6 +907,10 @@ impl Shared {
 
     fn notify(&self) {
         self.progress.fetch_add(1, Ordering::Release);
+        let listener = self.listener.lock().ok().and_then(|listener| listener.clone());
+        if let Some(listener) = listener {
+            listener();
+        }
         (self.wake)();
     }
 

@@ -366,7 +366,6 @@ fn a_failure_cancelled_before_handoff_never_reaches_the_interface() {
             },
         },
         frame,
-        navigation: Arc::new(std::sync::atomic::AtomicU64::new(1)),
         serial: 1,
     };
     let shared = Arc::new(Shared {
@@ -377,12 +376,13 @@ fn a_failure_cancelled_before_handoff_never_reaches_the_interface() {
         closed: AtomicBool::new(false),
         exited: AtomicBool::new(false),
         changed: Condvar::new(),
-        idle: Mutex::new(()),
+        idle: Mutex::new(false),
         wake: Arc::new(|| {}),
         probe: Probe::default(),
     });
     let mut painter = Painter {
         shared: shared.clone(),
+        listening: false,
         shown: None,
         requested: Some(ticket.identity()),
         status: PaintStatus::Pending,

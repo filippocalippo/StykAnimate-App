@@ -670,7 +670,17 @@ impl Core {
                 return self.settings_event(crate::settings::Event::Set { id, value, now: *now });
             }
             let continuing = matches!(payload, Payload::Scrub { phase: Phase::Move | Phase::End | Phase::Cancel, .. });
-            if *id != CommandId::Cancel && ((!continuing && !matches!(id, CommandId::Play | CommandId::PlayPan)) || (!self.timeline.playing() && matches!(id, CommandId::Play | CommandId::PlayPan))) {
+            // A command that only shows another frame never waits for the document: playback and a scrub end, a field
+            // being edited is committed (its call is queued ahead of the one that tells the document the new frame),
+            // and the frame is shown in this same turn.
+            let shows = matches!(id, CommandId::TimelineSeek | CommandId::TimelineGoToFrame | CommandId::TimelineScrub)
+                || (matches!(payload, Payload::GlobalNavigation) && matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame));
+            if shows && !continuing {
+                if let Some(tools) = &mut self.tools { tools.cancel(); }
+                let stage = self.stage();
+                if let Err(message) = self.timeline.settle(&mut self.documents, &mut self.session, stage.as_deref()) { effects.push(warn(message)); }
+                Lifecycle::finish(&mut self.inspector, &mut self.documents, &mut self.session, &mut effects);
+            } else if *id != CommandId::Cancel && ((!continuing && !matches!(id, CommandId::Play | CommandId::PlayPan)) || (!self.timeline.playing() && matches!(id, CommandId::Play | CommandId::PlayPan))) {
                 if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Timeline(event))); return effects; }
             }
         }

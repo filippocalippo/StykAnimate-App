@@ -1,6 +1,6 @@
 use super::{
     projection::{Projection, project},
-    transport::{Audio, Demand, State, Transport},
+    transport::{Audio, State, Transport},
     *,
 };
 use crate::{
@@ -85,8 +85,12 @@ pub struct Panel {
     calls: Vec<Value>,
     flight: Option<crate::documents::JobId>,
     call_identity: Option<(crate::identity::DocumentId, u64)>,
-    presentation: Option<Demand>,
     seek_requested: Option<f64>,
+    /// The frame the interface shows, when it is ahead of the document's own playhead: a seek, a scrub and playback
+    /// show their frame at once and tell the document afterwards.
+    shown: Option<f64>,
+    /// The newest frame the document has not been told about yet. One call carries it when the session is free.
+    sync: Option<f64>,
     quality: transport::Quality,
     automatic_quality: bool,
 }
@@ -151,6 +155,8 @@ impl Panel {
             self.pause();
             self.pending_seek = None;
             self.seek_flight = None;
+            self.shown = None;
+            self.sync = None;
             self.anchor = None;
             self.scrub = None;
             self.transport.range(None, 0);
@@ -229,14 +235,20 @@ impl Panel {
                 }
             }
         }
-        self.model.disabled = self.model.pending.then(|| Msg::new("app.preparing"));
-        if self.model.pending {
+        // While the session is busy or a newer projection is on its way, the rows of this document's last projection stay
+        // on show: a timeline that empties for a turn on every frame change flickers.
+        let kept = self.projection.as_ref().is_some_and(|p| identity.is_some_and(|id| p.identity.document == id.document && p.identity.lineage == id.lineage));
+        self.model.disabled = (self.model.pending && !kept).then(|| Msg::new("app.preparing"));
+        if self.model.pending && !kept {
             self.model.layers.clear();
             self.model.cards.clear();
         }
         if let Some(document) = documents.active() {
-            if let Ok(current) = document.view() {
+            if let (Ok(current), None) = (document.view(), self.shown) {
                 self.model.tick = current.tick;
+            }
+            if let Some(shown) = self.shown {
+                self.model.tick = shown;
             }
             self.model.active_layer = document
                 .records()
@@ -246,7 +258,7 @@ impl Panel {
                 .unwrap_or("")
                 .to_string();
         }
-        if let Some(p) = self.projection.as_ref().filter(|_| !self.model.pending) {
+        if let Some(p) = self.projection.as_ref().filter(|_| !self.model.pending || kept) {
             self.model.total = p.total;
             self.model.fps = p.fps;
             self.transport.range(self.transport.model.range, p.total);
@@ -319,13 +331,32 @@ impl Panel {
         if let Some(plan) = self.audio_plan.take() {
             self.retired.push(Box::new(plan));
         }
-        self.presentation = None;
     }
     fn call(&mut self, method: &str, args: &[Value]) {
+        // The document hears of the frame on show before anything that depends on it.
+        if method != "seek" && method != "keepSelectionOnSeek" {
+            self.push_sync();
+        }
         let mut value = Obj::new();
         value.set("method", Value::str(method));
         value.set("args", Value::array(args.to_vec()));
         self.calls.push(Value::object(value));
+    }
+    /// Queues the one call that tells the document which frame is on show.
+    fn push_sync(&mut self) {
+        if let Some(tick) = self.sync.take() {
+            if self.model.mode == TimelineMode::Simple {
+                self.call("keepSelectionOnSeek", &[]);
+            }
+            self.call("seek", &[Value::Num(tick), options("allowBeyondEnd", self.model.mode == TimelineMode::Advanced)]);
+            self.seek_requested = Some(tick);
+        }
+    }
+    /// Tells the document when its session is free. Playback tells it once, when it stops.
+    fn flush_sync(&mut self) {
+        if self.flight.is_none() && self.calls.is_empty() && !self.playing() && self.scrub.is_none() {
+            self.push_sync();
+        }
     }
     fn flush_calls(&mut self, documents: &mut Documents) -> Result<(), Msg> {
         if self.calls.is_empty() || self.flight.is_some() {
@@ -379,23 +410,39 @@ impl Panel {
             return;
         }
         if let Some(tick) = self.seek_requested.take() {
-            self.model.tick = documents.active().and_then(|d| d.view().ok()).map_or(tick, |v| v.tick);
-            if self.scrub.is_some()
-                && let (Some(audio), Some(p)) = (&mut self.audio, &self.projection)
-            {
-                audio.scrub(&p.audio, self.model.tick / p.fps);
-            }
-            if let Some(stage) = stage {
-                if let Some(demand) = self.presentation.take() {
-                    stage.transport_frame(demand);
-                } else {
-                    let _ = stage.event(crate::stage::Event::Frame(self.model.tick));
+            // The document caught up. When nothing newer is on show its playhead is the playhead again; a frame it
+            // moved to something else (a clamp at the end) is shown.
+            if self.sync.is_none() && !self.playing() {
+                let settled = documents.active().and_then(|d| d.view().ok()).map_or(tick, |v| v.tick);
+                if self.shown.take().is_some_and(|shown| shown != settled) {
+                    if let Some(stage) = stage {
+                        let _ = stage.event(crate::stage::Event::Frame(settled));
+                    }
                 }
+                self.model.tick = settled;
             }
         }
         self.call_identity = None;
     }
     pub fn finish(&mut self, documents: &mut Documents, session: &mut answers::Session, stage: Option<&Surface>) -> Result<(), Msg> {
+        self.settle(documents, session, stage)?;
+        // Busy keeps the final scrub target and the initiating command in Core's deferred slot.
+        self.flush_seek(documents, session, stage)?;
+        self.flush_sync();
+        self.flush_calls(documents)?;
+        if self.range_pending || self.pending_seek.is_some() || self.sync.is_some() || self.flight.is_some() || !self.calls.is_empty() {
+            return Err(Msg::new("app.preparing"));
+        }
+        if let Some(document) = documents.active() {
+            if document.view().is_err() {
+                return Err(Msg::new("app.preparing"));
+            }
+        }
+        Ok(())
+    }
+    /// Ends playback and a scrub, as `finish` does, without waiting for the document: what a command that only shows
+    /// another frame needs before it runs.
+    pub fn settle(&mut self, documents: &mut Documents, session: &mut answers::Session, stage: Option<&Surface>) -> Result<(), Msg> {
         let was_playing = self.playing();
         self.pause();
         self.scrub = None;
@@ -414,41 +461,38 @@ impl Panel {
                 self.call("endFrameDraftPreview", &[]);
             }
         }
-        // Busy keeps the final scrub target and the initiating command in Core's deferred slot.
-        self.flush_seek(documents, session, stage)?;
-        self.flush_calls(documents)?;
-        if self.range_pending || self.pending_seek.is_some() || self.flight.is_some() || !self.calls.is_empty() {
-            return Err(Msg::new("app.preparing"));
-        }
-        if let Some(document) = documents.active() {
-            if document.view().is_err() {
-                return Err(Msg::new("app.preparing"));
-            }
-        }
         Ok(())
     }
     fn seek(&mut self, tick: f64, documents: &mut Documents, session: &mut answers::Session, stage: Option<&Surface>) -> Result<(), Msg> {
         if !tick.is_finite() {
             return Err(invalid());
         }
-        let _ = (documents, session, stage);
-        if self.model.mode == TimelineMode::Simple {
-            self.call("keepSelectionOnSeek", &[]);
+        let _ = (documents, session);
+        // Shown at once, from the frames of the revision on show: no document call stands between a seek and its
+        // picture. The document is told by one call when its session is free (`flush_sync`).
+        let mut tick = tick.max(0.);
+        if self.model.mode == TimelineMode::Simple && self.model.total > 0 {
+            tick = tick.min(f64::from(self.model.total - 1));
         }
-        self.call("seek", &[Value::Num(tick), options("allowBeyondEnd", self.model.mode == TimelineMode::Advanced)]);
-        self.seek_requested = Some(tick);
+        self.shown = Some(tick);
+        self.sync = Some(tick);
+        self.model.tick = tick;
         self.model.geometry.reveal(tick, None, self.model.row_count, self.model.total);
+        if self.scrub.is_some()
+            && let (Some(audio), Some(p)) = (&mut self.audio, &self.projection)
+        {
+            audio.scrub(&p.audio, tick / p.fps);
+        }
+        if let Some(stage) = stage {
+            let _ = stage.event(crate::stage::Event::Frame(tick));
+        }
         Ok(())
     }
     fn flush_seek(&mut self, documents: &mut Documents, session: &mut answers::Session, stage: Option<&Surface>) -> Result<(), Msg> {
-        if self.flight.is_some() || !self.calls.is_empty() || (self.seek_flight.is_some() && stage.is_some_and(|stage| !stage.ready())) {
-            return Ok(());
-        }
+        // Every scrub target is shown as it arrives: nothing waits for the one before it.
         self.seek_flight = None;
-        if let Some(tick) = self.pending_seek {
+        if let Some(tick) = self.pending_seek.take() {
             self.seek(tick, documents, session, stage)?;
-            self.pending_seek = None;
-            self.seek_flight = stage.map(|_| self.model.tick);
         }
         Ok(())
     }
@@ -521,6 +565,7 @@ impl Panel {
         if let Err(message) = result {
             effects.push(warning(message));
         }
+        self.flush_sync();
         if let Err(message) = self.flush_calls(documents) {
             effects.push(warning(message));
         }
@@ -553,7 +598,9 @@ impl Panel {
             return Err(invalid());
         }
         let terminal = id == Cancel || (matches!(id, Play | PlayPan) && self.playing());
-        if self.model.pending && !terminal && !matches!(id, TimelineSeek | TimelineGoToFrame | TimelineSetFps | TimelineScrub) {
+        // What only moves the frame on show needs no free session: it never waits for the document.
+        let shows = matches!(id, TimelineSeek | TimelineGoToFrame | TimelineSetFps | TimelineScrub | Play | PlayPan | FirstFrame | PreviousFrame | NextFrame | LastFrame);
+        if self.model.pending && !terminal && !shows {
             return Err(Msg::new("app.preparing"));
         }
         let modifiers = if let Payload::Modifiers(modifiers) = &payload { *modifiers } else { Modifiers::default() };
@@ -835,7 +882,7 @@ impl Panel {
             stage.end_transport();
             return Err(Msg::new("native.timeline.audioPreparationFailed"));
         }
-        if self.model.pending || !self.playing() {
+        if self.projection.is_none() || !self.playing() {
             return Ok(());
         }
         if matches!(stage.status(), crate::stage::PaintStatus::Failed(_) | crate::stage::PaintStatus::Closed) {
@@ -882,7 +929,13 @@ impl Panel {
         };
         if let Some(demand) = self.transport.tick(now, self.model.tick, self.model.fps, self.model.total, audio, ready) {
             let previous = self.model.tick;
-            self.seek(demand.tick, documents, session, None)?;
+            // The paced frame goes straight to the stage; the document hears where playback stopped.
+            let _ = (&documents, &session);
+            self.shown = Some(demand.tick);
+            self.sync = Some(demand.tick);
+            self.model.tick = demand.tick;
+            self.model.geometry.reveal(demand.tick, None, self.model.row_count, self.model.total);
+            stage.transport_frame(demand);
             if !self.audio_failed {
                 if let (Some(audio), Some(_plan)) = (&mut self.audio, &self.audio_plan) {
                     if !matches!(audio.reading(), styk_services::audio::clock::Reading::Running { .. }) || demand.tick < previous {
@@ -891,7 +944,6 @@ impl Panel {
                     }
                 }
             }
-            self.presentation = Some(demand);
         } else if self.transport.model.state == State::Buffering {
             if let Some(audio) = &mut self.audio {
                 audio.stop();
