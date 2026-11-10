@@ -375,6 +375,8 @@ impl Compositor<State> for Stage {
             // The engine's renderer for the stage, made now on a worker of its own: a project's first picture no longer
             // waits for its shaders to compile (over a second), whether it opens with the window or later from Home.
             trial_shell::core::stage::warm(f.device, f.queue, f.format, &styk_platform::spawn::ThreadSpawner);
+            #[cfg(feature = "devtools")]
+            let _ = drive::DEVICE.set(f.device.clone());
         }
         let (device, queue, format, size) = (f.device, f.queue, f.format, f.size);
         let rt = &mut *f.rt;
@@ -392,6 +394,10 @@ impl Compositor<State> for Stage {
         if let Some(surface) = &surface {
             // The picture this frame shows, and whether a newer one is on its way (0 ready, 1 pending, 2 failed).
             perf::value("picture", surface.shown_tick().unwrap_or(-1.0));
+            #[cfg(feature = "devtools")]
+            if perf::on() && let Some(frames) = surface.measures().and_then(|measures| measures.frames) {
+                perf::value("cache_mib", frames.cached_bytes as f64 / 1048576.0);
+            }
             perf::value("status", match surface.status() { trial_shell::core::stage::PaintStatus::Ready => 0.0, trial_shell::core::stage::PaintStatus::Pending => 1.0, _ => 2.0 });
         }
         self.waiting = if pending { Some(self.waiting.unwrap_or_else(std::time::Instant::now)) } else { None };

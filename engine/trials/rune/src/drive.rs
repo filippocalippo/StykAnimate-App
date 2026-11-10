@@ -108,6 +108,9 @@ pub fn step(rt: &mut rune::Runtime<State>) -> bool {
         t if t < 20.0 => 7,
         _ => {
             crate::perf::frame();
+            if std::env::var_os("STYK_DRIVE_GPU_REPORT").is_some() {
+                report_gpu();
+            }
             std::process::exit(0);
         }
     };
@@ -190,3 +193,24 @@ fn wait(s: &mut State, at: Instant, kind: Kind) {
     s.drive.waiting.retain(|waiting| waiting.kind != kind || waiting.target.is_some());
     s.drive.waiting.push(Waiting { at, kind, target: None });
 }
+
+/// `STYK_DRIVE_GPU_REPORT=1`: what the GPU allocator holds when the scenario ends, largest first, by name (stderr).
+fn report_gpu() {
+    let Some(device) = DEVICE.get() else { return };
+    let Some(report) = device.generate_allocator_report() else { eprintln!("gpu: no allocator report"); return };
+    let mut by: std::collections::HashMap<String, (u64, usize)> = std::collections::HashMap::new();
+    for allocation in &report.allocations {
+        let entry = by.entry(allocation.name.clone()).or_default();
+        entry.0 += allocation.size;
+        entry.1 += 1;
+    }
+    let mut rows: Vec<_> = by.into_iter().collect();
+    rows.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+    eprintln!("gpu: allocated {:.1} MiB in {} blocks of {:.1} MiB reserved", report.total_allocated_bytes as f64 / 1048576.0, report.blocks.len(), report.total_reserved_bytes as f64 / 1048576.0);
+    for (name, (bytes, count)) in rows.into_iter().take(15) {
+        eprintln!("gpu: {:>8.1} MiB  {count:>5}  {name}", bytes as f64 / 1048576.0);
+    }
+}
+
+/// The window's device, for the report.
+pub static DEVICE: std::sync::OnceLock<wgpu::Device> = std::sync::OnceLock::new();

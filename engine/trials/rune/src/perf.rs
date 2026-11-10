@@ -16,16 +16,18 @@ struct Log {
     input: Option<std::time::Instant>,
     /// When this frame's turn began (the loop's poll).
     began: Option<std::time::Instant>,
+    /// When the process's private bytes were last read (twice a second).
+    sampled: Option<std::time::Instant>,
 }
 
 thread_local! {
     static LOG: RefCell<Option<Log>> = RefCell::new(std::env::var_os("STYK_TURN_LOG").and_then(|path| {
         let file = std::fs::File::create(path).ok()?;
-        Some(Log { out: std::io::BufWriter::new(file), parts: Vec::new(), frame: 0, input: None, began: None })
+        Some(Log { out: std::io::BufWriter::new(file), parts: Vec::new(), frame: 0, input: None, began: None, sampled: None })
     }));
 }
 
-fn on() -> bool {
+pub fn on() -> bool {
     LOG.with_borrow(Option::is_some)
 }
 
@@ -66,6 +68,11 @@ pub fn frame() {
         {
             log.input = Some(input);
             line.push_str(&format!(",\"input\":{:.3}", now.duration_since(input).as_secs_f64() * 1000.0));
+        }
+        // The process's private memory, twice a second (MiB).
+        if log.sampled.is_none_or(|at| now.duration_since(at).as_millis() >= 500) {
+            log.sampled = Some(now);
+            line.push_str(&format!(",\"private_mib\":{:.1}", styk_platform::diagnostics::private_bytes(None) as f64 / 1048576.0));
         }
         for (name, ms) in log.parts.drain(..) {
             line.push_str(&format!(",\"{name}\":{ms:.4}"));
