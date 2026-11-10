@@ -674,6 +674,7 @@ impl Core {
             // being edited is committed (its call is queued ahead of the one that tells the document the new frame),
             // and the frame is shown in this same turn.
             let shows = matches!(id, CommandId::TimelineSeek | CommandId::TimelineGoToFrame | CommandId::TimelineScrub)
+                || (matches!(id, CommandId::Play | CommandId::PlayPan) && !self.timeline.playing())
                 || (matches!(payload, Payload::GlobalNavigation) && matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame));
             if shows && !continuing {
                 if let Some(tools) = &mut self.tools { tools.cancel(); }

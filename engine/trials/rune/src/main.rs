@@ -130,6 +130,7 @@ fn setup(s: &mut State, waker: rune::Waker) {
 }
 
 fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
+    tx.instant();
     if s.headless {
         std::thread::sleep(std::time::Duration::from_millis(12));
     }
@@ -185,9 +186,11 @@ fn on_key(s: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
     true
 }
 
-fn view(s: &State, _: &mut Cx<State>) -> El {
+fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = look::palette();
-    let mut root = el().key("root").w_full().h_full().fill(c(p.surface_field));
+    // Nothing in this window travels or fades on its own: a pan, a scrub, a resize and a press land on their frame.
+    cx.reduced_motion(true);
+    let mut root = el().key("root").w_full().h_full().fill(c(p.surface_field)).instant_changes();
     root = root.child(band::view(s, p));
     root = root.children(dock::view(s, p));
     if let Some((words, _)) = &s.notice {

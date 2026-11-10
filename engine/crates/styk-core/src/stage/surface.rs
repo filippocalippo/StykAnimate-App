@@ -506,7 +506,7 @@ impl Inner {
         #[cfg(feature = "testing")]
         self.calls.push(Call::Present);
         let shown = self.painter.as_ref().is_some_and(|painter| painter.present(pass));
-        if shown && self.status == PaintStatus::Ready {
+        if shown {
             if let Some(demand) = self.transport {
                 if self.painter.as_ref().and_then(|p| p.shown_key()).is_some_and(|key| key.prepared.tick == demand.tick) {
                     self.encoded = Some(demand);

@@ -244,6 +244,37 @@ fn main() {
     }
     println!("a turn on the interface thread: wake {:.2} ms, frame() {:.2} ms, prepare+present+submit {:.2} ms; reading the view data {:.2} ms", woken / count, frame / count, draw / count, start.elapsed().as_secs_f64() * 1000.0 / 200.0);
     println!("playing 3 s at {:.0} fps: {turns} turns, playhead changed {ticks} times, {pictures} pictures shown, timeline pending on {pending} turns, its layers empty on {empty} turns", session.view().timeline.fps);
+    session.toggle_play();
+    for _ in 0..200 {
+        turn(&mut session);
+    }
+
+    // Playback while the view moves on every turn: two kinds of demand overlap, as they do in a window while a
+    // person pans during playback or a heavy picture takes longer than a refresh.
+    session.seek(0.0);
+    for _ in 0..200 {
+        turn(&mut session);
+    }
+    session.toggle_play();
+    let start = Instant::now();
+    let (mut pictures, mut picture, mut views, mut board) = (0u32, -1.0f64, 0u32, None);
+    let mut step = 0u32;
+    while start.elapsed() < Duration::from_secs(3) {
+        step += 1;
+        session.wheel(None, Some([if step % 40 < 20 { 6.0 } else { -6.0 }, 0.0]), [300.0, 200.0], Default::default());
+        turn(&mut session);
+        if let Some(tick) = session.shown_tick().filter(|tick| *tick != picture) {
+            pictures += 1;
+            picture = tick;
+        }
+        let now = session.view().artboard;
+        if now != board {
+            views += 1;
+            board = now;
+        }
+    }
+    println!("playing 3 s while panning every turn: {pictures} pictures shown, the view moved on show {views} times in {step} turns, playhead at frame {}", session.view().timeline.tick.floor() as i64 + 1);
+
 }
 
 fn report(name: &str, values: &mut [f64]) {
