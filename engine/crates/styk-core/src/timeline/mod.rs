@@ -8,6 +8,7 @@ mod panel;
 mod projection;
 #[cfg(feature = "engine")]
 pub mod thumbnails;
+pub mod sync;
 pub mod transport;
 use crate::{commands::CommandId, i18n::Msg, identity::DocumentId, settings::TimelineMode};
 #[cfg(feature = "engine")]

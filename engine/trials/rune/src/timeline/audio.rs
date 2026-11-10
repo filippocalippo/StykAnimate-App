@@ -232,14 +232,12 @@ pub fn view(s: &State, names: f32, width: f32, top: f32, height: f32, p: &Palett
             let ink = if track.mute { with_alpha(c(p.audio_ink), 0.45) } else { c(p.audio_ink) };
             // Only the part in view is drawn: a long clip zoomed in is not a canvas a mile wide.
             let (from, to) = (x.max(-8.0), (x + w).min(lane_w + 8.0));
+            // The bars over the clip's whole width, made once per set of bars and zoom; scrolling only moves them.
             let wave = clip.bars.as_ref().map(|bars| {
-                let shown_w = (to - from).max(1.0);
-                let key = (bars.id, (from - x).to_bits(), shown_w.to_bits(), w.to_bits(), track.mute);
+                let key = (bars.id, w.to_bits(), track.mute);
                 let bars = bars.clone();
-                memo(format!("audio-wave-{}", clip.id), key, move || {
-                    // The bars over the clip's whole width, offset to the part shown.
-                    canvas(waveform(&bars, w, 44.0, with_alpha(ink, 0.55))).absolute(x - from, 0.0).size(w, 44.0)
-                })
+                let shape = memo(format!("audio-wave-{}", clip.id), key, move || canvas(waveform(&bars, w, 44.0, with_alpha(ink, 0.55))).size(w, 44.0));
+                el().absolute(x - from, 0.0).size(w, 44.0).child(shape)
             });
             let id = clip.id.clone();
             let menu_id = clip.id.clone();

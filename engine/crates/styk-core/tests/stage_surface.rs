@@ -666,3 +666,49 @@ fn audible_playback_starts_only_after_real_picture_submission_and_pause_stops_it
     assert_eq!(core.timeline().model().transport.state,State::Paused,"failed preparation pauses as today's app does");
     assert_eq!(refused.starts(),0); assert_eq!(core.timeline().deadline(),None);
 }
+
+#[test]
+fn a_project_with_sound_and_no_output_plays_its_picture_in_silence() {
+    use styk_core::{commands::CommandId, timeline::{Event as Timeline, Payload}};
+    let wav = audio_support::decoded_wav(0.25);
+    let audio = styk_doc::json::parse(format!(r#"{{"version":1,"assets":{{"a":{{"id":"a","name":"tone.wav","size":{},"duration":0.25,"chunks":[{{"data_base64":"{}"}}],"peaks":[0.5]}}}},"tracks":[{{"id":"t","name":"Track","gain":1,"mute":false,"solo":false,"clips":[{{"id":"c","assetId":"a","start":0,"offset":0,"duration":0.25,"gain":1,"fadeIn":0,"fadeOut":0}}]}}]}}"#, wav.len(), audio_support::base64(&wav)).as_bytes()).unwrap();
+    let mut document = styk_doc::json::parse(FIXTURE).unwrap();
+    let mut styk = document.get("_styk").cloned().unwrap_or_else(|| styk_doc::Value::object(styk_doc::Obj::new()));
+    styk.make_obj().unwrap().set("audio", audio);
+    document.make_obj().unwrap().set("_styk", styk);
+    let bytes = styk_doc::json::to_string(&document);
+    let spawner = Arc::new(platform_spawn::ThreadSpawner);
+    let clock = Arc::new(FixedClock::new());
+    let progress = styk_core::stage::Progress::new();
+    let (mut core, publication) = screens::core_with_document(bytes.as_bytes(), "Audio.styk", spawner.clone(), progress.wake()).unwrap();
+    let doc = core.documents.active().unwrap();
+    let id = doc.id();
+    let source: Arc<dyn styk_core::frames::FrameDocument> = publication;
+    let frames = styk_core::frames::Frames::new(doc.lineage(), doc.revision(), 0, &source, Default::default(), spawner.as_ref(), clock.clone(), progress.wake()).unwrap();
+    let host = styk_core::stage::Host::new(frames, [960, 540], region()).unwrap();
+    let surface = Arc::new(Surface::new(host, spawner.clone(), clock, progress.clone(), Default::default()));
+    core.set_stage(id, surface.clone());
+    core.start_timeline(spawner.as_ref(), progress.wake()).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while core.timeline().model().pending {
+        core.refresh();
+        assert!(std::time::Instant::now() < until);
+        std::thread::yield_now();
+    }
+    assert!(core.timeline().model().audible, "the project has sound");
+    // No output was ever opened (a machine with no device, a run kept off the desktop): nothing waits for one.
+    core.dispatch(Command::Timeline(Timeline::Action { id: CommandId::Play, payload: Payload::None, now: 0 }));
+    let gpu = gpu();
+    let size = [960, 540];
+    let output = target(&gpu, size);
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let mut now = 0;
+    while core.timeline().model().tick < 2.0 {
+        while core.poll_document().is_some() {}
+        now += 50;
+        core.dispatch(Command::Wake { now });
+        frame(&gpu, &surface, 1, &output, size);
+        assert!(std::time::Instant::now() < until, "the picture plays on without an output, at frame {}", core.timeline().model().tick);
+        std::thread::yield_now();
+    }
+}

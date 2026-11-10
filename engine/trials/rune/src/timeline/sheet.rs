@@ -904,7 +904,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         sheet = sheet.child(super::audio::view(s, names, w, h, lane_h, p));
         let x = names + (tick as f32 + 0.5) * step - sx;
         let bar = super::audio::toolbar_height();
-        if x >= names && x <= w && lane_h > bar {
+        if x >= names && x <= w && lane_h > bar && !model.audio.tracks.is_empty() {
             let line = if model.auto_key { c(p.danger_dot) } else { c(p.sheet_playhead) };
             sheet = sheet.child(held(el().key("playhead-audio").absolute(x - 0.75, h + bar).size(1.5, lane_h - bar).fill(line), hand));
         }

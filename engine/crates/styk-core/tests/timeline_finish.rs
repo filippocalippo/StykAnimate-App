@@ -339,6 +339,12 @@ fn no_rapid_input_says_preparing_or_busy_even_while_a_save_runs() {
         }
         fire(&mut rig, &mut all, round);
     }
+    // And while an export runs (the timeline hears of it as today's raster export does).
+    all.extend(rig.core.dispatch(Command::Timeline(Event::RasterExport(true))));
+    for round in 30..40 {
+        fire(&mut rig, &mut all, round);
+    }
+    all.extend(rig.core.dispatch(Command::Timeline(Event::RasterExport(false))));
     rig.settle();
     assert!(during > 0, "inputs arrived while the save ran");
     let said = notices(&all);

@@ -118,6 +118,8 @@ pub struct Panel {
     recording: Option<(Value, Option<String>, Option<f64>)>,
     /// What a lane answered that the person must hear (an unreadable file).
     notices: Vec<Msg>,
+    /// `STYK_AUDIO_SYNC`: the picture's offset from the sound on every paced frame (`sync.rs`).
+    sync_probe: Option<Option<super::sync::Probe>>,
 }
 /// A recording to read into an audio asset (`audio-timeline.mjs` `importFile`).
 pub(super) struct ImportJob {
@@ -405,6 +407,11 @@ impl Panel {
     pub fn pause_playback(&mut self) { if self.playing() { self.pause(); } }
     fn pause(&mut self) {
         self.transport.pause();
+        if let Some(Some(probe)) = &mut self.sync_probe
+            && let Some(report) = probe.take()
+        {
+            eprintln!("audio sync: {report:?}");
+        }
         self.audio_job = None;
         self.audio_start_on_submit = false;
         if let Some(audio) = &mut self.audio {
@@ -1056,9 +1063,10 @@ impl Panel {
             }
         };
         let audible = self.projection.as_ref().is_some_and(|p| p.audible);
-        let audio = if self.audio_failed || !audible {
+        // No output (none opened, no device): the picture plays on in silence, as `styk_host::Options::audio` promises.
+        let audio = if self.audio_failed || !audible || self.audio.is_none() {
             Audio::Silent
-        } else if self.audio_job.is_some() || self.audio.is_none() {
+        } else if self.audio_job.is_some() {
             Audio::Preparing
         } else if self.transport.model.state == State::Starting && self.audio_plan.is_some() {
             Audio::Silent
@@ -1071,6 +1079,11 @@ impl Panel {
             }
         };
         if let Some(demand) = self.transport.tick(now, self.model.tick, self.model.fps, self.model.total, audio, ready) {
+            if let Audio::Running(clock) = audio
+                && let Some(probe) = self.sync_probe.get_or_insert_with(super::sync::Probe::from_env)
+            {
+                probe.record(now, demand.tick / self.model.fps - clock);
+            }
             let previous = self.model.tick;
             // The paced frame goes straight to the stage; the document hears where playback stopped.
             let _ = (&documents, &session);

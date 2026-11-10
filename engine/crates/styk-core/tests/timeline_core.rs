@@ -200,7 +200,8 @@ fn accepted_exit_fences_commands_and_document_requests_until_window_teardown() {
 fn no_document_refusal_cannot_poison_open_or_edit_the_next_document() {
     let mut core = Core::default();
     let effects = core.dispatch(Command::Timeline(Event::Action { id: Id::TimelineSetFps, payload: Payload::Number(31.), now: 0 }));
-    assert!(effects.iter().any(|effect| matches!(effect, Effect::Notice(_))));
+    // With no project open there is nothing to change: the press does nothing, and never says the document is busy.
+    assert!(!effects.iter().any(|effect| matches!(effect, Effect::Notice(_))), "{effects:?}");
     let rig = Rig::with_core(core, include_bytes!("../../../tests/edit/property-sheet.document.json"), "Timeline.styk");
     assert_eq!(rig.core.timeline().model().fps, 24.);
     assert_eq!(testing::undo_depth(&rig.core), 0);
