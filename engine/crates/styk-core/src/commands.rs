@@ -69,6 +69,8 @@ pub struct Notice {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
+    /// A status: what just happened ("Segment added"), with no warning about it.
+    Info,
     /// A person's mistake or a refused edit: a timed warning.
     Warning,
     /// A failed save, export or import: it stays until dismissed.

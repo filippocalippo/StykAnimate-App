@@ -635,7 +635,7 @@ impl Core {
     /// The shared notice effect reaches the existing bounded stage-message owner.
     pub fn show_notice(&mut self, notice: Notice) -> Vec<Effect> {
         use crate::overlay::messages::{Message, Tone};
-        let tone = match notice.severity { Severity::Warning => Tone::Warning, Severity::Error => Tone::Error };
+        let tone = match notice.severity { Severity::Info => Tone::Info, Severity::Warning => Tone::Warning, Severity::Error => Tone::Error };
         let mut message = Message::new(self.overlays.fresh_id(), "notice", tone, false, Vec::new());
         message.text = self.presentation.text(&notice.message);
         self.overlay_event(crate::overlay::host::Event::ShowMessage(message), self.overlays.now())
@@ -1367,7 +1367,7 @@ impl Core {
             }
         }
         if let Some(message) = outcome.notice {
-            effects.push(Effect::Notice(crate::commands::Notice { message, severity: crate::commands::Severity::Warning }));
+            effects.push(Effect::Notice(crate::commands::Notice { message, severity: crate::commands::Severity::Info }));
         }
         if outcome.edited { effects.push(Effect::RequestFrame); }
     }
