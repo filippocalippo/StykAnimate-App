@@ -427,6 +427,12 @@ impl Surface {
         self.with(|inner| inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.tick)).flatten()
     }
 
+    /// The document revision the stage asks frames of, and the one the picture on show was made from (the probe's check
+    /// that an edit reaches the picture).
+    pub fn revisions(&self) -> Option<(u64, Option<u64>)> {
+        self.with(|inner| (inner.host.frames().revision(), inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.revision)))
+    }
+
     /// How long the picture on show took to build and to paint, in milliseconds (the probe's breakdown).
     pub fn timings(&self) -> Option<[f64; 7]> {
         self.with(|inner| inner.painter.as_ref().and_then(Painter::timings)).flatten()
@@ -548,6 +554,8 @@ impl Inner {
             Event::Pan(delta) => self.host.pan_by(delta),
             Event::Zoom { factor, at } => self.host.zoom_by(factor, Some(at)),
             Event::FitCanvas => self.host.fit_canvas(),
+            Event::FitSelection(Some(bounds)) => self.host.fit_selection(bounds, None),
+            Event::FitSelection(None) => self.host.fit_canvas(),
             Event::Tick => self.host.advance(now).map(drop),
             Event::Progress => {
                 self.host.frames_mut().flush();
@@ -562,6 +570,8 @@ impl Inner {
                 self.host.cancel_gestures();
                 Ok(())
             }
+            // The core opens it; nothing of the view changes.
+            Event::ContextMenu { .. } => Ok(()),
             Event::Tool(tool) => {
                 self.navigation.pan_tool = tool == super::Tool::Hand;
                 outcome.changed = true;

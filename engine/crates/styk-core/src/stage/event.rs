@@ -68,6 +68,10 @@ pub enum Event {
     /// Zoom by a factor about a stage point.
     Zoom { factor: f64, at: [f64; 2] },
     FitCanvas,
+    /// A right press on the stage: `point` in stage pixels picks what the menu is for, `window` places it.
+    ContextMenu { point: [f64; 2], window: [f64; 2] },
+    /// Fit selection with the selection's bounds in document units (`None`: nothing measurable, the canvas is fitted).
+    FitSelection(Option<[f64; 4]>),
     /// The view eases one frame on: sent on each redraw while [`Surface::moving`] says the view is moving.
     Tick,
     /// The scheduler, the paint worker or the pen queue made progress (the coalesced wake, [`Progress`]): scheduler

@@ -70,6 +70,10 @@ pub struct Core {
     command_queue: crate::command_queue::GestureQueue,
     space_origin: Option<crate::stage::View>,
     alt_graph: bool,
+    /// The key that runs the command now held Shift (an arrow nudge of ten).
+    shift: bool,
+    /// Presses on the stage that wait their turn behind document work, in order (a move replaces the move before it).
+    waiting_pointers: std::collections::VecDeque<crate::stage::input::Pointer>,
     settings_mode_pending: bool,
     recovery: crate::recovery::Panel,
     /// The docked window's arrangement, gestures and saves (`docs/native/docking-views.md`).
@@ -105,7 +109,7 @@ impl Default for Core {
             presentation: Presentation::english(),
             timeline: Default::default(), settings: Default::default(), settings_store: None, deferred: Default::default(), now: 0,
             runtime: None, tools: None, pickers: Default::default(), file_waiting: None, audio_open: None, quit_pending: false,
-            command_queue: Default::default(), space_origin: None, alt_graph: false, settings_mode_pending: false,
+            command_queue: Default::default(), space_origin: None, alt_graph: false, shift: false, waiting_pointers: Default::default(), settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
             color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
@@ -638,6 +642,7 @@ impl Core {
         if self.input_fenced() { return Vec::new(); }
         self.prune_stages();
         self.sync_stage();
+        self.sync_stage_settings();
         // The handles over the stage follow the selection; they are made with the frame they are drawn over.
         if let (Some(stage), Some(doc)) = (self.stage(), self.documents.active()) && let Ok(selection) = doc.selection() {
             // Locked layers and the layer focus, as the pick reads them (`tools::query`): no handles where no press lands.
@@ -888,6 +893,7 @@ impl Core {
                 Err(message) => effects.push(warn(message)),
             }
         }
+        if let Some((window, hit)) = self.tools.as_mut().and_then(crate::tools::Tools::take_menu) { effects.extend(self.open_stage_menu(window, hit)); }
         self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
         effects.extend(self.vfx_event(crate::vfx::Event::Wake { now }));
@@ -896,6 +902,7 @@ impl Core {
         effects.extend(self.library.tick(now, selection));
         effects.extend(self.library_asks());
         let mut effects = self.library_quit(effects);
+        if !self.waiting_pointers.is_empty() && self.documents.active().is_some_and(|d| d.view().is_ok()) { self.run_waiting_pointers(&mut effects); }
         if self.documents.active().is_none_or(|d| d.view().is_ok()) {
             // Each waiting command gets one try per wake, in order; one that still cannot run waits again at the back.
             for _ in 0..self.deferred.len() {
@@ -936,7 +943,7 @@ impl Core {
         let in_library = library.is_some();
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || Self::stage_setting(id).is_some() || id == CommandId::ZoomSelection || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -981,7 +988,7 @@ impl Core {
                 crate::timeline::Payload::GlobalNavigation
             } else { crate::timeline::Payload::Modifiers(crate::timeline::Modifiers { extend: invocation.shift, toggle: false }) };
             self.timeline_event(crate::timeline::Event::Action { id: invocation.command, payload, now: self.now })
-        } else { self.run(invocation.command) }
+        } else { self.shift = invocation.shift; let effects = self.run(invocation.command); self.shift = false; effects }
     }
     fn timeline_event(&mut self, event: crate::timeline::Event) -> Vec<Effect> {
         use crate::timeline::{Event, Payload, Phase};
@@ -1144,6 +1151,7 @@ impl Core {
         };
         if supersedes && let Some(tools) = &mut self.tools { tools.cancel(); }
         if matches!(event, crate::stage::Event::Blur) {
+            self.waiting_pointers.clear();
             let stage = self.stage();
             if let (Some(tools), Some(stage)) = (&mut self.tools, stage) { tools.abort(&mut self.documents, &stage, &mut self.session); }
             let effects = self.dispatch(Command::Blur);
@@ -1153,6 +1161,21 @@ impl Core {
         if let crate::stage::Event::Tool(tool) = event && let Some(tools) = &mut self.tools {
             if tools.dragging() { return Vec::new(); }
             tools.set_tool(tool);
+        }
+        // A right press: the pick selects what is under it, then the menu opens (`wake`, when the pick answered).
+        if let crate::stage::Event::ContextMenu { point, window } = event {
+            let stage = self.stage();
+            let mut effects = Vec::new();
+            if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Stage(event))); return effects; }
+            if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.context_menu(point, window, &mut self.documents, &stage, &self.view) { effects.push(warn(message)); }
+            return effects;
+        }
+        // The header's Joints, Paths and Grid are settings (saved); the stage follows them in `refresh`.
+        if let crate::stage::Event::Switch(switch @ (crate::stage::Switch::Joints | crate::stage::Switch::Paths | crate::stage::Switch::Grid), on) = event {
+            use crate::settings::SettingId as S;
+            let id = match switch { crate::stage::Switch::Joints => S::ShowHandles, crate::stage::Switch::Paths => S::MotionPaths, _ => S::CanvasGrid };
+            let now = self.now;
+            return self.settings_event(crate::settings::Event::Set { id, value: styk_doc::Value::Bool(on), now });
         }
         if let crate::stage::Event::Space(held) = event {
             return if held { self.key_pressed(crate::text_entry::Chord::new("Space", false, false, false), false, false) } else { self.key_released("Space", false) };
@@ -1172,8 +1195,10 @@ impl Core {
                     }
                     _ => continue,
                 };
-                if pointer.phase == crate::stage::input::PointerPhase::Down && !self.finish_panels(&mut effects) {
-                    effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst")));
+                // A press the document cannot take yet (the timeline still telling it the playhead, an edit on its
+                // worker) waits its turn silently, and what follows it waits behind it, in order.
+                if !self.waiting_pointers.is_empty() || (pointer.phase == crate::stage::input::PointerPhase::Down && !self.finish_panels(&mut effects)) {
+                    self.wait_pointer(pointer);
                     continue;
                 }
                 if let Some(tools) = &mut self.tools && let Err(message) = tools.pointer(pointer, &mut self.documents, &stage, &self.view, &mut self.session) { effects.push(warn(message)); }
@@ -1181,6 +1206,105 @@ impl Core {
         }
         if progress { effects.extend(self.timeline_event(crate::timeline::Event::Wake { now: self.now })); }
         effects
+    }
+
+    /// A press or move on the stage waits behind document work. A move replaces the move before it; the queue is bounded.
+    fn wait_pointer(&mut self, pointer: crate::stage::input::Pointer) {
+        use crate::stage::input::PointerPhase;
+        if pointer.phase == PointerPhase::Move && let Some(last) = self.waiting_pointers.back_mut().filter(|last| last.phase == PointerPhase::Move && last.id == pointer.id) {
+            *last = pointer;
+            return;
+        }
+        if self.waiting_pointers.len() >= 64 { self.waiting_pointers.clear(); }
+        self.waiting_pointers.push_back(pointer);
+    }
+
+    /// The presses that waited run in order once the document can take them; one that still cannot waits again.
+    fn run_waiting_pointers(&mut self, effects: &mut Vec<Effect>) {
+        while let Some(pointer) = self.waiting_pointers.front().copied() {
+            if pointer.phase == crate::stage::input::PointerPhase::Down && !self.finish_panels(effects) { return; }
+            self.waiting_pointers.pop_front();
+            let Some(stage) = self.stage() else { self.waiting_pointers.clear(); return; };
+            if let Some(tools) = &mut self.tools && let Err(message) = tools.pointer(pointer, &mut self.documents, &stage, &self.view, &mut self.session) { effects.push(warn(message)); }
+        }
+    }
+
+    /// Presses waiting their turn on the stage.
+    pub fn waiting_pointers(&self) -> usize { self.waiting_pointers.len() }
+
+    /// What the stage draws over its picture besides the handles (the grid, the guides, the marquee being drawn), placed
+    /// from the picture on show: a front end draws them in the picture's own pass. Nothing while playing.
+    pub fn stage_overlay(&self) -> (Vec<crate::stage::overlay::Quad>, Vec<crate::stage::overlay::Quad>) {
+        use crate::settings::SettingId as S;
+        let Some(stage) = self.stage() else { return (Vec::new(), Vec::new()) };
+        let (Some(artboard), Some(canvas), Some(viewport)) = (stage.artboard(), stage.canvas(), stage.viewport()) else { return (Vec::new(), Vec::new()) };
+        if self.timeline.playing() { return (Vec::new(), Vec::new()); }
+        let number = |id, default: f64| self.settings.value(id).as_f64().unwrap_or(default);
+        let on = |id| self.settings.value(id).as_bool().unwrap_or(false);
+        let aids = crate::stage::overlay::Aids {
+            grid: stage.switches().grid, spacing: number(S::CanvasGridSpacing, 40.0), opacity: number(S::CanvasGridOpacity, 0.18),
+            vertical: on(S::CanvasGuideVertical), horizontal: on(S::CanvasGuideHorizontal), x: number(S::CanvasGuideX, 0.5), y: number(S::CanvasGuideY, 0.75),
+        };
+        let quads = crate::stage::overlay::aids(&aids, artboard, canvas, viewport.size);
+        let over = self.tools.as_ref().and_then(crate::tools::Tools::marquee).map(crate::stage::overlay::marquee).unwrap_or_default();
+        (quads, over)
+    }
+
+    /// The stage's context menu at a window point, for the figure its pick selected (empty canvas when none).
+    fn open_stage_menu(&mut self, [x, y]: [f64; 2], hit: Option<(u32, i32)>) -> Vec<Effect> {
+        use styk_doc::Value;
+        let target = match hit {
+            None => crate::menus::CanvasTarget::Empty,
+            Some((uid, joint)) => {
+                let doc = self.documents.active();
+                let count = doc.and_then(|d| d.view().ok().map(|v| v.selection.uids.len())).unwrap_or(1).max(1);
+                let object = doc.and_then(|d| d.frame_records_ready()).and_then(|frame| {
+                    frame.get("objects")?.as_arr()?.iter().find(|o| o.get("unique_id").and_then(Value::as_f64) == Some(f64::from(uid))).cloned()
+                });
+                let joined = object.as_ref().is_some_and(|o| o.get("join").is_some_and(Value::is_object));
+                let name = object.as_ref().and_then(|o| o.get("figure_type_id")?.as_f64()).and_then(|id| doc?.figure_ready(id as u32)).map(|figure| figure.name.clone());
+                crate::menus::CanvasTarget::Figures { name, count, joint: joint >= 0, joined }
+            }
+        };
+        let entries = crate::menus::canvas(&target, &self.menu_facts(), &self.presentation);
+        let event = crate::overlay::host::Event::OpenMenu { entries, anchor: crate::overlay::menu::Anchor::Point { x, y }, invoker: None, keyboard: false };
+        self.overlay_event(event, self.now)
+    }
+
+    /// The registry's toggles that are a canvas setting (today's `editorSettings.commit` actions).
+    fn stage_setting(id: CommandId) -> Option<crate::settings::SettingId> {
+        use crate::settings::SettingId as S;
+        Some(match id {
+            CommandId::ToggleHandles => S::ShowHandles,
+            CommandId::ToggleUnselectedHandles => S::ShowUnselectedHandles,
+            CommandId::ToggleMotionPaths => S::MotionPaths,
+            CommandId::ToggleGrid => S::CanvasGrid,
+            CommandId::ToggleCamera => S::ShowCamera,
+            CommandId::ToggleSelectionOrigins => S::MarqueeSelection,
+            _ => return None,
+        })
+    }
+
+    /// The stage follows the canvas settings: the header's switches, Rectangle selects; and a Fit selection measured.
+    fn sync_stage_settings(&mut self) {
+        use crate::settings::SettingId as S;
+        use crate::stage::Switch;
+        let on = |id| self.settings.value(id).as_bool().unwrap_or(false);
+        let wanted = [(Switch::Joints, on(S::ShowHandles)), (Switch::Paths, on(S::MotionPaths)), (Switch::Grid, on(S::CanvasGrid))];
+        let bounds = self.settings.value(S::MarqueeSelection).as_str() == Some("bounds");
+        if let Some(tools) = &mut self.tools { tools.set_marquee_bounds(bounds); }
+        let Some(stage) = self.stage() else { return; };
+        // When the interface is not steering the playhead (no playback, scrub or seek on its way), the stage shows the
+        // document's: an open, an undo or any edit that moved it is on show at once, not when the playhead next moves.
+        if !self.timeline.steering() && let Some(tick) = self.documents.active().and_then(|doc| doc.view().ok()).map(|view| view.tick)
+            && stage.tick().is_some_and(|shown| shown != tick) {
+            drop(stage.event(crate::stage::Event::Frame(tick)));
+        }
+        let switches = stage.switches();
+        for (switch, on) in wanted {
+            if switches.get(switch) != on { drop(stage.event(crate::stage::Event::Switch(switch, on))); }
+        }
+        if let Some(fit) = self.tools.as_mut().and_then(crate::tools::Tools::take_fit) { drop(stage.event(crate::stage::Event::FitSelection(fit))); }
     }
 
     /// The registry's stage commands (the rail's tools, the zoom), as the stage events they are.
@@ -1266,6 +1390,25 @@ impl Core {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
             return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });
         }
+        // The stage header's switches and the canvas preferences are settings: they are saved, and the stage follows them.
+        if let Some(setting) = Self::stage_setting(id) {
+            let value = match setting {
+                crate::settings::SettingId::MarqueeSelection => styk_doc::Value::str(if self.settings.value(setting).as_str() == Some("bounds") { "origins" } else { "bounds" }),
+                _ => styk_doc::Value::Bool(!self.settings.value(setting).as_bool().unwrap_or(false)),
+            };
+            let now = self.now;
+            return self.settings_event(crate::settings::Event::Set { id: setting, value, now }).into_iter().chain([Effect::RequestFrame]).collect();
+        }
+        if id == CommandId::SceneSettings {
+            // Scene properties: Properties shows the scene (today's `state.inspectorContext = 'scene'`).
+            self.view.set_context(crate::view_state::InspectorContext::Scene);
+            return vec![Effect::RequestFrame];
+        }
+        if id == CommandId::ZoomSelection {
+            let stage = self.stage();
+            if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.fit_selection(&mut self.documents, &stage, &self.view) { return vec![warn(message)]; }
+            return Vec::new();
+        }
         if let Some(event) = Self::stage_command(id, self.stage().and_then(|stage| stage.view()), self.stage().and_then(|stage| stage.viewport())) {
             return self.stage_event(event).into_iter().chain([Effect::RequestFrame]).collect();
         }
@@ -1312,7 +1455,7 @@ impl Core {
             #[cfg(feature = "devtools")]
             Owner::Developer => return effects,
             Owner::History => crate::history::run(&mut context, id),
-            Owner::Selection => crate::selection_actions::run(&mut context, id),
+            Owner::Selection => { let depth = self.settings.value(crate::settings::SettingId::PasteDepth); crate::selection_actions::run(&mut context, id, self.shift, depth.as_str().unwrap_or("same")) }
             Owner::Camera => crate::camera_actions::run(&mut context, id),
             Owner::ViewState => {
                 // `toggle-range-edit`: Edit together on or off.
@@ -1377,6 +1520,19 @@ mod merged_notice_tests {
         let effects = core.dispatch(Command::Wake { now: 1 });
         assert!(!refused(&effects), "{effects:?}");
         assert_eq!(core.waiting(), 0, "with nothing running every waiting command had its turn");
+    }
+    #[test]
+    fn stage_presses_that_must_wait_keep_their_order_and_a_move_replaces_the_move_before() {
+        use crate::stage::input::{Button, Pointer, PointerPhase};
+        let mut core = Core::new(Documents::new());
+        let at = |phase, x: f64| Pointer { id: 0, phase, point: [x, 0.0], button: Button::Left, modifiers: styk_services::input::Modifiers::NONE };
+        for pointer in [at(PointerPhase::Down, 1.0), at(PointerPhase::Move, 2.0), at(PointerPhase::Move, 3.0), at(PointerPhase::Up, 4.0)] { core.wait_pointer(pointer); }
+        assert_eq!(core.waiting_pointers.iter().map(|p| (p.phase, p.point[0])).collect::<Vec<_>>(), [(PointerPhase::Down, 1.0), (PointerPhase::Move, 3.0), (PointerPhase::Up, 4.0)]);
+        // With no project open nothing can take them: they are dropped quietly, never answered with a refusal.
+        let mut effects = Vec::new();
+        core.run_waiting_pointers(&mut effects);
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_eq!(core.waiting_pointers(), 0);
     }
     #[test]
     fn session_quit_clearance_survives_an_unrelated_late_failure() {

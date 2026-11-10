@@ -105,6 +105,41 @@ fn main() {
     }
     let ms = |at: Option<Duration>| at.map_or(f64::NAN, |at| at.as_secs_f64() * 1000.0);
     println!("open to first picture: {:.0} ms (the document open and its stage made at {:.0} ms, its first picture on show at {:.0} ms)", opened.elapsed().as_secs_f64() * 1000.0, ms(staged), ms(pictured));
+
+    // Edits right after the project opened must reach the picture at once: the revision and the frame on show follow the
+    // document's. Add frame moves the playhead to the new frame; Undo takes it back without the timeline seeking.
+    {
+        use trial_shell::core::commands::{Command, CommandId};
+        let document = |session: &Session| session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| (view.revision, view.tick))).unwrap_or((0, 0.0));
+        let mut step = |session: &mut Session, name: &str, command: Command| {
+            let before = document(session);
+            let start = Instant::now();
+            session.send(command);
+            let mut count = 0u32;
+            let on_show = |session: &Session| {
+                let (revision, tick) = document(session);
+                let stage = session.stage();
+                stage.as_ref().and_then(|stage| stage.revisions()).is_some_and(|(asked, shown)| asked == revision && shown == Some(revision))
+                    && stage.as_ref().and_then(|stage| stage.shown_tick()) == Some(tick) && session.stage_ready()
+            };
+            loop {
+                turn(session);
+                count += 1;
+                if std::env::var_os("PROBE_TRACE").is_some() && count < 12 { println!("  turn {count}: document {:?} stage tick {:?} revisions {:?} shown {:?} status {:?} steering {}", document(session), session.stage().and_then(|s| s.tick()), session.stage().and_then(|s| s.revisions()), session.stage().and_then(|s| s.shown_tick()), session.stage().map(|s| s.status()), session.core().timeline().steering()); }
+                if (document(session) != before && on_show(session)) || start.elapsed() > Duration::from_secs(5) { break; }
+            }
+            // A few more turns: nothing may take the picture back to a stale frame.
+            for _ in 0..20 { turn(session); }
+            let after = document(session);
+            let shown = session.stage().and_then(|stage| stage.shown_tick());
+            println!("{name}: document (revision, frame) {before:?} -> {after:?}, picture on show after {count} turns ({:.0} ms), frame on show {shown:?}: {}",
+                start.elapsed().as_secs_f64() * 1000.0, if on_show(session) { "current" } else { "STALE" });
+        };
+        step(&mut session, "an edit right after open (Add frame)", Command::Run(CommandId::AddFrame));
+        step(&mut session, "its undo", Command::Run(CommandId::Undo));
+        step(&mut session, "its redo", Command::Run(CommandId::Redo));
+        step(&mut session, "its undo again", Command::Run(CommandId::Undo));
+    }
     for _ in 0..50 {
         turn(&mut session);
     }

@@ -257,6 +257,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 struct Stage {
     backing: Option<backing::Backing>,
     marks: Option<marks::Marks>,
+    quads: Option<marks::Quads>,
     animating: bool,
     device: Option<rune::compose::DeviceKey>,
     gpu: u64,
@@ -274,6 +275,7 @@ impl Compositor<State> for Stage {
             self.gpu += 1;
             self.backing = None;
             self.marks = None;
+            self.quads = None;
         }
         let (device, queue, format, size) = (f.device, f.queue, f.format, f.size);
         let rt = &mut *f.rt;
@@ -291,12 +293,19 @@ impl Compositor<State> for Stage {
         }
         if self.marks.as_ref().is_none_or(|marks| marks.format() != format) {
             self.marks = Some(marks::Marks::new(device, format));
+            self.quads = Some(marks::Quads::new(device, format));
         }
         // The handles of the picture on show, read once after `prepare` took the newest picture: drawn right over it.
         if let (Some(marks), Some(surface), Some([_, _, w, h])) = (self.marks.as_mut(), &surface, place) {
             marks.upload(device, queue, &surface.marks(), scale, [w * scale, h * scale]);
         }
+        // The grid, the guides and the marquee, placed from the picture on show as the handles are.
+        if let (Some(quads), Some([_, _, w, h])) = (self.quads.as_mut(), place) {
+            let (under, over) = rt.state.session.core().stage_overlay();
+            quads.upload(device, queue, &under, &over, scale, [w * scale, h * scale]);
+        }
         let marks = self.marks.as_ref();
+        let quads = self.quads.as_ref();
         let backing = self.backing.as_ref();
         let clear = rt.clear_color();
         let span = devtools::render_span(&rt.state);
@@ -316,13 +325,14 @@ impl Compositor<State> for Stage {
                     let (l, t) = ((left + bx as f32 * scale).max(left), (top + by as f32 * scale).max(top));
                     let r = (left + (bx + bw) as f32 * scale).min(left + width);
                     let b = (top + (by + bh) as f32 * scale).min(top + height);
+                    backing.upload(queue, [left + bx as f32 * scale, top + by as f32 * scale], scale);
                     backing.draw(pass, [l, t, r - l, b - t]);
                 }
                 pass.set_viewport(left, top, width, height, 0.0, 1.0);
                 surface.present(pass);
-                if let Some(marks) = marks {
-                    marks.draw(pass);
-                }
+                if let Some(quads) = quads { quads.draw_under(pass); }
+                if let Some(marks) = marks { marks.draw(pass); }
+                if let Some(quads) = quads { quads.draw_over(pass); }
             }
         });
         drop(span);

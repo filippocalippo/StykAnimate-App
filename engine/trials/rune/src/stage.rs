@@ -6,7 +6,7 @@
 
 use crate::ui::{BODY, LABEL, c, ic, icon_button, msg};
 use crate::{STAGE, State};
-use rune::{Color, Cursor as Pointer, Drag, El, Phase as DragPhase, Tx, WheelEvent, col, effect, el, row, text};
+use rune::{Color, Cursor as Pointer, Drag, El, MagnifyEvent, Phase as DragPhase, PointerButton, PointerEvent, Tx, WheelEvent, col, effect, el, row, text};
 use trial_shell::core::commands::{Command, CommandId};
 use trial_shell::core::i18n::Msg;
 use trial_shell::core::stage::{Cursor, Event, Switch, Tool};
@@ -111,7 +111,9 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
         .instant_changes()
         .fill(c(p.surface_stage))
         .cursor(cursor)
-        .on_drag(|s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
+        // The middle button presses and drags the stage too: it pans, as Space and the Hand tool do (the core decides).
+        .pointer_buttons([PointerButton::Middle])
+        .on_drag(|s: &mut State, drag: &mut Drag, tx: &mut Tx| {
             let phase = match drag.phase {
                 DragPhase::Down => {
                     s.stage_ui.zoom_menu = false;
@@ -121,11 +123,28 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
                 DragPhase::Up if drag.cancelled() => Phase::Cancel,
                 DragPhase::Up => Phase::Up,
             };
-            s.session.pointer(phase, MouseButton::Left, [f64::from(drag.x), f64::from(drag.y)], Keys::default());
+            let button = if tx.button() == PointerButton::Middle { MouseButton::Middle } else { MouseButton::Left };
+            s.session.pointer(phase, button, [f64::from(drag.x), f64::from(drag.y)], keys(tx.mods()));
         })
         .on_wheel(|s: &mut State, wheel: WheelEvent, _tx: &mut Tx| {
             s.session.wheel(None, Some([f64::from(wheel.dx), f64::from(wheel.dy)]), [f64::from(wheel.x), f64::from(wheel.y)], keys(wheel.mods));
             true
+        })
+        // A trackpad pinch zooms about the fingers; a two-finger double tap toggles 100% and the fitted canvas.
+        .on_magnify(|s: &mut State, magnify: MagnifyEvent, _tx: &mut Tx| {
+            let factor = (1.0 + f64::from(magnify.delta)).max(0.05);
+            s.session.zoom(factor, [f64::from(magnify.x), f64::from(magnify.y)]);
+            true
+        })
+        .on_smart_magnify(|s: &mut State, _x: f32, _y: f32, _tx: &mut Tx| {
+            let at_hundred = s.session.stage().and_then(|stage| stage.view()).is_some_and(|view| (view.zoom - 1.0).abs() < 0.01);
+            s.run(if at_hundred { CommandId::ZoomReset } else { CommandId::Zoom100 });
+            true
+        })
+        // The context menu (today's canvas menu): the core picks what is under the press, selects it and opens the menu.
+        .on_secondary_press_local(|s: &mut State, at: PointerEvent, _tx: &mut Tx| {
+            s.stage_ui.zoom_menu = false;
+            s.send(Command::Stage(Event::ContextMenu { point: [f64::from(at.x), f64::from(at.y)], window: [f64::from(at.window_x), f64::from(at.window_y)] }));
         });
     if stage.as_ref().and_then(|stage| stage.artboard()).is_none() {
         area = area.child(col().absolute(0.0, 0.0).w_full().h_full().center().child(text("Opening the project…").font(BODY).color(c(p.text_3))));
@@ -189,10 +208,19 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
 #[derive(Default)]
 pub struct Local {
     pub zoom_menu: bool,
+    /// The overlay last drawn (`Core::stage_overlay`), to know when it changed.
+    pub overlay: (Vec<trial_shell::core::stage::overlay::Quad>, Vec<trial_shell::core::stage::overlay::Quad>),
 }
 
 /// This part's turn in the frame loop. True when the view must run again.
-pub fn poll(_s: &mut State, _tx: &mut rune::Tx) -> bool {
+pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
+    // What is drawn over the picture (a marquee being drawn, the grid): a change is a new frame, on the frame of the input.
+    let overlay = s.session.core().stage_overlay();
+    if overlay != s.stage_ui.overlay {
+        s.stage_ui.overlay = overlay;
+        tx.instant();
+        return true;
+    }
     false
 }
 

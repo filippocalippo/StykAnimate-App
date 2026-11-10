@@ -6,6 +6,7 @@
 //! today's `paintCanvasHandle` does: filled with the handle's colour, a 1 px ring for IK joints and selected joints.
 
 use trial_shell::core::stage::Mark;
+use trial_shell::core::stage::overlay::Quad;
 
 pub struct Marks {
     format: wgpu::TextureFormat,
@@ -167,5 +168,146 @@ impl Marks {
         pass.set_bind_group(0, &self.bind, &[]);
         pass.set_vertex_buffer(0, buffer.slice(..));
         pass.draw(0..4, 0..self.count);
+    }
+}
+
+/// The grid, the guides and the marquee over the stage (`Core::stage_overlay`): filled rectangles, drawn in the same pass
+/// as the picture, the grid and guides under the handles and the marquee over them.
+pub struct Quads {
+    pipeline: wgpu::RenderPipeline,
+    uniform: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    instances: Option<(wgpu::Buffer, u64)>,
+    /// How many of the uploaded rectangles go under the handles; the rest go over them.
+    under: u32,
+    count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct QuadInstance {
+    rect: [f32; 4],
+    color: [f32; 4],
+}
+
+const QUAD_SHADER: &str = "
+struct View { size: vec2<f32>, pad: vec2<f32> };
+@group(0) @binding(0) var<uniform> view: View;
+
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32, @location(0) rect: vec4<f32>, @location(1) color: vec4<f32>) -> Out {
+    let corner = vec2<f32>(f32(index & 1u), f32((index >> 1u) & 1u));
+    let at = rect.xy + corner * rect.zw;
+    var out: Out;
+    out.position = vec4<f32>(at.x / view.size.x * 2.0 - 1.0, 1.0 - at.y / view.size.y * 2.0, 0.0, 1.0);
+    out.color = color;
+    return out;
+}
+
+@fragment
+fn fs_main(in: Out) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.color.rgb * in.color.a, in.color.a);
+}
+";
+
+const QUAD_STRIDE: u64 = std::mem::size_of::<QuadInstance>() as u64;
+
+impl Quads {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Quads {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("styk.quads"), source: wgpu::ShaderSource::Wgsl(QUAD_SHADER.into()) });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("styk.quads"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("styk.quads"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("styk.quads"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: QUAD_STRIDE, step_mode: wgpu::VertexStepMode::Instance, attributes: &attributes })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor { label: Some("styk.quads.view"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("styk.quads"), layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }] });
+        Quads { pipeline, uniform, bind, instances: None, under: 0, count: 0 }
+    }
+
+    /// Uploads this frame's rectangles (logical stage pixels): `under` before the handles, `over` after them. Rectangles
+    /// snap to whole device pixels so a one-pixel line stays sharp.
+    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, under: &[Quad], over: &[Quad], scale: f32, size: [f32; 2]) {
+        self.count = 0;
+        self.under = 0;
+        if under.is_empty() && over.is_empty() {
+            return;
+        }
+        let device_rect = |quad: &Quad| {
+            let [x, y, w, h] = quad.rect;
+            let (l, t) = ((x * scale).round(), (y * scale).round());
+            let (r, b) = (((x + w) * scale).round().max(l + 1.0), ((y + h) * scale).round().max(t + 1.0));
+            QuadInstance { rect: [l, t, r - l, b - t], color: quad.color }
+        };
+        let data: Vec<QuadInstance> = under.iter().chain(over).map(device_rect).collect();
+        let bytes = data.len() as u64 * QUAD_STRIDE;
+        if self.instances.as_ref().is_none_or(|(_, capacity)| *capacity < bytes) {
+            let capacity = bytes.next_power_of_two().max(QUAD_STRIDE * 256);
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some("styk.quads.instances"), size: capacity, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            self.instances = Some((buffer, capacity));
+        }
+        // SAFETY: `QuadInstance` is plain `repr(C)` f32 data with no padding.
+        let raw = unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), bytes as usize) };
+        if let Some((buffer, _)) = &self.instances {
+            queue.write_buffer(buffer, 0, raw);
+        }
+        let view = [size[0], size[1], 0.0, 0.0];
+        // SAFETY: four f32 values.
+        queue.write_buffer(&self.uniform, 0, unsafe { std::slice::from_raw_parts(view.as_ptr().cast::<u8>(), 16) });
+        self.under = under.len() as u32;
+        self.count = data.len() as u32;
+    }
+
+    /// The rectangles that go under the handles.
+    pub fn draw_under(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw(pass, 0..self.under);
+    }
+
+    /// The rectangles that go over the handles.
+    pub fn draw_over(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw(pass, self.under..self.count);
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, range: std::ops::Range<u32>) {
+        let Some((buffer, _)) = &self.instances else { return };
+        if range.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind, &[]);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..4, range);
     }
 }

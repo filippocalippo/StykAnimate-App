@@ -156,6 +156,11 @@ impl Panel {
             stage.playback_quality(quality);
         }
     }
+    /// Whether the interface's playhead is ahead of the document's (playback, a scrub, a seek on its way): the stage shows
+    /// the interface's. Otherwise the document's playhead is the one on show.
+    pub fn steering(&self) -> bool {
+        self.playing() || self.scrub.is_some() || self.shown.is_some() || self.sync.is_some() || self.pending_seek.is_some() || self.seek_flight.is_some() || self.seek_requested.is_some()
+    }
     pub fn playing(&self) -> bool {
         self.transport.playing()
     }
