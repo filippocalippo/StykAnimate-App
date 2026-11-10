@@ -92,11 +92,19 @@ fn main() {
     };
 
     let opened = Instant::now();
+    let (mut staged, mut pictured) = (None, None);
     while !(session.stage_ready() && !session.timeline_pending()) {
         turn(&mut session);
+        if staged.is_none() && session.stage().is_some() {
+            staged = Some(opened.elapsed());
+        }
+        if pictured.is_none() && session.shown_tick().is_some() {
+            pictured = Some(opened.elapsed());
+        }
         assert!(opened.elapsed() < Duration::from_secs(60), "the project never showed");
     }
-    println!("open to first picture: {:.0} ms", opened.elapsed().as_secs_f64() * 1000.0);
+    let ms = |at: Option<Duration>| at.map_or(f64::NAN, |at| at.as_secs_f64() * 1000.0);
+    println!("open to first picture: {:.0} ms (the document open and its stage made at {:.0} ms, its first picture on show at {:.0} ms)", opened.elapsed().as_secs_f64() * 1000.0, ms(staged), ms(pictured));
     for _ in 0..50 {
         turn(&mut session);
     }

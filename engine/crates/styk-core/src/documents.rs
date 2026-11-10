@@ -126,7 +126,9 @@ impl PreparedDocument {
 
 
     fn open_application(engine: &Engine, bytes: Arc<[u8]>, name: &str, cancel: &dyn Fn() -> bool) -> Result<Self, OpenError> {
-        let mut opened = engine.open_document(OpenSource::File { bytes: &bytes, name }, OpenOptions { layer_timeline: true }, cancel)?;
+        // The engine's other worker reads, checks and converts beside this one, and computes a Pivot file's fingerprint
+        // while the document is prepared instead of after it. The document is the same either way.
+        let mut opened = engine.open_document_with(OpenSource::File { bytes: &bytes, name }, OpenOptions { layer_timeline: true }, cancel, 1)?;
         if opened.source.is_some() { opened.attach_source(bytes)?; }
         Self::prepare(opened, true, cancel)
     }
