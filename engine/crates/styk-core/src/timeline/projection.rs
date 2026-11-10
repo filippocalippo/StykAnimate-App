@@ -1,13 +1,16 @@
 //! Document-sized timeline projection on a bounded worker. No evaluated frame or document mirror reaches a view.
-use super::{Card, Exposure, Identity, Layer};
+use super::{Card, Exposure, Identity, Layer, RowKind};
 use std::collections::BTreeSet;
 use styk_doc::Value;
 pub struct Projection {
     pub row_index: std::collections::HashMap<String, usize>,
-    pub neighbors: Vec<(usize, usize)>,
     pub identity: Identity,
     pub rows: Vec<Layer>,
+    /// The folder each layer row is in.
+    pub parents: Vec<Option<String>>,
     pub cards: Vec<Card>,
+    /// The longest hold among the cards.
+    pub longest: u32,
     pub total: u32,
     pub fps: f64,
     pub sheet: bool,
@@ -42,8 +45,9 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
         keys.extend(timeline.iter().map(|(tick, _)| *tick as u32));
     }
     let ticks: Vec<_> = keys.into_iter().collect();
-    let cards =
+    let cards: Vec<Card> =
         ticks.iter().enumerate().map(|(index, &tick)| Card { index, tick, end: ticks.get(index + 1).copied().unwrap_or(total) }).collect();
+    let longest = cards.iter().map(|card| card.end.saturating_sub(card.tick)).max().unwrap_or(1).max(1);
     let mut ids = vec!["camera".to_string(), "scene".to_string()];
     let mut ordered: Vec<_> = layers
         .and_then(|l| l.get("order"))
@@ -67,6 +71,7 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
         ids.push(id);
     }
     let mut rows = Vec::new();
+    let mut parents = Vec::new();
     for id in ids {
         let folder = folders.and_then(|folders| folders.get(&id));
         let record = folder.or_else(|| {
@@ -88,40 +93,69 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
                     .map(|key| Exposure {
                         tick: number(key.get("tick"), 0.) as u32,
                         end: number(track.and_then(|t| t.get("end")), total as f64) as u32,
-                        empty: key.get("empty").is_some_and(Value::truthy),
+                        // A key is blank when it says so or when it shows no frame (`layer-timeline.mjs` `blankOf`).
+                        empty: key.get("empty").map_or_else(
+                            || key.path(&["value", "frameId"]).is_some_and(Value::is_null),
+                            Value::truthy,
+                        ),
+                        tween: !matches!(key.get("interpolation").and_then(Value::as_str), Some("hold" | "constant")),
                     })
                     .collect()
             })
             .unwrap_or_default();
         for i in 1..exposures.len() {
             exposures[i - 1].end = exposures[i].tick;
+            exposures[i - 1].tween &= !exposures[i - 1].empty && !exposures[i].empty;
+        }
+        if let Some(last) = exposures.last_mut() {
+            last.tween = false;
         }
         let name = match id.as_str() {
             "camera" => crate::i18n::Label::key("app.camera"),
             "scene" => crate::i18n::Label::key("app.scene"),
             _ => crate::i18n::Label::plain(record.and_then(|r| r.get("name")).and_then(Value::as_str).unwrap_or(&id)),
         };
-        rows.push(Layer { index: rows.len(), name, id, depth, locked, hidden, folder: folder.is_some(), exposures });
+        let kind = match id.as_str() {
+            "camera" => RowKind::Camera,
+            "scene" => RowKind::Scene,
+            _ if folder.is_some() => RowKind::Folder,
+            _ => RowKind::Layer,
+        };
+        let color = record
+            .and_then(|r| r.get("color"))
+            .and_then(Value::as_str)
+            .and_then(|name| super::LAYER_COLORS.iter().position(|(known, _)| *known == name));
+        let drawing = record.and_then(|r| r.get("drawing")).is_some_and(Value::truthy);
+        let version = {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            (&id, record.and_then(|r| r.get("name")).and_then(Value::as_str), locked, hidden, color, drawing, depth).hash(&mut hash);
+            for e in &exposures {
+                (e.tick, e.end, e.empty, e.tween).hash(&mut hash);
+            }
+            hash.finish()
+        };
+        parents.push(if folder.is_some() { None } else { folder_of(&id).map(str::to_string) });
+        rows.push(Layer {
+            index: rows.len(),
+            name,
+            id,
+            depth,
+            locked,
+            hidden,
+            folder: folder.is_some(),
+            kind,
+            color,
+            drawing,
+            collapsed: false,
+            version,
+            exposures,
+        });
     }
     let audio = crate::audio::AudioState::from_document(report).unwrap_or_default();
     let audible = !audio.audible_clips().is_empty();
     let row_index = rows.iter().enumerate().map(|(i, row)| (row.id.clone(), i)).collect();
-    let mut neighbors = vec![(0, 0); rows.len()];
-    let mut previous = None;
-    for (i, row) in rows.iter().enumerate() {
-        neighbors[i].0 = previous.unwrap_or(i);
-        if !row.folder {
-            previous = Some(i);
-        }
-    }
-    let mut next = None;
-    for (i, row) in rows.iter().enumerate().rev() {
-        neighbors[i].1 = next.unwrap_or(i);
-        if !row.folder {
-            next = Some(i);
-        }
-    }
-    Projection { row_index, neighbors, identity, rows, cards, total, fps, sheet: sheet.is_some(), audio, audible }
+    Projection { row_index, identity, rows, parents, cards, longest, total, fps, sheet: sheet.is_some(), audio, audible }
 }
 
 #[cfg(test)]
@@ -139,8 +173,15 @@ mod tests {
         assert_eq!(rows.rows[4].depth, 1);
         assert!(rows.rows[4].locked);
         assert!(rows.rows[5].hidden);
-        assert_eq!(rows.neighbors[1].1, 4);
-        assert_eq!(rows.neighbors[4].0, 1);
-        assert_eq!(rows.neighbors[6].1, 6);
+        // The layer arrows skip folders, and Find layers and folds change what they step over.
+        let mut shown = super::super::panel::display_for_tests(&rows, "", &[]);
+        assert_eq!(shown.1[1].1, 4);
+        assert_eq!(shown.1[4].0, 1);
+        assert_eq!(shown.1[6].1, 6);
+        shown = super::super::panel::display_for_tests(&rows, "mid", &[]);
+        assert_eq!(shown.0, ["camera", "scene", "group", "middle"]);
+        shown = super::super::panel::display_for_tests(&rows, "", &["group"]);
+        assert_eq!(shown.0, ["camera", "scene", "empty", "group", "back"]);
+        assert_eq!(shown.1[3].1, 4, "a folded folder steps to the layer after it");
     }
 }
