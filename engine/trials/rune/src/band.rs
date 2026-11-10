@@ -29,7 +29,8 @@ pub fn view(s: &State, p: &Palette) -> El {
     let home = shell.home();
     let history = shell.history();
     let session = shell.session();
-    let mut band = el().key("band").absolute(0.0, 0.0).w_full().h(layout.height.max(HEIGHT)).window_drag();
+    // Drawn from a raster of itself on the frames where nothing in it changed (`dock::group`).
+    let mut band = el().key("band").absolute(0.0, 0.0).w_full().h(layout.height.max(HEIGHT)).window_drag().cache();
     band = band.child(el().absolute(0.0, layout.height.max(HEIGHT) - 1.0).w_full().h(1.0).fill(c(p.line_1)));
     // The switch's track sits under its segments.
     if layout.track.width > 0.0 && !home {

@@ -114,16 +114,19 @@ fn toolbar(s: &State, width: f32, p: &Palette) -> El {
         .child(bar_button("audio-close", "close", None, p).on_press(|s: &mut State| send(s, A::Open(false))))
 }
 
-/// A clip's waveform: a bar per column, mirrored about the middle, in the lane's ink.
+/// A clip's waveform: a bar per column, mirrored about the middle, in the lane's ink. Each bar is one analytic butt
+/// segment (one instance, no triangles), never a filled polygon, which Rune would tessellate on every frame the lane is
+/// drawn (docs/native/performance.md). The bars do not overlap, so the translucent ink is not darker anywhere.
 fn waveform(bars: &lane::Bars, width: f32, height: f32, ink: Color) -> Shape {
     let mut shape = Shape::new();
     let count = bars.peaks.len().max(1);
     let step = width / count as f32;
     let middle = height / 2.0;
+    let wide = (step - 1.0).max(0.6);
     for (at, peak) in bars.peaks.iter().enumerate() {
         let h = (peak * (height - 4.0)).max(1.0);
-        let x = at as f32 * step;
-        shape = shape.fill(vec![[x, middle - h / 2.0], [x + (step - 1.0).max(0.6), middle - h / 2.0], [x + (step - 1.0).max(0.6), middle + h / 2.0], [x, middle + h / 2.0]], ink);
+        let x = at as f32 * step + wide / 2.0;
+        shape = shape.line([x, middle - h / 2.0], [x, middle + h / 2.0], wide, rune::shape::LineCap::Butt, ink);
     }
     shape
 }
@@ -235,7 +238,7 @@ pub fn view(s: &State, names: f32, width: f32, top: f32, height: f32, p: &Palett
             let (from, to) = (x.max(-8.0), (x + w).min(lane_w + 8.0));
             // The bars over the clip's whole width, made once per set of bars and zoom; scrolling only moves them.
             let wave = clip.bars.as_ref().map(|bars| {
-                let key = (bars.id, w.to_bits(), track.mute);
+                let key = (bars.id, w.to_bits(), track.mute, crate::ui::look_key(s, p));
                 let bars = bars.clone();
                 let shape = memo(format!("audio-wave-{}", clip.id), key, move || canvas(waveform(&bars, w, 44.0, with_alpha(ink, 0.55))).size(w, 44.0));
                 el().absolute(x - from, 0.0).size(w, 44.0).child(shape)
@@ -285,7 +288,10 @@ pub fn view(s: &State, names: f32, width: f32, top: f32, height: f32, p: &Palett
                     send(s, A::Select { clip: Some(menu_id.clone()), track: None });
                     clip_menu(s, menu_id.clone(), press, tx);
                 });
-            row_el = row_el.child(if moving.is_some() { block.instant_changes() } else { block });
+            // A clip at rest is drawn from a raster of itself: its waveform is a segment per column (over a thousand for a
+            // few seconds), which Rune would otherwise paint on every frame of playback and scrubbing. Dragged, it follows
+            // the pointer live.
+            row_el = row_el.child(if moving.is_some() { block.instant_changes() } else { block.cache() });
         }
         lanes = lanes.child(row_el);
     }

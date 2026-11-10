@@ -22,6 +22,16 @@ pub fn view(s: &State, group: &TabGroup, rect: Rect, origin: (f64, f64), host: O
     // The pin expands a group the person collapsed; a group the window's width folds has nothing to expand to.
     let pin = flyout && group.collapsed;
     let mut panel = el().key(format!("group-{id}")).absolute(rect.x as f32, rect.y as f32).size(w, h).radius(look::RADIUS).fill(c(p.surface)).clip_rounded(look::RADIUS);
+    // Every panel but the stage is drawn from a raster of itself on the frames where nothing in it changed (a
+    // picture arriving, a pan, playback between two frames of the animation): Rune paints none of its elements then.
+    // The stage's picture is the compositor's and changes on those very frames; the timeline holds the live playhead
+    // (a raster with a live value inside is never reused), so its own parts are cached instead (`timeline::sheet`).
+    // Properties shows the selection's values at the frame on show: while playing they change on every frame, and a
+    // raster made again on every frame costs more than drawing the panel.
+    let changing = active == "properties" && s.session.core().timeline().playing();
+    if active != "stage" && active != "timeline" && !changing {
+        panel = panel.cache();
+    }
 
     // The header: dragging its empty part moves the whole group (or the float it is in); a right click opens the panel
     // menu. The stage and the timeline draw their own header when they are alone in their group.

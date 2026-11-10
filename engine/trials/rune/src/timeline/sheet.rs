@@ -5,6 +5,11 @@
 //! Cost: each row's keys and exposures are one vector shape, memoized by the row's version, the frames in view, the
 //! zoom and its share of the selection and hover; the rows sit in containers moved by the scroll, so scrolling and
 //! playing rebuild nothing but what came into view, the ruler's numbers and the playhead.
+//!
+//! The shapes are drawn every frame, so they are made of what draws cheapest: rectangles, bars and dots are analytic
+//! segments (one instance each, no tessellation), never filled polygons, which Rune ear-clips into triangles on every
+//! frame. A visible sheet of 3 rows by 85 frames went from about 9,000 instances to under 800
+//! (docs/native/performance.md).
 
 use super::{Gesture, edit, words};
 use crate::State;
@@ -36,19 +41,52 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
         .close()
 }
 
-fn circle(cx: f32, cy: f32, r: f32) -> Path {
-    let k = 0.552_284_8 * r;
-    Path::new()
-        .move_to([cx + r, cy])
-        .cubic_to([cx + r, cy + k], [cx + k, cy + r], [cx, cy + r])
-        .cubic_to([cx - k, cy + r], [cx - r, cy + k], [cx - r, cy])
-        .cubic_to([cx - r, cy - k], [cx - k, cy - r], [cx, cy - r])
-        .cubic_to([cx + k, cy - r], [cx + r, cy - k], [cx + r, cy])
-        .close()
+/// A filled rectangle as one butt segment along its long side: one instance, no triangles.
+fn block(shape: Shape, x: f32, y: f32, w: f32, h: f32, color: Color) -> Shape {
+    if w <= 0.0 || h <= 0.0 {
+        return shape;
+    }
+    if w >= h {
+        shape.line([x, y + h / 2.0], [x + w, y + h / 2.0], h, LineCap::Butt, color)
+    } else {
+        shape.line([x + w / 2.0, y], [x + w / 2.0, y + h], w, LineCap::Butt, color)
+    }
 }
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<[f32; 2]> {
-    vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+/// A filled disc: a round segment of no length.
+fn disc(shape: Shape, cx: f32, cy: f32, r: f32, color: Color) -> Shape {
+    shape.line([cx, cy], [cx, cy], r * 2.0, LineCap::Round, color)
+}
+
+/// A rounded rectangle of corner radius `r`, as one capsule when the radius is half its short side, else two capsules
+/// and the band between them (they overlap, so `color` must be opaque: see `over`).
+fn bar(shape: Shape, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) -> Shape {
+    if w <= 0.0 || h <= 0.0 {
+        return shape;
+    }
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    if r < 0.01 {
+        return block(shape, x, y, w, h, color);
+    }
+    if r >= w / 2.0 - 0.01 {
+        // Taller than wide, rounded all the way: a vertical capsule.
+        return shape.line([x + w / 2.0, y + w / 2.0], [x + w / 2.0, (y + h - w / 2.0).max(y + w / 2.0)], w, LineCap::Round, color);
+    }
+    if r >= h / 2.0 - 0.01 {
+        return shape.line([x + h / 2.0, y + h / 2.0], [(x + w - h / 2.0).max(x + h / 2.0), y + h / 2.0], h, LineCap::Round, color);
+    }
+    shape
+        .line([x + r, y + r], [x + w - r, y + r], r * 2.0, LineCap::Round, color)
+        .line([x + r, y + h - r], [x + w - r, y + h - r], r * 2.0, LineCap::Round, color)
+        .line([x, y + h / 2.0], [x + w, y + h / 2.0], h - r * 2.0, LineCap::Butt, color)
+}
+
+/// `top` laid over the opaque `under` as the window blends (premultiplied, in sRGB-encoded values): the same pixels as
+/// drawing the translucent `top`, edges included, from an opaque colour that overlapping pieces cannot darken.
+fn over(top: trial_shell::look::Rgba, under: trial_shell::look::Rgba) -> Color {
+    let a = top.a.clamp(0.0, 1.0);
+    let mix = |t: u8, u: u8| (a * f32::from(t) + (1.0 - a) * f32::from(u)).round().clamp(0.0, 255.0) as u8;
+    c(trial_shell::look::Rgba::new(mix(top.r, under.r), mix(top.g, under.g), mix(top.b, under.b), under.a))
 }
 
 fn with_alpha(color: Color, a: f32) -> Color {
@@ -75,15 +113,17 @@ struct LaneKey {
 }
 
 /// A row's exposures, seams, selection, keys and hovered cell, as `_paintRow` draws them, in absolute frame
-/// coordinates (the container is moved by the scroll).
-fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option<(usize, usize)>, hover: Option<u32>, total: u32, p: &Palette) -> Shape {
+/// coordinates (the container is moved by the scroll): what lies under the selection, and what lies over it (the keys,
+/// the hovered cell, a lock's veil). The cell selected while nothing is chosen follows the playhead between the two
+/// (`cell`).
+fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option<(usize, usize)>, hover: Option<u32>, total: u32, p: &Palette) -> (Shape, Shape) {
     let mut shape = Shape::new();
     let lo = ticks.start as f32 * step - 8.0;
     let hi = (ticks.end + 1) as f32 * step + 8.0;
     // A hairline under every lane.
-    shape = shape.fill(rect(lo, size - 1.0, hi - lo, 1.0), c(p.sheet_lane));
+    shape = block(shape, lo, size - 1.0, hi - lo, 1.0, c(p.sheet_lane));
     if layer.folder {
-        return shape;
+        return (shape, Shape::new());
     }
     let (top, height) = cell_box(size);
     let color = match layer.kind {
@@ -117,11 +157,13 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
             }
             continue;
         }
-        shape = shape.fill_path(&rounded(a, top, (b - a).max(0.0), height, radius), if e.tween { c(p.sheet_cell_tween) } else { c(p.sheet_cell) });
+        // The tween's violet is translucent over the sheet: laid over it here, so the bar can be drawn in pieces.
+        let fill = if e.tween { over(p.sheet_cell_tween, p.sheet_surface) } else { c(p.sheet_cell) };
+        shape = bar(shape, a, top, (b - a).max(0.0), height, radius, fill);
         if step >= 10.0 {
             let divider = c(p.sheet_cell_divider);
             for tick in (e.tick + 1).max(ticks.start)..e.end.min(ticks.end + 1) {
-                shape = shape.fill(rect((tick as f32 * step).round() - 0.5, top + 4.0, 1.0, height - 8.0), divider);
+                shape = block(shape, (tick as f32 * step).round() - 0.5, top + 4.0, 1.0, height - 8.0, divider);
             }
         }
     }
@@ -133,6 +175,8 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
         shape = shape.fill_path(&rounded(x + 1.0, top, (width - 2.0).max(2.0), height, radius), c(p.sheet_cell_selected));
         shape = shape.stroke_path(&rounded(x, top - 2.0, width.max(2.0), height + 4.0, 7.0f32.min(width / 2.0)), 2.0, LineCap::Round, c(p.accent_line));
     }
+    let under = shape;
+    let mut shape = Shape::new();
     // Keys: ink dots at the start of their bar (Camera gold, Scene violet); blank keys and drawings hollow.
     let dot = 2.5f32.max((if size <= 24.0 { 3.5 } else { 4.5f32 }).min(step * 0.34));
     for e in &layer.exposures {
@@ -141,9 +185,11 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
         }
         let cx = (e.tick as f32 + 0.5) * step;
         if e.empty || layer.drawing {
-            shape = shape.fill_path(&circle(cx, size / 2.0, dot * 0.85), c(p.sheet_surface)).stroke_path(&circle(cx, size / 2.0, dot * 0.85), 1.5, LineCap::Round, color);
+            // A ring 1.5 points wide on a circle of 0.85 dot: the ink disc, then the sheet's disc inside it.
+            let ring = dot * 0.85;
+            shape = disc(disc(shape, cx, size / 2.0, ring + 0.75, color), cx, size / 2.0, (ring - 0.75).max(0.0), c(p.sheet_surface));
         } else {
-            shape = shape.fill_path(&circle(cx, size / 2.0, dot), color);
+            shape = disc(shape, cx, size / 2.0, dot, color);
         }
     }
     // The hovered frame: an outline, so the frame a click lands on is plain.
@@ -151,9 +197,22 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
         shape = shape.stroke_path(&rounded(tick as f32 * step + 0.75, top - 1.25, step - 1.5, height + 2.5, 6.0f32.min(step / 2.0)), 1.5, LineCap::Round, c(p.sheet_muted));
     }
     if layer.locked {
-        shape = shape.fill(rect(lo, 0.0, hi - lo, size), with_alpha(c(p.sheet_surface), 0.45));
+        shape = block(shape, lo, 0.0, hi - lo, size, with_alpha(c(p.sheet_surface), 0.45));
     }
-    shape
+    (under, shape)
+}
+
+/// The cell selected while nothing is chosen (the active layer's, under the playhead): placed at the frame the view
+/// was built on, and moved with the playhead by its live offset.
+fn cell(at: f64, step: f32, size: f32, follow: &super::Follow, p: &Palette) -> El {
+    let (top, height) = cell_box(size);
+    let width = step.max(2.0);
+    let radius = 6.0f32.min(width / 2.0).min(height / 2.0);
+    let ring = 7.0f32.min(width / 2.0);
+    el().key("follow-cell").absolute(at as f32 * step, 0.0).size(width, size).live_offset(&follow.offset)
+        .child(el().absolute(1.0, top).size((width - 2.0).max(2.0), height).radius(radius).fill(c(p.sheet_cell_selected)))
+        // A 2-point ring centred on the outline, as the sheet strokes it: drawn inside a box one point larger.
+        .child(el().absolute(-1.0, top - 3.0).size(width + 2.0, height + 6.0).radius(ring + 1.0).border(2.0, c(p.accent_line)))
 }
 
 /// The grid past the animation's end: a quieter fill behind a clear end line.
@@ -162,9 +221,9 @@ fn backdrop(total: u32, step: f32, ticks: &Range<u32>, height: f32, p: &Palette)
     let right = (ticks.end + 2) as f32 * step;
     let mut shape = Shape::new();
     if end < right {
-        shape = shape.fill(rect(end, 0.0, right - end, height), c(p.sheet_hover));
+        shape = block(shape, end, 0.0, right - end, height, c(p.sheet_hover));
         if total > 0 {
-            shape = shape.fill(rect(end.round() - 1.0, 0.0, 1.5, height), c(p.sheet_end));
+            shape = block(shape, end.round() - 1.0, 0.0, 1.5, height, c(p.sheet_end));
         }
     }
     shape
@@ -179,16 +238,16 @@ fn ruler(total: u32, step: f32, ticks: &Range<u32>, height: f32, p: &Palette) ->
     let mut shape = backdrop(total, step, ticks, height, p);
     for tick in first..=last {
         if (tick + 1) % interval == 0 {
-            shape = shape.fill(rect((tick as f32 * step).round(), 0.0, step.round().max(1.0), height), c(p.sheet_row_alt));
+            shape = block(shape, (tick as f32 * step).round(), 0.0, step.round().max(1.0), height, c(p.sheet_row_alt));
         }
     }
     if step >= 6.0 {
         for tick in first.max(1)..=last {
-            shape = shape.fill(rect((tick as f32 * step).round(), height - 5.0, 1.0, 4.0), c(p.sheet_tick));
+            shape = block(shape, (tick as f32 * step).round(), height - 5.0, 1.0, 4.0, c(p.sheet_tick));
         }
     }
     let lo = first as f32 * step - 8.0;
-    shape = shape.fill(rect(lo, height - 1.0, (last + 2) as f32 * step - lo, 1.0), c(p.sheet_line));
+    shape = block(shape, lo, height - 1.0, (last + 2) as f32 * step - lo, 1.0, c(p.sheet_line));
     let numbers = (first..=last).filter(|tick| *tick == 0 || (tick + 1) % interval == 0).map(|tick| {
         let x = (tick as f32 + 0.5) * step;
         let weight = if tick < total { 500.0 } else { 400.0 };
@@ -628,15 +687,30 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
     // The hand is on the playhead, a range of cells, keys, a layer, a scrollbar or the zoom.
     let hand = matches!(s.timeline_ui.gesture, Gesture::Scrub | Gesture::Select | Gesture::Move { .. } | Gesture::Layer { .. } | Gesture::Bar { .. } | Gesture::Zoom | Gesture::Resize { .. } | Gesture::Clip { .. });
     let active = model.active_layer.clone();
+    // The playhead, and the cell selected while nothing is chosen, are placed at this frame and follow it live.
+    super::placed(s, 0.0);
+    let empty = matches!(model.selected, Selection::Empty);
+    let frame = model.tick.floor().max(0.0);
 
     let lane_el = |layer: &Layer, y: f32| {
         let size = g.row_size(layer.index) as f32;
-        let selected = selected_layers.iter().any(|id| *id == layer.id).then_some(span).flatten();
-        let hover_tick = hover.filter(|(row, _)| *row == layer.index).map(|(_, tick)| tick);
+        let chosen_row = selected_layers.iter().any(|id| *id == layer.id);
+        // The cell under the playhead is drawn by `cell`, so a lane does not change as the playhead moves.
+        let selected = if empty { None } else { chosen_row.then_some(span).flatten() };
+        let hover_tick = hover.filter(|(row, _)| *row == layer.index).map(|(_, tick)| tick).filter(|tick| !(empty && chosen_row && f64::from(*tick) == frame));
         let key = LaneKey { version: layer.version, ticks: (ticks.start, ticks.end), step: step.to_bits(), size: size as u32, selected, hover: hover_tick, moving: None, total };
         let width = (ticks.end + 2) as f32 * step;
-        let built = memo(format!("lane-{}", layer.id), key, || canvas(lane(layer, size, step, ticks.clone(), selected, hover_tick, total, p)).size(width, size));
-        el().key(format!("lane-at-{}", layer.id)).absolute(0.0, y).size(width, size).child(built)
+        let drawn = std::cell::OnceCell::new();
+        let shapes = || drawn.get_or_init(|| lane(layer, size, step, ticks.clone(), selected, hover_tick, total, p)).clone();
+        let under = memo(format!("lane-{}", layer.id), &key, || canvas(shapes().0).absolute(0.0, 0.0).size(width, size));
+        let over = memo(format!("lane-ink-{}", layer.id), &key, || canvas(shapes().1).absolute(0.0, 0.0).size(width, size));
+        let cell = (empty && chosen_row && !layer.folder).then(|| cell(frame, step, size, &s.timeline_ui.follow, p));
+        // A row without the live cell is drawn from a raster of itself while it does not change (`dock::group`).
+        let row = el().key(format!("lane-at-{}", layer.id)).absolute(0.0, y).size(width, size);
+        match cell {
+            Some(cell) => row.child(under).child(cell).child(over),
+            None => row.cache().child(under).child(over),
+        }
     };
     let label_el = |layer: &Layer, y: f32| {
         let size = g.row_size(layer.index) as f32;
@@ -668,6 +742,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         );
     let labels = el()
         .key("labels")
+        .cache()
         .absolute(0.0, top)
         .size(names, body_h)
         .clip_rounded(0.0)
@@ -719,7 +794,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
     // The ruler, the playback range and the onion markers over it, and the head of the layer list.
     let ruler_key = (ticks.start, ticks.end, step.to_bits(), total, ruler_h as u32);
     let ruler_el = memo("ruler-numbers", ruler_key, || ruler(total, step, &ticks, ruler_h, p));
-    let mut ruler_box = el().key("ruler").absolute(names, 0.0).size(grid_w, ruler_h).clip_rounded(0.0).fill(c(p.sheet_surface)).child(held(el().absolute(-sx, 0.0), hand).child(ruler_el));
+    let mut ruler_box = el().key("ruler").cache().absolute(names, 0.0).size(grid_w, ruler_h).clip_rounded(0.0).fill(c(p.sheet_surface)).child(held(el().absolute(-sx, 0.0), hand).child(ruler_el));
     if let Some((first, end)) = model.transport.range {
         let x0 = first as f32 * step - sx;
         let x1 = end as f32 * step - sx;
@@ -729,25 +804,33 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
             .child(range_handle(x1 - 7.0, ruler_h, false, p));
     }
     let tick = model.tick.floor().max(0.0);
+    // The onion range, beside the ruler rather than in it: it moves with the playhead by the live offset (`Follow`), and
+    // a live value inside the ruler would keep its raster from being reused. Its place is there with onion skins off
+    // too (empty): a child that comes and goes would shift the unkeyed lines after it, and Rune would spring one line's
+    // box into the other's.
+    let mut onion = el().key("onion-range").absolute(names, 0.0).size(grid_w, ruler_h).clip_rounded(0.0);
     if model.onion.on {
         let play = (tick as f32 + 0.5) * step - sx;
         let before = (tick as f32 - model.onion.before as f32 + 0.5).max(0.5) * step - sx;
         let after = (tick as f32 + model.onion.after as f32 + 0.5) * step - sx;
         let ink_before = crate::ui::rgb([0xe8, 0x5d, 0x75]);
         let ink_after = crate::ui::rgb([0x3d, 0xb8, 0x7a]);
+        let mut range = el().absolute(0.0, 0.0).size(grid_w, ruler_h).live_offset(&s.timeline_ui.follow.offset);
         if model.onion.before > 0 {
-            ruler_box = ruler_box
+            range = range
                 .child(el().absolute(before, ruler_h - 6.0).size((play - before).max(0.0), 6.0).fill(with_alpha(ink_before, 0.26)))
                 .child(el().absolute(before - 8.0, 5.0).size(6.0, ruler_h - 6.0).border_sides([2.5, 0.0, 2.5, 2.5], ink_before).radius(2.0));
         }
         if model.onion.after > 0 {
-            ruler_box = ruler_box
+            range = range
                 .child(el().absolute(play, ruler_h - 6.0).size((after - play).max(0.0), 6.0).fill(with_alpha(ink_after, 0.26)))
                 .child(el().absolute(after + 2.0, 5.0).size(6.0, ruler_h - 6.0).border_sides([2.5, 2.5, 2.5, 0.0], ink_after).radius(2.0));
         }
+        onion = onion.child(held(range, hand));
     }
     sheet = sheet
         .child(held(ruler_box, matches!(s.timeline_ui.gesture, Gesture::Range { .. })))
+        .child(onion)
         .child(label_head(s, names, ruler_h, p))
         .child(el().absolute(0.0, ruler_h - 1.0).size(names, 1.0).fill(c(p.sheet_line)))
         .child(el().absolute(names - 1.0, 0.0).size(1.0, h).fill(c(p.sheet_line)));
@@ -850,7 +933,8 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         let number = (tick as i64 + 1).to_string();
         let tab_w = (number.len() as f32 * 7.0 + 8.0).max(30.0);
         sheet = sheet
-            .child(held(el().key("playhead-line").absolute(x - 0.75, (ruler_h - 20.0) / 2.0 + 10.0).size(1.5, (h - ruler_h / 2.0).max(0.0)).fill(line), hand))
+            // Placed at this frame; the live offset moves it with the playhead on every frame of playback and scrubbing.
+            .child(held(el().key("playhead-line").absolute(x - 0.75, (ruler_h - 20.0) / 2.0 + 10.0).size(1.5, (h - ruler_h / 2.0).max(0.0)).fill(line).live_offset(&s.timeline_ui.follow.offset), hand))
             .child(
                 held(el().key("playhead-tab")
                     .absolute(x - tab_w / 2.0, (ruler_h - 20.0) / 2.0)
@@ -859,7 +943,8 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
                     .center()
                     .fill(tab)
                     .border(2.0, c(p.sheet_surface))
-                    .child(text(number).font(rune::TextStyle::new(11.0, 600.0).features("'tnum' 1")).color(c(p.sheet_playhead_ink))), hand),
+                    .live_offset(&s.timeline_ui.follow.offset)
+                    .child(text(number).live_text(&s.timeline_ui.follow.number).font(rune::TextStyle::new(11.0, 600.0).features("'tnum' 1")).color(c(p.sheet_playhead_ink))), hand),
             );
     }
     // The timing of keys being dragged, beside the playhead's tab ("12 → 14").
@@ -907,7 +992,8 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         let bar = super::audio::toolbar_height();
         if x >= names && x <= w && lane_h > bar && !model.audio.tracks.is_empty() {
             let line = if model.auto_key { c(p.danger_dot) } else { c(p.sheet_playhead) };
-            sheet = sheet.child(held(el().key("playhead-audio").absolute(x - 0.75, h + bar).size(1.5, lane_h - bar).fill(line), hand));
+            // Placed at this frame and moved with the playhead by its live offset, as the sheet's line is.
+            sheet = sheet.child(held(el().key("playhead-audio").absolute(x - 0.75, h + bar).size(1.5, lane_h - bar).fill(line).live_offset(&s.timeline_ui.follow.offset), hand));
         }
     }
     sheet.on_wheel(|s: &mut State, wheel: WheelEvent, _tx: &mut Tx| {
@@ -987,7 +1073,15 @@ fn grid_drag(s: &mut State, drag: &mut Drag, tx: &mut Tx, names: f32) {
             s.timeline(CommandId::TimelineSelectCell, Payload::Cell { point: start, modifiers: Modifiers { extend: mods.shift, toggle: mods.cmd } });
         }
         DragPhase::Move => match s.timeline_ui.gesture.clone() {
-            Gesture::Scrub => s.timeline(CommandId::TimelineScrub, Payload::Scrub { phase: Phase::Move, x: point[0] }),
+            Gesture::Scrub => {
+                s.timeline(CommandId::TimelineScrub, Payload::Scrub { phase: Phase::Move, x: point[0] });
+                // The playhead, its number and the time follow live; the view runs only when something else changed
+                // (the sheet scrolled along, the playhead left the frames in view).
+                super::follow(s);
+                if !s.changed() {
+                    tx.live_only();
+                }
+            }
             Gesture::Select => {
                 // The range follows the pointer along the row the press began on; at the sheet's edge the sheet scrolls.
                 let y = start[1];

@@ -13,6 +13,47 @@ mod pictures;
 #[cfg(test)]
 mod tests;
 
+/// Engine renderers made ahead of any stage (`warm`), for the first paint worker on the same device and format to take.
+/// Making one compiles the engine's shaders (over a second with Windows' shader compiler) and depends on no document,
+/// so a window starts it as soon as it has its device and a project's first picture no longer waits for it.
+static WARM: Mutex<Vec<Warming>> = Mutex::new(Vec::new());
+
+struct Warming {
+    device: wgpu::Device,
+    format: wgpu::TextureFormat,
+    made: std::sync::mpsc::Receiver<Renderer>,
+}
+
+/// Starts making the engine renderer a stage on `device` drawing in `format` will need, on a worker of its own. Once per
+/// device and format; nothing waits for it but the paint worker that takes it.
+pub fn warm(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, spawner: &dyn Spawner) {
+    let mut warm = WARM.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if warm.iter().any(|warming| warming.device == *device && warming.format == format) {
+        return;
+    }
+    let (send, made) = std::sync::mpsc::sync_channel(1);
+    let (device_for, queue_for) = (device.clone(), queue.clone());
+    if spawner.spawn("styk-stage-warm", Box::new(move || drop(send.send(make_renderer(&device_for, &queue_for, format))))).is_ok() {
+        warm.push(Warming { device: device.clone(), format, made });
+    }
+}
+
+/// The renderer `warm` made for this device and format, waiting (on the paint worker) for it to be finished.
+fn take_warm(device: &wgpu::Device, format: wgpu::TextureFormat) -> Option<Renderer> {
+    let warming = {
+        let mut warm = WARM.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let index = warm.iter().position(|warming| warming.device == *device && warming.format == format)?;
+        warm.swap_remove(index)
+    };
+    warming.made.recv().ok()
+}
+
+fn make_renderer(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Renderer {
+    let mut renderer = Renderer::new(device, queue, format);
+    renderer.set_exact_sizes(true);
+    renderer
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PaintLimits {
     /// All output pictures together: shown, unpublished and recycled (three).
@@ -529,8 +570,7 @@ fn run(
         }
         let start = clock.now();
         let active = renderer.get_or_insert_with(|| {
-            let mut renderer = Renderer::new(&device, &queue, format);
-            renderer.set_exact_sizes(true);
+            let renderer = take_warm(&device, format).unwrap_or_else(|| make_renderer(&device, &queue, format));
             // The constructor stages its initial picture table. A refusal
             // before picture preparation must flush that real write once too.
             pictures.queued_bytes = renderer.picture_upload_bound();

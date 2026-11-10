@@ -16,6 +16,8 @@ pub struct Marks {
     bind: wgpu::BindGroup,
     instances: Option<(wgpu::Buffer, u64)>,
     count: u32,
+    /// What was last uploaded, and for which density and viewport: an unchanged frame writes nothing.
+    uploaded: (Vec<Mark>, f32, [f32; 2]),
 }
 
 /// One mark as the shader reads it: centre and radius in device pixels of the stage's viewport, the fill, the ring.
@@ -117,7 +119,7 @@ impl Marks {
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor { label: Some("styk.marks.view"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("styk.marks"), layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }] });
-        Marks { format, pipeline, layout, uniform, bind, instances: None, count: 0 }
+        Marks { format, pipeline, layout, uniform, bind, instances: None, count: 0, uploaded: (Vec::new(), 0.0, [0.0, 0.0]) }
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -129,6 +131,11 @@ impl Marks {
     /// `discs` (the VFX handles) are drawn after the joint handles.
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, marks: &[Mark], discs: &[Disc], scale: f32, size: [f32; 2]) {
         let _ = &self.layout;
+        // The handles are those of the picture on show: most frames draw the same ones again.
+        if self.uploaded.0.as_slice() == marks && self.uploaded.1 == scale && self.uploaded.2 == size {
+            return;
+        }
+        self.uploaded = (marks.to_vec(), scale, size);
         self.count = 0;
         if marks.is_empty() && discs.is_empty() {
             return;
@@ -187,6 +194,9 @@ pub struct Quads {
     /// How many of the uploaded rectangles go under the handles; the rest go over them.
     under: u32,
     count: u32,
+    /// What was uploaded last (the rectangles, the density and the viewport): an unchanged overlay, the common case on
+    /// every frame of a pan, a scrub or playback, is not uploaded again.
+    uploaded: Option<(Vec<Quad>, usize, f32, [f32; 2])>,
 }
 
 #[repr(C)]
@@ -260,12 +270,22 @@ impl Quads {
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor { label: Some("styk.quads.view"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("styk.quads"), layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }] });
-        Quads { pipeline, uniform, bind, instances: None, under: 0, count: 0 }
+        Quads { pipeline, uniform, bind, instances: None, under: 0, count: 0, uploaded: None }
     }
 
     /// Uploads this frame's rectangles (logical stage pixels): `under` before the handles, `over` after them. Rectangles
     /// snap to whole device pixels so a one-pixel line stays sharp.
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, under: &[Quad], over: &[Quad], scale: f32, size: [f32; 2]) {
+        if let Some((quads, split, at, viewport)) = &self.uploaded
+            && *split == under.len()
+            && *at == scale
+            && *viewport == size
+            && quads.len() == under.len() + over.len()
+            && quads.iter().eq(under.iter().chain(over))
+        {
+            return;
+        }
+        self.uploaded = Some((under.iter().chain(over).copied().collect(), under.len(), scale, size));
         self.count = 0;
         self.under = 0;
         if under.is_empty() && over.is_empty() {

@@ -235,6 +235,18 @@ impl Surface {
             inner.tick = demand.tick; inner.dirty = true; inner.request();
         });
     }
+    /// The front end submitted the frame [`Surface::present`] last recorded into (a window's frame was drawn): the
+    /// playback picture in it is acknowledged now, so the transport takes it on its next turn instead of after the next
+    /// [`Surface::prepare`] and another turn (two turns from demand to the next demand instead of three: at a 60 Hz
+    /// refresh three were longer than a frame of a 21 fps animation). A front end that never calls this keeps the
+    /// acknowledgement at `prepare`.
+    pub fn submitted(&self) {
+        self.with(|inner| {
+            if let Some(demand) = inner.encoded.take() {
+                if inner.transport == Some(demand) { inner.submitted = Some(demand); inner.progress.notify(); }
+            }
+        });
+    }
     pub fn take_submission(&self) -> Option<crate::timeline::transport::Demand> { self.with(|inner| {
         let submitted = inner.submitted.take();
         if submitted.is_some() && inner.transport == submitted { inner.transport = None; inner.encoded = None; }

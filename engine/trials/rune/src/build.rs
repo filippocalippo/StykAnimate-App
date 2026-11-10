@@ -379,15 +379,26 @@ pub fn surface(s: &State, width: f32, height: f32, p: &Palette) -> Option<El> {
         return None;
     }
     let dot = c(p.construction_dot);
-    let mut shape = Shape::new();
-    let (columns, lines) = ((width / PITCH).ceil() as usize, (height / PITCH).ceil() as usize);
-    for y in 0..=lines {
-        for x in 0..=columns {
-            let at = [x as f32 * PITCH + PITCH / 2.0, y as f32 * PITCH + PITCH / 2.0];
-            shape = shape.line(at, [at[0] + 0.01, at[1]], 2.0, LineCap::Round, dot);
+    // Thousands of dots that change only with the stage's size: made once per size and look (`memo`), and drawn from a
+    // raster of themselves (`cache`) on the frames where nothing else in the stage changed.
+    let dots = rune::memo("construction-dots", (width.to_bits(), height.to_bits(), crate::ui::look_key(s, p)), || {
+        let mut shape = Shape::new();
+        let (columns, lines) = ((width / PITCH).ceil() as usize, (height / PITCH).ceil() as usize);
+        for y in 0..=lines {
+            for x in 0..=columns {
+                let at = [x as f32 * PITCH + PITCH / 2.0, y as f32 * PITCH + PITCH / 2.0];
+                shape = shape.line(at, [at[0] + 0.01, at[1]], 2.0, LineCap::Round, dot);
+            }
         }
-    }
-    Some(el().key("construction-surface").absolute(0.0, 0.0).w_full().h_full().fill(c(p.surface_construction)).child(canvas(shape).absolute(0.0, 0.0).size(width, height)))
+        canvas(shape).absolute(0.0, 0.0).size(width, height)
+    });
+    Some(el().key("construction-surface").absolute(0.0, 0.0).w_full().h_full().fill(c(p.surface_construction)).cache().child(dots))
+}
+
+/// Whether the construction preview has something to draw over the picture (the highlight guides aside): it is placed in
+/// stage points, so while it shows the view runs when the stage pans or zooms (`State::changed`).
+pub fn previewing(model: &Model) -> bool {
+    model.active && (!model.preview.path.is_empty() || model.preview.band.is_some() || model.preview.circle.is_some())
 }
 
 /// The construction preview over the picture: the rubber band, the circle, the chain's or polygon's path and markers,
@@ -397,7 +408,7 @@ pub fn preview(s: &State, width: f32, height: f32, p: &Palette) -> Option<El> {
     let preview = &model.preview;
     // Highlight part (F12): the core gives the guides in stage points.
     let guides = s.session.core().build_highlight();
-    if !model.active || (preview.path.is_empty() && preview.band.is_none() && preview.circle.is_none() && guides.is_empty()) {
+    if !model.active || (!previewing(&model) && guides.is_empty()) {
         return None;
     }
     let stage = s.session.stage()?;
@@ -420,7 +431,11 @@ pub fn preview(s: &State, width: f32, height: f32, p: &Palette) -> Option<El> {
         if preview.closed {
             points.push(points[0]);
         }
-        shape = shape.stroke(points, if preview.stroke.is_some() { width_px } else { 1.5 }, if preview.stroke.is_some() { ink } else { blue });
+        // Drawn while the pointer moves: one analytic segment per side, never a stroked polyline (tessellated every frame).
+        let (width, color) = if preview.stroke.is_some() { (width_px, ink) } else { (1.5, blue) };
+        for pair in points.windows(2) {
+            shape = shape.line(pair[0], pair[1], width, LineCap::Round, color);
+        }
     }
     if let Some((a, b)) = preview.band {
         shape = shape.line(at(a), at(b), width_px.max(1.0), LineCap::Round, ink);
@@ -432,7 +447,9 @@ pub fn preview(s: &State, width: f32, height: f32, p: &Palette) -> Option<El> {
             let t = i as f32 / 48.0 * std::f32::consts::TAU;
             [centre[0] + r * t.cos(), centre[1] + r * t.sin()]
         }).collect();
-        shape = shape.stroke(ring, width_px.max(1.0), ink);
+        for pair in ring.windows(2) {
+            shape = shape.line(pair[0], pair[1], width_px.max(1.0), LineCap::Round, ink);
+        }
     }
     for marker in &preview.markers {
         let q = at(*marker);

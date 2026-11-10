@@ -217,13 +217,18 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         });
         el().absolute(x, 0.0).size(CARD, h).child(built)
     });
-    // While playing the cards stay still: a short line moves along the duration bars to where playback is.
+    // While playing the cards stay still: a short line moves along the duration bars to where playback is. It is placed
+    // at this frame and moves along the current card's bar by its live offset (`Follow`); the next card runs the view.
+    let mut card_step = 0.0;
     let playhead = model.current_card.as_ref().map(|card| {
         let thumb_h = (CARD - 12.0) * 3.0 / 5.0;
-        let along = tick.saturating_sub(card.tick) as f32 / (card.end - card.tick).max(1) as f32;
+        let frames = (card.end - card.tick).max(1) as f32;
+        let along = tick.saturating_sub(card.tick) as f32 / frames;
         let bar = ((CARD - 20.0) * (card.end - card.tick) as f32 / longest.max(1) as f32).max(6.0).min(CARD - 20.0);
-        el().key("card-playhead").absolute(card.index as f32 * CARD + 10.0 + bar * along - 1.0, 8.0 + thumb_h + 20.0 + 6.0).size(2.0, 13.0).radius(1.0).fill(c(p.accent_line))
+        card_step = f64::from(bar / frames);
+        el().key("card-playhead").absolute(card.index as f32 * CARD + 10.0 + bar * along - 1.0, 8.0 + thumb_h + 20.0 + 6.0).size(2.0, 13.0).radius(1.0).fill(c(p.accent_line)).live_offset(&s.timeline_ui.follow.card)
     });
+    super::placed(s, card_step);
     let strip = el()
         .key("strip")
         .absolute(BAR, 0.0)
