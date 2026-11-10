@@ -134,6 +134,12 @@ impl Surface {
     /// Playback metadata only. The frame scheduler retains and prepares every lookahead packet.
     pub fn prepare_playback(&self, start: u32, range: std::ops::Range<u32>, looping: bool, startup: bool, fps: f64) -> Result<bool, frames::Error> {
         self.with(|inner| {
+            if !inner.playing {
+                // Playback has its own lookahead: the frames built around a still playhead stop taking workers.
+                inner.playing = true;
+                inner.handle_request();
+                for slot in 0..frames::NEARBY { let _ = inner.host.frames_mut().cancel(frames::Consumer::Nearby(slot as u8)); }
+            }
             let mut scene = inner.scene.clone(); scene.camera = true; scene.clip_to_canvas = true; scene.handles = None;
             let frames = inner.host.frames_mut();
             frames.lookahead(start, range.clone(), looping, frames::LOOKAHEAD, frames::Config::default().lookahead_bytes, Arc::new(frames::Inputs { scene }))?;
@@ -160,6 +166,10 @@ impl Surface {
     pub fn transport_frame(&self, demand: crate::timeline::transport::Demand) {
         self.with(|inner| {
             inner.transport = Some(demand); inner.scene.camera = true; inner.scene.clip_to_canvas = true;
+            if !inner.playing {
+                // Playback has its own lookahead: the frames built around a still playhead stop taking workers.
+                for slot in 0..frames::NEARBY { let _ = inner.host.frames_mut().cancel(frames::Consumer::Nearby(slot as u8)); }
+            }
             inner.playing = true;
             inner.handle_request();
             inner.tick = demand.tick; inner.dirty = true; inner.request();
@@ -550,8 +560,12 @@ impl Inner {
         };
         // Outside playback the frames around this one are built ahead, so a step, a seek or a scrub nearby shows on
         // the next turn. Playback has its own lookahead.
-        if self.transport.is_none() && self.scene.shown.is_none() && self.scene.translations.is_empty() {
-            let _ = self.host.frames_mut().around(self.tick, key.prepared.inputs.clone());
+        if !self.playing && self.scene.shown.is_none() && self.scene.translations.is_empty() {
+            let mut playback = self.scene.clone();
+            playback.camera = true;
+            playback.clip_to_canvas = true;
+            playback.handles = None;
+            let _ = self.host.frames_mut().around(self.tick, key.prepared.inputs.clone(), Some(Arc::new(frames::Inputs { scene: playback })));
         }
         match self.painter.as_mut() {
             Some(painter) => {

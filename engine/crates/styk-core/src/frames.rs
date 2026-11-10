@@ -20,7 +20,10 @@ pub const PREVIEWS: usize = 8;
 pub const THUMBNAILS: usize = 8;
 /// Frames built ahead around the one on show, on a spare worker, so a step, a seek or a scrub to a frame near it is
 /// already built. Each frame has the slot of its tick modulo this, so moving the playhead by one keeps the others.
-pub const NEARBY: usize = 8;
+pub const NEARBY: usize = 10;
+/// Frames ahead by tick use the first eight slots; the last two hold the playhead and the next frame as playback draws
+/// them, so Play starts from frames already built.
+const AHEAD: usize = 8;
 const SLOTS: usize = 1 + LOOKAHEAD + ONIONS + PREVIEWS + THUMBNAILS + NEARBY;
 const MAX_HIDDEN: usize = 65_536;
 
@@ -734,10 +737,11 @@ impl Frames {
         Ok(key)
     }
 
-    /// Builds the frames around `tick` ahead, on a spare worker and below every other demand but onion skins,
+    /// Builds the frames around `tick` ahead (and, with `playback`, the playhead and the next frame as playback draws
+    /// them), on a spare worker and below every other demand but onion skins,
     /// previews and thumbnails: two before it and five after. A frame keeps its slot while it stays near the
     /// playhead, so moving by one frame keeps what is being built. Stops at the document's last frame.
-    pub fn around(&mut self, tick: f64, inputs: Arc<Inputs>) -> Result<(), Error> {
+    pub fn around(&mut self, tick: f64, inputs: Arc<Inputs>, playback: Option<Arc<Inputs>>) -> Result<(), Error> {
         if !tick.is_finite() || tick < 0.0 || tick.fract() != 0.0 {
             return Ok(());
         }
@@ -747,8 +751,15 @@ impl Frames {
             if at < 0 || (playable > 0 && at as u64 >= playable) {
                 continue;
             }
-            let slot = at.rem_euclid(NEARBY as i64) as u8;
+            let slot = at.rem_euclid(AHEAD as i64) as u8;
             self.request(Consumer::Nearby(slot), at as f64, inputs.clone())?;
+        }
+        if let Some(playback) = playback {
+            for (slot, at) in [(AHEAD, tick as u64), (AHEAD + 1, tick as u64 + 1)] {
+                if playable == 0 || at < playable {
+                    self.request(Consumer::Nearby(slot as u8), at as f64, playback.clone())?;
+                }
+            }
         }
         Ok(())
     }
@@ -782,17 +793,23 @@ impl Frames {
             (self.shared.wake)();
             return false;
         };
+        let mut queued = 0;
         for slot in 0..SLOTS {
             if self.dirty[slot] {
                 state.demands[slot] = self.wanted[slot].clone().map(|request| Demand {
                     request,
                     queued: true,
                 });
+                queued += usize::from(state.demands[slot].is_some());
                 self.dirty[slot] = false;
             }
         }
         drop(state);
-        self.shared.changed.notify_all();
+        // As many workers as there are new demands: waking the whole pool for one demand only makes the others
+        // contend for the queue the interface reads.
+        for _ in 0..queued.clamp(1, self.shared.workers) {
+            self.shared.changed.notify_one();
+        }
         true
     }
 

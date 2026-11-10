@@ -296,8 +296,15 @@ fn main() {
     let start = Instant::now();
     let (mut turns, mut pending, mut empty, mut ticks, mut last) = (0u32, 0u32, 0u32, 0u32, -1.0f64);
     let (mut pictures, mut picture) = (0u32, -1.0f64);
+    let mut started = None;
     while start.elapsed() < Duration::from_secs(3) {
         turn(&mut session);
+        if std::env::var_os("PROBE_TRACE").is_some() && start.elapsed() < Duration::from_millis(if std::env::var_os("PROBE_TRACE_ALL").is_some() { 3000 } else { 200 }) {
+            println!("  {:>5.1} ms: {:?} playhead {} shown {:?} ready {}", start.elapsed().as_secs_f64() * 1000.0, session.core().timeline().model().transport.state, session.view().timeline.tick, session.shown_tick(), session.stage_ready());
+        }
+        if started.is_none() && session.shown_tick().is_some_and(|tick| tick > 0.0) {
+            started = Some(start.elapsed());
+        }
         turns += 1;
         let view = session.view();
         if session.timeline_pending() {
@@ -321,6 +328,7 @@ fn main() {
         std::hint::black_box(session.view());
     }
     println!("a turn on the interface thread: wake {:.2} ms, frame() {:.2} ms, prepare+present+submit {:.2} ms; reading the view data {:.2} ms", woken / count, frame / count, draw / count, start.elapsed().as_secs_f64() * 1000.0 / 200.0);
+    println!("playback showed its second frame {:.0} ms after Play", started.map_or(f64::NAN, |at| at.as_secs_f64() * 1000.0));
     println!("playing 3 s at {:.0} fps: {turns} turns, playhead changed {ticks} times, {pictures} pictures shown, timeline pending on {pending} turns, its layers empty on {empty} turns", session.view().timeline.fps);
     session.toggle_play();
     for _ in 0..200 {

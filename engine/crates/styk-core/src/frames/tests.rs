@@ -1024,7 +1024,7 @@ fn a_stage_demand_waits_for_the_same_frame_being_built_ahead() {
     let source = document();
     let (frames, spawner) = frames(source.clone(), Config { workers: 2, ..Config::default() });
     let owner = Arc::new(Mutex::new(frames));
-    owner.lock().unwrap().around(0.0, Arc::new(Inputs::default())).unwrap();
+    owner.lock().unwrap().around(0.0, Arc::new(Inputs::default()), None).unwrap();
     let caller = owner.clone();
     *source.hook.lock().unwrap() = Some(Box::new(move || {
         // The frame after the playhead is being built ahead when the stage asks for it: no second build starts, and
@@ -1053,9 +1053,9 @@ fn a_stage_demand_waits_for_the_same_frame_being_built_ahead() {
 fn frames_ahead_keep_their_slot_while_the_playhead_moves_by_one() {
     let source = document();
     let (mut frames, spawner) = frames(source, Config::default());
-    frames.around(3.0, Arc::new(Inputs::default())).unwrap();
-    let stamps: Vec<_> = (0..NEARBY as u8).map(|slot| frames.wanted[Consumer::Nearby(slot).slot().unwrap()].as_ref().map(|r| (r.key.tick, r.stamp))).collect();
-    frames.around(4.0, Arc::new(Inputs::default())).unwrap();
+    frames.around(3.0, Arc::new(Inputs::default()), None).unwrap();
+    let stamps: Vec<_> = (0..8u8).map(|slot| frames.wanted[Consumer::Nearby(slot).slot().unwrap()].as_ref().map(|r| (r.key.tick, r.stamp))).collect();
+    frames.around(4.0, Arc::new(Inputs::default()), None).unwrap();
     for (slot, before) in stamps.iter().enumerate() {
         let after = frames.wanted[Consumer::Nearby(slot as u8).slot().unwrap()].as_ref().map(|r| (r.key.tick, r.stamp));
         // 4 ± k keeps every frame of 3 ± k except the one that left the window (1) and the playhead's own (4).
@@ -1063,7 +1063,7 @@ fn frames_ahead_keep_their_slot_while_the_playhead_moves_by_one() {
             assert_eq!(after, *before, "slot {slot} kept its frame");
         }
     }
-    let ticks: Vec<_> = (0..NEARBY as u8).filter_map(|slot| frames.wanted[Consumer::Nearby(slot).slot().unwrap()].as_ref().map(|r| r.key.tick)).collect();
+    let ticks: Vec<_> = (0..8u8).filter_map(|slot| frames.wanted[Consumer::Nearby(slot).slot().unwrap()].as_ref().map(|r| r.key.tick)).collect();
     assert!(ticks.contains(&9.0) && ticks.contains(&2.0) && ticks.contains(&5.0));
     frames.close();
     while spawner.run_next() {}
