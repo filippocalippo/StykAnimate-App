@@ -170,7 +170,7 @@ The previous build was run interleaved with the new one under the same load.
 | Pan, zoom | not measured | 2 turns, p95 2; a new view on 119 to 120 of 120 turns panning every turn |
 | Drag a joint, drag a figure | not built | 2 turns, p95 2; one history entry per gesture |
 | Playback while panning every turn, turns the view moved | 160 to 184 of 385 | 384 to 401 of 390 to 401 |
-| Playback at 21 fps, pictures of 63 | 60 to 63 | 63 |
+| Playback at 21 fps, pictures of 63 | 52 to 63 | 63 |
 | Open to first picture | 3.4 to 5.9 s (loaded machine) | 2.2 to 3.7 s; 1.1 s on a quiet machine |
 
 Where a random jump's time goes (quiet machine): its frame is built in about 4 ms, painted and submitted in about
