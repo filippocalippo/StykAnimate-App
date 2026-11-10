@@ -116,6 +116,8 @@ struct Picture {
     latency_ms: f32,
     /// The joint handles made with its frame.
     handles: Option<Arc<styk_eval::picking::Handles>>,
+    /// The scene's camera at its frame (the camera outline is placed with it).
+    camera: Option<styk_eval::doc::Camera>,
     /// Where the document was painted: document units to device pixels (`[a, b, c, d, e, f]`).
     matrix: [f64; 6],
     /// Painting, by phase: planning, pictures (uploads and decodes waited for), recording and submitting, the GPU.
@@ -370,6 +372,25 @@ impl Painter {
         }).collect())
     }
 
+    /// The camera's view of the picture on show (today's `cameraViewport` corners), in logical stage pixels placed with the
+    /// matrix that picture was painted with; the canvas itself when the scene has no camera at that frame.
+    pub fn camera_corners(&self, canvas: [u32; 2]) -> Option<[[f32; 2]; 4]> {
+        let picture = self.shown.as_ref()?.picture.as_ref().ok()?;
+        let key = picture.ticket.key();
+        let density = key.view.density;
+        let [a, b, c, d, e, f] = picture.matrix;
+        let [width, height] = canvas;
+        let (width, height) = (f64::from(width), f64::from(height));
+        let (x, y, scale, angle) = picture.camera.map_or((0.0, 0.0, 1.0, 0.0), |camera| (camera.x, camera.y, camera.scale, camera.angle));
+        let (cos, sin) = (angle.cos(), angle.sin());
+        let centre = [width / 2.0 + x, height / 2.0 + y];
+        Some([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[u, v]| {
+            let (px, py) = (u * width / 2.0, v * height / 2.0);
+            let point = [centre[0] + scale * (px * cos - py * sin), centre[1] + scale * (px * sin + py * cos)];
+            [((a * point[0] + c * point[1] + e) / density) as f32, ((b * point[0] + d * point[1] + f) / density) as f32]
+        }))
+    }
+
     pub fn shown_key(&self) -> Option<&PaintKey> {
         self.shown
             .as_ref()
@@ -541,6 +562,7 @@ fn run(
                 prepare_ms: ready.frame.ms,
                 latency_ms: ready.latency.as_secs_f32() * 1000.0,
                 handles: ready.handles.clone(),
+                camera: ready.frame.camera,
                 matrix,
                 phases,
             }

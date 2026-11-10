@@ -68,6 +68,16 @@ pub enum Event {
     /// Zoom by a factor about a stage point.
     Zoom { factor: f64, at: [f64; 2] },
     FitCanvas,
+    /// A right press on the stage: `point` in stage pixels picks what the menu is for, `window` places it.
+    ContextMenu { point: [f64; 2], window: [f64; 2] },
+    /// The rail's + was pressed: the Add menu opens beside it (`at`: the button's rectangle in window pixels).
+    AddMenu { at: [f64; 4] },
+    /// The Tweener's corner tick: its types, the one in use checked (`at`: the button's rectangle in window pixels).
+    TweenMenu { at: [f64; 4] },
+    /// The second press of a double click, at this stage point (a movieclip under it is entered).
+    DoubleClick { point: [f64; 2] },
+    /// Fit selection with the selection's bounds in document units (`None`: nothing measurable, the canvas is fitted).
+    FitSelection(Option<[f64; 4]>),
     /// The view eases one frame on: sent on each redraw while [`Surface::moving`] says the view is moving.
     Tick,
     /// The scheduler, the paint worker or the pen queue made progress (the coalesced wake, [`Progress`]): scheduler
@@ -180,4 +190,13 @@ pub enum Cursor {
     Default,
     Grab,
     Grabbing,
+}
+
+/// Focus identities of the stage's own controls, for the menus they open.
+pub mod ids {
+    use crate::focus::FocusId;
+    /// The rail's + (today's `#open-insert`).
+    pub const RAIL_ADD: FocusId = FocusId(1 << 38);
+    /// The Tweener's corner tick, which lists its types.
+    pub const RAIL_TWEENER: FocusId = FocusId((1 << 38) + 3);
 }

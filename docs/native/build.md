@@ -21,8 +21,9 @@ Build is a bounded session on one figure definition, as in today's app (`src/bui
   `moveBuilderSegment` (a Structure drop). Stroke lengths and angles use `styk-math` (V8's `hypot`, `atan2`).
 - **Presses.** The construction tools (Edit joints, Line, Chain pen, Circle, Polygon) are answered by the builder on
   the turn of the input, from the bound instance's handles on show (`Core::build_pointer`): no pick worker. Select and
-  Pan stay the stage's. A press that finds the document on its worker waits in order (`Core::wait_build`; a newer move
-  replaces a waiting move) and runs when it is free: never refused.
+  Pan stay the stage's. A press that finds the document on its worker waits in order in the stage's one pointer queue,
+  with Animate's (`Core::wait_pointer`; a newer move replaces a waiting move), and runs when it is free, routed to Build
+  or the tools as it runs (`Core::route_pointer`): never refused. Losing the window ends a Build drag as a cancel.
 - **Snapping** (`builder::snap`): joints, then the latched point (1.4× radius), then midpoints, then x/y alignment,
   then equal length; 8 screen points; Alt bypasses; built once per gesture, the dragged branch left out.
 - **Handles.** While building, the stage asks for the bound figure's handles only, static joints included while the

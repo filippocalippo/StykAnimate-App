@@ -4,6 +4,9 @@ pub mod input;
 mod painter;
 #[cfg(feature = "engine")]
 pub mod picking;
+pub mod overlay;
+#[cfg(feature = "engine")]
+pub mod onion;
 mod event;
 mod progress;
 #[cfg(feature = "engine")]
@@ -13,7 +16,7 @@ mod view;
 use crate::engine::wgpu;
 #[cfg(feature = "engine")]
 pub use painter::{PaintError, PaintLimits, PaintStatus, Painter};
-pub use event::{Cursor, Error as SurfaceError, Event, Gestures, GpuId, LINE_PIXELS, Mark, Outcome, Switch, Switches, Tool, Wheel, WheelDelta};
+pub use event::{ids, Cursor, Error as SurfaceError, Event, Gestures, GpuId, LINE_PIXELS, Mark, Outcome, Switch, Switches, Tool, Wheel, WheelDelta};
 pub use progress::Progress;
 #[cfg(all(feature = "engine", feature = "testing"))]
 pub use surface::Call;

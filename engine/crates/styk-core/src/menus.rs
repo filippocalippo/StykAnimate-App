@@ -343,6 +343,94 @@ pub fn mark(facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
     Builder { presentation, facts }.mark()
 }
 
+/// What the stage's context menu is opened over: empty canvas, or the figures it selected (named by `name` for one,
+/// counted for more), with whether the press named a joint of a figure that is not a movieclip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanvasTarget {
+    Empty,
+    Figures { name: Option<String>, count: usize, joint: bool, joined: bool },
+}
+
+/// The stage's context menu (today's canvas menus, revision 5: `src/app.mjs`'s `contextmenu` handler): named groups, the
+/// rarer paste kinds in a submenu, and Delete last.
+/// A row whose command has no handler yet shows disabled, never as a row that does nothing.
+pub fn canvas(target: &CanvasTarget, facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
+    canvas_ported(canvas_rows(target, facts, presentation))
+}
+
+/// Rows whose command has no handler yet show disabled (Scene properties is the core's own).
+fn canvas_ported(entries: Vec<Entry>) -> Vec<Entry> {
+    entries.into_iter().map(|entry| match entry {
+        Entry::Item(mut item) => {
+            if let RowAction::Command(id) = item.action && id.info().owner == crate::commands::Owner::NotYet && id != C::SceneSettings { item.disabled = true; }
+            item.submenu = item.submenu.map(canvas_ported);
+            Entry::Item(item)
+        }
+        other => other,
+    }).collect()
+}
+
+/// The Add menu beside the rail's + (today's `addMenuItems` for Animate): what can be added to the scene. The project's
+/// own figures and the examples' animations are not listed yet; a row whose command has no handler shows disabled.
+pub fn add(facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
+    let b = Builder { presentation, facts };
+    use Entry::Separator as Rule;
+    canvas_ported(vec![
+        b.on(C::AddFigure, "person", "app.stickFigure"),
+        b.on(C::AddText, "text", "app.text"),
+        b.on(C::ImportSprite, "image", "app.image"),
+        b.on(C::Import, "import", "app.importFigures"),
+        b.on(C::MovieclipNew, "frame", "app.movieclip"),
+        b.figure(C::MovieclipCreate, "frame", "app.movieclipFromSelection"),
+        b.on(C::MovieclipRange, "frame", "app.movieclipFromFrames"),
+        Rule,
+        b.submenu(b.text("app.examples"), Some("layers"), false, vec![b.on(C::RigExamples, "person", "app.rigExamples2")]),
+    ])
+}
+
+fn canvas_rows(target: &CanvasTarget, facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
+    let builder = Builder { presentation, facts };
+    let b = &builder;
+    use Entry::Separator as Rule;
+    let paste_kinds = || vec![
+        b.on(C::PasteInPlace, "clipboard", "app.pasteInPlace"),
+        b.on(C::PasteInstance, "clipboard", "app.pasteInstance"),
+        b.on(C::PasteUnique, "duplicate", "app.pasteUniqueCopy"),
+    ];
+    match target {
+        CanvasTarget::Empty => {
+            let mut rows = vec![Entry::Label(b.text("common.paste")), b.on(C::Paste, "clipboard", "common.paste")];
+            rows.extend(paste_kinds());
+            rows.extend([Rule, b.on(C::SelectAll, "cursor", "app.selectAll"), Rule, b.on(C::SceneSettings, "scene", "app.sceneProperties"), b.on(C::ZoomReset, "fit", "app.fitCanvas")]);
+            rows
+        }
+        CanvasTarget::Figures { name, count, joint, joined } => {
+            let title = if *count > 1 {
+                presentation.text(&crate::i18n::Msg::count("counts.figures", *count as f64))
+            } else {
+                name.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| b.text("app.figure"))
+            };
+            let mut rows = vec![
+                Entry::Label(title),
+                b.on(C::Copy, "duplicate", "common.copy"),
+                b.on(C::Paste, "clipboard", "common.paste"),
+                b.submenu(b.text("app.pasteAs"), Some("clipboard"), false, paste_kinds()),
+                b.on(C::Duplicate, "duplicate", "common.duplicate"),
+                Rule,
+                b.on(C::Mirror, "flip", "app.flipHorizontally"),
+                b.on(C::MirrorVertical, "flip-vertical", "app.flipVertically"),
+                b.on(C::JoinFigure, if *joined { "detach" } else { "link" }, if *joined { "app.unjoinFigure" } else { "app.joinFigure" }),
+            ];
+            if *joint { rows.push(b.on(C::DisconnectSegment, "cut", "app.disconnectSegment")); }
+            rows.push(b.on(C::CameraFollow, "camera", "app.followWithCamera"));
+            if *joint { rows.push(b.on(C::SegmentValues, "sliders", "app.exactValues")); }
+            rows.push(b.on(C::SelectionMore, "more", "app.moreFigureActions"));
+            rows.extend([Rule, b.row(C::EditInBuildMode, "nodes", "app.editInBuild", *count != 1), Rule, b.on(C::Delete, "trash", "common.delete")]);
+            rows
+        }
+    }
+}
+
 #[cfg(feature = "engine")]
 impl crate::app::Core {
     /// The state the menus' rows depend on, read from the owners that hold it: the selection of the project in front (only the

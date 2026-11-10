@@ -74,6 +74,9 @@ settings! {
     MotionPaths => ("motionPaths", "values"), BuilderShowStaticHandles => ("builderShowStaticHandles", "values"),
     BuilderHighlightSegment => ("builderHighlightSegment", "values"), UseBuilderCanvasColor => ("useBuilderCanvasColor", "values"),
     BuilderCanvasColor => ("builderCanvasColor", "values"), AutosaveSeconds => ("autosaveSeconds", "values"),
+    CanvasGrid => ("canvasGrid", "values"), CanvasGuideVertical => ("canvasGuideVertical", "values"), CanvasGuideHorizontal => ("canvasGuideHorizontal", "values"),
+    CanvasGuidesLocked => ("canvasGuidesLocked", "values"), CanvasGridSpacing => ("canvasGridSpacing", "values"), CanvasGridOpacity => ("canvasGridOpacity", "values"),
+    CanvasGuideX => ("canvasGuideX", "values"), CanvasGuideY => ("canvasGuideY", "values"),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -333,6 +336,11 @@ pub fn schema(id: SettingId) -> Schema {
         AltDragDuplicate => Schema::Choice(&["instance", "unique"], "instance"),
         ShowHandles | ShowUnselectedHandles | AutoSizeHandles | OutlineHandles | BuilderShowStaticHandles => Schema::Switch(true),
         ShowCamera | MotionPaths | BuilderHighlightSegment | UseBuilderCanvasColor => Schema::Switch(false),
+        CanvasGrid | CanvasGuideVertical | CanvasGuideHorizontal | CanvasGuidesLocked => Schema::Switch(false),
+        CanvasGridSpacing => Schema::Number { min: 4.0, max: 1000.0, step: 1.0, default: 40.0 },
+        CanvasGridOpacity => Schema::Number { min: 0.05, max: 0.6, step: 0.01, default: 0.18 },
+        CanvasGuideX => Schema::Number { min: 0.0, max: 1.0, step: 0.0001, default: 0.5 },
+        CanvasGuideY => Schema::Number { min: 0.0, max: 1.0, step: 0.0001, default: 0.75 },
         HandleSize => Schema::Number { min: 3.0, max: 10.0, step: 1.0, default: 5.0 },
         BuilderCanvasColor => Schema::Color("#ffffff"),
         AutosaveSeconds => Schema::Number { min: 0.0, max: 600.0, step: 0.5, default: 2.5 },
