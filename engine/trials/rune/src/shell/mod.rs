@@ -12,6 +12,7 @@ pub mod keys;
 pub mod menus;
 pub mod palette;
 pub mod settings;
+pub mod timing;
 pub mod window;
 
 use crate::State;
@@ -46,6 +47,7 @@ pub struct Local {
     pub settings: settings::Local,
     pub export: export::Local,
     pub palette: palette::Local,
+    pub timing: timing::Local,
     title: String,
     /// Where the pointer last was, in window points: the panel under it hears the keys first.
     pub pointer: [f32; 2],
@@ -156,6 +158,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::from_millis(due.saturating_sub(now).max(1)));
         }
     }
+    timing::poll(s);
     touched |= home::poll(s, tx);
     touched |= export::poll(s, tx);
     touched

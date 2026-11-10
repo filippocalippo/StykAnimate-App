@@ -150,7 +150,7 @@ pub fn view(s: &State, p: &Palette) -> El {
     tiles = tiles.child(tile("home-start-open".into(), ic("folder", 20.0, c(p.text_2)), t(s, "home.start.open"), t(s, "home.start.openFor"), p).on_press(|s: &mut State| s.run(CommandId::Open)));
     let start = col().gap(12.0).child(text(t(s, "home.start.title")).font(HEAD).color(c(p.text_1))).child(tiles);
     let main = col().gap(24.0).grow(1.0).min_w(0.0).child(head).child(start).child(projects(s, p));
-    let side = col().w(320.0).gap(16.0).child(learn(s, p)).child(help(s, p));
+    let side = col().w(320.0).gap(16.0).child(help(s, p));
     let body = row().key("home-body").w_full().max_w(1240.0).padding(24.0).gap(24.0).items_start().child(main).child(side);
     let mut page = el().key("home").absolute(0.0, crate::band::HEIGHT).w_full().h(s.window[1] - crate::band::HEIGHT).fill(c(p.surface_field))
         .child(col().key("home-page").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).items_center().child(body));
@@ -403,18 +403,6 @@ fn card_menu(s: &State, p: &Palette) -> Option<El> {
         el().key("home-menu-outside").absolute(0.0, 0.0).w_full().h_full().on_press(|s: &mut State| s.shell.home.menu = None)
             .child(row().w_full().h_full().justify_center().items_center().child(rows)),
     )
-}
-
-fn learn(s: &State, p: &Palette) -> El {
-    col().key("home-learn").w_full().padding(16.0).gap(10.0).radius(16.0).fill(c(p.surface)).border(1.0, c(p.line_1))
-        .child(text(t(s, "home.learn.title")).font(HEAD).color(c(p.text_1)))
-        .child(text(t(s, "home.learn.startHere")).font(SMALL).color(c(p.text_3)))
-        .child(
-            row().key("home-learn-start").h(40.0).px(14.0).gap(8.0).items_center().radius(20.0).fill(c(p.primary)).hover(c(p.primary_hover))
-                .on_press(|s: &mut State| crate::shell::ask_command(s, CommandId::Tutorials))
-                .child(ic("play", 14.0, c(p.on_primary)))
-                .child(text(msg(s, &Msg::new("home.learn.start").with("minutes", 2.0))).font(TITLE).color(c(p.on_primary))),
-        )
 }
 
 fn help(s: &State, p: &Palette) -> El {

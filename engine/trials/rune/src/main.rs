@@ -261,6 +261,7 @@ impl Compositor<State> for Stage {
         let rt = &mut *f.rt;
         let scale = rt.env.scale;
         rt.state.drawn = [size.0 as f32 / scale, size.1 as f32 / scale];
+        shell::timing::frame(&mut rt.state);
         let place = rt.presented("stage-picture").map(|(rect, _)| rect).filter(|rect| rect[2] >= 1.0 && rect[3] >= 1.0);
         let surface = rt.state.session.stage();
         if let (Some(surface), Some([x, y, w, h])) = (&surface, place) {
@@ -312,6 +313,7 @@ fn on_close(s: &mut State, tx: &mut Tx) {
 }
 
 fn main() {
+    shell::timing::start();
     let background = std::env::var_os("STYK_BACKGROUND_WINDOW").is_some();
     let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
     // One program per profile: a later start hands its arguments to the running one and ends. Only for a person's own

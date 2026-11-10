@@ -48,13 +48,18 @@ pub struct Options {
     /// The person's data folder: settings (`settings/`), recovery copies and the project list (`project-library/`)
     /// are attached under it unless given above. `None`: none of them.
     pub user_data: Option<PathBuf>,
+    /// Play the project's sound on the system's output. Opened on a worker: start-up and the first picture never wait for
+    /// it, and a machine with no output device plays silently.
+    pub audio: bool,
 }
 
 impl Options {
     /// The folder named by `STYK_USER_DATA_DIR`, and nothing when it is not set (as today's app does for a run that
     /// must not touch the person's profile).
     pub fn from_env() -> Options {
-        Options { user_data: std::env::var_os("STYK_USER_DATA_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from), ..Options::default() }
+        // A run kept off the person's desktop (`STYK_BACKGROUND_WINDOW`) makes no sound either, unless `STYK_AUDIO` asks for it.
+        let audio = std::env::var_os("STYK_BACKGROUND_WINDOW").is_none() || std::env::var_os("STYK_AUDIO").is_some();
+        Options { user_data: std::env::var_os("STYK_USER_DATA_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from), audio, ..Options::default() }
     }
 }
 
@@ -127,6 +132,16 @@ impl Host {
         core.start_runtime(spawner.clone(), clock.clone(), progress.clone()).map_err(|error| error.to_string())?;
         if let Some(storage) = storage {
             core.start_settings(spawner.as_ref(), storage, progress.wake()).map_err(|error| error.to_string())?;
+        }
+        #[cfg(windows)]
+        if options.audio {
+            let audio_spawner = spawner.clone();
+            let audio_wake = progress.wake();
+            core.start_audio(spawner.as_ref(), move || {
+                let output = styk_platform::audio::WasapiOutput::new().map_err(|error| error.to_string())?;
+                let decoder = styk_platform::audio::FfmpegAudioDecoder::native();
+                styk_core::audio::AudioTransport::new_notifying(audio_spawner, Box::new(output), Arc::new(styk_platform::audio::QpcClock::new()), Arc::new(decoder), styk_core::audio::CACHE_BYTES, audio_wake).map_err(|error| error.to_string())
+            }, progress.wake()).map_err(|error| error.to_string())?;
         }
         let library = match &user_data {
             Some(dir) => Some(library::Lane::start(dir.join("project-library"), progress.wake())?),
