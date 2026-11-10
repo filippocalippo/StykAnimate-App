@@ -72,8 +72,8 @@ struct Inner {
     switches: super::Switches,
     /// Playback is running (from its first frame to `end_transport`).
     playing: bool,
-    /// The document's selection, for the handles: the figure, the figures, the joint.
-    selection: (Option<u32>, Vec<u32>, i32),
+    /// The document's selection, for the handles: the figure, the figures, the joint; its locked layers and focus.
+    selection: (Option<u32>, Vec<u32>, i32, Vec<String>, Option<Vec<String>>),
     #[cfg(feature = "testing")]
     calls: Vec<Call>,
 }
@@ -100,7 +100,8 @@ impl Surface {
                 tick: 0.0,
                 quality: 1.0,
                 samples: 4,
-                scene: SceneOptions::default(),
+                // Editing shows the canvas itself; only playback looks through the scene camera (`transport_frame`).
+                scene: SceneOptions { camera: false, clip_to_canvas: false, ..SceneOptions::default() },
                 dirty: true,
                 status: PaintStatus::Pending,
                 closed: false,
@@ -111,7 +112,7 @@ impl Surface {
                 epoch: 0,
                 switches: super::Switches::default(),
                 playing: false,
-                selection: (None, Vec::new(), -1),
+                selection: (None, Vec::new(), -1, Vec::new(), None),
                 #[cfg(feature = "testing")]
                 calls: Vec::new(),
             }),
@@ -233,15 +234,21 @@ impl Surface {
     }
 
     /// The document's selection, which the handles show.
-    pub fn set_selection(&self, uid: Option<u32>, uids: &[u32], joint: i32) {
+    /// `locked` and `focus` are the layers whose figures take no presses (as the pick has them): no handles there.
+    pub fn set_selection(&self, uid: Option<u32>, uids: &[u32], joint: i32, locked: &[String], focus: Option<&[String]>) {
         self.with(|inner| {
-            if inner.selection.0 != uid || inner.selection.1 != uids || inner.selection.2 != joint {
-                inner.selection = (uid, uids.to_vec(), joint);
+            if inner.selection.0 != uid || inner.selection.1 != uids || inner.selection.2 != joint || inner.selection.3 != locked || inner.selection.4.as_deref() != focus {
+                inner.selection = (uid, uids.to_vec(), joint, locked.to_vec(), focus.map(<[String]>::to_vec));
                 if inner.handle_request() {
                     inner.request();
                 }
             }
         });
+    }
+
+    /// The frame of the animation the stage asks for (the picture follows it).
+    pub fn tick(&self) -> Option<f64> {
+        self.with(|inner| inner.tick)
     }
 
     /// The header's switches as they are.
@@ -413,7 +420,8 @@ impl Inner {
             selected_uids: self.selection.1.clone(),
             selected_joint: self.selection.2,
             show_unselected: true,
-            locked_uids: Vec::new(),
+            locked_layers: self.selection.3.clone(),
+            focus_layers: self.selection.4.clone(),
         });
         if self.scene.handles == request {
             return false;
@@ -476,6 +484,11 @@ impl Inner {
             Event::Blur => {
                 self.navigation.space = false;
                 self.host.cancel_gestures();
+                Ok(())
+            }
+            Event::Tool(tool) => {
+                self.navigation.pan_tool = tool == super::Tool::Hand;
+                outcome.changed = true;
                 Ok(())
             }
             Event::Switch(switch, on) => {

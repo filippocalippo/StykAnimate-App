@@ -137,7 +137,7 @@ impl Marks {
                 radius: mark.radius * scale,
                 shape: if mark.connector { 1.0 } else { 0.0 },
                 fill: colour(mark.color, 1.0),
-                ring: if mark.ik { colour([0x0d, 0x99, 0xff], 1.0) } else if mark.selected { colour([0, 0, 0], 1.0) } else { [0.0; 4] },
+                ring: if mark.ik { colour([0x0d, 0x99, 0xff], 1.0) } else { colour([0, 0, 0], 1.0) },
             })
             .collect();
         if data.is_empty() {

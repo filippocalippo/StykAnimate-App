@@ -370,6 +370,8 @@ fn main() {
             continue;
         };
         let at = [f64::from(mark.at[0]), f64::from(mark.at[1])];
+        let undo = |session: &Session| session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.history.undo)).unwrap_or(0);
+        let before = undo(&session);
         session.pointer(Phase::Down, MouseButton::Left, at, Keys::default());
         let mut waited = 0;
         while session.core().tools_pending() && waited < 600 {
@@ -394,7 +396,7 @@ fn main() {
         for _ in 0..100 {
             turn(&mut session);
         }
-        println!("{name}: its pick took {waited} turns");
+        println!("{name}: its pick took {waited} turns, history entries added {}", undo(&session) - before);
         report(&format!("{name}: turns from a move to its picture on show"), &mut turns);
     }
 

@@ -13,6 +13,9 @@ fn opened() -> (Core, Arc<Progress>, Arc<styk_services::files::fake::MemoryFiles
     opened_bytes(STARTUP)
 }
 fn opened_bytes(bytes: &[u8]) -> (Core, Arc<Progress>, Arc<styk_services::files::fake::MemoryFiles>) {
+    opened_named(bytes, "Blue.json")
+}
+fn opened_named(bytes: &[u8], name: &str) -> (Core, Arc<Progress>, Arc<styk_services::files::fake::MemoryFiles>) {
     let spawner = Arc::new(platform_spawn::ThreadSpawner);
     let progress = Progress::new();
     let files = Arc::new(styk_services::files::fake::MemoryFiles::default());
@@ -24,7 +27,7 @@ fn opened_bytes(bytes: &[u8]) -> (Core, Arc<Progress>, Arc<styk_services::files:
     }).unwrap();
     let mut core = Core::new(documents);
     core.start_runtime(spawner, Arc::new(FixedClock::new()), progress.clone()).unwrap();
-    core.dispatch_document(Request::OpenBytes { bytes: bytes.into(), name: "Blue.json".into() }).map_err(|(e, _)| e).unwrap();
+    core.dispatch_document(Request::OpenBytes { bytes: bytes.into(), name: name.into() }).map_err(|(e, _)| e).unwrap();
     until(&mut core, &progress, |core| core.stage().is_some() && !core.inspector().pending() && core.inspector().model().is_some());
     (core, progress, files)
 }
@@ -375,4 +378,43 @@ fn dragging_a_figure_and_a_joint_edits_the_document_once_per_gesture() {
     click(&mut core, [520., 290.]);
     settle(&mut core, &progress);
     assert_eq!(core.documents.active().unwrap().view().unwrap().history.undo, 2);
+}
+
+#[test]
+fn the_rail_tools_and_the_zoom_commands_drive_the_stage() {
+    use styk_core::stage::Tool;
+    let (mut core, progress, _) = opened();
+    settle(&mut core, &progress);
+    let zoom = |c: &Core| c.stage().unwrap().view().unwrap().zoom;
+    send(&mut core, Command::Run(CommandId::ToolHand));
+    assert_eq!(core.tool(), Tool::Hand);
+    // With Pan the tool, a left press pans and picks nothing.
+    let before = core.stage().unwrap().view().unwrap().pan;
+    let stage_point = core.stage().unwrap().view().unwrap().document_to_stage([480., 280.], [960, 540], None);
+    for (phase, dx) in [(PointerPhase::Down, 0.), (PointerPhase::Move, 30.), (PointerPhase::Up, 30.)] {
+        send(&mut core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point: [stage_point[0] + dx, stage_point[1]], button: Button::Left, modifiers: Modifiers::NONE })));
+    }
+    assert!(!core.tools_pending());
+    assert!((core.stage().unwrap().view().unwrap().pan[0] - (before[0] + 30.)).abs() < 1e-9);
+    // V, the registry's shortcut, makes Select the tool again.
+    send(&mut core, Command::KeyPressed { chord: styk_core::text_entry::Chord::new("KeyV", false, false, false), repeat: false, prevented: false });
+    send(&mut core, Command::KeyReleased { key: "KeyV".into(), cancelled: false });
+    settle(&mut core, &progress);
+    assert_eq!(core.tool(), Tool::Select);
+    let fitted = zoom(&core);
+    send(&mut core, Command::Run(CommandId::ZoomIn));
+    assert!((zoom(&core) - fitted * 1.2).abs() < 1e-9);
+    send(&mut core, Command::Run(CommandId::Zoom200));
+    assert!((zoom(&core) - 2.0).abs() < 1e-9);
+    send(&mut core, Command::Run(CommandId::ZoomReset));
+    assert!((zoom(&core) - fitted).abs() < 1e-12);
+}
+
+#[test]
+fn the_stage_opens_on_the_documents_playhead() {
+    // A Pivot file opens on its last frame; the stage shows that frame, not frame 1.
+    let (core, _, _) = opened_named(include_bytes!("../../styk-piv/tests/fixtures/legacy-v3.piv"), "legacy.piv");
+    let tick = core.documents.active().unwrap().view().unwrap().tick;
+    assert!(tick > 0.0, "the fixture opens past its first frame");
+    assert_eq!(core.stage().unwrap().tick(), Some(tick));
 }

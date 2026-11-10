@@ -36,6 +36,13 @@ pub struct Tools {
     gesture: Option<Gesture>,
     /// The serial of the last session frame handed to the stage.
     shown: u64,
+    tool: crate::stage::Tool,
+}
+
+impl Tools {
+    /// The rail's tool. Only Select and pose picks and drags; Pan is the stage's navigation; the Tweener's drag is not built.
+    pub fn tool(&self) -> crate::stage::Tool { self.tool }
+    pub fn set_tool(&mut self, tool: crate::stage::Tool) { self.tool = tool; }
 }
 
 impl Tools {
@@ -43,7 +50,7 @@ impl Tools {
         Self::start_query(spawner, wake, pick)
     }
     fn start_query(spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>, query: impl FnMut(Request) -> Reply + Send + 'static) -> Result<Self, SpawnError> {
-        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0 })
+        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select })
     }
     pub fn cancel(&mut self) {
         if let Some((_, cancel)) = self.current.take() { cancel.cancel(); }
@@ -74,7 +81,7 @@ impl Tools {
             }
             return result;
         }
-        if pointer.phase != PointerPhase::Down || pointer.button != Button::Left { return Ok(()); }
+        if pointer.phase != PointerPhase::Down || pointer.button != Button::Left || self.tool != crate::stage::Tool::Select { return Ok(()); }
         self.cancel();
         if self.gesture.is_some() { self.abort(documents, surface, session); }
         self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None });

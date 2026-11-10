@@ -79,6 +79,17 @@ pub enum Event {
     Frame(f64),
     /// One of the stage header's switches was turned on or off.
     Switch(Switch, bool),
+    /// A rail tool became the tool.
+    Tool(Tool),
+}
+
+/// The Animate rail's tools (today's `RAIL_TOOLS.animate` after the +): Select and pose, the Tweener, Pan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Select,
+    Tweener,
+    Hand,
 }
 
 /// The stage header's switches (today's `Joints`, `Paths`, `Grid`, `Effects`).

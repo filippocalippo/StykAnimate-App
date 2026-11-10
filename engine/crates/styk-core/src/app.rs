@@ -124,6 +124,8 @@ impl Core {
             if let Ok(frames) = crate::frames::Frames::new(document.lineage(), revision, 0, &source, crate::frames::Config::default(), runtime.spawner.as_ref(), runtime.clock.clone(), runtime.progress.wake()) {
                 if let Ok(host) = crate::stage::Host::new(frames, size, crate::stage::Viewport { origin: [0., 0.], size: [960., 540.], dpr: 1., ..Default::default() }) {
                     let stage = Arc::new(Surface::new(host, runtime.spawner.clone(), runtime.clock.clone(), runtime.progress.clone(), crate::stage::PaintLimits::default()));
+                    // The stage opens on the document's playhead (a Pivot file opens on its last frame), never on frame 1.
+                    if let Ok(view) = document.view() { drop(stage.event(crate::stage::Event::Frame(view.tick))); }
                     self.set_source(id, source); self.set_stage(id, stage);
                 }
             }
@@ -131,6 +133,8 @@ impl Core {
         if let Some(runtime) = &mut self.runtime { runtime.published = published; }
     }
     pub fn tools_pending(&self) -> bool { self.tools.as_ref().is_some_and(crate::tools::Tools::pending) }
+    /// The rail's tool.
+    pub fn tool(&self) -> crate::stage::Tool { self.tools.as_ref().map_or(crate::stage::Tool::Select, crate::tools::Tools::tool) }
     pub fn timeline(&self) -> &crate::timeline::Panel { &self.timeline }
     pub fn settings(&self) -> &crate::settings::Settings { &self.settings }
     pub fn start_timeline(&mut self, spawner: &dyn styk_services::Spawner, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), styk_services::SpawnError> {
@@ -377,8 +381,13 @@ impl Core {
         self.prune_stages();
         self.sync_stage();
         // The handles over the stage follow the selection; they are made with the frame they are drawn over.
-        if let (Some(stage), Some(selection)) = (self.stage(), self.documents.active().and_then(|doc| doc.selection().ok())) {
-            stage.set_selection(selection.uid, &selection.uids, selection.joint as i32);
+        if let (Some(stage), Some(doc)) = (self.stage(), self.documents.active()) && let Ok(selection) = doc.selection() {
+            // Locked layers and the layer focus, as the pick reads them (`tools::query`): no handles where no press lands.
+            let locked: Vec<String> = doc.records().ok().and_then(|records| records.path(&["_styk", "layers", "byId"]).and_then(styk_doc::Value::as_obj).map(|layers| {
+                layers.iter().filter(|(_, layer)| matches!(layer.get("locked"), Some(styk_doc::Value::Bool(true)))).map(|(id, _)| id.to_string()).collect()
+            })).unwrap_or_default();
+            let focus = self.view.layer_focus_lock(doc.id(), doc.lineage());
+            stage.set_selection(selection.uid, &selection.uids, selection.joint as i32, &locked, focus.as_deref());
         }
         self.timeline.refresh(&self.documents, &mut self.view, &self.settings);
         let _ = self.documents.set_auto_key(self.settings.animation().timeline_mode == crate::settings::TimelineMode::Advanced && self.settings.view().auto_key);
@@ -616,7 +625,7 @@ impl Core {
         let scopes = match self.focus.area() { Some(crate::focus::FocusArea::Timeline) => vec![if self.settings.animation().timeline_mode == crate::settings::TimelineMode::Simple { Scope::Simple } else { Scope::Timeline }], Some(crate::focus::FocusArea::Stage) => vec![Scope::Canvas], _ => Vec::new() };
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel));
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200));
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -805,6 +814,10 @@ impl Core {
             if let Some(stage) = self.stage() { drop(stage.event(event)); }
             return effects;
         }
+        if let crate::stage::Event::Tool(tool) = event && let Some(tools) = &mut self.tools {
+            if tools.dragging() { return Vec::new(); }
+            tools.set_tool(tool);
+        }
         if let crate::stage::Event::Space(held) = event {
             return if held { self.key_pressed(crate::text_entry::Chord::new("Space", false, false, false), false, false) } else { self.key_released("Space", false) };
         }
@@ -832,6 +845,25 @@ impl Core {
         }
         if progress { effects.extend(self.timeline_event(crate::timeline::Event::Wake { now: self.now })); }
         effects
+    }
+
+    /// The registry's stage commands (the rail's tools, the zoom), as the stage events they are.
+    fn stage_command(id: CommandId, view: Option<crate::stage::View>, viewport: Option<crate::stage::Viewport>) -> Option<crate::stage::Event> {
+        use crate::stage::{Event, Tool};
+        let centre = viewport.map_or([0.0; 2], |viewport| [viewport.size[0] / 2.0, viewport.size[1] / 2.0]);
+        let to = |percent: f64| view.map(|view| Event::Zoom { factor: percent / 100.0 / view.zoom, at: centre });
+        match id {
+            CommandId::ToolSelect | CommandId::ToolPose => Some(Event::Tool(Tool::Select)),
+            CommandId::ToolHand => Some(Event::Tool(Tool::Hand)),
+            CommandId::ZoomIn => Some(Event::Zoom { factor: crate::stage::ZOOM_STEP, at: centre }),
+            CommandId::ZoomOut => Some(Event::Zoom { factor: 1.0 / crate::stage::ZOOM_STEP, at: centre }),
+            CommandId::ZoomReset => Some(Event::FitCanvas),
+            CommandId::Zoom25 => to(25.0),
+            CommandId::Zoom50 => to(50.0),
+            CommandId::Zoom100 => to(100.0),
+            CommandId::Zoom200 => to(200.0),
+            _ => None,
+        }
     }
 
     /// Every panel finishes what it has open.
@@ -888,6 +920,9 @@ impl Core {
         if id.info().owner == Owner::Timeline || (id == CommandId::Cancel && self.timeline.playing()) || (matches!(id, CommandId::SelectAll | CommandId::Cancel) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none()) {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
             return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });
+        }
+        if let Some(event) = Self::stage_command(id, self.stage().and_then(|stage| stage.view()), self.stage().and_then(|stage| stage.viewport())) {
+            return self.stage_event(event).into_iter().chain([Effect::RequestFrame]).collect();
         }
         let mut effects = Vec::new();
         if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Run(id))); return effects; }

@@ -48,8 +48,10 @@ pub struct HandleRequest {
     pub selected_uids: Vec<u32>,
     pub selected_joint: i32,
     pub show_unselected: bool,
-    /// Figures on locked layers or outside the focused ones: shown, not pickable.
-    pub locked_uids: Vec<u32>,
+    /// Layers whose figures take no presses (locked): their handles are not shown, as the stage's pick skips them.
+    pub locked_layers: Vec<String>,
+    /// When a layer focus is on, the only layers whose handles show.
+    pub focus_layers: Option<Vec<String>>,
 }
 
 /// An editing session's frame on show and the scene built from it (`styk_edit::ShownScene`), for the views it was made
@@ -201,8 +203,21 @@ impl FrameBuilder {
         let hidden = crate::frames::hidden_slots(generation, &frame, &options.hidden_uids);
         self.handles = options.handles.as_ref().and_then(|request| {
             use std::collections::HashSet;
-            let hidden: HashSet<u32> = options.hidden_uids.iter().copied().collect();
-            let locked: HashSet<u32> = request.locked_uids.iter().copied().collect();
+            // The same figures the stage's pick leaves out (`styk_core::tools`): hidden layers, locked layers, layers
+            // outside the focus.
+            let mut hidden: HashSet<u32> = options.hidden_uids.iter().copied().collect();
+            let mut locked: HashSet<u32> = HashSet::new();
+            if let Some(layers) = &doc.layers {
+                for object in &frame.objects {
+                    let layer = layers.layer_of(object.uid);
+                    if layers.hidden.iter().any(|id| id == layer) {
+                        hidden.insert(object.uid);
+                    }
+                    if request.locked_layers.iter().any(|id| id == layer) || request.focus_layers.as_ref().is_some_and(|focus| !focus.iter().any(|id| id == layer)) {
+                        locked.insert(object.uid);
+                    }
+                }
+            }
             let selected: HashSet<u32> = request.selected_uids.iter().copied().collect();
             let handle_options = styk_eval::picking::HandleOptions {
                 selected_uid: request.selected_uid,
