@@ -1,0 +1,23 @@
+# Interface trials: the same new shell built on three Rust UI toolkits, each on the real engine and core
+# (docs/native/trials.md). A workspace of its own, so a toolkit's dependencies never enter engine/Cargo.lock.
+[workspace]
+resolver = "3"
+members = ["shell", "egui", "slint", "rune"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+publish = false
+
+# What a person tries: optimised, built quickly (no link-time optimisation).
+[profile.release]
+opt-level = 3
+lto = "off"
+codegen-units = 16
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 3
+[profile.dev]
+opt-level = 1

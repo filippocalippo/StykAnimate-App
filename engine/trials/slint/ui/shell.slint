@@ -1,0 +1,507 @@
+// The new shell in Slint markup. The data comes from `trial_shell::View`; the stage is a texture the core paints
+// on Slint's own wgpu device.
+
+import "../../../crates/styk-design/fonts/Inter.ttf";
+import "../../../crates/styk-design/fonts/InterTight.ttf";
+
+export struct Span { start: int, end: int, empty: bool }
+export struct Layer { name: string, depth: int, hidden: bool, locked: bool, active: bool, spans: [Span] }
+export struct Field { label: string, value: string, has-swatch: bool, swatch: color }
+export struct Section { title: string, fields: [Field] }
+
+// The design's colours, set from the design system when the window is made.
+export global Look {
+    in property <color> field;
+    in property <color> surface;
+    in property <color> raised;
+    in property <color> well;
+    in property <color> hover;
+    in property <color> selected;
+    in property <color> selected-hover;
+    in property <color> stage;
+    in property <color> inverse;
+    in property <color> text-1;
+    in property <color> text-2;
+    in property <color> text-3;
+    in property <color> text-disabled;
+    in property <color> text-inverse;
+    in property <color> line;
+    in property <color> accent;
+    in property <color> accent-strong;
+    in property <color> on-accent;
+    in property <color> primary;
+    in property <color> primary-hover;
+    in property <color> on-primary;
+    in property <color> control-soft;
+    in property <color> thumb;
+    in property <color> on-thumb;
+    in property <color> dot-animate;
+    in property <color> dot-draw;
+    in property <color> dot-build;
+    in property <color> dot-neutral;
+    in property <color> dot-warning;
+    in property <color> row-alt;
+    in property <color> span;
+    in property <color> span-blank;
+    in property <color> playhead;
+    in property <color> playhead-tab;
+    in property <color> playhead-ink;
+    in property <color> divider;
+}
+
+export global Icons {
+    in property <image> home;
+    in property <image> plus;
+    in property <image> close;
+    in property <image> undo;
+    in property <image> redo;
+    in property <image> save;
+    in property <image> export;
+    in property <image> layers;
+    in property <image> cursor;
+    in property <image> nodes;
+    in property <image> hand;
+    in property <image> zoom-out;
+    in property <image> zoom-in;
+    in property <image> fit;
+    in property <image> joints;
+    in property <image> previous;
+    in property <image> next;
+    in property <image> play;
+    in property <image> pause;
+    in property <image> eye;
+    in property <image> eye-off;
+}
+
+component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> on;
+    in property <length> glyph: 18px;
+    callback clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: on ? (touch.has-hover ? Look.accent-strong : Look.accent) : (touch.has-hover ? Look.hover : transparent);
+    animate background { duration: 120ms; }
+    Image {
+        source: root.icon;
+        colorize: root.on ? Look.on-accent : (touch.has-hover ? Look.text-1 : Look.text-2);
+        width: root.glyph;
+        height: root.glyph;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component Segmented inherits Rectangle {
+    in property <[string]> labels;
+    in property <[color]> dots;
+    in-out property <int> chosen;
+    property <length> cell: (self.width - 6px) / max(1, labels.length);
+    height: 34px;
+    border-radius: 17px;
+    background: Look.control-soft;
+    Rectangle {
+        x: 3px + root.chosen * root.cell;
+        y: 3px;
+        width: root.cell;
+        height: 28px;
+        border-radius: 14px;
+        background: Look.thumb;
+        animate x { duration: 220ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.0); }
+    }
+    for label[index] in root.labels: Rectangle {
+        x: 3px + index * root.cell;
+        y: 3px;
+        width: root.cell;
+        height: 28px;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 7px;
+            if root.dots.length > index: VerticalLayout {
+                alignment: center;
+                Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: root.dots[index]; }
+            }
+            Text {
+                text: label;
+                font-family: "Inter Tight";
+                font-size: 13px;
+                font-weight: 550;
+                vertical-alignment: center;
+                color: index == root.chosen ? Look.on-thumb : Look.text-2;
+                animate color { duration: 160ms; }
+            }
+        }
+        TouchArea {
+            clicked => { root.chosen = index; }
+        }
+    }
+}
+
+component Floating inherits Rectangle {
+    border-radius: 18px;
+    background: Look.raised;
+    border-width: 1px;
+    border-color: Look.line;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000059;
+}
+
+export component Shell inherits Window {
+    title: "StykAnimate · Slint trial";
+    preferred-width: 1440px;
+    preferred-height: 900px;
+    min-width: 960px;
+    min-height: 600px;
+    background: Look.field;
+    default-font-family: "Inter";
+    default-font-size: 12.5px;
+
+    in property <string> project: "Opening…";
+    in property <bool> dirty;
+    in property <string> scene: "Scene";
+    in property <string> zoom: "—";
+    in property <bool> has-artboard;
+    in property <length> board-x;
+    in property <length> board-y;
+    in property <length> board-w;
+    in property <length> board-h;
+    in property <image> stage-picture;
+    in property <string> target-name: "Nothing selected";
+    in property <string> target-kind;
+    in property <[Section]> sections;
+    in property <[Layer]> layers;
+    in property <int> tick;
+    in property <int> total: 1;
+    in property <string> timecode: "00:00:00";
+    in property <string> fps;
+    in property <bool> playing;
+    in property <string> notice;
+    in-out property <int> tool: 1;
+    in-out property <int> workspace;
+    in-out property <int> panel;
+    out property <length> stage-width: stage-area.width;
+    out property <length> stage-height: stage-area.height;
+    property <length> scroll;
+    property <length> frame: 14px;
+    property <length> lane: 30px;
+
+    // kind: 0 down, 1 move, 2 up; button: 0 left, 1 middle, 2 right.
+    callback stage-pointer(int, int, length, length, bool, bool, bool);
+    callback stage-wheel(length, length, length, length, bool, bool, bool);
+    callback zoom-by(float);
+    callback fit();
+    callback play();
+    callback step(bool);
+    callback seek(int);
+
+    VerticalLayout {
+        // The band.
+        HorizontalLayout {
+            height: 48px;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+            alignment: stretch;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 22px; height: 22px; border-radius: 11px; background: Look.accent;
+                    Text { text: "S"; font-family: "Inter Tight"; font-weight: 600; font-size: 13px; color: Look.on-accent; }
+                }
+            }
+            VerticalLayout { alignment: center; IconButton { icon: Icons.home; } }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 32px;
+                    max-width: 280px;
+                    border-radius: 9px;
+                    background: Look.raised;
+                    border-width: 1px;
+                    border-color: Look.line;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.dirty ? Look.dot-warning : Look.dot-animate; }
+                        }
+                        Text { text: root.project; font-family: "Inter Tight"; font-size: 13px; font-weight: 550; color: Look.text-1; vertical-alignment: center; overflow: elide; }
+                        VerticalLayout { alignment: center; Image { source: Icons.close; colorize: Look.text-3; width: 14px; height: 14px; } }
+                    }
+                }
+            }
+            VerticalLayout { alignment: center; IconButton { icon: Icons.plus; } }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Segmented { width: 270px; labels: ["Animate", "Draw", "Build"]; dots: [Look.dot-animate, Look.dot-draw, Look.dot-build]; chosen <=> root.workspace; }
+            }
+            VerticalLayout { alignment: center; IconButton { icon: Icons.undo; } }
+            VerticalLayout { alignment: center; IconButton { icon: Icons.redo; } }
+            VerticalLayout { alignment: center; IconButton { icon: Icons.save; } }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 34px;
+                    width: 104px;
+                    border-radius: 17px;
+                    background: export-touch.has-hover ? Look.primary-hover : Look.primary;
+                    animate background { duration: 120ms; }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Image { source: Icons.export; colorize: Look.on-primary; width: 16px; height: 16px; } }
+                        Text { text: "Export"; font-family: "Inter Tight"; font-size: 13.5px; font-weight: 600; color: Look.on-primary; vertical-alignment: center; }
+                    }
+                    export-touch := TouchArea { }
+                }
+            }
+        }
+
+        // The stage and the Properties panel.
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
+            vertical-stretch: 1;
+            stage-area := Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 14px;
+                background: Look.stage;
+                clip: true;
+                if root.has-artboard: Rectangle {
+                    x: root.board-x; y: root.board-y; width: root.board-w; height: root.board-h;
+                    background: white;
+                    drop-shadow-blur: 18px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: #0000004d;
+                }
+                if !root.has-artboard: Text { text: "Opening the project…"; color: Look.text-3; }
+                Image {
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    source: root.stage-picture;
+                    image-fit: fill;
+                }
+                stage-touch := TouchArea {
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down || event.kind == PointerEventKind.up {
+                            root.stage-pointer(event.kind == PointerEventKind.down ? 0 : 2,
+                                event.button == PointerEventButton.middle ? 1 : event.button == PointerEventButton.right ? 2 : 0,
+                                self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                        }
+                    }
+                    moved => {
+                        root.stage-pointer(1, 0, self.mouse-x, self.mouse-y, false, false, false);
+                    }
+                    scroll-event(event) => {
+                        root.stage-wheel(event.delta-x, event.delta-y, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, event.modifiers.alt);
+                        return accept;
+                    }
+                }
+                Rectangle {
+                    x: 12px; y: 12px; height: 30px; width: scene-row.preferred-width;
+                    border-radius: 15px;
+                    background: Look.raised;
+                    scene-row := HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 8px;
+                        VerticalLayout { alignment: center; Image { source: Icons.layers; colorize: Look.text-2; width: 15px; height: 15px; } }
+                        Text { text: root.scene; color: Look.text-2; vertical-alignment: center; }
+                    }
+                }
+                Floating {
+                    x: 12px;
+                    y: (parent.height - self.height) / 2;
+                    width: 52px;
+                    height: 4 * 46px + 6px;
+                    for name[index] in [Icons.plus, Icons.cursor, Icons.nodes, Icons.hand]: IconButton {
+                        x: 6px; y: 6px + index * 46px; width: 40px; height: 40px; border-radius: 12px; glyph: 19px;
+                        icon: name;
+                        on: root.tool == index;
+                        clicked => { root.tool = index; }
+                    }
+                }
+                Floating {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - 12px;
+                    width: 196px;
+                    height: 38px;
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 4px;
+                        IconButton { icon: Icons.zoom-out; clicked => { root.zoom-by(0.8); } }
+                        Text { text: root.zoom; font-family: "Inter Tight"; font-size: 13px; font-weight: 550; color: Look.text-1; horizontal-alignment: center; vertical-alignment: center; horizontal-stretch: 1; }
+                        IconButton { icon: Icons.zoom-in; clicked => { root.zoom-by(1.25); } }
+                        IconButton { icon: Icons.fit; clicked => { root.fit(); } }
+                    }
+                }
+                if root.notice != "": Rectangle {
+                    x: (parent.width - self.width) / 2; y: 20px; height: 34px; width: notice-text.preferred-width + 32px;
+                    border-radius: 17px;
+                    background: Look.inverse;
+                    notice-text := Text { text: root.notice; color: Look.text-inverse; }
+                }
+            }
+
+            Rectangle {
+                width: 320px;
+                border-radius: 14px;
+                background: Look.surface;
+                border-width: 1px;
+                border-color: Look.line;
+                clip: true;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    Segmented { labels: ["Properties", "VFX", "Library"]; chosen <=> root.panel; }
+                    if root.panel != 0: Text { text: "Comes with the build-out"; color: Look.text-3; horizontal-alignment: center; vertical-alignment: center; vertical-stretch: 1; }
+                    if root.panel == 0: Flickable {
+                        vertical-stretch: 1;
+                        viewport-height: cards.preferred-height;
+                        cards := VerticalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            HorizontalLayout {
+                                height: 40px;
+                                padding-left: 4px; padding-right: 4px; spacing: 8px;
+                                VerticalLayout { alignment: center; Image { source: Icons.joints; colorize: Look.text-2; width: 16px; height: 16px; } }
+                                Text { text: root.target-name; font-family: "Inter Tight"; font-size: 16px; font-weight: 600; color: Look.text-1; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                Text { text: root.target-kind; font-size: 11px; color: Look.text-3; vertical-alignment: center; }
+                            }
+                            for section in root.sections: Rectangle {
+                                border-radius: 12px;
+                                background: Look.raised;
+                                height: 44px + Math.ceil(section.fields.length / 2) * 52px + 6px;
+                                Text { x: 14px; y: 12px; text: section.title; font-family: "Inter Tight"; font-size: 13px; font-weight: 550; color: Look.text-1; }
+                                for field[index] in section.fields: Rectangle {
+                                    property <length> half: (parent.width - 36px) / 2;
+                                    x: 14px + Math.mod(index, 2) * (self.half + 8px);
+                                    y: 40px + Math.floor(index / 2) * 52px;
+                                    width: self.half;
+                                    height: 44px;
+                                    border-radius: 9px;
+                                    background: field-touch.has-hover ? Look.hover : Look.well;
+                                    animate background { duration: 120ms; }
+                                    clip: true;
+                                    Text { x: 10px; y: 6px; text: field.label; font-size: 10.5px; color: Look.text-3; }
+                                    if field.has-swatch: Rectangle { x: 10px; y: 23px; width: 14px; height: 14px; border-radius: 4px; background: field.swatch; }
+                                    Text { x: field.has-swatch ? 30px : 10px; y: 21px; text: field.value; font-family: "Inter Tight"; font-size: 13px; font-weight: 550; color: Look.text-1; }
+                                    field-touch := TouchArea { }
+                                }
+                            }
+                            if root.sections.length == 0: Text { height: 120px; text: "Select something on the stage"; color: Look.text-3; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 8px; }
+
+        // The timeline.
+        HorizontalLayout {
+            height: 264px + 8px;
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            Rectangle {
+                border-radius: 14px;
+                background: Look.surface;
+                border-width: 1px;
+                border-color: Look.line;
+                clip: true;
+                HorizontalLayout {
+                    y: 0; height: 44px;
+                    padding-left: 12px; padding-right: 16px; spacing: 6px;
+                    VerticalLayout { alignment: center; IconButton { icon: Icons.previous; clicked => { root.step(false); } } }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 34px; height: 34px; border-radius: 17px;
+                            background: play-touch.has-hover ? Look.selected-hover : Look.selected;
+                            Image { source: root.playing ? Icons.pause : Icons.play; colorize: Look.text-1; width: 16px; height: 16px; }
+                            play-touch := TouchArea { clicked => { root.play(); } }
+                        }
+                    }
+                    VerticalLayout { alignment: center; IconButton { icon: Icons.next; clicked => { root.step(true); } } }
+                    Rectangle { width: 8px; }
+                    Text { text: root.timecode; font-family: "Inter Tight"; font-size: 15px; font-weight: 600; color: Look.text-1; vertical-alignment: center; }
+                    Text { text: root.fps; color: Look.text-3; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: "Frame \{root.tick + 1} of \{max(1, root.total)}"; color: Look.text-2; vertical-alignment: center; }
+                }
+                Rectangle { y: 44px; height: 1px; background: Look.line; }
+
+                // The layer names.
+                Rectangle {
+                    x: 0; y: 45px; width: 208px; height: parent.height - 45px;
+                    Text { x: 14px; y: 0; height: 28px; text: "Layers · \{root.layers.length}"; font-size: 11px; color: Look.text-3; vertical-alignment: center; }
+                    for layer[index] in root.layers: Rectangle {
+                        y: 28px + index * root.lane; height: root.lane;
+                        background: layer.active ? Look.selected : (Math.mod(index, 2) == 1 ? Look.row-alt : transparent);
+                        Rectangle { x: 14px + layer.depth * 14px; y: (parent.height - 7px) / 2; width: 7px; height: 7px; border-radius: 3.5px; background: layer.active ? Look.accent : Look.dot-neutral; }
+                        Text { x: 31px + layer.depth * 14px; width: parent.width - self.x - 44px; text: layer.name; color: layer.hidden ? Look.text-disabled : (layer.active ? Look.text-1 : Look.text-2); vertical-alignment: center; overflow: elide; }
+                        Image { x: parent.width - 30px; y: (parent.height - 14px) / 2; width: 14px; height: 14px; source: layer.hidden ? Icons.eye-off : Icons.eye; colorize: Look.text-3; }
+                    }
+                }
+                Rectangle { x: 208px; y: 45px; width: 1px; height: parent.height - 45px; background: Look.line; }
+
+                // The ruler and the frames.
+                lanes := Rectangle {
+                    x: 209px; y: 45px; width: parent.width - 209px; height: parent.height - 45px;
+                    clip: true;
+                    for layer[index] in root.layers: Rectangle {
+                        y: 28px + index * root.lane; height: root.lane;
+                        background: layer.active ? Look.selected : (Math.mod(index, 2) == 1 ? Look.row-alt : transparent);
+                        for span in layer.spans: Rectangle {
+                            x: span.start * root.frame - root.scroll + 1px;
+                            y: 5px;
+                            width: (span.end - span.start) * root.frame - 2px;
+                            height: parent.height - 10px;
+                            border-radius: 5px;
+                            background: span.empty ? Look.span-blank : Look.span;
+                        }
+                    }
+                    for mark in Math.floor(max(1, root.total) / 5) + 1: Text {
+                        property <int> number: mark == 0 ? 1 : mark * 5;
+                        x: (self.number - 1) * root.frame - root.scroll - 8px;
+                        y: 0; width: root.frame + 16px; height: 28px;
+                        text: self.number;
+                        font-size: 10.5px;
+                        color: Look.text-3;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        x: root.tick * root.frame - root.scroll + root.frame / 2 - 0.75px;
+                        y: 14px; width: 1.5px; height: parent.height;
+                        background: Look.playhead;
+                        animate x { duration: 90ms; easing: ease-out; }
+                    }
+                    Rectangle {
+                        x: root.tick * root.frame - root.scroll + root.frame / 2 - 15px;
+                        y: 5px; width: 30px; height: 18px; border-radius: 6px;
+                        background: Look.playhead-tab;
+                        animate x { duration: 90ms; easing: ease-out; }
+                        Text { text: root.tick + 1; font-family: "Inter Tight"; font-size: 11px; font-weight: 600; color: Look.playhead-ink; }
+                    }
+                    TouchArea {
+                        property <int> at: Math.floor((self.mouse-x + root.scroll) / root.frame);
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down { root.seek(self.at); }
+                        }
+                        moved => { if self.pressed { root.seek(self.at); } }
+                        scroll-event(event) => {
+                            root.scroll = max(0px, min(max(0px, root.total * root.frame - self.width + 80px), root.scroll - event.delta-y - event.delta-x));
+                            return accept;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -173,7 +173,10 @@ impl Host {
             match effect {
                 Effect::Notice(notice) => self.notices.push(notice),
                 Effect::QuitReady => self.quit = true,
-                Effect::RequestFrame | Effect::PollDocuments => self.progress.notify(),
+                Effect::PollDocuments => self.progress.notify(),
+                // The timeline answers every wake with a frame request. A front end draws when a view model changed or
+                // a worker woke it, so the request carries nothing new: waking on it would spin the loop at rest.
+                Effect::RequestFrame => {}
                 _ => {}
             }
         }

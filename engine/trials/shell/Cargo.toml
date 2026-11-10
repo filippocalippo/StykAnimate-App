@@ -1,0 +1,13 @@
+[package]
+name = "trial-shell"
+description = "What the three interface trials share: the running application, plain view data and the design's measures."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+styk-core = { path = "../../crates/styk-core" }
+styk-design = { path = "../../crates/styk-design" }
+styk-host = { path = "../../crates/styk-host" }
+png = "0.17"
