@@ -521,7 +521,14 @@ fn main() {
     for _ in 0..100 {
         turn(&mut session);
     }
-    println!("build: left {}, a notice {:?}", !session.core().builder().active(), session.take_notice());
+    // Discarding a large figure's edits keeps the document on its worker a while; the cases below begin once it is free
+    // (a press before then would wait its turn, and the probe would measure the wait).
+    let mut settled = 0;
+    while settled < 3000 && (session.core().documents.active().is_some_and(|doc| doc.view().is_err()) || session.core().waiting_pointers() > 0 || session.core().waiting() > 0) {
+        turn(&mut session);
+        settled += 1;
+    }
+    println!("build: left {}, the document free after {settled} more turns, a notice {:?}", !session.core().builder().active(), session.take_notice());
 
     // A middle-button drag pans: turns from each move to its view's picture on show.
     {
