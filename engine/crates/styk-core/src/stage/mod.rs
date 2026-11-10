@@ -5,6 +5,8 @@ mod painter;
 #[cfg(feature = "engine")]
 pub mod picking;
 pub mod overlay;
+#[cfg(feature = "engine")]
+pub mod onion;
 mod event;
 mod progress;
 #[cfg(feature = "engine")]

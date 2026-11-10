@@ -197,7 +197,7 @@ impl Surface {
                 inner.handle_request();
                 for slot in 0..frames::NEARBY { let _ = inner.host.frames_mut().cancel(frames::Consumer::Nearby(slot as u8)); }
             }
-            let mut scene = inner.scene.clone(); scene.camera = true; scene.clip_to_canvas = true; scene.handles = None;
+            let mut scene = inner.scene.clone(); scene.camera = true; scene.clip_to_canvas = true; scene.handles = None; scene.onions.clear();
             let frames = inner.host.frames_mut();
             frames.lookahead(start, range.clone(), looping, frames::LOOKAHEAD, frames::Config::default().lookahead_bytes, Arc::new(frames::Inputs { scene }))?;
             let mut compile = 0.;
@@ -298,6 +298,18 @@ impl Surface {
     /// that holds the edit, so no frame shows it twice or not at all.
     pub fn release_translations(&self) {
         self.with(|inner| inner.release_translations = !inner.scene.translations.is_empty() || inner.scene.shown.is_some());
+    }
+
+    /// The onion skins drawn behind the frame on show ([`super::onion::plan`]): a new list is a new frame. Playback never
+    /// draws them (its frames are made from their own inputs).
+    pub fn set_onions(&self, onions: Vec<crate::engine::Onion>) {
+        self.with(|inner| {
+            if inner.scene.onions != onions {
+                inner.scene.onions = onions;
+                inner.dirty = true;
+                inner.request();
+            }
+        });
     }
 
     /// The document's selection, which the handles show.
@@ -641,6 +653,7 @@ impl Inner {
             playback.camera = true;
             playback.clip_to_canvas = true;
             playback.handles = None;
+            playback.onions.clear();
             let _ = self.host.frames_mut().around(self.tick, key.prepared.inputs.clone(), Some(Arc::new(frames::Inputs { scene: playback })));
         }
         match self.painter.as_mut() {

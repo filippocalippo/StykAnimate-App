@@ -1300,6 +1300,16 @@ impl Core {
             && stage.tick().is_some_and(|shown| shown != tick) {
             drop(stage.event(crate::stage::Event::Frame(tick)));
         }
+        // Onion skins at the keyframes around the frame on show (the timeline's Onion switch and its counts).
+        let onion = self.timeline.model().onion.clone();
+        let onions = match stage.tick() {
+            Some(tick) if onion.on && !self.timeline.playing() => {
+                let keys: Vec<u32> = self.timeline.key_ticks().collect();
+                crate::stage::onion::plan(&keys, tick, onion.before, onion.after)
+            }
+            _ => Vec::new(),
+        };
+        stage.set_onions(onions);
         let switches = stage.switches();
         for (switch, on) in wanted {
             if switches.get(switch) != on { drop(stage.event(crate::stage::Event::Switch(switch, on))); }
