@@ -427,6 +427,11 @@ impl Surface {
         self.with(|inner| inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.tick)).flatten()
     }
 
+    /// The document revision the picture on show was painted from (Draw's wet ink leaves once it holds the stroke).
+    pub fn shown_revision(&self) -> Option<u64> {
+        self.with(|inner| inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.revision)).flatten()
+    }
+
     /// How long the picture on show took to build and to paint, in milliseconds (the probe's breakdown).
     pub fn timings(&self) -> Option<[f64; 7]> {
         self.with(|inner| inner.painter.as_ref().and_then(Painter::timings)).flatten()

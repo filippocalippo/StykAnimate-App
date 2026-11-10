@@ -49,6 +49,8 @@ pub enum Command {
     Stage(crate::stage::Event),
     /// The docked window: panels, groups, dividers and drags (`styk_core::dock`).
     Dock(crate::dock::Event),
+    /// The Draw workspace: a tool, a slider, a colour, a preset (`styk_core::drawing::studio`).
+    Draw(crate::drawing::studio::Event),
     /// The colour picker's popover: its fields, sliders, gradient editor and palettes (`styk_core::color_picker`).
     ColorPicker(crate::color_picker::Event),
     /// The palettes' storage lane: its worker answers, the final drain at quit, session end (`color_picker::persistence`).
