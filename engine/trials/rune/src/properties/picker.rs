@@ -306,8 +306,11 @@ fn view(s: &State, model: &Model, anchor: &str, p: &Palette) -> El {
     head = head.child(icon_button("picker-close", "close", 28.0, 15.0, p).on_press(|s: &mut State| close(s)));
     let mut card = col().key("color-picker").anchored(anchor.to_string(), Side::Left, Align::Start, 8.0).w(WIDTH).padding(12.0).gap(10.0).radius(16.0).fill(c(p.surface_raised)).border(1.0, c(p.line_2))
         .shadow(8.0, 28.0, Color { a: 0.4, ..Color::BLACK })
-        .modal(true, close)
         .child(head);
+    // While the eyedropper is armed, a press on the stage is its sample (the core takes it), not a press outside.
+    if !model.eyedropper.is_some_and(|dropper| dropper.armed) {
+        card = card.modal(true, close);
+    }
     if let Some(tabs) = model.tabs {
         let words = ["colorPicker.nbspSolid", "colorPicker.nbspGradient"].map(|key| msg(s, &trial_shell::core::i18n::Msg::new(key)).replace("&nbsp;", ""));
         card = card.child(segmented("picker-mode", &words, usize::from(tabs.gradient), ((INNER - 6.0) / 2.0).floor(), 30.0, None, p, |s, index| send(s, PickEvent::Mode { gradient: index == 1 })));

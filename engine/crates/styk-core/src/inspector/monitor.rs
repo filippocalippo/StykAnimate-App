@@ -158,6 +158,34 @@ fn draw(open: &Open, ask: &Ask) -> Result<Picture, String> {
     Ok(Picture { revision: ask.revision, tick, width, height, rgba: Arc::new(pixels), canvas: [cw, ch] })
 }
 
+/// The eyedropper's sample: the colour of the frame `tick` at document point `point`, read on a worker of its own from
+/// the frame drawn with the CPU renderer (at most 2048 pixels a side). `wake` is called when the answer is in the
+/// returned channel; a point outside the canvas answers `Err`.
+pub fn sample(tree: Value, name: String, tick: u32, point: [f64; 2], wake: Arc<dyn Fn() + Send + Sync>) -> Receiver<Result<[u8; 3], String>> {
+    let (send, receive) = channel();
+    let _ = std::thread::Builder::new().name("styk-eyedropper".into()).spawn(move || {
+        let answer = (|| {
+            let ask = Ask { tree, name, revision: 0, tick, width: 1 };
+            let open = reopen(&ask)?;
+            let canvas = open.frames.generation().prepared.doc.canvas;
+            let (cw, ch) = (f64::from(canvas[0].max(1)), f64::from(canvas[1].max(1)));
+            if !(0.0..cw).contains(&point[0]) || !(0.0..ch).contains(&point[1]) {
+                return Err("outside the canvas".to_string());
+            }
+            let width = (cw.min(2048.0 * cw / cw.max(ch))).round().max(1.0) as u32;
+            let picture = draw(&open, &Ask { width, ..ask })?;
+            let scale = f64::from(picture.width) / cw;
+            let x = ((point[0] * scale) as u32).min(picture.width - 1);
+            let y = ((point[1] * scale) as u32).min(picture.height - 1);
+            let at = ((y * picture.width + x) * 4) as usize;
+            Ok([picture.rgba[at], picture.rgba[at + 1], picture.rgba[at + 2]])
+        })();
+        let _ = send.send(answer);
+        wake();
+    });
+    receive
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +214,22 @@ mod tests {
         // The same ask again draws nothing new.
         monitor.show(&tree, "Blue", 1, 0, 240);
         assert_eq!(monitor.asked, Some((1, 0, 240)));
+    }
+
+    /// The startup document has the default white background.
+    const PROBE: [u8; 3] = [255, 255, 255];
+
+    #[test]
+    fn the_eyedropper_reads_the_frame_s_colour_and_refuses_outside_the_canvas() {
+        let tree = styk_doc::json::parse(include_bytes!("../../../../tests/edit/startup.document.json")).unwrap();
+        // The startup document's corner is its background.
+        let corner = sample(tree.clone(), "Blue".into(), 0, [2.0, 2.0], Arc::new(|| {})).recv_timeout(Duration::from_secs(60)).unwrap();
+        let rgb = corner.expect("a colour inside the canvas");
+        // Two corners of the empty canvas are both its background: the same colour, read from the frame drawn.
+        let other = sample(tree.clone(), "Blue".into(), 0, [957.0, 537.0], Arc::new(|| {})).recv_timeout(Duration::from_secs(60)).unwrap().expect("inside");
+        assert_eq!(rgb, other);
+        assert_eq!(rgb, PROBE, "the startup document's background");
+        let outside = sample(tree, "Blue".into(), 0, [-5.0, 2.0], Arc::new(|| {})).recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(outside.is_err());
     }
 }

@@ -141,6 +141,12 @@ impl Parts<'_> {
         self.register(overlay, true);
     }
 
+    /// An eyedropper sample landed: the picker takes it (a colour commits as a choice would; a refusal shows).
+    pub(crate) fn sampled(&mut self, request: u64, result: Result<[u8; 3], Msg>) -> Vec<Effect> {
+        let update = self.picker.sampled(request, result);
+        self.apply(update)
+    }
+
     /// Registers the popover's focus targets; on open, focus goes to the hex field (`$('[data-hex]').focus()`).
     fn register(&mut self, overlay: u64, opening: bool) {
         let project = project_colors(self.documents);

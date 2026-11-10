@@ -84,6 +84,8 @@ pub struct Core {
     vfx_paint: Option<(u64, crate::vfx::model::Binding)>,
     vfx_commit: Option<(crate::vfx::model::Binding, Arc<str>)>,
     vfx_paint_serial: u64,
+    /// The eyedropper's sample on its way: the picker's request and the worker's answer.
+    eyedrop: Option<(u64, std::sync::mpsc::Receiver<Result<[u8; 3], String>>)>,
     palette_saved: u64,
     /// The Library panel's My library (`docs/native/plans/L1.md`).
     library: crate::library::Panel,
@@ -112,7 +114,7 @@ impl Default for Core {
             command_queue: Default::default(), space_origin: None, alt_graph: false, settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
-            color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0, vfx_paint: None, vfx_commit: None, vfx_paint_serial: 0,
+            color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0, vfx_paint: None, vfx_commit: None, vfx_paint_serial: 0, eyedrop: None,
             library: crate::library::Panel::default(),
             library_quit_held: false,
         }
@@ -906,6 +908,14 @@ impl Core {
             }
         }
         self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
+        // The eyedropper is offered wherever there is a stage to sample, and its sample lands when the worker answers.
+        let sampler = self.stage().is_some();
+        self.color_picker.set_sampler(sampler);
+        if let Some((request, answer)) = self.eyedrop.as_ref().and_then(|(request, receiver)| receiver.try_recv().ok().map(|answer| (*request, answer))) {
+            self.eyedrop = None;
+            let result = answer.map_err(|_| Msg::new("errors.canvasColorSample.chooseAColorInsideTheCanvas"));
+            effects.extend(self.picker_parts().sampled(request, result));
+        }
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
         effects.extend(self.vfx_event(crate::vfx::Event::Wake { now }));
         effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
@@ -1189,6 +1199,21 @@ impl Core {
                     }
                     _ => continue,
                 };
+                // The colour picker's eyedropper is armed: the stage's presses are its own, and a primary press samples the
+                // frame on show there.
+                if self.color_picker.eyedropper_armed() {
+                    if pointer.phase == crate::stage::input::PointerPhase::Down {
+                        let at = stage.stage_to_document(pointer.point).unwrap_or([-1.0, -1.0]);
+                        if let Some(Some(asked)) = self.color_picker.stage_press(at[0], at[1], pointer.button == crate::stage::input::Button::Left) {
+                            let source = self.documents.active().and_then(|document| Some((document.records().ok()?.clone(), document.project_name().to_string(), document.view().ok()?.tick)));
+                            if let (Some((tree, name, tick)), Some(runtime)) = (source, &self.runtime) {
+                                let receiver = crate::inspector::monitor::sample(tree, name, tick.max(0.0) as u32, [asked.x, asked.y], runtime.progress.wake());
+                                self.eyedrop = Some((asked.request, receiver));
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if pointer.phase == crate::stage::input::PointerPhase::Down && !self.finish_panels(&mut effects) {
                     effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst")));
                     continue;
