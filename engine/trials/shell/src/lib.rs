@@ -477,3 +477,11 @@ pub fn save_png(path: &std::path::Path, width: u32, height: u32, rgba: &[u8]) ->
     let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
     writer.write_image_data(rgba).map_err(|error| error.to_string())
 }
+
+impl Session {
+    /// The application core, for a front end that also runs a core owner's host side (the docking store's loads and
+    /// writes). Views still change the core only through commands.
+    pub fn core_mut(&mut self) -> &mut styk_core::app::Core {
+        &mut self.host.core
+    }
+}
