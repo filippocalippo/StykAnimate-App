@@ -336,3 +336,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+impl Lane {
+    /// Makes the project's picture (the frame it opens on, 320 points wide) and counts on a worker, then stores them.
+    pub fn preview(&self, document: styk_core::engine::Value, name: String, path: PathBuf) {
+        let send = self.send.clone();
+        let _ = std::thread::Builder::new().name("styk-project-preview".into()).spawn(move || {
+            if let Ok((png, stats)) = styk_core::export::jobs::preview(&document, &name, 0) {
+                let _ = send.send(Change::Preview { path, stats: Some(stats), png: Some(png) });
+            }
+        });
+    }
+}

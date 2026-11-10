@@ -88,6 +88,7 @@ pub struct Host {
     failure_serial: u64,
     /// The file the open running now was asked for (an imported Pivot file keeps no file of its own).
     opening: Option<PathBuf>,
+    export: Option<styk_core::export::jobs::Job>,
 }
 
 impl Host {
@@ -150,6 +151,7 @@ impl Host {
             library,
             failure_serial: 0,
             opening: None,
+            export: None,
         })
     }
 
@@ -422,6 +424,7 @@ impl Host {
             let effects = self.core.show_notice(Notice { message: styk_core::i18n::Msg::new(refusal.message_key()), severity: styk_core::commands::Severity::Error });
             self.absorb(effects);
         }
+        self.export_ended();
         let now = self.now();
         self.send(Command::Wake { now });
         self.shell_ready(shell::Event::Tick(now));
@@ -431,7 +434,12 @@ impl Host {
     fn remember(&mut self, id: DocumentId, asked: Option<PathBuf>) {
         let path = self.core.documents.get(id).and_then(|document| document.target()).map(|target| target.path().to_path_buf()).or(asked);
         if let (Some(lane), Some(path)) = (&self.library, path) {
-            lane.change(library::Change::Remember(path));
+            lane.change(library::Change::Remember(path.clone()));
+            // Home's picture and counts of the project, drawn off the interface thread from the document as it is now.
+            if let Some(tree) = self.core.documents.get(id).and_then(|document| document.records().ok().cloned()) {
+                let name = self.core.documents.get(id).map(|document| document.project_name().to_string()).unwrap_or_default();
+                lane.preview(tree, name, path.clone());
+            }
         }
     }
 
@@ -483,5 +491,51 @@ impl Host {
         let effects = self.core.dispatch(Command::Overlay { event: styk_core::overlay::host::Event::ShowMessage(message), now });
         self.absorb(effects);
         self.failures.push(words);
+    }
+}
+
+/// Exports: one at a time, each a job on its own worker (`styk_core::export::jobs`).
+impl Host {
+    /// Starts exporting the project in front to `destination`. The document is the one on show, taken as it is now.
+    pub fn start_export(&mut self, kind: styk_core::export::jobs::Kind, destination: PathBuf) -> Result<(), String> {
+        if self.export.as_ref().is_some_and(|job| job.outcome().is_none()) {
+            return Err("an export is running".into());
+        }
+        let document = self.core.documents.active().ok_or("no project is open")?;
+        let name = document.project_name().to_string();
+        let tree = document.records().map_err(|error| error.to_string())?.clone();
+        self.export = Some(styk_core::export::jobs::Job::start(kind, tree, name, destination, self.progress.wake())?);
+        Ok(())
+    }
+
+    /// The export running or just ended.
+    pub fn export(&self) -> Option<&styk_core::export::jobs::Job> {
+        self.export.as_ref()
+    }
+
+    /// An export that ended says so in the message slot, once.
+    fn export_ended(&mut self) {
+        use styk_core::export::jobs::Outcome;
+        use styk_core::overlay::messages::{Message, Tone};
+        let Some(outcome) = self.export.as_ref().and_then(|job| job.outcome()) else { return };
+        let Some(job) = self.export.take() else { return };
+        let (tone, msg) = match outcome {
+            Outcome::Done(_) => (Tone::Success, styk_core::i18n::Msg::new("native.export.done").with("name", job.name.clone())),
+            Outcome::Cancelled => (Tone::Info, styk_core::i18n::Msg::new("native.export.cancelled")),
+            Outcome::Failed(message) => (Tone::Error, styk_core::i18n::Msg::new("native.export.failed").with("message", message)),
+        };
+        self.failure_serial += 1;
+        let mut message = Message::new((1 << 50) + self.failure_serial, format!("export-{}", self.failure_serial), tone, false, Vec::new());
+        message.text = self.core.presentation().text(&msg);
+        let now = self.now();
+        let effects = self.core.dispatch(Command::Overlay { event: styk_core::overlay::host::Event::ShowMessage(message), now });
+        self.absorb(effects);
+    }
+}
+
+impl Host {
+    /// Something the front end asked for failed: said in the message slot, as the host's own failures are.
+    pub fn notify_failure(&mut self, words: String) {
+        self.fail(words);
     }
 }

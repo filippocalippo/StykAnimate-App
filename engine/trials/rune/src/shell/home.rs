@@ -298,7 +298,13 @@ fn card(s: &State, project: &Project, facts: FileFacts, width: f32, p: &Palette)
     let pivot = matches!(project.extension().as_str(), "piv" | "stknds");
     let mut art = el().w_full().h(width * 9.0 / 16.0).radius(14.0).fill(if pivot { c(p.tint_time_soft) } else { c(p.surface_sunken) }).center();
     match s.shell.home.pictures.get(&project.id).filter(|_| !facts.missing) {
-        Some((_, image)) => art = art.child(el().absolute(0.0, 0.0).w_full().h_full().pixels(image.pixels())),
+        Some((_, image)) => {
+            // The whole stage as the person framed it: a vertical or square animation sits in the middle of the card.
+            let (box_w, box_h) = (width, width * 9.0 / 16.0);
+            let ratio = project.stats.map_or(16.0 / 9.0, |stats| stats.width as f32 / stats.height.max(1) as f32);
+            let (w, h) = if ratio >= box_w / box_h { (box_w, box_w / ratio) } else { (box_h * ratio, box_h) };
+            art = art.child(el().size(w, h).pixels(image.pixels()));
+        }
         None => art = art.child(ic(if facts.missing { "warning" } else if pivot { "import" } else { "frame" }, 28.0, if pivot { c(p.tint_time_ink) } else { c(p.text_3) })),
     }
     if project.pinned {

@@ -84,6 +84,7 @@ pub fn overlay(s: &State, p: &Palette) -> Vec<El> {
     if let Some(dialog) = chooser(s, p) {
         out.push(dialog);
     }
+    out.extend(export::progress(s, p));
     if let Some(message) = message(s, p) {
         out.push(message);
     }

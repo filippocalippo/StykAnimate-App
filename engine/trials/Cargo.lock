@@ -3486,6 +3486,7 @@ dependencies = [
  "icu_locid",
  "icu_plurals",
  "icu_provider 1.4.0",
+ "image",
  "styk-alloc",
  "styk-doc",
  "styk-drawing",
