@@ -8,29 +8,13 @@
 //!   constant's doc comment names its CSS custom property so a porter can find the stylesheet's use of it.
 //! - [`icons`]: the interface's Lucide icons, as SVG, looked up by the names the JavaScript uses.
 //! - [`fonts`]: Inter and Inter Tight, bundled.
-//! - With the `widgets` feature, [`widgets`]: the iced side (conversions, font handles, the icon widget), and
-//!   [`typography`]: the type roles as iced fonts, sizes and line heights (`docs/native/typography.md`).
 //!
-//! It depends on iced only behind `widgets`, and never on the engine or the core.
+//! It is plain data: no toolkit, no engine, no core. Every front end reads the same values.
 
 pub mod fonts;
 pub mod icons;
 mod icon_table;
 pub mod tokens;
-#[cfg(all(feature = "widgets", windows, test))]
-mod direct_write;
-#[cfg(feature = "widgets")]
-pub mod glyphs;
-#[cfg(feature = "widgets")]
-pub mod grayscale;
-#[cfg(feature = "widgets")]
-pub mod repertoire;
-#[cfg(feature = "widgets")]
-pub mod typography;
-#[cfg(feature = "widgets")]
-pub mod warm_up;
-#[cfg(feature = "widgets")]
-pub mod widgets;
 
 pub use tokens::Palette;
 
