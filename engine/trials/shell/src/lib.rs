@@ -135,7 +135,9 @@ impl Session {
     /// Starts the application and opens `file` (a project or a Pivot file). Nothing of the person's is touched: no
     /// settings, no recovery, no library.
     pub fn start(launch: &Launch) -> Result<Session, String> {
-        let mut host = Host::start(Options::default())?;
+        // My library only in a folder named by `STYK_LIBRARY_DIR` (a scratch folder for agents and tests), never the person's.
+        let library = std::env::var_os("STYK_LIBRARY_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from);
+        let mut host = Host::start(Options { library, ..Options::default() })?;
         host.open(launch.file.clone());
         Ok(Session { host, notice: None, sized: [0.0, 0.0], first: launch.frame, play: launch.play, shown: None })
     }

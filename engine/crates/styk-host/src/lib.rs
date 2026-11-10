@@ -32,6 +32,9 @@ pub struct Options {
     pub recovery: Option<Arc<dyn styk_services::recovery::Recovery>>,
     /// Where settings are kept. `None`: settings live for the run only.
     pub storage: Option<Arc<dyn styk_services::storage::Storage>>,
+    /// The folder My library keeps its files in. `None`: no library (the Library panel says it is unavailable). A front
+    /// end passes the person's folder only when it means to; agents and tests pass a scratch folder.
+    pub library: Option<PathBuf>,
 }
 
 /// The running application, without a window.
@@ -64,7 +67,7 @@ impl Host {
                 spawner: spawner.clone(),
                 files: Arc::new(styk_platform::files::LocalFiles),
                 startup,
-                clock: engine_clock,
+                clock: engine_clock.clone(),
                 notify: progress.wake(),
             })
             .map_err(|error| format!("the document host did not start: {error}"))?;
@@ -77,6 +80,10 @@ impl Host {
         // attached; without it the presets live for the run).
         core.start_vfx_services(spawner.as_ref(), Arc::new(styk_platform::random::PlatformRandom), options.storage.clone(), Arc::new(styk_platform::clock::SystemWallClock::default()), "en".to_string(), progress.wake())
             .map_err(|error| error.to_string())?;
+        if let Some(root) = options.library.clone() {
+            let services = styk_core::library::lanes::Services { root, files: Arc::new(styk_platform::files::LocalFiles), images: Arc::new(styk_platform::images::LocalImages), clock: engine_clock.clone(), reveal: Arc::new(styk_platform::shell::LocalReveal) };
+            core.start_library(services).map_err(|error| error.to_string())?;
+        }
         if let Some(storage) = options.storage {
             core.start_settings(spawner.as_ref(), storage, progress.wake()).map_err(|error| error.to_string())?;
         }
