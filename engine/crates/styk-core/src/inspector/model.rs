@@ -321,6 +321,8 @@ pub enum ColorTarget {
     SegmentGradient,
     Polygon(u32),
     Palette(u32),
+    /// A paint of an effect (the VFX panel's colour and gradient fields): the picker commits it to that field.
+    VfxPaint,
 }
 
 /// What a swatch shows.

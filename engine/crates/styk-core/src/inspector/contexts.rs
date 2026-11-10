@@ -1392,6 +1392,8 @@ fn pickers(document: &Document, frame: &Value, model: &Inspector, lane: &super::
             (ColorTarget::SegmentGradient, Some((figure, object))) => usize::try_from(joint).ok().and_then(|joint| figure.segments.get(joint)).and_then(|segment| segment.secondary).map(|(rgb, _)| solid(displayed_color(version, figure, object, rgb), 1.0, false)),
             (ColorTarget::Polygon(index), Some((figure, object))) => figure.polyfills.get(index as usize).map(|polygon| solid(displayed_color(version, figure, object, polygon.rgb), polygon.alpha, true)),
             (ColorTarget::Palette(_), Some(_)) => Some(Picked { from: Some(facts::hex(shown)), ..solid(shown, 1.0, false) }),
+            // An effect's paint is the VFX panel's, not the selection's.
+            (ColorTarget::VfxPaint, _) => None,
         };
         out.extend(picked.map(|picked| (target, picked)));
     }

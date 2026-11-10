@@ -26,6 +26,10 @@ pub(crate) struct Parts<'a> {
     pub overlays: &'a mut Host,
     pub focus: &'a mut FocusState,
     pub presentation: &'a Presentation,
+    /// The effect paint the picker edits (its request and the field), while it does.
+    pub vfx_paint: &'a mut Option<(u64, crate::vfx::model::Binding)>,
+    /// A paint chosen for that field, for the core to hand the VFX panel after this route.
+    pub vfx_commit: &'a mut Option<(crate::vfx::model::Binding, Arc<str>)>,
 }
 
 /// The active document's palette (`_styk.palette.colors`), `None` without a document.
@@ -81,6 +85,62 @@ impl Parts<'_> {
         self.register(overlay, true);
     }
 
+    /// An effect's paint field asked for the picker: it opens on that paint (Solid and Gradient, with opacity), and a
+    /// paint chosen there is committed to the field.
+    pub(crate) fn vfx_opened(&mut self, request: u64, binding: crate::vfx::model::Binding, json: &str, effects: &mut Vec<Effect>) {
+        let Ok(value) = styk_doc::json::parse(json.as_bytes()) else { return };
+        // An effect may keep a plain colour as a number (`0xRRGGBB`): it opens as that solid colour.
+        let value = match value.as_f64() {
+            Some(rgb) => {
+                let rgb = rgb as u32;
+                let color = Value::array([(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255].into_iter().map(|n| Value::Num(f64::from(n))).collect());
+                let mut stop = styk_doc::Obj::new();
+                stop.set("offset", Value::Num(0.0));
+                stop.set("color", color);
+                stop.set("opacity", Value::Num(1.0));
+                let mut paint = styk_doc::Obj::new();
+                paint.set("type", Value::str("solid"));
+                paint.set("angle", Value::Num(0.0));
+                paint.set("stops", Value::array(vec![Value::object(stop)]));
+                Value::object(paint)
+            }
+            None => value,
+        };
+        let Ok(paint) = inspector::paint::PaintSpec::from_value(&value) else { return };
+        if let Some(overlay) = self.picker.overlay() {
+            effects.extend(self.close(overlay));
+            self.picker.closed(overlay);
+        }
+        let anchor = self.focus.focused();
+        let open = Request {
+            request,
+            target: inspector::model::ColorTarget::VfxPaint,
+            anchor,
+            anchor_rect: anchor.and_then(|id| self.overlays.bounds_of(id)),
+            paint,
+            gradients: true,
+            alpha: true,
+            live: false,
+            title: Msg::new("colorPicker.fill"),
+            placement: model::Placement::Side,
+        };
+        let known: Vec<u64> = self.overlays.stack().entries().iter().map(|entry| entry.id).collect();
+        let now = self.overlays.now();
+        let update = self.overlays.event(Overlay::OpenOverlay { kind: Kind::Popover, guarded: true, targets: Vec::new(), initial: None }, self.focus, now);
+        let Some(overlay) = self.overlays.stack().entries().iter().map(|entry| entry.id).find(|id| !known.contains(id)) else {
+            effects.extend(carry(update));
+            return;
+        };
+        effects.extend(carry(update));
+        if let Err(message) = self.picker.open(overlay, open) {
+            effects.extend(self.close(overlay));
+            effects.push(crate::commands::Effect::Notice(crate::commands::Notice { message, severity: crate::commands::Severity::Warning }));
+            return;
+        }
+        *self.vfx_paint = Some((request, binding));
+        self.register(overlay, true);
+    }
+
     /// Registers the popover's focus targets; on open, focus goes to the hex field (`$('[data-hex]').focus()`).
     fn register(&mut self, overlay: u64, opening: bool) {
         let project = project_colors(self.documents);
@@ -133,7 +193,21 @@ impl Parts<'_> {
 
     fn apply(&mut self, update: Update) -> Vec<Effect> {
         let mut effects = Vec::new();
-        if let Some(paint) = update.paint {
+        let vfx = self.vfx_paint.clone();
+        if let Some(paint) = update.paint.as_ref().filter(|paint| vfx.as_ref().is_some_and(|(request, _)| match paint {
+            inspector::PaintEvent::Commit { request: asked, .. } | inspector::PaintEvent::Close { request: asked } => asked == request,
+        })) {
+            match paint {
+                inspector::PaintEvent::Commit { paint, .. } => {
+                    let json: Arc<str> = styk_doc::json::to_string(&paint.to_value()).into();
+                    if let Some((_, binding)) = vfx {
+                        *self.vfx_commit = Some((binding, json));
+                    }
+                    self.picker.committed(Ok(()));
+                }
+                inspector::PaintEvent::Close { .. } => *self.vfx_paint = None,
+            }
+        } else if let Some(paint) = update.paint {
             let committing = matches!(paint, inspector::PaintEvent::Commit { .. });
             effects.extend(self.inspector.update(self.documents, self.view, self.session, self.presentation, inspector::Event::Paint(paint)));
             if committing {
@@ -180,7 +254,7 @@ impl Parts<'_> {
     /// After every dispatch: a popover whose Inspector request is gone (another document, a new request) closes.
     pub(crate) fn refresh(&mut self) -> Vec<Effect> {
         let Some(overlay) = self.picker.overlay() else { return Vec::new() };
-        let live = self.inspector.picker().map(|request| request.id);
+        let live = self.vfx_paint.as_ref().map(|(request, _)| *request).or_else(|| self.inspector.picker().map(|request| request.id));
         if live != self.picker.request() || !self.overlays.stack().entries().iter().any(|entry| entry.id == overlay) {
             let effects = self.close(overlay);
             // The host may have closed it already (its own teardown): the picker lets go either way.

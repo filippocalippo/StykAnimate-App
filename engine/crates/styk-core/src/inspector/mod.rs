@@ -1259,7 +1259,7 @@ impl Panel {
             ColorTarget::Palette(_) => now.0 != picker.selection.0 || figure_changed || tick != picker.tick,
             ColorTarget::Figure => tick != picker.tick || now.1 != picker.selection.1,
             ColorTarget::Segment | ColorTarget::SegmentGradient => tick != picker.tick || now.0 != picker.selection.0 || now.2 != picker.selection.2 || figure_changed,
-            ColorTarget::Background | ColorTarget::Polygon(_) => false,
+            ColorTarget::Background | ColorTarget::Polygon(_) | ColorTarget::VfxPaint => false,
         };
         if changed {
             let key = if matches!(picker.request.target, ColorTarget::Palette(_)) { "errors.app.selectionChangedReopenThePalette" } else { "errors.app.selectionChangedReopenTheColorPicker" };
@@ -1292,6 +1292,8 @@ impl Panel {
             } else { answers::call(documents, id, method, args, session).map(|_| None) }
         };
         match picker.request.target {
+            // The VFX panel commits its own paints; the Inspector never holds such a request.
+            ColorTarget::VfxPaint => Err(Msg::new("errors.app.selectionChangedReopenTheColorPicker")),
             ColorTarget::Background => {
                 if paint.is_solid() {
                     let background = paint.background(None)?;

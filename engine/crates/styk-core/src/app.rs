@@ -80,6 +80,10 @@ pub struct Core {
     palette_salt: u64,
     /// The palettes' storage lane, and the store version its newest snapshot holds.
     palette_store: Option<crate::color_picker::persistence::Persistence>,
+    /// The effect paint field the colour picker edits, and a paint chosen for it waiting to reach the VFX panel.
+    vfx_paint: Option<(u64, crate::vfx::model::Binding)>,
+    vfx_commit: Option<(crate::vfx::model::Binding, Arc<str>)>,
+    vfx_paint_serial: u64,
     palette_saved: u64,
     /// The Library panel's My library (`docs/native/plans/L1.md`).
     library: crate::library::Panel,
@@ -108,7 +112,7 @@ impl Default for Core {
             command_queue: Default::default(), space_origin: None, alt_graph: false, settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
-            color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
+            color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0, vfx_paint: None, vfx_commit: None, vfx_paint_serial: 0,
             library: crate::library::Panel::default(),
             library_quit_held: false,
         }
@@ -199,6 +203,13 @@ impl Core {
             self.inspector.finish(&mut self.documents, &mut self.session, &mut effects);
         }
         effects.extend(self.vfx.update(event, &mut self.documents, &mut self.session, &mut self.overlays, &mut self.focus, self.now));
+        // A paint field opens the shared colour picker (Solid and Gradient), not a popover of its own.
+        if let Some(crate::vfx::model::Popup { body: crate::vfx::model::PopupBody::Paint { binding, paint }, .. }) = self.vfx.model().popup.clone() {
+            effects.extend(self.vfx.update(crate::vfx::Event::ClosePopup, &mut self.documents, &mut self.session, &mut self.overlays, &mut self.focus, self.now));
+            self.vfx_paint_serial += 1;
+            let request = (1 << 44) + self.vfx_paint_serial;
+            self.picker_parts().vfx_opened(request, binding, &paint.json, &mut effects);
+        }
         if let Some(tick) = self.vfx.seek.take() {
             effects.extend(self.timeline_event(crate::timeline::Event::Action { id: CommandId::TimelineSeek, payload: crate::timeline::Payload::EffectKey(tick), now: self.now }));
         }
@@ -266,6 +277,8 @@ impl Core {
             overlays: &mut self.overlays,
             focus: &mut self.focus,
             presentation: &self.presentation,
+            vfx_paint: &mut self.vfx_paint,
+            vfx_commit: &mut self.vfx_commit,
         }
     }
     /// The popover's model, rebuilt only when the picker, the active document or its revision changed.
@@ -819,7 +832,11 @@ impl Core {
                 // keeps it unique in the store).
                 self.palette_salt = self.palette_salt.wrapping_add(0x9e37_79b9);
                 let (now, salt) = (self.overlays.now(), self.palette_salt);
-                self.picker_parts().event(event, now, salt)
+                let mut effects = self.picker_parts().event(event, now, salt);
+                if let Some((binding, json)) = self.vfx_commit.take() {
+                    effects.extend(self.vfx_event(crate::vfx::Event::Paint { binding, json }));
+                }
+                effects
             }
             Command::Palettes(event) => { self.palettes_event(event); Vec::new() }
             Command::Run(id) => self.run(id),

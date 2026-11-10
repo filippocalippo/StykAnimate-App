@@ -147,6 +147,8 @@ impl Host {
             core.start_library(services).map_err(|error| error.to_string())?;
         }
         if let Some(storage) = storage {
+            // The colour pickers' palettes (My palettes) are kept beside the settings, loaded on a worker of their own.
+            core.start_palettes(spawner.as_ref(), storage.clone(), progress.wake()).map_err(|error| error.to_string())?;
             core.start_settings(spawner.as_ref(), storage, progress.wake()).map_err(|error| error.to_string())?;
         }
         #[cfg(windows)]
