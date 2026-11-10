@@ -4,7 +4,8 @@ use crate::shortcuts::{Platform, Scope, Shortcut};
 
 /// The feature module whose handler owns a command; unported features fail explicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Owner { History, Selection, Camera, ViewState, Files, Timeline, Dock, Focus, Menu, NotYet, #[cfg(feature = "devtools")] Developer }
+pub enum Owner { History, Selection, Camera, ViewState, Files, Timeline, Dock, Focus, Menu, /// A page, dialog or window action of the shell around the editor: the front end carries it out (`Effect::ShellCommand`).
+    Shell, NotYet, #[cfg(feature = "devtools")] Developer }
 
 // Each row declares its identity, serialisation spelling and metadata once.
 macro_rules! commands {

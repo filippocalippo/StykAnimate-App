@@ -885,6 +885,8 @@ impl Core {
         }
         let mut effects = Vec::new();
         if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Run(id))); return effects; }
+        // A page or dialog of the window: the front end shows it in this turn.
+        if id.info().owner == Owner::Shell { effects.push(Effect::ShellCommand(id)); return effects; }
         match id.info().owner {
             Owner::Files => {
                 if self.pickers.pending() || self.file_waiting.is_some() { return vec![warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))]; }
@@ -924,7 +926,7 @@ impl Core {
                 effects.push(Effect::NotAvailable(id));
                 return effects;
             }
-            Owner::Dock | Owner::Focus | Owner::Files | Owner::Menu => return effects,
+            Owner::Dock | Owner::Focus | Owner::Files | Owner::Menu | Owner::Shell => return effects,
         };
         match result {
             Ok(()) => effects.push(Effect::RequestFrame),

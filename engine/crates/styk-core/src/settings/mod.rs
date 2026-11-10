@@ -65,6 +65,15 @@ settings! {
     TimelineMode => ("timelineMode", "values"), LoopPlayback => ("loopPlayback", "values"),
     FitViewOnPlayback => ("fitViewOnPlayback", "values"), ReplaceKeyframesOnDrop => ("replaceKeyframesOnDrop", "values"),
     PlaybackQuality => ("playbackQuality", "values"), AutoKey => ("autoKey", "view"),
+    Locale => ("locale", "values"), Theme => ("theme", "values"), UiScale => ("uiScale", "values"),
+    ShowHomeOnStartup => ("showHomeOnStartup", "values"), TouchInterface => ("touchInterface", "values"), FingerDraw => ("fingerDraw", "values"),
+    CanvasZoomGesture => ("canvasZoomGesture", "values"), SmoothZoom => ("smoothZoom", "values"), MarqueeSelection => ("marqueeSelection", "values"),
+    PasteDepth => ("pasteDepth", "values"), AltDragDuplicate => ("altDragDuplicate", "values"),
+    ShowHandles => ("showHandles", "values"), ShowUnselectedHandles => ("showUnselectedHandles", "values"), AutoSizeHandles => ("autoSizeHandles", "values"),
+    OutlineHandles => ("outlineHandles", "values"), HandleSize => ("handleSize", "values"), ShowCamera => ("showCamera", "values"),
+    MotionPaths => ("motionPaths", "values"), BuilderShowStaticHandles => ("builderShowStaticHandles", "values"),
+    BuilderHighlightSegment => ("builderHighlightSegment", "values"), UseBuilderCanvasColor => ("useBuilderCanvasColor", "values"),
+    BuilderCanvasColor => ("builderCanvasColor", "values"), AutosaveSeconds => ("autosaveSeconds", "values"),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -107,6 +116,8 @@ pub struct Settings {
     envelope: Value,
     touched: std::collections::BTreeSet<SettingId>,
     mutations: std::collections::BTreeMap<SettingId, std::sync::Arc<()>>,
+    /// The preferences no feature of the core reads yet (the Settings screen sets them; their owners read them here).
+    preferences: std::collections::BTreeMap<SettingId, Value>,
     read_only: bool,
 }
 impl Default for Settings {
@@ -118,6 +129,7 @@ impl Default for Settings {
             touched: Default::default(),
             mutations: Default::default(),
             read_only: false,
+            preferences: Default::default(),
         }
     }
 }
@@ -152,6 +164,7 @@ impl Settings {
                 self::PlaybackQuality::Auto => "auto",
             }),
             AutoKey => Value::Bool(self.view.auto_key),
+            id => self.preferences.get(&id).cloned().unwrap_or_else(|| schema(id).default_value()),
         }
     }
     /// The sole mutation path; a refused effect calls `revert` through Core, never through a control callback.
@@ -168,7 +181,7 @@ impl Settings {
             id,
             old,
             new: self.value(id),
-            effects: vec![if id == SettingId::PlaybackQuality { Effect::PlaybackQuality } else { Effect::Timeline }, Effect::Persist],
+            effects: if schema(id) != Schema::Owned { vec![Effect::Persist] } else { vec![if id == SettingId::PlaybackQuality { Effect::PlaybackQuality } else { Effect::Timeline }, Effect::Persist] },
             mutation,
         })
     }
@@ -181,6 +194,12 @@ impl Settings {
     }
     fn assign(&mut self, id: SettingId, value: &Value) -> Result<(), Error> {
         use SettingId::*;
+        let kind = schema(id);
+        if kind != Schema::Owned {
+            let value = kind.normalize(value).ok_or(Error::Invalid)?;
+            self.preferences.insert(id, value);
+            return Ok(());
+        }
         match id {
             TimelineMode => {
                 self.animation.timeline_mode = match value.as_str() {
@@ -252,4 +271,113 @@ pub(crate) fn put(value: &mut Value, key: &str, entry: Value) {
     if let Some(object) = value.make_obj() {
         object.set(key, entry);
     }
+}
+
+/// What a preference may hold, and what it holds until the person changes it (today's `DEFAULTS` in `src/settings.mjs`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Schema {
+    /// A setting with a typed owner of its own in this module (timeline mode, loop, playback quality, …).
+    Owned,
+    /// On or off.
+    Switch(bool),
+    /// One of these words; the first is not necessarily the default.
+    Choice(&'static [&'static str], &'static str),
+    /// A number in a range, stepped.
+    Number { min: f64, max: f64, step: f64, default: f64 },
+    /// A colour as `#rrggbb`.
+    Color(&'static str),
+    /// A language of the catalogue (`i18n::locales`).
+    Language,
+}
+
+impl Schema {
+    pub fn default_value(self) -> Value {
+        match self {
+            Schema::Owned => Value::Null,
+            Schema::Switch(on) => Value::Bool(on),
+            Schema::Choice(_, default) => string(default),
+            Schema::Number { default, .. } => Value::Num(default),
+            Schema::Color(default) => string(default),
+            Schema::Language => string("en"),
+        }
+    }
+
+    /// The value as it is kept, or `None` when it is not one this preference can hold.
+    pub fn normalize(self, value: &Value) -> Option<Value> {
+        match self {
+            Schema::Owned => None,
+            Schema::Switch(_) => value.as_bool().map(Value::Bool),
+            Schema::Choice(words, _) => value.as_str().filter(|word| words.contains(word)).map(string),
+            Schema::Number { min, max, step, .. } => value.as_f64().filter(|n| n.is_finite()).map(|n| Value::Num(((n.clamp(min, max) - min) / step).round() * step + min)),
+            Schema::Color(_) => value.as_str().filter(|text| text.len() == 7 && text.starts_with('#') && text[1..].chars().all(|c| c.is_ascii_hexdigit())).map(|text| string(&text.to_ascii_lowercase())),
+            Schema::Language => value.as_str().filter(|id| crate::i18n::locales().iter().any(|(locale, _)| locale == id)).map(string),
+        }
+    }
+}
+
+/// The schema of every setting.
+pub fn schema(id: SettingId) -> Schema {
+    use SettingId::*;
+    match id {
+        TimelineMode | LoopPlayback | FitViewOnPlayback | ReplaceKeyframesOnDrop | PlaybackQuality | AutoKey => Schema::Owned,
+        Locale => Schema::Language,
+        Theme => Schema::Choice(&["system", "light", "dark"], "system"),
+        UiScale => Schema::Number { min: 75.0, max: 150.0, step: 5.0, default: 100.0 },
+        ShowHomeOnStartup => Schema::Switch(true),
+        TouchInterface => Schema::Choice(&["auto", "on", "off"], "auto"),
+        FingerDraw => Schema::Choice(&["auto", "always", "never"], "auto"),
+        CanvasZoomGesture => Schema::Choice(&["ctrl-scroll", "scroll"], "ctrl-scroll"),
+        SmoothZoom => Schema::Choice(&["auto", "on", "off"], "auto"),
+        MarqueeSelection => Schema::Choice(&["bounds", "origins"], "origins"),
+        PasteDepth => Schema::Choice(&["same", "front"], "same"),
+        AltDragDuplicate => Schema::Choice(&["instance", "unique"], "instance"),
+        ShowHandles | ShowUnselectedHandles | AutoSizeHandles | OutlineHandles | BuilderShowStaticHandles => Schema::Switch(true),
+        ShowCamera | MotionPaths | BuilderHighlightSegment | UseBuilderCanvasColor => Schema::Switch(false),
+        HandleSize => Schema::Number { min: 3.0, max: 10.0, step: 1.0, default: 5.0 },
+        BuilderCanvasColor => Schema::Color("#ffffff"),
+        AutosaveSeconds => Schema::Number { min: 0.0, max: 600.0, step: 0.5, default: 2.5 },
+    }
+}
+
+#[cfg(test)]
+mod preference_tests {
+    use super::*;
+
+    #[test]
+    fn preferences_have_todays_defaults_refuse_what_they_cannot_hold_and_persist_only() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.value(SettingId::Theme), string("system"));
+        assert_eq!(settings.value(SettingId::ShowHomeOnStartup), Value::Bool(true));
+        assert_eq!(settings.value(SettingId::HandleSize), Value::Num(5.0));
+        assert_eq!(settings.set(SettingId::Theme, string("sepia")), Err(Error::Invalid));
+        let change = settings.set(SettingId::Theme, string("dark")).unwrap();
+        assert_eq!(change.effects, [Effect::Persist]);
+        assert_eq!(settings.value(SettingId::Theme), string("dark"));
+        settings.set(SettingId::HandleSize, Value::Num(42.0)).unwrap();
+        assert_eq!(settings.value(SettingId::HandleSize), Value::Num(10.0));
+        assert_eq!(settings.set(SettingId::BuilderCanvasColor, string("#ABCDEF")).unwrap().new, string("#abcdef"));
+        assert!(settings.set(SettingId::Locale, string("xx")).is_err());
+        let reverted = settings.revert(&change).unwrap();
+        assert_eq!(reverted.new, string("system"));
+    }
+
+    #[test]
+    fn a_loaded_file_sets_the_preferences_it_holds_and_keeps_a_choice_made_before_it_landed() {
+        let mut settings = Settings::default();
+        settings.set(SettingId::Theme, string("light")).unwrap();
+        let file = styk_doc::json::parse(br#"{"schema":1,"values":{"theme":"dark","showHomeOnStartup":false,"uiScale":120}}"#).unwrap();
+        let changes = settings.loaded(file);
+        assert_eq!(settings.value(SettingId::Theme), string("light"));
+        assert_eq!(settings.value(SettingId::ShowHomeOnStartup), Value::Bool(false));
+        assert_eq!(settings.value(SettingId::UiScale), Value::Num(120.0));
+        assert!(changes.iter().all(|change| change.id != SettingId::Theme));
+    }
+}
+
+/// Each language of the interface in its own words, as Settings lists them (`nativeName` in `src/locales/locale-index.mjs`).
+pub const LANGUAGES: &[(&str, &str)] = &[("ar", "العربية"), ("cs", "Čeština"), ("da", "Dansk"), ("de", "Deutsch"), ("el", "Ελληνικά"), ("en", "English"), ("es-419", "Español (Latinoamérica)"), ("es", "Español"), ("fi", "Suomi"), ("fr", "Français"), ("he", "עברית"), ("hr", "Hrvatski"), ("hu", "Magyar"), ("id", "Bahasa Indonesia"), ("it", "Italiano"), ("kk", "Қазақша"), ("nb", "Norsk bokmål"), ("nl", "Nederlands"), ("pl", "Polski"), ("pt-BR", "Português (Brasil)"), ("ro", "Română"), ("ru", "Русский"), ("sl", "Slovenščina"), ("tr", "Türkçe"), ("uk", "Українська"), ("vi", "Tiếng Việt"), ("zh-Hans", "简体中文")];
+
+/// A language's name in its own words, or its id.
+pub fn language_name(id: &str) -> &str {
+    LANGUAGES.iter().find(|(language, _)| *language == id).map_or(id, |(_, name)| name)
 }
