@@ -260,7 +260,8 @@ pub struct DeleteConfirm {
 pub mod ids {
     use crate::focus::FocusId;
 
-    const BASE: u64 = 1 << 44;
+    // Above the Library's range, which starts at `1 << 44` and runs past `1 << 44 + 2^32`.
+    const BASE: u64 = 1 << 45;
     pub const CLOSE: FocusId = FocusId(BASE);
     pub const EYEDROPPER: FocusId = FocusId(BASE + 1);
     pub const SOLID: FocusId = FocusId(BASE + 2);
