@@ -236,7 +236,7 @@ fn on_key_up(s: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     // The theme follows the setting; "system" is the dark the app has today on a dark desktop.
     let p = shell::palette(s);
-    let _ = cx;
+    cx.help_look(shell::tooltip_look(p));
     let mut root = el().key("root").w_full().h_full().fill(c(p.surface_field));
     root = root.child(band::view(s, p));
     root = root.children(dock::view(s, p));
@@ -280,6 +280,11 @@ impl Compositor<State> for Stage {
         let scale = rt.env.scale;
         rt.state.drawn = [size.0 as f32 / scale, size.1 as f32 / scale];
         shell::timing::frame(&mut rt.state);
+        // A part's menu anchored to an element opens beside it as drawn.
+        if let Some(key) = shell::popup::wanted(&rt.state) {
+            let rect = rt.presented(&key).map(|(rect, _)| rect);
+            shell::popup::drawn(&mut rt.state, key, rect);
+        }
         let place = rt.presented("stage-picture").map(|(rect, _)| rect).filter(|rect| rect[2] >= 1.0 && rect[3] >= 1.0);
         let surface = rt.state.session.stage();
         if let (Some(surface), Some([x, y, w, h])) = (&surface, place) {

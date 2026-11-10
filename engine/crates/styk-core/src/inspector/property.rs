@@ -54,11 +54,14 @@ pub enum PropertyKey {
     /// A fill's opacity and draw order, by its index among the figure's fills.
     PolygonOpacity(u32),
     PolygonZOrder(u32),
+    /// The joint's IK chain length and its target's rotation (degrees): `setNodeIK` and `rotateIKTarget`.
+    IkChain,
+    IkRotation,
 }
 
 impl PropertyKey {
     /// The keys that are not a fill's.
-    pub const FIXED: [PropertyKey; 25] = [
+    pub const FIXED: [PropertyKey; 27] = [
         PropertyKey::RootX,
         PropertyKey::RootY,
         PropertyKey::Scale,
@@ -84,6 +87,8 @@ impl PropertyKey {
         PropertyKey::CanvasWidth,
         PropertyKey::CanvasHeight,
         PropertyKey::Duration,
+        PropertyKey::IkChain,
+        PropertyKey::IkRotation,
     ];
 
     /// The key of today's property name (`root_x`, `polygon_2_opacity`).
@@ -129,6 +134,8 @@ impl PropertyKey {
             PropertyKey::CanvasWidth => "canvas_width",
             PropertyKey::CanvasHeight => "canvas_height",
             PropertyKey::Duration => "duration",
+            PropertyKey::IkChain => "node_ik_chain",
+            PropertyKey::IkRotation => "node_ik_rotation",
             PropertyKey::PolygonOpacity(index) => return Cow::Owned(format!("polygon_{index}_opacity")),
             PropertyKey::PolygonZOrder(index) => return Cow::Owned(format!("polygon_{index}_z_order")),
         })
@@ -137,7 +144,8 @@ impl PropertyKey {
     /// The decimals a property edits with (`propertyPrecision`): none for counts, sizes, rates and draw orders.
     pub fn precision(self) -> u32 {
         match self {
-            PropertyKey::Fps | PropertyKey::CanvasWidth | PropertyKey::CanvasHeight | PropertyKey::Duration | PropertyKey::FigureZOrder | PropertyKey::SegmentZOrder | PropertyKey::PolygonZOrder(_) => 0,
+            PropertyKey::Fps | PropertyKey::CanvasWidth | PropertyKey::CanvasHeight | PropertyKey::Duration | PropertyKey::FigureZOrder | PropertyKey::SegmentZOrder | PropertyKey::PolygonZOrder(_) | PropertyKey::IkChain => 0,
+            PropertyKey::IkRotation => 2,
             _ => 3,
         }
     }
@@ -178,7 +186,7 @@ pub fn validate(key: PropertyKey, value: f64) -> Result<f64, Msg> {
     {
         return Err(Msg::new("errors.editorBuilderStyle.polygonOpacityMustBeFrom0To100"));
     }
-    let integer = matches!(key, K::Fps | K::CanvasWidth | K::CanvasHeight | K::Duration | K::FigureZOrder);
+    let integer = matches!(key, K::Fps | K::CanvasWidth | K::CanvasHeight | K::Duration | K::FigureZOrder | K::IkChain);
     let min = match key {
         K::FigureZOrder => -1_000_000.0,
         K::Duration => 0.0,
@@ -191,6 +199,7 @@ pub fn validate(key: PropertyKey, value: f64) -> Result<f64, Msg> {
         K::FigureZOrder => 1_000_000.0,
         K::Fps => 1000.0,
         K::Duration => 65535.0,
+        K::IkChain => 256.0,
         K::CanvasWidth | K::CanvasHeight => 16384.0,
         K::SegmentOpacity | K::SegmentGradientOpacity | K::FigureOpacity => 100.0,
         K::Thickness => 1e6,
@@ -219,6 +228,8 @@ enum Route {
     Project,
     /// A layer sheet's exposure of the active layer at the playhead.
     SheetDuration { layer: Value, tick: f64 },
+    /// The selected joint's IK controller: one command when the edit ends.
+    Ik,
 }
 
 /// One open property gesture: what began it, what it shows, how it ends. Exactly one of `commit` and `cancel` ends it.
@@ -363,6 +374,7 @@ fn route(key: PropertyKey, selected: &Selected, document: &Document) -> Result<R
             Route::Order { entries: selected.drawables.clone(), targets, selected: selected_entry, values: None }
         }
         K::Fps | K::CanvasWidth | K::CanvasHeight => Route::Project,
+        K::IkChain | K::IkRotation => Route::Ik,
         K::Duration if selected.sheet => {
             let layer = super::facts::records(document).path(&["_styk", "layers", "activeId"]).cloned().unwrap_or(Value::str("layer-1"));
             Route::SheetDuration { layer, tick: super::facts::tick(document) }
@@ -407,7 +419,7 @@ impl Gesture {
                     return Err(Msg::new("errors.nativePropertyEdit.chooseAFigureFirst"));
                 }
             }
-            Route::Project | Route::SheetDuration { .. } => {}
+            Route::Project | Route::SheetDuration { .. } | Route::Ik => {}
         }
         Ok(Gesture { document: id, key, route, range, initial: value, value, selection: (selected.uid, selected.joint), tick })
     }
@@ -434,7 +446,7 @@ impl Gesture {
         let id = self.document;
         let shown_rotation = documents.get(id).and_then(super::facts::rotation_of_selection);
         let (method, args): (&str, Vec<Value>) = match &mut self.route {
-            Route::Project | Route::SheetDuration { .. } => {
+            Route::Project | Route::SheetDuration { .. } | Route::Ik => {
                 self.value = value;
                 return Ok(true);
             }
@@ -517,6 +529,8 @@ impl Gesture {
                     call("updateProject", &[object(&[(&self.key.id(), Value::Num(value))]), options])
                 }
             }
+            Route::Ik if self.key == K::IkChain => call("setNodeIK", &[object(&[("chainLength", Value::Num(value))])]),
+            Route::Ik => call("rotateIKTarget", &[Value::Num(value.to_radians())]),
             Route::SheetDuration { layer, tick } => call("sheetSetDuration", &[Value::Num(value), layer.clone(), Value::Num(*tick)]),
             Route::Channel { target, property, factor } => match &ticks {
                 Some(ticks) => {
@@ -569,7 +583,7 @@ impl Gesture {
         let _ = match self.route {
             Route::Channel { .. } | Route::Order { .. } => answers::call(documents, id, "cancelAnimationEdit", &[], session),
             Route::Pose { .. } => answers::call(documents, id, "cancelDrag", &[], session),
-            Route::Project | Route::SheetDuration { .. } => Ok(Value::Null),
+            Route::Project | Route::SheetDuration { .. } | Route::Ik => Ok(Value::Null),
         };
     }
 }

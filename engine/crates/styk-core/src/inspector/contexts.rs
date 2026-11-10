@@ -977,7 +977,9 @@ fn joint_context(document: &Document, records: &Value, figure: &Figure, object: 
         sections.push(section("slider", Some(msg("inspectorView.slider")), vec![grid(vec![Row::Number(position_row), Row::Switch(static_switch)])]));
     } else {
         sections.push(section("joint", Some(msg("inspectorView.joint")), vec![grid(joint_rows)]));
-        sections.push(section("ik", None, vec![Row::Slot(Slot::Ik)]));
+        if ik_allowed(segment) {
+            sections.push(ik_section(figure, object, segment));
+        }
         let order_row = number(PropertyKey::SegmentZOrder, msg("inspectorView.order"), order, "").range(1.0, drawables.len() as f64).described(msg("inspectorView.drawOrder"));
         sections.push(section("style", Some(msg("inspectorView.style")), vec![grid(vec![Row::Number(width), Row::Color(colour), Row::Number(alpha), Row::Number(order_row), shape_select])]));
     }
@@ -1006,6 +1008,60 @@ fn joint_context(document: &Document, records: &Value, figure: &Figure, object: 
         quick: Some("joint"),
         sections,
     }
+}
+
+/// `rigIKAllowed`: a joint the rig derives (a connector, an angle lock or path, a weighted joint, a spatial skin) takes no IK.
+fn ik_allowed(segment: &Segment) -> bool {
+    segment.rig.as_ref().is_none_or(|rig| rig.connector.is_none() && rig.lock.is_none() && rig.path.is_none() && rig.weighted.is_none() && rig.spatial.is_none())
+}
+
+/// The joints an IK chain from `handle` can reach: its own and its parents' up to the root or a derived joint (`ikChain`),
+/// at most 256.
+fn ik_reach(figure: &Figure, handle: u32) -> u32 {
+    let mut reach = 0;
+    let mut at = Some(handle);
+    let mut seen = Vec::new();
+    while let Some(id) = at {
+        let Some(segment) = figure.segments.iter().find(|segment| segment.id == id) else { break };
+        if seen.contains(&id) || reach >= 256 || !ik_allowed(segment) {
+            break;
+        }
+        seen.push(id);
+        reach += 1;
+        at = (segment.parent != id).then_some(segment.parent);
+    }
+    reach.max(1)
+}
+
+/// The joint's IK section (`ikSection` of `ik-view.mjs`): Use IK, and while it is on, Pinned and Stretch, the chain's
+/// length, its bend direction and the target's rotation. Read from the pose's controller table (`_stykIK`).
+fn ik_section(figure: &Figure, object: &Value, segment: &Segment) -> Section {
+    let controller = object.path(&["_stykIK", &segment.id.to_string()]);
+    let flag = |name: &str| controller.and_then(|c| c.get(name)).and_then(Value::as_bool).unwrap_or(false);
+    let enabled = flag("enabled");
+    let reach = ik_reach(figure, segment.id);
+    let chain = controller.and_then(|c| num(c.get("chainLength"))).map_or(reach.min(2), |n| n.max(1.0) as u32);
+    let bend = controller.and_then(|c| num(c.get("bendDirection"))).unwrap_or(0.0);
+    let rotation = controller.and_then(|c| c.path(&["target", "rotation"])).and_then(Value::as_f64).unwrap_or(0.0);
+    let toggle = |toggle: Toggle, label: &'static str, checked: bool, tip: &'static str| Row::Switch(SwitchRow { toggle, label: msg(label), checked, disabled: false, tip: Some(msg(tip)), span: false });
+    let mut rows = vec![grid(vec![toggle(Toggle::IkEnabled, "ikView.useIk", enabled, "ikView.dragTheJointToMoveItsWholeChain")])];
+    if enabled {
+        let step = |length: u32, icon: &'static str, label: &'static str, disabled: bool| Button { action: Action::Panel(PanelAction::IkChain(length)), icon: Some(icon), label: msg(label), text: false, outline: false, tip: None, disabled, pressed: None };
+        rows.push(grid(vec![toggle(Toggle::IkPinned, "ikView.pinned", flag("pinned"), "ikView.keepTheJointWhereItIsWhenThe"), toggle(Toggle::IkStretch, "ikView.stretch", flag("allowStretch"), "ikView.allowStretch")]));
+        rows.push(Row::Stepper(StepperRow {
+            field: number(PropertyKey::IkChain, msg("ikView.chain"), f64::from(chain), "").range(1.0, f64::from(reach)).described(msg("ikView.ikChainLength")),
+            down: step(chain.saturating_sub(1).max(1), STEP_DOWN, "ikView.shorterChain", chain <= 1),
+            up: step((chain + 1).min(reach), STEP_UP, "ikView.longerChain", chain >= reach),
+        }));
+        rows.push(Row::Segmented(SegmentedRow {
+            segments: Segments::IkBend,
+            description: msg("ikView.ikBendDirection"),
+            value: if bend < 0.0 { "-1" } else if bend > 0.0 { "1" } else { "0" },
+            options: vec![("-1", msg("ikView.left")), ("0", msg("ikView.both")), ("1", msg("ikView.right"))],
+        }));
+        rows.push(grid(vec![Row::Number(number(PropertyKey::IkRotation, msg("ikView.rotation"), (degrees(rotation) * 100.0).round() / 100.0, "°").described(msg("ikView.ikTargetRotation")))]));
+    }
+    section("ik", Some(msg("ikView.ik")), rows).titled(true)
 }
 
 /// A movieclip instance: its target and the movieclip chunk's sections.

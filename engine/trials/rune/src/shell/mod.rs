@@ -11,6 +11,7 @@ pub mod home;
 pub mod keys;
 pub mod menus;
 pub mod palette;
+pub mod popup;
 pub mod settings;
 pub mod timing;
 pub mod window;
@@ -48,6 +49,9 @@ pub struct Local {
     pub export: export::Local,
     pub palette: palette::Local,
     pub timing: timing::Local,
+    pub popup: popup::Local,
+    /// The tab whose menu is open.
+    tab_menu: Option<trial_shell::core::documents::DocumentId>,
     title: String,
     /// Where the pointer last was, in window points: the panel under it hears the keys first.
     pub pointer: [f32; 2],
@@ -76,7 +80,6 @@ pub fn overlay(s: &State, p: &Palette) -> Vec<El> {
         Page::Shortcuts => out.push(palette::shortcuts(s, p)),
         Page::None => {}
     }
-    out.extend(tab_menu(s, p));
     out.extend(board(s, p));
     out.extend(rename(s, p));
     out.extend(menus::view(s, p));
@@ -159,6 +162,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     timing::poll(s);
+    tab_menu(s, tx);
+    touched |= popup::poll(s, tx);
     touched |= home::poll(s, tx);
     touched |= export::poll(s, tx);
     touched
@@ -480,28 +485,40 @@ pub fn focused_edit() -> rune::TextEdit {
     edit
 }
 
-/// A project tab's menu (a right click on the tab, or its Menu key): rename, save, close, close the saved ones.
-fn tab_menu(s: &State, p: &Palette) -> Option<El> {
-    let Some(trial_shell::core::shell::Menu::Tab(id)) = s.session.host().shell().menu() else { return None };
-    let frame = s.session.host().shell().layout().items.iter().find(|item| matches!(item.item, trial_shell::core::shell::band::Item::Tab(tab, _) if tab == id))?.frame;
-    let item = |key: &str, glyph: &str, words: String, run: CommandId| {
-        row().key(format!("tab-menu-{key}")).h(32.0).mx(6.0).px(10.0).gap(10.0).items_center().radius(8.0).hover(c(p.surface_hover))
-            .on_press(move |s: &mut State| {
-                s.shell_event(ShellEvent::CloseMenu);
-                s.send(Command::Activate(id));
-                s.send(Command::Run(run));
-            })
-            .child(ic(glyph, 15.0, c(p.text_2)))
-            .child(text(words).font(LABEL).color(c(p.text_1)).grow(1.0))
+/// A project tab's menu (a right click on the tab, or its Menu key): rename, save, close, close the saved ones. The band
+/// says it is open (`shell::Menu::Tab`); it opens in the one menu system under the tab.
+fn tab_menu(s: &mut State, tx: &mut Tx) {
+    use popup::{OpenMenu as _, PopupItem, PopupMenu};
+    let wanted = match s.session.host().shell().menu() {
+        Some(trial_shell::core::shell::Menu::Tab(id)) => Some(id),
+        _ => None,
     };
+    if wanted == s.shell.tab_menu {
+        return;
+    }
+    s.shell.tab_menu = wanted;
+    let Some(id) = wanted else { return };
+    let Some(frame) = s.session.host().shell().layout().items.iter().find(|item| matches!(item.item, trial_shell::core::shell::band::Item::Tab(tab, _) if tab == id)).map(|item| item.frame) else { return };
     let t = |key: &'static str| msg(s, &trial_shell::core::i18n::Msg::new(key));
-    let list = col().key("tab-menu").absolute(frame.x, frame.y + frame.height + 4.0).w(240.0).py(6.0).radius(14.0).fill(c(p.surface_raised)).border(1.0, c(p.line_1)).shadow(10.0, 32.0, Color::BLACK.alpha(0.32))
-        .child(item("rename", "file", t("commands.rename"), CommandId::Rename))
-        .child(item("save", "save", t("common.save"), CommandId::Save))
-        .child(el().h(9.0).w_full().center().child(el().h(1.0).w_full().mx(10.0).fill(c(p.line_1))))
-        .child(item("close", "close", t("commands.closeProject"), CommandId::CloseProject))
-        .child(item("close-saved", "close", t("commands.closeSavedProjects"), CommandId::CloseSavedProjects));
-    Some(el().key("tab-menu-outside").absolute(0.0, 0.0).w_full().h_full().on_press(|s: &mut State| s.shell_event(ShellEvent::CloseMenu)).child(list))
+    let menu = PopupMenu::new()
+        .item(PopupItem::new("rename", t("commands.rename")).icon("file"))
+        .item(PopupItem::new("save", t("common.save")).icon("save"))
+        .separator()
+        .item(PopupItem::new("close", t("commands.closeProject")).icon("close"))
+        .item(PopupItem::new("close-saved", t("commands.closeSavedProjects")).icon("close"));
+    tx.open_menu(menu, (frame.x, frame.y + frame.height + 4.0), move |s: &mut State, picked, _tx| {
+        s.shell.tab_menu = None;
+        s.shell_event(ShellEvent::CloseMenu);
+        let run = match picked {
+            Some("rename") => CommandId::Rename,
+            Some("save") => CommandId::Save,
+            Some("close") => CommandId::CloseProject,
+            Some("close-saved") => CommandId::CloseSavedProjects,
+            _ => return,
+        };
+        s.send(Command::Activate(id));
+        s.send(Command::Run(run));
+    });
 }
 
 /// The Ctrl+Tab board: the open projects, most recent first, while Ctrl is held.
@@ -536,6 +553,24 @@ fn rename(s: &State, p: &Palette) -> Option<El> {
                 let _ = home::rename_key(s, &KeyEvent { key: Key::Enter, mods: Default::default() });
             })));
     Some(modal("rename", 400.0, body, p, |s: &mut State| s.shell.home.renaming = None))
+}
+
+/// Today's tooltip (`.ui-tooltip`): the ink pill, 12 px medium words, the shortcut after a dot in the softer ink, shown
+/// after 0.5 s and at once for 0.3 s after another hid (`tooltipDelay`), fading in over 160 ms.
+pub fn tooltip_look(p: &Palette) -> rune::HelpLook {
+    rune::HelpLook::system(true)
+        .fill(c(p.surface_inverse))
+        .ink(c(p.text_inverse))
+        .ring(0.0, Color::TRANSPARENT)
+        .radius(10.0)
+        .padding(10.0, 4.0)
+        .font(rune::TextStyle::new(12.0, 500.0).lh(16.0))
+        .max_width(Some(280.0))
+        .gap(6.0)
+        .delay(0.5)
+        .skip_delay(0.3)
+        .fade(0.16, 0.08, 1.0)
+        .keycaps(Color::TRANSPARENT, c(p.text_inverse_2), rune::TextStyle::new(12.0, 500.0).lh(16.0), false)
 }
 
 /// The colours of the theme the person chose (Settings › Appearance › Theme).

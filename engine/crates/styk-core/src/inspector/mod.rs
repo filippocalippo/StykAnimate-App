@@ -24,6 +24,8 @@ pub mod contexts;
 pub mod facts;
 #[cfg(feature = "engine")]
 pub mod memory;
+#[cfg(feature = "engine")]
+pub mod monitor;
 pub mod model;
 pub mod order;
 pub mod paint;
@@ -980,6 +982,14 @@ impl Panel {
                         answers::call(documents, id, "updateBuilderSegmentStyle", &[object(&[("gradient", gradient)]), object(&[("branch", Value::Bool(false))])], session).map(|_| ())
                     }
                     Toggle::BuilderBranch => Err(Msg::new("errors.engineOwner.notSupported")),
+                    Toggle::IkEnabled | Toggle::IkPinned | Toggle::IkStretch => {
+                        let field = match toggle {
+                            Toggle::IkEnabled => "enabled",
+                            Toggle::IkPinned => "pinned",
+                            _ => "allowStretch",
+                        };
+                        answers::call(documents, id, "setNodeIK", &[object(&[(field, Value::Bool(on))])], session).map(|_| ())
+                    }
                 };
                 Self::report(result, &mut effects);
             }
@@ -1003,6 +1013,11 @@ impl Panel {
                 self.finish(documents, session, &mut effects);
                 self.state.camera_tab = if value == "motion" { CameraTab::Motion } else { CameraTab::Transform };
                 self.bump();
+            }
+            Event::Segment(Segments::IkBend, value) => {
+                self.finish(documents, session, &mut effects);
+                let direction = value.parse::<f64>().unwrap_or(0.0).clamp(-1.0, 1.0);
+                Self::report(answers::call(documents, id, "setNodeIK", &[object(&[("bendDirection", Value::Num(direction))])], session).map(|_| ()), &mut effects);
             }
             Event::Segment(Segments::ConnectorPart, value) => {
                 self.state.connector_part = if value == "segment" { ConnectorPart::Segment } else { ConnectorPart::Slider };
@@ -1056,6 +1071,10 @@ impl Panel {
                 };
                 *page = page.saturating_add_signed(step as isize);
                 self.bump();
+            }
+            PanelAction::IkChain(length) => {
+                self.finish(documents, session, effects);
+                Self::report(answers::call(documents, id, "setNodeIK", &[object(&[("chainLength", Value::Num(f64::from(length.clamp(1, 256))))])], session).map(|_| ()), effects);
             }
             PanelAction::DeletePolygon(index) => {
                 self.finish(documents, session, effects);

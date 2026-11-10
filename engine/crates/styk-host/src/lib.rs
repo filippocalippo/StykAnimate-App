@@ -91,6 +91,8 @@ pub struct Host {
     failures: Vec<String>,
     dialogs: VecDeque<(u64, DialogRequest)>,
     asks: Vec<Ask>,
+    /// Rows chosen in the parts' own menus (`Purpose::Pick`), for the front end that opened them.
+    choices: Vec<(styk_core::focus::FocusId, usize)>,
     quit: bool,
     user_data: Option<PathBuf>,
     library: Option<library::Lane>,
@@ -98,6 +100,8 @@ pub struct Host {
     /// The file the open running now was asked for (an imported Pivot file keeps no file of its own).
     opening: Option<PathBuf>,
     export: Option<styk_core::export::jobs::Job>,
+    /// The camera monitor's worker, while the camera's Preview section shows.
+    monitor: Option<styk_core::inspector::monitor::Monitor>,
 }
 
 impl Host {
@@ -173,12 +177,14 @@ impl Host {
             failures: Vec::new(),
             dialogs: VecDeque::new(),
             asks: Vec::new(),
+            choices: Vec::new(),
             quit: false,
             user_data,
             library,
             failure_serial: 0,
             opening: None,
             export: None,
+            monitor: None,
         })
     }
 
@@ -270,6 +276,12 @@ impl Host {
     }
 
     /// The band: tabs, Home, the workspace switch and the session buttons, as the shell lays them out.
+    /// The rows chosen in menus the front end opened with `overlay::host::Event::OpenPick` since the last call: the
+    /// menu's invoker and the choice's number.
+    pub fn take_choices(&mut self) -> Vec<(styk_core::focus::FocusId, usize)> {
+        std::mem::take(&mut self.choices)
+    }
+
     pub fn shell(&self) -> &Shell {
         &self.shell
     }
@@ -500,6 +512,7 @@ impl Host {
                 // The timeline answers every wake with a frame request. A front end draws when a view model changed or
                 // a worker woke it, so the request carries nothing new: waking on it would spin the loop at rest.
                 Effect::RequestFrame => {}
+                Effect::OverlayChoice { invoker, index } => self.choices.push((invoker, index)),
                 _ => {}
             }
         }
@@ -557,6 +570,27 @@ impl Host {
         let now = self.now();
         let effects = self.core.dispatch(Command::Overlay { event: styk_core::overlay::host::Event::ShowMessage(message), now });
         self.absorb(effects);
+    }
+}
+
+impl Host {
+    /// The camera monitor follows the frame on show while `width` (pixels) is given, and its worker is let go when it is
+    /// `None`. Never waits: the picture arrives on a later frame ([`Host::camera_picture`]).
+    pub fn camera_monitor(&mut self, width: Option<u32>) {
+        let Some(width) = width else {
+            self.monitor = None;
+            return;
+        };
+        let Some(document) = self.core.documents.active() else { return };
+        let (Ok(view), Ok(tree)) = (document.view(), document.records()) else { return };
+        let (revision, tick, name) = (view.revision, view.tick.max(0.0) as u32, document.project_name().to_string());
+        let wake = self.progress.wake();
+        self.monitor.get_or_insert_with(|| styk_core::inspector::monitor::Monitor::start(wake)).show(tree, &name, revision, tick, width);
+    }
+
+    /// The camera monitor's newest picture.
+    pub fn camera_picture(&self) -> Option<styk_core::inspector::monitor::Picture> {
+        self.monitor.as_ref().and_then(|monitor| monitor.latest())
     }
 }
 

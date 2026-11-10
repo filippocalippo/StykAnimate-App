@@ -117,6 +117,13 @@ fn layer_toggle_keeps_one_member_and_activates_the_last_remaining_member() {
     assert_eq!(rig.core.timeline().model().active_layer, "camera");
     assert_eq!(rig.core.documents.active().unwrap().view().unwrap().sheet_selection, Some(("camera", false)));
     assert_eq!(testing::undo_depth(&rig.core), 0);
+    // The camera's and the scene's tracks show their own Properties; a layer's row the selection's.
+    use styk_core::view_state::InspectorContext;
+    assert_eq!(rig.core.view_state().context(), InspectorContext::Camera);
+    select(&mut rig, "scene", false);
+    assert_eq!(rig.core.view_state().context(), InspectorContext::Scene);
+    select(&mut rig, "one", false);
+    assert_eq!(rig.core.view_state().context(), InspectorContext::Auto);
 }
 
 #[test]

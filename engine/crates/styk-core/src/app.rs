@@ -694,7 +694,7 @@ impl Core {
             && let Some(effect) = self.vfx.popup_key(key, &self.overlays, &mut self.focus) { return vec![effect]; }
         use crate::overlay::host::Purpose;
         let invoker = self.overlays.menus().iter().find_map(|m| match m.purpose() {
-            Purpose::Select { invoker } => Some(invoker),
+            Purpose::Select { invoker } | Purpose::Pick { invoker } => Some(invoker),
             Purpose::Commands => None,
         });
         let update = self.overlays.event(event, &mut self.focus, now);
@@ -1265,6 +1265,10 @@ impl Core {
         if id.info().owner == Owner::Timeline || (id == CommandId::Cancel && self.timeline.playing()) || (matches!(id, CommandId::SelectAll | CommandId::Cancel) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none()) {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
             return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });
+        }
+        // Delete with the timeline focused deletes its frames, as today's timeline hotkeys do.
+        if id == CommandId::Delete && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none() {
+            return self.timeline_event(crate::timeline::Event::Action { id: CommandId::DeleteFrame, payload: crate::timeline::Payload::None, now: self.now });
         }
         if let Some(event) = Self::stage_command(id, self.stage().and_then(|stage| stage.view()), self.stage().and_then(|stage| stage.viewport())) {
             return self.stage_event(event).into_iter().chain([Effect::RequestFrame]).collect();

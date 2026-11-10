@@ -165,6 +165,8 @@ pub enum PanelAction {
     /// One page of a pager.
     Page(Pager, i32),
     DeletePolygon(u32),
+    /// The IK chain's length set to this many joints (the chain stepper's Shorter and Longer).
+    IkChain(u32),
     /// `builder-order`: a drawable sent back, down, up or to the front.
     Order { kind: DrawKind, index: u32, direction: OrderDirection },
 }
@@ -255,6 +257,10 @@ pub enum Toggle {
     StaticJoint,
     SecondaryColor,
     BuilderBranch,
+    /// The joint's IK (`#node-is-ik`, `#node-ik-pinned`, `#node-ik-stretch`: `setNodeIK`).
+    IkEnabled,
+    IkPinned,
+    IkStretch,
 }
 
 /// Which name a text row edits.
@@ -356,6 +362,8 @@ pub struct ActionsRow {
 pub enum Segments {
     CameraTab,
     ConnectorPart,
+    /// The IK chain's bend direction: `-1`, `0` or `1` (`node-ik-bend`).
+    IkBend,
 }
 
 #[derive(Clone, Debug, PartialEq)]

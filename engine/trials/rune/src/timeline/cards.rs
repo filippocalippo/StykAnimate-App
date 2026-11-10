@@ -5,7 +5,8 @@
 use super::{Gesture, edit, words};
 use crate::State;
 use crate::ui::{BODY, LABEL, SMALL, TITLE, c, ic};
-use rune::{Color, Drag, El, Phase as DragPhase, PopupItem, PopupMenu, Tx, WheelEvent, el, memo, row, text};
+use rune::{Color, Drag, El, Phase as DragPhase, Tx, WheelEvent, el, memo, row, text};
+use crate::shell::popup::{OpenMenu as _, PopupItem, PopupMenu};
 use trial_shell::core::commands::{Command, CommandId};
 use trial_shell::core::i18n::Msg;
 use trial_shell::core::timeline::{Card, Edit, Event, Modifiers, Payload};
@@ -87,8 +88,8 @@ fn card_menu(s: &mut State, index: usize, press: rune::PointerPress, tx: &mut Tx
         .item(PopupItem::new("duplicate", words(s, "common.duplicate")))
         .item(PopupItem::new("extend", words(s, "commands.extendKeyframe")))
         .separator()
-        .item(PopupItem::new("delete", words(s, "common.delete")));
-    tx.popup_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
+        .item(PopupItem::new("delete", words(s, "common.delete")).danger());
+    tx.open_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
         Some("duplicate") => edit(s, Edit::DuplicateCard { index }),
         Some("extend") => s.run(CommandId::ExtendKeyframe),
         Some("delete") => edit(s, Edit::DeleteCard { index }),
