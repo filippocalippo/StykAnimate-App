@@ -11,7 +11,9 @@
 //! them twice.
 
 pub mod band;
+pub mod library;
 pub mod session;
+pub mod startup;
 pub mod strip;
 pub mod switcher;
 pub mod workspace;
@@ -540,6 +542,8 @@ impl Shell {
                         let answer = if event == Event::Undo { documents.undo(id) } else { documents.redo(id) };
                         match answer {
                             Ok(_) => effects.push(Effect::Edited),
+                            // The project is on its worker: the command waits its turn behind that work (`Core::run` defers it).
+                            Err(DocumentsError::Busy) => effects.push(Effect::Command(Command::Run(if event == Event::Undo { CommandId::Undo } else { CommandId::Redo }))),
                             Err(error) => effects.push(Effect::Refused(error)),
                         }
                     }
@@ -614,6 +618,8 @@ impl Shell {
                 effects.push(Effect::Activated(id));
             }
             Ok(false) => {}
+            // A busy project does not refuse a tab switch: the switch waits its turn in the core.
+            Err(DocumentsError::Busy) => effects.push(Effect::Command(Command::Activate(id))),
             Err(error) => effects.push(Effect::Refused(error)),
         }
     }
@@ -655,6 +661,18 @@ impl Shell {
 #[cfg(all(test, feature = "engine"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shells_pages_are_commands_the_front_end_shows_from_a_button_and_from_a_key() {
+        use crate::commands::Effect as Core;
+        let mut core = crate::app::Core::default();
+        let effects = core.dispatch(Command::Run(CommandId::Settings));
+        assert!(effects.contains(&Core::ShellCommand(CommandId::Settings)), "{effects:?}");
+        let effects = core.dispatch(Command::KeyPressed { chord: crate::text_entry::Chord::new("Comma", true, false, false), repeat: false, prevented: false });
+        assert!(effects.contains(&Core::ShellCommand(CommandId::Settings)), "Ctrl+, opens Settings: {effects:?}");
+        let effects = core.dispatch(Command::KeyPressed { chord: crate::text_entry::Chord::new("KeyP", true, false, false), repeat: false, prevented: false });
+        assert!(effects.contains(&Core::ShellCommand(CommandId::CommandPalette)), "Ctrl+P opens the palette: {effects:?}");
+    }
 
     const LABELS: Labels = Labels { animate: 52.140625, draw: 32.8125, build: 31.453125, export: 38.875, cancel: 40.9375, test_rig: 43.375, done: 31.03125 };
 

@@ -82,13 +82,6 @@ impl Logs {
 /// stage's fault.
 pub fn collect(s: &mut State) {
     let now = s.devtools.now_ms();
-    if let Some((words, since)) = &s.notice
-        && s.devtools.notice_seen != Some(*since)
-    {
-        s.devtools.notice_seen = Some(*since);
-        let words = words.clone();
-        s.devtools.logs.push(Level::Info, "notice", words, now);
-    }
     let message = s.session.core().overlays().messages().current().map(|m| (m.id, m.tone, m.key.clone(), m.text.clone()));
     if let Some((id, tone, key, words)) = message
         && s.devtools.message_seen != Some(id)

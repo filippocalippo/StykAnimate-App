@@ -4,7 +4,8 @@ use crate::shortcuts::{Platform, Scope, Shortcut};
 
 /// The feature module whose handler owns a command; unported features fail explicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Owner { History, Selection, Camera, ViewState, Files, Timeline, Vfx, Dock, Focus, Library, Menu, NotYet, #[cfg(feature = "devtools")] Developer }
+pub enum Owner { History, Selection, Camera, ViewState, Files, Timeline, Vfx, Dock, Focus, Library, Menu, /// A page, dialog or window action of the shell around the editor: the front end carries it out (`Effect::ShellCommand`).
+    Shell, NotYet, #[cfg(feature = "devtools")] Developer }
 
 // Each row declares its identity, serialisation spelling and metadata once.
 macro_rules! commands {
@@ -45,7 +46,7 @@ pub enum Mode { Animate, Draw, Build }
 /// The same requirement names as today's command catalogue. Missing facts fail closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Requirement {
-    Desktop, NewWindow, RecentFiles, Updates, Feedback, Telemetry, UpdateReady,
+    Desktop, NewWindow, RecentFiles, Updates, Feedback, UpdateReady,
     Figure, Figures, Joint, Text, Movieclip, MovieclipSession, CameraSession, Pixels, Appearance,
 }
 
@@ -54,7 +55,7 @@ impl Requirement {
         match self {
             Self::Desktop => "desktop", Self::NewWindow => "desktop:newWindow",
             Self::RecentFiles => "desktop:recentFiles", Self::Updates => "desktop:updates",
-            Self::Feedback => "desktop:feedback", Self::Telemetry => "desktop:telemetry",
+            Self::Feedback => "desktop:feedback",
             Self::UpdateReady => "update-ready", Self::Figure => "figure", Self::Figures => "figures",
             Self::Joint => "joint", Self::Text => "text", Self::Movieclip => "movieclip",
             Self::MovieclipSession => "movieclip-session", Self::CameraSession => "camera-session",
@@ -64,7 +65,7 @@ impl Requirement {
 
     pub fn reason_key(self) -> &'static str {
         match self {
-            Self::Desktop | Self::NewWindow | Self::RecentFiles | Self::Updates | Self::Feedback | Self::Telemetry => "overlays.requires.desktop",
+            Self::Desktop | Self::NewWindow | Self::RecentFiles | Self::Updates | Self::Feedback => "overlays.requires.desktop",
             Self::UpdateReady => "overlays.requires.updateReady", Self::Figure => "overlays.requires.figure",
             Self::Figures => "overlays.requires.figures", Self::Joint => "overlays.requires.joint",
             Self::Text => "overlays.requires.text", Self::Movieclip => "overlays.requires.movieclip",
@@ -83,7 +84,6 @@ pub struct Gates {
     pub recent_files: bool,
     pub updates: bool,
     pub feedback: bool,
-    pub telemetry: bool,
     pub update_ready: bool,
     pub figure: bool,
     pub selection_count: usize,
@@ -104,7 +104,6 @@ impl Gates {
             Requirement::RecentFiles => self.recent_files,
             Requirement::Updates => self.updates,
             Requirement::Feedback => self.feedback,
-            Requirement::Telemetry => self.telemetry,
             Requirement::UpdateReady => self.update_ready,
             Requirement::Figure => self.figure,
             Requirement::Figures => self.selection_count > 1,

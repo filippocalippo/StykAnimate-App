@@ -47,3 +47,11 @@ The real app quit regression also checks the Settings and layout receipts under 
 see [recovery.md](recovery.md). Screens and unattended runs use no personal preferences store.
 Native-only notice keys in `styk-core/messages/en.json` extend the English catalogue through the
 build script; other locales use the existing fallback presentation path.
+
+## The rest of today's preferences (2026-11-10)
+
+`SettingId` also holds the preferences of today's Settings screen (theme, language, interface scale, Home at start,
+touch, canvas navigation, pasting, duplication, joint handles, overlays, Build, autosave), each with a typed `Schema`
+(`settings::schema`) and today's default. They are set through the same `Settings::set` and stored in `values`; the
+language follows `Locale` (the host calls `Core::set_locale`). An older file's tutorial progress and telemetry keys are
+read and dropped on import: the native app has no tutorials and collects nothing.

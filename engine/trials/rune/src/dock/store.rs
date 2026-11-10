@@ -10,7 +10,6 @@ use rune::{FileDialogOptions, Tx};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
 use trial_shell::core::dock::{Event as DockEvent, Stored};
 use trial_shell::core::i18n::Msg;
 use trial_shell::core::layout::LayoutStore;
@@ -70,7 +69,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     s.dock_ui.store.store = Some(store);
                     s.dock_ui.store.answers = Some((send, receive));
                 }
-                Err(error) => s.notice = Some((format!("{error}"), Instant::now())),
+                Err(error) => { let words = format!("{error}"); s.say(words) },
             }
         }
     }
@@ -124,7 +123,7 @@ fn say_dock_messages(s: &mut State) -> bool {
         && s.dock_ui.store.said != Some(id)
     {
         s.dock_ui.store.said = Some(id);
-        s.notice = Some((words, Instant::now()));
+        { let words = words; s.say(words) };
         return true;
     }
     false
@@ -137,7 +136,7 @@ pub fn export(s: &mut State, tx: &mut Tx, id: String) {
     let bytes = match dock.export_layout(&id) {
         Ok(bytes) => bytes,
         Err(message) => {
-            s.notice = Some((msg(s, &message), Instant::now()));
+            { let words = msg(s, &message); s.say(words) };
             return;
         }
     };
@@ -149,10 +148,10 @@ pub fn export(s: &mut State, tx: &mut Tx, id: String) {
                 Ok(()) => msg(s, &Msg::new("dock.exported").with("path", shown)),
                 Err(error) => msg(s, &Msg::new("dock.fileFailed").with("reason", error.to_string())),
             };
-            s.notice = Some((words, Instant::now()));
+            { let words = words; s.say(words) };
         }
         Ok(None) => {}
-        Err(error) => s.notice = Some((msg(s, &Msg::new("dock.fileFailed").with("reason", error.to_string())), Instant::now())),
+        Err(error) => { let words = msg(s, &Msg::new("dock.fileFailed").with("reason", error.to_string())); s.say(words) },
     });
 }
 
@@ -163,10 +162,10 @@ pub fn import(_s: &mut State, tx: &mut Tx) {
         Ok(Some(path)) => match std::fs::read(&path) {
             // A layout file is at most 256 KiB: the model refuses a larger one.
             Ok(bytes) => s.dock(DockEvent::ImportLayout(bytes)),
-            Err(error) => s.notice = Some((msg(s, &Msg::new("dock.fileFailed").with("reason", error.to_string())), Instant::now())),
+            Err(error) => { let words = msg(s, &Msg::new("dock.fileFailed").with("reason", error.to_string())); s.say(words) },
         },
         Ok(None) => {}
-        Err(error) => s.notice = Some((msg(s, &Msg::new("dock.fileFailed").with("reason", error.to_string())), Instant::now())),
+        Err(error) => { let words = msg(s, &Msg::new("dock.fileFailed").with("reason", error.to_string())); s.say(words) },
     });
 }
 

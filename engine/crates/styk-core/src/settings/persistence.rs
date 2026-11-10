@@ -84,7 +84,6 @@ const LEGACY_KEYS: &[&str] = &[
     "showHomeOnStartup",
     "homeLayout",
     "homeSort",
-    "tutorialsDone",
 ];
 pub const MAX_BYTES: usize = 1024 * 1024;
 
@@ -167,7 +166,14 @@ impl Store {
         let Some(bytes) = legacy else {
             return Ok(Loaded { envelope: blank(), import: None });
         };
-        let old = decode(&bytes)?;
+        let envelope = convert_legacy(&decode(&bytes)?)?;
+        Ok(Loaded { import: Some(envelope.clone()), envelope })
+    }
+}
+
+/// Today's `editor-settings.json` as the native envelope: view memory, shortcuts, known values and the rest kept aside.
+fn convert_legacy(old: &Value) -> Result<Value, Error> {
+    {
         let mut envelope = blank();
         let mut values = Value::object(Obj::new());
         let mut view = Value::object(Obj::new());
@@ -177,6 +183,10 @@ impl Store {
             if key.as_ref() == "motionPaths" {
                 continue;
             } // Session-only in the Settings design.
+            // The native app has no tutorials and collects nothing: what an older version kept of them is read and dropped.
+            if key.as_ref() == "tutorialsDone" || key.starts_with("telemetry") {
+                continue;
+            }
             let is_view = key.starts_with("onion")
                 || key.starts_with("canvasGrid")
                 || key.starts_with("canvasGuide")
@@ -189,7 +199,6 @@ impl Store {
                     "exportPreferences",
                     "homeLayout",
                     "homeSort",
-                    "tutorialsDone",
                 ]
                 .contains(&key.as_ref());
             if key.as_ref() == "hotkeys" {
@@ -216,8 +225,11 @@ impl Store {
         let mut provenance = Value::object(Obj::new());
         put(&mut provenance, "from", string(LEGACY));
         put(&mut envelope, "imported", provenance);
-        Ok(Loaded { import: Some(envelope.clone()), envelope })
+        Ok(envelope)
     }
+}
+
+impl Store {
     pub async fn save(&self, patch: Value, cancel: &Cancel) -> Result<(), Error> {
         self.storage
             .update(
@@ -410,5 +422,20 @@ impl Drop for Persistence {
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
         }
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    #[test]
+    fn an_older_settings_file_with_tutorials_and_telemetry_imports_without_them() {
+        let old = styk_doc::json::parse(br#"{"theme":"dark","tutorialsDone":["first-figure"],"telemetryConsent":true,"loopPlayback":false}"#).unwrap();
+        let envelope = convert_legacy(&old).unwrap();
+        let text = styk_doc::json::to_string(&envelope);
+        assert!(!text.contains("tutorialsDone") && !text.contains("telemetry"), "{text}");
+        assert_eq!(envelope.path(&["values", "theme"]).and_then(Value::as_str), Some("dark"));
+        assert_eq!(envelope.path(&["values", "loopPlayback"]).and_then(Value::as_bool), Some(false));
     }
 }

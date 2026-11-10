@@ -23,16 +23,14 @@ mod timeline;
 mod ui;
 mod vfx;
 
-use rune::{App, AppSpec, Compositor, Cx, El, Frame, Key, KeyEvent, Tx, el, text};
+use rune::{App, AppSpec, Compositor, Cx, El, Frame, Key, KeyEvent, Tx, el};
 use std::sync::Arc;
 use std::task::{Wake, Waker};
-use std::time::Instant;
 use trial_shell::core::commands::{Command, CommandId};
 use trial_shell::core::dock::Event as DockEvent;
 use trial_shell::core::inspector::model::Inspector;
 use trial_shell::core::layout::Solution;
 use trial_shell::core::timeline::{Event as TimelineEvent, Model as TimelineModel, Payload};
-use trial_shell::look;
 use trial_shell::{Gpu, Launch, Place, Session};
 use ui::c;
 
@@ -51,6 +49,11 @@ struct Seen {
     project: String,
     dirty: bool,
     dragging: bool,
+    /// The band, the menus, the message slot and the dialogs the shell draws.
+    shell: (Option<trial_shell::core::shell::band::Layout>, Vec<trial_shell::core::shell::TabView>, bool, Option<trial_shell::core::shell::Hover>),
+    overlays: (Vec<(u64, Option<usize>, Option<usize>)>, Option<u64>, bool, bool, Option<trial_shell::core::focus::FocusId>),
+    library: u64,
+    settings: Vec<trial_shell::core::engine::Value>,
 }
 
 pub struct State {
@@ -72,13 +75,18 @@ pub struct State {
     pub library_ui: library::Local,
     pub shell: shell::Local,
     pub devtools: devtools::Local,
-    /// The last message for the person, and when it arrived.
-    pub notice: Option<(String, Instant)>,
     /// Headless (`--snap`, `--script`): each frame waits a little, so the workers' real time passes.
     headless: bool,
 }
 
 impl State {
+    /// Says something to the person through the core's message slot, as every part of the interface does.
+    pub fn say(&mut self, words: String) {
+        use trial_shell::core::commands::{Notice, Severity};
+        let notice = Notice { message: trial_shell::core::i18n::Msg::owned(words), severity: Severity::Warning };
+        drop(self.session.core_mut().show_notice(notice));
+    }
+
     pub fn send(&mut self, command: Command) {
         self.session.send(command);
     }
@@ -115,7 +123,22 @@ impl State {
             project: document.map(|document| document.project_name().to_string()).unwrap_or_default(),
             dirty: document.is_some_and(|document| document.dirty()),
             dragging: dock.dragging(),
+            shell: { let shell = self.session.host().shell(); (Some(shell.layout().clone()), shell.tabs().to_vec(), shell.home(), shell.hover()) },
+            overlays: (
+                core.overlays().menus().iter().map(|menu| (menu.id(), menu.hovered(), menu.current())).collect(),
+                core.overlays().messages().current().map(|message| message.id),
+                core.recovery().closing().is_some(),
+                core.recovery_chooser().is_some(),
+                core.focus().focused(),
+            ),
+            library: self.session.host().library().map_or(0, |lane| lane.latest().serial),
+            settings: trial_shell::core::settings::SettingId::ALL.iter().map(|id| core.settings().value(*id)).collect(),
         }
+    }
+
+    /// An event of the band, for the core's shell.
+    pub fn shell_event(&mut self, event: trial_shell::core::shell::Event) {
+        self.session.host_mut().shell_event(event);
     }
 }
 
@@ -130,13 +153,18 @@ impl Wake for Wake0 {
 fn init() -> State {
     // The developer tools' trace clock, before any instrumented worker starts (nothing without the feature).
     devtools::initialize();
-    let launch = Launch::from_env();
-    let session = Session::start(&launch).expect("the application starts");
+    // The file it was started with (a file association, a drop on the program, `STYK_FILE`), else Home.
+    let file = Launch::file_from_env();
+    let mut session = Session::start_app(file.clone(), Launch::frame_from_env()).expect("the application starts");
+    if file.is_none() {
+        session.host_mut().shell_event(trial_shell::core::shell::Event::Home);
+    }
     let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
-    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), notice: None, headless }
+    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), headless }
 }
 
 fn setup(s: &mut State, waker: rune::Waker) {
+    s.shell.home.images = Some(rune::ImageCache::new(waker.clone()));
     s.waker = Waker::from(Arc::new(Wake0(waker)));
 }
 
@@ -153,6 +181,8 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     if s.drawn == [0.0, 0.0] {
         tx.wake_after(std::time::Duration::from_millis(30));
     } else if s.window != s.drawn {
+        // The person is steering the window's size: what follows it lands on the frame, with no spring.
+        tx.instant();
         s.window = s.drawn;
         s.dock(DockEvent::Resized { width: f64::from(s.drawn[0]), height: f64::from(s.drawn[1]), scale: 1.0 });
     }
@@ -174,20 +204,12 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     touched |= library::poll(s, tx);
     touched |= shell::poll(s, tx);
     touched |= devtools::poll(s, tx);
-    if let Some(words) = s.session.take_notice() {
-        s.notice = Some((words, Instant::now()));
-        tx.wake_after(std::time::Duration::from_millis(2600));
-    }
-    let expired = s.notice.as_ref().is_some_and(|(_, since)| since.elapsed().as_millis() >= 2500);
-    if expired {
-        s.notice = None;
-    }
     let seen = s.look();
     let changed = seen != s.seen;
     if changed {
         s.seen = seen;
     }
-    woken || changed || expired || touched || s.headless
+    woken || changed || touched || s.headless
 }
 
 /// The keys the application takes when no field has them.
@@ -196,25 +218,23 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::key(s, event, tx) || devtools::key(s, event, tx) || dock::key(s, event, tx) || stage::key(s, event, tx) || timeline::key(s, event, tx) || properties::key(s, event, tx) || vfx::key(s, event, tx) || library::key(s, event, tx) || band::key(s, event, tx) {
         return true;
     }
-    let mods = event.mods;
-    match &event.key {
-        Key::Text(key) if key == " " => s.run(CommandId::Play),
-        Key::Left => s.timeline(CommandId::PreviousFrame, Payload::GlobalNavigation),
-        Key::Right => s.timeline(CommandId::NextFrame, Payload::GlobalNavigation),
-        Key::Home => s.timeline(CommandId::FirstFrame, Payload::GlobalNavigation),
-        Key::End => s.timeline(CommandId::LastFrame, Payload::GlobalNavigation),
-        Key::Command('z') if mods.shift => s.run(CommandId::Redo),
-        Key::Command('z') => s.run(CommandId::Undo),
-        Key::Command('y') => s.run(CommandId::Redo),
-        Key::Command('s') => s.run(CommandId::Save),
-        Key::Escape => s.dock(DockEvent::Escape),
-        _ => return false,
+    // Escape steps back out of a dock gesture before it reaches the registry.
+    if event.key == Key::Escape && s.session.core().dock().dragging() {
+        s.dock(DockEvent::Escape);
+        return true;
     }
-    true
+    // Every other key is the shortcut registry's, with the panel under the pointer holding focus.
+    shell::shortcut(s, event, false)
+}
+
+/// A key came up: held shortcuts end (Space to play or pan), the Ctrl+Tab board commits.
+fn on_key_up(s: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
+    shell::key_up(s, event)
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let p = look::palette();
+    // The theme follows the setting; "system" is the dark the app has today on a dark desktop.
+    let p = shell::palette(s);
     let _ = cx;
     let mut root = el().key("root").w_full().h_full().fill(c(p.surface_field));
     root = root.child(band::view(s, p));
@@ -226,12 +246,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     root = root.children(library::overlay(s, p));
     root = root.children(devtools::overlay(s, p));
     root = root.children(shell::overlay(s, p));
-    if let Some((words, _)) = &s.notice {
-        root = root.child(
-            el().key("notice-row").absolute(0.0, 64.0).w_full().center().child(el().key("notice").h(34.0).px(16.0).radius(17.0).center().fill(c(p.surface_inverse)).child(text(words.clone()).font(ui::BODY).color(c(p.text_inverse)))),
-        );
-    }
-    root
+    root.on_pointer_move(|s: &mut State, at: rune::PointerPress| s.shell.pointer = [at.x, at.y])
+        .on_key_up(on_key_up)
+        .on_drop_files(|s: &mut State, files: &[std::path::PathBuf], _tx: &mut Tx| shell::dropped(s, files))
 }
 
 /// Draws Rune's frame, with the stage's picture recorded at its slot.
@@ -259,6 +276,7 @@ impl Compositor<State> for Stage {
         let rt = &mut *f.rt;
         let scale = rt.env.scale;
         rt.state.drawn = [size.0 as f32 / scale, size.1 as f32 / scale];
+        shell::timing::frame(&mut rt.state);
         let place = rt.presented("stage-picture").map(|(rect, _)| rect).filter(|rect| rect[2] >= 1.0 && rect[3] >= 1.0);
         let surface = rt.state.session.stage();
         if let (Some(surface), Some([x, y, w, h])) = (&surface, place) {
@@ -298,12 +316,41 @@ impl Compositor<State> for Stage {
     }
 }
 
+/// The window as a person runs it reopens itself while the close question is open.
+static HANDLE: std::sync::OnceLock<rune::AppHandle<State>> = std::sync::OnceLock::new();
+
+/// The window's close button, Alt+F4 or the system asked to close: every project is answered for first. Rune hides the
+/// window before it asks; while the question is open the window shows again at once, and it closes when the core says so.
+fn on_close(s: &mut State, tx: &mut Tx) {
+    shell::window::remember(s);
+    if shell::close_requested(s) {
+        tx.quit();
+    } else if let Some(handle) = HANDLE.get() {
+        handle.open();
+    }
+}
+
 fn main() {
-    let spec = AppSpec::<State> { min_size: Some((1100.0, 700.0)), setup: Some(setup), poll: Some(poll), on_key: Some(on_key), ..AppSpec::new("StykAnimate", (1440.0, 900.0), init, view) };
-    let mut app = App::new(spec).compositor(Stage::default());
+    shell::timing::start();
+    let background = std::env::var_os("STYK_BACKGROUND_WINDOW").is_some();
+    let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
+    // One program per profile: a later start hands its arguments to the running one and ends. Only for a person's own
+    // run (a data folder named, on the desktop).
+    if !background && !headless && let Some(dir) = std::env::var_os("STYK_USER_DATA_DIR") {
+        let id = format!("app.stykanimate.native.{:x}", shell::window::profile_id(&dir));
+        if !rune::single_instance(&id) {
+            return;
+        }
+    }
+    let size = shell::window::remembered().unwrap_or((1440.0, 900.0));
+    let spec = AppSpec::<State> { min_size: Some((1100.0, 700.0)), setup: Some(setup), poll: Some(poll), on_key: Some(on_key), ..AppSpec::new("StykAnimate", size, init, view) };
+    // Frameless: the band is the title bar, Rune draws the caption buttons over its trailing edge and keeps the
+    // system's resize edges, snapping and window menu.
+    let mut app = App::new(spec).compositor(Stage::default()).titlebar(rune::Titlebar::new(band::HEIGHT)).keep_running().on_close(on_close);
     // A run that must stay off the desktop of the person at the computer: off-screen and without focus.
-    if std::env::var_os("STYK_BACKGROUND_WINDOW").is_some() {
+    if background {
         app = app.window_options(rune::WindowOptions { position: Some((-16000, -16000)), ..Default::default() }).open_inactive();
     }
+    let _ = HANDLE.set(app.handle());
     app.run();
 }

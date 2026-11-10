@@ -6,6 +6,7 @@
 //! are not here.
 
 pub mod flow;
+pub mod jobs;
 pub mod video;
 
 pub use video::{plan_video, AudioClip, ExportError, JobContext, Stage, VideoFields, VideoJob};

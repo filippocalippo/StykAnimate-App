@@ -1,4 +1,9 @@
 {
+  "native.notYet": "Not in this version yet",
+  "native.export.running": "Exporting {name}…",
+  "native.export.done": "Exported {name}",
+  "native.export.failed": "The export failed: {message}",
+  "native.export.cancelled": "Export cancelled",
   "dock.savedWorkspaceUnreadable": "The saved {workspace} layout could not be read ({reason}); the default is shown.",
   "dock.savedLayoutNotImported": "The saved layout \"{name}\" was not imported ({reason}).",
   "dock.importRepaired": "Some panels of your earlier layout were put back at their usual places ({count}).",

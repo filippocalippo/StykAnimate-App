@@ -93,6 +93,9 @@ pub enum Effect {
     Notice(Notice),
     /// The command exists but its feature belongs to a later chunk.
     NotAvailable(CommandId),
+    /// A registry command whose page, dialog or window action belongs to the front end (Settings, Export, Home, the
+    /// command palette, Keyboard shortcuts, Close): it shows it in the turn it takes the effect.
+    ShellCommand(CommandId),
     /// The document changed: the stage needs a frame for its new revision.
     RequestFrame,
     /// Open the colour picker on this colour row: its request is `inspector::Panel::picker` (the picker's view is

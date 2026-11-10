@@ -24,6 +24,8 @@ pub mod look;
 
 /// The application core, for a front end that draws its view models directly.
 pub use styk_core as core;
+/// The host the application runs on, for the front end that drives it.
+pub use styk_host;
 
 /// The keys held with a pointer or wheel event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -483,4 +485,51 @@ impl Session {
     pub fn core_mut(&mut self) -> &mut styk_core::app::Core {
         &mut self.host.core
     }
+}
+
+/// The application as a person runs it, for the front end that is built out (the shell's part).
+impl Session {
+    /// Starts the application with the person's data folder of `STYK_USER_DATA_DIR` attached (settings, recovery, the
+    /// project list; nothing when it is not set) and opens `file` when there is one. With no file the window starts on
+    /// Home.
+    pub fn start_app(file: Option<PathBuf>, frame: Option<f64>) -> Result<Session, String> {
+        let mut host = Host::start(Options::from_env())?;
+        if let Some(file) = file {
+            host.open(file);
+        }
+        Ok(Session { host, notice: None, sized: [0.0, 0.0], first: frame, play: std::env::var_os("STYK_PLAY").is_some(), shown: None })
+    }
+
+    /// The host: the band, the pickers and pages the core asks for, the project list.
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    /// The host, to send it the band's events and answer its pickers.
+    pub fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+}
+
+impl Launch {
+    /// The project the program was started with: a file named on the command line (a file association, a drop on
+    /// the program) or `STYK_FILE`. `None` starts on Home.
+    pub fn file_from_env() -> Option<PathBuf> {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        // A flag's value (`--script steps.json`) is not a file to open.
+        let named = args.iter().enumerate().find(|(index, arg)| !arg.starts_with("--") && (*index == 0 || !args[index - 1].starts_with("--")) && looks_like_file(arg)).map(|(_, arg)| PathBuf::from(arg));
+        named.or_else(|| std::env::var_os("STYK_FILE").map(PathBuf::from))
+    }
+
+    /// `STYK_FRAME`: the frame to show first (counted from 1).
+    pub fn frame_from_env() -> Option<f64> {
+        std::env::var("STYK_FRAME").ok().and_then(|text| text.parse::<f64>().ok()).map(|frame| (frame - 1.0).max(0.0))
+    }
+}
+
+/// Rune reads its own flags and their values (`--snap out.png --at 6`): only an argument with a project's extension is
+/// a file to open.
+fn looks_like_file(arg: &str) -> bool {
+    let lower = arg.to_ascii_lowercase();
+    ["styk", "stykmov", "stkz", "piv", "stk", "json", "nodes", "nodemc", "stknds", "zip"].iter().any(|ext| lower.ends_with(&format!(".{ext}")))
 }

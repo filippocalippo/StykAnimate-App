@@ -215,7 +215,7 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             let panel = s.dock_ui.focused.clone().or_else(|| first_panel(s));
             match panel {
                 Some(panel) => s.dock(DockEvent::MoveByKeyboard(panel)),
-                None => s.notice = Some((msg(s, &Msg::new("dockKeyboard.focusAPanelToMoveIt")), std::time::Instant::now())),
+                None => { let words = msg(s, &Msg::new("dockKeyboard.focusAPanelToMoveIt")); s.say(words) },
             }
             true
         }

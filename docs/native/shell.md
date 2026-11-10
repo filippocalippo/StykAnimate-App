@@ -250,3 +250,28 @@ hardware; the UAC prompt of an all-users update and an all-users install and upg
 upgraded by the native Setup on a throwaway Windows account or VM, with a default chosen for each format; frame pacing while
 the system moves or sizes the window (that loop needs a real pointer); restoring a maximized window on a real monitor; a
 snap zone narrower than the 1000 px minimum.
+
+## The shell on Rune (2026-11-10, branch `port/shell`)
+
+- **Host** (`styk-host`): `Options::from_env` attaches settings (`<STYK_USER_DATA_DIR>/settings`), recovery (the folder
+  itself) and the project list (`project-library/projects.json`, today's format, with `previews/<id>.png`), and nothing
+  when the variable is not set. It also opens the audio output on its worker (`Options::audio`; off for runs kept off the
+  desktop unless `STYK_AUDIO` is set). The host owns `styk_core::shell::Shell` (the band and its tabs), queues the
+  file pickers the core asks for (`take_dialogs` / `answer_dialog`), routes `Effect::ShellCommand` to the front end
+  (`take_asks`), shows notices and failures in the core's message slot, and runs exports (`start_export`).
+- **The shell's commands** (`Owner::Shell`): Home, New window, Open recent, Rename, Export, Settings, the command
+  palette, Keyboard shortcuts (Help) and Close. `Core::run` answers them with `Effect::ShellCommand(id)`, so their
+  shortcuts reach the window through the registry like any other.
+- **Nothing is refused for being busy.** A command the document cannot take yet waits in `Core`'s bounded queue (32)
+  and runs on a later wake, in order: a second waiting command, a tab switch while the project is on its worker, a file
+  command while a picker is open, Undo and Redo of the band on a busy project.
+- **Home's list** is `styk_core::shell::library` (pure: pins, folders, limits, search, order) and
+  `styk_host::library::Lane` (the file and the pictures, on a worker). A project's picture and counts are drawn after
+  an open or a save by `styk_core::export::jobs::preview`.
+- **Exports** (`styk_core::export::jobs`): an image sequence, a GIF and a Pivot file, each opened in an export engine of
+  its own on a worker and drawn by the CPU renderer, with progress, Cancel and staged writes. Video is not wired yet.
+- **Window**: frameless through Rune's title bar (Rune draws the caption buttons and keeps the system's resize edges,
+  snapping and window menu). Rune cannot veto a close, so the window keeps running when closed, asks about unsaved
+  work, and shows itself again at once while the question is open. Its size is kept in `window-size.txt`; one program
+  runs per data folder (`rune::single_instance`). File associations are out of scope for now.
+- **Timing**: `STYK_TIMING=1` prints the first frame, the first picture and each tab switch to its picture.
