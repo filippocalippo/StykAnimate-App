@@ -48,6 +48,12 @@ pub struct HandleRequest {
     pub selected_uids: Vec<u32>,
     pub selected_joint: i32,
     pub show_unselected: bool,
+    /// The Build workspace: handles drawn as its construction shows them.
+    pub builder: bool,
+    /// Static joints show their handles (Build's Static handles aid).
+    pub show_static: bool,
+    /// Only this figure shows handles (the one Build is building).
+    pub only_uid: Option<u32>,
     /// Layers whose figures take no presses (locked): their handles are not shown, as the stage's pick skips them.
     pub locked_layers: Vec<String>,
     /// When a layer focus is on, the only layers whose handles show.
@@ -218,6 +224,9 @@ impl FrameBuilder {
                     }
                 }
             }
+            if let Some(only) = request.only_uid {
+                hidden.extend(frame.objects.iter().map(|object| object.uid).filter(|uid| *uid != only));
+            }
             let selected: HashSet<u32> = request.selected_uids.iter().copied().collect();
             let handle_options = styk_eval::picking::HandleOptions {
                 selected_uid: request.selected_uid,
@@ -226,6 +235,8 @@ impl FrameBuilder {
                 hidden_uids: Some(&hidden),
                 locked_uids: Some(&locked),
                 show_unselected: request.show_unselected,
+                builder: request.builder,
+                show_static: request.show_static,
                 ..Default::default()
             };
             let mut handles = styk_eval::picking::handles(scene, frame, &handle_options).ok()?;

@@ -668,6 +668,7 @@ impl Core {
         drop(self.builder.sync(&self.documents));
         self.builder.refresh(&self.documents);
         self.inspector.set_branch_scope(self.builder.branch());
+        if let Some(stage) = self.stage() { stage.set_build(self.builder.active().then(|| self.builder.aids().static_handles)); }
         let stage_view = self.stage().and_then(|s| s.view()).unwrap_or_default();
         self.vfx.refresh(&self.documents, source, &self.view, stage_view, self.timeline.playing(), true, self.presentation.locale(), &self.overlays);
         let mut effects = self.inspector.sync_dialog(&mut self.documents, &mut self.overlays, &mut self.focus);

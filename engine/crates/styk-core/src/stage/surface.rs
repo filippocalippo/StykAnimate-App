@@ -77,6 +77,8 @@ struct Inner {
     playing: bool,
     /// The document's selection, for the handles: the figure, the figures, the joint; its locked layers and focus.
     selection: (Option<u32>, Vec<u32>, i32, Vec<String>, Option<Vec<String>>),
+    /// Build is open: only the bound figure's handles show, its static joints too while Static handles is on.
+    build: Option<bool>,
     #[cfg(feature = "testing")]
     calls: Vec<Call>,
 }
@@ -138,6 +140,7 @@ impl Surface {
                 switches: super::Switches::default(),
                 playing: false,
                 selection: (None, Vec::new(), -1, Vec::new(), None),
+                build: None,
                 #[cfg(feature = "testing")]
                 calls: Vec::new(),
             }),
@@ -306,6 +309,18 @@ impl Surface {
         self.with(|inner| {
             if inner.selection.0 != uid || inner.selection.1 != uids || inner.selection.2 != joint || inner.selection.3 != locked || inner.selection.4.as_deref() != focus {
                 inner.selection = (uid, uids.to_vec(), joint, locked.to_vec(), focus.map(<[String]>::to_vec));
+                if inner.handle_request() {
+                    inner.request();
+                }
+            }
+        });
+    }
+
+    /// Build is open (`Some`, with whether static joints show) or not: the handles follow it.
+    pub fn set_build(&self, build: Option<bool>) {
+        self.with(|inner| {
+            if inner.build != build {
+                inner.build = build;
                 if inner.handle_request() {
                     inner.request();
                 }
@@ -495,7 +510,11 @@ impl Inner {
             selected_uid: self.selection.0,
             selected_uids: self.selection.1.clone(),
             selected_joint: self.selection.2,
-            show_unselected: true,
+            show_unselected: self.build.is_none(),
+            builder: self.build.is_some(),
+            show_static: self.build == Some(true),
+            // A new figure not drawn yet shows no handles at all.
+            only_uid: self.build.map(|_| self.selection.0.unwrap_or(u32::MAX)),
             locked_layers: self.selection.3.clone(),
             focus_layers: self.selection.4.clone(),
         });
