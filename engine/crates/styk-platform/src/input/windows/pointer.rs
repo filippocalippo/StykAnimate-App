@@ -459,7 +459,39 @@ impl WindowsInput {
         let RawWindowHandle::Win32(handle) = window.window_handle().map_err(|_| InputError::NoWindow)?.as_raw() else {
             return Err(InputError::NoWindow);
         };
-        let hwnd = handle.hwnd.get() as HWND;
+        WindowsInput::attach_hwnd(handle.hwnd.get(), queue)
+    }
+
+    /// The top-level window this thread created first and still owns (a toolkit that does not hand out its window's
+    /// handle): the unowned window with the largest client area.
+    pub fn thread_window() -> Option<isize> {
+        use windows_sys::core::BOOL;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GW_OWNER, GetClientRect, GetWindow};
+        unsafe extern "system" fn each(hwnd: HWND, found: LPARAM) -> BOOL {
+            // SAFETY: `found` is the `(isize, i64)` the caller passed, alive for the enumeration.
+            let found = unsafe { &mut *(found as *mut (isize, i64)) };
+            let mut rect: RECT = unsafe { zeroed() };
+            // SAFETY: a window of this thread, read only.
+            if unsafe { GetWindow(hwnd, GW_OWNER) }.is_null() && unsafe { GetClientRect(hwnd, &mut rect) } != 0 {
+                let area = i64::from(rect.right - rect.left) * i64::from(rect.bottom - rect.top);
+                if area > found.1 {
+                    *found = (hwnd as isize, area);
+                }
+            }
+            1
+        }
+        let mut found: (isize, i64) = (0, -1);
+        // SAFETY: enumerates this thread's windows; the callback writes only into `found`.
+        unsafe { EnumThreadWindows(windows_sys::Win32::System::Threading::GetCurrentThreadId(), Some(each), &mut found as *mut _ as LPARAM) };
+        (found.0 != 0).then_some(found.0)
+    }
+
+    /// Hooks the window `hwnd` (a handle of this thread) and starts pushing events into `queue`.
+    pub fn attach_hwnd(hwnd: isize, queue: InputQueue) -> Result<WindowsInput, InputError> {
+        let hwnd = hwnd as HWND;
+        if hwnd.is_null() {
+            return Err(InputError::NoWindow);
+        }
         let counters = Arc::new(InputCounters::default());
         let hook = Box::into_raw(Box::new(Hook {
             queue,

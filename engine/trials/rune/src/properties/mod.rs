@@ -408,8 +408,12 @@ pub fn switch_view(checked: bool, p: &Palette) -> El {
 
 /// A part of the panel with a view of its own (the camera monitor, IK, drawing sets, ...) that is not built yet: it
 /// takes no room, rather than showing a placeholder.
-fn slot(_s: &State, _slot: trial_shell::core::inspector::model::Slot, key: &str, _p: &Palette) -> El {
-    el().key(key.to_string())
+fn slot(s: &State, slot: trial_shell::core::inspector::model::Slot, key: &str, p: &Palette) -> El {
+    match slot {
+        // The Draw workspace's tool panel is Draw's own view.
+        trial_shell::core::inspector::model::Slot::DrawTools => crate::draw::properties(s, p),
+        _ => el().key(key.to_string()),
+    }
 }
 
 fn section_view(s: &State, section: &Section, first: bool, p: &Palette) -> El {

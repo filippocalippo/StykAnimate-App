@@ -16,6 +16,7 @@ mod marks;
 mod band;
 mod devtools;
 mod dock;
+mod draw;
 mod library;
 mod properties;
 mod shell;
@@ -76,6 +77,7 @@ pub struct State {
     pub library_ui: library::Local,
     pub shell: shell::Local,
     pub devtools: devtools::Local,
+    pub draw_ui: draw::Local,
     /// Headless (`--snap`, `--script`): each frame waits a little, so the workers' real time passes.
     headless: bool,
 }
@@ -161,7 +163,7 @@ fn init() -> State {
         session.host_mut().shell_event(trial_shell::core::shell::Event::Home);
     }
     let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
-    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), headless }
+    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), draw_ui: Default::default(), headless }
 }
 
 fn setup(s: &mut State, waker: rune::Waker) {
@@ -205,6 +207,7 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     touched |= library::poll(s, tx);
     touched |= shell::poll(s, tx);
     touched |= devtools::poll(s, tx);
+    touched |= draw::poll(s, tx);
     let seen = s.look();
     let changed = seen != s.seen;
     if changed {
@@ -216,7 +219,7 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
 /// The keys the application takes when no field has them.
 fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     // A part that has something open (a popup, a dialog, a field) hears the key first, the shell before the panels.
-    if shell::key(s, event, tx) || devtools::key(s, event, tx) || dock::key(s, event, tx) || stage::key(s, event, tx) || timeline::key(s, event, tx) || properties::key(s, event, tx) || vfx::key(s, event, tx) || library::key(s, event, tx) || band::key(s, event, tx) {
+    if shell::key(s, event, tx) || devtools::key(s, event, tx) || dock::key(s, event, tx) || draw::key(s, event, tx) || stage::key(s, event, tx) || timeline::key(s, event, tx) || properties::key(s, event, tx) || vfx::key(s, event, tx) || library::key(s, event, tx) || band::key(s, event, tx) {
         return true;
     }
     // Escape steps back out of a dock gesture before it reaches the registry.
@@ -257,6 +260,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 struct Stage {
     backing: Option<backing::Backing>,
     marks: Option<marks::Marks>,
+    ink: Option<draw::Ink>,
     animating: bool,
     device: Option<rune::compose::DeviceKey>,
     gpu: u64,
@@ -274,6 +278,7 @@ impl Compositor<State> for Stage {
             self.gpu += 1;
             self.backing = None;
             self.marks = None;
+            self.ink = None;
         }
         let (device, queue, format, size) = (f.device, f.queue, f.format, f.size);
         let rt = &mut *f.rt;
@@ -285,7 +290,14 @@ impl Compositor<State> for Stage {
         if let (Some(surface), Some([x, y, w, h])) = (&surface, place) {
             surface.prepare(Place { origin: [f64::from(x), f64::from(y)], size: [f64::from(w), f64::from(h)], dpr: f64::from(scale) }, Gpu { id: self.gpu, device, queue, format });
         }
-        self.animating = rt.state.session.animating();
+        self.animating = rt.state.session.animating() || draw::animating(&rt.state);
+        if self.ink.as_ref().is_none_or(|ink| ink.format() != format) {
+            self.ink = Some(draw::Ink::new(device, format));
+        }
+        // The stroke's ink, placed with the view now, drawn over the picture in the same pass.
+        if let (Some(ink), Some([_, _, w, h])) = (self.ink.as_mut(), place) {
+            ink.upload(device, queue, &rt.state, scale, [w * scale, h * scale]);
+        }
         if self.backing.as_ref().is_none_or(|backing| backing.format() != format) {
             self.backing = Some(backing::Backing::new(device, format));
         }
@@ -294,9 +306,12 @@ impl Compositor<State> for Stage {
         }
         // The handles of the picture on show, read once after `prepare` took the newest picture: drawn right over it.
         if let (Some(marks), Some(surface), Some([_, _, w, h])) = (self.marks.as_mut(), &surface, place) {
-            marks.upload(device, queue, &surface.marks(), scale, [w * scale, h * scale]);
+            // Draw hides the rig's handles.
+            let shown = if draw::active(&rt.state) { Vec::new() } else { surface.marks() };
+            marks.upload(device, queue, &shown, scale, [w * scale, h * scale]);
         }
         let marks = self.marks.as_ref();
+        let ink = self.ink.as_ref();
         let backing = self.backing.as_ref();
         let clear = rt.clear_color();
         let span = devtools::render_span(&rt.state);
@@ -320,6 +335,9 @@ impl Compositor<State> for Stage {
                 }
                 pass.set_viewport(left, top, width, height, 0.0, 1.0);
                 surface.present(pass);
+                if let Some(ink) = ink {
+                    ink.draw(pass);
+                }
                 if let Some(marks) = marks {
                     marks.draw(pass);
                 }

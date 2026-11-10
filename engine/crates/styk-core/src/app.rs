@@ -648,6 +648,12 @@ impl Core {
         if self.input_fenced() { return Vec::new(); }
         self.prune_stages();
         self.sync_stage();
+        // In Draw, Properties shows the tool's options; leaving Draw ends a stroke in progress (it keeps its ink).
+        let drawing = (self.dock.workspace() == crate::layout::Workspace::Draw).then(|| self.draw.studio().tool().icon());
+        if self.view.drawing() != drawing {
+            if drawing.is_none() { self.draw.finish(); }
+            self.view.set_drawing(drawing);
+        }
         // The handles over the stage follow the selection; they are made with the frame they are drawn over.
         if let (Some(stage), Some(doc)) = (self.stage(), self.documents.active()) && let Ok(selection) = doc.selection() {
             // Locked layers and the layer focus, as the pick reads them (`tools::query`): no handles where no press lands.
@@ -1215,6 +1221,21 @@ impl Core {
 
     /// A view's event of the Draw workspace: a tool, a slider, a colour, a preset.
     fn draw_event(&mut self, event: crate::drawing::studio::Event) -> Vec<Effect> {
+        if event == crate::drawing::studio::Event::NewLayer {
+            let mut effects = Vec::new();
+            if !self.finish_panels(&mut effects) || self.draw.busy() { effects.extend(self.defer(Command::Draw(event))); return effects; }
+            let Some(id) = self.documents.active().map(|d| d.id()) else { return effects };
+            match crate::answers::call(&mut self.documents, id, "createDrawingLayer", &[styk_doc::Value::Null], &mut self.session) {
+                Ok(layer) => {
+                    if let Some(layer) = layer.get("id").and_then(styk_doc::Value::as_str) {
+                        let _ = crate::answers::call(&mut self.documents, id, "setActiveLayer", &[styk_doc::Value::str(layer)], &mut self.session);
+                    }
+                    effects.push(Effect::RequestFrame);
+                }
+                Err(message) => effects.push(warn(message)),
+            }
+            return effects;
+        }
         let tool = matches!(event, crate::drawing::studio::Event::Tool(_) | crate::drawing::studio::Event::Select(_) | crate::drawing::studio::Event::Shape(_));
         if tool { self.draw.finish(); }
         let pan = matches!(event, crate::drawing::studio::Event::Tool(crate::drawing::studio::Tool::Pan));

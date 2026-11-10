@@ -50,8 +50,8 @@ impl Tool {
             Tool::Eraser => "eraser",
             Tool::Fill => "paint-bucket",
             Tool::Select => "lasso",
-            Tool::Shape => "square",
-            Tool::Transform => "move",
+            Tool::Shape => "shapes",
+            Tool::Transform => "transform",
             Tool::Pan => "hand",
         }
     }
@@ -125,6 +125,8 @@ pub enum Event {
     PresetsOpen(bool),
     SampleAll(bool),
     FillShape(bool),
+    /// The rail's +: a new drawing layer, made active (a document edit: the core runs it, not this state).
+    NewLayer,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -382,6 +384,7 @@ impl Studio {
             Event::PresetsOpen(open) => std::mem::replace(&mut self.presets_open, open) != open,
             Event::SampleAll(on) => std::mem::replace(&mut self.sample_all, on) != on,
             Event::FillShape(on) => std::mem::replace(&mut self.fill_shape, on) != on,
+            Event::NewLayer => false,
         };
         if changed {
             self.bump();

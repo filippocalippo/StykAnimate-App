@@ -156,7 +156,7 @@ impl Draw {
         let presses = events.iter().any(|e| matches!(e, InputEvent::Sample(s) if s.phase == Phase::Down));
         let mut layer = stage.layer.clone();
         if presses && !live.drawing() && !layer.as_ref().is_some_and(|(_, ok)| *ok) {
-            match paint_layer(documents, session, stage.fallback.as_ref()) {
+            match paint_layer(documents, session, stage.fallback.as_ref(), stage.tick.floor()) {
                 Ok((id, message)) => {
                     outcome.notices.push(message);
                     outcome.committed = true;
@@ -253,7 +253,7 @@ impl Draw {
 }
 
 /// DR-008: the active layer cannot be painted; paint on the topmost visible, unlocked drawing layer, else create one.
-fn paint_layer(documents: &mut Documents, session: &mut answers::Session, fallback: Option<&(String, String)>) -> Result<(String, Msg), Msg> {
+fn paint_layer(documents: &mut Documents, session: &mut answers::Session, fallback: Option<&(String, String)>, tick: f64) -> Result<(String, Msg), Msg> {
     let document = documents.active().ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
     let id = document.id();
     if let Some((layer_id, name)) = fallback {
@@ -264,6 +264,13 @@ fn paint_layer(documents: &mut Documents, session: &mut answers::Session, fallba
     let layer_id = created.get("id").and_then(styk_doc::Value::as_str).ok_or_else(|| Msg::new("errors.editorDrawing.chooseADrawingLayer"))?.to_string();
     let name = created.get("name").and_then(styk_doc::Value::as_str).unwrap_or("Drawing").to_string();
     let _ = answers::call(documents, id, "setActiveLayer", &[styk_doc::Value::str(&layer_id)], session);
+    // The new layer's blank drawing starts at the first frame; the person paints where the playhead is, so a blank
+    // drawing starts there too.
+    if tick > 0.0 {
+        let mut blank = styk_doc::Obj::new();
+        blank.set("blank", styk_doc::Value::Bool(true));
+        let _ = answers::call(documents, id, "drawingKey", &[styk_doc::Value::array(vec![styk_doc::Value::str(&layer_id)]), styk_doc::Value::Num(tick), styk_doc::Value::object(blank)], session);
+    }
     Ok((layer_id, Msg::new("drawingController.createdLayer").with("name", crate::i18n::Label::plain(name))))
 }
 
