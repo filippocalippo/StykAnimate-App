@@ -40,10 +40,12 @@ fn registry_is_appendix_a_plus_the_native_layout_undo_command() {
     let appendix = include_str!("../../../../docs/native/INVENTORY.md").split("## Appendix A:").nth(1).unwrap().split("## Appendix B:").next().unwrap();
     let mut expected: BTreeSet<_> = appendix.lines().filter(|line| line.starts_with("| CMD-")).map(|line| line.split('`').nth(1).unwrap()).collect();
     expected.insert("layout-undo"); // Design 3.12 adds independent layout history to the native command set.
+    // The VFX panel's own actions (its rows, popups and gizmo) are native registry entries Appendix A does not list.
+    expected.extend(product_commands().iter().filter(|id| id.info().owner == styk_core::commands::Owner::Vfx).map(|id| id.id()));
     let actual: BTreeSet<_> = product_commands().iter().map(|id| id.id()).collect();
     assert_eq!(actual, expected);
     assert_eq!(actual.len(), product_commands().len());
-    assert_eq!(actual.len(), 287);
+    assert_eq!(actual.len(), 321); // 34 VFX panel actions extend the native registry.
     for entry in CommandId::ALL.iter().map(|id| id.info()) {
         assert_eq!(CommandId::from_id(entry.id.id()), Some(entry.id));
         assert!(!entry.label.is_empty(), "{}", entry.id.id());
@@ -95,7 +97,7 @@ fn executable_reference_matches_metadata_every_shortcut_and_both_polygon_gates()
     let reference = json::parse(&output.stdout).unwrap();
     let commands = reference.get("commands").unwrap().as_arr().unwrap();
     assert_eq!(commands.len(), 276, "the executable reference still covers every legacy command");
-    assert_eq!(product_commands().len(), commands.len() + 11, "ten timeline actions and layout undo extend the registry");
+    assert_eq!(product_commands().len(), commands.len() + 45, "ten timeline actions, 34 VFX actions and layout undo extend the registry");
     let safe = strings(&reference, "polygonActions");
     let keys = strings(&reference, "polygonKeys");
     let home = strings(&reference, "homeActions");

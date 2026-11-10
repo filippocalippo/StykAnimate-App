@@ -6,6 +6,12 @@
 
 use std::time::{Duration, Instant};
 
+/// Legacy pose-effect copy data has no engine clipboard kind. The clip clipboard itself stays in
+/// Documents/Session; this coordinator holds only the legacy stack and its optional attached scope.
+#[cfg(feature = "engine")]
+#[derive(Default)]
+pub(crate) struct Effects { pub legacy: Option<(styk_doc::Value, Option<bool>)> }
+
 /// A request's identity; replies carry it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RequestId(pub u64);

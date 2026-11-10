@@ -41,6 +41,7 @@ pub struct Core {
     pub documents: Documents,
     view: ViewState,
     inspector: Panel,
+    vfx: crate::vfx::Panel,
     facts: Option<Facts>,
     /// Each document's published generations, which the workers read (K-doc supplies them).
     sources: HashMap<DocumentId, Arc<dyn FrameDocument>>,
@@ -87,6 +88,7 @@ impl Default for Core {
             documents: Documents::default(),
             view: ViewState::default(),
             inspector: Panel::default(),
+            vfx: crate::vfx::Panel::default(),
             facts: None,
             sources: HashMap::new(),
             stages: HashMap::new(),
@@ -111,8 +113,11 @@ fn warn(message: Msg) -> Effect {
 }
 
 impl Core {
+    /// The VFX panel's engine-free view contract.
+    pub fn vfx(&self) -> &crate::vfx::Panel { &self.vfx }
     pub fn start_runtime(&mut self, spawner: Arc<dyn styk_services::Spawner>, clock: Arc<dyn styk_services::Clock>, progress: Arc<crate::stage::Progress>) -> Result<(), styk_services::SpawnError> {
         self.tools = Some(crate::tools::Tools::start(spawner.as_ref(), progress.wake())?);
+        self.vfx.start(spawner.as_ref(), progress.wake())?;
         self.start_timeline(spawner.as_ref(), progress.wake())?;
         self.set_facts(Facts::start(spawner.as_ref(), progress.wake())?);
         self.runtime = Some(Runtime { spawner, clock, progress, published: None }); Ok(())
@@ -149,6 +154,27 @@ impl Core {
     }
     pub fn start_settings(&mut self, spawner: &dyn styk_services::Spawner, storage: Arc<dyn styk_services::storage::Storage>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), styk_services::SpawnError> {
         self.settings_store = Some(crate::settings::persistence::Persistence::start(spawner, storage, wake)?); Ok(())
+    }
+    pub fn start_vfx_services(&mut self, spawner: &dyn styk_services::Spawner, random: Arc<dyn styk_services::random::RandomSource>, storage: Option<Arc<dyn styk_services::storage::Storage>>, wall: Arc<dyn styk_services::clock::WallClock>, locale: String, wake: crate::frames::Wake) -> Result<(), styk_services::SpawnError> {
+        self.vfx.start_services(spawner, random, storage, wall, locale, wake)
+    }
+    pub fn vfx_idle(&self) -> bool { self.vfx.idle() }
+    pub fn start_vfx(&mut self, spawner: &dyn styk_services::Spawner, wake: crate::frames::Wake) -> Result<(), styk_services::SpawnError> { self.vfx.start(spawner, wake) }
+    fn vfx_event(&mut self, event: crate::vfx::Event) -> Vec<Effect> {
+        let maintenance = matches!(event, crate::vfx::Event::GizmoEnvironment(_) | crate::vfx::Event::Wake { .. } | crate::vfx::Event::Finish { .. } | crate::vfx::Event::Abandon);
+        let mut effects = Vec::new();
+        if !maintenance && !self.vfx.call_pending() {
+            let stage = self.stage();
+            if self.timeline.finish(&mut self.documents, &mut self.session, stage.as_deref()).is_err() {
+                return self.defer(Command::Vfx(event));
+            }
+            self.inspector.finish(&mut self.documents, &mut self.session, &mut effects);
+        }
+        effects.extend(self.vfx.update(event, &mut self.documents, &mut self.session, &mut self.overlays, &mut self.focus, self.now));
+        if let Some(tick) = self.vfx.seek.take() {
+            effects.extend(self.timeline_event(crate::timeline::Event::Action { id: CommandId::TimelineSeek, payload: crate::timeline::Payload::EffectKey(tick), now: self.now }));
+        }
+        effects
     }
     pub fn set_audio(&mut self, audio: Result<crate::audio::AudioTransport, String>) { self.timeline.set_audio(audio); }
     /// Receipt of the Settings maintenance lane; the app combines it with layout's receipt after QuitReady.
@@ -231,8 +257,8 @@ impl Core {
     }
     fn input_fenced(&self) -> bool { self.documents.edits_locked() || self.session_end_expired() }
     pub fn next_deadline(&self) -> Option<u64> {
-        if self.input_fenced() { return [self.overlay_deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline()].into_iter().flatten().min(); }
-        [self.overlay_deadline(), self.timeline.deadline(), self.inspector.deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(),
+        if self.input_fenced() { return [self.overlay_deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(), self.vfx.deadline()].into_iter().flatten().min(); }
+        [self.overlay_deadline(), self.timeline.deadline(), self.inspector.deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(), self.vfx.deadline(),
             ((!self.command_queue.is_empty() || self.settings_mode_pending) && !self.activity().operation).then_some(self.now)].into_iter().flatten().min()
     }
     /// Shared barrier used by the document host before save, scope changes, close, quit and session end.
@@ -241,7 +267,9 @@ impl Core {
         if self.input_fenced() { return Err((crate::documents::DocumentsError::Busy.into(), request)); }
         if matches!(request, crate::documents::Request::Publish) { return self.documents.dispatch(request); }
         let mut effects = Vec::new();
-        if !self.finish_panels(&mut effects) { return Err((crate::documents::DocumentsError::Busy.into(), request)); }
+        let settled = self.finish_panels(&mut effects);
+        self.show_notices(&effects);
+        if !settled { return Err((crate::documents::DocumentsError::Busy.into(), request)); }
         let effects = self.settings_event(crate::settings::Event::Flush { now: self.now });
         self.show_notices(&effects);
         self.documents.dispatch(request)
@@ -269,6 +297,10 @@ impl Core {
                 Some(DocumentEffect::None)
             }
             DocumentEffect::Called { answer, .. } => {
+                if self.vfx.call_pending() {
+                    self.vfx.completed(Ok(answer));
+                    return Some(DocumentEffect::None);
+                }
                 let result = self.session.take(answer);
                 let stage = self.stage();
                 self.timeline.completed(&self.documents, stage.as_deref(), result.is_ok());
@@ -276,6 +308,10 @@ impl Core {
                 Some(DocumentEffect::None)
             }
             effect @ (DocumentEffect::Failed { .. } | DocumentEffect::Cancelled(_) | DocumentEffect::Stale(_)) => {
+                if self.vfx.call_pending() {
+                    self.vfx.completed(Err(crate::i18n::Msg::new("native.vfx.operationFailed").with("detail", format!("{effect:?}"))));
+                    return Some(effect);
+                }
                 let stage = self.stage(); self.timeline.completed(&self.documents, stage.as_deref(), false);
                 Some(effect)
             }
@@ -466,7 +502,9 @@ impl Core {
         self.timeline.refresh(&self.documents, &mut self.view, &self.settings);
         let _ = self.documents.set_auto_key(self.settings.animation().timeline_mode == crate::settings::TimelineMode::Advanced && self.settings.view().auto_key);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
-        self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source, &mut self.session);
+        self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
+        let stage_view = self.stage().and_then(|s| s.view()).unwrap_or_default();
+        self.vfx.refresh(&self.documents, source, &self.view, stage_view, self.timeline.playing(), true, self.presentation.locale(), &self.overlays);
         let mut effects = self.inspector.sync_dialog(&mut self.documents, &mut self.overlays, &mut self.focus);
         let mut document_effects = Vec::new();
         effects.extend(self.recovery.refresh(&mut self.documents, &mut self.overlays, &mut self.focus, &self.presentation, &mut document_effects));
@@ -499,6 +537,8 @@ impl Core {
 
     fn overlay_event(&mut self, event: crate::overlay::host::Event, now: u64) -> Vec<Effect> {
         self.now = now;
+        if !self.input_fenced() && let crate::overlay::host::Event::Key { key, ctrl: false, meta: false, alt: false } = &event
+            && let Some(effect) = self.vfx.popup_key(key, &self.overlays, &mut self.focus) { return vec![effect]; }
         use crate::overlay::host::Purpose;
         let invoker = self.overlays.menus().iter().find_map(|m| match m.purpose() {
             Purpose::Select { invoker } => Some(invoker),
@@ -543,10 +583,12 @@ impl Core {
                 Command::Overlay { event, now } => self.overlay_event(event, now),
                 Command::Settings(event @ (crate::settings::Event::Finish { .. } | crate::settings::Event::Wake { .. } | crate::settings::Event::Abandon)) => self.settings_event(event),
                 Command::Palettes(event) => { self.palettes_event(event); Vec::new() }
+                Command::Vfx(event @ (crate::vfx::Event::Finish { .. } | crate::vfx::Event::Wake { .. } | crate::vfx::Event::Abandon)) => self.vfx.maintenance(event),
                 Command::Wake { now } => {
                     self.now = now;
                     self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
                     let mut effects = self.settings_event(crate::settings::Event::Wake { now });
+                    effects.extend(self.vfx.maintenance(crate::vfx::Event::Wake { now }));
                     effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
                     effects
                 }
@@ -583,11 +625,13 @@ impl Core {
                 self.alt_graph = false;
                 let releases: Vec<_> = self.shortcuts.release_all().collect();
                 let mut effects = Vec::new();
+                self.vfx.finish(&mut self.documents, &mut self.session, &mut effects);
                 for release in releases { effects.extend(self.invoke(crate::command_queue::Invocation::release(release, self.documents.active().map(|d| d.id())))); }
                 effects
             }
             Command::Wake { now } => self.wake(now),
             Command::Timeline(event) => self.timeline_event(event),
+            Command::Vfx(event) => self.vfx_event(event),
             Command::Settings(event) => self.settings_event(event),
             Command::Overlay { event, now } => self.overlay_event(event, now),
             // The layer move's Cancel is a terminal action: it reaches the move while the session is out on the worker
@@ -601,16 +645,19 @@ impl Core {
                 self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event)
             }
             Command::Inspector(event) => {
+                let mut effects = Vec::new();
+                self.vfx.finish(&mut self.documents, &mut self.session, &mut effects);
+                if !self.vfx.settled() { effects.extend(self.defer(Command::Inspector(event))); return effects; }
                 let stage = self.stage();
                 if self.timeline.finish(&mut self.documents, &mut self.session, stage.as_deref()).is_err() {
-                    self.defer(Command::Inspector(event))
+                    effects.extend(self.defer(Command::Inspector(event)));
                 } else {
-                    let mut effects = self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event);
+                    effects.extend(self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event));
                     // A layer move that began now is timed from now (its dialog shows after 150 ms).
                     self.inspector.stamp(self.now, &self.overlays);
                     self.picker_parts().inspector_opened(&mut effects);
-                    effects
                 }
+                effects
             }
             Command::ColorPicker(event) => {
                 // A new personal palette's id: the application clock and a per-window sequence (`Store::fresh_id`
@@ -686,6 +733,7 @@ impl Core {
         }
         self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
+        effects.extend(self.vfx_event(crate::vfx::Event::Wake { now }));
         effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
         if self.documents.active().is_none_or(|d| d.view().is_ok()) {
             if let Some((identity, command)) = self.deferred.take() {
@@ -937,11 +985,11 @@ impl Core {
         if let Some(tools) = &mut self.tools { tools.cancel(); }
         let stage = self.stage();
         if let Err(message) = self.timeline.finish(&mut self.documents, &mut self.session, stage.as_deref()) { effects.push(warn(message)); return false; }
-        let panels: [&mut dyn Lifecycle; 1] = [&mut self.inspector];
+        let panels: [&mut dyn Lifecycle; 2] = [&mut self.inspector, &mut self.vfx];
         for panel in panels {
             panel.finish(&mut self.documents, &mut self.session, effects);
         }
-        self.documents.active().is_none_or(|document| document.view().is_ok_and(|view| !view.editing))
+        self.vfx.settled() && self.documents.active().is_none_or(|document| document.view().is_ok_and(|view| !view.editing))
     }
 
     /// Makes another tab active: every panel finishes first, then the documents switch, as today's tab switch does.
@@ -982,6 +1030,8 @@ impl Core {
     fn run(&mut self, id: CommandId) -> Vec<Effect> {
         // The mark opens its menu at once, as today's `showMenu`: it finishes nothing, the command a row runs does.
         if id.info().owner == Owner::Menu { return self.open_mark_menu(); }
+        if id == CommandId::Cancel && self.vfx.cancellable() { return self.vfx.cancel(&mut self.documents, &mut self.session); }
+        if id.info().owner == Owner::Vfx { return self.vfx_event(crate::vfx::Event::Action { id, payload: crate::vfx::Payload::None }); }
         if id.info().owner == Owner::Timeline || (id == CommandId::Cancel && self.timeline.playing()) || (matches!(id, CommandId::SelectAll | CommandId::Cancel) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none()) {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
             return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });
@@ -1023,7 +1073,7 @@ impl Core {
                 context.view.set_apply_range(on);
                 return effects;
             }
-            Owner::Timeline | Owner::NotYet => {
+            Owner::Timeline | Owner::Vfx | Owner::NotYet => {
                 effects.push(Effect::NotAvailable(id));
                 return effects;
             }

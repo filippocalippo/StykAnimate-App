@@ -65,6 +65,7 @@ pub mod shortcuts;
 pub mod stage;
 pub mod text_entry;
 pub mod timeline;
+pub mod vfx;
 #[cfg(feature = "engine")]
 pub mod text;
 #[cfg(feature = "testing")]

@@ -5,6 +5,17 @@ use styk_doc::Value;
 use super::{Session, apply_view, prepare_call};
 use crate::{EditError, Editor, HistoryMarks, Selection};
 
+/// Native callers own their view in the session. An object carrying only call operands is not
+/// the browser's full view snapshot: preserve selection, playhead, auto-key and focus locks.
+fn apply_native_view(editor: &mut Editor, view: &Value) -> Result<(), EditError> {
+    if let Some(fields) = view.as_obj()
+        && fields.keys().all(|key| matches!(key.as_ref(), "draws" | "drawPool" | "outerDepth")) {
+        if let Some(depth) = view.get("outerDepth").and_then(Value::as_f64) { editor.outer_depth = depth.max(0.0) as usize; }
+        return Ok(());
+    }
+    apply_view(editor, view)
+}
+
 /// A command's actual return value or refusal, and effects the host must handle.
 /// Errors retain events too: the native host must not invent a rollback the command does not make.
 #[derive(Debug)]
@@ -34,6 +45,7 @@ pub struct SessionView<'a> {
     pub dirty: bool,
     /// Today's detach guard (`editor-sessions.mjs`): finish the edit before switching projects.
     pub editing: bool,
+    pub focus_lock: Option<&'a crate::FocusLock>,
 }
 
 impl Session {
@@ -55,7 +67,7 @@ impl Session {
     /// the synchronous native seam; native hosts dispatch the complete bake on its sole worker owner.
     pub fn requires_worker(&self, method: &str, args: &[Value]) -> bool {
         match method {
-            "@timeline" | "@inspectorPaint" | "updateBuilderSegmentStyle" | "replaceFigureColor" => true,
+            "@timeline" | "@vfx" | "@inspectorPaint" | "updateBuilderSegmentStyle" | "replaceFigureColor" => true,
             // Today's `assignFiguresToLayerAsync`: the sheet planner samples the whole animation, with a Cancel.
             "assignFiguresToLayer" => true,
             "bakeMovieclip" | "bakeMovieclipBegin" | "bakeMovieclipSample" | "bakeMovieclipPublish" | "bakeMovieclipCancel"
@@ -99,7 +111,7 @@ impl Session {
         let displaced_kind = crate::clipboards::copied_kind(method)
             .or_else(|| (method == "@setClipboard").then(|| args.first().and_then(Value::as_str)).flatten());
         let mut retired_clipboard = displaced_kind.and_then(|kind| editor.take_clipboard(kind));
-        let result = apply_view(editor, view).and_then(|()| {
+        let result = apply_native_view(editor, view).and_then(|()| {
             prepare_call(editor, view);
             editor.call(method, args)
         });
@@ -123,7 +135,8 @@ impl Session {
             undo_label: editor.undo.last().map_or("", |entry| entry.label.as_str()),
             redo_label: editor.redo.last().map_or("", |entry| entry.label.as_str()),
             dirty: editor.dirty(),
-            editing: editor.drag.is_some() || editor.property_edit.is_some() || editor.authored.is_some(),
+            editing: editor.drag.is_some() || editor.property_edit.is_some() || editor.authored.is_some() || editor.vfx_edit.is_some(),
+            focus_lock: editor.focus_lock.as_ref(),
         }
     }
 
@@ -192,8 +205,29 @@ impl super::WorkerSession {
         if !self.session.requires_worker(method, args) || matches!(method, "bakeMovieclipBegin" | "bakeMovieclipSample" | "bakeMovieclipPublish" | "bakeMovieclipCancel") {
             return Err(EditError::Invalid("errors.editorSessions.chooseACompleteBackgroundCommand".into()));
         }
+        if method == "@vfx" {
+            let call = args.first().filter(|_| args.len() == 1).ok_or_else(|| EditError::Invalid("errors.editorSessions.chooseACompleteBackgroundCommand".into()))?;
+            let name = call.get("method").and_then(Value::as_str).unwrap_or("");
+            if !vfx_native_method(name) { return Err(EditError::Invalid("errors.editorSessions.chooseACompleteBackgroundCommand".into())); }
+            let values: Vec<_> = call.get("args").and_then(Value::elements).map(|a| a.iter().collect()).unwrap_or_default();
+            let result = self.session.editor.native_worker_transaction(true, |editor, check| {
+                check()?;
+                if name == "pasteVfxClip" && let Some(clipboard) = call.get("clipboard") {
+                    editor.call("@setClipboard", &[Value::str("vfxClip"), clipboard.clone(), Value::Bool(false)])?;
+                }
+                let copied_kind = crate::clipboards::copied_kind(name);
+                let mut retired = copied_kind.and_then(|kind| editor.take_clipboard(kind));
+                let result = apply_native_view(editor, view).and_then(|()| { prepare_call(editor, view); editor.call(name, &values) });
+                // Keep the synchronous seam's copy-refusal contract on the worker too.
+                if copied_kind.is_some_and(|kind| !editor.has_clipboard(kind))
+                    && let Some(previous) = retired.take() { previous.restore(editor); }
+                Ok(answer(editor, name, result, retired))
+            }, check, commit);
+            if result.is_ok() { self.session.native_snapshot_active = None; }
+            return result;
+        }
         let mut snapshot_active = self.session.native_snapshot_active.clone();
-        let result = self.session.editor.native_worker_transaction(|editor, check| {
+        let result = self.session.editor.native_worker_transaction(false, |editor, check| {
             let mut interrupted = None;
             let mut checked = || match check() {
                 Ok(()) => Ok(()),
@@ -203,7 +237,7 @@ impl super::WorkerSession {
                     Err(forwarded)
                 }
             };
-            let result = apply_view(editor, view).and_then(|()| {
+            let result = apply_native_view(editor, view).and_then(|()| {
                 prepare_call(editor, view);
                 if method == "@timeline" {
                     // A bounded interaction batch on the same exclusive session, never a second Editor.
@@ -243,6 +277,15 @@ impl super::WorkerSession {
         if result.is_ok() { self.session.native_snapshot_active = snapshot_active; }
         result
     }
+}
+
+fn vfx_native_method(method: &str) -> bool {
+    matches!(method, "beginBatch" | "endBatch" | "abortBatch" | "beginVfxClipEdit" | "commitVfxClipEdit" | "cancelVfxClipEdit"
+        | "beginAnimationEdit" | "previewAnimationEdit" | "commitAnimationEdit" | "cancelAnimationEdit"
+        | "addVfxClip" | "addVfxGroup" | "addVfxUserPreset" | "addVfxGroupEffect" | "setVfxClip" | "deleteVfxClip"
+        | "duplicateVfxClip" | "moveVfxClipOrder" | "reorderVfxGroupEffect" | "setVfxClipParameter" | "setVfxClipParameters"
+        | "toggleVfxClipKey" | "setVfxClipEasing" | "copyVfxClip" | "pasteVfxClip" | "addVfx" | "removeVfx" | "resetVfx"
+        | "duplicateVfx" | "moveVfx" | "reorderVfx" | "setVfxParameter" | "setVfxScope" | "pasteVfx")
 }
 
 // The browser owner leaves selection/seek in its read view. Snapshot/export takes the session's

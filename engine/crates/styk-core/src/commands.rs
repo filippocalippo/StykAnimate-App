@@ -32,6 +32,7 @@ pub enum Command {
     KeyReleased { key: String, cancelled: bool },
     Blur,
     Timeline(crate::timeline::Event),
+    Vfx(crate::vfx::Event),
     Settings(crate::settings::Event),
     /// Application clock or a coalesced worker wake. Every owner shares this dispatch entry.
     Wake { now: u64 },

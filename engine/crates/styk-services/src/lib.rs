@@ -39,3 +39,4 @@ pub mod text_environment;
 pub mod storage;
 
 pub mod dialogs;
+pub mod random;

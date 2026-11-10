@@ -14,8 +14,12 @@ use crate::{EditError, Editor};
 /// Built-in editable effects, generated from
 /// src/vfx-presets.mjs, kept outside browser-specific bindings.
 fn preset(name: &Value) -> Option<Value> {
+    presets().get(name.as_str()?).cloned()
+}
+
+pub(crate) fn presets() -> &'static Value {
     static PRESETS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    PRESETS.get_or_init(|| styk_doc::json::parse(include_bytes!("vfx_presets.json")).expect("the generated preset catalogue is valid")).get(name.as_str()?).cloned()
+    PRESETS.get_or_init(|| styk_doc::json::parse(include_bytes!("vfx_presets.json")).expect("the generated preset catalogue is valid"))
 }
 
 fn invalid(key: &str) -> EditError {
@@ -37,11 +41,8 @@ fn is_scene(target: &Value) -> bool {
     target.get("kind").and_then(Value::as_str) == Some("scene")
 }
 
-impl Editor {
-    /// `connectedVfxConflict(frame, uid)`: existing scope depths include the forced owner.
-    /// The current displayed frame owns joins; no source frame or editable pose is changed.
-    pub(crate) fn check_connected_vfx(&self, uid: &Value) -> Result<(), EditError> {
-        let objects = crate::frame::objects_of(&self.shown_frame()?);
+pub(crate) fn check_connected_frame(frame: &Value, uid: &Value) -> Result<(), EditError> {
+        let objects = crate::frame::objects_of(frame);
         let root = objects.iter().position(|o| o.get("unique_id") == Some(uid)).ok_or_else(|| invalid("The effect owner is missing."))?;
         let mut children = vec![Vec::new(); objects.len()];
         let mut queue = Vec::new();
@@ -76,6 +77,11 @@ impl Editor {
         }
         Ok(())
     }
+
+impl Editor {
+    /// `connectedVfxConflict(frame, uid)`: existing scope depths include the forced owner.
+    /// The current displayed frame owns joins; no source frame or editable pose is changed.
+    pub(crate) fn check_connected_vfx(&self, uid: &Value) -> Result<(), EditError> { check_connected_frame(&self.shown_frame()?, uid) }
 
     /// `setVfxScope(target, includeAttached)`: the figure scope keyed at the playhead.
     pub(crate) fn set_vfx_scope(&mut self, target: &Value, include: &Value) -> Result<Value, EditError> {

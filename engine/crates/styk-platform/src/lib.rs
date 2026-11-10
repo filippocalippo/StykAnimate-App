@@ -43,6 +43,8 @@ macro_rules! video_tools {
 
 pub mod clock;
 #[cfg(windows)]
+pub mod random;
+#[cfg(windows)]
 pub mod windows;
 #[cfg(all(windows, feature = "dev-control"))]
 mod control_windows;

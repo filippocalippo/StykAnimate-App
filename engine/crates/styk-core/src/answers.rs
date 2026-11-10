@@ -1,6 +1,6 @@
 //! The one place a session's answer is taken apart (`docs/native/documents.md`: handle even a refusal's events).
 //!
-//! Every panel and command handler calls the session through [`call`]: the result becomes a value or a message (the
+//! Synchronous commands use [`call`]; document-worker completions use [`Session::take`]. The result becomes a value or a message (the
 //! error policy's key and parameters), and the answer's events, drawing forks, retirement and clipboard data go to the
 //! dispatch's [`Session`] record whatever the result was, so a refusal never loses what the session reported.
 

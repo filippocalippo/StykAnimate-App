@@ -428,14 +428,21 @@ impl Documents {
         }
     }
 
-    fn begin_call(&mut self, id: DocumentId, method: String, args: Vec<Value>, view: Value) -> Dispatch {
+    fn begin_call(&mut self, id: DocumentId, method: String, mut args: Vec<Value>, view: Value) -> Dispatch {
         let validation = (|| {
             if self.active != Some(id) { return Err(DocumentsError::NotActive); }
             let tab = self.get(id).ok_or(DocumentsError::NotOpen)?;
-            if tab.view()?.editing { return Err(DocumentsError::FinishEdit); }
+            if tab.view()?.editing && method != "@vfx" { return Err(DocumentsError::FinishEdit); }
             Ok(Stamp::of(tab))
         })();
         let stamp = match validation { Ok(stamp) => stamp, Err(error) => return Err((error.into(), Request::Call { document: id, method, args, view })) };
+        if method == "@vfx" && args.first().and_then(|a| a.get("method")).and_then(Value::as_str) == Some("pasteVfxClip") {
+            if let Some(clipboard) = self.clipboards.get("vfxClip") {
+                if let Some(call) = args.first_mut().and_then(Value::make_obj) {
+                    call.set("clipboard", clipboard.value.clone());
+                }
+            }
+        }
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else { return Err((DocumentsError::NotOpen.into(), Request::Call { document: id, method, args, view })); };
         let session = match tab.prepared.session.take() { Ok(session) => session, Err(error) => return Err((error.into(), Request::Call { document: id, method, args, view })) };
         let input = Input::Call(Box::new(CallWork { session, method, args, view, depth: stamp.depth }));
@@ -564,7 +571,16 @@ impl Documents {
                         if pending.cancel.is_cancelled() {
                             if let Some(host) = self.host.as_mut() { host.retire(answer); }
                             Effect::Cancelled(id)
-                        } else { match answer { Ok(answer) => Effect::Called { document: stamp.id, job: id, answer }, Err(error) => Effect::Failed { job: id, error: error.into() } } }
+                        } else { match answer { Ok(mut answer) => {
+                            if let Some(old) = answer.retired_clipboard.take() && let Some(host) = self.host.as_mut() { host.retire(old); }
+                            if let Some((kind, _)) = &answer.clipboard && let Ok(session) = tab.prepared.session.get() && let Some(value) = session.clipboard(kind) {
+                                let old = self.clipboards.insert(kind, Clipboard { source: (stamp.id, tab.lineage()), holder: (stamp.id, tab.lineage()), value });
+                                if let Some(host) = self.host.as_mut() { host.retire_clipboard(old); }
+                                let owner = (stamp.id, tab.lineage());
+                                self.retire_old_clipboards(kind, owner);
+                            }
+                            Effect::Called { document: stamp.id, job: id, answer }
+                        }, Err(error) => Effect::Failed { job: id, error: error.into() } } }
                     } else { if let Some(host) = self.host.as_mut() { host.retire((session, answer)); } Effect::Stale(id) }
                 }
                 Err(error) => Effect::Failed { job: id, error },

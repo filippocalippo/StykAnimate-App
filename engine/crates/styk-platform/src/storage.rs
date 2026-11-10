@@ -270,11 +270,22 @@ fn lock_file(file: File, cancel: &Cancel) -> Result<File, FileError> {
         }
         #[cfg(test)]
         tests::observe_wait();
+        #[cfg(feature = "testing")]
+        testing::observe_wait();
         // SAFETY: this worker owns the event throughout the wait; cancellation wakes it immediately.
         if unsafe { WaitForSingleObject(event.as_raw_handle(), LOCK_RETRY_MS) } == WAIT_FAILED {
             return Err(io(std::io::Error::last_os_error()));
         }
     }
+}
+
+/// Per-worker observation for mounted cancellation tests. Absent from shipping builds.
+#[cfg(feature = "testing")]
+pub mod testing {
+    use std::{cell::RefCell, sync::mpsc::SyncSender};
+    thread_local! { static WAIT: RefCell<Option<SyncSender<()>>> = const { RefCell::new(None) }; }
+    pub fn observe_lock_wait(sender: SyncSender<()>) { WAIT.with(|slot| *slot.borrow_mut() = Some(sender)); }
+    pub(super) fn observe_wait() { WAIT.with(|slot| { if let Some(sender) = slot.borrow_mut().take() { let _ = sender.try_send(()); } }); }
 }
 
 impl Storage for LocalStorage {

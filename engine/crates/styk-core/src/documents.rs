@@ -280,6 +280,8 @@ impl Documents {
     pub fn active(&self) -> Option<&Document> { self.active.and_then(|id| self.get(id)) }
     /// Whether the shared clipboard of `kind` (`camera`, `figures`, ...) holds something to paste.
     pub fn has_clipboard(&self, kind: &str) -> bool { self.clipboards.contains_key(kind) }
+    /// Borrowed COW copy operands for a command's draw recipe. No second clipboard owner.
+    pub(crate) fn clipboard(&self, kind: &str) -> Option<&Value> { self.clipboards.get(kind).map(|c| &c.value) }
 
     fn can_switch(&self) -> Result<(), DocumentsError> {
         if self.host.as_ref().is_some_and(host::Host::blocks_switch) { return Err(DocumentsError::Busy); }
@@ -368,6 +370,13 @@ impl Documents {
             if let Some(host) = self.host.as_mut() { host.retire_value(old); }
         }
         if let Some((kind, owner)) = copied {
+            self.retire_old_clipboards(kind, owner);
+        }
+        self.sync_recovery();
+        Ok(result)
+    }
+
+    fn retire_old_clipboards(&mut self, kind: &str, owner: (DocumentId, u64)) {
             // A refused paste can leave a typed clipboard in any tab or parent scope. Once the
             // shared clipboard changes none of those old payloads is current, even if it is not
             // the last holder recorded by the wire handoff.
@@ -379,9 +388,6 @@ impl Documents {
                         && let Some(host) = self.host.as_mut() { host.retire(old); }
                 }
             }
-        }
-        self.sync_recovery();
-        Ok(result)
     }
 
     pub fn undo(&mut self, id: DocumentId) -> Result<CallAnswer, DocumentsError> { self.call(id, "undo", &[], &Value::Null) }
