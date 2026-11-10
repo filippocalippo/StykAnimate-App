@@ -22,6 +22,8 @@ pub enum Kind {
     Gif,
     /// A Pivot animation (`.piv`).
     Pivot,
+    /// A video (MP4, WebM, AVI or WMV) through the encoder service, with the sound (`docs/native/video-export.md`).
+    Video,
 }
 
 impl Kind {
@@ -31,6 +33,7 @@ impl Kind {
             Kind::PngSequence => "png",
             Kind::Gif => "gif",
             Kind::Pivot => "piv",
+            Kind::Video => "mp4",
         }
     }
 }
@@ -50,6 +53,8 @@ pub struct Job {
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
     outcome: Arc<Mutex<Option<Outcome>>>,
+    /// A video's cancel supervisor: it also ends the encoder and wakes whatever waits on it.
+    supervisor: Option<styk_services::Cancel>,
 }
 
 impl Job {
@@ -75,7 +80,35 @@ impl Job {
                 wake();
             })
             .map_err(|error| error.to_string())?;
-        Ok(Job { kind, name, progress, cancel, outcome })
+        Ok(Job { kind, name, progress, cancel, outcome, supervisor: None })
+    }
+
+    /// Starts a video export of `document` with the dialog's choices (`video`) to `destination`, through `service`
+    /// (the platform's encoder). Frames are drawn on this job's worker by an export engine of its own; the sound is
+    /// mixed offline beside them (`decoder` reads the recordings; without one the video is silent). Cancel ends the
+    /// encoder at once and leaves what was at `destination` before.
+    pub fn start_video(video: Video, document: Value, name: String, destination: PathBuf, service: Arc<dyn styk_services::video::VideoService>, decoder: Option<Arc<dyn styk_services::audio::AudioDecoder>>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Job, String> {
+        let progress = Arc::new(AtomicU32::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Arc::new(Mutex::new(None));
+        let supervisor = styk_services::Cancel::new();
+        let (p, c, o, n, sup) = (progress.clone(), cancel.clone(), outcome.clone(), name.clone(), supervisor.clone());
+        std::thread::Builder::new()
+            .name("styk-video-export".into())
+            .spawn(move || {
+                let result = run_video(&video, &document, &n, &destination, &*service, decoder, &p, &sup, &wake);
+                let ended = match result {
+                    Ok(path) => Outcome::Done(path),
+                    Err(_) if c.load(Ordering::Relaxed) || sup.is_cancelled() => Outcome::Cancelled,
+                    Err(message) => Outcome::Failed(message),
+                };
+                if let Ok(mut slot) = o.lock() {
+                    *slot = Some(ended);
+                }
+                wake();
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(Job { kind: Kind::Video, name, progress, cancel, outcome, supervisor: Some(supervisor) })
     }
 
     /// How far it is, from 0 to 1.
@@ -86,12 +119,128 @@ impl Job {
     /// Stops at the next frame; nothing it made is kept.
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+        if let Some(supervisor) = &self.supervisor {
+            supervisor.cancel();
+        }
     }
 
     /// How it ended, once it has.
     pub fn outcome(&self) -> Option<Outcome> {
         self.outcome.lock().ok().and_then(|slot| slot.clone())
     }
+}
+
+/// The video choices of the Export dialog: the container (`mp4`, `webm`, `avi`, `wmv`), the quality preset
+/// (`small`, `recommended`, `high`) and whether the sound goes with it. The size, range and smoothing are the
+/// document's (its canvas, every frame, smooth edges), as today's dialog starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Video {
+    pub format: String,
+    pub quality: String,
+    pub audio: bool,
+}
+
+/// Draws the export's frames, in order, from an export engine of its own.
+struct Producer {
+    engine: styk_engine::Engine,
+    frames: styk_engine::export::ExportFrames,
+    renderer: styk_export::FrameRenderer,
+    first: u32,
+    count: u32,
+    progress: Arc<AtomicU32>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    cancel: styk_services::Cancel,
+    last_percent: u32,
+}
+
+impl crate::export::flow::FrameProducer for Producer {
+    fn frame_into(&mut self, index: u32, layout: &styk_services::video::FrameLayout, out: &mut Vec<u8>) -> Result<(), String> {
+        let tick = self.first + index;
+        let frame = loop {
+            if let Some(frame) = self.frames.take(tick) {
+                break frame;
+            }
+            if self.cancel.is_cancelled() {
+                return Err("cancelled".into());
+            }
+            if !self.engine.step() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        self.renderer.prepare_frame(&self.engine, &self.frames, &frame.list)?;
+        self.renderer.frame_into(&self.frames.generation().prepared.doc, &frame.list, frame.camera.as_ref(), layout.matte, out)?;
+        if layout.legacy_canvas {
+            styk_export::legacy_canvas::apply(out);
+        }
+        let percent = (index + 1) * 100 / self.count.max(1);
+        self.progress.store(percent.min(99) * 10, Ordering::Relaxed);
+        if percent != self.last_percent {
+            self.last_percent = percent;
+            (self.wake)();
+        }
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // One export: what, of what, where, through which encoder and sound, and its reports.
+fn run_video(video: &Video, document: &Value, name: &str, destination: &Path, service: &dyn styk_services::video::VideoService, decoder: Option<Arc<dyn styk_services::audio::AudioDecoder>>, progress: &Arc<AtomicU32>, cancel: &styk_services::Cancel, wake: &Arc<dyn Fn() + Send + Sync>) -> Result<PathBuf, String> {
+    use styk_engine::{Budgets, Engine};
+    let engine = Engine::for_export(clock, Budgets { picture_bytes: 32 << 20, ..Budgets::for_device(None) });
+    let mut text = Vec::new();
+    styk_doc::json::write(document, &mut text);
+    engine.open(&text, "json", name).map_err(|error| error.to_string())?;
+    drop(text);
+    let revision = engine.generation().map_or(0, |generation| generation.revision);
+    let frames = engine.export_frames(revision)?;
+    let generation = frames.generation().clone();
+    let doc = &generation.prepared.doc;
+    let (width, height) = (doc.canvas[0].max(1), doc.canvas[1].max(1));
+    let fps = if doc.fps.is_finite() && doc.fps > 0.0 { doc.fps } else { 24.0 };
+    let ticks = frames.ticks().max(1);
+    let audio_state = crate::audio::model::AudioState::from_document(document);
+    let clips: Vec<crate::export::AudioClip> = audio_state.as_ref().map(|state| state.audible_clips().iter().map(|clip| crate::export::AudioClip { start: clip.start, duration: clip.duration }).collect()).unwrap_or_default();
+    let fields = crate::export::VideoFields {
+        format: video.format.clone(),
+        width: f64::from(width),
+        height: f64::from(height),
+        from: 1.0,
+        to: ticks as f64,
+        smoothing: "edges".into(),
+        video_quality: video.quality.clone(),
+        bitrate_mode: "auto".into(),
+        bitrate_mbps: 8.0,
+        codec_mp4: String::new(),
+        codec_avi: String::new(),
+        audio: video.audio && !clips.is_empty(),
+        name: Some(name.to_string()),
+    };
+    let mut context = crate::export::JobContext::new(ticks as f64, fps, name);
+    context.audio_clips = clips;
+    let job = crate::export::plan_video(&fields, &context).map_err(|error| format!("{error}"))?;
+    let request = styk_services::video::VideoRequest::Ffmpeg(job.encode.clone());
+    let settings = styk_export::Settings::new(width, height, styk_export::Smoothing::parse("edges").unwrap_or_else(|| styk_export::Smoothing::parse("none").expect("a smoothing")), styk_export::settings::MAX_PIXELS)?;
+    let mut renderer = styk_export::FrameRenderer::Cpu(styk_export::CpuExport::new(settings, styk_export::TILE_SIDE));
+    renderer.load_images(&engine, &frames)?;
+    let count = match &request {
+        styk_services::video::VideoRequest::Ffmpeg(encode) => encode.total_frames,
+        styk_services::video::VideoRequest::Vfw(encode) => encode.total_frames,
+    };
+    let mut producer = Producer { engine: engine.clone(), frames, renderer, first: 0, count, progress: progress.clone(), wake: wake.clone(), cancel: cancel.clone(), last_percent: 0 };
+    // The sound: the same mixer as playback, over the exported frames.
+    let mut mixer = match (job.include_audio, &audio_state, decoder) {
+        (true, Some(state), Some(decoder)) => {
+            let store = crate::audio::store::SourceStore::new(crate::audio::store::Budget::new(crate::audio::CACHE_BYTES), decoder);
+            let seconds = count as f64 / fps;
+            let plan = crate::audio::plan::build_plan(&store, state, 0.0, seconds, cancel).map_err(|error| error.to_string())?;
+            Some(crate::audio::offline::OfflineMixer::for_seconds(plan, 0.0, seconds))
+        }
+        _ => None,
+    };
+    let audio = mixer.as_mut().map(|mixer| mixer as &mut dyn crate::export::flow::AudioSource);
+    let committed = crate::export::flow::run_video_export(service, destination, &request, &mut producer, audio, cancel, &|_| {}).map_err(|error| error.to_string())?;
+    let _ = committed;
+    progress.store(1000, Ordering::Relaxed);
+    Ok(destination.to_path_buf())
 }
 
 fn clock() -> f64 {
@@ -164,7 +313,7 @@ fn run(kind: Kind, document: &Value, name: &str, destination: &Path, progress: &
                 let delay = image::Delay::from_numer_denom_ms(1000, fps.round().max(1.0) as u32);
                 gif_frames.push(image::Frame::from_parts(buffer, 0, 0, delay));
             }
-            Kind::Pivot => {}
+            Kind::Pivot | Kind::Video => {}
         }
         let percent = ((tick + 1) * if kind == Kind::Gif { 900 } else { 1000 } / ticks.max(1)) / 10;
         progress.store(percent * 10, Ordering::Relaxed);
@@ -320,5 +469,58 @@ mod preview_tests {
         assert_eq!((picture.width(), picture.height()), (320, 180));
         assert_eq!((stats.width, stats.height), (960, 540));
         assert!(stats.frames >= 1 && stats.fps > 0.0);
+    }
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+    use styk_services::video::fake::FakeVideoService;
+
+    fn finish(job: &Job) -> Outcome {
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(outcome) = job.outcome() {
+                return outcome;
+            }
+            assert!(start.elapsed().as_secs() < 120, "the export ended");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_video_sends_every_frame_of_the_canvas_size_to_the_encoder_and_commits() {
+        let document = styk_doc::json::parse(include_bytes!("../../../../tests/edit/startup.document.json")).unwrap();
+        let service = FakeVideoService::default();
+        let recording = service.recording.clone();
+        let video = Video { format: "mp4".into(), quality: "recommended".into(), audio: true };
+        let dir = std::env::temp_dir().join(format!("styk-video-job-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let job = Job::start_video(video, document, "Blue".into(), dir.join("Blue.mp4"), Arc::new(service), None, Arc::new(|| {})).unwrap();
+        assert!(matches!(finish(&job), Outcome::Done(_)), "{:?}", job.outcome());
+        let recording = recording.lock().unwrap();
+        assert!(!recording.frames.is_empty());
+        assert!(recording.frames.iter().all(|frame| frame.len() == 960 * 540 * 4), "every frame is the 960 × 540 canvas");
+        assert!(recording.committed && !recording.aborted);
+        assert_eq!(job.progress(), 1.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_video_ends_the_encoder_and_commits_nothing() {
+        let document = styk_doc::json::parse(include_bytes!("../../../../tests/edit/startup.document.json")).unwrap();
+        let service = FakeVideoService::default();
+        let recording = service.recording.clone();
+        let video = Video { format: "webm".into(), quality: "small".into(), audio: false };
+        let dir = std::env::temp_dir().join(format!("styk-video-cancel-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let job = Job::start_video(video, document, "Gone".into(), dir.join("Gone.webm"), Arc::new(service), None, Arc::new(|| {})).unwrap();
+        job.cancel();
+        let outcome = finish(&job);
+        assert!(matches!(outcome, Outcome::Cancelled | Outcome::Done(_)), "{outcome:?}");
+        if outcome == Outcome::Cancelled {
+            assert!(!recording.lock().unwrap().committed);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

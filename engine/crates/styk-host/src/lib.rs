@@ -550,6 +550,22 @@ impl Host {
         Ok(())
     }
 
+    /// Starts a video export of the project in front (MP4, WebM, AVI or WMV, with its sound) through the bundled
+    /// encoder, on a worker. Nothing waits: progress and the ending arrive as with every export.
+    #[cfg(windows)]
+    pub fn start_video_export(&mut self, video: styk_core::export::jobs::Video, destination: PathBuf) -> Result<(), String> {
+        if self.export.as_ref().is_some_and(|job| job.outcome().is_none()) {
+            return Err("an export is running".into());
+        }
+        let document = self.core.documents.active().ok_or("no project is open")?;
+        let name = document.project_name().to_string();
+        let tree = document.records().map_err(|error| error.to_string())?.clone();
+        let service: Arc<dyn styk_services::video::VideoService> = Arc::new(styk_platform::video::FfmpegVideoService::new(encoder()));
+        let decoder: Arc<dyn styk_services::audio::AudioDecoder> = Arc::new(styk_platform::audio::FfmpegAudioDecoder::native());
+        self.export = Some(styk_core::export::jobs::Job::start_video(video, tree, name, destination, service, Some(decoder), self.progress.wake())?);
+        Ok(())
+    }
+
     /// The export running or just ended.
     pub fn export(&self) -> Option<&styk_core::export::jobs::Job> {
         self.export.as_ref()
@@ -594,6 +610,16 @@ impl Host {
     pub fn camera_picture(&self) -> Option<styk_core::inspector::monitor::Picture> {
         self.monitor.as_ref().and_then(|monitor| monitor.latest())
     }
+}
+
+/// The bundled encoder: `STYK_FFMPEG`, else beside the program or in a development checkout's `build/video-encoder`,
+/// else `ffmpeg` on the path. No install or copy.
+#[cfg(windows)]
+fn encoder() -> PathBuf {
+    std::env::var_os("STYK_FFMPEG").map(PathBuf::from).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        exe.ancestors().skip(1).flat_map(|dir| [dir.join("ffmpeg.exe"), dir.join("video-encoder/ffmpeg.exe"), dir.join("build/video-encoder/ffmpeg.exe")]).find(|path| path.is_file())
+    }).unwrap_or_else(|| PathBuf::from("ffmpeg.exe"))
 }
 
 impl Host {

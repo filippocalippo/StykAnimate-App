@@ -38,7 +38,7 @@ impl Format {
 
     fn glyph(self) -> &'static str {
         match self {
-            Format::Video => "film",
+            Format::Video => "play",
             Format::Gif => "image",
             Format::PngSequence => "layers",
             Format::Pivot => "import",
@@ -57,10 +57,24 @@ impl Format {
     }
 }
 
-#[derive(Default)]
+/// The video's container, as today's Format select offers them.
+const CONTAINERS: [(&str, &str); 4] = [("mp4", "MP4"), ("webm", "WebM"), ("avi", "AVI"), ("wmv", "WMV")];
+/// The quality presets (`exportSheet.draft`, `great`, `max`): the request's `small`, `recommended`, `high`.
+const QUALITIES: [(&str, &str); 3] = [("small", "exportSheet.draft"), ("recommended", "exportSheet.great"), ("high", "exportSheet.max")];
+
 pub struct Local {
     pub format: Format,
     shown: Option<u32>,
+    /// The video's container, quality and sound.
+    pub container: &'static str,
+    pub quality: &'static str,
+    pub sound: bool,
+}
+
+impl Default for Local {
+    fn default() -> Self {
+        Local { format: Format::default(), shown: None, container: "mp4", quality: "recommended", sound: true }
+    }
 }
 
 pub fn open(s: &mut State) {
@@ -92,8 +106,7 @@ fn start(s: &mut State, tx: &mut Tx) {
     let kind = match s.shell.export.format {
         // The project file is the document host's own staged save, to a file the person picks.
         Format::Project => return s.send(Command::Run(CommandId::SaveAs)),
-        // Video needs the encoder service wired to a frame producer: said honestly, not pretended.
-        Format::Video => return super::ask_command(s, CommandId::ExportVideo),
+        Format::Video => return start_video(s, tx),
         Format::Gif => Kind::Gif,
         Format::PngSequence => Kind::PngSequence,
         Format::Pivot => Kind::Pivot,
@@ -108,6 +121,58 @@ fn start(s: &mut State, tx: &mut Tx) {
             }
         }
     });
+}
+
+/// A video: where to write it, then the job (frames on its worker, the bundled encoder, the sound mixed beside them).
+fn start_video(s: &mut State, tx: &mut Tx) {
+    let name = s.session.core().documents.active().map(|document| document.project_name().to_string()).unwrap_or_default();
+    let (container, quality, sound) = (s.shell.export.container, s.shell.export.quality, s.shell.export.sound);
+    let label = CONTAINERS.iter().find(|(id, _)| *id == container).map_or("MP4", |(_, label)| label);
+    let options = rune::FileDialogOptions { title: msg(s, &Msg::new("common.export")), file_name: Some(format!("{name}.{container}")), ..Default::default() }.filter(label, &[container]);
+    tx.save_file(options, move |s: &mut State, result, _tx: &mut Tx| {
+        if let Ok(Some(path)) = result {
+            let video = trial_shell::core::export::jobs::Video { format: container.to_string(), quality: quality.to_string(), audio: sound };
+            if let Err(error) = s.session.host_mut().start_video_export(video, path) {
+                s.session.host_mut().notify_failure(error);
+            }
+        }
+    });
+}
+
+/// A row of choices (`.ui-segmented`): the one chosen filled, each pressable.
+fn choices(key: &str, items: Vec<(String, bool, Box<dyn Fn(&mut State)>)>, p: &Palette) -> El {
+    let mut line = row().key(key.to_string()).h(34.0).padding(3.0).gap(2.0).radius(17.0).fill(c(p.surface_sunken));
+    for (index, (words, on, press)) in items.into_iter().enumerate() {
+        line = line.child(
+            row().key(format!("{key}-{index}")).h(28.0).grow(1.0).center().radius(14.0)
+                .fill(if on { c(p.surface_raised) } else { Color::TRANSPARENT })
+                .hover(if on { c(p.surface_raised) } else { c(p.surface_hover) })
+                .on_press(move |s: &mut State| press(s))
+                .child(text(words).font(LABEL).color(if on { c(p.text_1) } else { c(p.text_2) })),
+        );
+    }
+    line
+}
+
+/// The video's options under its choice: Format, Quality and Sound, as today's sheet names them.
+fn video_options(s: &State, p: &Palette) -> El {
+    let local = &s.shell.export;
+    let formats = CONTAINERS.iter().map(|(id, words)| {
+        let id: &'static str = id;
+        (words.to_string(), local.container == id, Box::new(move |s: &mut State| s.shell.export.container = id) as Box<dyn Fn(&mut State)>)
+    }).collect();
+    let qualities = QUALITIES.iter().map(|(id, key)| {
+        let id: &'static str = id;
+        (msg(s, &Msg::new(key)), local.quality == id, Box::new(move |s: &mut State| s.shell.export.quality = id) as Box<dyn Fn(&mut State)>)
+    }).collect();
+    let line = |words: String, control: El| row().gap(12.0).items_center().child(text(words).font(LABEL).color(c(p.text_2)).w(72.0)).child(control.grow(1.0));
+    let sound = local.sound;
+    let switch = row().key("export-sound").gap(10.0).items_center().on_press(|s: &mut State| s.shell.export.sound = !s.shell.export.sound)
+        .child(crate::properties::switch_view(sound, p));
+    col().gap(10.0).px(4.0)
+        .child(line(msg(s, &Msg::new("exportSheet.format")), choices("export-container", formats, p)))
+        .child(line(msg(s, &Msg::new("exportSheet.quality")), choices("export-quality", qualities, p)))
+        .child(line(msg(s, &Msg::new("exportSheet.sound")), switch))
 }
 
 pub fn view(s: &State, p: &Palette) -> El {
@@ -126,6 +191,9 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .child(text(msg(s, &Msg::new(format.words()))).font(LABEL).color(c(p.text_1)).grow(1.0))
                 .child(text(format.extension()).font(SMALL).color(c(p.text_3))),
         );
+    }
+    if chosen == Format::Video {
+        grid = grid.child(video_options(s, p));
     }
     let buttons = row().gap(8.0).items_center().child(el().grow(1.0))
         .child(row().key("export-cancel").h(36.0).px(16.0).center().radius(18.0).hover(c(p.surface_hover)).on_press(|s: &mut State| s.shell.page = super::Page::None).child(text(msg(s, &Msg::new("common.cancel"))).font(TITLE).color(c(p.text_1))))
