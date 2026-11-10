@@ -6,8 +6,10 @@
 //! the scroll, every edit. What stays here is what the hand is doing (a drag, a hover, a field being typed in).
 //! Rows are memoized by what they show, so a frame of playback rebuilds only the playhead and the time.
 
+mod audio;
 mod cards;
 mod header;
+mod popovers;
 mod sheet;
 
 pub fn header(s: &State, p: &trial_shell::look::Palette) -> rune::El {
@@ -42,7 +44,11 @@ pub fn size(s: &State) -> Option<[f64; 2]> {
     let dock = s.session.core().dock();
     let group = dock.layout().groups().into_iter().find(|group| group.tabs.get(group.active).is_some_and(|tab| tab.kind == "timeline"))?;
     let rect = dock.solution().groups.get(&group.id)?;
-    Some([rect.w, (rect.h - f64::from(crate::dock::HEADER)).max(0.0)])
+    let body = (rect.h - f64::from(crate::dock::HEADER)).max(0.0);
+    // The sound under the rows takes its share of the sheet: the rows are what is left.
+    let model = s.session.core().timeline().model();
+    let lane = if model.mode == TimelineMode::Advanced { f64::from(audio::height(model, body as f32)) } else { 0.0 };
+    Some([rect.w, (body - lane).max(0.0)])
 }
 
 /// `size` is the body's size in points: the core's geometry is told it, and answers which rows and frames fit.
@@ -60,8 +66,15 @@ pub enum Gesture {
     Scrub,
     /// A range of cells grows from where the press began.
     Select,
-    /// The selected keys follow the pointer: `by` frames, copied with Alt.
-    Move { by: i64, copy: bool },
+    /// The selected keys follow the pointer: `by` frames, copied with Alt; `scroll` is where the sheet was when it began.
+    Move { by: i64, copy: bool, scroll: f64 },
+    /// An exposure's end: the frames it will hold.
+    Resize { id: String, tick: u32, frames: u32 },
+    /// A clip of sound, to `start` seconds on the track at `row` (`None`: the drop row, a new track).
+    Clip { id: String, start: f64, row: Option<usize> },
+    /// A volume being scrubbed: a clip's or a track's.
+    ClipGain { id: String, gain: f64 },
+    TrackGain { id: String, gain: f64 },
     /// A layer's row follows the pointer to `to`.
     Layer { id: String, to: Option<usize>, moved: bool },
     /// A playback range handle (`first` is its left one).
@@ -93,8 +106,13 @@ pub struct Local {
     pub fps_open: bool,
     pub goto: TextEdit,
     pub goto_open: bool,
-    /// The audio lane is open under the rows.
-    pub audio: bool,
+    /// The popovers: the easing editor, the onion skin settings (and their More), the audio options.
+    pub easing: Option<popovers::EasingOpen>,
+    pub onion_open: bool,
+    pub onion_more: bool,
+    pub audio_options: bool,
+    /// The toolkit's copies of the cards' pictures, by the core's picture id (bounded).
+    pub pictures: std::cell::RefCell<std::collections::HashMap<u64, rune::Pixels>>,
     /// The card under the pointer in Simple mode.
     pub card_hover: Option<usize>,
 }
@@ -170,6 +188,19 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('a') => {
             s.run(CommandId::SelectAll);
+            return true;
+        }
+        // The frames' clipboard (`layer-timeline.mjs` `copySelection`, `cutSelection`, `pasteSelection`).
+        Key::Command('c') => {
+            edit(s, Edit::Copy);
+            return true;
+        }
+        Key::Command('x') => {
+            edit(s, Edit::Cut);
+            return true;
+        }
+        Key::Command('v') => {
+            edit(s, Edit::Paste);
             return true;
         }
         Key::Escape => {
@@ -267,4 +298,35 @@ pub mod profile {
         });
         out
     }
+}
+
+/// What the timeline shows over the window: the easing editor, the onion skin settings, the audio options.
+pub fn overlay(s: &State, p: &trial_shell::look::Palette) -> Vec<rune::El> {
+    let mut out = Vec::new();
+    if let Some(open) = &s.timeline_ui.easing {
+        out.push(popovers::easing(s, open, s.window, p));
+    }
+    if s.timeline_ui.onion_open {
+        out.push(popovers::onion(s, p));
+    }
+    if s.timeline_ui.audio_options && s.session.core().timeline().model().audio.open {
+        out.push(popovers::audio_options(s, p));
+    }
+    out
+}
+
+/// The toolkit's copy of a card's picture, uploaded once per picture; bounded to the cards a strip can show.
+pub fn picture(s: &State, thumbnail: &trial_shell::core::timeline::Thumbnail) -> rune::Pixels {
+    let mut cache = s.timeline_ui.pictures.borrow_mut();
+    if cache.len() > 160 {
+        cache.clear();
+    }
+    cache
+        .entry(thumbnail.id)
+        .or_insert_with(|| {
+            let pixels = rune::Pixels::new();
+            pixels.set(thumbnail.width, thumbnail.height, thumbnail.rgba.to_vec());
+            pixels
+        })
+        .clone()
 }

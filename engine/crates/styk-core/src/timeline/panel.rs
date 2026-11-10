@@ -16,6 +16,8 @@ use std::sync::Arc;
 use styk_doc::{Obj, Value};
 use styk_services::{SpawnError, Spawner, worker::Worker};
 mod edits;
+mod more;
+pub(super) use more::busy;
 #[cfg(test)]
 pub(super) use edits::display_for_tests;
 
@@ -103,6 +105,24 @@ pub struct Panel {
     queued: std::collections::VecDeque<Edit>,
     /// Simple mode brings the card on show into view once its cards arrive.
     reveal_card: bool,
+    /// The pictures of the cards, and the waveforms of the clips, each made on a lane of its own.
+    thumbnails: Option<super::thumbnails::Lane>,
+    waveforms: Option<crate::audio::waveform::Lane>,
+    /// A recording being read for Import audio: its job, and where it goes.
+    import: Option<Worker<ImportJob, Result<Value, Msg>>>,
+    importing: Option<(Option<String>, Option<f64>)>,
+    /// The pointer while a range or keys are dragged: where, whether the selection follows it, when last moved, and where
+    /// the drag began (the edge only scrolls toward where the pointer went).
+    edge: Option<([f64; 2], bool, u64, f64)>,
+    /// A recording read and waiting for a free session, with its track and start.
+    recording: Option<(Value, Option<String>, Option<f64>)>,
+    /// What a lane answered that the person must hear (an unreadable file).
+    notices: Vec<Msg>,
+}
+/// A recording to read into an audio asset (`audio-timeline.mjs` `importFile`).
+pub(super) struct ImportJob {
+    pub path: std::path::PathBuf,
+    pub id: String,
 }
 #[derive(Default)]
 struct Display {
@@ -128,8 +148,15 @@ impl Panel {
     pub fn start(&mut self, spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), SpawnError> {
         self.worker =
             Some(Worker::start(spawner, "styk timeline", |request: Request| project(request.identity, &request.records), wake.clone())?);
-        self.range_worker = Some(Worker::start(spawner, "styk timeline range", resolve_range, wake)?);
+        self.range_worker = Some(Worker::start(spawner, "styk timeline range", resolve_range, wake.clone())?);
+        self.waveforms = Some(crate::audio::waveform::Lane::start(spawner, wake.clone())?);
+        self.import = Some(Worker::start(spawner, "styk audio import", more::read_recording, wake)?);
         self.asked = None;
+        Ok(())
+    }
+    /// The cards' pictures: their own lane, with its own frame scheduler (`thumbnails.rs`).
+    pub fn start_thumbnails(&mut self, spawner: Arc<dyn Spawner>, clock: Arc<dyn styk_services::Clock>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), SpawnError> {
+        self.thumbnails = Some(super::thumbnails::Lane::start(spawner, clock, wake)?);
         Ok(())
     }
     pub fn set_audio(&mut self, audio: Result<crate::audio::AudioTransport, String>) {
@@ -163,6 +190,9 @@ impl Panel {
         [
             self.transport.deadline(),
             self.scrub.filter(|(x, _, origin)| self.model.geometry.edge_active(*x, *origin)).map(|(_, at, _)| at.saturating_add(16)),
+            self.edge.filter(|(point, _, _, origin)| self.model.geometry.edge_active(point[0], *origin)).map(|(_, _, at, _)| at.saturating_add(16)),
+            // A recording that was read is added at the next turn.
+            self.recording.as_ref().map(|_| 0),
         ]
         .into_iter()
         .flatten()
@@ -341,6 +371,7 @@ impl Panel {
         }
         self.model.selected = view.range().clone();
         self.model.selected_layers = view.layer_selection();
+        self.refresh_extras(documents, view);
         self.model.transport = self.transport.model.clone();
     }
     pub fn mode_changed(
@@ -530,6 +561,7 @@ impl Panel {
         self.model.tick = tick;
         self.model.geometry.reveal(tick, None, self.model.row_count, self.model.total);
         if self.scrub.is_some()
+            && self.model.audio.scrub_sound
             && let (Some(audio), Some(p)) = (&mut self.audio, &self.projection)
         {
             audio.scrub(&p.audio, tick / p.fps);
@@ -623,14 +655,34 @@ impl Panel {
                 Ok(())
             }
             Event::Edit(edit) => self.edit(edit, documents, view, session, stage),
-            Event::Wake { now } => self.wake(now, documents, session, stage).and_then(|()| self.drain(documents, view, session, stage)),
+            Event::Wake { now } => self.wake(now, documents, session, stage).and_then(|()| self.edge_step(now, documents, view, session, stage)).and_then(|()| self.drain(documents, view, session, stage)),
+            Event::EdgeDrag { point, origin, extend, now } => {
+                self.edge = point.map(|point| {
+                    if self.edge.is_none() {
+                        self.model.geometry.reset_edge();
+                    }
+                    (point, extend, self.edge.map_or(now, |(_, _, at, _)| at), origin)
+                });
+                Ok(())
+            }
             Event::Action { id, payload, now } => self.action(id, payload, now, documents, view, session, settings, stage),
         };
-        if let Err(message) = result {
+        // Nothing the timeline does is refused for being busy or answered with Preparing: an edit the document cannot take
+        // yet waits in the queue, and a press that lands on nothing (past the rows, before the first rows arrive) does
+        // nothing, silently.
+        let quiet = |message: &Msg| message.key == invalid().key || message.key == "app.preparing";
+        if let Err(message) = result.as_ref()
+            && !quiet(message)
+        {
+            effects.push(warning(message.clone()));
+        }
+        for message in std::mem::take(&mut self.notices) {
             effects.push(warning(message));
         }
         self.flush_sync();
-        if let Err(message) = self.flush_calls(documents) {
+        if let Err(message) = self.flush_calls(documents)
+            && !quiet(&message)
+        {
             effects.push(warning(message));
         }
         if self.audio_error && self.playing() {

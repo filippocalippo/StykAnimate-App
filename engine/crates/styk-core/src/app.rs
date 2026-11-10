@@ -143,6 +143,7 @@ impl Core {
         self.tools = Some(crate::tools::Tools::start(spawner.as_ref(), progress.wake())?);
         self.vfx.start(spawner.as_ref(), progress.wake())?;
         self.start_timeline(spawner.as_ref(), progress.wake())?;
+        self.timeline.start_thumbnails(spawner.clone(), clock.clone(), progress.wake())?;
         self.set_facts(Facts::start(spawner.as_ref(), progress.wake())?);
         self.runtime = Some(Runtime { spawner, clock, progress, published: None }); Ok(())
     }
@@ -864,6 +865,10 @@ impl Core {
         let choice = match result { Ok(choice) => Some(choice), Err(_) => { effects.push(warn(Msg::new("privacyUi.operationFailedPleaseTryAgain"))); None } };
         match self.pickers.answer(id, choice) {
             Ok(crate::file_actions::Answer::Document(request)) => effects.extend(self.file_request(request)),
+            Ok(crate::file_actions::Answer::Audio { path, track, start }) => {
+                use crate::timeline::{Edit, Event, audio::Edit as Audio};
+                effects.extend(self.timeline_event(Event::Edit(Edit::Audio(Audio::Import { path: Some(path), track, start }))));
+            }
             Ok(_) => {}
             Err(message) => effects.push(warn(message)),
         }
@@ -986,6 +991,11 @@ impl Core {
     fn timeline_event(&mut self, event: crate::timeline::Event) -> Vec<Effect> {
         use crate::timeline::{Event, Payload, Phase};
         let mut effects = Vec::new();
+        // Import audio with no file chosen yet: the picker first (`file_actions::Pickers::audio`).
+        if let Event::Edit(crate::timeline::Edit::Audio(crate::timeline::audio::Edit::Import { path: None, track, start })) = &event {
+            if let Some((id, request)) = self.pickers.audio(&self.presentation, track.clone(), *start) { effects.push(Effect::Dialog { id, request }); }
+            return effects;
+        }
         if let Event::Action { id, payload, now } = &event {
             self.now = *now;
             if *id == CommandId::ToggleAutoKey {
@@ -1262,6 +1272,11 @@ impl Core {
         if id.info().owner == Owner::Menu { return self.open_mark_menu(); }
         if id == CommandId::Cancel && self.vfx.cancellable() { return self.vfx.cancel(&mut self.documents, &mut self.session); }
         if id.info().owner == Owner::Vfx { return self.vfx_event(crate::vfx::Event::Action { id, payload: crate::vfx::Payload::None }); }
+        // Copy, Cut and Paste while the timeline has the keyboard are its frames' (`layer-timeline.mjs` `copySelection`).
+        if matches!(id, CommandId::Copy | CommandId::Cut | CommandId::Paste) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none() {
+            let edit = match id { CommandId::Copy => crate::timeline::Edit::Copy, CommandId::Cut => crate::timeline::Edit::Cut, _ => crate::timeline::Edit::Paste };
+            return self.timeline_event(crate::timeline::Event::Edit(edit));
+        }
         if id.info().owner == Owner::Timeline || (id == CommandId::Cancel && self.timeline.playing()) || (matches!(id, CommandId::SelectAll | CommandId::Cancel) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none()) {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
             return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });

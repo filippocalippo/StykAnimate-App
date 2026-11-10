@@ -99,6 +99,7 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
                             Value::truthy,
                         ),
                         tween: !matches!(key.get("interpolation").and_then(Value::as_str), Some("hold" | "constant")),
+                        easing: super::easing::Easing::of_key(&key),
                     })
                     .collect()
             })
@@ -131,7 +132,7 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             (&id, record.and_then(|r| r.get("name")).and_then(Value::as_str), locked, hidden, color, drawing, depth).hash(&mut hash);
             for e in &exposures {
-                (e.tick, e.end, e.empty, e.tween).hash(&mut hash);
+                (e.tick, e.end, e.empty, e.tween, e.easing).hash(&mut hash);
             }
             hash.finish()
         };

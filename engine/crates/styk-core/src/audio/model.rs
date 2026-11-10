@@ -28,6 +28,10 @@ pub struct Clip {
 
 #[derive(Clone, Debug)]
 pub struct Track {
+    /// The track's identity and name (`id`, `name`), and each clip's identity, in the order of `clips`.
+    pub id: Arc<str>,
+    pub name: String,
+    pub clip_ids: Vec<Arc<str>>,
     pub gain: f64,
     pub mute: bool,
     pub solo: bool,
@@ -40,6 +44,9 @@ pub struct Asset {
     pub id: Arc<str>,
     pub size: u64,
     pub duration: f64,
+    /// The file's name and the waveform stored with it (`peaks`: up to 4,096 values, 0 to 1, over its whole length).
+    pub name: String,
+    pub peaks: Arc<[f32]>,
     chunks: Vec<Value>,
 }
 
@@ -101,11 +108,15 @@ impl AudioState {
         let mut state = AudioState::default();
         for (key, asset) in audio.get("assets")?.as_obj()?.iter() {
             let chunks = asset.get("chunks")?.elements()?.iter().collect();
-            state.assets.push(Asset { id: Arc::from(&**key), size: num(asset.get("size"))? as u64, duration: num(asset.get("duration"))?, chunks });
+            let name = asset.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            let peaks = asset.get("peaks").and_then(Value::elements).map(|peaks| peaks.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_else(|| Arc::from(Vec::new()));
+            state.assets.push(Asset { id: Arc::from(&**key), size: num(asset.get("size"))? as u64, duration: num(asset.get("duration"))?, name, peaks, chunks });
         }
         for track in audio.get("tracks")?.elements()?.iter() {
             let mut clips = Vec::new();
+            let mut clip_ids = Vec::new();
             for clip in track.get("clips")?.elements()?.iter() {
+                clip_ids.push(Arc::from(clip.get("id").and_then(Value::as_str).unwrap_or_default()));
                 clips.push(Clip {
                     asset_id: Arc::from(clip.get("assetId")?.as_str()?),
                     start: num(clip.get("start"))?,
@@ -116,7 +127,9 @@ impl AudioState {
                     fade_out: num(clip.get("fadeOut"))?,
                 });
             }
-            state.tracks.push(Track { gain: num(track.get("gain"))?, mute: track.get("mute")?.as_bool()?, solo: track.get("solo")?.as_bool()?, clips });
+            let id = Arc::from(track.get("id").and_then(Value::as_str).unwrap_or_default());
+            let name = track.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            state.tracks.push(Track { id, name, clip_ids, gain: num(track.get("gain"))?, mute: track.get("mute")?.as_bool()?, solo: track.get("solo")?.as_bool()?, clips });
         }
         Some(state)
     }
