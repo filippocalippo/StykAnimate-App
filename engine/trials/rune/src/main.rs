@@ -11,6 +11,7 @@
 // No console window beside the program. Headless runs still print when started from a terminal that redirects output.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod backing;
 mod band;
 mod devtools;
 mod dock;
@@ -159,7 +160,6 @@ fn setup(s: &mut State, waker: rune::Waker) {
 }
 
 fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
-    tx.instant();
     if s.headless {
         std::thread::sleep(std::time::Duration::from_millis(12));
     }
@@ -222,9 +222,8 @@ fn on_key_up(s: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     // The theme follows the setting; "system" is the dark the app has today on a dark desktop.
     let p = shell::palette(s);
-    // Nothing in this window travels or fades on its own: a pan, a scrub, a resize and a press land on their frame.
-    cx.reduced_motion(true);
-    let mut root = el().key("root").w_full().h_full().fill(c(p.surface_field)).instant_changes();
+    let _ = cx;
+    let mut root = el().key("root").w_full().h_full().fill(c(p.surface_field));
     root = root.child(band::view(s, p));
     root = root.children(dock::view(s, p));
     // Over the docked window: the developer tools' overlay, then whatever the shell has open (Home, a menu, a dialog).
@@ -238,6 +237,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// Draws Rune's frame, with the stage's picture recorded at its slot.
 #[derive(Default)]
 struct Stage {
+    backing: Option<backing::Backing>,
     animating: bool,
     device: Option<rune::compose::DeviceKey>,
     gpu: u64,
@@ -253,6 +253,7 @@ impl Compositor<State> for Stage {
         if self.device != Some(key) {
             self.device = Some(key);
             self.gpu += 1;
+            self.backing = None;
         }
         let (device, queue, format, size) = (f.device, f.queue, f.format, f.size);
         let rt = &mut *f.rt;
@@ -264,6 +265,10 @@ impl Compositor<State> for Stage {
             surface.prepare(Place { origin: [f64::from(x), f64::from(y)], size: [f64::from(w), f64::from(h)], dpr: f64::from(scale) }, Gpu { id: self.gpu, device, queue, format });
         }
         self.animating = rt.state.session.animating();
+        if self.backing.as_ref().is_none_or(|backing| backing.format() != format) {
+            self.backing = Some(backing::Backing::new(device, format));
+        }
+        let backing = self.backing.as_ref();
         let clear = rt.clear_color();
         f.ui.prepare(device, queue, &mut rt.text.atlas, &rt.instances, size);
         f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
@@ -276,6 +281,13 @@ impl Compositor<State> for Stage {
             let width = (w * scale).min(site.size[0] as f32 - left);
             let height = (h * scale).min(site.size[1] as f32 - top);
             if width >= 1.0 && height >= 1.0 {
+                // The canvas's backing, read now and drawn in this pass: it can never be a frame behind the picture.
+                if let (Some(backing), Some([bx, by, bw, bh])) = (backing, surface.artboard()) {
+                    let (l, t) = ((left + bx as f32 * scale).max(left), (top + by as f32 * scale).max(top));
+                    let r = (left + (bx + bw) as f32 * scale).min(left + width);
+                    let b = (top + (by + bh) as f32 * scale).min(top + height);
+                    backing.draw(pass, [l, t, r - l, b - t]);
+                }
                 pass.set_viewport(left, top, width, height, 0.0, 1.0);
                 surface.present(pass);
             }

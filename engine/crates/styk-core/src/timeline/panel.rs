@@ -608,7 +608,11 @@ impl Panel {
         match (id, payload) {
             (Play | PlayPan, _) => {
                 if self.playing() {
-                    return self.finish(documents, session, stage);
+                    // Stopping only stops: the document hears where playback ended through the queued call, and
+                    // nothing here waits for it.
+                    self.settle(documents, session, stage)?;
+                    self.flush_sync();
+                    return Ok(());
                 }
                 if self.raster_export {
                     return Err(Msg::new("app.finishOrCancelTheExportBeforePlaying"));
