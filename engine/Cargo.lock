@@ -1509,6 +1509,7 @@ dependencies = [
  "styk-alloc",
  "styk-core",
  "styk-doc",
+ "styk-draw",
  "styk-drawing",
  "styk-edit",
  "styk-engine",

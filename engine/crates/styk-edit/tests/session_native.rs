@@ -123,3 +123,26 @@ fn native_worker_bake_restores_all_heads_when_commit_is_refused() {
     let empty = session.call_native("copySelection", &[], &Value::Null);
     assert!(empty.retired_clipboard.is_none()); assert_eq!(session.clipboard("figures").unwrap(), clipboard);
 }
+
+#[test]
+fn import_figure_runs_on_the_worker_as_the_same_one_undo_entry_as_the_synchronous_call() {
+    let report = json::parse(include_bytes!("../../../tests/edit/startup.document.json")).unwrap();
+    let state = r#"{"propertyChannels":true,"layerTimeline":true,"nextUid":2,"nextFrameIdentity":2,"selectedUid":1,"selectedUids":[1],"selectedJoint":-1}"#;
+    let asset = report.clone();
+    let options = parse(r#"{"position":{"x":120,"y":80}}"#);
+    let mut direct = Session::start(report.clone(), state).unwrap();
+    assert!(direct.requires_worker("importFigure", &[asset.clone(), options.clone()]), "a library insert never runs on the interface thread");
+    let synchronous = direct.call_native("importFigure", &[asset.clone(), options.clone()], &Value::Null);
+    assert!(synchronous.result.is_ok(), "{:?}", synchronous.result);
+    let mut worker = Session::start(report, state).unwrap().into_worker();
+    let mut checks = 0;
+    let answer = worker.call_native_long("importFigure", &[asset, options], &Value::Null, &mut || { checks += 1; Ok(()) }, || Ok(()));
+    assert!(answer.is_ok(), "the worker answers a layer-sheet document too: {:?}", answer.as_ref().err());
+    assert!(checks > 0, "the worker observes cancellation");
+    let mut session = worker.into_session();
+    assert_eq!(json::to_string(session.report()), json::to_string(direct.report()), "the same stored document");
+    assert_eq!(session.view().history, direct.view().history);
+    assert_eq!(session.view().history.undo, 1, "one undo entry");
+    session.call_native("undo", &[], &Value::Null).result.unwrap();
+    assert_eq!(session.view().history.undo, 0);
+}

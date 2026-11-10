@@ -61,6 +61,7 @@ pub mod storage;
 #[cfg(windows)]
 pub mod recovery;
 pub mod memory;
+pub mod images;
 
 pub mod shell;
 pub mod shell_check;

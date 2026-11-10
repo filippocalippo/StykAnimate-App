@@ -15,7 +15,7 @@ use styk_engine::document::{OpenOptions, OpenSource, OpenedDocument};
 mod host;
 pub use crate::identity::drop_index;
 pub mod recovery;
-pub use host::{CloseChoice, Dispatch, Effect, HostError, HostOptions, JobId, PromptId, Request};
+pub use host::{CloseChoice, Dispatch, Effect, HostError, HostOptions, Insert, InsertStamp, JobId, PromptId, Request};
 use styk_services::files::FileTarget;
 
 /// Today's project-tab limit (`src/project-tabs.mjs`).

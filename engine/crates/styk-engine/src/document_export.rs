@@ -207,3 +207,46 @@ fn take_original(document: &mut Value) -> Option<std::sync::Arc<[u8]>> {
 pub fn format_of(name: &str) -> Option<Format> {
     Format::parse(name)
 }
+
+/// A Library asset made from figures of the open document (Add selection, HO-064): today's `libraryKind` picks the file
+/// (`.stykmov` for one movieclip, else `.stkz`), and the asset's name is the document's own (`_styk.name`).
+#[derive(Debug)]
+pub struct LibraryAsset {
+    pub bytes: Vec<u8>,
+    pub kind: Kind,
+    /// One movieclip: a `.stykmov`.
+    pub movieclip: bool,
+    /// Several figures: a figure set (`libraryKind: "set"`).
+    pub set: bool,
+    pub name: String,
+}
+
+impl Engine {
+    /// The Library asset of `figure` at `revision` (which the engine must hold), written as its container. On a worker.
+    pub fn export_library_asset(&self, revision: u64, figure: &styk_edit::export::FigureRequest, cancel: &dyn Fn() -> bool) -> Result<LibraryAsset, DocumentExportError> {
+        let (tree, loader, prepared) = {
+            let store = self.inner.store.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let prepared = store.prepared.clone().ok_or(DocumentExportError::Stale)?;
+            if store.revision != revision { return Err(DocumentExportError::Stale); }
+            (store.tree.clone(), store.loader.clone(), prepared)
+        };
+        let run = |format: Format| styk_edit::export::export_document(&tree, &loader, &prepared, &Request { format, name: None, figure: figure.clone() }, &Hold { cancel })
+            .map(|exported| exported.document)
+            .map_err(|error| match error {
+                styk_edit::EditError::Invalid(message) if message == styk_edit::export::CANCELLED => DocumentExportError::Cancelled,
+                styk_edit::EditError::Invalid(message) => DocumentExportError::Refused(message),
+                styk_edit::EditError::Unported(feature) => DocumentExportError::Unported(feature),
+            });
+        let document = run(Format::Stkz)?;
+        let kind_of = |document: &Value| document.path(&["_styk", "libraryKind"]).and_then(Value::as_str).unwrap_or("figure").to_string();
+        let library_kind = kind_of(&document);
+        let (document, kind) = if library_kind == "movieclip" { (run(Format::Stykmov)?, Kind::Stykmov) } else { (document, Kind::Stkz) };
+        drop((tree, loader, prepared));
+        let name = document.path(&["_styk", "name"]).and_then(Value::as_str).unwrap_or("").to_string();
+        let written = crate::save::save_figure_file(&document, kind, &cancel).map_err(|error| match error {
+            SaveError::Cancelled => DocumentExportError::Cancelled,
+            other => DocumentExportError::Save(other),
+        })?;
+        Ok(LibraryAsset { bytes: written.bytes, kind, movieclip: library_kind == "movieclip", set: library_kind == "set", name })
+    }
+}

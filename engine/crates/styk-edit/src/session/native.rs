@@ -70,6 +70,8 @@ impl Session {
             "@timeline" | "@vfx" | "@inspectorPaint" | "updateBuilderSegmentStyle" | "replaceFigureColor" => true,
             // Today's `assignFiguresToLayerAsync`: the sheet planner samples the whole animation, with a Cancel.
             "assignFiguresToLayer" => true,
+            // Decoding a library file's figures into the scene grows with the file (D7): the Library and imports run it here.
+            "importFigure" => true,
             "bakeMovieclip" | "bakeMovieclipBegin" | "bakeMovieclipSample" | "bakeMovieclipPublish" | "bakeMovieclipCancel"
             | "restartMovieclip" | "removeMovieclipRestart" | "breakApartMovieclip"
             | "addMovieclipToNextKeyframes" | "placeMovieclip" | "splitMovieclip" => true,
@@ -264,7 +266,9 @@ impl super::WorkerSession {
                 if matches!(method, "@inspectorPaint" | "updateBuilderSegmentStyle" | "replaceFigureColor") {
                     return paint_call(editor, method, args, &mut checked);
                 }
-                if editor.sheet() || method == "bakeMovieclip" {
+                if method == "importFigure" {
+                    editor.call_worker_checked(method, &Value::array(args.to_vec()), &mut checked)
+                } else if editor.sheet() || method == "bakeMovieclip" {
                     let source = editor.clock.clone();
                     let clock = &|| source.as_ref().map_or(0.0, |clock| clock());
                     let mut worker = crate::movieclip_planning::TimelineWorker { max_source_bytes: usize::MAX, check: &mut checked, progress: &mut |_| {}, clock };

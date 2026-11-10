@@ -321,6 +321,8 @@ impl Panel {
         view.set_apply_range(false);
         Ok(())
     }
+    /// Pauses playback for another owner's edit (the Library's insert pauses first, as today's `pause()`).
+    pub fn pause_playback(&mut self) { if self.playing() { self.pause(); } }
     fn pause(&mut self) {
         self.transport.pause();
         self.audio_job = None;

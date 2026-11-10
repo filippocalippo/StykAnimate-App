@@ -80,6 +80,10 @@ pub struct Core {
     /// The palettes' storage lane, and the store version its newest snapshot holds.
     palette_store: Option<crate::color_picker::persistence::Persistence>,
     palette_saved: u64,
+    /// The Library panel's My library (`docs/native/plans/L1.md`).
+    library: crate::library::Panel,
+    /// `QuitReady` waits for the Library's write in flight (`docs/native/recovery.md`).
+    library_quit_held: bool,
 }
 
 impl Default for Core {
@@ -104,8 +108,27 @@ impl Default for Core {
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
             color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
+            library: crate::library::Panel::default(),
+            library_quit_held: false,
         }
     }
+}
+
+/// The Library panel's view of the rest of the core while it handles an event.
+macro_rules! library_cx {
+    ($core:ident) => {
+        crate::library::Cx {
+            documents: &$core.documents,
+            presentation: &$core.presentation,
+            now: $core.now,
+            building: $core.dock.workspace() == crate::layout::Workspace::Rig,
+            visible: $core.dock.solution().visible.contains(&crate::layout::PanelId::new("library")),
+            overlay_open: $core.overlays.top().is_some(),
+            overlays: $core.overlays.stack().entries().iter().map(|entry| entry.id).collect(),
+            revision: $core.documents.active().and_then(|document| document.view().ok().map(|view| (document.id(), view.revision))),
+            published: $core.documents.published().map(|(document, revision, _)| (document, revision)),
+        }
+    };
 }
 
 fn warn(message: Msg) -> Effect {
@@ -258,7 +281,7 @@ impl Core {
     fn input_fenced(&self) -> bool { self.documents.edits_locked() || self.session_end_expired() }
     pub fn next_deadline(&self) -> Option<u64> {
         if self.input_fenced() { return [self.overlay_deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(), self.vfx.deadline()].into_iter().flatten().min(); }
-        [self.overlay_deadline(), self.timeline.deadline(), self.inspector.deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(), self.vfx.deadline(),
+        [self.overlay_deadline(), self.timeline.deadline(), self.inspector.deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(), self.vfx.deadline(), self.library.deadline(),
             ((!self.command_queue.is_empty() || self.settings_mode_pending) && !self.activity().operation).then_some(self.now)].into_iter().flatten().min()
     }
     /// Shared barrier used by the document host before save, scope changes, close, quit and session end.
@@ -305,6 +328,24 @@ impl Core {
                 let stage = self.stage();
                 self.timeline.completed(&self.documents, stage.as_deref(), result.is_ok());
                 if let Err(message) = result { self.show_notices(&[warn(message)]); }
+                Some(DocumentEffect::None)
+            }
+            // A Library insert's answer: its events reach the dispatch record whatever the result.
+            DocumentEffect::Inserted { token, answer, .. } => {
+                let result = self.session.take(*answer).map(|_| ()).map_err(crate::i18n::Label::Msg);
+                let now = self.now;
+                self.library.insert_done(token, result, now);
+                Some(DocumentEffect::None)
+            }
+            DocumentEffect::LibraryExported { token, result } => {
+                let cx = library_cx!(self);
+                self.library.exported(token, result, &cx);
+                Some(DocumentEffect::None)
+            }
+            DocumentEffect::InsertFailed { token, error, answer } => {
+                let message = match answer { Some(answer) => self.session.take(*answer).err().map(crate::i18n::Label::Msg), None => None };
+                let now = self.now;
+                self.library.insert_done(token, Err(message.unwrap_or_else(|| crate::library::refusal_label(&error))), now);
                 Some(DocumentEffect::None)
             }
             effect @ (DocumentEffect::Failed { .. } | DocumentEffect::Cancelled(_) | DocumentEffect::Stale(_)) => {
@@ -421,6 +462,81 @@ impl Core {
     }
 
     /// The recovery views: the offer, the chooser and the close prompt.
+    /// The Library panel: its views read `library().model()`.
+    pub fn library(&self) -> &crate::library::Panel { &self.library }
+    /// Starts the Library's lanes on the platform's store root and services (`styk_platform::shell::library_root`).
+    pub fn start_library(&mut self, services: crate::library::lanes::Services) -> Result<(), styk_services::SpawnError> {
+        let Some(runtime) = &self.runtime else { return Err(styk_services::SpawnError("the runtime is not started".into())) };
+        let (spawner, wake) = (runtime.spawner.clone(), runtime.progress.wake());
+        self.library.start(spawner.as_ref(), services, wake)
+    }
+    fn library_event(&mut self, event: crate::library::Event) -> Vec<Effect> {
+        let cx = library_cx!(self);
+        let mut effects = self.library.update(event, &cx);
+        effects.extend(self.library_asks());
+        effects
+    }
+    /// What the Library asked for: an insert's barrier and stamp, a documents request, a menu, a command, a toast.
+    fn library_asks(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for _ in 0..crate::library::MAX_QUEUED {
+            let asks = self.library.take_asks();
+            if asks.is_empty() { break; }
+            for ask in asks {
+                match ask {
+                    crate::library::Ask::Insert { path, name, at } => {
+                        // `insert`: pause, finish the current edit, then read where it lands.
+                        if !self.finish_panels(&mut effects) { effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))); continue; }
+                        self.timeline.pause_playback();
+                        let position = at.and_then(|point| self.stage().and_then(|stage| stage.window_to_document(point)));
+                        let stamp = self.documents.active().and_then(|document| {
+                            let view = document.view().ok()?;
+                            let layer = crate::inspector::facts::active_layer(document.records().ok()?);
+                            Some(crate::documents::InsertStamp { document: document.id(), revision: view.revision, tick: view.tick, layer })
+                        });
+                        let cx = library_cx!(self);
+                        self.library.begin_insert(path, name, position, stamp, &cx);
+                    }
+                    crate::library::Ask::Request(request) => match self.dispatch_document(request) {
+                        Ok(effect) => effects.extend(self.document_effect(&effect)),
+                        Err((error, request)) => self.library.refused(error, request, self.now),
+                    },
+                    crate::library::Ask::Menu(event) => { let now = self.overlays.now(); effects.extend(self.overlay_event(event, now)); }
+                    crate::library::Ask::Run(id) => effects.extend(self.run(id)),
+                    crate::library::Ask::Notice(message) => effects.push(warn(message)),
+                    crate::library::Ask::Save => {
+                        // `save`: pause, finish the current edit, then read what is selected where.
+                        if !self.finish_panels(&mut effects) { effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))); continue; }
+                        self.timeline.pause_playback();
+                        let stamp = self.documents.active().and_then(|document| {
+                            let view = document.view().ok()?;
+                            Some(crate::library::SaveStamp { document: document.id(), revision: view.revision, uids: view.selection.uids.iter().map(|uid| f64::from(*uid)).collect(), tick: view.tick })
+                        });
+                        let cx = library_cx!(self);
+                        self.library.begin_save(stamp, &cx);
+                    }
+                    crate::library::Ask::Dialog { targets, initial } => {
+                        use crate::focus::{FocusArea, FocusTarget, TargetKind};
+                        let before: Vec<u64> = self.overlays.stack().entries().iter().map(|entry| entry.id).collect();
+                        let targets = targets.into_iter().map(|id| if id == crate::library::model::ids::DIALOG_NAME {
+                            FocusTarget::new(id.0, FocusArea::Panels, TargetKind::TextEntry)
+                        } else { FocusTarget::new(id.0, FocusArea::Panels, TargetKind::Control) }).collect();
+                        let now = self.overlays.now();
+                        effects.extend(self.overlay_event(crate::overlay::host::Event::OpenOverlay { kind: crate::overlay::Kind::Dialog, guarded: false, targets, initial: Some(initial) }, now));
+                        let opened = self.overlays.stack().entries().iter().map(|entry| entry.id).find(|id| !before.contains(id));
+                        if let Some(id) = opened { self.library.dialog_opened(id); }
+                    }
+                    crate::library::Ask::Close(id) => { let now = self.overlays.now(); effects.extend(self.overlay_event(crate::overlay::host::Event::CloseOverlay(id), now)); }
+                    crate::library::Ask::Ring(on) => {
+                        let kind = on.then_some(crate::overlay::host::Animation::Spinner);
+                        let now = self.overlays.now();
+                        effects.extend(self.overlay_event(crate::overlay::host::Event::Animate { id: crate::library::LOADING_RING, kind }, now));
+                    }
+                }
+            }
+        }
+        effects
+    }
     pub fn recovery(&self) -> &crate::recovery::Panel {
         &self.recovery
     }
@@ -452,7 +568,24 @@ impl Core {
             // A conflicting dialog must release the documents host's save continuation.
             effects.extend(self.file_request(crate::documents::Request::SaveTarget { prompt: *prompt, target: None }));
         }
-        effects.extend(self.refresh()); effects
+        effects.extend(self.refresh());
+        self.library_quit(effects)
+    }
+
+    /// The Library joins the one quit order: when documents grant `QuitReady` its fence closes (nothing new starts) and
+    /// `QuitReady` waits, without a deadline, for the write in flight to answer; at session end the write is cancelled
+    /// instead and nothing waits. A held `QuitReady` goes out from the wake that finds the Library idle.
+    fn library_quit(&mut self, mut effects: Vec<Effect>) -> Vec<Effect> {
+        if effects.contains(&Effect::QuitReady) {
+            if self.session_end_requested() { self.library.abandon(); } else { self.library.fence(); }
+            if !self.library.idle() { effects.retain(|effect| *effect != Effect::QuitReady); self.library_quit_held = true; }
+        }
+        if self.library_quit_held && (self.library.idle() || self.session_end_requested()) {
+            if self.session_end_requested() { self.library.abandon(); }
+            self.library_quit_held = false;
+            effects.push(Effect::QuitReady);
+        }
+        effects
     }
 
     pub fn request_quit(&mut self) -> Vec<Effect> {
@@ -472,7 +605,8 @@ impl Core {
 
     /// Run before polling worker replies, including replies queued at the deadline.
     pub fn session_end_tick(&mut self, now: std::time::Duration) -> Vec<Effect> {
-        self.recovery.session_end_tick(now, &mut self.documents)
+        let effects = self.recovery.session_end_tick(now, &mut self.documents);
+        self.library_quit(effects)
     }
 
     /// Called once on a host wake, after its bounded poll, never from refresh or view.
@@ -481,7 +615,7 @@ impl Core {
         let mut effects = self.recovery.progress(&mut self.documents, &mut self.overlays, &mut self.focus, &mut document_effects);
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         if let Some(request) = self.file_waiting.take() { effects.extend(self.file_request(request)); }
-        effects
+        self.library_quit(effects)
     }
 
     /// The shared notice effect reaches the existing bounded stage-message owner.
@@ -501,6 +635,10 @@ impl Core {
         self.sync_stage();
         self.timeline.refresh(&self.documents, &mut self.view, &self.settings);
         let _ = self.documents.set_auto_key(self.settings.animation().timeline_mode == crate::settings::TimelineMode::Advanced && self.settings.view().auto_key);
+        let selection = self.documents.active().and_then(|document| document.view().ok().map(|view| view.selection.uids.len())).unwrap_or(0);
+        let seeking = self.timeline.playing();
+        let cx = library_cx!(self);
+        self.library.refresh(&cx, selection, seeking);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
         self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
         let stage_view = self.stage().and_then(|s| s.view()).unwrap_or_default();
@@ -511,6 +649,7 @@ impl Core {
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         effects.extend(self.refresh_color_picker());
         self.sync_palettes();
+        effects.extend(self.library.take_view_effects());
         effects
     }
 
@@ -590,7 +729,9 @@ impl Core {
                     let mut effects = self.settings_event(crate::settings::Event::Wake { now });
                     effects.extend(self.vfx.maintenance(crate::vfx::Event::Wake { now }));
                     effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
-                    effects
+                    // The Library's write in flight is maintenance too: its receipt releases a held QuitReady.
+                    self.library.drain();
+                    self.library_quit(effects)
                 }
                 _ => Vec::new(),
             };
@@ -684,9 +825,11 @@ impl Core {
                 let effects = self.dock.handle(event, now);
                 self.dock_effects(effects)
             }
+            Command::Library(event) => self.library_event(event),
         };
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
-        effects.extend(self.refresh()); effects
+        effects.extend(self.refresh());
+        self.library_quit(effects)
     }
     pub fn file_pending(&self) -> bool { self.pickers.pending() || self.file_waiting.is_some() || self.documents.operations_pending() }
 
@@ -735,6 +878,10 @@ impl Core {
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
         effects.extend(self.vfx_event(crate::vfx::Event::Wake { now }));
         effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
+        let selection = self.documents.active().and_then(|document| document.view().ok().map(|view| view.selection.uids.len())).unwrap_or(0);
+        effects.extend(self.library.tick(now, selection));
+        effects.extend(self.library_asks());
+        let mut effects = self.library_quit(effects);
         if self.documents.active().is_none_or(|d| d.view().is_ok()) {
             if let Some((identity, command)) = self.deferred.take() {
                 if identity == self.active_identity() { effects.extend(self.dispatch(command)); }
@@ -760,10 +907,19 @@ impl Core {
         if chord.key == "AltRight" && chord.ctrl && chord.alt { self.alt_graph = true; }
         chord.alt_graph |= self.alt_graph;
         use crate::shortcuts::{Scope, Input, Press};
-        let scopes = match self.focus.area() { Some(crate::focus::FocusArea::Timeline) => vec![if self.settings.animation().timeline_mode == crate::settings::TimelineMode::Simple { Scope::Simple } else { Scope::Timeline }], Some(crate::focus::FocusArea::Stage) => vec![Scope::Canvas], _ => Vec::new() };
+        // Keys in the Library panel never reach the global hotkeys (its container stops them); on the card grid the
+        // Library scope answers (Enter, F2, Delete, Shift+F10, the context-menu key).
+        let library = self.focus.focused().filter(|id| crate::library::model::ids::owns(*id));
+        let scopes = match self.focus.area() {
+            _ if library.is_some() => if library == Some(crate::library::model::ids::GRID) { vec![Scope::Library] } else { Vec::new() },
+            Some(crate::focus::FocusArea::Timeline) => vec![if self.settings.animation().timeline_mode == crate::settings::TimelineMode::Simple { Scope::Simple } else { Scope::Timeline }],
+            Some(crate::focus::FocusArea::Stage) => vec![Scope::Canvas],
+            _ => Vec::new(),
+        };
+        let in_library = library.is_some();
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel));
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel) });
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -1053,6 +1209,12 @@ impl Core {
                 effects.extend(self.dock_effects(asked));
                 return effects;
             }
+            Owner::Library => {
+                let cx = library_cx!(self);
+                effects.extend(self.library.run(id, &cx));
+                effects.extend(self.library_asks());
+                return effects;
+            }
             Owner::Focus => {
                 self.focus.set_regions(self.dock.regions());
                 effects.extend(self.focus.cycle_area(id == CommandId::FocusNextRegion).map(Effect::FocusTarget));
@@ -1077,7 +1239,7 @@ impl Core {
                 effects.push(Effect::NotAvailable(id));
                 return effects;
             }
-            Owner::Dock | Owner::Focus | Owner::Files | Owner::Menu => return effects,
+            Owner::Dock | Owner::Focus | Owner::Files | Owner::Menu | Owner::Library => return effects,
         };
         match result {
             Ok(()) => effects.push(Effect::RequestFrame),

@@ -126,3 +126,22 @@ fn a_sketch_is_drawn_on_transparency_or_on_the_documents_own_background() {
     assert_eq!(fill_alpha(None), 255, "the document's own white background");
     assert_eq!(preview.sample(0.0, clock).list.prims[0].color >> 24, 0, "sample is the transparent one");
 }
+
+#[test]
+fn a_library_preview_stops_inside_one_frame_and_between_its_samples_when_told() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let bytes = std::fs::read(repository("engine/tests/containers/movieclip-motion.stykmov")).unwrap();
+    assert!(LibraryPreview::open_until(&bytes, "stykmov", &|| true).unwrap().is_none(), "nothing decoded once stopped");
+    let mut preview = LibraryPreview::open_until(&bytes, "stykmov", &|| false).unwrap().expect("opened");
+    // One frame asks many times: inside evaluation, geometry and the nested clips, not only before and after.
+    let checks = AtomicUsize::new(0);
+    preview.frame_until(0.0, &|| { checks.fetch_add(1, Ordering::SeqCst); false }).expect("drawn");
+    assert!(checks.load(Ordering::SeqCst) > 3, "checked inside the frame's work: {}", checks.load(Ordering::SeqCst));
+    // Told to stop after its first check, the frame stops inside its work.
+    let asked = AtomicUsize::new(0);
+    assert!(preview.frame_until(0.0, &|| asked.fetch_add(1, Ordering::SeqCst) >= 1).is_none());
+    assert!(asked.load(Ordering::SeqCst) >= 2);
+    assert!(preview.begin_until(&clock, &|| true).is_none(), "fitting gives up");
+    assert!(preview.poster_until(&|| true).is_none());
+    assert!(preview.begin_until(&clock, &|| false).is_some_and(|samples| !samples.is_empty()), "the same file still fits afterwards");
+}

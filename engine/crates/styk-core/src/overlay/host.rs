@@ -581,6 +581,8 @@ impl Host {
                 .fold(now.saturating_add(16), u64::min));
         }
     }
+    /// Whether the animation keyed `id` runs (a looping one runs until it is stopped).
+    pub fn animating(&self, id: u64) -> bool { self.animations.iter().any(|(key, _, _)| *key == id) }
     pub fn phase(&self, id: u64) -> f32 {
         self.animations.iter().find(|(key, _, _)| *key == id).map_or(1.0, |(_, kind, start)| {
             let elapsed = self.now.saturating_sub(*start);

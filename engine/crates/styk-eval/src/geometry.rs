@@ -1342,7 +1342,7 @@ pub fn build_remembering_plain_over(doc: &Document, frame: &Frame, memory: &mut 
     build_core(doc, frame, None, Measure::Off, true, Some(memory), Some(previous))
 }
 
-/// Worker build carrying cancellation into nested clips.
+/// [`build`] carrying cancellation into every object, join level and nested clip: `None` once `cancelled` answers true.
 pub fn build_cancellable(doc: &Document, frame: &Frame, cancelled: &(dyn Fn() -> bool + Sync)) -> Option<Scene> {
     build_core_checked(doc, frame, None, Measure::Off, true, None, None, cancelled)
 }
