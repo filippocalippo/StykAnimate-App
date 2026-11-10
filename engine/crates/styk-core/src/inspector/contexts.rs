@@ -379,7 +379,7 @@ fn camera(document: &Document, records: &Value, frame: &Value, inputs: &Inputs<'
         })]),
     ];
     if motion {
-        sections.push(section("motion", None, vec![Row::Slot(Slot::CameraMotion)]));
+        sections.extend(motion_sections(records, inputs.panel.motion.as_deref()));
     } else {
         sections.push(
             section("transform", Some(msg("inspectorView.transform")), vec![grid(vec![
@@ -468,10 +468,167 @@ fn layer(records: &Value) -> Inspector {
         quick: None,
         sections: vec![
             section("layer", Some(msg("inspectorView.layer")), vec![grid(vec![Row::Text(TextRow { key: TextKey::LayerName, label: msg("common.name"), description: msg("inspectorView.layerName"), value: name.clone(), max_chars: Some(160), span: true, disabled: false })])]),
-            // Bare, edge to edge (`inspector-bare`), as today: the camera-motion chunk draws it.
-            section("parallax", None, vec![Row::Slot(Slot::Parallax)]),
+            parallax(records, &id),
         ],
     }
+}
+
+/// A layer's Parallax (`parallaxView`): the switch in its title, then the preset, Set reference, X and Y in percent and
+/// whether they move together. Read from the layer (`_styk.layers.byId[id].parallax`), today's defaults when it has none.
+fn parallax(records: &Value, id: &str) -> Section {
+    let layer = records.path(&["_styk", "layers", "byId", id]);
+    let stored = layer.and_then(|layer| layer.get("parallax"));
+    let locked = layer.and_then(|layer| layer.get("locked")).and_then(Value::as_bool).unwrap_or(false);
+    let enabled = stored.and_then(|p| p.get("enabled")).and_then(Value::as_bool).unwrap_or(false);
+    let linked = stored.and_then(|p| p.get("linked")).and_then(Value::as_bool).unwrap_or(true);
+    let x = stored.and_then(|p| num(p.get("x"))).unwrap_or(1.0);
+    let y = stored.and_then(|p| num(p.get("y"))).unwrap_or(1.0);
+    const PRESETS: [(&str, f64, &str); 4] = [("0.15", 0.15, "cameraMotionUi.distant"), ("0.45", 0.45, "cameraMotionUi.background"), ("1", 1.0, "cameraMotionUi.normal"), ("1.4", 1.4, "cameraMotionUi.foreground")];
+    let preset = PRESETS.iter().find(|(_, value, _)| linked && (*value - x).abs() < 1e-9).map(|(id, _, _)| Arc::<str>::from(*id));
+    let mut options: Vec<SelectOption> = PRESETS.iter().map(|(id, _, key)| SelectOption { value: Arc::from(*id), label: Label::key(key), disabled: false }).collect();
+    if preset.is_none() {
+        options.insert(0, SelectOption { value: Arc::from("custom"), label: Label::key("cameraMotionUi.custom"), disabled: true });
+    }
+    let mut rows = Vec::new();
+    if enabled {
+        let mut reference = Button { action: Action::Panel(PanelAction::ParallaxReference), icon: Some("center"), label: msg("cameraMotionUi.setReferenceFromCurrentFrame"), text: false, outline: false, tip: Some(msg("cameraMotionUi.setReferenceFromCurrentFrame")), disabled: locked, pressed: None };
+        reference.disabled = locked;
+        rows.push(Row::Grid { ratio: Ratio::ThreeTwo, rows: vec![
+            Row::Select(SelectRow { choice: Choice::ParallaxPreset, label: msg("cameraMotionUi.parallaxPreset"), description: msg("cameraMotionUi.parallaxPreset"), value: Some(preset.unwrap_or_else(|| Arc::from("custom"))), placeholder: None, options, disabled: locked, span: false, bare: true }),
+            Row::Actions(ActionsRow { label: None, items: vec![reference] }),
+        ] });
+        let axis = |key: PropertyKey, label: &'static str, value: f64| {
+            let mut row = number(key, plain(label), value * 100.0, "%").range(0.0, 400.0).described(msg("cameraMotionUi.parallaxMovement"));
+            row.disabled = locked;
+            Row::Number(row)
+        };
+        rows.push(grid(vec![axis(PropertyKey::ParallaxX, "X", x), axis(PropertyKey::ParallaxY, "Y", y)]));
+        rows.push(grid(vec![Row::Switch(SwitchRow { toggle: Toggle::ParallaxLinked, label: msg("cameraMotionUi.linkAxes"), checked: linked, disabled: locked, tip: None, span: true })]));
+    }
+    let mut section = section("parallax", Some(msg("cameraMotionUi.parallax2")), rows).titled(enabled);
+    section.switch = Some(SwitchRow { toggle: Toggle::ParallaxEnabled, label: msg("cameraMotionUi.enableParallax"), checked: enabled, disabled: locked, tip: None, span: false });
+    section
+}
+
+/// The kinds of camera move, in the gallery's order (`CAMERA_MOTION_TYPES`).
+pub const MOTION_KINDS: [&str; 6] = ["follow", "shake", "handheld", "wobble", "impact", "pulse"];
+
+fn motion_glyph(kind: &str) -> &'static str {
+    match kind {
+        "follow" => "person",
+        "shake" => "activity",
+        "handheld" => "camera",
+        "wobble" => "rotate",
+        "impact" => "center",
+        _ => "zoom-in",
+    }
+}
+
+fn motion_name(kind: &str) -> &'static str {
+    match kind {
+        "follow" => "cameraMotionUi.presetFollow",
+        "shake" => "cameraMotionUi.presetShake",
+        "handheld" => "cameraMotionUi.presetHandheld",
+        "wobble" => "cameraMotionUi.presetWobble",
+        "impact" => "cameraMotionUi.presetImpact",
+        _ => "cameraMotionUi.presetPulse",
+    }
+}
+
+fn motion_description(kind: &str) -> &'static str {
+    match kind {
+        "follow" => "cameraMotionUi.keepsTheSelectedFiguresInFrame",
+        "shake" => "cameraMotionUi.aSuddenJitteryRattle",
+        "handheld" => "cameraMotionUi.aGentleLivingDrift",
+        "wobble" => "cameraMotionUi.aSteadyRhythmicSway",
+        "impact" => "cameraMotionUi.oneHardHitThatSettles",
+        _ => "cameraMotionUi.aQuickPunchInAndOut",
+    }
+}
+
+/// The camera's moves as the document stores them (`_styk.cameraMotion.clips`).
+pub fn motion_clips(records: &Value) -> Vec<Value> {
+    records.path(&["_styk", "cameraMotion", "clips"]).and_then(Value::elements).map(|clips| clips.iter().collect()).unwrap_or_default()
+}
+
+/// Which move is chosen: the one named, else the first.
+pub fn chosen_motion(clips: &[Value], chosen: Option<&str>) -> Option<usize> {
+    if clips.is_empty() {
+        return None;
+    }
+    Some(chosen.and_then(|id| clips.iter().position(|clip| clip.get("id").and_then(Value::as_str) == Some(id))).unwrap_or(0))
+}
+
+/// Camera › Motion (`cameraMotionView`): the gallery when there is no move yet; otherwise the moves (each chosen by a
+/// press, turned on and off by its eye), the chosen one's card (duplicate, delete, its Timing and Amount) and Bake to
+/// keys.
+fn motion_sections(records: &Value, chosen: Option<&str>) -> Vec<Section> {
+    let clips = motion_clips(records);
+    let locked = records.path(&["_styk", "layers", "byId", "camera", "locked"]).and_then(Value::as_bool).unwrap_or(false);
+    let gallery = || {
+        MOTION_KINDS.iter().enumerate().map(|(at, kind)| Row::Item {
+            row: ListRow { glyph: motion_glyph(kind), label: msg(motion_name(kind)), swatch: None, actions: Vec::new() },
+            caption: Some(Label::key(motion_description(kind))),
+            pick: PanelAction::MotionAdd(at as u8),
+            selected: false,
+        }).collect::<Vec<Row>>()
+    };
+    if clips.is_empty() {
+        let mut rows = vec![Row::Meta(msg("cameraMotionUi.addAMoveToTheCameraItPlays"))];
+        if !locked {
+            rows.extend(gallery());
+        }
+        return vec![section("motion", None, rows)];
+    }
+    let at = chosen_motion(&clips, chosen).unwrap_or(0);
+    let panel = |action: PanelAction, icon: &'static str, label: &'static str| Button { action: Action::Panel(action), icon: Some(icon), label: msg(label), text: false, outline: false, tip: None, disabled: locked, pressed: None };
+    let list: Vec<Row> = clips.iter().enumerate().map(|(index, clip)| {
+        let kind = clip.get("type").and_then(Value::as_str).unwrap_or("shake");
+        let on = clip.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+        let start = num(clip.get("start")).unwrap_or(0.0);
+        let length = num(clip.get("duration")).unwrap_or(1.0);
+        let mut eye = panel(PanelAction::MotionToggle(index as u32), if on { "eye" } else { "eye-off" }, if on { "cameraMotionUi.disableMove" } else { "cameraMotionUi.enableMove" });
+        eye.label = Msg::new(if on { "cameraMotionUi.disableMove" } else { "cameraMotionUi.enableMove" }).with("name", Msg::new(motion_name(kind)));
+        eye.pressed = Some(on);
+        Row::Item {
+            row: ListRow { glyph: motion_glyph(kind), label: msg(motion_name(kind)), swatch: None, actions: vec![eye] },
+            caption: Some(Label::plain(format!("{}–{}", start + 1.0, start + length))),
+            pick: PanelAction::MotionSelect(index as u32),
+            selected: index == at,
+        }
+    }).collect();
+    let mut moves = section("moves", Some(msg("cameraMotionUi.cameraMoves")), list);
+    moves.actions = vec![{
+        let mut add = panel(PanelAction::MotionAdd(1), "plus", "cameraMotionUi.add");
+        add.text = true;
+        add
+    }];
+    let clip = &clips[at];
+    let kind = clip.get("type").and_then(Value::as_str).unwrap_or("shake");
+    let start = num(clip.get("start")).unwrap_or(0.0);
+    let length = num(clip.get("duration")).unwrap_or(1.0);
+    let strength = clip.path(&["params", "strength"]).and_then(Value::as_f64).unwrap_or(1.0);
+    let field = |key: PropertyKey, label: &'static str, value: f64, unit: &'static str, max: f64| {
+        let mut row = number(key, msg(label), value, unit).range(if key == PropertyKey::MotionAmount { 0.0 } else { 1.0 }, max);
+        row.disabled = locked;
+        Row::Number(row)
+    };
+    let mut card = section("motion-card", Some(msg(motion_name(kind))), vec![
+        Row::Meta(msg(motion_description(kind))),
+        grid(vec![
+            field(PropertyKey::MotionStart, "cameraMotionUi.start", start + 1.0, "", 10_000_001.0 - length),
+            field(PropertyKey::MotionLength, "cameraMotionUi.length", length, "f", 10_000_000.0 - start),
+        ]),
+        grid(vec![field(PropertyKey::MotionAmount, "cameraMotionUi.amount", strength * 100.0, "%", 100.0)]),
+    ]);
+    card.actions = vec![panel(PanelAction::MotionDuplicate, "duplicate", "cameraMotionUi.duplicate"), panel(PanelAction::MotionDelete, "trash", "common.delete")];
+    let enabled = clips.iter().any(|clip| clip.get("enabled").and_then(Value::as_bool).unwrap_or(true));
+    let mut bake = panel(PanelAction::MotionBake, "diamond", "cameraMotionUi.bakeToKeys");
+    bake.text = true;
+    bake.outline = true;
+    bake.disabled = locked || !enabled;
+    bake.tip = Some(msg("cameraMotionUi.turnEveryMoveIntoOrdinaryCameraKeys"));
+    vec![moves, card, section("motion-bake", None, vec![Row::Actions(ActionsRow { label: None, items: vec![bake] })])]
 }
 
 /// A figure's Layer select: Mixed across layers, locked layers disabled, the label left out when the name says it is a layer.
@@ -1221,7 +1378,7 @@ pub(crate) fn pending(model: &Inspector) -> Inspector {
                     previous.disabled = true;
                     next.disabled = true;
                 }
-                Row::Segmented(_) | Row::Value { .. } | Row::Meta(_) | Row::Caption(_) | Row::Slot(_) => {}
+                Row::Segmented(_) | Row::Value { .. } | Row::Meta(_) | Row::Caption(_) | Row::Slot(_) | Row::Item { .. } => {}
             }
         }
     }

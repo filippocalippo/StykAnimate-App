@@ -39,6 +39,42 @@ impl Session {
 
 /// Runs a session command of document `id` with native arguments; refusals of the host (no such tab, not active) are
 /// messages too.
+/// A call that draws new identities or seeds (adding or duplicating a camera move): a small pool of fresh values is
+/// handed over with it, and the call takes what it needs (`editorDraws` with `drawPool`).
+pub fn call_drawing(documents: &mut Documents, id: DocumentId, method: &str, args: &[Value], session: &mut Session) -> Result<Value, Msg> {
+    let mut pairs = Vec::new();
+    for _ in 0..4 {
+        pairs.push(Value::array(vec![Value::str("uuid"), Value::str(&fresh_uuid())]));
+        pairs.push(Value::array(vec![Value::str("seed"), Value::Num(f64::from(fresh_bits() as u32 % 2_147_483_647))]));
+        pairs.push(Value::array(vec![Value::str("random"), Value::Num((fresh_bits() >> 11) as f64 / (1u64 << 53) as f64)]));
+    }
+    let mut view = styk_doc::Obj::new();
+    view.set("draws", Value::array(pairs));
+    view.set("drawPool", Value::Bool(true));
+    match documents.call(id, method, args, &Value::object(view)) {
+        Ok(answer) => session.take(answer),
+        Err(error) => Err(Msg::owned(error.message_key().to_owned())),
+    }
+}
+
+/// 64 fresh bits: the clock, a counter and the process's random hasher keys.
+fn fresh_bits() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    hasher.finish()
+}
+
+/// A version-4 UUID (`crypto.randomUUID`'s form).
+pub fn fresh_uuid() -> String {
+    let (a, b) = (fresh_bits(), fresh_bits());
+    let b = (b & 0x3fff_ffff_ffff_ffff) | 0x8000_0000_0000_0000;
+    let a = (a & 0xffff_ffff_ffff_0fff) | 0x0000_0000_0000_4000;
+    format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", a >> 32, (a >> 16) & 0xffff, a & 0xffff, b >> 48, b & 0xffff_ffff_ffff)
+}
+
 pub fn call(documents: &mut Documents, id: DocumentId, method: &str, args: &[Value], session: &mut Session) -> Result<Value, Msg> {
     if matches!(method, "updateBuilderSegmentStyle" | "replaceFigureColor") {
         use crate::documents::{Request, Effect};

@@ -253,6 +253,8 @@ pub struct PanelState {
     pub connector_part: ConnectorPart,
     pub palette_page: usize,
     pub fills_page: usize,
+    /// The camera move chosen in Camera › Motion (its id); the first when none is or it is gone.
+    pub motion: Option<Arc<str>>,
     version: u64,
 }
 
@@ -887,7 +889,7 @@ impl Panel {
             return true;
         }
         let range = documents.get(id).and_then(|document| Range::of(view, document));
-        match Gesture::begin(documents, id, field.key, field.edit.value(), range, session) {
+        match Gesture::begin(documents, id, field.key, field.edit.value(), range, self.state.motion.as_deref(), session) {
             Ok(gesture) => {
                 field.gesture = Some(gesture);
                 true
@@ -990,6 +992,11 @@ impl Panel {
                         };
                         answers::call(documents, id, "setNodeIK", &[object(&[(field, Value::Bool(on))])], session).map(|_| ())
                     }
+                    Toggle::ParallaxEnabled | Toggle::ParallaxLinked => {
+                        let layer = documents.get(id).and_then(|document| document.records().ok()).map(|records| facts::active_layer(records).to_string()).unwrap_or_default();
+                        let field = if toggle == Toggle::ParallaxEnabled { "enabled" } else { "linked" };
+                        answers::call(documents, id, "setLayerParallax", &[Value::str(&layer), object(&[(field, Value::Bool(on))])], session).map(|_| ())
+                    }
                 };
                 Self::report(result, &mut effects);
             }
@@ -999,6 +1006,13 @@ impl Panel {
                     Choice::SegmentShape => answers::call(documents, id, "convertSegment", &[Value::str(&value)], session).map(|_| ()),
                     // On the session's worker (today's `assignFiguresToLayerAsync`); [`Panel::layer_moved`] finishes it.
                     Choice::FigureLayer => self.move_to_layer(documents, id, value.clone()),
+                    Choice::ParallaxPreset => {
+                        let layer = documents.get(id).and_then(|document| document.records().ok()).map(|records| facts::active_layer(records).to_string()).unwrap_or_default();
+                        match value.parse::<f64>() {
+                            Ok(response) => answers::call(documents, id, "setLayerParallax", &[Value::str(&layer), object(&[("x", Value::Num(response)), ("y", Value::Num(response)), ("linked", Value::Bool(true)), ("enabled", Value::Bool(true))])], session).map(|_| ()),
+                            Err(_) => Ok(()),
+                        }
+                    }
                 };
                 Self::report(result, &mut effects);
             }
@@ -1075,6 +1089,51 @@ impl Panel {
             PanelAction::IkChain(length) => {
                 self.finish(documents, session, effects);
                 Self::report(answers::call(documents, id, "setNodeIK", &[object(&[("chainLength", Value::Num(f64::from(length.clamp(1, 256))))])], session).map(|_| ()), effects);
+            }
+            PanelAction::ParallaxReference => {
+                self.finish(documents, session, effects);
+                let Some(document) = documents.get(id) else { return };
+                let layer = document.records().ok().map(|records| facts::active_layer(records).to_string()).unwrap_or_default();
+                let [x, y, _, _] = document.frame_records().map(|frame| facts::camera(&frame)).unwrap_or([0.0, 0.0, 1.0, 0.0]);
+                Self::report(answers::call(documents, id, "setLayerParallax", &[Value::str(&layer), object(&[("reference", object(&[("x", Value::Num(x)), ("y", Value::Num(y))]))])], session).map(|_| ()), effects);
+            }
+            PanelAction::MotionAdd(_) | PanelAction::MotionSelect(_) | PanelAction::MotionToggle(_) | PanelAction::MotionDuplicate | PanelAction::MotionDelete | PanelAction::MotionBake => {
+                self.finish(documents, session, effects);
+                let clips = documents.get(id).and_then(|document| document.records().ok()).map(contexts::motion_clips).unwrap_or_default();
+                let chosen = contexts::chosen_motion(&clips, self.state.motion.as_deref());
+                let clip_id = |at: usize| clips.get(at).and_then(|clip| clip.get("id")).cloned();
+                let named = |value: &Value| value.as_str().map(Arc::from).or_else(|| value.get("id").and_then(Value::as_str).map(Arc::from));
+                let result = match action {
+                    PanelAction::MotionAdd(kind) => match contexts::MOTION_KINDS.get(usize::from(kind)) {
+                        Some(kind) => answers::call_drawing(documents, id, "addCameraMotion", &[Value::str(kind), Value::object(styk_doc::Obj::new())], session).map(|added| self.state.motion = named(&added)),
+                        None => Ok(()),
+                    },
+                    PanelAction::MotionSelect(at) => {
+                        self.state.motion = clip_id(at as usize).as_ref().and_then(Value::as_str).map(Arc::from);
+                        Ok(())
+                    }
+                    PanelAction::MotionToggle(at) => match clips.get(at as usize) {
+                        Some(clip) => {
+                            let on = clip.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                            answers::call(documents, id, "setCameraMotion", &[clip.get("id").cloned().unwrap_or(Value::Null), object(&[("enabled", Value::Bool(!on))])], session).map(|_| ())
+                        }
+                        None => Ok(()),
+                    },
+                    PanelAction::MotionDuplicate => match chosen.and_then(clip_id) {
+                        Some(clip) => answers::call_drawing(documents, id, "duplicateCameraMotion", &[clip], session).map(|copy| self.state.motion = named(&copy)),
+                        None => Ok(()),
+                    },
+                    PanelAction::MotionDelete => match chosen.and_then(clip_id) {
+                        Some(clip) => {
+                            self.state.motion = None;
+                            answers::call(documents, id, "deleteCameraMotion", &[clip], session).map(|_| ())
+                        }
+                        None => Ok(()),
+                    },
+                    _ => answers::call(documents, id, "bakeCameraMotion", &[], session).map(|_| ()),
+                };
+                self.bump();
+                Self::report(result, effects);
             }
             PanelAction::DeletePolygon(index) => {
                 self.finish(documents, session, effects);

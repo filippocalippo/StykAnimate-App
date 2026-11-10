@@ -57,11 +57,18 @@ pub enum PropertyKey {
     /// The joint's IK chain length and its target's rotation (degrees): `setNodeIK` and `rotateIKTarget`.
     IkChain,
     IkRotation,
+    /// The active layer's parallax response on each axis, in percent (0 to 400): `setLayerParallax`.
+    ParallaxX,
+    ParallaxY,
+    /// The chosen camera move's first frame (1-based), its length in frames and its amount in percent.
+    MotionStart,
+    MotionLength,
+    MotionAmount,
 }
 
 impl PropertyKey {
     /// The keys that are not a fill's.
-    pub const FIXED: [PropertyKey; 27] = [
+    pub const FIXED: [PropertyKey; 32] = [
         PropertyKey::RootX,
         PropertyKey::RootY,
         PropertyKey::Scale,
@@ -89,6 +96,11 @@ impl PropertyKey {
         PropertyKey::Duration,
         PropertyKey::IkChain,
         PropertyKey::IkRotation,
+        PropertyKey::ParallaxX,
+        PropertyKey::ParallaxY,
+        PropertyKey::MotionStart,
+        PropertyKey::MotionLength,
+        PropertyKey::MotionAmount,
     ];
 
     /// The key of today's property name (`root_x`, `polygon_2_opacity`).
@@ -136,6 +148,11 @@ impl PropertyKey {
             PropertyKey::Duration => "duration",
             PropertyKey::IkChain => "node_ik_chain",
             PropertyKey::IkRotation => "node_ik_rotation",
+            PropertyKey::ParallaxX => "parallax_x",
+            PropertyKey::ParallaxY => "parallax_y",
+            PropertyKey::MotionStart => "motion_start",
+            PropertyKey::MotionLength => "motion_duration",
+            PropertyKey::MotionAmount => "motion_strength",
             PropertyKey::PolygonOpacity(index) => return Cow::Owned(format!("polygon_{index}_opacity")),
             PropertyKey::PolygonZOrder(index) => return Cow::Owned(format!("polygon_{index}_z_order")),
         })
@@ -144,7 +161,7 @@ impl PropertyKey {
     /// The decimals a property edits with (`propertyPrecision`): none for counts, sizes, rates and draw orders.
     pub fn precision(self) -> u32 {
         match self {
-            PropertyKey::Fps | PropertyKey::CanvasWidth | PropertyKey::CanvasHeight | PropertyKey::Duration | PropertyKey::FigureZOrder | PropertyKey::SegmentZOrder | PropertyKey::PolygonZOrder(_) | PropertyKey::IkChain => 0,
+            PropertyKey::Fps | PropertyKey::CanvasWidth | PropertyKey::CanvasHeight | PropertyKey::Duration | PropertyKey::FigureZOrder | PropertyKey::SegmentZOrder | PropertyKey::PolygonZOrder(_) | PropertyKey::IkChain | PropertyKey::MotionStart | PropertyKey::MotionLength => 0,
             PropertyKey::IkRotation => 2,
             _ => 3,
         }
@@ -186,12 +203,12 @@ pub fn validate(key: PropertyKey, value: f64) -> Result<f64, Msg> {
     {
         return Err(Msg::new("errors.editorBuilderStyle.polygonOpacityMustBeFrom0To100"));
     }
-    let integer = matches!(key, K::Fps | K::CanvasWidth | K::CanvasHeight | K::Duration | K::FigureZOrder | K::IkChain);
+    let integer = matches!(key, K::Fps | K::CanvasWidth | K::CanvasHeight | K::Duration | K::FigureZOrder | K::IkChain | K::MotionStart | K::MotionLength);
     let min = match key {
         K::FigureZOrder => -1_000_000.0,
         K::Duration => 0.0,
         _ if integer => 1.0,
-        K::Thickness | K::JointLength | K::SegmentOpacity | K::SegmentGradientOpacity | K::FigureOpacity => 0.0,
+        K::Thickness | K::JointLength | K::SegmentOpacity | K::SegmentGradientOpacity | K::FigureOpacity | K::ParallaxX | K::ParallaxY | K::MotionAmount => 0.0,
         K::GroupWidth | K::GroupHeight | K::Scale | K::CameraScale => 0.01,
         _ => f64::NEG_INFINITY,
     };
@@ -200,6 +217,8 @@ pub fn validate(key: PropertyKey, value: f64) -> Result<f64, Msg> {
         K::Fps => 1000.0,
         K::Duration => 65535.0,
         K::IkChain => 256.0,
+        K::ParallaxX | K::ParallaxY => 400.0,
+        K::MotionStart | K::MotionLength => 10_000_000.0,
         K::CanvasWidth | K::CanvasHeight => 16384.0,
         K::SegmentOpacity | K::SegmentGradientOpacity | K::FigureOpacity => 100.0,
         K::Thickness => 1e6,
@@ -230,6 +249,10 @@ enum Route {
     SheetDuration { layer: Value, tick: f64 },
     /// The selected joint's IK controller: one command when the edit ends.
     Ik,
+    /// The active layer's parallax: one command when the edit ends, both axes when they are linked.
+    Parallax { layer: String, linked: bool },
+    /// A camera move (`setCameraMotion`): one command when the edit ends.
+    Motion { clip: Value },
 }
 
 /// One open property gesture: what began it, what it shows, how it ends. Exactly one of `commit` and `cancel` ends it.
@@ -321,7 +344,7 @@ fn drawable_target(uid: u32, figure_type: u32, drawable: &Drawable) -> Value {
 /// The route of a key for this selection: `propertyChannel(key)` of `src/app.mjs`, `builderStyleProperty` for draw
 /// orders and fill opacity, and `beginNativePropertyEdit`'s for the rest.
 #[cfg(feature = "engine")]
-fn route(key: PropertyKey, selected: &Selected, document: &Document) -> Result<Route, Msg> {
+fn route(key: PropertyKey, selected: &Selected, document: &Document, motion: Option<&str>) -> Result<Route, Msg> {
     use PropertyKey as K;
     let camera = |property, factor| Ok(Route::Channel { target: object(&[("kind", Value::str("camera"))]), property, factor });
     let figure = || selected.uid.filter(|_| selected.count == 1 && !selected.movieclip);
@@ -375,6 +398,16 @@ fn route(key: PropertyKey, selected: &Selected, document: &Document) -> Result<R
         }
         K::Fps | K::CanvasWidth | K::CanvasHeight => Route::Project,
         K::IkChain | K::IkRotation => Route::Ik,
+        K::MotionStart | K::MotionLength | K::MotionAmount => {
+            let clips = super::contexts::motion_clips(super::facts::records(document));
+            let clip = super::contexts::chosen_motion(&clips, motion).and_then(|at| clips.get(at)).cloned();
+            Route::Motion { clip: clip.ok_or_else(|| Msg::new("errors.editorCameraMotion.selectACameraMotionClip"))? }
+        }
+        K::ParallaxX | K::ParallaxY => {
+            let layer = super::facts::active_layer(super::facts::records(document));
+            let linked = super::facts::records(document).path(&["_styk", "layers", "byId", &layer, "parallax", "linked"]).and_then(Value::as_bool).unwrap_or(true);
+            Route::Parallax { layer: layer.to_string(), linked }
+        }
         K::Duration if selected.sheet => {
             let layer = super::facts::records(document).path(&["_styk", "layers", "activeId"]).cloned().unwrap_or(Value::str("layer-1"));
             Route::SheetDuration { layer, tick: super::facts::tick(document) }
@@ -389,7 +422,7 @@ fn route(key: PropertyKey, selected: &Selected, document: &Document) -> Result<R
 #[cfg(feature = "engine")]
 impl Gesture {
     /// Begins editing `key` from the value the panel shows (`value`): `PropertyControls._begin` and the app's `begin`.
-    pub fn begin(documents: &mut Documents, id: DocumentId, key: PropertyKey, value: f64, range: Option<Range>, session: &mut Session) -> Result<Gesture, Msg> {
+    pub fn begin(documents: &mut Documents, id: DocumentId, key: PropertyKey, value: f64, range: Option<Range>, motion: Option<&str>, session: &mut Session) -> Result<Gesture, Msg> {
         use PropertyKey as K;
         let document = documents.get(id).ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
         if !value.is_finite() {
@@ -397,7 +430,7 @@ impl Gesture {
         }
         let selected = selected(document);
         let tick = super::facts::tick(document);
-        let route = route(key, &selected, document)?;
+        let route = route(key, &selected, document, motion)?;
         if matches!(route, Route::Pose { .. }) && selected.uid.is_none() {
             return Err(Msg::new("errors.nativePropertyEdit.chooseAFigureFirst"));
         }
@@ -419,7 +452,7 @@ impl Gesture {
                     return Err(Msg::new("errors.nativePropertyEdit.chooseAFigureFirst"));
                 }
             }
-            Route::Project | Route::SheetDuration { .. } | Route::Ik => {}
+            Route::Project | Route::SheetDuration { .. } | Route::Ik | Route::Parallax { .. } | Route::Motion { .. } => {}
         }
         Ok(Gesture { document: id, key, route, range, initial: value, value, selection: (selected.uid, selected.joint), tick })
     }
@@ -446,7 +479,7 @@ impl Gesture {
         let id = self.document;
         let shown_rotation = documents.get(id).and_then(super::facts::rotation_of_selection);
         let (method, args): (&str, Vec<Value>) = match &mut self.route {
-            Route::Project | Route::SheetDuration { .. } | Route::Ik => {
+            Route::Project | Route::SheetDuration { .. } | Route::Ik | Route::Parallax { .. } | Route::Motion { .. } => {
                 self.value = value;
                 return Ok(true);
             }
@@ -531,6 +564,23 @@ impl Gesture {
             }
             Route::Ik if self.key == K::IkChain => call("setNodeIK", &[object(&[("chainLength", Value::Num(value))])]),
             Route::Ik => call("rotateIKTarget", &[Value::Num(value.to_radians())]),
+            Route::Motion { clip } => {
+                let patch = match self.key {
+                    K::MotionStart => object(&[("start", Value::Num(value - 1.0))]),
+                    K::MotionLength => object(&[("duration", Value::Num(value))]),
+                    _ => {
+                        let mut params = clip.get("params").and_then(Value::as_obj).cloned().unwrap_or_default();
+                        params.set("strength", Value::Num(value / 100.0));
+                        object(&[("params", Value::object(params))])
+                    }
+                };
+                call("setCameraMotion", &[clip.get("id").cloned().unwrap_or(Value::Null), patch])
+            }
+            Route::Parallax { layer, linked } => {
+                let response = Value::Num(value / 100.0);
+                let patch = if *linked { object(&[("x", response.clone()), ("y", response)]) } else { object(&[(if self.key == K::ParallaxX { "x" } else { "y" }, response)]) };
+                call("setLayerParallax", &[Value::str(layer), patch])
+            }
             Route::SheetDuration { layer, tick } => call("sheetSetDuration", &[Value::Num(value), layer.clone(), Value::Num(*tick)]),
             Route::Channel { target, property, factor } => match &ticks {
                 Some(ticks) => {
@@ -583,7 +633,7 @@ impl Gesture {
         let _ = match self.route {
             Route::Channel { .. } | Route::Order { .. } => answers::call(documents, id, "cancelAnimationEdit", &[], session),
             Route::Pose { .. } => answers::call(documents, id, "cancelDrag", &[], session),
-            Route::Project | Route::SheetDuration { .. } | Route::Ik => Ok(Value::Null),
+            Route::Project | Route::SheetDuration { .. } | Route::Ik | Route::Parallax { .. } | Route::Motion { .. } => Ok(Value::Null),
         };
     }
 }

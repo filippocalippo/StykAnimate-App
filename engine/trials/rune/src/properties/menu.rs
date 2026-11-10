@@ -61,6 +61,7 @@ fn key_of(choice: Choice) -> &'static str {
     match choice {
         Choice::FigureLayer => "select-figure-layer",
         Choice::SegmentShape => "select-segment-shape",
+        Choice::ParallaxPreset => "select-parallax-preset",
     }
 }
 

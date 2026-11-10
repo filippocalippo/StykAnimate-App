@@ -397,6 +397,24 @@ fn row_view(s: &State, one: &Row, key: &str, p: &Palette) -> El {
             col().key(key.to_string()).w_full().gap(8.0).child(line).children(rows(s, inner, key, p))
         }
         Row::Slot(slot) => crate::properties::slot(s, *slot, key, p),
+        // One entry of a list to pick from (a camera move, a kind of move to add): its glyph, its name over a quiet
+        // caption, its own buttons at the end; pressed, it picks.
+        Row::Item { row: item, caption, pick, selected } => {
+            let pick = *pick;
+            let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(text(msg(s, &item.label)).font(LABEL).color(c(p.text_1)).truncate());
+            if let Some(caption) = caption {
+                words = words.child(text(label(s, caption)).font(SMALL).color(c(p.text_3)).truncate());
+            }
+            let tall = caption.is_some();
+            let mut line = row().key(key.to_string()).w_full().h(if tall { 44.0 } else { 32.0 }).px(8.0).gap(10.0).items_center().radius(RADIUS)
+                .fill(if *selected { c(p.surface_selected) } else { Color::TRANSPARENT })
+                .hover(if *selected { c(p.surface_selected_hover) } else { c(p.surface_hover) })
+                .on_press(move |s: &mut State| act(s, Action::Panel(pick)))
+                .child(el().size(28.0, 28.0).radius(8.0).fill(c(p.surface_sunken)).center().child(ic(item.glyph, 16.0, c(if *selected { p.accent_text } else { p.text_2 }))))
+                .child(words);
+            line = line.children(item.actions.iter().enumerate().map(|(index, one)| button(s, one, format!("{key}-item-{index}"), p)));
+            line
+        }
     }
 }
 
@@ -414,11 +432,11 @@ fn slot(s: &State, slot: trial_shell::core::inspector::model::Slot, key: &str, p
         Slot::CameraMonitor => {
             // The frame as the scene camera frames it, the canvas's shape, over the sunken well until the first picture.
             let width = (width(s) - 2.0 * SIDE).max(80.0);
-            let canvas = s.session.host().camera_picture().map(|picture| picture.canvas).unwrap_or([16, 9]);
-            let height = (width * canvas[1] as f32 / canvas[0].max(1) as f32).clamp(60.0, 320.0);
+            // Today's monitor is a 16:10 well with the camera's picture fitted inside it.
+            let height = width * 10.0 / 16.0;
             let mut well = el().key(key.to_string()).w_full().h(height).radius(10.0).clip_rounded(10.0).fill(c(p.surface_sunken)).border(1.0, c(p.line_1));
             if s.properties_ui.monitor.is_some() {
-                well = well.pixels(&s.properties_ui.monitor_pixels);
+                well = well.pixels_fit(&s.properties_ui.monitor_pixels, rune::SurfaceFit::Fit);
             }
             well
         }

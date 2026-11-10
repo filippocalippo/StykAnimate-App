@@ -167,6 +167,16 @@ pub enum PanelAction {
     DeletePolygon(u32),
     /// The IK chain's length set to this many joints (the chain stepper's Shorter and Longer).
     IkChain(u32),
+    /// The active layer's parallax measured from the camera where it stands on this frame ("Set reference").
+    ParallaxReference,
+    /// The camera's moves (`camera-motion-ui.mjs`): add one of a kind (its place in `contexts::MOTION_KINDS`), choose
+    /// one, turn one on or off, duplicate or delete the chosen one, bake them all into keys.
+    MotionAdd(u8),
+    MotionSelect(u32),
+    MotionToggle(u32),
+    MotionDuplicate,
+    MotionDelete,
+    MotionBake,
     /// `builder-order`: a drawable sent back, down, up or to the front.
     Order { kind: DrawKind, index: u32, direction: OrderDirection },
 }
@@ -227,6 +237,8 @@ pub struct StepperRow {
 pub enum Choice {
     FigureLayer,
     SegmentShape,
+    /// The active layer's parallax preset (`0.15`, `0.45`, `1`, `1.4`).
+    ParallaxPreset,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -261,6 +273,9 @@ pub enum Toggle {
     IkEnabled,
     IkPinned,
     IkStretch,
+    /// The active layer's parallax and whether its two axes move together (`setLayerParallax`).
+    ParallaxEnabled,
+    ParallaxLinked,
 }
 
 /// Which name a text row edits.
@@ -404,6 +419,8 @@ pub enum Row {
     Value { label: Msg, text: Label },
     /// A quiet line of text (the scene's summary).
     Meta(Msg),
+    /// One entry of a list the panel picks from (a camera move): pressed, it does `pick`; `selected` shows it chosen.
+    Item { row: ListRow, caption: Option<Label>, pick: PanelAction, selected: bool },
     /// A caption under a preview ("960 × 540 · 100% zoom").
     Caption(Vec<Label>),
     /// The palette swatches, one page at a time.
