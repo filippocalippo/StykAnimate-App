@@ -26,6 +26,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
+    "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug",
     "Win32_System_IO", "Win32_System_Memory", "Win32_System_ProcessStatus",
     "Win32_System_JobObjects",
@@ -50,5 +51,6 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Di
 tiny_http = "0.12"
 
 [features]
+testing = []
 devtools = ["styk-services/devtools"]
 dev-control = []

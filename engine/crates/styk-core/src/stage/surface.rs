@@ -294,6 +294,15 @@ impl Surface {
         self.with(|inner| inner.host.view())
     }
 
+    /// A window point (logical pixels) in document coordinates, as the stage's pointer input maps it; `None` while the
+    /// stage is busy.
+    pub fn window_to_document(&self, point: [f64; 2]) -> Option<[f64; 2]> {
+        self.with(|inner| {
+            let (view, viewport, canvas) = (inner.host.view(), inner.host.viewport(), inner.host.canvas());
+            view.stage_to_document(viewport.window_to_stage(point), canvas, None)
+        })
+    }
+
     pub fn viewport(&self) -> Option<Viewport> {
         self.with(|inner| inner.host.viewport())
     }

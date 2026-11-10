@@ -44,9 +44,11 @@ pub mod frames;
 #[cfg(feature = "engine")]
 pub mod history;
 pub mod i18n;
+pub mod color_picker;
 pub mod inspector;
 pub mod launch;
 pub mod layout;
+pub mod library;
 pub mod limits;
 pub mod menus;
 pub mod number;
@@ -64,6 +66,7 @@ pub mod shortcuts;
 pub mod stage;
 pub mod text_entry;
 pub mod timeline;
+pub mod vfx;
 #[cfg(feature = "engine")]
 pub mod text;
 #[cfg(feature = "testing")]

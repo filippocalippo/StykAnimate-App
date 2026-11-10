@@ -34,10 +34,14 @@ struct Runtime {
     published: Option<(DocumentId, u64, u64)>,
 }
 
+/// What the colour picker's model is made from: the picker's version and the active document and its revision.
+type PickerKey = (u64, Option<(DocumentId, u64)>);
+
 pub struct Core {
     pub documents: Documents,
     view: ViewState,
     inspector: Panel,
+    vfx: crate::vfx::Panel,
     facts: Option<Facts>,
     /// Each document's published generations, which the workers read (K-doc supplies them).
     sources: HashMap<DocumentId, Arc<dyn FrameDocument>>,
@@ -69,6 +73,17 @@ pub struct Core {
     recovery: crate::recovery::Panel,
     /// The docked window's arrangement, gestures and saves (`docs/native/docking-views.md`).
     dock: crate::dock::Dock,
+    /// The colour picker's popover and the palettes every picker shares (`styk_core::color_picker`).
+    color_picker: crate::color_picker::Picker,
+    color_picker_model: Option<(PickerKey, Arc<crate::color_picker::model::Model>)>,
+    palette_salt: u64,
+    /// The palettes' storage lane, and the store version its newest snapshot holds.
+    palette_store: Option<crate::color_picker::persistence::Persistence>,
+    palette_saved: u64,
+    /// The Library panel's My library (`docs/native/plans/L1.md`).
+    library: crate::library::Panel,
+    /// `QuitReady` waits for the Library's write in flight (`docs/native/recovery.md`).
+    library_quit_held: bool,
 }
 
 impl Default for Core {
@@ -77,6 +92,7 @@ impl Default for Core {
             documents: Documents::default(),
             view: ViewState::default(),
             inspector: Panel::default(),
+            vfx: crate::vfx::Panel::default(),
             facts: None,
             sources: HashMap::new(),
             stages: HashMap::new(),
@@ -91,8 +107,28 @@ impl Default for Core {
             command_queue: Default::default(), space_origin: None, alt_graph: false, settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
+            color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
+            library: crate::library::Panel::default(),
+            library_quit_held: false,
         }
     }
+}
+
+/// The Library panel's view of the rest of the core while it handles an event.
+macro_rules! library_cx {
+    ($core:ident) => {
+        crate::library::Cx {
+            documents: &$core.documents,
+            presentation: &$core.presentation,
+            now: $core.now,
+            building: $core.dock.workspace() == crate::layout::Workspace::Rig,
+            visible: $core.dock.solution().visible.contains(&crate::layout::PanelId::new("library")),
+            overlay_open: $core.overlays.top().is_some(),
+            overlays: $core.overlays.stack().entries().iter().map(|entry| entry.id).collect(),
+            revision: $core.documents.active().and_then(|document| document.view().ok().map(|view| (document.id(), view.revision))),
+            published: $core.documents.published().map(|(document, revision, _)| (document, revision)),
+        }
+    };
 }
 
 fn warn(message: Msg) -> Effect {
@@ -100,8 +136,11 @@ fn warn(message: Msg) -> Effect {
 }
 
 impl Core {
+    /// The VFX panel's engine-free view contract.
+    pub fn vfx(&self) -> &crate::vfx::Panel { &self.vfx }
     pub fn start_runtime(&mut self, spawner: Arc<dyn styk_services::Spawner>, clock: Arc<dyn styk_services::Clock>, progress: Arc<crate::stage::Progress>) -> Result<(), styk_services::SpawnError> {
         self.tools = Some(crate::tools::Tools::start(spawner.as_ref(), progress.wake())?);
+        self.vfx.start(spawner.as_ref(), progress.wake())?;
         self.start_timeline(spawner.as_ref(), progress.wake())?;
         self.set_facts(Facts::start(spawner.as_ref(), progress.wake())?);
         self.runtime = Some(Runtime { spawner, clock, progress, published: None }); Ok(())
@@ -139,13 +178,110 @@ impl Core {
     pub fn start_settings(&mut self, spawner: &dyn styk_services::Spawner, storage: Arc<dyn styk_services::storage::Storage>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), styk_services::SpawnError> {
         self.settings_store = Some(crate::settings::persistence::Persistence::start(spawner, storage, wake)?); Ok(())
     }
+    pub fn start_vfx_services(&mut self, spawner: &dyn styk_services::Spawner, random: Arc<dyn styk_services::random::RandomSource>, storage: Option<Arc<dyn styk_services::storage::Storage>>, wall: Arc<dyn styk_services::clock::WallClock>, locale: String, wake: crate::frames::Wake) -> Result<(), styk_services::SpawnError> {
+        self.vfx.start_services(spawner, random, storage, wall, locale, wake)
+    }
+    pub fn vfx_idle(&self) -> bool { self.vfx.idle() }
+    pub fn start_vfx(&mut self, spawner: &dyn styk_services::Spawner, wake: crate::frames::Wake) -> Result<(), styk_services::SpawnError> { self.vfx.start(spawner, wake) }
+    fn vfx_event(&mut self, event: crate::vfx::Event) -> Vec<Effect> {
+        let maintenance = matches!(event, crate::vfx::Event::GizmoEnvironment(_) | crate::vfx::Event::Wake { .. } | crate::vfx::Event::Finish { .. } | crate::vfx::Event::Abandon);
+        let mut effects = Vec::new();
+        if !maintenance && !self.vfx.call_pending() {
+            let stage = self.stage();
+            if self.timeline.finish(&mut self.documents, &mut self.session, stage.as_deref()).is_err() {
+                return self.defer(Command::Vfx(event));
+            }
+            self.inspector.finish(&mut self.documents, &mut self.session, &mut effects);
+        }
+        effects.extend(self.vfx.update(event, &mut self.documents, &mut self.session, &mut self.overlays, &mut self.focus, self.now));
+        if let Some(tick) = self.vfx.seek.take() {
+            effects.extend(self.timeline_event(crate::timeline::Event::Action { id: CommandId::TimelineSeek, payload: crate::timeline::Payload::EffectKey(tick), now: self.now }));
+        }
+        effects
+    }
     pub fn set_audio(&mut self, audio: Result<crate::audio::AudioTransport, String>) { self.timeline.set_audio(audio); }
     /// Receipt of the Settings maintenance lane; the app combines it with layout's receipt after QuitReady.
     pub fn settings_idle(&self) -> bool { self.settings_store.as_ref().is_none_or(|store| store.idle()) }
+    /// Loads the palettes every picker shares and saves each change (`color_picker::persistence`). The picker keeps its
+    /// store; changes made before the load lands are replayed onto it.
+    pub fn start_palettes(&mut self, spawner: &dyn styk_services::Spawner, storage: Arc<dyn styk_services::storage::Storage>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), styk_services::SpawnError> {
+        self.palette_store = Some(crate::color_picker::persistence::Persistence::start(spawner, storage, wake)?);
+        self.color_picker.begin_load();
+        Ok(())
+    }
+    /// Receipt of the palettes' lane, which the app combines with layout's and Settings' after QuitReady.
+    pub fn palettes_idle(&self) -> bool { self.palette_store.as_ref().is_none_or(|store| store.idle()) }
+    /// When the palettes' lane must wake (a debounce, a retry); `None` while a worker answer is the wake.
+    pub fn palettes_deadline(&self) -> Option<u64> { self.palette_store.as_ref().and_then(|s| s.deadline()) }
+    fn palettes_event(&mut self, event: crate::color_picker::persistence::Event) {
+        use crate::color_picker::persistence::{Completion, Event};
+        match event {
+            Event::Wake { now } => {
+                // Storage failures are silent, as today's (`Palette storage is optional`); the lane retries or settles.
+                if let Some(Completion::Loaded(Ok(loaded))) = self.palette_store.as_mut().and_then(|store| store.poll(now)) {
+                    if self.color_picker.loaded(loaded.store) {
+                        self.sync_palettes();
+                        if let Some(store) = &mut self.palette_store { drop(store.poll(now)); }
+                    } else {
+                        self.palette_saved = self.color_picker.store().version();
+                    }
+                }
+            }
+            Event::Finish { now } => {
+                if let Some(store) = &mut self.palette_store { store.finish(now); }
+                self.palettes_event(Event::Wake { now });
+            }
+            Event::Abandon => self.palette_store = None,
+        }
+    }
+    /// A palette change since the last snapshot becomes the lane's newest pending write (after the load settled).
+    fn sync_palettes(&mut self) {
+        let version = self.color_picker.store().version();
+        let Some(store) = &mut self.palette_store else { return };
+        if store.loaded() && version != self.palette_saved {
+            store.changed(self.color_picker.store().to_value(), self.now.max(self.overlays.now()));
+            self.palette_saved = version;
+        }
+    }
+    /// The colour picker's popover model while it is open (rebuilt by [`Core::refresh`] when its key changes).
+    pub fn color_picker(&self) -> Option<Arc<crate::color_picker::model::Model>> {
+        self.color_picker_model.as_ref().map(|(_, model)| model.clone())
+    }
+    /// The colour picker and its palettes.
+    pub fn color_picker_state(&self) -> &crate::color_picker::Picker {
+        &self.color_picker
+    }
+    fn picker_parts(&mut self) -> crate::color_picker::wiring::Parts<'_> {
+        crate::color_picker::wiring::Parts {
+            picker: &mut self.color_picker,
+            inspector: &mut self.inspector,
+            documents: &mut self.documents,
+            view: &mut self.view,
+            session: &mut self.session,
+            overlays: &mut self.overlays,
+            focus: &mut self.focus,
+            presentation: &self.presentation,
+        }
+    }
+    /// The popover's model, rebuilt only when the picker, the active document or its revision changed.
+    fn refresh_color_picker(&mut self) -> Vec<Effect> {
+        let effects = self.picker_parts().refresh();
+        let document = self.documents.active().map(|document| (document.id(), document.revision()));
+        let key = (self.color_picker.version(), document);
+        if self.color_picker_model.as_ref().is_some_and(|(old, _)| *old == key) {
+            return effects;
+        }
+        let project = crate::color_picker::wiring::project_colors(&self.documents);
+        self.color_picker_model = self.color_picker.model(project.as_deref()).map(|model| match self.color_picker_model.take() {
+            Some((_, old)) if *old == model => (key, old),
+            _ => (key, Arc::new(model)),
+        });
+        effects
+    }
     fn input_fenced(&self) -> bool { self.documents.edits_locked() || self.session_end_expired() }
     pub fn next_deadline(&self) -> Option<u64> {
-        if self.input_fenced() { return self.overlay_deadline().into_iter().chain(self.settings_store.as_ref().and_then(|s| s.deadline())).min(); }
-        [self.overlay_deadline(), self.timeline.deadline(), self.inspector.deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()),
+        if self.input_fenced() { return [self.overlay_deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(), self.vfx.deadline()].into_iter().flatten().min(); }
+        [self.overlay_deadline(), self.timeline.deadline(), self.inspector.deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(), self.vfx.deadline(), self.library.deadline(),
             ((!self.command_queue.is_empty() || self.settings_mode_pending) && !self.activity().operation).then_some(self.now)].into_iter().flatten().min()
     }
     /// Shared barrier used by the document host before save, scope changes, close, quit and session end.
@@ -154,7 +290,9 @@ impl Core {
         if self.input_fenced() { return Err((crate::documents::DocumentsError::Busy.into(), request)); }
         if matches!(request, crate::documents::Request::Publish) { return self.documents.dispatch(request); }
         let mut effects = Vec::new();
-        if !self.finish_panels(&mut effects) { return Err((crate::documents::DocumentsError::Busy.into(), request)); }
+        let settled = self.finish_panels(&mut effects);
+        self.show_notices(&effects);
+        if !settled { return Err((crate::documents::DocumentsError::Busy.into(), request)); }
         let effects = self.settings_event(crate::settings::Event::Flush { now: self.now });
         self.show_notices(&effects);
         self.documents.dispatch(request)
@@ -182,13 +320,39 @@ impl Core {
                 Some(DocumentEffect::None)
             }
             DocumentEffect::Called { answer, .. } => {
+                if self.vfx.call_pending() {
+                    self.vfx.completed(Ok(answer));
+                    return Some(DocumentEffect::None);
+                }
                 let result = self.session.take(answer);
                 let stage = self.stage();
                 self.timeline.completed(&self.documents, stage.as_deref(), result.is_ok());
                 if let Err(message) = result { self.show_notices(&[warn(message)]); }
                 Some(DocumentEffect::None)
             }
+            // A Library insert's answer: its events reach the dispatch record whatever the result.
+            DocumentEffect::Inserted { token, answer, .. } => {
+                let result = self.session.take(*answer).map(|_| ()).map_err(crate::i18n::Label::Msg);
+                let now = self.now;
+                self.library.insert_done(token, result, now);
+                Some(DocumentEffect::None)
+            }
+            DocumentEffect::LibraryExported { token, result } => {
+                let cx = library_cx!(self);
+                self.library.exported(token, result, &cx);
+                Some(DocumentEffect::None)
+            }
+            DocumentEffect::InsertFailed { token, error, answer } => {
+                let message = match answer { Some(answer) => self.session.take(*answer).err().map(crate::i18n::Label::Msg), None => None };
+                let now = self.now;
+                self.library.insert_done(token, Err(message.unwrap_or_else(|| crate::library::refusal_label(&error))), now);
+                Some(DocumentEffect::None)
+            }
             effect @ (DocumentEffect::Failed { .. } | DocumentEffect::Cancelled(_) | DocumentEffect::Stale(_)) => {
+                if self.vfx.call_pending() {
+                    self.vfx.completed(Err(crate::i18n::Msg::new("native.vfx.operationFailed").with("detail", format!("{effect:?}"))));
+                    return Some(effect);
+                }
                 let stage = self.stage(); self.timeline.completed(&self.documents, stage.as_deref(), false);
                 Some(effect)
             }
@@ -298,6 +462,81 @@ impl Core {
     }
 
     /// The recovery views: the offer, the chooser and the close prompt.
+    /// The Library panel: its views read `library().model()`.
+    pub fn library(&self) -> &crate::library::Panel { &self.library }
+    /// Starts the Library's lanes on the platform's store root and services (`styk_platform::shell::library_root`).
+    pub fn start_library(&mut self, services: crate::library::lanes::Services) -> Result<(), styk_services::SpawnError> {
+        let Some(runtime) = &self.runtime else { return Err(styk_services::SpawnError("the runtime is not started".into())) };
+        let (spawner, wake) = (runtime.spawner.clone(), runtime.progress.wake());
+        self.library.start(spawner.as_ref(), services, wake)
+    }
+    fn library_event(&mut self, event: crate::library::Event) -> Vec<Effect> {
+        let cx = library_cx!(self);
+        let mut effects = self.library.update(event, &cx);
+        effects.extend(self.library_asks());
+        effects
+    }
+    /// What the Library asked for: an insert's barrier and stamp, a documents request, a menu, a command, a toast.
+    fn library_asks(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for _ in 0..crate::library::MAX_QUEUED {
+            let asks = self.library.take_asks();
+            if asks.is_empty() { break; }
+            for ask in asks {
+                match ask {
+                    crate::library::Ask::Insert { path, name, at } => {
+                        // `insert`: pause, finish the current edit, then read where it lands.
+                        if !self.finish_panels(&mut effects) { effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))); continue; }
+                        self.timeline.pause_playback();
+                        let position = at.and_then(|point| self.stage().and_then(|stage| stage.window_to_document(point)));
+                        let stamp = self.documents.active().and_then(|document| {
+                            let view = document.view().ok()?;
+                            let layer = crate::inspector::facts::active_layer(document.records().ok()?);
+                            Some(crate::documents::InsertStamp { document: document.id(), revision: view.revision, tick: view.tick, layer })
+                        });
+                        let cx = library_cx!(self);
+                        self.library.begin_insert(path, name, position, stamp, &cx);
+                    }
+                    crate::library::Ask::Request(request) => match self.dispatch_document(request) {
+                        Ok(effect) => effects.extend(self.document_effect(&effect)),
+                        Err((error, request)) => self.library.refused(error, request, self.now),
+                    },
+                    crate::library::Ask::Menu(event) => { let now = self.overlays.now(); effects.extend(self.overlay_event(event, now)); }
+                    crate::library::Ask::Run(id) => effects.extend(self.run(id)),
+                    crate::library::Ask::Notice(message) => effects.push(warn(message)),
+                    crate::library::Ask::Save => {
+                        // `save`: pause, finish the current edit, then read what is selected where.
+                        if !self.finish_panels(&mut effects) { effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))); continue; }
+                        self.timeline.pause_playback();
+                        let stamp = self.documents.active().and_then(|document| {
+                            let view = document.view().ok()?;
+                            Some(crate::library::SaveStamp { document: document.id(), revision: view.revision, uids: view.selection.uids.iter().map(|uid| f64::from(*uid)).collect(), tick: view.tick })
+                        });
+                        let cx = library_cx!(self);
+                        self.library.begin_save(stamp, &cx);
+                    }
+                    crate::library::Ask::Dialog { targets, initial } => {
+                        use crate::focus::{FocusArea, FocusTarget, TargetKind};
+                        let before: Vec<u64> = self.overlays.stack().entries().iter().map(|entry| entry.id).collect();
+                        let targets = targets.into_iter().map(|id| if id == crate::library::model::ids::DIALOG_NAME {
+                            FocusTarget::new(id.0, FocusArea::Panels, TargetKind::TextEntry)
+                        } else { FocusTarget::new(id.0, FocusArea::Panels, TargetKind::Control) }).collect();
+                        let now = self.overlays.now();
+                        effects.extend(self.overlay_event(crate::overlay::host::Event::OpenOverlay { kind: crate::overlay::Kind::Dialog, guarded: false, targets, initial: Some(initial) }, now));
+                        let opened = self.overlays.stack().entries().iter().map(|entry| entry.id).find(|id| !before.contains(id));
+                        if let Some(id) = opened { self.library.dialog_opened(id); }
+                    }
+                    crate::library::Ask::Close(id) => { let now = self.overlays.now(); effects.extend(self.overlay_event(crate::overlay::host::Event::CloseOverlay(id), now)); }
+                    crate::library::Ask::Ring(on) => {
+                        let kind = on.then_some(crate::overlay::host::Animation::Spinner);
+                        let now = self.overlays.now();
+                        effects.extend(self.overlay_event(crate::overlay::host::Event::Animate { id: crate::library::LOADING_RING, kind }, now));
+                    }
+                }
+            }
+        }
+        effects
+    }
     pub fn recovery(&self) -> &crate::recovery::Panel {
         &self.recovery
     }
@@ -329,7 +568,24 @@ impl Core {
             // A conflicting dialog must release the documents host's save continuation.
             effects.extend(self.file_request(crate::documents::Request::SaveTarget { prompt: *prompt, target: None }));
         }
-        effects.extend(self.refresh()); effects
+        effects.extend(self.refresh());
+        self.library_quit(effects)
+    }
+
+    /// The Library joins the one quit order: when documents grant `QuitReady` its fence closes (nothing new starts) and
+    /// `QuitReady` waits, without a deadline, for the write in flight to answer; at session end the write is cancelled
+    /// instead and nothing waits. A held `QuitReady` goes out from the wake that finds the Library idle.
+    fn library_quit(&mut self, mut effects: Vec<Effect>) -> Vec<Effect> {
+        if effects.contains(&Effect::QuitReady) {
+            if self.session_end_requested() { self.library.abandon(); } else { self.library.fence(); }
+            if !self.library.idle() { effects.retain(|effect| *effect != Effect::QuitReady); self.library_quit_held = true; }
+        }
+        if self.library_quit_held && (self.library.idle() || self.session_end_requested()) {
+            if self.session_end_requested() { self.library.abandon(); }
+            self.library_quit_held = false;
+            effects.push(Effect::QuitReady);
+        }
+        effects
     }
 
     pub fn request_quit(&mut self) -> Vec<Effect> {
@@ -349,7 +605,8 @@ impl Core {
 
     /// Run before polling worker replies, including replies queued at the deadline.
     pub fn session_end_tick(&mut self, now: std::time::Duration) -> Vec<Effect> {
-        self.recovery.session_end_tick(now, &mut self.documents)
+        let effects = self.recovery.session_end_tick(now, &mut self.documents);
+        self.library_quit(effects)
     }
 
     /// Called once on a host wake, after its bounded poll, never from refresh or view.
@@ -358,7 +615,7 @@ impl Core {
         let mut effects = self.recovery.progress(&mut self.documents, &mut self.overlays, &mut self.focus, &mut document_effects);
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         if let Some(request) = self.file_waiting.take() { effects.extend(self.file_request(request)); }
-        effects
+        self.library_quit(effects)
     }
 
     /// The shared notice effect reaches the existing bounded stage-message owner.
@@ -378,12 +635,21 @@ impl Core {
         self.sync_stage();
         self.timeline.refresh(&self.documents, &mut self.view, &self.settings);
         let _ = self.documents.set_auto_key(self.settings.animation().timeline_mode == crate::settings::TimelineMode::Advanced && self.settings.view().auto_key);
+        let selection = self.documents.active().and_then(|document| document.view().ok().map(|view| view.selection.uids.len())).unwrap_or(0);
+        let seeking = self.timeline.playing();
+        let cx = library_cx!(self);
+        self.library.refresh(&cx, selection, seeking);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
-        self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source, &mut self.session);
+        self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
+        let stage_view = self.stage().and_then(|s| s.view()).unwrap_or_default();
+        self.vfx.refresh(&self.documents, source, &self.view, stage_view, self.timeline.playing(), true, self.presentation.locale(), &self.overlays);
         let mut effects = self.inspector.sync_dialog(&mut self.documents, &mut self.overlays, &mut self.focus);
         let mut document_effects = Vec::new();
         effects.extend(self.recovery.refresh(&mut self.documents, &mut self.overlays, &mut self.focus, &self.presentation, &mut document_effects));
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
+        effects.extend(self.refresh_color_picker());
+        self.sync_palettes();
+        effects.extend(self.library.take_view_effects());
         effects
     }
 
@@ -410,6 +676,8 @@ impl Core {
 
     fn overlay_event(&mut self, event: crate::overlay::host::Event, now: u64) -> Vec<Effect> {
         self.now = now;
+        if !self.input_fenced() && let crate::overlay::host::Event::Key { key, ctrl: false, meta: false, alt: false } = &event
+            && let Some(effect) = self.vfx.popup_key(key, &self.overlays, &mut self.focus) { return vec![effect]; }
         use crate::overlay::host::Purpose;
         let invoker = self.overlays.menus().iter().find_map(|m| match m.purpose() {
             Purpose::Select { invoker } => Some(invoker),
@@ -430,7 +698,9 @@ impl Core {
             let releases: Vec<_> = self.shortcuts.release_all().collect();
             for release in releases { effects.push(Effect::ShortcutReleased(release)); if !self.input_fenced() { effects.extend(self.invoke(crate::command_queue::Invocation::release(release, self.documents.active().map(|d| d.id())))); } }
         }
+        let from_host = update.effects.clone();
         effects.extend(update.effects.into_iter().map(Effect::Overlay));
+        self.picker_parts().overlay_effects(&from_host, &mut effects);
         if let Some(id) = update.dismissed { effects.push(Effect::MessageDismissed(id)); }
         if let Some(command) = update.run { effects.extend(self.dispatch(Command::Run(command))); }
         if let Some(document) = update.activate { effects.extend(self.dispatch(Command::Activate(document))); }
@@ -451,11 +721,17 @@ impl Core {
             return match command {
                 Command::Overlay { event, now } => self.overlay_event(event, now),
                 Command::Settings(event @ (crate::settings::Event::Finish { .. } | crate::settings::Event::Wake { .. } | crate::settings::Event::Abandon)) => self.settings_event(event),
+                Command::Palettes(event) => { self.palettes_event(event); Vec::new() }
+                Command::Vfx(event @ (crate::vfx::Event::Finish { .. } | crate::vfx::Event::Wake { .. } | crate::vfx::Event::Abandon)) => self.vfx.maintenance(event),
                 Command::Wake { now } => {
                     self.now = now;
+                    self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
                     let mut effects = self.settings_event(crate::settings::Event::Wake { now });
+                    effects.extend(self.vfx.maintenance(crate::vfx::Event::Wake { now }));
                     effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
-                    effects
+                    // The Library's write in flight is maintenance too: its receipt releases a held QuitReady.
+                    self.library.drain();
+                    self.library_quit(effects)
                 }
                 _ => Vec::new(),
             };
@@ -490,11 +766,13 @@ impl Core {
                 self.alt_graph = false;
                 let releases: Vec<_> = self.shortcuts.release_all().collect();
                 let mut effects = Vec::new();
+                self.vfx.finish(&mut self.documents, &mut self.session, &mut effects);
                 for release in releases { effects.extend(self.invoke(crate::command_queue::Invocation::release(release, self.documents.active().map(|d| d.id())))); }
                 effects
             }
             Command::Wake { now } => self.wake(now),
             Command::Timeline(event) => self.timeline_event(event),
+            Command::Vfx(event) => self.vfx_event(event),
             Command::Settings(event) => self.settings_event(event),
             Command::Overlay { event, now } => self.overlay_event(event, now),
             // The layer move's Cancel is a terminal action: it reaches the move while the session is out on the worker
@@ -508,16 +786,28 @@ impl Core {
                 self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event)
             }
             Command::Inspector(event) => {
+                let mut effects = Vec::new();
+                self.vfx.finish(&mut self.documents, &mut self.session, &mut effects);
+                if !self.vfx.settled() { effects.extend(self.defer(Command::Inspector(event))); return effects; }
                 let stage = self.stage();
                 if self.timeline.finish(&mut self.documents, &mut self.session, stage.as_deref()).is_err() {
-                    self.defer(Command::Inspector(event))
+                    effects.extend(self.defer(Command::Inspector(event)));
                 } else {
-                    let effects = self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event);
+                    effects.extend(self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event));
                     // A layer move that began now is timed from now (its dialog shows after 150 ms).
                     self.inspector.stamp(self.now, &self.overlays);
-                    effects
+                    self.picker_parts().inspector_opened(&mut effects);
                 }
+                effects
             }
+            Command::ColorPicker(event) => {
+                // A new personal palette's id: the application clock and a per-window sequence (`Store::fresh_id`
+                // keeps it unique in the store).
+                self.palette_salt = self.palette_salt.wrapping_add(0x9e37_79b9);
+                let (now, salt) = (self.overlays.now(), self.palette_salt);
+                self.picker_parts().event(event, now, salt)
+            }
+            Command::Palettes(event) => { self.palettes_event(event); Vec::new() }
             Command::Run(id) => self.run(id),
             Command::Recovery(event) => self.recovery.event(event, &mut self.documents, &mut self.overlays, &mut self.focus, &mut document_effects),
             Command::Activate(id) => self.activate(id),
@@ -535,9 +825,11 @@ impl Core {
                 let effects = self.dock.handle(event, now);
                 self.dock_effects(effects)
             }
+            Command::Library(event) => self.library_event(event),
         };
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
-        effects.extend(self.refresh()); effects
+        effects.extend(self.refresh());
+        self.library_quit(effects)
     }
     pub fn file_pending(&self) -> bool { self.pickers.pending() || self.file_waiting.is_some() || self.documents.operations_pending() }
 
@@ -582,8 +874,14 @@ impl Core {
                 Err(message) => effects.push(warn(message)),
             }
         }
+        self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
+        effects.extend(self.vfx_event(crate::vfx::Event::Wake { now }));
         effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
+        let selection = self.documents.active().and_then(|document| document.view().ok().map(|view| view.selection.uids.len())).unwrap_or(0);
+        effects.extend(self.library.tick(now, selection));
+        effects.extend(self.library_asks());
+        let mut effects = self.library_quit(effects);
         if self.documents.active().is_none_or(|d| d.view().is_ok()) {
             if let Some((identity, command)) = self.deferred.take() {
                 if identity == self.active_identity() { effects.extend(self.dispatch(command)); }
@@ -609,10 +907,19 @@ impl Core {
         if chord.key == "AltRight" && chord.ctrl && chord.alt { self.alt_graph = true; }
         chord.alt_graph |= self.alt_graph;
         use crate::shortcuts::{Scope, Input, Press};
-        let scopes = match self.focus.area() { Some(crate::focus::FocusArea::Timeline) => vec![if self.settings.animation().timeline_mode == crate::settings::TimelineMode::Simple { Scope::Simple } else { Scope::Timeline }], Some(crate::focus::FocusArea::Stage) => vec![Scope::Canvas], _ => Vec::new() };
+        // Keys in the Library panel never reach the global hotkeys (its container stops them); on the card grid the
+        // Library scope answers (Enter, F2, Delete, Shift+F10, the context-menu key).
+        let library = self.focus.focused().filter(|id| crate::library::model::ids::owns(*id));
+        let scopes = match self.focus.area() {
+            _ if library.is_some() => if library == Some(crate::library::model::ids::GRID) { vec![Scope::Library] } else { Vec::new() },
+            Some(crate::focus::FocusArea::Timeline) => vec![if self.settings.animation().timeline_mode == crate::settings::TimelineMode::Simple { Scope::Simple } else { Scope::Timeline }],
+            Some(crate::focus::FocusArea::Stage) => vec![Scope::Canvas],
+            _ => Vec::new(),
+        };
+        let in_library = library.is_some();
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel));
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel) });
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -853,11 +1160,11 @@ impl Core {
             if message != Msg::new("app.preparing") { effects.push(warn(message)); }
             return false;
         }
-        let panels: [&mut dyn Lifecycle; 1] = [&mut self.inspector];
+        let panels: [&mut dyn Lifecycle; 2] = [&mut self.inspector, &mut self.vfx];
         for panel in panels {
             panel.finish(&mut self.documents, &mut self.session, effects);
         }
-        self.documents.active().is_none_or(|document| document.view().is_ok_and(|view| !view.editing))
+        self.vfx.settled() && self.documents.active().is_none_or(|document| document.view().is_ok_and(|view| !view.editing))
     }
 
     /// Makes another tab active: every panel finishes first, then the documents switch, as today's tab switch does.
@@ -898,6 +1205,8 @@ impl Core {
     fn run(&mut self, id: CommandId) -> Vec<Effect> {
         // The mark opens its menu at once, as today's `showMenu`: it finishes nothing, the command a row runs does.
         if id.info().owner == Owner::Menu { return self.open_mark_menu(); }
+        if id == CommandId::Cancel && self.vfx.cancellable() { return self.vfx.cancel(&mut self.documents, &mut self.session); }
+        if id.info().owner == Owner::Vfx { return self.vfx_event(crate::vfx::Event::Action { id, payload: crate::vfx::Payload::None }); }
         if id.info().owner == Owner::Timeline || (id == CommandId::Cancel && self.timeline.playing()) || (matches!(id, CommandId::SelectAll | CommandId::Cancel) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none()) {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
             return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });
@@ -917,6 +1226,12 @@ impl Core {
                     .or_else(|| self.focus.focused_area().and_then(|area| self.dock.region_panel_target(area)));
                 let asked = self.dock.run(id, focused, self.overlays.now());
                 effects.extend(self.dock_effects(asked));
+                return effects;
+            }
+            Owner::Library => {
+                let cx = library_cx!(self);
+                effects.extend(self.library.run(id, &cx));
+                effects.extend(self.library_asks());
                 return effects;
             }
             Owner::Focus => {
@@ -939,11 +1254,11 @@ impl Core {
                 context.view.set_apply_range(on);
                 return effects;
             }
-            Owner::Timeline | Owner::NotYet => {
+            Owner::Timeline | Owner::Vfx | Owner::NotYet => {
                 effects.push(Effect::NotAvailable(id));
                 return effects;
             }
-            Owner::Dock | Owner::Focus | Owner::Files | Owner::Menu => return effects,
+            Owner::Dock | Owner::Focus | Owner::Files | Owner::Menu | Owner::Library => return effects,
         };
         match result {
             Ok(()) => effects.push(Effect::RequestFrame),

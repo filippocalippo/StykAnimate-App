@@ -370,6 +370,8 @@ impl Panel {
         self.reveal_card = true;
         Ok(())
     }
+    /// Pauses playback for another owner's edit (the Library's insert pauses first, as today's `pause()`).
+    pub fn pause_playback(&mut self) { if self.playing() { self.pause(); } }
     fn pause(&mut self) {
         self.transport.pause();
         self.audio_job = None;
@@ -718,6 +720,13 @@ impl Panel {
             }
             (TimelineSeek | TimelineGoToFrame, Payload::Number(value)) => {
                 self.seek(if id == TimelineGoToFrame { value.round() - 1. } else { value }, documents, session, stage)
+            }
+            (TimelineSeek, Payload::EffectKey(value)) => {
+                if !value.is_finite() { return Err(invalid()); }
+                self.call("seek", &[Value::Num(value), options("allowBeyondEnd", true)]);
+                self.seek_requested = Some(value);
+                self.model.geometry.reveal(value, None, self.model.row_count, self.model.total);
+                Ok(())
             }
             (TimelinePlaybackRange, Payload::Range { first, last }) => {
                 if !first.is_finite() || !last.is_finite() {

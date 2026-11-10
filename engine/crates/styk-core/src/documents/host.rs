@@ -55,7 +55,23 @@ pub enum Request {
     Quit,
     Respond { prompt: PromptId, choice: CloseChoice },
     Cancel(JobId),
+    /// A Library insert (HO-057): a library file's `bytes`, opened on the host's lane, its sole figure definition named
+    /// `figure_name`, then `importFigure(tree, {position})` on the active document's session worker: one undo entry.
+    /// Refused (`InsertFailed`) when the document, its revision, the playhead or the active layer differ from `at`, or
+    /// that layer is locked. `token` is the caller's identity for the answer.
+    Insert(Box<Insert>),
+    /// Add selection (HO-064): the asset of the figures `uids` at `tick`, exported on the host's lane from the
+    /// published generation of `revision` (refused `Stale` when the engine holds another): `LibraryExported`.
+    LibraryExport { document: DocumentId, revision: u64, uids: Vec<f64>, tick: f64, token: u64 },
 }
+
+/// A Library insert's payload (boxed: it is the largest request).
+#[derive(Debug)]
+pub struct Insert { pub bytes: Arc<[u8]>, pub name: String, pub figure_name: String, pub position: Option<[f64; 2]>, pub at: InsertStamp, pub token: u64 }
+
+/// Where a Library insert was asked for: it lands only there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InsertStamp { pub document: DocumentId, pub revision: u64, pub tick: f64, pub layer: Arc<str> }
 
 #[derive(Debug)]
 pub enum HostError {
@@ -92,6 +108,12 @@ pub enum Effect {
     ConfirmClose { prompt: PromptId, document: DocumentId, name: String, recovery_error: Option<String> },
     ConfirmQuit { prompt: PromptId, names: Vec<String>, recovery_error: Option<String> },
     ScopeChanged(DocumentId), Imported(DocumentId), Failed { job: JobId, error: HostError }, Stale(JobId),
+    /// A Library insert landed (its one undo entry made). `answer` carries the session's events for the dispatch record.
+    Inserted { token: u64, document: DocumentId, answer: Box<CallAnswer> },
+    /// A Library insert was refused, failed, cancelled or overtaken: nothing changed. A session refusal keeps its answer.
+    InsertFailed { token: u64, error: HostError, answer: Option<Box<CallAnswer>> },
+    /// A Library export's answer: the asset's container, or why not.
+    LibraryExported { token: u64, result: Result<Box<styk_engine::document_export::LibraryAsset>, HostError> },
 }
 
 /// A request rejected before submission retains its payload, including imported bytes or trees.
@@ -108,12 +130,14 @@ enum Input {
     Save { snapshot: Box<dyn FnOnce() -> Value + Send>, name: String, original_first: bool, target: FileTarget },
     Publish { lineage: u64, tree: Value, revision: u64, views: Option<Arc<styk_eval::eval::Prepared>> },
     Leave { tree: Value },
+    LibraryExport { revision: u64, figure: styk_edit::export::FigureRequest },
 }
 struct Work { id: JobId, cancel: Cancel, input: Input }
 enum Output {
     Called { session: Box<Session>, answer: Result<CallAnswer, EditError>, changed: bool },
     Open(PreparedDocument), Saved { repairs: usize, warning: Option<String> },
     Published(u64), Leave { document: Value, duration: f64 },
+    LibraryAsset(Box<styk_engine::document_export::LibraryAsset>),
 }
 struct Reply { id: JobId, result: Result<Output, HostError> }
 enum Action {
@@ -122,7 +146,14 @@ enum Action {
     Save { stamp: Stamp, target: FileTarget }, Publish(Stamp), Enter { stamp: Stamp, type_id: f64 }, Leave(Stamp),
     LastClose(Stamp),
     Import(Stamp),
+    /// A Library file opened for its insert.
+    Insert { stamp: Stamp, at: InsertStamp, figure_name: String, position: Option<[f64; 2]>, token: u64 },
+    /// `importFigure` on the session worker, for a figure file opened over a document or a Library insert.
+    ImportCall { stamp: Stamp, origin: ImportOrigin },
+    LibraryExport { token: u64 },
 }
+#[derive(Clone, Copy)]
+enum ImportOrigin { Open, Library(u64) }
 struct Pending { id: JobId, cancel: Cancel, action: Action }
 #[derive(Clone)]
 enum Prompt {
@@ -186,6 +217,10 @@ impl Host {
     }
 }
 
+fn import_failed(origin: ImportOrigin, job: JobId, error: HostError) -> Effect {
+    match origin { ImportOrigin::Open => Effect::Failed { job, error }, ImportOrigin::Library(token) => Effect::InsertFailed { token, error, answer: None } }
+}
+
 fn execute(options: &HostOptions, work: Work) -> Reply {
     // Even cancellation before execution must return the exclusive owner. No error path may
     // discard the only session while its tab remains parked on the interface.
@@ -241,6 +276,15 @@ fn execute(options: &HostOptions, work: Work) -> Reply {
                 let committed = options.engine.activate_tree_with(lineage, tree, revision, views).map_err(HostError::from)?;
                 Ok(Output::Published(committed.generation))
             }
+            Input::LibraryExport { revision, figure } => options.engine.export_library_asset(revision, &figure, cancel)
+                .map(|asset| Output::LibraryAsset(Box::new(asset)))
+                .map_err(|error| match error {
+                    styk_engine::document_export::DocumentExportError::Stale => HostError::Stale,
+                    styk_engine::document_export::DocumentExportError::Cancelled => HostError::File(FileError::Cancelled),
+                    styk_engine::document_export::DocumentExportError::Refused(key) => HostError::Edit(EditError::Invalid(key)),
+                    styk_engine::document_export::DocumentExportError::Unported(feature) => HostError::Edit(EditError::Unported(feature)),
+                    styk_engine::document_export::DocumentExportError::Save(error) => HostError::Edit(EditError::Invalid(error.to_string())),
+                }),
             Input::Leave { tree } => {
                 let (document, duration) = styk_edit::export::movieclip_edit_document(&tree).map_err(HostError::Edit)?;
                 if cancel() { return Err(HostError::File(FileError::Cancelled)); }
@@ -396,6 +440,22 @@ impl Documents {
             }
             Request::Publish => self.begin_publication().map_err(|error| (error, Request::Publish)),
             Request::Call { document, method, args, view } => self.begin_call(document, method, args, view),
+            Request::LibraryExport { document, revision, uids, tick, token } => {
+                if self.active != Some(document) { return Err((DocumentsError::NotActive.into(), Request::LibraryExport { document, revision, uids, tick, token })); }
+                let figure = styk_edit::export::FigureRequest { figure_type_id: None, figure_uid: None, figure_uids: uids.clone(), tick };
+                let Some(host) = self.host.as_mut() else { return Err((HostError::NoHost, Request::LibraryExport { document, revision, uids, tick, token })) };
+                host.start(Action::LibraryExport { token }, Input::LibraryExport { revision, figure }).map_err(|(error, _)| (error, Request::LibraryExport { document, revision, uids, tick, token }))
+            }
+            Request::Insert(insert) => {
+                let stamp = match self.active() { Some(tab) if tab.id == insert.at.document => Stamp::of(tab), _ => return Err((DocumentsError::NotActive.into(), Request::Insert(insert))) };
+                if insert.bytes.len() > import_limit(&insert.name) { return Err((HostError::File(FileError::TooLarge), Request::Insert(insert))); }
+                let Some(host) = self.host.as_mut() else { return Err((HostError::NoHost, Request::Insert(insert))) };
+                let Insert { bytes, name, figure_name, position, at, token } = *insert;
+                host.start(Action::Insert { stamp, at: at.clone(), figure_name: figure_name.clone(), position, token }, Input::Bytes(bytes, name)).map_err(|(error, input)| match input {
+                    Input::Bytes(bytes, name) => (error, Request::Insert(Box::new(Insert { bytes, name, figure_name, position, at, token }))),
+                    _ => (error, Request::Publish),
+                })
+            }
             Request::Cancel(id) => {
                 let Some(pending) = self.host.as_ref().and_then(|host| host.pending.as_ref()).filter(|pending| pending.id == id) else { return Err((HostError::Stale, Request::Cancel(id))); };
                 if pending.cancel.cancel() { Ok(Effect::Cancelled(id)) } else { Ok(Effect::None) }
@@ -428,14 +488,21 @@ impl Documents {
         }
     }
 
-    fn begin_call(&mut self, id: DocumentId, method: String, args: Vec<Value>, view: Value) -> Dispatch {
+    fn begin_call(&mut self, id: DocumentId, method: String, mut args: Vec<Value>, view: Value) -> Dispatch {
         let validation = (|| {
             if self.active != Some(id) { return Err(DocumentsError::NotActive); }
             let tab = self.get(id).ok_or(DocumentsError::NotOpen)?;
-            if tab.view()?.editing { return Err(DocumentsError::FinishEdit); }
+            if tab.view()?.editing && method != "@vfx" { return Err(DocumentsError::FinishEdit); }
             Ok(Stamp::of(tab))
         })();
         let stamp = match validation { Ok(stamp) => stamp, Err(error) => return Err((error.into(), Request::Call { document: id, method, args, view })) };
+        if method == "@vfx" && args.first().and_then(|a| a.get("method")).and_then(Value::as_str) == Some("pasteVfxClip") {
+            if let Some(clipboard) = self.clipboards.get("vfxClip") {
+                if let Some(call) = args.first_mut().and_then(Value::make_obj) {
+                    call.set("clipboard", clipboard.value.clone());
+                }
+            }
+        }
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else { return Err((DocumentsError::NotOpen.into(), Request::Call { document: id, method, args, view })); };
         let session = match tab.prepared.session.take() { Ok(session) => session, Err(error) => return Err((error.into(), Request::Call { document: id, method, args, view })) };
         let input = Input::Call(Box::new(CallWork { session, method, args, view, depth: stamp.depth }));
@@ -448,6 +515,56 @@ impl Documents {
                 Err((error, Request::Call { document: id, method, args, view }))
             }
             Err((error, input)) => { if let Some(host) = self.host.as_mut() { host.retire(input); } Err((error, Request::Publish)) }
+        }
+    }
+
+    /// `importFigure` on the session worker (D7): the session moves to the host's lane and comes back with the answer.
+    fn start_import_call(&mut self, stamp: Stamp, tree: Value, position: Option<[f64; 2]>, origin: ImportOrigin) -> Result<Effect, HostError> {
+        if self.active != Some(stamp.id) { return Err(DocumentsError::NotActive.into()); }
+        let mut options = styk_doc::Obj::new();
+        if let Some([x, y]) = position { let mut point = styk_doc::Obj::new(); point.set("x", Value::Num(x)); point.set("y", Value::Num(y)); options.set("position", Value::object(point)); }
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == stamp.id).ok_or(DocumentsError::NotOpen)?;
+        let session = tab.prepared.session.take()?;
+        let input = Input::Call(Box::new(CallWork { session, method: "importFigure".into(), args: vec![tree, Value::object(options)], view: Value::Null, depth: stamp.depth }));
+        let started = match self.host.as_mut() { Some(host) => host.start(Action::ImportCall { stamp, origin }, input), None => Err((HostError::NoHost, input)) };
+        match started {
+            Ok(effect) => Ok(effect),
+            Err((error, Input::Call(call))) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == stamp.id) { tab.prepared.session = SessionOwner::Ready(call.session); }
+                Err(error)
+            }
+            Err((error, input)) => { if let Some(host) = self.host.as_mut() { host.retire(input); } Err(error) }
+        }
+    }
+
+    /// A Library file opened: recheck where it lands, name its sole definition, then import it on the worker.
+    fn insert_opened(&mut self, stamp: Stamp, at: InsertStamp, figure_name: &str, position: Option<[f64; 2]>, token: u64, output: Output) -> Effect {
+        let Output::Open(prepared) = output else {
+            if let Some(host) = self.host.as_mut() { host.retired.push(Box::new(output)); }
+            return Effect::InsertFailed { token, error: HostError::Stale, answer: None };
+        };
+        let checked = (|| {
+            let tab = self.get(stamp.id).ok_or(HostError::Stale)?;
+            let view = tab.view()?;
+            let records = tab.records()?;
+            let layer = crate::inspector::facts::active_layer(records);
+            if !self.matches_quiet(stamp) || view.revision != at.revision || view.tick != at.tick || layer != at.layer {
+                return Err(HostError::Edit(EditError::Invalid("errors.userLibrary.theDocumentOrInsertionFrameChangedInsertThe".into())));
+            }
+            let locked = records.path(&["_styk", "layers", "byId"]).and_then(|layers| layers.get(&layer)).and_then(|record| record.get("locked")).is_some_and(Value::truthy);
+            if locked { return Err(HostError::Edit(EditError::Invalid("errors.userLibrary.unlockTheDestinationLayerBeforeInsertingAnAsset".into()))); }
+            let mut tree = prepared.session.get().map(|session| session.report().clone())?;
+            // A single-figure asset takes the library item's name (`document.figure_types[0].name = item.name`).
+            if tree.get("figure_types").and_then(Value::array_len) == Some(1)
+                && let Some(figure) = tree.make_obj().and_then(|root| root.get_mut("figure_types")).and_then(Value::make_arr).and_then(|figures| figures.get_mut(0)).and_then(Value::make_obj) {
+                figure.set("name", Value::str(figure_name));
+            }
+            Ok(tree)
+        })();
+        if let Some(host) = self.host.as_mut() { host.retired.push(Box::new(prepared)); }
+        match checked.and_then(|tree| self.start_import_call(stamp, tree, position, ImportOrigin::Library(token))) {
+            Ok(effect) => effect,
+            Err(error) => Effect::InsertFailed { token, error, answer: None },
         }
     }
 
@@ -549,10 +666,11 @@ impl Documents {
         let reply = reply?;
         let pending = host.pending.take()?;
         let id = reply.id;
-        if let Action::Call(stamp) = pending.action {
+        let import = match pending.action { Action::ImportCall { origin, .. } => Some(origin), _ => None };
+        if let Action::Call(stamp) | Action::ImportCall { stamp, .. } = pending.action {
             // Reattach before reporting cancellation or a command error. The worker rolled back
             // cancelled work before returning, including history, selection and evaluation heads.
-            return Some(match reply.result {
+            let effect = match reply.result {
                 Ok(Output::Called { session, answer, changed }) => {
                     if pending.id != id || !self.matches(stamp) {
                         if let Some(host) = self.host.as_mut() { host.retire((session, answer)); }
@@ -564,23 +682,71 @@ impl Documents {
                         if pending.cancel.is_cancelled() {
                             if let Some(host) = self.host.as_mut() { host.retire(answer); }
                             Effect::Cancelled(id)
-                        } else { match answer { Ok(answer) => Effect::Called { document: stamp.id, job: id, answer }, Err(error) => Effect::Failed { job: id, error: error.into() } } }
+                        } else { match (answer, import) {
+                            (Ok(mut answer), None) => {
+                                if let Some(old) = answer.retired_clipboard.take() && let Some(host) = self.host.as_mut() { host.retire(old); }
+                                if let Some((kind, _)) = &answer.clipboard && let Ok(session) = tab.prepared.session.get() && let Some(value) = session.clipboard(kind) {
+                                    let old = self.clipboards.insert(kind, Clipboard { source: (stamp.id, tab.lineage()), holder: (stamp.id, tab.lineage()), value });
+                                    if let Some(host) = self.host.as_mut() { host.retire_clipboard(old); }
+                                    let owner = (stamp.id, tab.lineage());
+                                    self.retire_old_clipboards(kind, owner);
+                                }
+                                Effect::Called { document: stamp.id, job: id, answer }
+                            }
+                            (Ok(answer), Some(ImportOrigin::Library(token))) => match &answer.result {
+                                Ok(_) => Effect::Inserted { token, document: stamp.id, answer: Box::new(answer) },
+                                Err(error) => Effect::InsertFailed { token, error: HostError::Edit(match error { EditError::Invalid(key) => EditError::Invalid(key.clone()), EditError::Unported(reason) => EditError::Unported(reason.clone()) }), answer: Some(Box::new(answer)) },
+                            },
+                            (Ok(answer), Some(ImportOrigin::Open)) => match answer.result {
+                                Ok(_) => Effect::Imported(stamp.id),
+                                Err(error) => Effect::Failed { job: id, error: HostError::Edit(error) },
+                            },
+                            (Err(error), _) => Effect::Failed { job: id, error: error.into() },
+                        } }
                     } else { if let Some(host) = self.host.as_mut() { host.retire((session, answer)); } Effect::Stale(id) }
                 }
                 Err(error) => Effect::Failed { job: id, error },
                 Ok(output) => { if let Some(host) = self.host.as_mut() { host.retire(output); } Effect::Stale(id) }
+            };
+            return Some(match (effect, import) {
+                (Effect::Cancelled(job) | Effect::Stale(job), Some(origin @ ImportOrigin::Library(_))) => import_failed(origin, job, HostError::Stale),
+                (Effect::Failed { job, error }, Some(origin)) => import_failed(origin, job, error),
+                (effect, _) => effect,
             });
         }
+        if let Action::LibraryExport { token } = pending.action {
+            let result = match reply.result {
+                _ if pending.id != id || pending.cancel.is_cancelled() => Err(HostError::Stale),
+                Ok(Output::LibraryAsset(asset)) => Ok(asset),
+                Ok(other) => { host.retired.push(Box::new(other)); Err(HostError::Stale) }
+                Err(error) => Err(error),
+            };
+            return Some(Effect::LibraryExported { token, result });
+        }
+        let token = match pending.action { Action::Insert { token, .. } => Some(token), _ => None };
         if pending.id != id || pending.cancel.is_cancelled() {
+            if let Some(token) = token { host.retired.push(Box::new(reply)); return Some(Effect::InsertFailed { token, error: HostError::Stale, answer: None }); }
             if matches!(pending.action, Action::Publish(_)) { host.published = None; host.publication_needed = self.active.is_some(); }
             host.retired.push(Box::new(reply)); host.after_save = None; host.save_return = None; host.continue_save = None;
             return Some(Effect::Cancelled(id));
         }
         let output = match reply.result {
             Ok(output) => output,
+            Err(error) if token.is_some() => return token.map(|token| Effect::InsertFailed { token, error, answer: None }),
             Err(error) => { host.after_save = None; host.save_return = None; host.continue_save = None; return Some(Effect::Failed { job: id, error }); }
         };
-        Some(self.complete(id, pending.action, output))
+        // An import continues on the session worker: its start is not an answer (the caller sees one Started, then the result).
+        let effect = if let Action::Insert { stamp, at, figure_name, position, token } = pending.action {
+            let effect = self.insert_opened(stamp, at, &figure_name, position, token, output);
+            if matches!(effect, Effect::Started(_)) { return None; }
+            effect
+        } else {
+            let chained = matches!(pending.action, Action::Import(_));
+            let effect = self.complete(id, pending.action, output);
+            if chained && matches!(effect, Effect::Started(_)) { return None; }
+            effect
+        };
+        Some(effect)
     }
 
     fn complete(&mut self, id: JobId, action: Action, output: Output) -> Effect {
@@ -628,11 +794,10 @@ impl Documents {
             }
             (Action::Import(stamp), Output::Open(prepared)) => {
                 if !self.matches_quiet(stamp) { return Err((HostError::Stale, Box::new(prepared))); }
-                let answer = prepared.session.get().map(|session| session.report().clone()).map_err(HostError::Documents)
-                    .and_then(|tree| self.call(stamp.id, "importFigure", &[tree], &Value::Null).map_err(HostError::Documents))
-                    .and_then(|answer| answer.result.map_err(HostError::Edit));
+                let tree = prepared.session.get().map(|session| session.report().clone()).map_err(HostError::Documents);
                 if let Some(host) = self.host.as_mut() { host.retired.push(Box::new(prepared)); }
-                answer.map(|_| Effect::Imported(stamp.id)).map_err(|error| (error, Box::new(()) as Box<dyn Send>))
+                // The import itself runs on the session worker (D7); `Imported` follows its answer.
+                tree.and_then(|tree| self.start_import_call(stamp, tree, None, ImportOrigin::Open)).map_err(|error| (error, Box::new(()) as Box<dyn Send>))
             }
             (Action::Enter { stamp, type_id }, Output::Open(mut prepared)) => {
                 if !self.matches_quiet(stamp) { return Err((HostError::Stale, Box::new(prepared))); }

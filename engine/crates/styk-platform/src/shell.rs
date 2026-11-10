@@ -95,6 +95,16 @@ pub fn profile_dir() -> PathBuf {
     base.join("StykAnimate")
 }
 
+/// The Library's root (`desktop/main.cjs`): `STYK_LIBRARY_DIR`, else `DocumentsStykAnimatelibrary` in the Documents
+/// known folder (which follows a redirected Documents). Read once at startup and handed to the core.
+pub fn library_root() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("STYK_LIBRARY_DIR").filter(|dir| !dir.is_empty()) { return Some(PathBuf::from(dir)); }
+    #[cfg(windows)]
+    { crate::windows::known_folders::documents().map(|documents| documents.join("StykAnimate").join("library")) }
+    #[cfg(not(windows))]
+    { None }
+}
+
 /// The command line without our links, which are not files.
 pub fn without_links(arguments: &[String]) -> Vec<String> {
     arguments.iter().filter(|argument| !looks_like_link(argument)).cloned().collect()
@@ -506,5 +516,17 @@ mod recovery_namespace_tests {
         std::fs::remove_file(root).unwrap();
         assert!(shell.workspace.is_err(), "adoption failure is retained");
         assert_eq!(shell.recovery_directory(), None, "failure must never select the primary namespace");
+    }
+}
+
+/// Opens a folder in Explorer (`styk_services::shell::reveal::Reveal`).
+#[derive(Default)]
+pub struct LocalReveal;
+impl styk_services::shell::reveal::Reveal for LocalReveal {
+    fn open_folder(&self, folder: &std::path::Path) -> Result<(), String> {
+        #[cfg(windows)]
+        { crate::windows::library_files::open_folder(folder) }
+        #[cfg(not(windows))]
+        { let _ = folder; Err("unsupported".into()) }
     }
 }

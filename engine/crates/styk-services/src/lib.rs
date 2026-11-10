@@ -31,6 +31,7 @@ pub mod control;
 
 pub mod inspection;
 pub mod files;
+pub mod images;
 pub mod recovery;
 pub mod worker;
 pub mod memory;
@@ -39,3 +40,4 @@ pub mod text_environment;
 pub mod storage;
 
 pub mod dialogs;
+pub mod random;

@@ -2,6 +2,8 @@
 
 pub mod chrome;
 pub mod instance;
+pub mod known_folders;
+pub mod library_files;
 pub mod monitors;
 pub mod probe;
 pub mod registry;

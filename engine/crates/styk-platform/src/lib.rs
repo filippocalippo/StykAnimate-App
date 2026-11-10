@@ -43,6 +43,8 @@ macro_rules! video_tools {
 
 pub mod clock;
 #[cfg(windows)]
+pub mod random;
+#[cfg(windows)]
 pub mod windows;
 #[cfg(all(windows, feature = "dev-control"))]
 mod control_windows;
@@ -59,6 +61,7 @@ pub mod storage;
 #[cfg(windows)]
 pub mod recovery;
 pub mod memory;
+pub mod images;
 
 pub mod shell;
 pub mod shell_check;

@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod instance;
 pub mod launch;
 pub mod protocol;
+pub mod reveal;
 pub mod window_state;
 pub mod wire;
 

@@ -436,12 +436,17 @@ impl Editor {
     /// on the worker. Ordinary command refusals are values; host cancellation restores every head.
     pub(crate) fn native_worker_transaction<T>(
         &mut self,
+        live_vfx: bool,
         operation: impl FnOnce(&mut Editor, &mut dyn FnMut() -> Result<(), EditError>) -> Result<T, EditError>,
         check: &mut dyn FnMut() -> Result<(), EditError>,
         commit: impl FnOnce() -> Result<(), EditError>,
     ) -> Result<T, EditError> {
         check()?;
-        if !quiet(self) { return Err(EditError::Invalid("errors.editorSessions.finishTheCurrentEditFirst".into())); }
+        let admitted = if live_vfx {
+            self.drag.is_none() && self.authored.is_none()
+                && self.property_edit.as_ref().is_none_or(crate::property_edit::Edit::is_vfx)
+        } else { quiet(self) };
+        if !admitted { return Err(EditError::Invalid("errors.editorSessions.finishTheCurrentEditFirst".into())); }
         let mut heads = Heads::capture(self);
         let result = operation(self, check).and_then(|answer| { check()?; commit()?; Ok(answer) });
         if result.is_err() { heads.exchange(self); }

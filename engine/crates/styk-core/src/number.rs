@@ -255,6 +255,22 @@ impl NumberEdit {
         self.typed = Some(text);
     }
 
+    /// An absolute range control shares the gesture baseline, but never creates a text draft.
+    /// HTML range inputs snap to steps from `min`, with ties toward the greater value.
+    pub fn slider_value(&mut self, value: f64) -> bool {
+        if !value.is_finite() { return false; }
+        self.begin(Source::Input);
+        let value = self.range.clamp(value);
+        let snapped = if self.step > 0. && self.step.is_finite() && self.range.min.is_finite() {
+            self.range.min + ((value - self.range.min) / self.step + 0.5).floor() * self.step
+        } else { value };
+        // Range inputs keep the step precision; the number label is display-only.
+        self.value = format(self.range.clamp(snapped), 8).parse().unwrap_or(snapped);
+        self.typed = None;
+        self.invalid = None;
+        true
+    }
+
     fn settle(&mut self, commit: bool) -> Settled {
         let Some(gesture) = self.gesture.take() else {
             self.typed = None;

@@ -51,6 +51,12 @@ pub(crate) struct Edit {
     group: Option<Vec<Member>>,
 }
 
+impl Edit {
+    pub(crate) fn is_vfx(&self) -> bool {
+        styk_eval::vfx::parse::is_vfx_property(&self.property)
+    }
+}
+
 /// One target of a group edit.
 #[derive(Clone, Debug)]
 struct Member {

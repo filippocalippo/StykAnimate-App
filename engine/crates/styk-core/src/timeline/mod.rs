@@ -214,6 +214,8 @@ pub enum Payload {
     GlobalNavigation,
     Modifiers(Modifiers),
     Number(f64),
+    /// VFX key navigation keeps the existing allowBeyondEnd rule in either timeline mode.
+    EffectKey(f64),
     Range { first: f64, last: f64 },
     Layer { id: String, modifiers: Modifiers },
     Cell { point: [f64; 2], modifiers: Modifiers },
