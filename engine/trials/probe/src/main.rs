@@ -42,9 +42,20 @@ fn main() {
     let place = Place { origin: [0.0, 0.0], size: [1088.0, 564.0], dpr: 1.0 };
 
     // One turn of a front end's loop. Returns whether the picture on show answers the newest demand.
+    let spent = std::cell::Cell::new([0.0f64; 4]);
     let mut turn = |session: &mut Session| {
+        let mut at = Instant::now();
+        let mut lap = |slot: usize| {
+            let mut all = spent.get();
+            all[slot] += at.elapsed().as_secs_f64() * 1000.0;
+            all[3] += if slot == 0 { 1.0 } else { 0.0 };
+            spent.set(all);
+            at = Instant::now();
+        };
         session.woken(Waker::noop());
+        lap(0);
         session.frame();
+        lap(1);
         if let Some(stage) = session.stage() {
             stage.prepare(place, Gpu { id: 1, device: &device, queue: &queue, format });
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -57,6 +68,7 @@ fn main() {
             }
             queue.submit([encoder.finish()]);
         }
+        lap(2);
         match pace {
             Some(ms) if pump => {
                 let until = Instant::now() + Duration::from_secs_f64(ms / 1000.0);
@@ -81,6 +93,23 @@ fn main() {
     for _ in 0..50 {
         turn(&mut session);
     }
+    if std::env::args().any(|arg| arg == "--dump") {
+        use trial_shell::core::commands::Command;
+        session.send(Command::Dock(trial_shell::core::dock::Event::Resized { width: 1440.0, height: 900.0, scale: 1.0 }));
+        let core = session.core();
+        let dock = core.dock();
+        println!("workspace {:?}", dock.workspace());
+        for group in dock.layout().groups() {
+            println!("group {:?} tabs {:?} active {} collapsed {} rect {:?} header {:?}", group.id, group.tabs.iter().map(|tab| tab.kind.clone()).collect::<Vec<_>>(), group.active, group.collapsed, dock.solution().groups.get(&group.id), dock.solution().headers.get(&group.id));
+        }
+        println!("dividers {:?}", dock.solution().dividers);
+        println!("stages {:?} tool_rail {:?} strips {:?}", dock.solution().stages, dock.solution().tool_rail, dock.solution().strips);
+        println!("geometry {:?}", core.timeline().model().geometry);
+        let model = core.timeline().model();
+        println!("timeline mode {:?} total {} fps {} rows {} first {} layers {:?}", model.mode, model.total, model.fps, model.row_count, model.first_row, model.layers.iter().map(|layer| (layer.index, text(core, &layer.name), layer.depth, layer.folder, layer.exposures.len())).collect::<Vec<_>>());
+        println!("{:#?}", core.inspector().model());
+        return;
+    }
     let total = session.view().timeline.total.max(2);
     session.take_notice();
 
@@ -97,7 +126,7 @@ fn main() {
             if tick_at.is_none() && session.view().timeline.tick.floor() == tick {
                 tick_at = Some(start.elapsed());
             }
-            if tick_at.is_some() && session.stage_ready() && !session.timeline_pending() {
+            if tick_at.is_some() && session.shown_tick() == Some(tick) {
                 break;
             }
             if start.elapsed() > Duration::from_secs(5) {
@@ -117,21 +146,22 @@ fn main() {
     // A scrub: a new target every turn, as a drag sends them. How many distinct frames reach the screen?
     let start = Instant::now();
     let (mut shown, mut last, mut refusals) = (0u32, -1.0f64, 0u32);
+    let mut why = String::new();
     let steps = 240u32;
     for step in 0..steps {
         session.seek(f64::from(step % total));
         turn(&mut session);
-        if session.take_notice().is_some() {
+        if let Some(text) = session.take_notice() {
             refusals += 1;
+            why = text;
         }
-        let tick = session.view().timeline.tick.floor();
-        if session.stage_ready() && tick != last {
+        if let Some(tick) = session.shown_tick().filter(|tick| *tick != last) {
             shown += 1;
             last = tick;
         }
     }
     let seconds = start.elapsed().as_secs_f64();
-    println!("seek every turn: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second), {refusals} refusals", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds);
+    println!("seek every turn: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second), {refusals} refusals {why:?}", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds);
     for _ in 0..200 {
         turn(&mut session);
     }
@@ -143,11 +173,11 @@ fn main() {
     for step in 0..steps {
         session.scrub(if step == 0 { 0 } else { 1 }, f64::from(step % total));
         turn(&mut session);
-        if session.take_notice().is_some() {
+        if let Some(text) = session.take_notice() {
             refusals += 1;
+            why = text;
         }
-        let tick = session.view().timeline.tick.floor();
-        if session.stage_ready() && tick != last {
+        if let Some(tick) = session.shown_tick().filter(|tick| *tick != last) {
             shown += 1;
             last = tick;
         }
@@ -163,12 +193,13 @@ fn main() {
     let (mut direct, mut direct_turns) = (Vec::new(), Vec::new());
     for step in 1..=60u32 {
         let start = Instant::now();
-        session.show_frame(f64::from(step % total));
+        let tick = f64::from((step * 7) % total);
+        session.show_frame(tick);
         let mut count = 0u32;
         loop {
             turn(&mut session);
             count += 1;
-            if session.stage_ready() || start.elapsed() > Duration::from_secs(5) {
+            if session.shown_tick() == Some(tick) || start.elapsed() > Duration::from_secs(5) {
                 break;
             }
         }
@@ -186,6 +217,7 @@ fn main() {
     session.toggle_play();
     let start = Instant::now();
     let (mut turns, mut pending, mut empty, mut ticks, mut last) = (0u32, 0u32, 0u32, 0u32, -1.0f64);
+    let (mut pictures, mut picture) = (0u32, -1.0f64);
     while start.elapsed() < Duration::from_secs(3) {
         turn(&mut session);
         turns += 1;
@@ -196,16 +228,30 @@ fn main() {
         if view.timeline.layers.is_empty() {
             empty += 1;
         }
+        if let Some(tick) = session.shown_tick().filter(|tick| *tick != picture) {
+            pictures += 1;
+            picture = tick;
+        }
         if view.timeline.tick.floor() != last {
             ticks += 1;
             last = view.timeline.tick.floor();
         }
     }
-    println!("playing 3 s at {:.0} fps: {turns} turns, playhead changed {ticks} times, timeline pending on {pending} turns, its layers empty on {empty} turns", session.view().timeline.fps);
+    let [woken, frame, draw, count] = spent.get();
+    let start = Instant::now();
+    for _ in 0..200 {
+        std::hint::black_box(session.view());
+    }
+    println!("a turn on the interface thread: wake {:.2} ms, frame() {:.2} ms, prepare+present+submit {:.2} ms; reading the view data {:.2} ms", woken / count, frame / count, draw / count, start.elapsed().as_secs_f64() * 1000.0 / 200.0);
+    println!("playing 3 s at {:.0} fps: {turns} turns, playhead changed {ticks} times, {pictures} pictures shown, timeline pending on {pending} turns, its layers empty on {empty} turns", session.view().timeline.fps);
 }
 
 fn report(name: &str, values: &mut [f64]) {
     values.sort_by(|a, b| a.total_cmp(b));
     let at = |q: f64| values[((values.len() - 1) as f64 * q).round() as usize];
     println!("{name}: median {:.1}, p95 {:.1}, max {:.1}", at(0.5), at(0.95), at(1.0));
+}
+
+fn text(core: &trial_shell::core::app::Core, label: &trial_shell::core::i18n::Label) -> String {
+    core.presentation().label(label)
 }

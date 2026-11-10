@@ -102,3 +102,55 @@ picture is one drawn frame behind its demand; a scrub asks the stage for the fra
 tells the document when it settles; the timeline keeps its last rows until the new ones arrive; a seek replaces the
 one before it. `styk-probe --pace 6.9` is the gate: one seek to picture within two turns, and a scrub showing a
 frame on nearly every turn.
+
+## The fix, and what it measures now (2026-11-10)
+
+Changed in `styk-core` (`timeline/panel.rs`, `stage/surface.rs`, `stage/painter.rs`, `frames.rs`, `app.rs`):
+
+- **The playhead is the interface's.** A seek, a scrub and playback show their frame in the turn they arrive, from the
+  frames of the revision on show. The document is told by one call when its session is free (once at the end of a
+  scrub, once when playback stops), ahead of any call that depends on the frame.
+- **Nothing that only shows a frame is refused or waits for the document** (`settle` instead of `finish` for seek,
+  go-to-frame, scrub, first, previous, next, last).
+- **The timeline keeps its rows** while the session is busy or a newer projection is on its way.
+- **The frame scheduler wakes the paint worker itself**; the paint worker no longer asks every 4 ms, and asks the GPU
+  for completion every 0.3 ms instead of every 4.
+- **A picture that is being painted is finished and shown.** A newer demand waits its turn (the newest only) instead of
+  aborting it, so a scrub or a pan whose pictures take longer than the gap between two inputs no longer starves.
+- **A republication that changes no frame** (the playhead moved, nothing was edited) no longer throws away the picture
+  on its way.
+
+On a 21 MB scene of 594 frames and up to 378 figures a frame, with a turn per 144 Hz refresh (`styk-probe --pace 6.9`;
+the workstation was also compiling for another task, so the figures moved between runs):
+
+| | Before | After |
+| --- | --- | --- |
+| One seek, to the picture on show | 38 ms, 5 to 6 turns | 15 to 26 ms, 2 to 3 turns (the last of them only ends the measurement) |
+| Scrub, distinct frames shown per second | 20 | 38 to 117 |
+| Seeks sent one per turn that were refused | 239 of 240 | 0 |
+| Turns the timeline's rows were empty while playing | on every frame change | 0 |
+| Playback at 21 fps, pictures shown of 63 | | 62 or 63 |
+
+The Electron app's recorded figures for the same scene (`perf/baseline`, branch `engine-rust`): scrub latency 20 ms at
+the median and 44 ms at the 95th percentile, 1,697 MiB settled. The native application holds 437 MB with the scene
+open and uses no CPU at rest.
+
+Not done: two pictures in flight at once (one being painted while the next frame is built for a second scheduler
+slot), which would show a picture on every turn when painting fits in one; `styk-probe --pace 6.9` is the gate for it.
+
+## The application on Rune
+
+`engine/trials/rune` grew from the trial into the interface: about 1,000 lines in seven files, drawn straight from the
+core's view models.
+
+- **Docking is the core's.** `styk_core::dock` already solves today's layout (the stage, the Properties group with its
+  tabs, the timeline, the dividers, the tool rail). `dock.rs` places elements on its rectangles and sends it what the
+  person did: a tab pressed, a header dragged (with the model's own drop preview), a divider moved, the workspace
+  changed.
+- **Properties is the inspector's model**, every kind of row; buttons, switches, choices and section folds are the
+  core's commands. Typing in a field is not built.
+- **The timeline is the timeline's model and geometry**: the mode switch, Add frame, the transport, the system rows and
+  the layers, the ruler, the exposures, the playhead; scrubbing, scrolling and selecting a layer are the core's
+  commands.
+- **No motion** except what a control needs to answer: every press, scrub and switch lands on its frame.
+- The joint handles over the stage are not there: that work is on the paused branch `t3/stage-tools`.

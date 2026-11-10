@@ -22,6 +22,9 @@ pub use styk_design::icons;
 
 pub mod look;
 
+/// The application core, for a front end that draws its view models directly.
+pub use styk_core as core;
+
 /// The keys held with a pointer or wheel event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Keys {
@@ -186,6 +189,11 @@ impl Session {
         self.host.stage().is_some_and(|stage| stage.ready())
     }
 
+    /// The frame the picture on show was painted for.
+    pub fn shown_tick(&self) -> Option<f64> {
+        self.host.stage().and_then(|stage| stage.shown_tick())
+    }
+
     pub fn timeline_pending(&self) -> bool {
         self.host.core.timeline().model().pending
     }
@@ -198,6 +206,21 @@ impl Session {
     /// Whether something still moves on its own (playback, an easing view): the front end keeps drawing.
     pub fn animating(&self) -> bool {
         self.host.core.timeline().playing() || self.host.stage().is_some_and(|stage| stage.moving())
+    }
+
+    /// The application core: its view models are read here.
+    pub fn core(&self) -> &styk_core::app::Core {
+        &self.host.core
+    }
+
+    /// Runs one command.
+    pub fn send(&mut self, command: Command) {
+        self.host.send(command);
+    }
+
+    /// The application clock, in milliseconds.
+    pub fn now(&self) -> u64 {
+        self.host.now()
     }
 
     /// The stage of the open document, once it has one.
