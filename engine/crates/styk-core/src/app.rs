@@ -53,7 +53,8 @@ pub struct Core {
     timeline: crate::timeline::Panel,
     settings: crate::settings::Settings,
     settings_store: Option<crate::settings::persistence::Persistence>,
-    deferred: Option<(Option<(DocumentId, u64)>, Command)>,
+    /// Commands that wait their turn behind what is running, in order (never refused for being busy).
+    deferred: std::collections::VecDeque<(Option<(DocumentId, u64)>, Command)>,
     /// A terminal quit waits for the existing panel/session lifecycle barrier.
     quit_pending: bool,
     now: u64,
@@ -86,7 +87,7 @@ impl Default for Core {
             shortcuts: crate::shortcuts::Shortcuts::new(crate::shortcuts::Platform::Control, true),
             select_commands: None,
             presentation: Presentation::english(),
-            timeline: Default::default(), settings: Default::default(), settings_store: None, deferred: None, now: 0,
+            timeline: Default::default(), settings: Default::default(), settings_store: None, deferred: Default::default(), now: 0,
             runtime: None, tools: None, pickers: Default::default(), file_waiting: None, audio_open: None, quit_pending: false,
             command_queue: Default::default(), space_origin: None, alt_graph: false, settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
@@ -585,9 +586,12 @@ impl Core {
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
         effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
         if self.documents.active().is_none_or(|d| d.view().is_ok()) {
-            if let Some((identity, command)) = self.deferred.take() {
-                if identity == self.active_identity() { effects.extend(self.dispatch(command)); }
-                else { effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))); }
+            // Each waiting command gets one try per wake, in order; one that still cannot run waits again at the back.
+            for _ in 0..self.deferred.len() {
+                let Some((identity, command)) = self.deferred.pop_front() else { break };
+                // An edit asked of a project that is no longer in front is dropped quietly; a tab switch, a band event and a file
+                // command belong to no project and always run.
+                if identity == self.active_identity() || !Self::document_bound(&command) { effects.extend(self.dispatch(command)); }
             }
         }
         // One bounded admission per wake; a preceding command can start another exclusive operation.
@@ -689,10 +693,19 @@ impl Core {
         effects.extend(self.timeline.update(event, &mut self.documents, &mut self.view, &mut self.session, &self.settings, stage.as_deref()));
         effects
     }
+    /// A command the document cannot take yet waits its turn, silently, behind what is running. The queue is bounded: past it
+    /// the oldest waiting command gives way (a person does not queue a hundred commands behind one save).
     fn defer(&mut self, command: Command) -> Vec<Effect> {
-        if self.deferred.is_none() { self.deferred = Some((self.active_identity(), command)); Vec::new() }
-        else { vec![warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))] }
+        const WAITING: usize = 32;
+        if self.deferred.len() >= WAITING { self.deferred.pop_front(); }
+        self.deferred.push_back((self.active_identity(), command));
+        Vec::new()
     }
+    fn document_bound(command: &Command) -> bool {
+        !matches!(command, Command::Activate(_) | Command::Shell(_)) && !matches!(command, Command::Run(id) if matches!(id.info().owner, Owner::Files | Owner::Shell | Owner::Dock | Owner::Focus | Owner::Menu))
+    }
+    /// Commands are waiting their turn behind document work.
+    pub fn waiting(&self) -> usize { self.deferred.len() }
     fn settings_event(&mut self, event: crate::settings::Event) -> Vec<Effect> {
         use crate::settings::{Event, SettingId};
         let mut effects = Vec::new();
@@ -710,7 +723,7 @@ impl Core {
                         if let Some(store) = &mut self.settings_store { store.changed(&change, now); }
                         effects.push(Effect::SettingsChanged(change));
                     }
-                    Err(_) => effects.push(warn(Msg::new("app.preparing"))),
+                    Err(_) => effects.push(warn(Msg::new("native.settings.readOnly"))),
                 }
             }
             Event::Revert { change, now } => {
@@ -847,6 +860,8 @@ impl Core {
         if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Activate(id))); return effects; }
         match self.documents.activate(id) {
             Ok(_) => effects.push(Effect::RequestFrame),
+            // The project in front is on its worker: the switch waits its turn instead of being refused.
+            Err(crate::documents::DocumentsError::Busy) => effects.extend(self.defer(Command::Activate(id))),
             Err(error) => effects.push(warn(Msg::owned(error.message_key().to_owned()))),
         }
         effects
@@ -889,7 +904,8 @@ impl Core {
         if id.info().owner == Owner::Shell { effects.push(Effect::ShellCommand(id)); return effects; }
         match id.info().owner {
             Owner::Files => {
-                if self.pickers.pending() || self.file_waiting.is_some() { return vec![warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))]; }
+                // A picker or a file request is on its way: this one waits behind it.
+                if self.pickers.pending() || self.file_waiting.is_some() { effects.extend(self.defer(Command::Run(id))); return effects; }
                 if let Some(request) = crate::file_actions::request(id, &self.documents) { effects.extend(self.file_request(request)); }
                 return effects;
             }
@@ -908,6 +924,11 @@ impl Core {
                 return effects;
             }
             _ => {}
+        }
+        // Undo, redo, a selection or camera action on a project that is on its worker waits its turn behind that work.
+        if matches!(id.info().owner, Owner::History | Owner::Selection | Owner::Camera) && self.documents.active().is_some_and(|document| document.view().is_err()) {
+            effects.extend(self.defer(Command::Run(id)));
+            return effects;
         }
         let mut context = Context { documents: &mut self.documents, view: &mut self.view, session: &mut self.session };
         let result = match id.info().owner {
@@ -965,6 +986,21 @@ impl Drop for Core {
 #[cfg(test)]
 mod merged_notice_tests {
     use super::*;
+    #[test]
+    fn commands_that_must_wait_are_queued_in_order_and_never_answered_with_a_refusal() {
+        let mut core = Core::new(Documents::new());
+        let refused = |effects: &[Effect]| effects.iter().any(|effect| matches!(effect, Effect::Notice(notice) if notice.message == Msg::new("errors.editorSessions.finishTheCurrentOperationFirst") || notice.message == Msg::new("app.preparing")));
+        for command in [Command::Run(CommandId::Save), Command::Run(CommandId::Undo), Command::Activate(DocumentId::preview(3))] {
+            let effects = core.defer(command);
+            assert!(!refused(&effects), "{effects:?}");
+        }
+        assert_eq!(core.waiting(), 3);
+        for _ in 0..40 { drop(core.defer(Command::Run(CommandId::Redo))); }
+        assert_eq!(core.waiting(), 32, "the queue is bounded");
+        let effects = core.dispatch(Command::Wake { now: 1 });
+        assert!(!refused(&effects), "{effects:?}");
+        assert_eq!(core.waiting(), 0, "with nothing running every waiting command had its turn");
+    }
     #[test]
     fn session_quit_clearance_survives_an_unrelated_late_failure() {
         let mut core = Core::new(Documents::new());

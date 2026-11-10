@@ -542,6 +542,8 @@ impl Shell {
                         let answer = if event == Event::Undo { documents.undo(id) } else { documents.redo(id) };
                         match answer {
                             Ok(_) => effects.push(Effect::Edited),
+                            // The project is on its worker: the command waits its turn behind that work (`Core::run` defers it).
+                            Err(DocumentsError::Busy) => effects.push(Effect::Command(Command::Run(if event == Event::Undo { CommandId::Undo } else { CommandId::Redo }))),
                             Err(error) => effects.push(Effect::Refused(error)),
                         }
                     }
@@ -616,6 +618,8 @@ impl Shell {
                 effects.push(Effect::Activated(id));
             }
             Ok(false) => {}
+            // A busy project does not refuse a tab switch: the switch waits its turn in the core.
+            Err(DocumentsError::Busy) => effects.push(Effect::Command(Command::Activate(id))),
             Err(error) => effects.push(Effect::Refused(error)),
         }
     }
