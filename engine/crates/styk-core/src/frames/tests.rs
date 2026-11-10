@@ -1094,3 +1094,24 @@ fn a_frame_asked_with_handles_carries_the_handles_of_that_frame() {
     frames.close();
     while spawner.run_next() {}
 }
+
+#[test]
+fn build_shows_the_handles_of_the_figure_it_builds_only() {
+    let source = document();
+    let (mut frames, spawner) = frames(source.clone(), Config::default());
+    let mut inputs = Inputs::default();
+    inputs.scene.handles = Some(styk_engine::frame_builder::HandleRequest { selected_joint: -1, show_unselected: true, ..Default::default() });
+    frames.request(Consumer::Stage, 0.0, Arc::new(inputs.clone())).unwrap();
+    drain(&frames);
+    let all = frames.stage_ticket().unwrap().read().unwrap().unwrap().handles.unwrap();
+    let uid = all.handles[0].uid;
+    assert!(all.handles.iter().any(|handle| handle.uid != uid), "the fixture has another figure to leave out");
+    inputs.scene.handles = Some(styk_engine::frame_builder::HandleRequest { selected_uid: Some(uid), selected_joint: -1, builder: true, show_static: true, only_uid: Some(uid), ..Default::default() });
+    frames.request(Consumer::Stage, 0.0, Arc::new(inputs)).unwrap();
+    drain(&frames);
+    let built = frames.stage_ticket().unwrap().read().unwrap().unwrap().handles.unwrap();
+    assert!(!built.handles.is_empty());
+    assert!(built.handles.iter().all(|handle| handle.uid == uid), "no other figure's handle shows in Build");
+    frames.close();
+    while spawner.run_next() {}
+}

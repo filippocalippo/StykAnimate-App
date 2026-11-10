@@ -14,6 +14,7 @@
 mod backing;
 mod marks;
 mod band;
+mod build;
 mod devtools;
 mod dock;
 mod draw;
@@ -78,6 +79,7 @@ pub struct State {
     pub shell: shell::Local,
     pub devtools: devtools::Local,
     pub draw_ui: draw::Local,
+    pub build_ui: build::Local,
     /// Headless (`--snap`, `--script`): each frame waits a little, so the workers' real time passes.
     headless: bool,
 }
@@ -163,7 +165,7 @@ fn init() -> State {
         session.host_mut().shell_event(trial_shell::core::shell::Event::Home);
     }
     let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
-    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), draw_ui: Default::default(), headless }
+    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), draw_ui: Default::default(), build_ui: Default::default(), headless }
 }
 
 fn setup(s: &mut State, waker: rune::Waker) {
@@ -208,6 +210,7 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     touched |= shell::poll(s, tx);
     touched |= devtools::poll(s, tx);
     touched |= draw::poll(s, tx);
+    touched |= build::poll(s, tx);
     let seen = s.look();
     let changed = seen != s.seen;
     if changed {
@@ -219,7 +222,7 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
 /// The keys the application takes when no field has them.
 fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     // A part that has something open (a popup, a dialog, a field) hears the key first, the shell before the panels.
-    if shell::key(s, event, tx) || devtools::key(s, event, tx) || dock::key(s, event, tx) || draw::key(s, event, tx) || stage::key(s, event, tx) || timeline::key(s, event, tx) || properties::key(s, event, tx) || vfx::key(s, event, tx) || library::key(s, event, tx) || band::key(s, event, tx) {
+    if shell::key(s, event, tx) || devtools::key(s, event, tx) || build::key(s, event, tx) || dock::key(s, event, tx) || draw::key(s, event, tx) || stage::key(s, event, tx) || timeline::key(s, event, tx) || properties::key(s, event, tx) || vfx::key(s, event, tx) || library::key(s, event, tx) || band::key(s, event, tx) {
         return true;
     }
     // Escape steps back out of a dock gesture before it reaches the registry.
@@ -248,6 +251,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     root = root.children(properties::overlay(s, p));
     root = root.children(vfx::overlay(s, p));
     root = root.children(library::overlay(s, p));
+    root = root.children(build::overlay(s, p));
     root = root.children(devtools::overlay(s, p));
     root = root.children(shell::overlay(s, p));
     root.on_pointer_move(|s: &mut State, at: rune::PointerPress| s.shell.pointer = [at.x, at.y])

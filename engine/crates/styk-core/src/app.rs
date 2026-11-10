@@ -87,6 +87,11 @@ pub struct Core {
     library_quit_held: bool,
     /// The Draw workspace: its tools and tips, the stroke in progress and the pen's queue (`styk_core::drawing`).
     draw: crate::drawing::Draw,
+    /// The Build workspace's session, tools and Structure model (`styk_core::builder`).
+    builder: crate::builder::Builder,
+    /// Build's presses that arrived while the document was on its worker, in order (a move superseded by a newer move):
+    /// they run when it is free, never refused.
+    build_waiting: std::collections::VecDeque<crate::stage::input::Pointer>,
 }
 
 impl Default for Core {
@@ -114,6 +119,8 @@ impl Default for Core {
             library: crate::library::Panel::default(),
             library_quit_held: false,
             draw: crate::drawing::Draw::default(),
+            builder: Default::default(),
+            build_waiting: Default::default(),
         }
     }
 }
@@ -185,6 +192,8 @@ impl Core {
     pub fn set_pen_queue(&mut self, queue: styk_services::input::InputQueue) { self.draw.set_queue(queue); }
     /// Draw is the workspace and its tool paints: presses on the stage are strokes.
     pub fn painting(&self) -> bool { self.dock.workspace() == crate::layout::Workspace::Draw && self.draw.paints() }
+    /// The Build workspace: its session, tools and the Structure panel's model.
+    pub fn builder(&self) -> &crate::builder::Builder { &self.builder }
     pub fn timeline(&self) -> &crate::timeline::Panel { &self.timeline }
     pub fn settings(&self) -> &crate::settings::Settings { &self.settings }
     pub fn start_timeline(&mut self, spawner: &dyn styk_services::Spawner, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), styk_services::SpawnError> {
@@ -636,7 +645,7 @@ impl Core {
     /// The shared notice effect reaches the existing bounded stage-message owner.
     pub fn show_notice(&mut self, notice: Notice) -> Vec<Effect> {
         use crate::overlay::messages::{Message, Tone};
-        let tone = match notice.severity { Severity::Warning => Tone::Warning, Severity::Error => Tone::Error };
+        let tone = match notice.severity { Severity::Info => Tone::Info, Severity::Warning => Tone::Warning, Severity::Error => Tone::Error };
         let mut message = Message::new(self.overlays.fresh_id(), "notice", tone, false, Vec::new());
         message.text = self.presentation.text(&notice.message);
         self.overlay_event(crate::overlay::host::Event::ShowMessage(message), self.overlays.now())
@@ -671,6 +680,11 @@ impl Core {
         self.library.refresh(&cx, selection, seeking);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
         self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
+        // Build follows the document: a replaced one ends the session, a create session adopts its first figure.
+        drop(self.builder.sync(&self.documents));
+        self.builder.refresh(&self.documents);
+        self.inspector.set_branch_scope(self.builder.branch());
+        if let Some(stage) = self.stage() { stage.set_build(self.builder.active().then(|| self.builder.aids().static_handles)); }
         let stage_view = self.stage().and_then(|s| s.view()).unwrap_or_default();
         self.vfx.refresh(&self.documents, source, &self.view, stage_view, self.timeline.playing(), true, self.presentation.locale(), &self.overlays);
         let mut effects = self.inspector.sync_dialog(&mut self.documents, &mut self.overlays, &mut self.focus);
@@ -809,6 +823,8 @@ impl Core {
             Command::Overlay { event, now } => self.overlay_event(event, now),
             // The layer move's Cancel is a terminal action: it reaches the move while the session is out on the worker
             // (an ordinary edit waits for it instead).
+            // Properties' Whole branch switch is Build's scope.
+            Command::Inspector(crate::inspector::Event::Toggle(crate::inspector::model::Toggle::BuilderBranch, _)) => self.build_event(crate::builder::Event::Toggle(crate::builder::Aid::Branch)),
             Command::Inspector(event @ crate::inspector::Event::CancelLayerMove) => {
                 self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event)
             }
@@ -858,6 +874,7 @@ impl Core {
                 self.dock_effects(effects)
             }
             Command::Library(event) => self.library_event(event),
+            Command::Build(event) => self.build_event(event),
         };
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         effects.extend(self.refresh());
@@ -922,6 +939,18 @@ impl Core {
                 // command belong to no project and always run.
                 if identity == self.active_identity() || !Self::document_bound(&command) { effects.extend(self.dispatch(command)); }
             }
+            // Build's presses that waited for the document, in order.
+            if !self.build_waiting.is_empty() && let Some(stage) = self.stage() {
+                let waiting = std::mem::take(&mut self.build_waiting);
+                for (index, pointer) in waiting.iter().enumerate() {
+                    self.build_press(*pointer, &stage, &mut effects, true);
+                    // Not free yet: the press went back to wait, and the ones after it wait behind it, in order.
+                    if !self.build_waiting.is_empty() {
+                        self.build_waiting.extend(waiting.iter().skip(index + 1).copied());
+                        break;
+                    }
+                }
+            }
         }
         // One bounded admission per wake; a preceding command can start another exclusive operation.
         let activity = self.activity();
@@ -954,9 +983,12 @@ impl Core {
         let in_library = library.is_some();
         // The Draw workspace's keys (B, E, G, L, U, [ ], 1–0, Shift+M, X) answer while it is the workspace.
         let scopes = { let mut scopes = scopes; if self.dock.workspace() == crate::layout::Workspace::Draw && !in_library { scopes.insert(0, Scope::Drawing); } scopes };
+        // Build's keys (S, B, F9 to F12, Shift+Delete) while a session is open; Enter finishes a polygon draft.
+        let building = self.builder.active();
+        let scopes = if building { let mut scopes = scopes; if !in_library { scopes.insert(0, Scope::Builder); if self.builder.drafting() { scopes.insert(0, Scope::Polygon); } } scopes } else { scopes };
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || crate::drawing::studio::Studio::handles(id) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || (building && (crate::builder::handles(crate::builder::in_build(id)) || id == CommandId::ZoomSelection)) || crate::drawing::studio::Studio::handles(id) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -1208,6 +1240,12 @@ impl Core {
                     }
                     _ => continue,
                 };
+                // Build's construction tools answer their own presses, on the frame of the input; a press that finds the
+                // document on its worker waits its turn instead of being refused.
+                if self.builder.takes_pointer() || (self.builder.dragging() && pointer.phase != crate::stage::input::PointerPhase::Down) || (self.builder.active() && !self.build_waiting.is_empty()) {
+                    self.build_press(pointer, &stage, &mut effects, false);
+                    continue;
+                }
                 if pointer.phase == crate::stage::input::PointerPhase::Down && !self.finish_panels(&mut effects) {
                     effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst")));
                     continue;
@@ -1273,6 +1311,157 @@ impl Core {
         let mut effects: Vec<Effect> = outcome.notices.into_iter().map(warn).collect();
         if outcome.committed { effects.push(Effect::RequestFrame); }
         effects
+    }
+
+    /// A press for Build: after the ones waiting before it (`draining`: those are being run now).
+    fn build_press(&mut self, pointer: crate::stage::input::Pointer, stage: &Surface, effects: &mut Vec<Effect>, draining: bool) {
+        if !draining && !self.build_waiting.is_empty() {
+            self.wait_build(pointer);
+            return;
+        }
+        self.build_pointer(pointer, stage, effects);
+    }
+
+    /// A Build press waits for the document, in order. A move behind another move only needs the newer one, so the
+    /// queue holds gestures, not moves.
+    fn wait_build(&mut self, pointer: crate::stage::input::Pointer) {
+        use crate::stage::input::PointerPhase;
+        if pointer.phase == PointerPhase::Move && self.build_waiting.back().is_some_and(|last| last.phase == PointerPhase::Move) {
+            self.build_waiting.pop_back();
+        }
+        if self.build_waiting.len() < 64 { self.build_waiting.push_back(pointer); }
+    }
+
+    /// A press, move or release for Build: in document units, with the bound instance's joints as the picture on show
+    /// draws them. One that finds the document on its worker waits ([`Core::wait_build`]).
+    fn build_pointer(&mut self, pointer: crate::stage::input::Pointer, stage: &Surface, effects: &mut Vec<Effect>) {
+        use crate::stage::input::PointerPhase;
+        let busy = self.documents.active().is_some_and(|document| document.view().is_err());
+        if busy || (pointer.phase == PointerPhase::Down && !self.finish_panels(effects)) {
+            self.wait_build(pointer);
+            return;
+        }
+        let (Some(view), Some(canvas)) = (stage.view(), stage.canvas()) else { return };
+        let to_document = |p: [f64; 2]| view.stage_to_document(p, canvas, None);
+        let uid = self.builder.bound_uid();
+        let joints = stage.marks().into_iter().filter(|mark| Some(mark.uid) == uid)
+            .map(|mark| crate::builder::Joint { joint: mark.joint, at: to_document([f64::from(mark.at[0]), f64::from(mark.at[1])]) }).collect();
+        let shown = crate::builder::Shown { uid, joints, zoom: view.zoom };
+        let phase = match pointer.phase {
+            PointerPhase::Down => crate::builder::Phase::Down,
+            PointerPhase::Move => crate::builder::Phase::Move,
+            PointerPhase::Up => crate::builder::Phase::Up,
+            PointerPhase::Cancel => crate::builder::Phase::Cancel,
+        };
+        if pointer.phase == PointerPhase::Down && pointer.button != crate::stage::input::Button::Left { return; }
+        let result = self.builder.pointer(phase, to_document(pointer.point), pointer.modifiers, &shown, &mut self.documents, &mut self.session);
+        self.build_outcome(result, effects);
+    }
+
+    /// The bound figure's handles on show, in stage points, by joint (-1: its origin).
+    fn build_marks(&self, stage: &Surface) -> Vec<(i32, [f64; 2])> {
+        let uid = self.builder.bound_uid();
+        stage.marks().into_iter().filter(|mark| Some(mark.uid) == uid).map(|mark| (mark.joint, [f64::from(mark.at[0]), f64::from(mark.at[1])])).collect()
+    }
+
+    /// Highlight part (F12): the guides over the selected part, or its whole branch while the branch scope is on, in
+    /// stage points (`drawBuilderHighlight`). Empty when the aid is off or nothing is selected.
+    pub fn build_highlight(&self) -> Vec<[[f64; 2]; 2]> {
+        if !self.builder.active() || !self.builder.aids().highlight { return Vec::new(); }
+        let Some(stage) = self.stage() else { return Vec::new() };
+        let joint = self.documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
+        let marks = self.build_marks(&stage);
+        let at = |joint: i32| marks.iter().find(|(j, _)| *j == joint).map(|(_, p)| *p);
+        self.builder.highlight(joint).into_iter().filter_map(|(child, parent)| Some([at(parent)?, at(child)?])).collect()
+    }
+
+    /// Fit figure (Shift+2, Structure's Fit): the bound instance's handles fill the stage with a margin.
+    fn build_fit(&mut self) -> Vec<Effect> {
+        let Some(stage) = self.stage() else { return Vec::new() };
+        let (Some(view), Some(viewport)) = (stage.view(), stage.viewport()) else { return Vec::new() };
+        let marks = self.build_marks(&stage);
+        if marks.is_empty() { return Vec::new(); }
+        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for (_, p) in &marks { for axis in 0..2 { low[axis] = low[axis].min(p[axis]); high[axis] = high[axis].max(p[axis]); } }
+        // The handles are inside the drawing, not around it: half again as much room, and at least a third of the stage, so a
+        // small figure or a single joint does not zoom in without limit.
+        let size = [((high[0] - low[0]) * 1.5).max(viewport.size[0] / 3.0), ((high[1] - low[1]) * 1.5).max(viewport.size[1] / 3.0)];
+        let factor = ((viewport.size[0] * 0.8 / size[0]).min(viewport.size[1] * 0.8 / size[1])).clamp(crate::stage::MIN_ZOOM / view.zoom, crate::stage::MAX_ZOOM / view.zoom);
+        let centre = [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0];
+        let mut effects = self.stage_event(crate::stage::Event::Zoom { factor, at: centre });
+        effects.extend(self.stage_event(crate::stage::Event::Pan([viewport.size[0] / 2.0 - centre[0], viewport.size[1] / 2.0 - centre[1]])));
+        effects.push(Effect::RequestFrame);
+        effects
+    }
+
+    /// A registry command Build answers: `None` when it is not Build's.
+    fn build_run(&mut self, id: CommandId) -> Option<Vec<Effect>> {
+        use crate::builder::{Event as B, Tool};
+        if !self.builder.active() {
+            if id == CommandId::EditInBuildMode {
+                return Some(vec![Effect::ShellReady(crate::shell::Event::Workspace(crate::shell::workspace::Workspace::Build))]);
+            }
+            return None;
+        }
+        let id = crate::builder::in_build(id);
+        let tool = match id {
+            CommandId::ToolSelect | CommandId::ToolPose => Some(Tool::Select),
+            CommandId::ToolHand => Some(Tool::Hand),
+            _ => None,
+        };
+        if let Some(tool) = tool { return Some(self.build_event(B::Tool(tool))); }
+        if id == CommandId::ZoomSelection { return Some(self.build_fit()); }
+        // Escape steps out of a draft before it reaches anything else.
+        if id == CommandId::Cancel && self.builder.drafting() { return Some(self.build_event(B::Cancel)); }
+        if !crate::builder::handles(id) { return None; }
+        let mut effects = Vec::new();
+        let edits = !matches!(id, CommandId::ToggleBuilderBranch | CommandId::ToggleBuilderSnap | CommandId::BuilderHighlight | CommandId::BuilderStaticHandles | CommandId::BuilderCanvasColor | CommandId::ToolLine | CommandId::ToolCircle | CommandId::ToolPolygon | CommandId::ToolRig);
+        if edits && !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Run(id))); return Some(effects); }
+        let result = self.builder.run(id, false, &mut self.documents, &mut self.session);
+        self.build_outcome(result, &mut effects);
+        Some(effects)
+    }
+
+    /// A Build event: entering and leaving, its tools, Structure's rows, the drafts.
+    fn build_event(&mut self, event: crate::builder::Event) -> Vec<Effect> {
+        use crate::builder::Event as B;
+        let mut effects = Vec::new();
+        // What only shows something answers at once; an edit waits for the panels to finish theirs.
+        let edits = !matches!(event, B::Tool(_) | B::RigMode(_) | B::Toggle(_) | B::Fold(_) | B::Cancel | B::Back | B::Answer(crate::builder::Exit::KeepEditing));
+        if edits && !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Build(event))); return effects; }
+        let result = self.builder.event(event, &mut self.documents, &mut self.session);
+        self.build_outcome(result, &mut effects);
+        effects
+    }
+
+    /// What a builder event asks of the stage and the window.
+    fn build_outcome(&mut self, result: Result<crate::builder::Outcome, Msg>, effects: &mut Vec<Effect>) {
+        use crate::builder::Picture;
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(message) => { effects.push(warn(message)); return; }
+        };
+        if let Some(stage) = self.stage() {
+            match outcome.picture {
+                Picture::Session => {
+                    if let Some(document) = self.documents.active().map(|document| document.id()) && let Some(shown) = self.documents.shown_scene(document) {
+                        let serial = self.builder.next_serial();
+                        stage.set_shown(Some(crate::engine::Shown { serial, prepared: shown.prepared.clone(), frame: shown.frame.clone(), scene: shown.scene.clone() }));
+                    }
+                }
+                Picture::Release => stage.release_translations(),
+                Picture::Drop => stage.set_shown(None),
+                Picture::Keep => {}
+            }
+            if let Some(tool) = outcome.stage_tool {
+                if let Some(tools) = &mut self.tools { tools.set_tool(tool); }
+                drop(stage.event(crate::stage::Event::Tool(tool)));
+            }
+        }
+        if let Some(message) = outcome.notice {
+            effects.push(Effect::Notice(crate::commands::Notice { message, severity: crate::commands::Severity::Info }));
+        }
+        if outcome.edited { effects.push(Effect::RequestFrame); }
     }
 
     /// The registry's stage commands (the rail's tools, the zoom), as the stage events they are.
@@ -1359,6 +1548,9 @@ impl Core {
         // The mark opens its menu at once, as today's `showMenu`: it finishes nothing, the command a row runs does.
         if id.info().owner == Owner::Menu { return self.open_mark_menu(); }
         if id == CommandId::Cancel && self.vfx.cancellable() { return self.vfx.cancel(&mut self.documents, &mut self.session); }
+        // Build answers its own commands while it is active, and the everyday ones it stands in for (Delete deletes the
+        // part, Ctrl+D duplicates it); outside Build, "Edit in Build" switches the workspace.
+        if let Some(effects) = self.build_run(id) { return effects; }
         if id.info().owner == Owner::Vfx { return self.vfx_event(crate::vfx::Event::Action { id, payload: crate::vfx::Payload::None }); }
         if id.info().owner == Owner::Timeline || (id == CommandId::Cancel && self.timeline.playing()) || (matches!(id, CommandId::SelectAll | CommandId::Cancel) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none()) {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };

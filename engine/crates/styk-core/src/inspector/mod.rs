@@ -393,6 +393,8 @@ pub struct Panel {
     pending: bool,
     /// How many times the model was built (tests and the timing read it).
     pub builds: u64,
+    /// Build's whole-branch scope: a part's colour and draw order edits reach its descendants (`builderStyleTargets`).
+    branch_scope: bool,
 }
 
 /// A refusal of the documents host as the person reads it.
@@ -664,6 +666,11 @@ impl Panel {
             Err((error, _)) => Err(host_refusal(&error)),
             Ok(_) => Err(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst")),
         }
+    }
+
+    /// Build's whole-branch scope, which a part's colour and draw order edits follow.
+    pub fn set_branch_scope(&mut self, on: bool) {
+        self.branch_scope = on;
     }
 
     pub fn painting(&self) -> bool { self.paint_job.is_some() || !self.paint_queue.is_empty() }
@@ -1075,7 +1082,7 @@ impl Panel {
                     OrderDirection::Front => "front",
                 };
                 let target = object(&[("kind", Value::str(kind)), ("index", Value::Num(f64::from(index)))]);
-                let result = answers::call(documents, id, "moveBuilderOrder", &[target, Value::str(direction), object(&[("branch", Value::Bool(false))])], session);
+                let result = answers::call(documents, id, "moveBuilderOrder", &[target, Value::str(direction), object(&[("branch", Value::Bool(self.branch_scope))])], session);
                 Self::report(result.map(|_| ()), effects);
             }
         }
@@ -1152,7 +1159,7 @@ impl Panel {
                 // An open number or name edit ends first, as the inspector's change does today.
                 self.finish(documents, session, effects);
                 let figure = documents.get(picker.document).and_then(|document| self.subject(document)).map(|subject| subject.figure);
-                match Self::apply_paint(documents, view, session, &mut picker, &paint, figure) {
+                match Self::apply_paint(documents, view, session, &mut picker, &paint, figure, self.branch_scope) {
                     Ok(job) => {
                         self.paint_job = job.map(|job| (job, request));
                         picker.request.error = None;
@@ -1167,7 +1174,7 @@ impl Panel {
 
     /// One picked paint applied to the picker's row: one session command, one history entry.
     /// `figure` is the selected figure's type as the facts lane made it for the state now (`None` until it lands).
-    fn apply_paint(documents: &mut Documents, view: &ViewState, session: &mut Session, picker: &mut Picker, paint: &paint::PaintSpec, figure: Option<u32>) -> Result<Option<JobId>, Msg> {
+    fn apply_paint(documents: &mut Documents, view: &ViewState, session: &mut Session, picker: &mut Picker, paint: &paint::PaintSpec, figure: Option<u32>, branch: bool) -> Result<Option<JobId>, Msg> {
         let paint = paint.normalize()?;
         let id = picker.document;
         let document = documents.get(id).ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
@@ -1199,7 +1206,7 @@ impl Panel {
         };
         let first = paint.stops[0];
         let rgb = Value::array(first.color.iter().map(|channel| Value::Num(*channel)).collect());
-        let no_branch = object(&[("branch", Value::Bool(false))]);
+        let no_branch = object(&[("branch", Value::Bool(branch))]);
         let guard = picker.guard.clone().unwrap_or(Value::Null);
         let mut call = |method: &str, args: &[Value]| {
             if matches!(method, "updateBuilderSegmentStyle" | "replaceFigureColor") {

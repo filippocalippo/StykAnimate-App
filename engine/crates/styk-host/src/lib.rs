@@ -299,6 +299,23 @@ impl Host {
         let mut effects = self.core.dispatch(command);
         effects.extend(self.core.refresh());
         self.absorb(effects);
+        self.follow_build();
+    }
+
+    /// Build began or ended inside the core (a deferred entry, the exit question answered, the document closed): the
+    /// band's switch and session buttons follow it.
+    fn follow_build(&mut self) {
+        use shell::session::Session;
+        use shell::workspace::Report;
+        let active = self.core.builder().active();
+        let shown = self.shell.session() == Session::Build;
+        if active && !shown {
+            self.shell_ready(shell::Event::Report(Report::BuildEntered));
+            self.shell_ready(shell::Event::Session(Session::Build));
+        } else if !active && shown {
+            self.shell_ready(shell::Event::Report(Report::BuildActive(false)));
+            self.shell_ready(shell::Event::Session(Session::None));
+        }
     }
 
     /// Gives the band an event and runs what it answers. Events that are commands (a tab's close, Undo, Save, Export, the
@@ -325,16 +342,24 @@ impl Host {
             let effects = self.shell.handle(&mut self.core.documents, event);
             for effect in effects {
                 match effect {
-                    // The drawing and Build sessions are not here yet: they answer at once that they did what was asked, and Build
-                    // brings its session's buttons with it.
+                    // Draw is not here yet: it answers at once that it did what was asked. Build is the core's session: it
+                    // enters when there is a document, and on leaving it may ask to keep or discard first (it stays then).
                     S::Workspace(ask) => {
                         use shell::session::Session;
                         use shell::workspace::{Effect as Ask, Report};
+                        use styk_core::builder::Event as Build;
                         let answers: Vec<shell::Event> = match ask {
                             Ask::EnterDrawing => vec![E::Report(Report::DrawingEntered)],
                             Ask::ExitDrawing => vec![E::Report(Report::DrawingExited(true))],
-                            Ask::EnterBuild => vec![E::Report(Report::BuildEntered), E::Session(Session::Build)],
-                            Ask::RequestBuildExit => vec![E::Report(Report::BuildActive(false)), E::Session(Session::None)],
+                            Ask::EnterBuild => {
+                                self.send(Command::Build(Build::Enter));
+                                if self.core.builder().active() { vec![E::Report(Report::BuildEntered), E::Session(Session::Build)] } else { vec![E::Report(Report::BuildActive(false))] }
+                            }
+                            Ask::RequestBuildExit => {
+                                self.send(Command::Build(Build::RequestExit));
+                                let active = self.core.builder().active();
+                                vec![E::Report(Report::BuildActive(active)), E::Session(if active { Session::Build } else { Session::None })]
+                            }
                         };
                         queue.extend(answers);
                     }

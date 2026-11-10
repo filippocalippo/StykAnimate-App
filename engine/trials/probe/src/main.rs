@@ -418,6 +418,63 @@ fn main() {
         report(&format!("{name}: turns from a move to its picture on show"), &mut turns);
     }
 
+    // Build: the figure just dragged is selected; the workspace switch binds Build to it. Edit joints drags a joint of
+    // it (no pick worker: the press is answered on its turn from the handles on show), then Line draws from a joint.
+    use trial_shell::core::builder::{Event as BuildEvent, Tool as BuildTool};
+    use trial_shell::core::commands::Command;
+    session.take_notice();
+    session.host_mut().shell_event(trial_shell::core::shell::Event::Workspace(trial_shell::core::shell::workspace::Workspace::Build));
+    for _ in 0..100 {
+        turn(&mut session);
+    }
+    let bound = session.core().builder().bound_uid();
+    println!("build: entered {}, bound to figure {bound:?}, {} parts", session.core().builder().active(), session.core().builder().model().tree.parts);
+    let undo = |session: &Session| session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.history.undo)).unwrap_or(0);
+    let joint_of = |session: &Session| session.stage().map(|stage| stage.marks()).unwrap_or_default().into_iter().find(|mark| Some(mark.uid) == bound && mark.joint >= 0 && inside(mark.at));
+    for (name, tool) in [("build: drag a joint (Edit joints)", BuildTool::Rig), ("build: draw a line from a joint", BuildTool::Line)] {
+        session.send(Command::Build(BuildEvent::Tool(tool)));
+        for _ in 0..20 {
+            turn(&mut session);
+        }
+        let Some(mark) = joint_of(&session) else {
+            println!("{name}: no joint of the bound figure on show");
+            continue;
+        };
+        let at = [f64::from(mark.at[0]), f64::from(mark.at[1])];
+        let before = undo(&session);
+        session.pointer(Phase::Down, MouseButton::Left, at, Keys::default());
+        turn(&mut session);
+        let (mut turns, mut same) = (Vec::new(), 0u32);
+        for step in 1..=40u32 {
+            let to = [at[0] + f64::from(step) * 2.0, at[1] + f64::from(step)];
+            session.pointer(Phase::Move, MouseButton::Left, to, Keys { alt: true, ..Keys::default() });
+            // The construction preview is the builder's model: it is current on the move's own turn, or never.
+            if tool == BuildTool::Line && session.core().builder().model().preview.band.is_some_and(|(_, end)| {
+                let stage = session.stage().and_then(|stage| stage.view().zip(stage.canvas()));
+                stage.is_some_and(|(view, canvas)| { let p = view.document_to_stage(end, canvas, None); (p[0] - to[0]).abs() < 0.01 && (p[1] - to[1]).abs() < 0.01 })
+            }) {
+                same += 1;
+            }
+            let mut count = 0u32;
+            loop {
+                turn(&mut session);
+                count += 1;
+                if session.stage_ready() || count > 600 {
+                    break;
+                }
+            }
+            turns.push(f64::from(count));
+        }
+        session.pointer(Phase::Up, MouseButton::Left, [at[0] + 80.0, at[1] + 40.0], Keys { alt: true, ..Keys::default() });
+        for _ in 0..100 {
+            turn(&mut session);
+        }
+        println!("{name}: history entries added {}, a notice {:?}", undo(&session) - before, session.take_notice());
+        if tool == BuildTool::Line {
+            println!("{name}: the line's preview was at the pointer on the move's own turn {same} of 40 times");
+        }
+        report(&format!("{name}: turns from a move to its picture on show"), &mut turns);
+    }
 }
 
 /// The pen in the Draw workspace: strokes of pen samples at 240 Hz, pushed by a thread into the platform's input queue as
