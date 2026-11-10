@@ -53,6 +53,12 @@ stacked reviews, a merge train), not under the code.
    no settings, recovery or library unless told to.
 6. **A try-build for the owner after each visible step**, in `perf/try/` beside the checkout.
 
+## Performance
+
+[performance.md](performance.md): what is measured (the interface thread per frame, the real window's pacing and input
+to picture, playback, start-up, memory), how to measure it (`engine/trials/perf/`, `STYK_DRIVE`, `STYK_TURN_LOG`,
+`styk-probe`), and the budgets a change on a frame path must keep.
+
 ## Commands
 
 ```sh
