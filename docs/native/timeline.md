@@ -82,3 +82,47 @@ accepted session ticks), and the app's mounted-stage keyboard/production wake te
 mounts the existing widget; it does not claim timeline views have been delivered. Wiring mutations
 remove Core timeline/settings routing, physical-key translation, the production progress handler
 and submission acknowledgement: each corresponding test must fail.
+
+## The timeline's second wave (2026-11-10, branch `port/timeline-2`)
+
+What the core owns now, beside the sheet and the cards (`timeline/panel/more.rs`, `timeline/audio.rs`,
+`timeline/easing.rs`, `timeline/thumbnails.rs`, `timeline/sync.rs`):
+
+- **Frame clipboard.** `Edit::Copy`, `Cut`, `Paste` (and the registry's Copy/Cut/Paste while the timeline has the
+  keyboard) run `sheetCopyFrames`, `sheetRemoveFrames` and `sheetPasteFrames` on the chosen frames, or on Simple mode's
+  chosen cards over every row. The clipboard is the documents', shared by every open project: frames copied in
+  another project are pasted onto the chosen layer and the ones below it, the missing layers made in the same history
+  entry (`pasteSheetClipboard`). There is no operating-system clipboard service yet, so frames do not travel between two
+  running copies of the app.
+- **Easing.** Each exposure carries its key's easing; the model gives the chosen keys' shared easing (`None` when they
+  differ). `Edit::Easing` applies one to every chosen layer as one entry. The easing popover and Simple mode's Easing
+  select draw `easing::Easing::curve`.
+- **An exposure's end** (`Model::grip`, `Edit::Resize`: `sheetSetDuration`), **a layer's copy** (`Edit::DuplicateLayer`:
+  a new layer above it and `sheetTransferFrames`, one entry; today's app offers it in the Draw layer menu, here in the
+  layer menu's Organize), and **edge scrolling**: the view reports the pointer of a range or key drag
+  (`Event::EdgeDrag`), the core scrolls at today's 28-point edges and grows the range under the pointer.
+- **Sound.** `Model::audio` is the lane: tracks (name, volume, mute, solo), clips with waveform bars made on a worker
+  from the recording's stored peaks (`audio::waveform::Lane`, cached by everything that changes the bars, the last
+  bars kept while new ones are made), the chosen clip and track. Import audio asks the file picker
+  (`file_actions::Pickers::audio`), reads the file on its own lane (WAV only: other formats need the decoder, not wired
+  here) and adds it with `importAudio`; the other edits are the session's audio commands. Calls that make sound
+  identities hand the session a small pool of fresh ones (`D18` draws). Scrubbing plays snippets unless the lane's
+  Options turn it off. With sound in the project and no output open (no device, a run kept off the desktop) the
+  picture plays in silence instead of waiting.
+- **Pictures of frames** (`thumbnails::Lane`): a frame scheduler of its own (one worker, `Consumer::Thumbnail` slots)
+  for the published revision, drawn on the CPU at 200 × 120 with the document's pictures, kept by document and frame
+  under 12 MB; an older revision's picture stays until the new one lands; nothing is asked while playing or scrubbing.
+  The stage's scheduler is never asked.
+- **Onion settings** (`Onion`): opacity, figures, tint, fade, markers, sampling, drawn on top, joined figures, the
+  camera outline and both colours, with today's defaults. They live for the run: the settings records do not carry
+  them yet, and the stage does not draw onion skins yet.
+- **Nothing says Preparing or busy.** A refusal the timeline would have shown for a press on nothing, or for a busy
+  document, is silent; an edit the document cannot take yet waits in the queue (re-queued when a save takes the
+  session under it). `tests/timeline_finish.rs` fires the sheet's inputs back to back, during a save and during an
+  export, and finds neither message.
+
+Measured on this branch (release, headless, a loaded machine): the timeline's view on a 300-layer, 10,000-frame
+project builds in 0.04 to 0.06 ms (median) for the sheet, as before; 0.10 ms with the sound lane and a 60-second clip
+on show; 0.04 ms for Simple cards with their pictures; the header 0.05 to 0.07 ms. Over a 60-second playback of a
+24 fps project with a click track on the real output (`STYK_AUDIO_SYNC=1`), the frame chosen sat 10 ms behind the
+audio clock on average (p95 19 ms), and the drift between the first and last ten seconds was 0.6 ms.
