@@ -347,6 +347,8 @@ impl Engine {
         state.images.ready_bytes += bytes;
         state.images.ready.append(&mut ready);
         state.images.cleared.append(&mut cleared);
+        drop(state);
+        self.notify_pictures();
     }
 
     /// Resource workers can finish an earlier revision's decode after a commit.

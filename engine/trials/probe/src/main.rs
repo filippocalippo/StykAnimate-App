@@ -25,7 +25,14 @@ fn main() {
     let launch = Launch::from_env();
     let mut session = Session::start(&launch).expect("the application starts");
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("an adapter");
+    // `--gpu <name>`: the adapter whose name contains it (the window uses the display's GPU; wgpu's default may differ).
+    let wanted = std::env::args().skip_while(|arg| arg != "--gpu").nth(1).map(|name| name.to_lowercase());
+    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    let adapter = match wanted.and_then(|name| adapters.into_iter().find(|a| a.get_info().name.to_lowercase().contains(&name))) {
+        Some(adapter) => adapter,
+        None => pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).expect("an adapter"),
+    };
+    println!("adapter: {} ({:?})", adapter.get_info().name, adapter.get_info().backend);
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("a device");
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -161,7 +168,7 @@ fn main() {
         }
     }
     let seconds = start.elapsed().as_secs_f64();
-    println!("seek every turn: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second), {refusals} refusals {why:?}", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds);
+    println!("seek every turn: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second, a new one on {:.0}% of turns), {refusals} refusals {why:?}", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds, 100.0 * f64::from(shown) / f64::from(steps));
     for _ in 0..200 {
         turn(&mut session);
     }
@@ -184,7 +191,7 @@ fn main() {
     }
     session.scrub(2, 0.0);
     let seconds = start.elapsed().as_secs_f64();
-    println!("scrub command: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second), {refusals} refusals", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds);
+    println!("scrub command: {steps} targets in {:.2} s ({:.0} per second sent), {shown} distinct frames shown ({:.0} per second, a new one on {:.0}% of turns), {refusals} refusals", seconds, f64::from(steps) / seconds, f64::from(shown) / seconds, 100.0 * f64::from(shown) / f64::from(steps));
     for _ in 0..200 {
         turn(&mut session);
     }
@@ -208,6 +215,69 @@ fn main() {
     }
     report("stage asked directly, to picture on show (ms)", &mut direct);
     report("loop turns per direct frame", &mut direct_turns);
+    let mut phases: [Vec<f64>; 7] = Default::default();
+    for step in 1..=30u32 {
+        let tick = f64::from((step * 11) % total);
+        session.show_frame(tick);
+        let start = Instant::now();
+        loop {
+            turn(&mut session);
+            if session.shown_tick() == Some(tick) || start.elapsed() > Duration::from_secs(5) {
+                break;
+            }
+        }
+        if let Some(timings) = session.stage().and_then(|stage| stage.timings()) {
+            for (phase, value) in phases.iter_mut().zip(timings) {
+                phase.push(value);
+            }
+        }
+    }
+    if !phases[0].is_empty() {
+        let names = ["from its request to its frame complete", "the frame built on the scheduler", "painting it, all of it", "  planning", "  pictures (uploads, decodes)", "  recording and submitting", "  waiting for the GPU"];
+        for (name, values) in names.iter().zip(phases.iter_mut()) {
+            report(&format!("  where it goes: {name} (ms)"), values);
+        }
+    }
+
+    // One navigation input, then turns until its picture is on show: pan, zoom.
+    let navigate = |session: &mut Session, name: &str, act: &dyn Fn(&mut Session, u32)| {
+        let mut turns = Vec::new();
+        for step in 0..40u32 {
+            act(session, step);
+            let Some(stage) = session.stage() else { return };
+            let want = stage.view().expect("a view");
+            let mut count = 0u32;
+            loop {
+                turn(session);
+                count += 1;
+                let shown = stage.artboard();
+                let on_show = shown.is_some_and(|[x, y, ..]| (x - want.pan[0]).abs() < 0.01 && (y - want.pan[1]).abs() < 0.01);
+                if on_show || count > 600 {
+                    break;
+                }
+            }
+            turns.push(f64::from(count));
+        }
+        report(&format!("{name}: turns from the input to its picture on show"), &mut turns);
+    };
+    navigate(&mut session, "pan", &|session, step| session.wheel(None, Some([if step % 2 == 0 { 8.0 } else { -8.0 }, 4.0]), [300.0, 200.0], Default::default()));
+    navigate(&mut session, "zoom", &|session, step| session.zoom(if step % 2 == 0 { 1.1 } else { 1.0 / 1.1 }, [300.0, 200.0]));
+    // Pan on every turn: how often a turn shows a newer view.
+    let (mut moved, mut board) = (0u32, None);
+    for step in 0..120u32 {
+        session.wheel(None, Some([if step % 40 < 20 { 6.0 } else { -6.0 }, 0.0]), [300.0, 200.0], Default::default());
+        turn(&mut session);
+        let now = session.stage().and_then(|stage| stage.artboard());
+        if now != board {
+            moved += 1;
+            board = now;
+        }
+    }
+    println!("pan on every turn: a new view on show on {moved} of 120 turns");
+    session.fit();
+    for _ in 0..50 {
+        turn(&mut session);
+    }
 
     // Playback: what the timeline's view model does while it plays.
     session.seek(0.0);

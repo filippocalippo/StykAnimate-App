@@ -59,9 +59,6 @@ struct Inner {
     scene: SceneOptions,
     /// The host's demand is not yet known to the painter (a view, size, tick or painter changed).
     dirty: bool,
-    /// When the picture now being painted was asked for, in milliseconds. While one is on its way a newer demand
-    /// waits its turn (the newest only), so every picture that is started is shown.
-    inflight: Option<f64>,
     status: PaintStatus,
     closed: bool,
     transport: Option<crate::timeline::transport::Demand>,
@@ -95,7 +92,6 @@ impl Surface {
                 samples: 4,
                 scene: SceneOptions::default(),
                 dirty: true,
-                inflight: None,
                 status: PaintStatus::Pending,
                 closed: false,
                 transport: None,
@@ -173,7 +169,6 @@ impl Surface {
             }
             let _ = inner.host.frames_mut().revise(revision, 0);
             inner.dirty = true;
-            inner.inflight = None;
         });
     }
 
@@ -261,6 +256,11 @@ impl Surface {
         self.with(|inner| inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.tick)).flatten()
     }
 
+    /// How long the picture on show took to build and to paint, in milliseconds (the probe's breakdown).
+    pub fn timings(&self) -> Option<[f64; 7]> {
+        self.with(|inner| inner.painter.as_ref().and_then(Painter::timings)).flatten()
+    }
+
     /// Whether the picture on show answers the newest demand.
     pub fn ready(&self) -> bool {
         self.status() == PaintStatus::Ready
@@ -315,9 +315,6 @@ pub struct Gpu<'a> {
     pub queue: &'a wgpu::Queue,
     pub format: wgpu::TextureFormat,
 }
-
-/// How long a picture may be on its way before a newer demand stops waiting for it.
-const STALLED_MS: f64 = 250.0;
 
 impl Inner {
     fn now_ms(&self) -> f64 {
@@ -416,22 +413,20 @@ impl Inner {
         }
         #[cfg(feature = "testing")]
         self.calls.push(Call::Request);
-        // One picture at a time, the newest demand next. A demand that replaced the one being painted on every input
-        // would never let a picture finish while the inputs keep coming. A picture that takes implausibly long (its
-        // frame was dropped under it) no longer holds the next one back.
-        let now = self.now_ms();
-        if self.painter.is_some() && self.inflight.is_some_and(|since| now - since < STALLED_MS) {
-            self.dirty = true;
+        // Every demand goes out at once: the frame scheduler finishes a frame it is building even when a newer one
+        // is asked for, and the paint worker paints the newest finished frame while the next is being built.
+        let Some(key) = self.fault.is_none().then(|| self.host.request(self.tick, self.quality, self.samples, self.scene.clone()).ok()).flatten() else {
             return;
-        }
-        if self.fault.is_some() || self.host.request(self.tick, self.quality, self.samples, self.scene.clone()).is_err() {
-            return;
+        };
+        // Outside playback the frames around this one are built ahead, so a step, a seek or a scrub nearby shows on
+        // the next turn. Playback has its own lookahead.
+        if self.transport.is_none() {
+            let _ = self.host.frames_mut().around(self.tick, key.prepared.inputs.clone());
         }
         match self.painter.as_mut() {
             Some(painter) => {
                 if painter.request(&self.host).is_ok() {
                     self.dirty = false;
-                    self.inflight = Some(now);
                     // A newer demand than the picture on show: pending until the painter reports its own.
                     self.status = PaintStatus::Pending;
                 }
@@ -491,14 +486,6 @@ impl Inner {
             #[cfg(feature = "testing")]
             self.calls.push(Call::Update);
             self.status = painter.update();
-        }
-        // The picture that was on its way arrived (or failed): the demand that waited behind it goes out now, in the
-        // same turn, so the next picture is being painted while this one is on show.
-        if self.inflight.is_some() && self.status != PaintStatus::Pending {
-            self.inflight = None;
-            if self.dirty {
-                self.request();
-            }
         }
     }
 

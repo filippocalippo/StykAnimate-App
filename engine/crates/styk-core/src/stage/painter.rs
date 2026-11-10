@@ -89,10 +89,10 @@ struct Ticket {
 }
 impl Ticket {
     fn current(&self) -> bool {
-        // A newer view does not end a picture that is being painted: it is finished and shown, and the newer one
-        // follows it (`Surface` holds a newer demand back until this one is on show). Aborting on every change
-        // starves a scrub or a pan whose pictures take longer than the gap between two inputs.
-        self.frame.current()
+        // A newer demand does not end a picture that is being painted: it is finished and shown, and the newer one
+        // follows it. Aborting on every change starves a scrub or a pan whose pictures take longer than the gap
+        // between two inputs. Only a new revision, a cancellation or a close ends it.
+        self.frame.alive()
     }
     fn identity(&self) -> (u64, u64, u64, u64) {
         let (document, epoch, stamp) = self.frame.identity();
@@ -110,15 +110,27 @@ struct Picture {
     ticket: Ticket,
     frame: RenderedFrame,
     paint_ms: f64,
+    /// How long its frame took to build on the scheduler.
+    prepare_ms: f32,
+    /// From the frame's request to it being complete on the scheduler, queue and snapshot included.
+    latency_ms: f32,
+    /// Painting, by phase: planning, pictures (uploads and decodes waited for), recording and submitting, the GPU.
+    phases: [f32; 4],
 }
 struct Delivery {
     ticket: Option<Ticket>,
     picture: Result<Picture, PaintError>,
 }
+/// Pictures the interface hands back to the worker. At most three pictures exist (on show, published, being
+/// painted), so at most two can be on their way back at once; one more slot is spare.
+const RETURNS: usize = 3;
+
 struct Shared {
     request: Slot<Ticket>,
+    /// The newest finished picture the interface has not taken. The worker replaces one the interface never took
+    /// (and recycles it) instead of waiting for it to be taken: painting never waits for the interface.
     ready: Slot<Delivery>,
-    returned: Slot<Delivery>,
+    returned: [Slot<Delivery>; RETURNS],
     shutdown_frame: Slot<Delivery>,
     closed: AtomicBool,
     exited: AtomicBool,
@@ -182,6 +194,9 @@ pub struct Painter {
     shown: Option<Box<Delivery>>,
     requested: Option<(u64, u64, u64, u64)>,
     status: PaintStatus,
+    /// Pictures to hand back that found every return slot taken (never expected: kept, not dropped, so no GPU
+    /// payload is destroyed on the interface thread).
+    giving: Vec<Box<Delivery>>,
 }
 
 impl Painter {
@@ -199,7 +214,7 @@ impl Painter {
         let shared = Arc::new(Shared {
             request: Slot::new(),
             ready: Slot::new(),
-            returned: Slot::new(),
+            returned: std::array::from_fn(|_| Slot::new()),
             shutdown_frame: Slot::new(),
             closed: AtomicBool::new(false),
             exited: AtomicBool::new(false),
@@ -222,6 +237,7 @@ impl Painter {
             shown: None,
             requested: None,
             status: PaintStatus::Pending,
+            giving: Vec::new(),
         })
     }
 
@@ -269,40 +285,54 @@ impl Painter {
         Ok(())
     }
 
-    /// At most one handoff per update. Returning the old frame also acknowledges
-    /// this delivery: the worker cannot queue another until it consumes it.
+    /// Takes the newest finished picture, if there is one, and hands the one it replaces back to the worker. A
+    /// picture of a frame older than the newest demand (one painted while the newer frame was still being built) is
+    /// shown too: it is newer than the one on show. The status is `Ready` once the picture answers the newest demand.
     /// Call after the preceding present's encoder has been submitted.
     pub fn update(&mut self) -> PaintStatus {
         if self.shared.closed.load(Ordering::Acquire) {
             return PaintStatus::Closed;
         }
+        let pending = std::mem::take(&mut self.giving);
+        for delivery in pending {
+            self.give(delivery);
+        }
         let Some(mut delivery) = self.shared.ready.take() else {
             return self.status.clone();
         };
-        let current = delivery
-            .ticket
-            .as_ref()
-            .is_some_and(|ticket| ticket.current() && self.requested == Some(ticket.identity()));
-        if current && delivery.picture.is_ok() {
+        let (alive, answers) = delivery.ticket.as_ref().map_or((false, false), |ticket| {
+            let ours = self.requested.is_some_and(|id| id.0 == ticket.identity().0 && id.1 == ticket.identity().1);
+            (ours && ticket.current(), self.requested == Some(ticket.identity()))
+        });
+        if alive && delivery.picture.is_ok() {
             let old = self.shown.replace(delivery);
-            delivery = old.unwrap_or_else(|| {
-                Box::new(Delivery {
-                    ticket: None,
-                    picture: Err(PaintError::Closed),
-                })
-            });
-            self.status = PaintStatus::Ready;
+            if answers {
+                self.status = PaintStatus::Ready;
+            }
+            match old {
+                Some(old) => delivery = old,
+                None => return self.status.clone(),
+            }
         } else if let Err(error) = &delivery.picture
-            && current
+            && answers
+            && alive
         {
             self.status = PaintStatus::Failed(error.clone());
         }
-        // Single producer; one delivery outstanding until this acknowledgement.
-        // No previous return can be here: the worker must take it to publish.
-        debug_assert!(self.shared.returned.0.load(Ordering::Acquire).is_null());
-        drop(self.shared.returned.replace(Some(delivery)));
-        self.shared.kick();
+        self.give(delivery);
         self.status.clone()
+    }
+
+    /// Hands a picture back to the worker, which recycles its output on its own thread.
+    fn give(&mut self, delivery: Box<Delivery>) {
+        // Single producer: a slot seen empty here stays empty until this thread fills it.
+        match self.shared.returned.iter().find(|slot| slot.0.load(Ordering::Acquire).is_null()) {
+            Some(slot) => {
+                drop(slot.replace(Some(delivery)));
+                self.shared.kick();
+            }
+            None => self.giving.push(delivery),
+        }
     }
 
     /// Three commands to the host's pass; viewport and scissor are the widget's.
@@ -321,6 +351,12 @@ impl Painter {
             .as_ref()
             .and_then(|d| d.picture.as_ref().ok())
             .map(|p| p.ticket.key())
+    }
+    /// How long the picture on show took: its frame on the scheduler, then painting it (decodes and GPU included).
+    pub fn timings(&self) -> Option<[f64; 7]> {
+        self.shown.as_ref().and_then(|d| d.picture.as_ref().ok()).map(|p| {
+            [f64::from(p.latency_ms), f64::from(p.prepare_ms), p.paint_ms, f64::from(p.phases[0]), f64::from(p.phases[1]), f64::from(p.phases[2]), f64::from(p.phases[3])]
+        })
     }
     pub fn paint_ms(&self) -> Option<f64> {
         self.shown
@@ -368,32 +404,62 @@ fn run(
 ) {
     let mut renderer: Option<Renderer> = None;
     let mut pictures = pictures::Pictures::default();
-    let mut request = None;
-    let mut awaiting_ack = false;
+    // Finished outputs the interface handed back, reused before the renderer makes a new one (at most three exist).
+    let mut spare: Vec<RenderedFrame> = Vec::new();
+    let mut request: Option<Ticket> = None;
+    // What the last published picture was painted from: its frame's request serial and the view's serial.
+    let mut painted: Option<(u64, u64)> = None;
+    let mut listening = false;
     while !shared.closed.load(Ordering::Acquire) {
-        if let Some(delivery) = shared.returned.take() {
-            if let Ok(picture) = delivery.picture
-                && let Some(renderer) = &mut renderer
+        for slot in &shared.returned {
+            if let Some(delivery) = slot.take()
+                && let Ok(picture) = delivery.picture
             {
-                renderer.recycle_frame(picture.frame);
+                spare.push(picture.frame);
             }
-            awaiting_ack = false;
         }
+        spare.truncate(2);
         if let Some(latest) = shared.request.take() {
             request = Some(*latest);
         }
-        if awaiting_ack {
-            shared.wait();
-            continue;
-        }
-        let Some(ticket) = request.as_ref() else {
+        let Some(wanted) = request.as_ref() else {
             shared.wait();
             continue;
         };
-        if !ticket.current() {
+        if !wanted.frame.alive() {
             request = None;
             continue;
         }
+        // The newest frame that is complete: the one asked for, or one asked for before it that is on its way
+        // there. Painting it while the newer frame is still being built is what keeps a picture on every turn.
+        let frame = match wanted.frame.newest_stage() {
+            Some(frame) if painted.is_none_or(|(stamp, _)| frame.stamp() >= stamp) => frame,
+            _ => {
+                if let Some(error) = wanted.frame.failure() {
+                    publish(&shared, &mut spare, wanted.clone(), Err(PaintError::Frame(error)));
+                    painted = Some((wanted.frame.stamp(), wanted.serial));
+                    request = None;
+                    continue;
+                }
+                shared.wait();
+                continue;
+            }
+        };
+        let identity = (frame.stamp(), wanted.serial);
+        if painted == Some(identity) {
+            if frame.stamp() >= wanted.frame.stamp() {
+                request = None;
+            } else {
+                shared.wait();
+            }
+            continue;
+        }
+        let ticket = Ticket {
+            key: PaintKey { prepared: frame.key().clone(), view: wanted.key.view.clone() },
+            frame,
+            serial: wanted.serial,
+        };
+        let ticket = &ticket;
         let ready = match ticket.read() {
             Ok(Some(ready)) => ready,
             Ok(None) => {
@@ -401,12 +467,21 @@ fn run(
                 continue;
             }
             Err(error) => {
-                publish(&shared, ticket.clone(), Err(PaintError::Frame(error)));
-                awaiting_ack = true;
-                request = None;
+                publish(&shared, &mut spare, ticket.clone(), Err(PaintError::Frame(error)));
+                painted = Some(identity);
                 continue;
             }
         };
+        // Decoders wake this worker when pictures it waits for are ready, instead of it asking on a timer.
+        if !listening && let Some(engine) = &ready.pictures {
+            listening = true;
+            let worker = Arc::downgrade(&shared);
+            engine.listen_pictures(Some(Arc::new(move || {
+                if let Some(shared) = worker.upgrade() {
+                    shared.kick();
+                }
+            })));
+        }
         let start = clock.now();
         let active = renderer.get_or_insert_with(|| {
             let mut renderer = Renderer::new(&device, &queue, format);
@@ -416,6 +491,11 @@ fn run(
             pictures.queued_bytes = renderer.picture_upload_bound();
             renderer
         });
+        if let Some(output) = spare.pop() {
+            active.recycle_frame(output);
+        }
+        let mut phases = [0.0f32; 4];
+        let mut gpu = None;
         let mut result = paint(
             active,
             &mut pictures,
@@ -423,11 +503,19 @@ fn run(
             ticket,
             limits,
             &shared,
+            clock.as_ref(),
+            &mut phases,
         )
-        .map(|frame| Picture {
-            ticket: ticket.clone(),
-            frame,
-            paint_ms: clock.now().saturating_sub(start).as_secs_f64() * 1000.0,
+        .map(|(frame, done)| {
+            gpu = Some(done);
+            Picture {
+                ticket: ticket.clone(),
+                frame,
+                paint_ms: clock.now().saturating_sub(start).as_secs_f64() * 1000.0,
+                prepare_ms: ready.frame.ms,
+                latency_ms: ready.latency.as_secs_f32() * 1000.0,
+                phases,
+            }
         });
         // Retire cancelled/refused owners promptly, including under a GPU stall.
         // Drain the single admitted batch before creating another renderer; a
@@ -435,6 +523,8 @@ fn run(
         if result.is_err() {
             submit_uploads(active, &mut pictures, &shared);
             drop(renderer.take());
+            // Outputs belong to the renderer that made them.
+            spare.clear();
             pictures = pictures::Pictures::default();
             #[cfg(test)]
             shared.probe.retired();
@@ -443,17 +533,36 @@ fn run(
             }
         }
         if ticket.current() && !shared.closed.load(Ordering::Acquire) {
-            publish(&shared, ticket.clone(), result);
-            awaiting_ack = true;
+            publish(&shared, &mut spare, ticket.clone(), result);
+            painted = Some(identity);
+        } else if let Ok(picture) = result {
+            spare.push(picture.frame);
         }
-        request = None;
+        // The picture is on its way to the screen. Nothing else is painted until the GPU has finished it, so this
+        // worker never has more than one picture queued on the GPU; a close or a new revision ends the wait.
+        if let Some(done) = gpu {
+            if await_gpu(&device, &shared, &done, Some(ticket)).is_err() {
+                drop(renderer.take());
+                spare.clear();
+                pictures = pictures::Pictures::default();
+                #[cfg(test)]
+                shared.probe.retired();
+                let _ = finish_gpu(&device, &queue, &shared, None);
+            } else {
+                pictures.queued_bytes = 0;
+                pictures.submitted = false;
+            }
+        }
     }
     // Every close/error/drop path frees the pictures, CPU list and device handles
     // here. There is no join and no destructor of these payloads on the UI path.
     drop(request);
+    drop(spare);
     drop(shared.request.take());
     drop(shared.ready.take());
-    drop(shared.returned.take());
+    for slot in &shared.returned {
+        drop(slot.take());
+    }
     drop(shared.shutdown_frame.take());
     drop(renderer);
     drop(pictures);
@@ -465,12 +574,17 @@ fn run(
     (shared.wake)();
 }
 
-fn publish(shared: &Shared, ticket: Ticket, picture: Result<Picture, PaintError>) {
-    debug_assert!(shared.ready.0.load(Ordering::Acquire).is_null());
-    drop(shared.ready.replace(Some(Box::new(Delivery {
+/// Publishes a finished picture. One the interface has not taken yet is replaced, and its output comes back here.
+fn publish(shared: &Shared, spare: &mut Vec<RenderedFrame>, ticket: Ticket, picture: Result<Picture, PaintError>) {
+    let old = shared.ready.replace(Some(Box::new(Delivery {
         ticket: Some(ticket),
         picture,
-    }))));
+    })));
+    if let Some(old) = old
+        && let Ok(picture) = old.picture
+    {
+        spare.push(picture.frame);
+    }
     (shared.wake)();
 }
 
@@ -481,7 +595,10 @@ fn paint(
     ticket: &Ticket,
     limits: PaintLimits,
     shared: &Arc<Shared>,
-) -> Result<RenderedFrame, PaintError> {
+    clock: &dyn Clock,
+    phases: &mut [f32; 4],
+) -> Result<(RenderedFrame, Arc<AtomicBool>), PaintError> {
+    let mut lap = { let mut at = clock.now(); move |phase: &mut f32| { let now = clock.now(); *phase = now.saturating_sub(at).as_secs_f32() * 1000.0; at = now; } };
     #[cfg(feature = "devtools")]
     let _trace = styk_trace::span!("stage.paint");
     let input = &ticket.key.view;
@@ -533,6 +650,7 @@ fn paint(
     renderer.set_orientation(orient);
     renderer.set_multisampled(input.samples == 4);
     let plan = renderer.plan_frame(&ready.frame.list, &view, input.size);
+    lap(&mut phases[0]);
     let required = renderer.working_set_bound(&plan);
     if required > limits.working_bytes {
         return Err(PaintError::Budget {
@@ -565,6 +683,7 @@ fn paint(
         if complete { break; }
         shared.wait();
     }
+    lap(&mut phases[1]);
     if !ticket.current() || shared.closed.load(Ordering::Acquire) {
         return Err(PaintError::Closed);
     }
@@ -578,6 +697,7 @@ fn paint(
     renderer.queue().submit([encoder.finish()]);
     #[cfg(test)]
     shared.probe.draw_submitted();
+    lap(&mut phases[2]);
     // One cached successor, in the scheduler's playback order. Decode workers
     // already run independently. Use only the time this submitted frame needs;
     // speculation must not delay its publication waiting for a future decode.
@@ -599,12 +719,12 @@ fn paint(
             submit_uploads(renderer, pictures, shared);
         }
     }
-    finish_gpu(renderer.device(), renderer.queue(), shared, Some(ticket))?;
-    pictures.queued_bytes = 0;
-    pictures.submitted = false;
-    renderer
-        .take_frame()
-        .ok_or_else(|| PaintError::Device("renderer produced no frame".into()))
+    // Published at its submission: the interface draws it on the same queue, so the GPU orders that after this
+    // work. The worker waits for the GPU after publishing (`run`), before it paints anything else.
+    let done = signal(renderer.queue(), shared);
+    lap(&mut phases[3]);
+    let frame = renderer.take_frame().ok_or_else(|| PaintError::Device("renderer produced no frame".into()))?;
+    Ok((frame, done))
 }
 
 fn submit_uploads(renderer: &Renderer, pictures: &mut pictures::Pictures, shared: &Shared) -> bool {
@@ -619,6 +739,12 @@ fn submit_uploads(renderer: &Renderer, pictures: &mut pictures::Pictures, shared
 }
 
 fn finish_gpu(device: &wgpu::Device, queue: &wgpu::Queue, shared: &Arc<Shared>, ticket: Option<&Ticket>) -> Result<(), PaintError> {
+    let completed = signal(queue, shared);
+    await_gpu(device, shared, &completed, ticket)
+}
+
+/// A flag the GPU sets once the work submitted so far is done (it also wakes the worker).
+fn signal(queue: &wgpu::Queue, shared: &Arc<Shared>) -> Arc<AtomicBool> {
     let completed = Arc::new(AtomicBool::new(false));
     let done = completed.clone();
     let wake = Arc::downgrade(shared);
@@ -632,6 +758,12 @@ fn finish_gpu(device: &wgpu::Device, queue: &wgpu::Queue, shared: &Arc<Shared>, 
         }
         done.store(true, Ordering::Release);
     });
+    completed
+}
+
+/// Waits for `completed`, servicing the device. Ends early, with `Closed`, when the painter closes or the ticket's
+/// revision is gone.
+fn await_gpu(device: &wgpu::Device, shared: &Arc<Shared>, completed: &AtomicBool, ticket: Option<&Ticket>) -> Result<(), PaintError> {
     // Only this worker services GPU completion. No blocking poll (a wait inside the device would hold its lock
     // against the interface's own submissions), no growing submission queue, no partial or deadline publication.
     // The poll is cheap, so it is asked often: a picture is published within a fraction of a millisecond of the GPU

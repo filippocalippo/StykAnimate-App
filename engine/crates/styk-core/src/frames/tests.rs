@@ -238,7 +238,7 @@ fn scheduler_lists_equal_engine_for_repository_fixtures() {
 }
 
 #[test]
-fn one_thousand_views_while_a_worker_is_stalled_deliver_only_the_last() {
+fn one_thousand_views_while_a_worker_is_stalled_finish_the_first_and_deliver_the_last() {
     let source = document();
     let (frames, spawner) = frames(source.clone(), Config::default());
     let owner = Arc::new(Mutex::new(frames));
@@ -271,7 +271,9 @@ fn one_thousand_views_while_a_worker_is_stalled_deliver_only_the_last() {
     let shared = owner.lock().unwrap().shared.clone();
     assert!(shared.step(&mut FrameBuilder::default()));
     let frames = owner.lock().unwrap();
-    assert_eq!(frames.stats().unwrap().discarded, 1);
+    // The frame that was being built is finished and kept for the stage to show on the way; the 998 views between
+    // it and the last were never started.
+    assert_eq!(frames.stats().unwrap().discarded, 0);
     drain(&frames);
     assert_eq!(
         frames.with_ready(Consumer::Stage, |ready| assert_eq!(
@@ -280,7 +282,7 @@ fn one_thousand_views_while_a_worker_is_stalled_deliver_only_the_last() {
         )),
         Status::Ready
     );
-    assert_eq!(frames.stats().unwrap().prepared, 1);
+    assert_eq!(frames.stats().unwrap().prepared, 2);
     drop(frames);
     drop(owner);
     while spawner.run_next() {}
@@ -956,5 +958,113 @@ fn decoded_resource_bounds_replace_every_retained_frame_of_the_old_epoch() {
     );
     drop(builder);
     drop(frames);
+    while spawner.run_next() {}
+}
+
+#[test]
+fn a_stage_frame_finished_before_an_older_one_makes_the_older_obsolete() {
+    let source = document();
+    let (frames, spawner) = frames(source.clone(), Config::default());
+    let owner = Arc::new(Mutex::new(frames));
+    owner.lock().unwrap().request(Consumer::Stage, 0.0, Arc::new(Inputs::default())).unwrap();
+    let older = owner.lock().unwrap().stage_ticket().unwrap();
+    let caller = owner.clone();
+    *source.hook.lock().unwrap() = Some(Box::new(move || {
+        // While the first frame is being built, a newer one is asked for and finished on another worker.
+        let shared = {
+            let mut frames = caller.lock().unwrap();
+            frames.request(Consumer::Stage, 1.0, Arc::new(Inputs::default())).unwrap();
+            frames.shared.clone()
+        };
+        assert!(shared.step(&mut FrameBuilder::default()));
+    }));
+    let shared = owner.lock().unwrap().shared.clone();
+    assert!(shared.step(&mut FrameBuilder::default()));
+    let frames = owner.lock().unwrap();
+    assert!(!older.current(), "an older stage request is obsolete once a newer frame is complete");
+    let newest = older.newest_stage().map(|ticket| ticket.key().tick);
+    assert_eq!(newest, Some(1.0), "any ticket of the revision finds the newest finished frame");
+    let wanted = frames.stage_ticket().unwrap();
+    assert_eq!(wanted.newest_stage().map(|ticket| ticket.key().tick), Some(1.0));
+    assert_eq!(frames.with_ready(Consumer::Stage, |ready| assert_eq!(ready.key.tick, 1.0)), Status::Ready);
+    assert_eq!(frames.stats().unwrap().discarded, 1);
+    drop(frames);
+    drop(owner);
+    while spawner.run_next() {}
+}
+
+#[test]
+fn a_stage_frame_older_than_the_newest_demand_is_shown_on_the_way() {
+    let source = document();
+    let (frames, spawner) = frames(source.clone(), Config::default());
+    let owner = Arc::new(Mutex::new(frames));
+    owner.lock().unwrap().request(Consumer::Stage, 0.0, Arc::new(Inputs::default())).unwrap();
+    let caller = owner.clone();
+    *source.hook.lock().unwrap() = Some(Box::new(move || {
+        caller.lock().unwrap().request(Consumer::Stage, 1.0, Arc::new(Inputs::default())).unwrap();
+    }));
+    let shared = owner.lock().unwrap().shared.clone();
+    assert!(shared.step(&mut FrameBuilder::default()));
+    let frames = owner.lock().unwrap();
+    let wanted = frames.stage_ticket().unwrap();
+    assert_eq!(wanted.key().tick, 1.0);
+    // The first frame was finished although a newer one was asked for meanwhile: the stage shows it until then.
+    assert_eq!(wanted.newest_stage().map(|ticket| ticket.key().tick), Some(0.0));
+    assert_eq!(frames.with_ready(Consumer::Stage, |_| {}), Status::Pending);
+    drain(&frames);
+    assert_eq!(wanted.newest_stage().map(|ticket| ticket.key().tick), Some(1.0));
+    assert_eq!(frames.stats().unwrap().prepared, 2);
+    drop(frames);
+    drop(owner);
+    while spawner.run_next() {}
+}
+
+#[test]
+fn a_stage_demand_waits_for_the_same_frame_being_built_ahead() {
+    let source = document();
+    let (frames, spawner) = frames(source.clone(), Config { workers: 2, ..Config::default() });
+    let owner = Arc::new(Mutex::new(frames));
+    owner.lock().unwrap().around(0.0, Arc::new(Inputs::default())).unwrap();
+    let caller = owner.clone();
+    *source.hook.lock().unwrap() = Some(Box::new(move || {
+        // The frame after the playhead is being built ahead when the stage asks for it: no second build starts, and
+        // no frame ahead takes the last free worker.
+        let shared = {
+            let mut frames = caller.lock().unwrap();
+            frames.request(Consumer::Stage, 1.0, Arc::new(Inputs::default())).unwrap();
+            frames.shared.clone()
+        };
+        assert!(shared.step(&mut FrameBuilder::default()), "the stage's demand is taken");
+        assert!(!shared.step(&mut FrameBuilder::default()), "frames ahead leave a worker for the stage");
+        assert_eq!(caller.lock().unwrap().stats().unwrap().inflight, 1);
+    }));
+    let shared = owner.lock().unwrap().shared.clone();
+    assert!(shared.step(&mut FrameBuilder::default()));
+    let frames = owner.lock().unwrap();
+    assert_eq!(frames.with_ready(Consumer::Stage, |ready| assert_eq!(ready.key.tick, 1.0)), Status::Ready);
+    assert_eq!(frames.stats().unwrap().prepared, 1, "one build answered both");
+    drain(&frames);
+    drop(frames);
+    drop(owner);
+    while spawner.run_next() {}
+}
+
+#[test]
+fn frames_ahead_keep_their_slot_while_the_playhead_moves_by_one() {
+    let source = document();
+    let (mut frames, spawner) = frames(source, Config::default());
+    frames.around(3.0, Arc::new(Inputs::default())).unwrap();
+    let stamps: Vec<_> = (0..NEARBY as u8).map(|slot| frames.wanted[Consumer::Nearby(slot).slot().unwrap()].as_ref().map(|r| (r.key.tick, r.stamp))).collect();
+    frames.around(4.0, Arc::new(Inputs::default())).unwrap();
+    for (slot, before) in stamps.iter().enumerate() {
+        let after = frames.wanted[Consumer::Nearby(slot as u8).slot().unwrap()].as_ref().map(|r| (r.key.tick, r.stamp));
+        // 4 ± k keeps every frame of 3 ± k except the one that left the window (1) and the playhead's own (4).
+        if before.is_some_and(|(tick, _)| (3.0..=8.0).contains(&tick) && tick != 4.0) {
+            assert_eq!(after, *before, "slot {slot} kept its frame");
+        }
+    }
+    let ticks: Vec<_> = (0..NEARBY as u8).filter_map(|slot| frames.wanted[Consumer::Nearby(slot).slot().unwrap()].as_ref().map(|r| r.key.tick)).collect();
+    assert!(ticks.contains(&9.0) && ticks.contains(&2.0) && ticks.contains(&5.0));
+    frames.close();
     while spawner.run_next() {}
 }

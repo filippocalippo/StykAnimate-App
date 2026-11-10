@@ -125,7 +125,9 @@ fn stalled_painter(seed_pixels: bool, cancel: bool, warm: bool) {
     assert_eq!(shared.probe.bytes.load(Ordering::Acquire)>0,!warm);
     assert!(shared.probe.bytes.load(Ordering::Acquire)<=limits.working_bytes,"outstanding upload staging stays in the working budget");
     if seed_pixels { assert!(engine.images_backlog().1>0,"the successor remains incomplete under the stalled upload"); }
-    assert!(matches!(painter.update(),PaintStatus::Pending),"no partially completed picture is published");
+    // The drawn picture is published at its submission: the interface draws it on the same queue, after it. The
+    // worker then waits for the GPU before it paints or uploads anything more.
+    assert!(matches!(painter.update(),PaintStatus::Ready),"the submitted picture is published");
     if cancel {
         host.frames_mut().cancel(frames::Consumer::Stage).unwrap();
         shared.changed.notify_one();
@@ -136,8 +138,13 @@ fn stalled_painter(seed_pixels: bool, cancel: bool, warm: bool) {
     assert_eq!(shared.probe.bytes.load(Ordering::Acquire),0);
     assert_eq!(shared.probe.uploads.load(Ordering::Acquire),expected,"retirement must not resubmit an already submitted batch");
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    assert!(!gpu.device.generate_allocator_report().unwrap().allocations.iter().any(|a|a.name.starts_with("styk ")),
-        "cancel/close drops real renderer owners before releasing the held completion signal");
+    // A closed painter hands the picture on show back to its worker, which drops it as it exits.
+    if !cancel { shared.probe.until(|| painter.worker_exited()); }
+    // After a cancel the picture on show stays on show (its one output texture); everything else is dropped.
+    let kept = if cancel { 1 } else { 0 };
+    let left: Vec<_> = gpu.device.generate_allocator_report().unwrap().allocations.iter().filter(|a| a.name.starts_with("styk ")).map(|a| a.name.clone()).collect();
+    assert!(left.len() <= kept && left.iter().all(|name| name == "styk frame"),
+        "cancel/close drops real renderer owners before releasing the held completion signal: {left:?}");
     painter.close(); host.close();
     shared.probe.until(||painter.worker_exited());
 }
@@ -371,7 +378,7 @@ fn a_failure_cancelled_before_handoff_never_reaches_the_interface() {
     let shared = Arc::new(Shared {
         request: Slot::new(),
         ready: Slot::new(),
-        returned: Slot::new(),
+        returned: std::array::from_fn(|_| Slot::new()),
         shutdown_frame: Slot::new(),
         closed: AtomicBool::new(false),
         exited: AtomicBool::new(false),
@@ -386,8 +393,9 @@ fn a_failure_cancelled_before_handoff_never_reaches_the_interface() {
         shown: None,
         requested: Some(ticket.identity()),
         status: PaintStatus::Pending,
+        giving: Vec::new(),
     };
-    publish(&shared, ticket, Err(PaintError::Decode));
+    publish(&shared, &mut Vec::new(), ticket, Err(PaintError::Decode));
     frames.cancel(frames::Consumer::Stage).unwrap();
     assert_eq!(painter.update(), PaintStatus::Pending);
     assert!(painter.texture().is_none());
