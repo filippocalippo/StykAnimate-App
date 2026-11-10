@@ -92,6 +92,9 @@ pub enum Request {
     /// Applies a pixel commit's changes, before (`after == false`, an undo) or after (a redo), without history, and answers
     /// [`Reply::Changed`] then [`Reply::Encoded`] (with no changes).
     Apply { changes: Arc<Vec<TileChange>>, after: bool },
+    /// A flood fill at cel pixel `(x, y)` (`floodTiles`), bounded by `bounds` (`[x, y, width, height]` in cel pixels): in
+    /// external mode answered like an ended stroke, by [`Reply::Encoded`] with `stroke: Some(id)` and the fill's changes.
+    Fill { id: u64, x: f64, y: f64, color: [f64; 4], tolerance: f64, expansion: f64, gap: f64, bounds: [i64; 4] },
     Shutdown,
     /// Holds the worker until released, so a test can queue work behind it.
     #[cfg(test)]
@@ -634,6 +637,20 @@ impl State {
             }
             Request::Ping { token } => self.reply(Reply::Pong { token }),
             Request::External => self.external = true,
+            Request::Fill { id, x, y, color, tolerance, expansion, gap, bounds } => {
+                self.cancel_open_for_history();
+                let options = styk_drawing::fill::FillOptions { x, y, color, tolerance, expansion, gap, bounds: styk_drawing::tiles::Rect::new(bounds[0], bounds[1], bounds[2], bounds[3]), ..Default::default() };
+                match styk_drawing::fill::flood_tiles(&mut self.cel, &options) {
+                    Ok(changes) => {
+                        let keys: Vec<(i64, i64)> = changes.iter().map(|c| (c.tx as i64, c.ty as i64)).collect();
+                        let stamp = self.restamp(&keys);
+                        self.reply(Reply::Changed { tiles: keys, stamp });
+                        let changes = Arc::new(changes);
+                        self.publish(Some(id), Some(changes.clone()), &changes);
+                    }
+                    Err(error) => self.reply(Reply::EncodeFailed { stroke: Some(id), message: error.to_string() }),
+                }
+            }
             Request::Apply { changes, after } => {
                 self.cancel_open_for_history();
                 if apply_tile_changes(&mut self.cel, &changes, after).is_ok() {

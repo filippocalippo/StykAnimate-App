@@ -172,3 +172,35 @@ fn escape_discards_the_stroke_and_leaves_the_document_alone() {
     assert_eq!(testing::undo_depth(&core), depth, "nothing was recorded");
     assert!(cel_tiles(&core).is_none());
 }
+
+#[test]
+fn a_shape_and_a_fill_are_one_entry_each_and_change_the_cel() {
+    use styk_core::drawing::studio::{Event, ShapeKind, Tool as DrawTool};
+    let mut core = core();
+    let mut draw = Draw::default();
+    draw.start(Arc::new(Threads), Arc::new(styk_services::SystemClock::new()), Arc::new(|| {}));
+    let mut session = answers::Session::default();
+    // A rectangle dragged out: its ink follows the drag before anything is committed.
+    draw.studio_mut().handle(Event::Shape(ShapeKind::Rectangle), 0);
+    draw.feed(&[sample(1000, Phase::Down, 200.0, 150.0)], &stage(&core), &mut core.documents, &mut session);
+    let active = active_layer(&core);
+    let mut on_layer = stage(&core);
+    on_layer.layer = Some((active.to_string(), true));
+    draw.feed(&[sample(1010, Phase::Move, 400.0, 300.0)], &on_layer, &mut core.documents, &mut session);
+    let points = draw.ink().unwrap().strokes[0].paths[0].len();
+    assert!(points > 300, "the preview is the rectangle's outline: {points}");
+    let depth = testing::undo_depth(&core);
+    draw.feed(&[sample(1020, Phase::Up, 400.0, 300.0)], &on_layer, &mut core.documents, &mut session);
+    settle(&mut draw, &mut core, &mut session, |draw, _| !draw.busy());
+    assert_eq!(testing::undo_depth(&core), depth + 1, "the shape is one entry");
+    let (_, outlined) = cel_tiles(&core).expect("the shape's cel");
+
+    // A fill inside it.
+    draw.studio_mut().handle(Event::Tool(DrawTool::Fill), 0);
+    draw.feed(&[sample(2000, Phase::Down, 300.0, 220.0), sample(2001, Phase::Up, 300.0, 220.0)], &on_layer, &mut core.documents, &mut session);
+    settle(&mut draw, &mut core, &mut session, |draw, _| !draw.busy());
+    assert_eq!(testing::undo_depth(&core), depth + 2, "the fill is one entry");
+    let (_, filled) = cel_tiles(&core).expect("the cel");
+    assert_ne!(filled, outlined, "the fill changed the cel");
+    assert!(filled.len() > outlined.len(), "the inside is painted now");
+}

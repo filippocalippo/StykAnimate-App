@@ -82,9 +82,9 @@ impl Tool {
         }
     }
 
-    /// The tool paints through the stroke path (a press draws).
+    /// The tool takes presses on the canvas: a stroke (Brush, Eraser), a fill, a shape's drag.
     pub fn paints(self) -> bool {
-        matches!(self, Tool::Brush | Tool::Eraser)
+        matches!(self, Tool::Brush | Tool::Eraser | Tool::Fill | Tool::Shape)
     }
 
     /// The rail button has a variant list (the corner tick).
@@ -255,6 +255,10 @@ impl Studio {
     }
     pub fn new_ppu(&self) -> f64 {
         self.new_ppu
+    }
+    /// The fill's tolerance, gap closing and expansion.
+    pub fn fill_options(&self) -> (f64, f64, f64) {
+        (self.tolerance, self.gap, self.expansion)
     }
     pub fn sample_all(&self) -> bool {
         self.sample_all

@@ -200,6 +200,36 @@ impl Draw {
             mirror_y: my.then_some(f64::from(stage.canvas[1]) / 2.0),
         };
         let _ = erase_tool;
+        // Fill takes a press, a shape a drag: neither is a pen stroke.
+        match self.studio.tool() {
+            studio::Tool::Fill => {
+                let (tolerance, gap, expansion) = self.studio.fill_options();
+                for event in events {
+                    if let InputEvent::Sample(sample) = event
+                        && sample.phase == Phase::Down
+                        && let Err(message) = live.fill((sample.x, sample.y), &begin, documents, tolerance, gap, expansion, stage.canvas)
+                    {
+                        outcome.notices.push(message);
+                    }
+                }
+                return outcome;
+            }
+            studio::Tool::Shape => {
+                let kind = self.studio.shape_kind();
+                for event in events {
+                    let InputEvent::Sample(sample) = event else { continue };
+                    if sample.phase == Phase::Hover && !live.shaping() {
+                        continue;
+                    }
+                    let shift = sample.modifiers.contains(styk_services::input::Modifiers::SHIFT);
+                    if let Err(message) = live.shape(sample.phase, (sample.x, sample.y), shift, kind, &begin, documents) {
+                        outcome.notices.push(message);
+                    }
+                }
+                return outcome;
+            }
+            _ => {}
+        }
         let mut out = live::Outcome::default();
         live.feed(events, &begin, documents, &mut out);
         outcome.notices.extend(out.notices);

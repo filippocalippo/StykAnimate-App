@@ -81,7 +81,22 @@ struct Stroke {
     erase: bool,
     mapping: Mapping,
     flips: Vec<(bool, bool)>,
+    /// The history entry's name.
+    label: &'static str,
 }
+
+/// A shape being dragged out: where it began and ends, in window pixels.
+struct ShapeDrag {
+    stroke: Stroke,
+    kind: super::studio::ShapeKind,
+    start: (f64, f64),
+    end: (f64, f64),
+    constrain: bool,
+    settings: Arc<str>,
+}
+
+/// Identities of the gestures that are not pen strokes (fills, shapes): far above the stroke input's own.
+const GESTURE_IDS: u64 = 1 << 48;
 
 /// A pixel commit's tiles, for its undo and redo.
 struct Record {
@@ -168,6 +183,8 @@ pub struct Live {
     seed: u64,
     stats: Stats,
     commands: Vec<StrokeCommand>,
+    shape: Option<ShapeDrag>,
+    next_gesture: u64,
 }
 
 impl Live {
@@ -191,7 +208,152 @@ impl Live {
             seed,
             stats: Stats::default(),
             commands: Vec::new(),
+            shape: None,
+            next_gesture: GESTURE_IDS,
         }
+    }
+
+    /// The cel a gesture at `begin` paints, its worker loaded.
+    fn prepare(&mut self, begin: &Begin<'_>, documents: &mut Documents) -> Result<(DocumentId, Target), Msg> {
+        let document = documents.active().ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
+        let document_id = document.id();
+        let layer = begin.layer.ok_or_else(|| Msg::new("errors.editorDrawing.chooseADrawingLayer"))?;
+        let answer = match document.read("drawingTarget", &Value::array(vec![Value::str(layer), Value::Num(begin.tick)])) {
+            Some(Ok(Some(answer))) => answer,
+            Some(Err(error)) => return Err(crate::commands::refusal(&error)),
+            _ => return Err(Msg::new("errors.editorDrawing.chooseADrawingLayer")),
+        };
+        self.seed = self.seed.wrapping_add(1);
+        let records = document.records().map_err(|_| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?;
+        let target = cel::target(records, layer, begin.tick, &answer, begin.new_ppu, self.seed).ok_or_else(|| Msg::new("errors.drawingController.theDrawingPoseIsUnavailable"))?;
+        let same = self.loaded.as_ref().is_some_and(|loaded| loaded.document == document_id && loaded.cel == target.cel);
+        if !same {
+            if !self.ending.is_empty() || !self.replays.is_empty() {
+                // The previous cel still has a commit on its way: its worker stays until it is in the document.
+                return Err(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"));
+            }
+            let worker = Worker::spawn_cel(target.blob.clone(), self.waker.clone(), self.clock.clone(), self.spawner.as_ref()).map_err(|_| Msg::new("errors.drawingController.theDrawingWorkerFailed"))?;
+            worker.send(Request::External);
+            self.loaded = Some(Loaded { document: document_id, cel: target.cel.clone(), worker, figure: target.figure.clone(), revision: target.revision });
+        }
+        Ok((document_id, target))
+    }
+
+    /// A fill at window pixel `at` (`floodTiles` on the cel), committed like a stroke.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill(&mut self, at: (f64, f64), begin: &Begin<'_>, documents: &mut Documents, tolerance: f64, gap: f64, expansion: f64, canvas: [u32; 2]) -> Result<(), Msg> {
+        if self.busy() {
+            return Err(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"));
+        }
+        let (document, target) = self.prepare(begin, documents)?;
+        let mut mapping = begin.mapping.clone();
+        mapping.pixel_matrix = target.matrix;
+        let (x, y) = mapping.cel_point((false, false), at).ok_or_else(|| Msg::new("errors.drawingModel.setANonzeroDrawingScaleBeforePainting"))?;
+        // The fill's reach: the canvas and the cel's own pixels, in cel pixels (independent of the zoom).
+        let mut bounds = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+        let mut grow = |px: f64, py: f64| {
+            bounds = [bounds[0].min(px.floor() as i64), bounds[1].min(py.floor() as i64), bounds[2].max(px.ceil() as i64), bounds[3].max(py.ceil() as i64)];
+        };
+        for (cx, cy) in [(0.0, 0.0), (f64::from(canvas[0]), 0.0), (0.0, f64::from(canvas[1])), (f64::from(canvas[0]), f64::from(canvas[1]))] {
+            if let Some((px, py)) = super::mapping::inverse_point(&target.matrix, cx, cy) {
+                grow(px, py);
+            }
+        }
+        if let Some(b) = target.figure.path(&["_styk", "drawing", "bounds"]).filter(|b| b.is_object()) {
+            let n = |k: &str| b.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            grow(n("x"), n("y"));
+            grow(n("x") + n("width"), n("y") + n("height"));
+        }
+        grow(x, y);
+        let rect = [bounds[0] - 64, bounds[1] - 64, bounds[2] - bounds[0] + 128, bounds[3] - bounds[1] + 128];
+        let id = self.next_gesture;
+        self.next_gesture += 1;
+        let color = [f64::from(begin.color[0]), f64::from(begin.color[1]), f64::from(begin.color[2]), (begin.tip.opacity * 255.0).round()];
+        if let Some(loaded) = &self.loaded {
+            loaded.worker.send(Request::Fill { id, x, y, color, tolerance, expansion, gap, bounds: rect });
+        }
+        self.ending.push_back(Stroke { id, document, target, erase: false, mapping, flips: Vec::new(), label: "Fill" });
+        Ok(())
+    }
+
+    /// A shape (line, rectangle, ellipse) dragged from a press to its release: its ink follows the drag, and the release
+    /// paints it as one brush stroke along its outline. `constrain` (Shift) makes 45° lines, squares and circles.
+    pub fn shape(&mut self, phase: styk_services::input::Phase, at: (f64, f64), constrain: bool, kind: super::studio::ShapeKind, begin: &Begin<'_>, documents: &mut Documents) -> Result<(), Msg> {
+        use styk_services::input::Phase;
+        match phase {
+            Phase::Down => {
+                if self.busy() || self.shape.is_some() {
+                    return Err(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"));
+                }
+                let (document, target) = self.prepare(begin, documents)?;
+                let mut mapping = begin.mapping.clone();
+                mapping.pixel_matrix = target.matrix;
+                mapping.mirror_x = None;
+                mapping.mirror_y = None;
+                let scale = 1.0 / styk_math::hypot(target.matrix[0], target.matrix[1]).max(1e-9);
+                let settings: Arc<str> = begin.tip.settings(scale, begin.color, begin.curve, false).into();
+                let id = self.next_gesture;
+                self.next_gesture += 1;
+                self.tip = begin.tip.clone();
+                self.ink.strokes.push(InkStroke { id, color: begin.color, opacity: begin.tip.opacity as f32, erase: false, paths: vec![Vec::new()], retire: Retire::Drawing });
+                let stroke = Stroke { id, document, target, erase: false, mapping, flips: vec![(false, false)], label: "Shape" };
+                self.shape = Some(ShapeDrag { stroke, kind, start: at, end: at, constrain, settings });
+                self.shape_ink();
+            }
+            Phase::Move | Phase::Hover => {
+                if let Some(drag) = self.shape.as_mut() {
+                    drag.end = at;
+                    drag.constrain = constrain;
+                    self.shape_ink();
+                }
+            }
+            Phase::Up => {
+                let Some(mut drag) = self.shape.take() else { return Ok(()) };
+                drag.end = at;
+                drag.constrain = constrain;
+                let points = outline(drag.kind, drag.start, drag.end, drag.constrain);
+                let id = drag.stroke.id;
+                if let Some(loaded) = &self.loaded {
+                    let modifiers = styk_services::input::Modifiers::NONE;
+                    loaded.worker.command(StrokeCommand::Begin { id, erase: false, mapping: drag.stroke.mapping.clone(), modifiers }, &drag.settings);
+                    for (index, (x, y)) in points.iter().enumerate() {
+                        loaded.worker.command(StrokeCommand::Sample { id, x: *x, y: *y, pressure: 1.0, time_ms: index as f64, lean: None }, &drag.settings);
+                    }
+                    loaded.worker.command(StrokeCommand::End { id }, &drag.settings);
+                }
+                if let Some(ink) = self.ink.strokes.iter_mut().find(|ink| ink.id == id) {
+                    ink.retire = Retire::Encoding;
+                }
+                self.ending.push_back(drag.stroke);
+                self.touch();
+            }
+        }
+        Ok(())
+    }
+
+    /// The shape's ink: its outline as points of the brush at full pressure.
+    fn shape_ink(&mut self) {
+        let Some(drag) = &self.shape else { return };
+        let radius = super::brush::dab_radius(&self.tip, 1.0);
+        let alpha = super::brush::dab_alpha(&self.tip, 1.0) as f32;
+        let points: Vec<InkPoint> = outline(drag.kind, drag.start, drag.end, drag.constrain)
+            .into_iter()
+            .filter_map(|window| {
+                let (cx, cy) = drag.stroke.mapping.cel_point((false, false), window)?;
+                let (x, y) = apply(&drag.stroke.mapping.pixel_matrix, cx, cy);
+                Some(InkPoint { x, y, radius, alpha, time_ns: 0 })
+            })
+            .collect();
+        let id = drag.stroke.id;
+        if let Some(ink) = self.ink.strokes.iter_mut().find(|ink| ink.id == id) {
+            ink.paths = vec![points];
+        }
+        self.touch();
+    }
+
+    /// A shape is being dragged out.
+    pub fn shaping(&self) -> bool {
+        self.shape.is_some()
     }
 
     pub fn ink(&self) -> &Ink {
@@ -337,28 +499,8 @@ impl Live {
     }
 
     fn begin(&mut self, id: u64, erase: bool, mut mapping: Mapping, begin: &Begin<'_>, documents: &mut Documents) -> Result<(), Msg> {
-        let document = documents.active().ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
-        let document_id = document.id();
-        let layer = begin.layer.ok_or_else(|| Msg::new("errors.editorDrawing.chooseADrawingLayer"))?;
-        let answer = match document.read("drawingTarget", &Value::array(vec![Value::str(layer), Value::Num(begin.tick)])) {
-            Some(Ok(Some(answer))) => answer,
-            Some(Err(error)) => return Err(crate::commands::refusal(&error)),
-            _ => return Err(Msg::new("errors.editorDrawing.chooseADrawingLayer")),
-        };
-        self.seed = self.seed.wrapping_add(1);
-        let records = document.records().map_err(|_| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?;
-        let target = cel::target(records, layer, begin.tick, &answer, begin.new_ppu, self.seed).ok_or_else(|| Msg::new("errors.drawingController.theDrawingPoseIsUnavailable"))?;
         // The worker of the cel: the one loaded when it holds this cel, else a new one over the cel's published tiles.
-        let same = self.loaded.as_ref().is_some_and(|loaded| loaded.document == document_id && loaded.cel == target.cel);
-        if !same {
-            if !self.ending.is_empty() || !self.replays.is_empty() {
-                // The previous cel still has a commit on its way: its worker stays until it is in the document.
-                return Err(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"));
-            }
-            let worker = Worker::spawn_cel(target.blob.clone(), self.waker.clone(), self.clock.clone(), self.spawner.as_ref()).map_err(|_| Msg::new("errors.drawingController.theDrawingWorkerFailed"))?;
-            worker.send(Request::External);
-            self.loaded = Some(Loaded { document: document_id, cel: target.cel.clone(), worker, figure: target.figure.clone(), revision: target.revision });
-        }
+        let (document_id, target) = self.prepare(begin, documents)?;
         mapping.pixel_matrix = target.matrix;
         mapping.mirror_x = begin.mirror_x;
         mapping.mirror_y = begin.mirror_y;
@@ -374,7 +516,7 @@ impl Live {
         self.tip = tip.clone();
         let flips = mapping.paths();
         self.ink.strokes.push(InkStroke { id, color: begin.color, opacity: tip.opacity as f32, erase, paths: vec![Vec::new(); flips.len()], retire: Retire::Drawing });
-        self.open = Some(Stroke { id, document: document_id, target, erase, mapping, flips });
+        self.open = Some(Stroke { id, document: document_id, target, erase, mapping, flips, label: if erase { "Erase" } else { "Brush stroke" } });
         self.touch();
         Ok(())
     }
@@ -459,8 +601,7 @@ impl Live {
         let mut pixels = Obj::new();
         pixels.set("record", Value::Num(record as f64));
         pixels.set("bytes", Value::Num(bytes));
-        let label = if stroke.erase { "Erase" } else { "Brush stroke" };
-        let args = [stroke.target.commit_target(), Value::object(pixels), Value::str(label)];
+        let args = [stroke.target.commit_target(), Value::object(pixels), Value::str(stroke.label)];
         let committed = answers::call(documents, stroke.document, "commitDrawingPixels", &args, session);
         match committed {
             Ok(_) => {
@@ -561,5 +702,71 @@ impl Live {
         self.loaded = None;
         self.ink.strokes.clear();
         self.touch();
+    }
+}
+
+/// A shape's outline in window pixels, a point every 1.5 pixels (today's dense outline samples): a line, a rectangle's
+/// four sides closed, an ellipse of 128 segments. `constrain` snaps a line to 45 degrees and makes squares and circles.
+pub fn outline(kind: super::studio::ShapeKind, start: (f64, f64), end: (f64, f64), constrain: bool) -> Vec<(f64, f64)> {
+    use super::studio::ShapeKind;
+    let (mut dx, mut dy) = (end.0 - start.0, end.1 - start.1);
+    if constrain {
+        match kind {
+            ShapeKind::Line => {
+                let length = styk_math::hypot(dx, dy);
+                let step = std::f64::consts::FRAC_PI_4;
+                let angle = (styk_math::atan2(dy, dx) / step).round() * step;
+                dx = styk_math::cos(angle) * length;
+                dy = styk_math::sin(angle) * length;
+            }
+            _ => {
+                let side = dx.abs().max(dy.abs());
+                dx = side.copysign(dx);
+                dy = side.copysign(dy);
+            }
+        }
+    }
+    let corners: Vec<(f64, f64)> = match kind {
+        ShapeKind::Line => vec![start, (start.0 + dx, start.1 + dy)],
+        ShapeKind::Rectangle => vec![start, (start.0 + dx, start.1), (start.0 + dx, start.1 + dy), (start.0, start.1 + dy), start],
+        ShapeKind::Ellipse => {
+            let (cx, cy, rx, ry) = (start.0 + dx / 2.0, start.1 + dy / 2.0, dx.abs() / 2.0, dy.abs() / 2.0);
+            (0..=128)
+                .map(|i| {
+                    let a = f64::from(i) / 128.0 * std::f64::consts::TAU;
+                    (cx + rx * styk_math::cos(a), cy + ry * styk_math::sin(a))
+                })
+                .collect()
+        }
+    };
+    let mut out = vec![corners[0]];
+    for pair in corners.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let steps = (styk_math::hypot(b.0 - a.0, b.1 - a.1) / 1.5).ceil().max(1.0) as usize;
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::drawing::studio::ShapeKind;
+
+    #[test]
+    fn a_shapes_outline_is_dense_closed_and_constrained() {
+        let line = outline(ShapeKind::Line, (0.0, 0.0), (30.0, 3.0), false);
+        assert_eq!(line.len(), 22);
+        assert!(line.windows(2).all(|w| styk_math::hypot(w[1].0 - w[0].0, w[1].1 - w[0].1) <= 1.5 + 1e-9));
+        let snapped = outline(ShapeKind::Line, (0.0, 0.0), (30.0, 3.0), true);
+        assert!(snapped.last().unwrap().1.abs() < 1e-9, "Shift snaps a near-flat line to 0 degrees");
+        let square = outline(ShapeKind::Rectangle, (0.0, 0.0), (20.0, 10.0), true);
+        assert_eq!(square.first(), square.last(), "a rectangle closes");
+        assert!(square.iter().any(|p| (p.1 - 20.0).abs() < 1e-9), "Shift makes a square");
+        let circle = outline(ShapeKind::Ellipse, (0.0, 0.0), (40.0, 20.0), false);
+        assert!(circle.iter().all(|p| ((p.0 - 20.0) / 20.0).powi(2) + ((p.1 - 10.0) / 10.0).powi(2) <= 1.0 + 1e-6));
     }
 }
