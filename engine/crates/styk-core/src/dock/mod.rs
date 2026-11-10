@@ -1350,6 +1350,8 @@ impl Dock {
             "dev.logs" => Some("dev.logs"),
             #[cfg(feature = "devtools")]
             "dev.parameters" => Some("dev.parameters"),
+            #[cfg(feature = "devtools")]
+            "dev.state" => Some("dev.state"),
             "properties" => Some("shell.panel.properties"),
             "vfx" => Some("shell.panel.vfx"),
             "library" => Some("shell.panel.library"),

@@ -19,6 +19,8 @@ pub use progress::Progress;
 pub use surface::Call;
 #[cfg(feature = "engine")]
 pub use surface::{Gpu, Place, Surface};
+#[cfg(all(feature = "devtools", feature = "engine"))]
+pub use surface::Measures;
 pub use view::{MAX_ZOOM, MIN_ZOOM, View, Viewport, WheelZoom, ZOOM_STEP};
 
 /// Startup wiring for the toolkit's generic instance-policy hook. The engine

@@ -113,6 +113,16 @@ fn append(
             capture.dropped += 1;
             continue;
         }
+        // A thread's first event names it, so Perfetto and the profiler show which thread it is.
+        if !cursors.contains_key(&record.thread) {
+            let name = serde_json::json!({"name":"thread_name","ph":"M","pid":1,"tid":record.thread,"args":{"name":&*record.thread_name}});
+            match serde_json::to_vec(&name) {
+                Ok(bytes) if bytes.len() + 4 + 512 <= cap.saturating_sub(capture.bytes()) => {
+                    let _ = capture.push(&bytes);
+                }
+                _ => capture.dropped += 1,
+            }
+        }
         cursors.insert(record.thread, record.sequence);
         match serde_json::to_vec(&event(&record)) {
             Ok(bytes) if bytes.len() + 4 + 512 <= cap.saturating_sub(capture.bytes()) => {
@@ -150,7 +160,9 @@ mod tests {
             vec![record(1, 10), record(2, 0)],
             4096,
         );
-        assert_eq!(capture.chunks().count(), 2);
+        // Two events and the thread's name.
+        assert_eq!(capture.chunks().count(), 3);
+        assert!(capture.chunks().any(|bytes| String::from_utf8_lossy(bytes).contains("thread_name")));
         assert_eq!(capture.dropped, 0);
     }
     #[test]

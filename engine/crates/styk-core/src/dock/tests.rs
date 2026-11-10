@@ -667,3 +667,30 @@ fn the_tool_rails_place_is_todays_over_the_primary_stage() {
     assert_eq!(dock(1440.0, 900.0).tool_rail(), Some(Rect { x: 20.0, y: 245.0, w: 52.0, h: 220.0 }));
     assert_eq!(dock(720.0, 800.0).tool_rail().map(|r| (r.w, r.h)), Some((44.0, 187.0)));
 }
+
+#[cfg(feature = "devtools")]
+#[test]
+fn the_developer_panels_open_as_one_group_at_the_right_edge_and_close_again() {
+    use crate::dev_extension::Panel;
+    let mut d = dock(1560.0, 1000.0);
+    let before = d.layout().clone();
+    for panel in Panel::ALL {
+        d.developer_panel(panel, true, 1);
+    }
+    let groups: Vec<_> = d.layout().groups().into_iter().filter(|g| g.tabs.iter().any(|t| t.kind.starts_with("dev."))).cloned().collect();
+    assert_eq!(groups.len(), 1, "one group");
+    assert_eq!(groups[0].tabs.iter().map(|t| t.kind.as_str()).collect::<Vec<_>>(), ["dev.profiler", "dev.logs", "dev.parameters", "dev.state"]);
+    let rect = d.solution().groups[&groups[0].id];
+    assert!(rect.x + rect.w > 1540.0, "at the right edge: {rect:?}");
+    assert!(d.solution().groups.contains_key(&STAGE), "the stage still shows");
+    for panel in Panel::ALL {
+        d.developer_panel(panel, false, 2);
+    }
+    assert!(d.layout().groups().iter().all(|g| g.tabs.iter().all(|t| !t.kind.starts_with("dev."))));
+    assert_eq!(d.layout().main, before.main, "the window is as it was");
+    // Opened again, they come back together.
+    for panel in Panel::ALL {
+        d.developer_panel(panel, true, 3);
+    }
+    assert_eq!(d.layout().groups().into_iter().filter(|g| g.tabs.iter().any(|t| t.kind.starts_with("dev."))).count(), 1);
+}
