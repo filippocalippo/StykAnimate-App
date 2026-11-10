@@ -16,6 +16,7 @@
 //! it is not set.
 
 pub mod library;
+pub mod migrate;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,10 @@ pub struct Options {
     /// The person's data folder: settings (`settings/`), recovery copies and the project list (`project-library/`)
     /// are attached under it unless given above. `None`: none of them.
     pub user_data: Option<PathBuf>,
+    /// An Electron data folder to carry over into `user_data` on the first start (`migrate`), and the Electron app's My
+    /// library folder. Only ever a folder named explicitly (`STYK_ELECTRON_DIR`, `STYK_ELECTRON_LIBRARY_DIR`).
+    pub electron: Option<PathBuf>,
+    pub electron_library: Option<PathBuf>,
     /// Play the project's sound on the system's output. Opened on a worker: start-up and the first picture never wait for
     /// it, and a machine with no output device plays silently.
     pub audio: bool,
@@ -63,7 +68,8 @@ impl Options {
         // A run kept off the person's desktop (`STYK_BACKGROUND_WINDOW`) makes no sound either, unless `STYK_AUDIO` asks for it.
         let audio = std::env::var_os("STYK_BACKGROUND_WINDOW").is_none() || std::env::var_os("STYK_AUDIO").is_some();
         let library = std::env::var_os("STYK_LIBRARY_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from);
-        Options { library, user_data: std::env::var_os("STYK_USER_DATA_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from), audio, ..Options::default() }
+        let named = |name: &str| std::env::var_os(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
+        Options { library, user_data: named("STYK_USER_DATA_DIR"), electron: named("STYK_ELECTRON_DIR"), electron_library: named("STYK_ELECTRON_LIBRARY_DIR"), audio, ..Options::default() }
     }
 }
 
@@ -125,6 +131,12 @@ impl Host {
             })
             .map_err(|error| format!("the document host did not start: {error}"))?;
         let user_data = options.user_data.clone();
+        // An Electron user's data, carried over once before any store reads its folder. A failure is said and changes
+        // nothing: the next start tries again.
+        let carried = match (&options.electron, &user_data) {
+            (Some(electron), Some(native)) => migrate::carry_over(electron, native, options.electron_library.as_deref()),
+            _ => Ok(migrate::Report::default()),
+        };
         let recovery = options.recovery.or_else(|| user_data.as_ref().map(|dir| Arc::new(styk_platform::recovery::LocalRecovery::new(dir.clone())) as Arc<dyn styk_services::recovery::Recovery>));
         let storage = match (options.storage, &user_data) {
             (Some(storage), _) => Some(storage),
@@ -142,13 +154,18 @@ impl Host {
         // attached; without it the presets live for the run).
         core.start_vfx_services(spawner.as_ref(), Arc::new(styk_platform::random::PlatformRandom), storage.clone(), Arc::new(styk_platform::clock::SystemWallClock::default()), "en".to_string(), progress.wake())
             .map_err(|error| error.to_string())?;
-        if let Some(root) = options.library.clone() {
+        // My library: the folder named for this run, else the one the Electron app used (recorded by the carry-over).
+        if let Some(root) = options.library.clone().or_else(|| user_data.as_deref().and_then(migrate::library_root)) {
             let services = styk_core::library::lanes::Services { root, files: Arc::new(styk_platform::files::LocalFiles), images: Arc::new(styk_platform::images::LocalImages), clock: engine_clock.clone(), reveal: Arc::new(styk_platform::shell::LocalReveal) };
             core.start_library(services).map_err(|error| error.to_string())?;
         }
+        // The colour pickers' palettes (My palettes, recent colours): a storage folder of their own beside the settings,
+        // so their lane never contends with the settings' for one folder's lock.
+        if let Some(dir) = &user_data {
+            let palettes = Arc::new(styk_platform::storage::LocalStorage::new(dir.join("palettes"), spawner.as_ref()).map_err(|error| format!("palette storage: {error}"))?) as Arc<dyn styk_services::storage::Storage>;
+            core.start_palettes(spawner.as_ref(), palettes, progress.wake()).map_err(|error| error.to_string())?;
+        }
         if let Some(storage) = storage {
-            // The colour pickers' palettes (My palettes) are kept beside the settings, loaded on a worker of their own.
-            core.start_palettes(spawner.as_ref(), storage.clone(), progress.wake()).map_err(|error| error.to_string())?;
             core.start_settings(spawner.as_ref(), storage, progress.wake()).map_err(|error| error.to_string())?;
         }
         #[cfg(windows)]
@@ -165,8 +182,14 @@ impl Host {
             Some(dir) => Some(library::Lane::start(dir.join("project-library"), progress.wake())?),
             None => None,
         };
+        // The Electron app's recent files join the project list, oldest first, so the newest leads it.
+        if let (Some(lane), Ok(report)) = (&library, &carried) {
+            for path in &report.recent {
+                lane.change(library::Change::Remember(path.clone()));
+            }
+        }
         let shell = Shell::new(Window { width: 1440.0, height: 900.0, ui_scale: 1.0, controls: !cfg!(target_os = "macos") }, Metrics::TODAY, LABELS);
-        Ok(Host {
+        let mut host = Host {
             core,
             shell,
             progress,
@@ -187,7 +210,11 @@ impl Host {
             opening: None,
             export: None,
             monitor: None,
-        })
+        };
+        if let Err(error) = carried {
+            host.fail(error);
+        }
+        Ok(host)
     }
 
     /// The application clock, in milliseconds.
