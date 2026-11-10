@@ -37,8 +37,11 @@ fonts come from `styk-design` (`trial_shell::look`, `ui::glyph`). Words come fro
 2. **Nothing waits, nothing is refused for being busy.** The interface thread never blocks. What only shows something
    (a frame, a panel, a hover) happens in the turn it is asked. A command the document cannot take yet is queued behind
    what is running, never answered with "Preparing".
-3. **No motion unless a control needs it to be understood.** No springs, no fades, no easing on the stage, the
-   timeline, panels or popups. The root is `instant_changes()` and every commit is instant; keep it so.
+3. **Motion where it helps, never where a person is steering.** Panels, popups, switches, the timeline and the
+   shell may move as Rune moves them by default (short springs), like a good native app. What a person steers directly
+   answers on the frame of the input, with no travel, spring or fade: everything inside the stage (the picture, its
+   backing, handles, guides, the tool rail while dragging), a divider being dragged, a panel being dragged, a scrub of
+   the playhead while the pointer is down, a value being scrubbed. Mark those subtrees `instant_changes()`.
 4. **The view runs only when something changed.** `poll` returns true only then. Never clone a document or build a
    large list per frame: draw what is visible (the timeline's model is already windowed).
 5. **Measure.** Anything on the path of a frame, a scrub, a pan, a drag or playback is checked with
