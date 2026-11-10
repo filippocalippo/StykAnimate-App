@@ -73,6 +73,10 @@ impl Host {
         }
         let mut core = Core::new(documents);
         core.start_runtime(spawner.clone(), clock.clone(), progress.clone()).map_err(|error| error.to_string())?;
+        // The VFX panel's services: new effect identities and variations, and its presets (kept only where storage is
+        // attached; without it the presets live for the run).
+        core.start_vfx_services(spawner.as_ref(), Arc::new(styk_platform::random::PlatformRandom), options.storage.clone(), Arc::new(styk_platform::clock::SystemWallClock::default()), "en".to_string(), progress.wake())
+            .map_err(|error| error.to_string())?;
         if let Some(storage) = options.storage {
             core.start_settings(spawner.as_ref(), storage, progress.wake()).map_err(|error| error.to_string())?;
         }
