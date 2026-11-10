@@ -97,6 +97,11 @@ pub struct Panel {
     /// The newest frame the document has not been told about yet. One call carries it when the session is free.
     sync: Option<f64>,
     quality: transport::Quality,
+    /// Since when, on the application clock, playback's frame has been failing. A frame that fails once (a picture not
+    /// decoded yet, a budget refused for one frame) does not end playback: only one that keeps failing does.
+    failing: Option<u64>,
+    /// Why playback last gave up, in plain words, told to the person once beside the message.
+    failure: Option<String>,
     automatic_quality: bool,
     /// The rows on show, as indices into the projection's rows: folded folders' layers and the rows Find layers
     /// leaves out are not among them. Rebuilt only when the projection, a fold or the words change.
@@ -691,6 +696,9 @@ impl Panel {
         }
         for message in std::mem::take(&mut self.notices) {
             effects.push(warning(message));
+            if let Some(reason) = self.failure.take() {
+                effects.push(warning(Msg::owned(reason)));
+            }
         }
         self.flush_sync();
         if let Err(message) = self.flush_calls(documents)
@@ -964,6 +972,19 @@ impl Panel {
             _ => Err(invalid()),
         }
     }
+    /// Whether playback's frame has been failing for longer than a person would wait: a second and a half.
+    fn gave_up(&mut self, now: u64) -> bool {
+        let since = *self.failing.get_or_insert(now);
+        now.saturating_sub(since) >= 1500
+    }
+    /// Ends playback because its frame could not be made, keeping the reason for the person.
+    fn stop_failed(&mut self, stage: &Surface, reason: String) -> Msg {
+        self.failing = None;
+        self.failure = Some(reason);
+        self.pause();
+        stage.end_transport();
+        Msg::new("native.timeline.frameUnavailable")
+    }
     fn wake(&mut self, now: u64, documents: &mut Documents, session: &mut answers::Session, stage: Option<&Surface>) -> Result<(), Msg> {
         self.transport.observe(now);
         if let Some((x, at, origin)) = self.scrub {
@@ -1041,11 +1062,11 @@ impl Panel {
         if self.projection.is_none() || !self.playing() {
             return Ok(());
         }
-        if matches!(stage.status(), crate::stage::PaintStatus::Failed(_) | crate::stage::PaintStatus::Closed) {
-            self.pause();
-            stage.end_transport();
-            return Err(Msg::new("native.timeline.frameUnavailable"));
+        let status = stage.status();
+        if matches!(status, crate::stage::PaintStatus::Closed) || (matches!(status, crate::stage::PaintStatus::Failed(_)) && self.gave_up(now)) {
+            return Err(self.stop_failed(stage, format!("the stage's picture at frame {}: {status:?}", self.model.tick.floor() as i64 + 1)));
         }
+        let mut failed = matches!(status, crate::stage::PaintStatus::Failed(_));
         if !self.audio_failed && self.audio_job.is_none() && self.audio_plan.is_none() {
             if let (Some(audio), Some(p)) = (&mut self.audio, &self.projection) {
                 if p.audible {
@@ -1062,12 +1083,20 @@ impl Panel {
         {
             None => true,
             Some(Ok(ready)) => ready,
-            Some(Err(_)) => {
-                self.pause();
-                stage.end_transport();
-                return Err(Msg::new("native.timeline.frameUnavailable"));
+            Some(Err(error)) => {
+                // One frame ahead that cannot be made does not end playback: the picture on show stays, and playback goes
+                // on when the frame arrives. It ends only when the frame keeps failing.
+                failed = true;
+                if self.gave_up(now) {
+                    return Err(self.stop_failed(stage, format!("the frame after {}: {error:?}", self.model.tick.floor() as i64 + 1)));
+                }
+                false
             }
         };
+        // Neither the picture nor the frame ahead is failing: the grace period starts over.
+        if !failed {
+            self.failing = None;
+        }
         let audible = self.projection.as_ref().is_some_and(|p| p.audible);
         // No output (none opened, no device): the picture plays on in silence, as `styk_host::Options::audio` promises.
         let audio = if self.audio_failed || !audible || self.audio.is_none() {
