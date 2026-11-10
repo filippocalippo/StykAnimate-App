@@ -453,6 +453,198 @@ fn main() {
         report(&format!("{name}: turns from a move to its picture on show"), &mut turns);
     }
 
+    // Dragging the root of a figure that has figures joined to it: on every move the joined figures' handles move
+    // with the root's on the same turn (the session moves them all; nothing waits for the release). Then an IK drag:
+    // a chain of two turned on at a joint with a segment beyond it, dragged, and on every move the stage's frame is the
+    // one a second session makes from the same calls today's editor makes (`select`, `beginDrag`, `poseJoint`).
+    {
+        use trial_shell::core::commands::Command;
+        use trial_shell::core::engine::{Obj, Value};
+        let number = |value: Option<&Value>| value.and_then(Value::as_f64);
+        let frame_objects = |session: &Session| -> Vec<Value> {
+            session.core().documents.active().and_then(|doc| doc.frame_records().ok()).and_then(|frame| frame.get("objects").and_then(|objects| objects.elements().map(|items| items.iter().collect()))).unwrap_or_default()
+        };
+        let undo = |session: &Session| session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.history.undo)).unwrap_or(0);
+        // Each move, then turns until its picture is on show: the turns, the milliseconds from the move to the picture
+        // on show, and the interface thread's time in the move's own dispatch.
+        macro_rules! follow {
+            ($to:expr, $turns:expr, $wall:expr, $dispatch:expr) => {{
+                let at = Instant::now();
+                session.pointer(Phase::Move, MouseButton::Left, $to, Keys::default());
+                $dispatch.push(at.elapsed().as_secs_f64() * 1000.0);
+                let mut count = 0u32;
+                loop {
+                    turn(&mut session);
+                    count += 1;
+                    if session.stage_ready() || count > 600 { break; }
+                }
+                $turns.push(f64::from(count));
+                $wall.push(at.elapsed().as_secs_f64() * 1000.0);
+            }};
+        }
+        // At the first frame, where a scene shows its characters (the last may hold only effects).
+        let playhead = session.view().timeline.tick;
+        let selected = session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.selection.uids.clone())).unwrap_or_default();
+        session.seek(0.0);
+        for _ in 0..400 { turn(&mut session); if session.stage_ready() && !session.timeline_pending() { break; } }
+        for _ in 0..20 { turn(&mut session); }
+        // Anywhere on the stage (1088 by 564), clear of its edges.
+        let inside = |at: [f32; 2]| at[0] > 8.0 && at[1] > 8.0 && at[0] < 1080.0 && at[1] < 556.0;
+        let objects = frame_objects(&session);
+        let joined_to = |uid: u32| -> Vec<u32> {
+            objects.iter().filter(|object| number(object.path(&["join", "target_unique_id"])) == Some(f64::from(uid)))
+                .filter_map(|object| number(object.get("unique_id")).map(|uid| uid as u32)).collect()
+        };
+        let marks = session.stage().map(|stage| stage.marks()).unwrap_or_default();
+        let root = marks.iter().filter(|mark| mark.joint < 0 && inside(mark.at)).map(|mark| (*mark, joined_to(mark.uid))).filter(|(_, joined)| !joined.is_empty()).max_by_key(|(_, joined)| joined.len());
+        match root {
+            None => println!("drag a root with joined figures: no figure on show has figures joined to it ({} of the frame's {} figures are joined to another)",
+                objects.iter().filter(|object| object.get("join").is_some_and(|join| !join.is_null())).count(), objects.len()),
+            Some((mark, joined)) => {
+                let at = [f64::from(mark.at[0]), f64::from(mark.at[1])];
+                let of = |session: &Session, uid: u32| -> Vec<[f32; 2]> { session.stage().map(|stage| stage.marks()).unwrap_or_default().into_iter().filter(|m| m.uid == uid).map(|m| m.at).collect() };
+                let before: Vec<Vec<[f32; 2]>> = joined.iter().map(|&uid| of(&session, uid)).collect();
+                let history = undo(&session);
+                session.pointer(Phase::Down, MouseButton::Left, at, Keys::default());
+                let mut waited = 0;
+                while session.core().tools_pending() && waited < 600 { turn(&mut session); waited += 1; }
+                let (mut turns, mut wall, mut dispatch) = (Vec::new(), Vec::new(), Vec::new());
+                let (mut together, mut moves) = (0u32, 0u32);
+                for step in 1..=40u32 {
+                    let delta = [f64::from(step) * 2.0, f64::from(step)];
+                    follow!([at[0] + delta[0], at[1] + delta[1]], turns, wall, dispatch);
+                    moves += 1;
+                    // On the turn the root's handle shows the move, every joined figure's handles show it too.
+                    let near = |a: [f32; 2], b: [f64; 2]| (f64::from(a[0]) - b[0]).abs() < 0.05 && (f64::from(a[1]) - b[1]).abs() < 0.05;
+                    let root_moved = of(&session, mark.uid).first().is_some_and(|now| near(*now, [at[0] + delta[0], at[1] + delta[1]]));
+                    let all = joined.iter().zip(&before).all(|(&uid, was)| {
+                        let now = of(&session, uid);
+                        now.len() == was.len() && now.iter().zip(was).all(|(now, was)| near(*now, [f64::from(was[0]) + delta[0], f64::from(was[1]) + delta[1]]))
+                    });
+                    if root_moved && all { together += 1; }
+                }
+                session.pointer(Phase::Up, MouseButton::Left, [at[0] + 80.0, at[1] + 40.0], Keys::default());
+                for _ in 0..100 { turn(&mut session); }
+                println!("drag a root with {} joined figures: its pick took {waited} turns; joined handles moved with the root on the move's own picture on {together} of {moves} moves; history entries added {}", joined.len(), undo(&session) - history);
+                report("drag a root with joined figures: turns from a move to its picture on show", &mut turns);
+                report("drag a root with joined figures: ms from a move to its picture on show", &mut wall);
+                report("drag a root with joined figures: ms of the move's dispatch on the interface thread", &mut dispatch);
+            }
+        }
+
+        'ik: {
+        // The IK drag, on the figure on show with a joint that has a parent and a segment beyond it.
+        let marks = session.stage().map(|stage| stage.marks()).unwrap_or_default();
+        let records = session.core().documents.active().and_then(|doc| doc.records().ok().cloned());
+        let segments_of = |uid: u32| -> Vec<(f64, f64)> {
+            let Some(records) = &records else { return Vec::new() };
+            let Some(object) = objects.iter().find(|object| number(object.get("unique_id")) == Some(f64::from(uid))) else { return Vec::new() };
+            let kind = number(object.get("figure_type_id"));
+            records.get("figure_types").and_then(|types| types.elements().map(|items| items.iter().collect::<Vec<Value>>())).unwrap_or_default().into_iter()
+                .find(|figure| number(figure.get("figure_type_id")) == kind)
+                .and_then(|figure| figure.get("segments").and_then(|s| s.elements().map(|items| items.iter().collect::<Vec<Value>>())))
+                .unwrap_or_default().into_iter().map(|s| (number(s.get("segment_id")).unwrap_or(-1.0), number(s.get("parent_id")).unwrap_or(-1.0))).collect()
+        };
+        // (uid, joint, the segment beyond it)
+        // Any joint on show between a parent segment and one beyond it; a figure joined to none first.
+        let free = |uid: u32| objects.iter().any(|o| number(o.get("unique_id")) == Some(f64::from(uid)) && o.get("join").is_none_or(Value::is_null));
+        let candidate = |mark: &&trial_shell::core::stage::Mark| -> Option<(u32, i32, i32)> {
+            let segments = segments_of(mark.uid);
+            let &(id, parent) = segments.get(usize::try_from(mark.joint).ok()?)?;
+            let beyond = segments.iter().position(|&(_, p)| p == id)?;
+            segments.iter().any(|&(other, _)| other == parent).then_some((mark.uid, mark.joint, beyond as i32))
+        };
+        let id = session.core().documents.active().map(|doc| doc.id()).unwrap();
+        let call = |documents: &mut trial_shell::core::documents::Documents, id, method: &str, args: &[Value]| -> Result<Value, String> {
+            documents.call(id, method, args, &Value::Null).map_err(|error| error.to_string())?.result.map_err(|error| format!("{error:?}"))
+        };
+        let object = |fields: &[(&str, Value)]| { let mut object = Obj::new(); for (key, value) in fields { object.set(key, value.clone()); } Value::object(object) };
+        let select = |uid: u32, joint: i32| [Value::Num(f64::from(uid)), Value::Num(f64::from(joint)), object(&[("toggle", Value::Bool(false)), ("add", Value::Bool(false))])];
+        let joints: Vec<_> = marks.iter().filter(|mark| mark.joint >= 0 && inside(mark.at)).collect();
+        let mut chosen = joints.iter().filter(|mark| free(mark.uid)).find_map(candidate).or_else(|| joints.iter().find_map(candidate));
+        // An unselected figure shows its origin only: select the figures on show one by one until one shows a joint.
+        for origin in marks.iter().filter(|mark| mark.joint < 0 && inside(mark.at) && free(mark.uid)) {
+            if chosen.is_some() { break; }
+            let _ = call(&mut session.core_mut().documents, id, "select", &select(origin.uid, -1));
+            session.send(Command::Wake { now: session.now() });
+            for _ in 0..200 { turn(&mut session); if session.stage_ready() && !session.core().tools_pending() { break; } }
+            let shown = session.stage().map(|stage| stage.marks()).unwrap_or_default();
+            chosen = shown.iter().filter(|mark| mark.uid == origin.uid && mark.joint >= 0 && inside(mark.at)).find_map(|mark| candidate(&mark));
+        }
+        let Some((uid, joint, beyond)) = chosen else {
+            println!("ik drag: no figure on show with a joint between a parent and a child");
+            break 'ik;
+        };
+        call(&mut session.core_mut().documents, id, "select", &select(uid, joint)).expect("the joint is selected");
+        let enabled = call(&mut session.core_mut().documents, id, "setNodeIK", &[object(&[("enabled", Value::Bool(true)), ("chainLength", Value::Num(2.0))])]);
+        session.send(Command::Wake { now: session.now() });
+        for _ in 0..200 { turn(&mut session); if session.stage_ready() && !session.core().tools_pending() { break; } }
+        // The reference: the document as it is now, in a session of its own at the same playhead.
+        let snapshot = session.core().documents.active().and_then(|doc| doc.records().ok().map(trial_shell::core::engine::json::to_string)).unwrap_or_default();
+        let tick = session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.tick)).unwrap_or(0.0);
+        let engine = trial_shell::core::engine::Engine::new(|| 0.0, trial_shell::core::engine::Budgets::for_device(None));
+        let prepared = trial_shell::core::documents::PreparedDocument::open_bytes(&engine, snapshot.into_bytes().into(), "Reference.json", &|| false).expect("the reference opens");
+        let mut reference = trial_shell::core::documents::Documents::new();
+        let reference_id = reference.open(prepared).map_err(|(error, _)| error).expect("the reference opens");
+        call(&mut reference, reference_id, "seek", &[Value::Num(tick)]).expect("the reference seeks");
+        let marks = session.stage().map(|stage| stage.marks()).unwrap_or_default();
+        let Some(mark) = marks.iter().find(|mark| mark.uid == uid && mark.joint == joint).copied() else {
+            println!("ik drag: the joint's handle is not on show");
+            break 'ik;
+        };
+        let stage = session.stage().unwrap();
+        let at = [f64::from(mark.at[0]), f64::from(mark.at[1])];
+        let start = stage.stage_to_document(at).unwrap();
+        let zoom = stage.view().unwrap().zoom;
+        let angle = |documents: &mut trial_shell::core::documents::Documents, id| {
+            let shown = documents.shown_scene(id)?;
+            let object = shown.scene.objects.iter().find(|object| object.uid == uid)?;
+            let (a, b) = (object.starts[beyond as usize], object.ends[beyond as usize]);
+            Some((b[1] - a[1]).atan2(b[0] - a[0]))
+        };
+        let first = angle(&mut session.core_mut().documents, id);
+        let history = undo(&session);
+        session.pointer(Phase::Down, MouseButton::Left, at, Keys::default());
+        let mut waited = 0;
+        while session.core().tools_pending() && waited < 600 { turn(&mut session); waited += 1; }
+        call(&mut reference, reference_id, "select", &select(uid, joint)).expect("the reference selects");
+        call(&mut reference, reference_id, "beginDrag", &[Value::str("Pose joint")]).expect("the reference begins");
+        let (mut turns, mut wall, mut dispatch) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut same, mut moves, mut drift, mut posed) = (0u32, 0u32, 0.0f64, 0u32);
+        let posed_from = session.core_mut().documents.shown_scene(id).and_then(|shown| shown.scene.objects.iter().find(|object| object.uid == uid).map(|object| (object.root, object.starts.clone(), object.ends.clone())));
+        for step in 1..=40u32 {
+            let to = [at[0] + 30.0 * (f64::from(step) / 6.0).sin(), at[1] - f64::from(step) * 1.5];
+            follow!(to, turns, wall, dispatch);
+            moves += 1;
+            let p = stage.stage_to_document(to).unwrap();
+            let options = object(&[("stretch", Value::Bool(false)), ("isolate", Value::Bool(false)), ("snapTolerance", Value::Num(6.0 / zoom)), ("alternate", Value::Bool(false)), ("depth", Value::Bool(false)), ("pixel", Value::Num(1.0 / zoom)), ("anchor", object(&[("x", Value::Num(start[0])), ("y", Value::Num(start[1]))]))]);
+            let refused = call(&mut reference, reference_id, "poseJoint", &[Value::Num(p[0]), Value::Num(p[1]), options]);
+            if refused.is_err() { println!("  ik reference refused a move: {refused:?}"); }
+            // What is drawn of the figure: every joint where the session puts it, in both sessions.
+            let geometry = |documents: &mut trial_shell::core::documents::Documents, id| documents.shown_scene(id).and_then(|shown| shown.scene.objects.iter().find(|object| object.uid == uid).map(|object| (object.root, object.starts.clone(), object.ends.clone())));
+            let ours = geometry(&mut session.core_mut().documents, id);
+            if ours.is_some() && ours == geometry(&mut reference, reference_id) && angle(&mut session.core_mut().documents, id) == angle(&mut reference, reference_id) { same += 1; }
+            if ours.as_ref().zip(posed_from.as_ref()).is_some_and(|(now, from)| now.2[joint as usize] != from.2[joint as usize]) { posed += 1; }
+            if let (Some(first), Some(now)) = (first, angle(&mut session.core_mut().documents, id)) { drift = drift.max((now - first).abs()); }
+        }
+        session.pointer(Phase::Up, MouseButton::Left, [at[0] + 10.0, at[1] - 60.0], Keys::default());
+        for _ in 0..100 { turn(&mut session); }
+        println!("ik drag (figure {uid}, joint {joint}, chain of 2{}): its pick took {waited} turns; the joint moved on {posed} of {moves} moves; every joint of the figure and the angle beyond the chain equal today's on {same} of {moves} moves (that angle drifted at most {drift:.2e} rad); history entries added {}",
+            enabled.err().map(|why| format!(", IK refused: {why}")).unwrap_or_default(), undo(&session) - history);
+        report("ik drag: turns from a move to its picture on show", &mut turns);
+        report("ik drag: ms from a move to its picture on show", &mut wall);
+        report("ik drag: ms of the move's dispatch on the interface thread", &mut dispatch);
+        }
+        // The cases after these run where the playhead was, with the figures selected that were.
+        session.seek(playhead);
+        for _ in 0..400 { turn(&mut session); if session.stage_ready() && !session.timeline_pending() { break; } }
+        if let Some(id) = session.core().documents.active().map(|doc| doc.id()) {
+            let _ = session.core_mut().documents.call(id, "selectMany", &[Value::array(selected.iter().map(|&uid| Value::Num(f64::from(uid))).collect())], &Value::Null);
+            session.send(Command::Wake { now: session.now() });
+        }
+        for _ in 0..400 { turn(&mut session); if session.stage_ready() && !session.timeline_pending() { break; } }
+    }
+
     // Build: the figure just dragged is selected; the workspace switch binds Build to it. Edit joints drags a joint of
     // it (no pick worker: the press is answered on its turn from the handles on show), then Line draws from a joint.
     use trial_shell::core::builder::{Event as BuildEvent, Tool as BuildTool};

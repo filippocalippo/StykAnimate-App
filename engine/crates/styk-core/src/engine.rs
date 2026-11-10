@@ -1,5 +1,5 @@
 //! Engine types for core logic. Views must never name this module: they receive plain view models.
-pub use styk_doc::Value;
+pub use styk_doc::{Obj, Value};
 pub use styk_edit::session::{NativeCall as CallAnswer, SessionView as DocumentView};
 pub use styk_edit::{EditError, Selection};
 pub use styk_engine::document::OpenError;
