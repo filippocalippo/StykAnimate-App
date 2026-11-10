@@ -6,7 +6,7 @@ use styk_core::{
     app::Core,
     commands::{Command, CommandId as Id, Effect},
     testing,
-    timeline::{Edit, Event, Modifiers, Payload, RowKind},
+    timeline::{Edit, Event, Modifiers, Payload, Phase, RowKind},
 };
 struct Threads;
 impl styk_services::Spawner for Threads {
@@ -190,4 +190,32 @@ fn simple_cards_hold_longer_and_are_removed() {
     assert_eq!(rig.core.timeline().model().total, total + 2);
     rig.edit(Edit::DeleteCard { index: 0 });
     assert_eq!(rig.core.timeline().model().card_count, cards - 1);
+}
+
+#[test]
+fn play_pause_scrub_step_and_mode_switches_in_quick_succession_never_say_preparing() {
+    let mut rig = Rig::new();
+    let mut effects = Vec::new();
+    let act = |rig: &mut Rig, effects: &mut Vec<Effect>, id: Id, payload: Payload| effects.extend(rig.core.dispatch(Command::Timeline(Event::Action { id, payload, now: 100 })));
+    let point = rig.cell(3, 2);
+    // Nothing settles between these: each arrives while the one before is still on its way to the document.
+    for round in 0..3 {
+        act(&mut rig, &mut effects, Id::Play, Payload::None);
+        act(&mut rig, &mut effects, Id::Play, Payload::None);
+        act(&mut rig, &mut effects, Id::TimelineScrub, Payload::Scrub { phase: Phase::Begin, x: 260. });
+        act(&mut rig, &mut effects, Id::TimelineScrub, Payload::Scrub { phase: Phase::Move, x: 300. });
+        act(&mut rig, &mut effects, Id::TimelineScrub, Payload::Scrub { phase: Phase::End, x: 320. });
+        act(&mut rig, &mut effects, Id::NextFrame, Payload::GlobalNavigation);
+        act(&mut rig, &mut effects, Id::PreviousFrame, Payload::GlobalNavigation);
+        act(&mut rig, &mut effects, Id::TimelineSelectCell, Payload::Cell { point, modifiers: Modifiers::default() });
+        act(&mut rig, &mut effects, Id::Cancel, Payload::None);
+        act(&mut rig, &mut effects, if round % 2 == 0 { Id::TimelineSimple } else { Id::TimelineAdvanced }, Payload::None);
+        act(&mut rig, &mut effects, Id::NextFrame, Payload::GlobalNavigation);
+        while rig.core.poll_document().is_some() {}
+        effects.extend(rig.core.dispatch(Command::Wake { now: 100 }));
+    }
+    rig.settle();
+    let notices: Vec<_> = effects.iter().filter_map(|e| if let Effect::Notice(n) = e { Some(n.message.clone()) } else { None }).collect();
+    assert!(notices.iter().all(|m| *m != styk_core::i18n::Msg::new("app.preparing")), "{notices:?}");
+    assert!(notices.is_empty(), "nothing the timeline does is refused: {notices:?}");
 }

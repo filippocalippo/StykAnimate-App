@@ -688,8 +688,9 @@ impl Panel {
                 if self.raster_export {
                     return Err(Msg::new("app.finishOrCancelTheExportBeforePlaying"));
                 }
+                // Before the stage exists there is nothing to play yet; the press is not refused with words.
                 let Some(stage) = stage else {
-                    return Err(Msg::new("app.preparing"));
+                    return Ok(());
                 };
                 if self.transport.start(self.model.tick, self.model.total, now) {
                     self.quality = Default::default();
@@ -815,7 +816,10 @@ impl Panel {
                 self.pending_seek = None;
                 self.scrub = None;
                 self.model.editor = None;
-                self.finish(documents, session, stage)
+                // Escape stops at once, as a pause does; nothing waits for the document.
+                self.settle(documents, session, stage)?;
+                self.flush_sync();
+                Ok(())
             }
             (
                 FirstFrame | PreviousFrame | NextFrame | LastFrame | PreviousKeyframe | NextKeyframe | PreviousExposure | NextExposure

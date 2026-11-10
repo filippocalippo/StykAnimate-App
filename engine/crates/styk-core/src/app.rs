@@ -702,6 +702,9 @@ impl Core {
     }
     fn defer(&mut self, command: Command) -> Vec<Effect> {
         if self.deferred.is_none() { self.deferred = Some((self.active_identity(), command)); Vec::new() }
+        // A newer choice of the same setting or the same timeline command supersedes the one still waiting (the mode
+        // switched twice while the document was busy): the newest is kept, nothing is refused.
+        else if self.deferred.as_ref().is_some_and(|(_, waiting)| supersedes(waiting, &command)) { self.deferred = Some((self.active_identity(), command)); Vec::new() }
         else { vec![warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))] }
     }
     fn settings_event(&mut self, event: crate::settings::Event) -> Vec<Effect> {
@@ -844,7 +847,12 @@ impl Core {
         // Shell tab switches use this same barrier, including an A-B-A switch before a worker answers.
         if let Some(tools) = &mut self.tools { tools.cancel(); }
         let stage = self.stage();
-        if let Err(message) = self.timeline.finish(&mut self.documents, &mut self.session, stage.as_deref()) { effects.push(warn(message)); return false; }
+        if let Err(message) = self.timeline.finish(&mut self.documents, &mut self.session, stage.as_deref()) {
+            // The timeline still telling the document where the playhead is: every caller keeps its command and runs it
+            // when the session is free, so the person is not told "Preparing" for it.
+            if message != Msg::new("app.preparing") { effects.push(warn(message)); }
+            return false;
+        }
         let panels: [&mut dyn Lifecycle; 1] = [&mut self.inspector];
         for panel in panels {
             panel.finish(&mut self.documents, &mut self.session, effects);
@@ -993,5 +1001,16 @@ mod merged_notice_tests {
         core.dispatch(Command::Overlay { event: crate::overlay::host::Event::MessageDismiss(first), now: 0 });
         let next = core.overlays().messages().current().expect("the queued dock refusal");
         assert_ne!(next.id, first, "a stale recovery action must not address a dock notice");
+    }
+}
+
+/// `newer` replaces `waiting` in the deferred slot: the same setting chosen again, or the same timeline command.
+fn supersedes(waiting: &Command, newer: &Command) -> bool {
+    use crate::settings::Event as S;
+    use crate::timeline::Event as T;
+    match (waiting, newer) {
+        (Command::Settings(S::Set { id: a, .. }), Command::Settings(S::Set { id: b, .. })) => a == b,
+        (Command::Timeline(T::Action { id: a, .. }), Command::Timeline(T::Action { id: b, .. })) => a == b || matches!((a, b), (CommandId::TimelineSimple | CommandId::TimelineAdvanced, CommandId::TimelineSimple | CommandId::TimelineAdvanced)),
+        _ => false,
     }
 }
