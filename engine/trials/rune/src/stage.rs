@@ -33,6 +33,18 @@ fn switch(s: &State, key: &str, icon: &str, words: &str, which: Switch, p: &Pale
         .on_press(move |s: &mut State| s.send(Command::Stage(Event::Switch(which, !on))))
 }
 
+fn animate_switches(s: &State, p: &Palette) -> Vec<El> {
+    vec![
+        el().grow(1.0),
+        switch(s, "joints", "joints", &msg(s, &Msg::new("chrome.joints")), Switch::Joints, p),
+        switch(s, "paths", "motion-path", &msg(s, &Msg::new("chrome.paths")), Switch::Paths, p),
+        row().key("grid-split").items_center()
+            .child(switch(s, "grid", "grid", &msg(s, &Msg::new("chrome.grid")), Switch::Grid, p))
+            .child(el().key("grid-more").size(18.0, 28.0).radius(8.0).center().hover(c(p.surface_hover)).child(ic("chevron-down", 12.0, c(p.text_3)))),
+        switch(s, "effects", "fx", &msg(s, &Msg::new("chrome.effects")), Switch::Effects, p),
+    ]
+}
+
 pub fn header(s: &State, p: &Palette) -> El {
     let stage = s.session.stage();
     let view = stage.as_ref().and_then(|stage| stage.view());
@@ -44,15 +56,8 @@ pub fn header(s: &State, p: &Palette) -> El {
         .child(text(msg(s, &Msg::new("app.scene"))).font(LABEL).color(c(p.text_1)))
         .child(text(size).font(BODY).color(c(p.text_3)))
         .child(el().size(18.0, 12.0).radius(3.0).fill(Color::WHITE))
-        .child(el().grow(1.0))
-        .child(switch(s, "joints", "joints", &msg(s, &Msg::new("chrome.joints")), Switch::Joints, p))
-        .child(switch(s, "paths", "motion-path", &msg(s, &Msg::new("chrome.paths")), Switch::Paths, p))
-        .child(
-            row().key("grid-split").items_center()
-                .child(switch(s, "grid", "grid", &msg(s, &Msg::new("chrome.grid")), Switch::Grid, p))
-                .child(el().key("grid-more").size(18.0, 28.0).radius(8.0).center().hover(c(p.surface_hover)).child(ic("chevron-down", 12.0, c(p.text_3)))),
-        )
-        .child(switch(s, "effects", "fx", &msg(s, &Msg::new("chrome.effects")), Switch::Effects, p))
+        // Build's cluster (its hint or draft, the drag mode, its view aids) stands where Animate's switches are.
+        .children(if crate::build::active(s) { crate::build::header(s, p) } else { animate_switches(s, p) })
         .child(el().w(4.0))
         .child(
             row().key("zoom-menu").h(28.0).px(8.0).gap(4.0).items_center().radius(8.0)
@@ -130,11 +135,17 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
     if stage.as_ref().and_then(|stage| stage.artboard()).is_none() {
         area = area.child(col().absolute(0.0, 0.0).w_full().h_full().center().child(text("Opening the project…").font(BODY).color(c(p.text_3))));
     }
+    // Build's construction surface under the picture, its preview over it (`build.rs`).
+    let size = stage.as_ref().and_then(|stage| stage.viewport()).map_or([0.0, 0.0], |viewport| [viewport.size[0] as f32, viewport.size[1] as f32]);
+    area = area.children(crate::build::surface(s, size[0], size[1], p));
     // The picture, its backing and its handles, at their place in painter order: under the floating controls.
     area = area.child(effect(STAGE).key("stage-picture").absolute(0.0, 0.0).w_full().h_full());
+    area = area.children(crate::build::preview(s, size[0], size[1], p));
 
-    // The tool rail, where the docking model puts it: the Animate tools of today's rail.
-    if let Some(rail) = s.session.core().dock().tool_rail() {
+    // The tool rail, where the docking model puts it: Build's rail while building, else the Animate tools of today's rail.
+    if let Some(rail) = s.session.core().dock().tool_rail().filter(|_| crate::build::active(s)) {
+        area = area.child(crate::build::rail(s, rail, origin, p));
+    } else if let Some(rail) = s.session.core().dock().tool_rail() {
         let tool = s.session.core().tool();
         let buttons: [(&str, &str, Option<Tool>, bool); 4] = [
             ("tool-add", "plus", None, true),

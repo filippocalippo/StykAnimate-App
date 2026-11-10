@@ -77,6 +77,7 @@ pub fn view(s: &State, group: &TabGroup, rect: Rect, origin: (f64, f64), host: O
         "properties" => properties::body(s, body, p),
         "vfx" => crate::vfx::body(s, body, p),
         "library" => crate::library::body(s, body, p),
+        "structure" => crate::build::structure(s, body, p),
         "timeline" => timeline::body(s, body, [w, (h - HEADER).max(0.0)], p),
         kind if kind.starts_with("dev.") => crate::devtools::panel(s, kind, body, p),
         other => body.center().child(text(title(s, other)).font(BODY).color(c(p.text_3))),
