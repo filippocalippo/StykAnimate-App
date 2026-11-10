@@ -5,6 +5,11 @@
 //! Cost: each row's keys and exposures are one vector shape, memoized by the row's version, the frames in view, the
 //! zoom and its share of the selection and hover; the rows sit in containers moved by the scroll, so scrolling and
 //! playing rebuild nothing but what came into view, the ruler's numbers and the playhead.
+//!
+//! The shapes are drawn every frame, so they are made of what draws cheapest: rectangles, bars and dots are analytic
+//! segments (one instance each, no tessellation), never filled polygons, which Rune ear-clips into triangles on every
+//! frame. A visible sheet of 3 rows by 85 frames went from about 9,000 instances to under 800
+//! (docs/native/performance.md).
 
 use super::{Gesture, edit, words};
 use crate::State;
@@ -35,19 +40,52 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
         .close()
 }
 
-fn circle(cx: f32, cy: f32, r: f32) -> Path {
-    let k = 0.552_284_8 * r;
-    Path::new()
-        .move_to([cx + r, cy])
-        .cubic_to([cx + r, cy + k], [cx + k, cy + r], [cx, cy + r])
-        .cubic_to([cx - k, cy + r], [cx - r, cy + k], [cx - r, cy])
-        .cubic_to([cx - r, cy - k], [cx - k, cy - r], [cx, cy - r])
-        .cubic_to([cx + k, cy - r], [cx + r, cy - k], [cx + r, cy])
-        .close()
+/// A filled rectangle as one butt segment along its long side: one instance, no triangles.
+fn block(shape: Shape, x: f32, y: f32, w: f32, h: f32, color: Color) -> Shape {
+    if w <= 0.0 || h <= 0.0 {
+        return shape;
+    }
+    if w >= h {
+        shape.line([x, y + h / 2.0], [x + w, y + h / 2.0], h, LineCap::Butt, color)
+    } else {
+        shape.line([x + w / 2.0, y], [x + w / 2.0, y + h], w, LineCap::Butt, color)
+    }
 }
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<[f32; 2]> {
-    vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+/// A filled disc: a round segment of no length.
+fn disc(shape: Shape, cx: f32, cy: f32, r: f32, color: Color) -> Shape {
+    shape.line([cx, cy], [cx, cy], r * 2.0, LineCap::Round, color)
+}
+
+/// A rounded rectangle of corner radius `r`, as one capsule when the radius is half its short side, else two capsules
+/// and the band between them (they overlap, so `color` must be opaque: see `over`).
+fn bar(shape: Shape, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) -> Shape {
+    if w <= 0.0 || h <= 0.0 {
+        return shape;
+    }
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    if r < 0.01 {
+        return block(shape, x, y, w, h, color);
+    }
+    if r >= w / 2.0 - 0.01 {
+        // Taller than wide, rounded all the way: a vertical capsule.
+        return shape.line([x + w / 2.0, y + w / 2.0], [x + w / 2.0, (y + h - w / 2.0).max(y + w / 2.0)], w, LineCap::Round, color);
+    }
+    if r >= h / 2.0 - 0.01 {
+        return shape.line([x + h / 2.0, y + h / 2.0], [(x + w - h / 2.0).max(x + h / 2.0), y + h / 2.0], h, LineCap::Round, color);
+    }
+    shape
+        .line([x + r, y + r], [x + w - r, y + r], r * 2.0, LineCap::Round, color)
+        .line([x + r, y + h - r], [x + w - r, y + h - r], r * 2.0, LineCap::Round, color)
+        .line([x, y + h / 2.0], [x + w, y + h / 2.0], h - r * 2.0, LineCap::Butt, color)
+}
+
+/// `top` laid over the opaque `under` as the window blends (premultiplied, in sRGB-encoded values): the same pixels as
+/// drawing the translucent `top`, edges included, from an opaque colour that overlapping pieces cannot darken.
+fn over(top: trial_shell::look::Rgba, under: trial_shell::look::Rgba) -> Color {
+    let a = top.a.clamp(0.0, 1.0);
+    let mix = |t: u8, u: u8| (a * f32::from(t) + (1.0 - a) * f32::from(u)).round().clamp(0.0, 255.0) as u8;
+    c(trial_shell::look::Rgba::new(mix(top.r, under.r), mix(top.g, under.g), mix(top.b, under.b), under.a))
 }
 
 fn with_alpha(color: Color, a: f32) -> Color {
@@ -80,7 +118,7 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
     let lo = ticks.start as f32 * step - 8.0;
     let hi = (ticks.end + 1) as f32 * step + 8.0;
     // A hairline under every lane.
-    shape = shape.fill(rect(lo, size - 1.0, hi - lo, 1.0), c(p.sheet_lane));
+    shape = block(shape, lo, size - 1.0, hi - lo, 1.0, c(p.sheet_lane));
     if layer.folder {
         return shape;
     }
@@ -116,11 +154,13 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
             }
             continue;
         }
-        shape = shape.fill_path(&rounded(a, top, (b - a).max(0.0), height, radius), if e.tween { c(p.sheet_cell_tween) } else { c(p.sheet_cell) });
+        // The tween's violet is translucent over the sheet: laid over it here, so the bar can be drawn in pieces.
+        let fill = if e.tween { over(p.sheet_cell_tween, p.sheet_surface) } else { c(p.sheet_cell) };
+        shape = bar(shape, a, top, (b - a).max(0.0), height, radius, fill);
         if step >= 10.0 {
             let divider = c(p.sheet_cell_divider);
             for tick in (e.tick + 1).max(ticks.start)..e.end.min(ticks.end + 1) {
-                shape = shape.fill(rect((tick as f32 * step).round() - 0.5, top + 4.0, 1.0, height - 8.0), divider);
+                shape = block(shape, (tick as f32 * step).round() - 0.5, top + 4.0, 1.0, height - 8.0, divider);
             }
         }
     }
@@ -140,9 +180,11 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
         }
         let cx = (e.tick as f32 + 0.5) * step;
         if e.empty || layer.drawing {
-            shape = shape.fill_path(&circle(cx, size / 2.0, dot * 0.85), c(p.sheet_surface)).stroke_path(&circle(cx, size / 2.0, dot * 0.85), 1.5, LineCap::Round, color);
+            // A ring 1.5 points wide on a circle of 0.85 dot: the ink disc, then the sheet's disc inside it.
+            let ring = dot * 0.85;
+            shape = disc(disc(shape, cx, size / 2.0, ring + 0.75, color), cx, size / 2.0, (ring - 0.75).max(0.0), c(p.sheet_surface));
         } else {
-            shape = shape.fill_path(&circle(cx, size / 2.0, dot), color);
+            shape = disc(shape, cx, size / 2.0, dot, color);
         }
     }
     // The hovered frame: an outline, so the frame a click lands on is plain.
@@ -150,7 +192,7 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
         shape = shape.stroke_path(&rounded(tick as f32 * step + 0.75, top - 1.25, step - 1.5, height + 2.5, 6.0f32.min(step / 2.0)), 1.5, LineCap::Round, c(p.sheet_muted));
     }
     if layer.locked {
-        shape = shape.fill(rect(lo, 0.0, hi - lo, size), with_alpha(c(p.sheet_surface), 0.45));
+        shape = block(shape, lo, 0.0, hi - lo, size, with_alpha(c(p.sheet_surface), 0.45));
     }
     shape
 }
@@ -161,9 +203,9 @@ fn backdrop(total: u32, step: f32, ticks: &Range<u32>, height: f32, p: &Palette)
     let right = (ticks.end + 2) as f32 * step;
     let mut shape = Shape::new();
     if end < right {
-        shape = shape.fill(rect(end, 0.0, right - end, height), c(p.sheet_hover));
+        shape = block(shape, end, 0.0, right - end, height, c(p.sheet_hover));
         if total > 0 {
-            shape = shape.fill(rect(end.round() - 1.0, 0.0, 1.5, height), c(p.sheet_end));
+            shape = block(shape, end.round() - 1.0, 0.0, 1.5, height, c(p.sheet_end));
         }
     }
     shape
@@ -178,16 +220,16 @@ fn ruler(total: u32, step: f32, ticks: &Range<u32>, height: f32, p: &Palette) ->
     let mut shape = backdrop(total, step, ticks, height, p);
     for tick in first..=last {
         if (tick + 1) % interval == 0 {
-            shape = shape.fill(rect((tick as f32 * step).round(), 0.0, step.round().max(1.0), height), c(p.sheet_row_alt));
+            shape = block(shape, (tick as f32 * step).round(), 0.0, step.round().max(1.0), height, c(p.sheet_row_alt));
         }
     }
     if step >= 6.0 {
         for tick in first.max(1)..=last {
-            shape = shape.fill(rect((tick as f32 * step).round(), height - 5.0, 1.0, 4.0), c(p.sheet_tick));
+            shape = block(shape, (tick as f32 * step).round(), height - 5.0, 1.0, 4.0, c(p.sheet_tick));
         }
     }
     let lo = first as f32 * step - 8.0;
-    shape = shape.fill(rect(lo, height - 1.0, (last + 2) as f32 * step - lo, 1.0), c(p.sheet_line));
+    shape = block(shape, lo, height - 1.0, (last + 2) as f32 * step - lo, 1.0, c(p.sheet_line));
     let numbers = (first..=last).filter(|tick| *tick == 0 || (tick + 1) % interval == 0).map(|tick| {
         let x = (tick as f32 + 0.5) * step;
         let weight = if tick < total { 500.0 } else { 400.0 };
