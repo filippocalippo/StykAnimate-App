@@ -664,6 +664,14 @@ impl Core {
         let mut effects = Vec::new();
         if let Event::Action { id, payload, now } = &event {
             self.now = *now;
+            if *id == CommandId::ToggleAutoKey {
+                // Auto key is a preference of the view (Settings) that the session applies while the sheet is in use.
+                let on = !self.settings.view().auto_key;
+                let effects = self.settings_event(crate::settings::Event::Set { id: crate::settings::SettingId::AutoKey, value: styk_doc::Value::Bool(on), now: *now });
+                let advanced = self.settings.animation().timeline_mode == crate::settings::TimelineMode::Advanced;
+                let _ = self.documents.set_auto_key(advanced && self.settings.view().auto_key);
+                return effects;
+            }
             if matches!(id, CommandId::TimelineSimple | CommandId::TimelineAdvanced | CommandId::ToggleLoop) {
                 let (id, value) = if *id == CommandId::ToggleLoop { (crate::settings::SettingId::LoopPlayback, styk_doc::Value::Bool(!self.settings.animation().loop_playback)) }
                     else { (crate::settings::SettingId::TimelineMode, styk_doc::Value::str(if *id == CommandId::TimelineSimple { "simple" } else { "advanced" })) };
@@ -673,7 +681,10 @@ impl Core {
             // A command that only shows another frame never waits for the document: playback and a scrub end, a field
             // being edited is committed (its call is queued ahead of the one that tells the document the new frame),
             // and the frame is shown in this same turn.
+            // The timeline's own edits wait their turn in the timeline while the document is busy (`timeline/panel/edits.rs`),
+            // so they settle the panels as a frame change does instead of being refused.
             let shows = matches!(id, CommandId::TimelineSeek | CommandId::TimelineGoToFrame | CommandId::TimelineScrub)
+                || matches!(id, CommandId::AddFrame | CommandId::ExtendKeyframe | CommandId::DeleteFrame | CommandId::InsertBlankKey | CommandId::InsertCopiedKey | CommandId::RemoveFrames | CommandId::ClearKeys | CommandId::ToggleOnion | CommandId::TimelineSelectCell | CommandId::TimelineSelectLayer | CommandId::TimelineSelectCard)
                 || (matches!(id, CommandId::Play | CommandId::PlayPan) && !self.timeline.playing())
                 || (matches!(payload, Payload::GlobalNavigation) && matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame));
             if shows && !continuing {

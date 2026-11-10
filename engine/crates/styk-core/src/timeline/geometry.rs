@@ -1,6 +1,8 @@
 //! Logical-pixel navigation, including the pinned system rows and Simple cards.
 //! Constants and arithmetic follow timeline-rows.mjs and timeline-navigation.mjs.
 use std::ops::Range;
+/// Today's zoom range (`layer-timeline.mjs` `zoomRange`): pixels per frame.
+pub const ZOOM: (f64, f64) = (1., 36.);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geometry {
     pub width: f64,

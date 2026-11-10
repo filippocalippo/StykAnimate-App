@@ -15,6 +15,7 @@ use crate::{
 use std::sync::Arc;
 use styk_doc::{Obj, Value};
 use styk_services::{SpawnError, Spawner, worker::Worker};
+mod edits;
 
 struct Request {
     identity: Identity,
@@ -93,6 +94,20 @@ pub struct Panel {
     sync: Option<f64>,
     quality: transport::Quality,
     automatic_quality: bool,
+    /// The rows on show, as indices into the projection's rows: folded folders' layers and the rows Find layers
+    /// leaves out are not among them. Rebuilt only when the projection, a fold or the words change.
+    display: Display,
+    /// Edits that arrived while the document was busy, run in order once it is free (newest eight).
+    queued: std::collections::VecDeque<Edit>,
+}
+#[derive(Default)]
+struct Display {
+    rows: Vec<usize>,
+    index: std::collections::HashMap<String, usize>,
+    /// The display row above and below each one that is not a folder.
+    neighbors: Vec<(usize, usize)>,
+    collapsed: std::collections::HashSet<String>,
+    stale: bool,
 }
 fn warning(message: Msg) -> Effect {
     Effect::Notice(Notice { message, severity: Severity::Warning })
@@ -162,10 +177,17 @@ impl Panel {
             self.transport.range(None, 0);
             view.set_timeline_selection(Selection::Empty);
             view.set_layers(Vec::new());
+            let tick_width = self.model.geometry.tick_width;
             self.model.geometry = Default::default();
+            self.model.geometry.tick_width = tick_width;
+            self.display = Display { stale: true, ..Display::default() };
+            self.model.filter.clear();
+            self.model.renaming = None;
+            self.queued.clear();
         }
         self.model.identity = identity;
         self.model.mode = settings.animation().timeline_mode;
+        self.model.auto_key = settings.view().auto_key;
         self.transport.model.looping = settings.animation().loop_playback;
         let range_key = identity.map(|document| RangeKey { document, epoch: view.range_epoch() });
         if let Some(worker) = &self.range_worker {
@@ -214,6 +236,7 @@ impl Panel {
                         if let Some(old) = self.projection.replace(ready) {
                             self.retired.push(Box::new(old));
                         }
+                        self.display.stale = true;
                     } else {
                         self.retired.push(Box::new(ready));
                     }
@@ -258,19 +281,29 @@ impl Panel {
                 .unwrap_or("")
                 .to_string();
         }
+        if self.display.stale
+            && let Some(p) = &self.projection
+        {
+            self.display.rebuild(p, &self.model.filter);
+            let rows = self.display.rows.len();
+            self.model.geometry.scroll(self.model.geometry.scroll_x, self.model.geometry.scroll_y, rows, p.total);
+        }
         if let Some(p) = self.projection.as_ref().filter(|_| !self.model.pending || kept) {
             self.model.total = p.total;
             self.model.fps = p.fps;
+            self.model.audible = p.audible;
             self.transport.range(self.transport.model.range, p.total);
-            self.model.row_count = p.rows.len();
+            self.model.row_count = self.display.rows.len();
             self.model.card_count = p.cards.len();
-            let visible = self.model.geometry.rows(p.rows.len());
+            self.model.longest_card = p.cards.iter().map(|card| card.end.saturating_sub(card.tick)).max().unwrap_or(1).max(1);
+            let visible = self.model.geometry.rows(self.display.rows.len());
             let ticks = self.model.geometry.ticks();
             self.model.first_row = visible.first().copied().unwrap_or(0);
+            let display = &self.display;
             self.model.layers = visible
                 .into_iter()
                 .map(|index| {
-                    let layer = &p.rows[index];
+                    let layer = &p.rows[display.rows[index]];
                     let mut visible = Layer {
                         index,
                         id: layer.id.clone(),
@@ -279,6 +312,11 @@ impl Panel {
                         locked: layer.locked,
                         hidden: layer.hidden,
                         folder: layer.folder,
+                        kind: layer.kind,
+                        color: layer.color,
+                        drawing: layer.drawing,
+                        collapsed: layer.folder && display.collapsed.contains(&layer.id),
+                        version: layer.version,
                         exposures: Vec::new(),
                     };
                     let from = layer.exposures.partition_point(|e| e.end <= ticks.start);
@@ -505,26 +543,29 @@ impl Panel {
         session: &mut answers::Session,
     ) -> Result<usize, Msg> {
         let p = self.projection.as_ref().ok_or_else(invalid)?;
-        let mut index = *p.row_index.get(&id).ok_or_else(invalid)?;
-        if p.rows[index].folder {
-            return Err(invalid());
-        } // Folder interactions belong to part 2.
+        let shown = &self.display;
+        let row = |id: &str| shown.index.get(id).copied().filter(|&at| !p.rows[shown.rows[at]].folder);
+        // A folder's row folds and unfolds; it is never a member of the selection.
+        let mut index = row(&id).ok_or_else(invalid)?;
         let _ = session;
         let mut selected = if modifiers.toggle { view.layers().to_vec() } else { Vec::new() };
         if modifiers.extend {
-            let first = self.anchor.map_or(index, |(row, _)| row).min(p.rows.len().saturating_sub(1));
-            selected.extend(p.rows[first.min(index)..=first.max(index)].iter().filter(|r| !r.folder).map(|r| r.id.clone()));
+            let first = self.anchor.map_or(index, |(row, _)| row).min(shown.rows.len().saturating_sub(1));
+            selected.extend(
+                shown.rows[first.min(index)..=first.max(index)].iter().map(|&at| &p.rows[at]).filter(|r| !r.folder).map(|r| r.id.clone()),
+            );
         } else if let Some(at) = selected.iter().position(|s| *s == id) {
             if selected.len() > 1 {
                 selected.remove(at);
                 id = selected.last().cloned().ok_or_else(invalid)?;
-                index = *p.row_index.get(&id).ok_or_else(invalid)?;
+                index = row(&id).unwrap_or(index);
             }
         } else {
             selected.push(id.clone());
         }
         view.set_layers(selected);
-        self.model.geometry.reveal(self.model.tick, Some(index), p.rows.len(), p.total);
+        let total = p.total;
+        self.model.geometry.reveal(self.model.tick, Some(index), shown.rows.len(), total);
         let contents = self.model.mode == TimelineMode::Advanced && id != "camera";
         let same = documents.active().and_then(|d| d.view().ok()).is_some_and(|v| v.sheet_selection == Some((id.as_str(), contents)));
         if !same {
@@ -559,7 +600,16 @@ impl Panel {
                 self.raster_export = active;
                 if active { self.finish(documents, session, stage) } else { Ok(()) }
             }
-            Event::Wake { now } => self.wake(now, documents, session, stage),
+            Event::Zoom { tick_width, anchor } => {
+                self.zoom(tick_width, anchor);
+                Ok(())
+            }
+            Event::Fit => {
+                self.fit();
+                Ok(())
+            }
+            Event::Edit(edit) => self.edit(edit, documents, view, session, stage),
+            Event::Wake { now } => self.wake(now, documents, session, stage).and_then(|()| self.drain(documents, view, session, stage)),
             Event::Action { id, payload, now } => self.action(id, payload, now, documents, view, session, settings, stage),
         };
         if let Err(message) = result {
@@ -600,11 +650,20 @@ impl Panel {
         let terminal = id == Cancel || (matches!(id, Play | PlayPan) && self.playing());
         // What only moves the frame on show needs no free session: it never waits for the document.
         let shows = matches!(id, TimelineSeek | TimelineGoToFrame | TimelineSetFps | TimelineScrub | Play | PlayPan | FirstFrame | PreviousFrame | NextFrame | LastFrame);
-        if self.model.pending && !terminal && !shows {
-            return Err(Msg::new("app.preparing"));
+        // Selecting and moving through the sheet only needs its rows, which stay on show while the document is busy;
+        // before the first rows of a document arrive there is nothing to press.
+        if self.projection.is_none() && !terminal && !shows {
+            return Ok(());
         }
         let modifiers = if let Payload::Modifiers(modifiers) = &payload { *modifiers } else { Modifiers::default() };
         let global = payload == Payload::GlobalNavigation;
+        if matches!(id, AddFrame | ExtendKeyframe | DeleteFrame | InsertBlankKey | InsertCopiedKey | RemoveFrames | ClearKeys) {
+            return self.edit(Edit::Frame(id), documents, view, session, stage);
+        }
+        if id == ToggleOnion {
+            self.model.onion.on = !self.model.onion.on;
+            return Ok(());
+        }
         match (id, payload) {
             (Play | PlayPan, _) => {
                 if self.playing() {
@@ -665,10 +724,12 @@ impl Panel {
             (TimelineSelectCell, Payload::Cell { point, modifiers }) => {
                 let row = self.model.geometry.row(point[1], self.model.row_count).ok_or_else(invalid)?;
                 let tick = self.model.geometry.tick(point[0]).ok_or_else(invalid)? as usize;
-                if self.projection.as_ref().is_some_and(|p| p.rows[row].folder) {
+                let p = self.projection.as_ref().ok_or_else(invalid)?;
+                let layer = &p.rows[*self.display.rows.get(row).ok_or_else(invalid)?];
+                if layer.folder {
                     return Ok(());
                 }
-                let id = self.projection.as_ref().ok_or_else(invalid)?.rows[row].id.clone();
+                let id = layer.id.clone();
                 self.select_layer(id, modifiers, documents, view, session)?;
                 let first = if modifiers.extend { self.anchor.map_or(tick, |(_, tick)| tick) } else { tick };
                 view.set_timeline_selection(Selection::Span { first: first.min(tick), last: first.max(tick) });
@@ -774,9 +835,10 @@ impl Panel {
                         stage,
                     );
                 }
-                let at = p.row_index.get(&self.model.active_layer).copied().unwrap_or(0);
+                let shown = &self.display;
+                let at = shown.index.get(&self.model.active_layer).or_else(|| view.layers().last().and_then(|id| shown.index.get(id))).copied().unwrap_or(0);
                 if matches!(id, PreviousKeyframe | NextKeyframe) {
-                    let keys = &p.rows.get(at).ok_or_else(invalid)?.exposures;
+                    let keys = &p.rows[*shown.rows.get(at).ok_or_else(invalid)?].exposures;
                     let next = if id == PreviousKeyframe {
                         keys.partition_point(|k| (k.tick as f64) < tick).checked_sub(1).and_then(|i| keys.get(i))
                     } else {
@@ -785,8 +847,8 @@ impl Panel {
                     return self.seek(next.map_or(tick, |key| key.tick as f64), documents, session, stage);
                 }
                 let row = match id {
-                    TimelineLayerUp => p.neighbors[at].0,
-                    TimelineLayerDown => p.neighbors[at].1,
+                    TimelineLayerUp => shown.neighbors.get(at).map_or(at, |n| n.0),
+                    TimelineLayerDown => shown.neighbors.get(at).map_or(at, |n| n.1),
                     _ => at,
                 };
                 let next = match id {
@@ -796,7 +858,7 @@ impl Panel {
                     NextFrame | NextExposure => tick + 1.,
                     _ => tick,
                 };
-                let layer = p.rows.get(row).ok_or_else(invalid)?.id.clone();
+                let layer = p.rows[*shown.rows.get(row).ok_or_else(invalid)?].id.clone();
                 self.select_layer(layer, modifiers, documents, view, session)?;
                 let first = if modifiers.extend { self.anchor.map_or(next as usize, |(_, tick)| tick) } else { next as usize };
                 view.set_timeline_selection(Selection::Span { first: first.min(next as usize), last: first.max(next as usize) });

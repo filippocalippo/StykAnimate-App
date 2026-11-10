@@ -20,6 +20,38 @@ pub struct Exposure {
     pub tick: u32,
     pub end: u32,
     pub empty: bool,
+    /// The pose eases toward the next key (it is not held and the next key is not blank).
+    pub tween: bool,
+}
+/// What a row of the sheet is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RowKind {
+    Camera,
+    Scene,
+    Folder,
+    #[default]
+    Layer,
+}
+/// Today's six layer colours (`src/layers.mjs` `LAYER_COLORS`), in order.
+pub const LAYER_COLORS: [(&str, [u8; 3]); 6] = [
+    ("blue", [0x33, 0x99, 0xee]),
+    ("violet", [0x99, 0x66, 0xdd]),
+    ("rose", [0xdf, 0x66, 0x90]),
+    ("orange", [0xd9, 0x90, 0x35]),
+    ("green", [0x43, 0xa8, 0x78]),
+    ("teal", [0x36, 0xa8, 0xb5]),
+];
+/// Onion skins as the timeline shows them: on or off, and how many frames before and after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Onion {
+    pub on: bool,
+    pub before: u32,
+    pub after: u32,
+}
+impl Default for Onion {
+    fn default() -> Self {
+        Self { on: false, before: 1, after: 1 }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
@@ -30,6 +62,14 @@ pub struct Layer {
     pub locked: bool,
     pub hidden: bool,
     pub folder: bool,
+    pub kind: RowKind,
+    /// An index into `LAYER_COLORS`.
+    pub color: Option<usize>,
+    pub drawing: bool,
+    /// A folder whose layers are folded away.
+    pub collapsed: bool,
+    /// Changes whenever anything the row shows changes (its keys included), so a view can keep a row it drew.
+    pub version: u64,
     pub exposures: Vec<Exposure>,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +99,16 @@ pub struct Model {
     pub transport: transport::Model,
     pub disabled: Option<Msg>,
     pub editor: Option<CommandId>,
+    /// Find layers: the rows whose names hold these words (and the folders they are in).
+    pub filter: String,
+    pub onion: Onion,
+    pub auto_key: bool,
+    /// The layer being renamed in place.
+    pub renaming: Option<String>,
+    /// The longest hold among the Simple cards, the scale of their duration bars.
+    pub longest_card: u32,
+    /// The animation has sound.
+    pub audible: bool,
 }
 impl Default for Model {
     fn default() -> Self {
@@ -82,6 +132,12 @@ impl Default for Model {
             transport: Default::default(),
             disabled: None,
             editor: None,
+            filter: String::new(),
+            onion: Onion::default(),
+            auto_key: false,
+            renaming: None,
+            longest_card: 1,
+            audible: false,
         }
     }
 }
@@ -161,11 +217,52 @@ pub enum Payload {
     Card { index: usize, modifiers: Modifiers },
     Scrub { phase: Phase, x: f64 },
 }
+/// What the person does to the sheet's layers, keys and cards beyond the registry's commands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    /// A new layer above the selected one (a drawing layer when `drawing`), named for typing.
+    NewLayer { drawing: bool },
+    NewFolder,
+    DeleteLayer { id: String },
+    RenameLayer { id: String, name: String },
+    /// Start or stop renaming a row in place.
+    Rename(Option<String>),
+    Visible { id: String, visible: bool },
+    Locked { id: String, locked: bool },
+    Color { id: String, color: Option<usize> },
+    /// Move a layer one step up (-1) or down (+1) the list.
+    Step { id: String, by: i64 },
+    /// Move a layer to another display row (a drag).
+    Reorder { id: String, to: usize },
+    /// Fold or unfold a folder.
+    Collapse { id: String },
+    /// Find layers.
+    Filter(String),
+    /// Move the selected keys `by` frames (a drag of the selection), copying them when `copy`.
+    MoveKeys { by: i64, copy: bool },
+    /// Simple mode: a copy of a card after it, a card's removal, and how many frames a card holds (its bar's drag).
+    DuplicateCard { index: usize },
+    DeleteCard { index: usize },
+    Hold { index: usize, frames: u32 },
+    /// Onion skins' frames before and after.
+    Onion { before: u32, after: u32 },
+    ShowAllLayers,
+    UnlockAllLayers,
+    /// A registry frame command (Add frame, Extend, the blank and copied keys, Remove frames, Clear keys), as the
+    /// registry runs it; kept here when it waits for the document.
+    Frame(CommandId),
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Action { id: CommandId, payload: Payload, now: u64 },
     Viewport { width: f64, height: f64 },
     Scroll { x: f64, y: f64 },
+    /// Pixels per frame, keeping the frame under `anchor` (points from the frames' left edge) in place; the playhead
+    /// when none.
+    Zoom { tick_width: f64, anchor: Option<f64> },
+    /// The whole animation in the sheet's width.
+    Fit,
+    Edit(Edit),
     Wake { now: u64 },
     RasterExport(bool),
 }

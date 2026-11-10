@@ -1,5 +1,5 @@
 //! Document-sized timeline projection on a bounded worker. No evaluated frame or document mirror reaches a view.
-use super::{Card, Exposure, Identity, Layer};
+use super::{Card, Exposure, Identity, Layer, RowKind};
 use std::collections::BTreeSet;
 use styk_doc::Value;
 pub struct Projection {
@@ -7,6 +7,8 @@ pub struct Projection {
     pub neighbors: Vec<(usize, usize)>,
     pub identity: Identity,
     pub rows: Vec<Layer>,
+    /// The folder each layer row is in.
+    pub parents: Vec<Option<String>>,
     pub cards: Vec<Card>,
     pub total: u32,
     pub fps: f64,
@@ -67,6 +69,7 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
         ids.push(id);
     }
     let mut rows = Vec::new();
+    let mut parents = Vec::new();
     for id in ids {
         let folder = folders.and_then(|folders| folders.get(&id));
         let record = folder.or_else(|| {
@@ -88,20 +91,64 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
                     .map(|key| Exposure {
                         tick: number(key.get("tick"), 0.) as u32,
                         end: number(track.and_then(|t| t.get("end")), total as f64) as u32,
-                        empty: key.get("empty").is_some_and(Value::truthy),
+                        // A key is blank when it says so or when it shows no frame (`layer-timeline.mjs` `blankOf`).
+                        empty: key.get("empty").map_or_else(
+                            || key.path(&["value", "frameId"]).is_some_and(Value::is_null),
+                            Value::truthy,
+                        ),
+                        tween: !matches!(key.get("interpolation").and_then(Value::as_str), Some("hold" | "constant")),
                     })
                     .collect()
             })
             .unwrap_or_default();
         for i in 1..exposures.len() {
             exposures[i - 1].end = exposures[i].tick;
+            exposures[i - 1].tween &= !exposures[i - 1].empty && !exposures[i].empty;
+        }
+        if let Some(last) = exposures.last_mut() {
+            last.tween = false;
         }
         let name = match id.as_str() {
             "camera" => crate::i18n::Label::key("app.camera"),
             "scene" => crate::i18n::Label::key("app.scene"),
             _ => crate::i18n::Label::plain(record.and_then(|r| r.get("name")).and_then(Value::as_str).unwrap_or(&id)),
         };
-        rows.push(Layer { index: rows.len(), name, id, depth, locked, hidden, folder: folder.is_some(), exposures });
+        let kind = match id.as_str() {
+            "camera" => RowKind::Camera,
+            "scene" => RowKind::Scene,
+            _ if folder.is_some() => RowKind::Folder,
+            _ => RowKind::Layer,
+        };
+        let color = record
+            .and_then(|r| r.get("color"))
+            .and_then(Value::as_str)
+            .and_then(|name| super::LAYER_COLORS.iter().position(|(known, _)| *known == name));
+        let drawing = record.and_then(|r| r.get("drawing")).is_some_and(Value::truthy);
+        let version = {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            (&id, record.and_then(|r| r.get("name")).and_then(Value::as_str), locked, hidden, color, drawing, depth).hash(&mut hash);
+            for e in &exposures {
+                (e.tick, e.end, e.empty, e.tween).hash(&mut hash);
+            }
+            hash.finish()
+        };
+        parents.push(if folder.is_some() { None } else { folder_of(&id).map(str::to_string) });
+        rows.push(Layer {
+            index: rows.len(),
+            name,
+            id,
+            depth,
+            locked,
+            hidden,
+            folder: folder.is_some(),
+            kind,
+            color,
+            drawing,
+            collapsed: false,
+            version,
+            exposures,
+        });
     }
     let audio = crate::audio::AudioState::from_document(report).unwrap_or_default();
     let audible = !audio.audible_clips().is_empty();
@@ -121,7 +168,7 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
             next = Some(i);
         }
     }
-    Projection { row_index, neighbors, identity, rows, cards, total, fps, sheet: sheet.is_some(), audio, audible }
+    Projection { row_index, neighbors, identity, rows, parents, cards, total, fps, sheet: sheet.is_some(), audio, audible }
 }
 
 #[cfg(test)]
