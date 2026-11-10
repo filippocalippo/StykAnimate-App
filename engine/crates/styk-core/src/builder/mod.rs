@@ -1,0 +1,1194 @@
+//! The Build workspace: a bounded session on one figure definition (`src/builder-mode.mjs`,
+//! `src/builder-session.mjs`, `src/builder-construction.mjs`, the Build parts of `src/app.mjs`).
+//!
+//! The builder never edits a document itself: every change is a `styk-edit` session command (`addSegment`,
+//! `splitBuilderSegments`, `beginRigDrag`, …), one history entry each. It owns what today's controller owns: which
+//! definition the session is bound to and what the document's history looked like when it began (so Done knows whether
+//! anything changed and Discard can undo it), the tool, the gesture in progress and its smart snapping, the chain and
+//! polygon drafts, the aids (snap, whole branch, static handles, highlight, construction background, timeline), the
+//! copied appearance, and the Structure panel's model.
+//!
+//! The stage hands it the joints on show of the bound instance ([`Shown`], from the picture's handles, in document
+//! units), so a press is answered on the frame it happens with no pick worker in between.
+
+pub mod snap;
+pub mod structure;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use crate::answers;
+use crate::commands::CommandId;
+use crate::documents::{DocumentId, Documents};
+use crate::engine::Value;
+use crate::i18n::{Label, Msg};
+use styk_doc::Obj;
+use styk_services::input::Modifiers;
+
+pub use structure::{Badge, Fill, Kind, Row, Tree, Zone};
+
+/// The Build rail's tools (`RAIL_TOOLS.rig`): Edit joints, Select figure, Line, Chain pen, Circle, Polygon, Pan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Tool {
+    #[default]
+    Rig,
+    Select,
+    Line,
+    Chain,
+    Circle,
+    Polygon,
+    Hand,
+}
+
+impl Tool {
+    pub const RAIL: [Tool; 7] = [Tool::Rig, Tool::Select, Tool::Line, Tool::Chain, Tool::Circle, Tool::Polygon, Tool::Hand];
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Tool::Rig => "nodes",
+            Tool::Select => "cursor",
+            Tool::Line => "line",
+            Tool::Chain => "builder-chain",
+            Tool::Circle => "circle",
+            Tool::Polygon => "polygon",
+            Tool::Hand => "hand",
+        }
+    }
+
+    /// The rail's name for it in Build (`WORKSPACE_NAMES.rig`, else the markup's).
+    pub fn label(self) -> Msg {
+        Msg::new(match self {
+            Tool::Rig => "rail.editJoints",
+            Tool::Select => "rail.selectFigure",
+            Tool::Line => "chrome.line",
+            Tool::Chain => "chrome.chainPen",
+            Tool::Circle => "chrome.circle",
+            Tool::Polygon => "chrome.polygon",
+            Tool::Hand => "chrome.panCanvas",
+        })
+    }
+
+    /// The registry command that picks it, where the registry has one.
+    pub fn command(self) -> Option<CommandId> {
+        match self {
+            Tool::Rig => Some(CommandId::ToolRig),
+            Tool::Select => Some(CommandId::ToolSelect),
+            Tool::Line => Some(CommandId::ToolLine),
+            Tool::Circle => Some(CommandId::ToolCircle),
+            Tool::Polygon => Some(CommandId::ToolPolygon),
+            Tool::Hand => Some(CommandId::ToolHand),
+            Tool::Chain => None,
+        }
+    }
+
+    /// The tools whose presses the builder answers itself; Select poses through the stage's tools and Pan is the
+    /// stage's navigation.
+    pub fn constructs(self) -> bool {
+        !matches!(self, Tool::Select | Tool::Hand)
+    }
+}
+
+/// What Edit joints does with a dragged joint (the stage header's "Drag: Move joint / Rotate branch").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RigMode {
+    #[default]
+    Move,
+    Rotate,
+}
+
+/// Whether the session edits a figure that existed (every instance changes) or creates a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    Edit,
+    Create,
+}
+
+/// The answers of the exit question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Exit {
+    /// Keep the edits (edit: "Update figure"; create: "Import into scene").
+    Keep,
+    /// Undo everything done in the builder.
+    Discard,
+    /// Close the question and stay.
+    KeepEditing,
+}
+
+/// The switches of Build: smart snapping, whole branch, static handles, highlight, construction background, timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Aid {
+    Snap,
+    Branch,
+    StaticHandles,
+    Highlight,
+    Construction,
+    Timeline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Aids {
+    pub snap: bool,
+    pub branch: bool,
+    pub static_handles: bool,
+    pub highlight: bool,
+    pub construction: bool,
+    pub timeline: bool,
+}
+
+impl Default for Aids {
+    fn default() -> Aids {
+        // Today's defaults: snapping and static handles on, highlight and the construction colour off, the timeline hidden.
+        Aids { snap: true, branch: false, static_handles: true, highlight: false, construction: true, timeline: false }
+    }
+}
+
+/// A press, a move or a release on the stage, in document units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+/// What the person did in Build.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The workspace switch asked for Build.
+    Enter,
+    /// The workspace switch or Done asked to leave: leaves at once when nothing changed, else asks.
+    RequestExit,
+    /// The exit question's answer.
+    Answer(Exit),
+    Tool(Tool),
+    RigMode(RigMode),
+    Toggle(Aid),
+    /// A Structure row: select a part (Shift toggles it into the selection).
+    Select { index: usize, toggle: bool },
+    /// A Structure row double-clicked: the whole branch.
+    SelectBranch(usize),
+    /// A Structure fill row.
+    SelectFill(usize),
+    /// A Structure row's twisty.
+    Fold(usize),
+    /// The figure's name typed in Structure.
+    Rename(String),
+    /// A Structure row dropped on another.
+    Reparent { dragged: usize, target: usize, zone: Zone },
+    /// The chain or polygon draft: finish, cancel, remove the last point.
+    Finish,
+    Cancel,
+    Back,
+}
+
+/// A joint of the bound instance, as the picture on show draws it, in document units. `joint` is its place in the
+/// definition's parts, or -1 for the figure's origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Joint {
+    pub joint: i32,
+    pub at: [f64; 2],
+}
+
+/// The bound instance on show: its joints and the stage's zoom (screen radii become document radii by it).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub uid: Option<u32>,
+    pub joints: Vec<Joint>,
+    pub zoom: f64,
+}
+
+impl Shown {
+    fn at(&self, joint: i32) -> Option<[f64; 2]> {
+        self.joints.iter().find(|j| j.joint == joint).map(|j| j.at)
+    }
+    fn radius(&self, pixels: f64) -> f64 {
+        pixels / if self.zoom > 0.0 { self.zoom } else { 1.0 }
+    }
+    fn nearest(&self, p: [f64; 2], radius: f64, parts_only: bool) -> Option<Joint> {
+        let mut best = None;
+        let mut distance = radius * radius;
+        for joint in &self.joints {
+            if parts_only && joint.joint < 0 { continue; }
+            let d = (p[0] - joint.at[0]).powi(2) + (p[1] - joint.at[1]).powi(2);
+            if d <= distance { distance = d; best = Some(*joint); }
+        }
+        best
+    }
+}
+
+/// What the stage must do after a builder event: draw the session's frame (a drag in progress), let it go (the drag
+/// was committed), or drop it (cancelled).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Picture {
+    #[default]
+    Keep,
+    Session,
+    Release,
+    Drop,
+}
+
+/// What a builder event came to, for the core.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outcome {
+    pub picture: Picture,
+    /// Something to say over the stage.
+    pub notice: Option<Msg>,
+    /// Build began or ended: the band and the workspace switch follow.
+    pub entered: bool,
+    pub left: bool,
+    /// The stage's own tool follows Build's (Select poses, Pan pans).
+    pub stage_tool: Option<crate::stage::Tool>,
+    /// The document changed: its frame and panels refresh.
+    pub edited: bool,
+}
+
+/// The bound session (`BuilderSession`).
+#[derive(Clone, Debug, PartialEq)]
+struct Bound {
+    document: DocumentId,
+    lineage: u64,
+    mode: Mode,
+    type_id: Option<u32>,
+    uid: Option<u32>,
+    /// The history when the session began: anything since is the session's.
+    undo: usize,
+    newest: Option<u64>,
+    /// The figure definitions that existed when a create session began: the first new one is adopted.
+    known: Vec<u32>,
+}
+
+/// A press being dragged.
+#[derive(Clone, Debug, PartialEq)]
+enum Gesture {
+    /// Line or Circle: from the start joint to the pointer.
+    Stroke { circle: bool, start: [f64; 2], current: [f64; 2], snapped: Option<snap::Snapped>, index: snap::Index },
+    /// Edit joints: the joint follows the pointer through `editRigJoint`; `begun` once it moved.
+    Rig { joint: usize, begun: bool, start: [f64; 2], origin: [f64; 2], index: snap::Index },
+}
+
+/// The chain pen's points.
+#[derive(Clone, Debug, PartialEq)]
+struct Chain {
+    points: Vec<[f64; 2]>,
+    parent: f64,
+    current: [f64; 2],
+    index: snap::Index,
+}
+
+/// The polygon's joints so far (segment ids; 0 is the origin), and where they are.
+#[derive(Clone, Debug, PartialEq)]
+struct PolygonDraft {
+    handles: Vec<f64>,
+    points: Vec<[f64; 2]>,
+}
+
+/// A copied appearance (`state.builderAppearance`): colour and thickness.
+#[derive(Clone, Debug, PartialEq)]
+struct Appearance {
+    color: Value,
+    thickness: f64,
+}
+
+/// What a stroke being drawn looks like: the colour and width the new part will have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stroke {
+    pub color: [u8; 3],
+    /// In document units; 0 previews as a hairline.
+    pub width: f64,
+}
+
+/// The construction preview over the stage, in document units.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Preview {
+    /// The path being drawn: the chain's points, a line's two ends, the polygon's joints.
+    pub path: Vec<[f64; 2]>,
+    /// The rubber band from the last point to the pointer.
+    pub band: Option<([f64; 2], [f64; 2])>,
+    /// A circle being drawn: centre and radius.
+    pub circle: Option<([f64; 2], f64)>,
+    /// Markers at each point of a chain or polygon.
+    pub markers: Vec<[f64; 2]>,
+    pub stroke: Option<Stroke>,
+    /// Where the pointer snapped, and to what.
+    pub snapped: Option<snap::Snapped>,
+    /// The polygon draft closes back to its first point.
+    pub closed: bool,
+}
+
+/// The stage header's message while a tool or draft is active (`modeMessage`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hint {
+    pub icon: &'static str,
+    pub title: Msg,
+    pub message: Msg,
+}
+
+/// The chain or polygon draft's controls in the stage header: a count, Finish and Cancel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    pub polygon: bool,
+    pub count: Msg,
+    pub can_finish: bool,
+}
+
+/// The exit question (`requestExit`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub mode: Mode,
+    pub name: Label,
+}
+
+/// Everything Build's views draw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Model {
+    pub active: bool,
+    pub mode: Option<Mode>,
+    /// The figure's name ("" for a new figure not drawn yet).
+    pub name: String,
+    pub tree: Tree,
+    /// Structure's empty state.
+    pub empty: Option<Msg>,
+    pub tool: Tool,
+    pub rig_mode: RigMode,
+    pub aids: Aids,
+    pub hint: Option<Hint>,
+    pub draft: Option<Draft>,
+    pub preview: Preview,
+    pub question: Option<Question>,
+    /// The selected part, if one.
+    pub selected: Option<usize>,
+    pub can_paste: bool,
+}
+
+/// Everything the model was built from: when none of it changed, it is not built again.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Key {
+    document: Option<(DocumentId, u64)>,
+    selection: Option<(Option<u32>, i64)>,
+    folds: u64,
+    fill: Option<usize>,
+    bound: Option<Option<u32>>,
+}
+
+/// The Build workspace's state. One per application: Build is one session at a time.
+#[derive(Debug, Default)]
+pub struct Builder {
+    bound: Option<Bound>,
+    tool: Tool,
+    rig_mode: RigMode,
+    aids: Aids,
+    appearance: Option<Appearance>,
+    folded: HashSet<u64>,
+    folds: u64,
+    selected_fill: Option<usize>,
+    gesture: Option<Gesture>,
+    chain: Option<Chain>,
+    polygon: Option<PolygonDraft>,
+    question: Option<Mode>,
+    /// The figure as the last model saw it: its name, tree and the bound instance's scale.
+    tree: Tree,
+    name: String,
+    scale: f64,
+    parents: Vec<Option<usize>>,
+    key: Key,
+    model: Arc<Model>,
+    version: u64,
+    /// The serial of the last session frame handed to the stage (apart from the stage tools' own).
+    serial: u64,
+}
+
+/// The registry commands the builder answers while Build is active.
+pub fn handles(id: CommandId) -> bool {
+    use CommandId as C;
+    matches!(id, C::SplitSegment | C::UnsplitSegment | C::DeleteSingleSegment | C::DeleteSegment | C::MirrorSegment | C::MirrorSegmentVertical
+        | C::MirrorBranch | C::MirrorBranchVertical | C::OriginSegment | C::DuplicateSegment | C::DuplicateBranch | C::SegmentOrderFront
+        | C::SegmentOrderUp | C::SegmentOrderDown | C::SegmentOrderBack | C::CopyBuilderAppearance | C::PasteBuilderAppearance
+        | C::ToggleBuilderBranch | C::ToggleBuilderSnap | C::BuilderHighlight | C::BuilderStaticHandles | C::BuilderCanvasColor
+        | C::ToolLine | C::ToolCircle | C::ToolPolygon | C::ToolRig | C::FinishPolygon)
+}
+
+/// The everyday command a Build command stands for while building (Delete deletes the part, Ctrl+D duplicates it).
+pub fn in_build(id: CommandId) -> CommandId {
+    match id {
+        CommandId::Delete => CommandId::DeleteSingleSegment,
+        CommandId::Duplicate => CommandId::DuplicateSegment,
+        CommandId::Mirror => CommandId::MirrorSegment,
+        CommandId::MirrorVertical => CommandId::MirrorSegmentVertical,
+        other => other,
+    }
+}
+
+fn object(pairs: &[(&str, Value)]) -> Value {
+    let mut out = Obj::new();
+    for (key, value) in pairs { out.set(*key, value.clone()); }
+    Value::object(out)
+}
+
+fn number(value: Option<&Value>) -> Option<f64> {
+    value.and_then(Value::as_f64).filter(|n| n.is_finite())
+}
+
+fn point(p: [f64; 2]) -> Value {
+    object(&[("x", Value::Num(p[0])), ("y", Value::Num(p[1]))])
+}
+
+/// `strokeSegments(points, scale)`: the parts a stroke through `points` adds, each with its length and angle in the
+/// figure's own units. The arithmetic is V8's (`styk-math`): the values are stored in the document.
+pub fn stroke_segments(points: &[[f64; 2]], scale: f64, kind: &str) -> Result<Vec<Value>, Msg> {
+    if !scale.is_finite() || scale.abs() < 1e-8 {
+        return Err(Msg::new("errors.builderConstruction.setANonzeroFigureScaleBeforeDrawing"));
+    }
+    let start = points.first().copied().unwrap_or([0.0, 0.0]);
+    Ok(points.windows(2).map(|pair| {
+        let (a, b) = (pair[0], pair[1]);
+        let length = styk_math::hypot(b[0] - a[0], b[1] - a[1]) / scale.abs();
+        let angle = styk_math::atan2(b[1] - a[1], b[0] - a[0]) - if scale < 0.0 { std::f64::consts::PI } else { 0.0 };
+        object(&[("type", Value::str(kind)), ("length", Value::Num(length)), ("angle", Value::Num(angle)), ("start", point(start))])
+    }).collect())
+}
+
+impl Builder {
+    pub fn active(&self) -> bool {
+        self.bound.is_some()
+    }
+    pub fn tool(&self) -> Tool {
+        self.tool
+    }
+    pub fn aids(&self) -> Aids {
+        self.aids
+    }
+    /// The whole-branch scope Properties' style edits follow.
+    pub fn branch(&self) -> bool {
+        self.bound.is_some() && self.aids.branch
+    }
+    pub fn model(&self) -> &Arc<Model> {
+        &self.model
+    }
+    /// Bumps whenever the model changes: a view runs again only then.
+    /// A new serial for a session frame handed to the stage.
+    pub fn next_serial(&mut self) -> u64 {
+        self.serial = self.serial.wrapping_add(1);
+        (1 << 40) + self.serial
+    }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+    /// The bound instance, whose joints the stage hands back in [`Shown`].
+    pub fn bound_uid(&self) -> Option<u32> {
+        self.bound.as_ref().and_then(|bound| bound.uid)
+    }
+    /// Whether a press on the stage is the builder's (a construction tool, or a draft open).
+    pub fn takes_pointer(&self) -> bool {
+        self.bound.is_some() && (self.tool.constructs() || self.chain.is_some() || self.polygon.is_some())
+    }
+    /// Whether a drag is under way (the stage's tool switches wait for it).
+    pub fn dragging(&self) -> bool {
+        self.gesture.is_some()
+    }
+    /// A chain or polygon draft is open: Enter, Escape and Backspace are its.
+    pub fn drafting(&self) -> bool {
+        self.chain.is_some() || self.polygon.is_some()
+    }
+
+    fn dirty(&mut self) {
+        self.key = Key::default();
+    }
+
+    /// Runs one Build event.
+    pub fn event(&mut self, event: Event, documents: &mut Documents, session: &mut answers::Session) -> Result<Outcome, Msg> {
+        let mut outcome = Outcome::default();
+        match event {
+            Event::Enter => self.enter(documents, session, &mut outcome)?,
+            Event::RequestExit => self.request_exit(documents, &mut outcome),
+            Event::Answer(answer) => self.answer(answer, documents, session, &mut outcome)?,
+            Event::Tool(tool) => {
+                if self.gesture.is_some() { return Ok(outcome); }
+                self.cancel_drafts();
+                self.tool = tool;
+                outcome.stage_tool = Some(if tool == Tool::Hand { crate::stage::Tool::Hand } else { crate::stage::Tool::Select });
+            }
+            Event::RigMode(mode) => self.rig_mode = mode,
+            Event::Toggle(aid) => self.toggle(aid),
+            Event::Select { index, toggle } => {
+                let uid = self.instance(documents)?;
+                self.selected_fill = None;
+                let method = if toggle { "toggleSegment" } else { "select" };
+                let args = if toggle { vec![Value::Num(f64::from(uid)), Value::Num(index as f64)] } else { vec![Value::Num(f64::from(uid)), Value::Num(index as f64), object(&[])] };
+                self.call(documents, method, &args, session)?;
+            }
+            Event::SelectBranch(index) => {
+                let uid = self.instance(documents)?;
+                self.selected_fill = None;
+                self.call(documents, "selectBranch", &[Value::Num(f64::from(uid)), Value::Num(index as f64)], session)?;
+            }
+            Event::SelectFill(index) => {
+                let uid = self.instance(documents)?;
+                self.call(documents, "selectPolygon", &[Value::Num(f64::from(uid)), Value::Num(index as f64)], session)?;
+                self.selected_fill = Some(index);
+            }
+            Event::Fold(index) => {
+                if let Some(row) = self.tree.rows.iter().find(|row| row.index == index) {
+                    let id = row.id.to_bits();
+                    if !self.folded.remove(&id) { self.folded.insert(id); }
+                    self.folds += 1;
+                }
+            }
+            Event::Rename(name) => {
+                let name = name.trim();
+                if name.is_empty() || name == self.name { return Ok(outcome); }
+                let name: String = name.chars().take(255).collect();
+                self.instance(documents)?;
+                self.call(documents, "updateFigureStyle", &[object(&[("name", Value::str(&name))])], session)?;
+                outcome.edited = true;
+            }
+            Event::Reparent { dragged, target, zone } => {
+                let segments = self.segments(documents);
+                let Some((parent, before)) = structure::drop_plan(&segments, dragged, target, zone) else { return Ok(outcome); };
+                let id = number(segments[dragged].get("segment_id")).unwrap_or(0.0);
+                self.instance(documents)?;
+                let mut options = vec![("parentId", Value::Num(parent))];
+                if let Some(before) = before { options.push(("beforeId", Value::Num(before))); }
+                self.call(documents, "moveBuilderSegment", &[Value::Num(id), object(&options)], session)?;
+                outcome.edited = true;
+            }
+            Event::Finish => {
+                if self.chain.is_some() { self.finish_chain(documents, session, &mut outcome)?; }
+                else if self.polygon.is_some() { self.finish_polygon(documents, session, &mut outcome)?; }
+            }
+            Event::Cancel => self.cancel_drafts(),
+            Event::Back => {
+                if let Some(chain) = &mut self.chain {
+                    if chain.points.len() > 1 { chain.points.pop(); } else { self.chain = None; }
+                } else if let Some(polygon) = &mut self.polygon {
+                    polygon.handles.pop();
+                    polygon.points.pop();
+                    if polygon.handles.is_empty() { self.polygon = None; }
+                }
+            }
+        }
+        self.dirty();
+        Ok(outcome)
+    }
+
+    fn toggle(&mut self, aid: Aid) {
+        let aids = &mut self.aids;
+        match aid {
+            Aid::Snap => aids.snap = !aids.snap,
+            Aid::Branch => aids.branch = !aids.branch,
+            Aid::StaticHandles => aids.static_handles = !aids.static_handles,
+            Aid::Highlight => aids.highlight = !aids.highlight,
+            Aid::Construction => aids.construction = !aids.construction,
+            Aid::Timeline => aids.timeline = !aids.timeline,
+        }
+    }
+
+    fn call(&self, documents: &mut Documents, method: &str, args: &[Value], session: &mut answers::Session) -> Result<Value, Msg> {
+        let document = self.bound.as_ref().map(|bound| bound.document).or_else(|| documents.active().map(|document| document.id())).ok_or_else(|| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?;
+        answers::call(documents, document, method, args, session)
+    }
+
+    /// The bound instance, selected if it is not: a Structure row or a tool acts on it.
+    fn instance(&self, documents: &mut Documents) -> Result<u32, Msg> {
+        self.bound.as_ref().and_then(|bound| bound.uid).filter(|_| documents.active().is_some()).ok_or_else(|| Msg::new("app.selectAFigureFirst"))
+    }
+
+    /// The bound definition's parts, as the session holds them now.
+    fn segments(&self, documents: &Documents) -> Vec<Value> {
+        let Some(type_id) = self.bound.as_ref().and_then(|bound| bound.type_id) else { return Vec::new(); };
+        documents.active().and_then(|document| document.records().ok()).and_then(|records| definition(records, type_id))
+            .and_then(|figure| figure.get("segments").and_then(Value::elements).map(|items| items.iter().collect())).unwrap_or_default()
+    }
+
+    // ---- Entering and leaving -------------------------------------------------------------------------------------
+
+    /// `enter`: binds to the selected figure (edit) or to the next one drawn (create).
+    fn enter(&mut self, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        if self.bound.is_some() { return Ok(()); }
+        let document = documents.active().ok_or_else(|| Msg::new("app.selectAFigureFirst"))?;
+        let view = document.view().map_err(|_| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?;
+        let (id, lineage, undo, newest) = (document.id(), document.lineage(), view.history.undo, view.history.newest);
+        let selected = view.selection.uid;
+        let records = document.records().map_err(|_| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?;
+        let known: Vec<u32> = records.get("figure_types").and_then(Value::elements).map(|figures| figures.iter().filter_map(|figure| number(figure.get("figure_type_id")).map(|id| id as u32)).collect()).unwrap_or_default();
+        let frame = document.frame_records_ready().or_else(|| document.frame_records().ok());
+        let instance = selected.and_then(|uid| frame.as_ref().and_then(|frame| object_of(frame, uid)).map(|object| (uid, object)));
+        // Movieclips and drawing cels are not built here.
+        let editable = instance.as_ref().and_then(|(uid, object)| {
+            let type_id = number(object.get("figure_type_id"))? as u32;
+            let figure = definition(records, type_id)?;
+            let plain = figure.get("movieclip").is_none_or(|clip| !clip.truthy()) && figure.path(&["_styk", "drawing"]).is_none();
+            plain.then_some((*uid, type_id))
+        });
+        self.bound = Some(match editable {
+            Some((uid, type_id)) => Bound { document: id, lineage, mode: Mode::Edit, type_id: Some(type_id), uid: Some(uid), undo, newest, known },
+            None => Bound { document: id, lineage, mode: Mode::Create, type_id: None, uid: None, undo, newest, known },
+        });
+        let edit = editable.is_some();
+        if !edit && selected.is_some() {
+            answers::call(documents, id, "select", &[Value::Null, Value::Num(-1.0), object(&[])], session)?;
+        }
+        self.tool = if edit { Tool::Rig } else { Tool::Line };
+        self.cancel_drafts();
+        self.selected_fill = None;
+        self.question = None;
+        outcome.entered = true;
+        outcome.stage_tool = Some(crate::stage::Tool::Select);
+        let name = editable.and_then(|(_, type_id)| definition(records_of(documents)?, type_id)).and_then(|figure| figure.get("name").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+        outcome.notice = Some(if edit {
+            Msg::new("builderMode.buildingFigure").with("name", if name.is_empty() { Label::Msg(Msg::new("vfxInspector.figure")) } else { Label::plain(name) })
+        } else {
+            Msg::new("builderMode.newFigureDrawALineOrCircleTo")
+        });
+        Ok(())
+    }
+
+    /// Whether anything was recorded since the session began.
+    fn changed(&self, documents: &Documents) -> bool {
+        let Some(bound) = &self.bound else { return false };
+        documents.get(bound.document).and_then(|document| document.view().ok()).is_some_and(|view| view.history.undo != bound.undo || view.history.newest != bound.newest)
+    }
+
+    /// The document the session is bound to is gone or was replaced: the session ends at once.
+    fn stale(&self, documents: &Documents) -> bool {
+        self.bound.as_ref().is_some_and(|bound| documents.get(bound.document).is_none_or(|document| document.lineage() != bound.lineage))
+    }
+
+    /// `requestExit`: unchanged, it ends; changed, it asks.
+    fn request_exit(&mut self, documents: &Documents, outcome: &mut Outcome) {
+        let Some(bound) = &self.bound else { outcome.left = true; return };
+        if self.stale(documents) || !self.changed(documents) {
+            self.leave(outcome);
+            return;
+        }
+        self.question = Some(bound.mode);
+    }
+
+    fn answer(&mut self, answer: Exit, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        self.question = None;
+        let Some(bound) = self.bound.clone() else { return Ok(()) };
+        match answer {
+            Exit::KeepEditing => return Ok(()),
+            Exit::Keep => {
+                outcome.notice = Some(Msg::new(if bound.mode == Mode::Edit { "builderMode.figureUpdated" } else { "builderMode.addTheFigureToTheCurrentFrame" }));
+                if bound.mode == Mode::Create { outcome.notice = None; }
+            }
+            Exit::Discard => {
+                // Undo every entry recorded since the session began; they move to the redo stack, so a discard can be
+                // taken back. The history has a ceiling: at most as many steps as it held more than at the start.
+                let steps = documents.get(bound.document).and_then(|document| document.view().ok()).map_or(0, |view| view.history.undo.saturating_sub(bound.undo));
+                for _ in 0..steps {
+                    match documents.undo(bound.document) {
+                        Ok(answer) => { session.take(answer)?; }
+                        Err(error) => return Err(Msg::owned(error.message_key().to_owned())),
+                    }
+                }
+                outcome.edited = steps > 0;
+                outcome.notice = Some(Msg::new("builderMode.builderChangesDiscarded"));
+            }
+        }
+        self.leave(outcome);
+        Ok(())
+    }
+
+    /// `leave`: the drafts end, the tool returns, the workspace goes back to Animate.
+    fn leave(&mut self, outcome: &mut Outcome) {
+        self.bound = None;
+        self.gesture = None;
+        self.cancel_drafts();
+        self.question = None;
+        self.selected_fill = None;
+        self.aids.branch = false;
+        self.tool = Tool::Rig;
+        outcome.left = true;
+        outcome.stage_tool = Some(crate::stage::Tool::Select);
+    }
+
+    fn cancel_drafts(&mut self) {
+        self.chain = None;
+        self.polygon = None;
+    }
+
+    /// The document changed under the session: a replaced document ends it, a create session adopts the first new
+    /// figure, a frame change cancels drafts.
+    pub fn sync(&mut self, documents: &Documents) -> Outcome {
+        let mut outcome = Outcome::default();
+        if self.bound.is_none() { return outcome; }
+        if self.stale(documents) {
+            self.leave(&mut outcome);
+            self.dirty();
+            return outcome;
+        }
+        let Some(document) = documents.active() else { return outcome };
+        let Ok(view) = document.view() else { return outcome };
+        let selected = view.selection.uid;
+        let bound = self.bound.as_mut().expect("checked above");
+        if bound.mode == Mode::Create && bound.type_id.is_none() && let Some(uid) = selected {
+            // The first figure drawn in a create session is a definition that did not exist when it began.
+            let fresh = document.records().ok().and_then(|records| records.get("figure_types").and_then(Value::elements).and_then(|figures| figures.iter()
+                .filter_map(|figure| number(figure.get("figure_type_id")).map(|id| id as u32)).filter(|id| !bound.known.contains(id)).max()));
+            if let Some(type_id) = fresh {
+                bound.type_id = Some(type_id);
+                bound.uid = Some(uid);
+                self.dirty();
+            }
+        } else if bound.type_id.is_some() && let Some(uid) = selected && Some(uid) != bound.uid {
+            // Another instance of the same definition is selected: it becomes the one the tools act on.
+            let same = document.frame_records_ready().and_then(|frame| object_of(&frame, uid)).and_then(|object| number(object.get("figure_type_id"))).map(|id| id as u32) == bound.type_id;
+            if same { bound.uid = Some(uid); self.dirty(); }
+        }
+        outcome
+    }
+
+    // ---- Registry commands --------------------------------------------------------------------------------------
+
+    /// A registry command while Build is active.
+    pub fn run(&mut self, id: CommandId, shift: bool, documents: &mut Documents, session: &mut answers::Session) -> Result<Outcome, Msg> {
+        use CommandId as C;
+        let mut outcome = Outcome::default();
+        let branch = self.aids.branch || shift;
+        let joint = documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
+        let need_joint = || if joint < 0 { Err(Msg::new("app.selectASegmentOrBranchToDelete")) } else { Ok(()) };
+        let edit = |builder: &Self, documents: &mut Documents, session: &mut answers::Session, method: &str, args: &[Value]| -> Result<(), Msg> {
+            builder.instance(documents)?;
+            builder.call(documents, method, args, session).map(drop)
+        };
+        match id {
+            C::ToolLine => return self.event(Event::Tool(Tool::Line), documents, session),
+            C::ToolCircle => return self.event(Event::Tool(Tool::Circle), documents, session),
+            C::ToolPolygon => return self.event(Event::Tool(Tool::Polygon), documents, session),
+            C::ToolRig => return self.event(Event::Tool(Tool::Rig), documents, session),
+            C::ToggleBuilderBranch => self.toggle(Aid::Branch),
+            C::ToggleBuilderSnap => self.toggle(Aid::Snap),
+            C::BuilderHighlight => self.toggle(Aid::Highlight),
+            C::BuilderStaticHandles => self.toggle(Aid::StaticHandles),
+            C::BuilderCanvasColor => self.toggle(Aid::Construction),
+            C::FinishPolygon => return self.event(Event::Finish, documents, session),
+            C::SplitSegment => { need_joint()?; edit(self, documents, session, "splitBuilderSegments", &[object(&[("branch", Value::Bool(branch)), ("fraction", Value::Num(0.5))])])?; }
+            C::UnsplitSegment => { need_joint()?; edit(self, documents, session, "unsplitSegment", &[])?; }
+            C::DeleteSingleSegment if branch => return self.run(C::DeleteSegment, false, documents, session),
+            C::DeleteSingleSegment => { need_joint()?; edit(self, documents, session, "deleteSingleSegment", &[])?; }
+            C::DeleteSegment => { need_joint()?; edit(self, documents, session, "deleteSegment", &[object(&[("branch", Value::Bool(true))])])?; }
+            C::MirrorSegment | C::MirrorSegmentVertical | C::MirrorBranch | C::MirrorBranchVertical => {
+                need_joint()?;
+                let axis = Value::str(if matches!(id, C::MirrorSegmentVertical | C::MirrorBranchVertical) { "vertical" } else { "horizontal" });
+                let whole = branch || matches!(id, C::MirrorBranch | C::MirrorBranchVertical);
+                edit(self, documents, session, "mirrorSegment", &[axis, object(&[("branch", Value::Bool(whole))])])?;
+            }
+            C::OriginSegment => { need_joint()?; edit(self, documents, session, "setOrigin", &[])?; }
+            C::DuplicateSegment | C::DuplicateBranch => {
+                // Today's placement step (a copy following the pointer to a parent joint) is not built: the copy hangs
+                // from the source's own parent, as `duplicateSegment` places it by default.
+                need_joint()?;
+                let method = if branch || id == C::DuplicateBranch { "duplicateSegmentBranch" } else { "duplicateSegment" };
+                edit(self, documents, session, method, &[object(&[])])?;
+            }
+            C::SegmentOrderFront | C::SegmentOrderUp | C::SegmentOrderDown | C::SegmentOrderBack => {
+                let direction = match id { C::SegmentOrderFront => "front", C::SegmentOrderUp => "up", C::SegmentOrderDown => "down", _ => "back" };
+                let target = match self.selected_fill {
+                    Some(index) => object(&[("kind", Value::str("polygon")), ("index", Value::Num(index as f64))]),
+                    None => { need_joint()?; object(&[("kind", Value::str("segment")), ("index", Value::Num(joint as f64))]) }
+                };
+                edit(self, documents, session, "moveBuilderOrder", &[target, Value::str(direction), object(&[("branch", Value::Bool(branch))])])?;
+            }
+            C::CopyBuilderAppearance => {
+                need_joint()?;
+                let segments = self.segments(documents);
+                let segment = segments.get(joint as usize).ok_or_else(|| Msg::new("app.selectASegmentOrBranchToDelete"))?;
+                self.appearance = Some(Appearance { color: segment.get("color_rgb").cloned().unwrap_or(Value::Null), thickness: number(segment.get("thickness")).unwrap_or(8.0) });
+                outcome.notice = Some(Msg::new("app.appearanceCopied"));
+            }
+            C::PasteBuilderAppearance => {
+                need_joint()?;
+                let appearance = self.appearance.clone().ok_or_else(|| Msg::new("app.copyAnAppearanceFirst"))?;
+                let mut style = vec![("thickness", Value::Num(appearance.thickness))];
+                if let Some(rgb) = appearance.color.numbers().filter(|rgb| rgb.len() >= 3) {
+                    let hex = format!("#{:02x}{:02x}{:02x}", rgb[0].clamp(0.0, 255.0) as u8, rgb[1].clamp(0.0, 255.0) as u8, rgb[2].clamp(0.0, 255.0) as u8);
+                    style.push(("color", Value::str(&hex)));
+                }
+                edit(self, documents, session, "updateBuilderSegmentStyle", &[object(&style), object(&[("branch", Value::Bool(branch))])])?;
+                outcome.notice = Some(Msg::new("app.appearancePasted"));
+            }
+            _ => return Ok(outcome),
+        }
+        if !matches!(id, C::ToggleBuilderBranch | C::ToggleBuilderSnap | C::BuilderHighlight | C::BuilderStaticHandles | C::BuilderCanvasColor | C::CopyBuilderAppearance) {
+            outcome.edited = true;
+            if matches!(id, C::DeleteSingleSegment | C::DeleteSegment) { self.selected_fill = None; }
+        }
+        self.dirty();
+        Ok(outcome)
+    }
+
+    // ---- The stage ------------------------------------------------------------------------------------------------
+
+    /// A press, move or release on the stage at `at` (document units) with a construction tool.
+    pub fn pointer(&mut self, phase: Phase, at: [f64; 2], modifiers: Modifiers, shown: &Shown, documents: &mut Documents, session: &mut answers::Session) -> Result<Outcome, Msg> {
+        let mut outcome = Outcome::default();
+        if self.bound.is_none() || !at.iter().all(|v| v.is_finite()) { return Ok(outcome); }
+        let bypass = modifiers.contains(Modifiers::ALT) || !self.aids.snap;
+        let radius = shown.radius(8.0);
+        let result = match phase {
+            Phase::Cancel => { self.abort(documents, session, &mut outcome); Ok(()) }
+            Phase::Down => self.press(at, modifiers, shown, documents, session, &mut outcome),
+            Phase::Move => {
+                match &mut self.gesture {
+                    Some(Gesture::Stroke { start, current, snapped, index, .. }) => {
+                        let snap = index.snap(at, radius, Some(*start), bypass);
+                        *current = snap.at;
+                        *snapped = snap.kind.map(|_| snap);
+                        self.version += 1;
+                    }
+                    Some(Gesture::Rig { begun, origin, index, .. }) => {
+                        let snap = index.snap(at, radius, Some(*origin), bypass);
+                        if !*begun {
+                            let mut begin = Obj::new();
+                            begin.set("reposition", Value::Bool(self.rig_mode == RigMode::Move));
+                            self.call(documents, "beginRigDrag", &[Value::object(begin)], session)?;
+                            if let Some(Gesture::Rig { begun, .. }) = &mut self.gesture { *begun = true; }
+                        }
+                        let options = object(&[("reposition", Value::Bool(self.rig_mode == RigMode::Move)), ("stretch", Value::Bool(modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META))), ("isolate", Value::Bool(false))]);
+                        self.call(documents, "editRigJoint", &[Value::Num(snap.at[0]), Value::Num(snap.at[1]), options], session)?;
+                        if let Some(Gesture::Rig { .. }) = &self.gesture { self.preview_snap(snap); }
+                        outcome.picture = Picture::Session;
+                    }
+                    None => {
+                        if let Some(chain) = &mut self.chain {
+                            let last = *chain.points.last().expect("a chain has its start");
+                            let snap = chain.index.snap(at, radius, Some(last), bypass);
+                            chain.current = snap.at;
+                            self.version += 1;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Phase::Up => self.release(documents, session, &mut outcome),
+        };
+        if let Err(message) = result {
+            self.abort(documents, session, &mut outcome);
+            return Err(message);
+        }
+        self.dirty();
+        Ok(outcome)
+    }
+
+    fn preview_snap(&mut self, _snap: snap::Snapped) {
+        self.version += 1;
+    }
+
+    /// The index of a gesture's snapping: every joint and part of the bound instance, but those of `excluded`.
+    fn index(&self, shown: &Shown, excluded: &[usize]) -> snap::Index {
+        let joints = shown.joints.iter().filter(|j| j.joint < 0 || !excluded.contains(&(j.joint as usize))).map(|j| j.at);
+        let segments = self.parents.iter().enumerate().filter(|(index, _)| !excluded.contains(index)).filter_map(|(index, parent)| {
+            let end = shown.at(index as i32)?;
+            let start = shown.at(parent.map_or(-1, |p| p as i32))?;
+            Some((start, end))
+        });
+        snap::Index::new(joints, segments)
+    }
+
+    fn press(&mut self, at: [f64; 2], modifiers: Modifiers, shown: &Shown, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        let selected = documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
+        let uid = shown.uid.filter(|uid| Some(*uid) == self.bound_uid());
+        match self.tool {
+            Tool::Rig => {
+                let Some(uid) = uid else { return Ok(()) };
+                // A joint under the press, else the part whose body is under it.
+                let hit = shown.nearest(at, shown.radius(8.0), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown));
+                let Some(joint) = hit else { return Ok(()) };
+                self.selected_fill = None;
+                let toggle = modifiers.contains(Modifiers::SHIFT);
+                if toggle {
+                    self.call(documents, "toggleSegment", &[Value::Num(f64::from(uid)), Value::Num(joint as f64)], session)?;
+                    return Ok(());
+                }
+                self.call(documents, "select", &[Value::Num(f64::from(uid)), Value::Num(joint as f64), object(&[])], session)?;
+                let start = shown.at(joint as i32).unwrap_or(at);
+                let origin = shown.at(self.parents.get(joint).copied().flatten().map_or(-1, |p| p as i32)).unwrap_or(start);
+                let excluded = structure::branch(&self.segments(documents), joint);
+                let index = self.index(shown, &excluded);
+                self.gesture = Some(Gesture::Rig { joint, begun: false, start, origin, index });
+            }
+            Tool::Line | Tool::Circle => {
+                let (start, _) = self.start(at, selected, shown, uid, documents, session)?;
+                let index = self.index(shown, &[]);
+                self.gesture = Some(Gesture::Stroke { circle: self.tool == Tool::Circle, start, current: start, snapped: None, index });
+            }
+            Tool::Chain => {
+                if let Some(chain) = &mut self.chain {
+                    let count = self.tree.parts + chain.points.len();
+                    if count > 30_000 { return Err(Msg::new("errors.builderConstruction.figureSegmentCapacityReachedFinishOrShortenThe")); }
+                    let last = *chain.points.last().expect("a chain has its start");
+                    let snap = chain.index.snap(at, shown.radius(8.0), Some(last), modifiers.contains(Modifiers::ALT) || !self.aids.snap);
+                    if ((snap.at[0] - last[0]).powi(2) + (snap.at[1] - last[1]).powi(2)).sqrt() > shown.radius(1.0) {
+                        chain.points.push(snap.at);
+                    }
+                    chain.current = snap.at;
+                } else {
+                    let (start, parent) = self.start(at, selected, shown, uid, documents, session)?;
+                    let index = self.index(shown, &[]);
+                    self.chain = Some(Chain { points: vec![start], parent, current: start, index });
+                }
+            }
+            Tool::Polygon => {
+                let hit = uid.and(shown.nearest(at, shown.radius(10.0), false));
+                let Some(hit) = hit else {
+                    if self.polygon.is_none() { return Err(Msg::new("app.chooseAFigureJointToBeginAPolygon")); }
+                    return Ok(());
+                };
+                let id = if hit.joint < 0 { 0.0 } else { self.segment_id(documents, hit.joint as usize) };
+                let draft = self.polygon.get_or_insert_with(|| PolygonDraft { handles: Vec::new(), points: Vec::new() });
+                // A click on the first joint again closes the outline.
+                if draft.handles.len() >= 3 && draft.handles.first() == Some(&id) {
+                    return self.finish_polygon(documents, session, outcome);
+                }
+                if draft.handles.last() != Some(&id) {
+                    draft.handles.push(id);
+                    draft.points.push(hit.at);
+                }
+            }
+            Tool::Select | Tool::Hand => {}
+        }
+        Ok(())
+    }
+
+    /// The part whose drawn line passes within 6 screen pixels of `at` (its end joint is what a drag moves).
+    fn part_at(&self, at: [f64; 2], shown: &Shown) -> Option<usize> {
+        let reach = shown.radius(6.0);
+        let mut best = None;
+        let mut distance = reach;
+        for (index, parent) in self.parents.iter().enumerate() {
+            let (Some(b), Some(a)) = (shown.at(index as i32), shown.at(parent.map_or(-1, |p| p as i32))) else { continue };
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let length = dx * dx + dy * dy;
+            let t = if length > 0.0 { (((at[0] - a[0]) * dx + (at[1] - a[1]) * dy) / length).clamp(0.0, 1.0) } else { 0.0 };
+            let d = ((at[0] - a[0] - t * dx).powi(2) + (at[1] - a[1] - t * dy).powi(2)).sqrt();
+            if d <= distance { distance = d; best = Some(index); }
+        }
+        best
+    }
+
+    fn segment_id(&self, documents: &Documents, index: usize) -> f64 {
+        self.segments(documents).get(index).and_then(|segment| number(segment.get("segment_id"))).unwrap_or(0.0)
+    }
+
+    /// `construction.start(p)`: a stroke starts at the selected joint when the press is near it, else at the joint
+    /// under the press (which becomes selected), else at the selected joint (or the origin). With no figure yet it
+    /// starts where the press is. Answers the start and its parent's segment id.
+    fn start(&mut self, at: [f64; 2], selected: i64, shown: &Shown, uid: Option<u32>, documents: &mut Documents, session: &mut answers::Session) -> Result<([f64; 2], f64), Msg> {
+        let Some(uid) = uid else { return Ok((at, 0.0)) };
+        let radius = shown.radius(10.0);
+        let selected_at = (selected >= 0).then(|| shown.at(selected as i32)).flatten();
+        let mut joint = selected;
+        if selected_at.is_none_or(|p| ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)).sqrt() > radius)
+            && let Some(hit) = shown.nearest(at, radius, true)
+        {
+            joint = i64::from(hit.joint);
+        }
+        if joint != selected || documents.active().and_then(|document| document.view().ok()).and_then(|view| view.selection.uid) != Some(uid) {
+            self.call(documents, "select", &[Value::Num(f64::from(uid)), Value::Num(joint as f64), object(&[])], session)?;
+        }
+        let parent = if joint >= 0 { self.segment_id(documents, joint as usize) } else { 0.0 };
+        Ok((shown.at(joint.max(-1) as i32).or_else(|| shown.at(-1)).unwrap_or(at), parent))
+    }
+
+    fn release(&mut self, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        match self.gesture.take() {
+            Some(Gesture::Stroke { circle, start, current, .. }) => {
+                if ((current[0] - start[0]).powi(2) + (current[1] - start[1]).powi(2)).sqrt() > 1.0 {
+                    let mut spec = stroke_segments(&[start, current], self.scale, if circle { "circle" } else { "line" })?.remove(0);
+                    if let Some(spec) = spec.make_obj() { spec.set("type", Value::str(if circle { "circle" } else { "line" })); }
+                    self.call(documents, "addSegment", &[spec], session)?;
+                    outcome.notice = Some(Msg::new("app.segmentAdded"));
+                    outcome.edited = true;
+                }
+            }
+            Some(Gesture::Rig { begun, .. }) => {
+                if begun {
+                    outcome.picture = Picture::Release;
+                    self.call(documents, "commitDrag", &[], session)?;
+                    outcome.edited = true;
+                }
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// The press ended without a release, or a call failed: the drag is undone.
+    pub fn abort(&mut self, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) {
+        if let Some(Gesture::Rig { begun: true, .. }) = self.gesture.take() {
+            let _ = self.call(documents, "cancelDrag", &[], session);
+            outcome.picture = Picture::Drop;
+        }
+    }
+
+    fn finish_chain(&mut self, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        let Some(chain) = self.chain.take() else { return Ok(()) };
+        if chain.points.len() < 2 { self.chain = Some(chain); return Ok(()); }
+        let mut specs = stroke_segments(&chain.points, self.scale, "line")?;
+        if let Some(first) = specs.first_mut().and_then(Value::make_obj) { first.set("parentId", Value::Num(chain.parent)); }
+        self.call(documents, "addSegments", &[Value::array(specs)], session)?;
+        outcome.edited = true;
+        Ok(())
+    }
+
+    fn finish_polygon(&mut self, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        let Some(draft) = self.polygon.take() else { return Ok(()) };
+        if draft.handles.len() < 3 { self.polygon = Some(draft); return Ok(()); }
+        let uid = self.instance(documents)?;
+        self.call(documents, "select", &[Value::Num(f64::from(uid)), Value::Num(-1.0), object(&[])], session)?;
+        self.call(documents, "addPolygon", &[Value::nums(&draft.handles), object(&[("color", Value::nums(&[43.0, 43.0, 43.0]))])], session)?;
+        outcome.edited = true;
+        Ok(())
+    }
+
+    // ---- The model ------------------------------------------------------------------------------------------------
+
+    /// Builds the model again when the document, the selection or the builder's own state changed. Cheap otherwise.
+    pub fn refresh(&mut self, documents: &Documents) {
+        let document = documents.active();
+        let view = document.and_then(|document| document.view().ok());
+        let key = Key {
+            document: document.map(|document| (document.id(), document.revision())),
+            selection: view.as_ref().map(|view| (view.selection.uid, view.selection.joint)),
+            folds: self.folds,
+            fill: self.selected_fill,
+            bound: self.bound.as_ref().map(|bound| bound.uid),
+        };
+        if key == self.key && self.model.active == self.bound.is_some() && !self.preview_changed() { return; }
+        let figure_changed = key.document != self.key.document || key.folds != self.key.folds || key.selection != self.key.selection || key.fill != self.key.fill || key.bound != self.key.bound;
+        self.key = key;
+        let selected = view.as_ref().map_or(-1, |view| view.selection.joint);
+        let selected = usize::try_from(selected).ok();
+        if figure_changed {
+            let figure = self.bound.as_ref().and_then(|bound| bound.type_id).and_then(|type_id| document.and_then(|document| document.records().ok()).and_then(|records| definition(records, type_id)));
+            match &figure {
+                Some(figure) => {
+                    self.tree = structure::tree(figure, &self.folded, selected, self.selected_fill);
+                    self.name = figure.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let segments: Vec<Value> = figure.get("segments").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
+                    self.parents = structure::parents(&segments);
+                }
+                None => {
+                    self.tree = Tree::default();
+                    self.name.clear();
+                    self.parents.clear();
+                }
+            }
+            self.scale = self.bound_uid().and_then(|uid| document.and_then(|document| document.frame_records_ready()).and_then(|frame| object_of(&frame, uid)))
+                .and_then(|object| number(object.get("scale"))).unwrap_or(1.0);
+        }
+        let model = self.build(selected, documents);
+        if *self.model != model {
+            self.model = Arc::new(model);
+            self.version += 1;
+        }
+    }
+
+    fn preview_changed(&self) -> bool {
+        // The gesture's and drafts' preview is rebuilt every refresh while one is open: they move with the pointer.
+        self.gesture.is_some() || self.chain.is_some() || self.polygon.is_some() || self.question.is_some() != self.model.question.is_some()
+            || self.tool != self.model.tool || self.aids != self.model.aids || self.rig_mode != self.model.rig_mode || self.appearance.is_some() != self.model.can_paste
+    }
+
+    fn build(&self, selected: Option<usize>, documents: &Documents) -> Model {
+        let Some(bound) = &self.bound else {
+            return Model { tool: self.tool, rig_mode: self.rig_mode, aids: self.aids, ..Model::default() };
+        };
+        let started = bound.type_id.is_some();
+        let empty = if !started {
+            Some(Msg::new("builderOutliner.pickLineOrCircleInTheToolBar"))
+        } else if bound.uid.is_none() {
+            Some(Msg::new("builderOutliner.noInstanceInThisFrame"))
+        } else { None };
+        let hint = match self.tool {
+            Tool::Line | Tool::Circle => {
+                let circle = self.tool == Tool::Circle;
+                Some(Hint {
+                    icon: if circle { "circle" } else { "line" },
+                    title: Msg::new(if started { "app.dragFromAJoint" } else { "app.dragOnTheCanvas" }),
+                    message: Msg::new(match (started, circle) { (true, false) => "app.toAddALine", (true, true) => "app.toAddACircle", (false, false) => "app.toDrawTheFigureSFirstLine", (false, true) => "app.toDrawTheFigureSFirstCircle" }),
+                })
+            }
+            Tool::Chain => Some(Hint { icon: "builder-chain", title: Msg::new("app.clickToAddPoints"), message: Msg::new("app.enterFinishesBackspaceRemovesTheLast") }),
+            Tool::Polygon => Some(Hint { icon: "polygon", title: Msg::new("app.clickJointsToTrace"), message: Msg::new("app.shiftClickAnAreaToFillEnterFinishes") }),
+            _ => None,
+        };
+        let draft = if let Some(chain) = &self.chain {
+            Some(Draft { polygon: false, count: Msg::new("builderConstruction.links").with("value", chain.points.len().saturating_sub(1)), can_finish: chain.points.len() >= 2 })
+        } else {
+            self.polygon.as_ref().map(|polygon| Draft { polygon: true, count: Msg::new("app.joints").with("count", polygon.handles.len()), can_finish: polygon.handles.len() >= 3 })
+        };
+        Model {
+            active: true,
+            mode: Some(bound.mode),
+            name: self.name.clone(),
+            tree: self.tree.clone(),
+            empty,
+            tool: self.tool,
+            rig_mode: self.rig_mode,
+            aids: self.aids,
+            hint,
+            draft,
+            preview: self.preview(selected, documents),
+            question: self.question.map(|mode| Question { mode, name: if self.name.is_empty() { Label::Msg(Msg::new("vfxInspector.figure")) } else { Label::plain(self.name.as_str()) } }),
+            selected,
+            can_paste: self.appearance.is_some(),
+        }
+    }
+
+    /// `builderStrokeAppearance`: the new part takes its parent's colour and thickness (times the figure's scale).
+    fn stroke(&self, documents: &Documents) -> Stroke {
+        let joint = documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
+        let segments = self.segments(documents);
+        let parent = usize::try_from(joint).ok().and_then(|joint| segments.get(joint));
+        let rgb = parent.and_then(|segment| segment.get("color_rgb").and_then(Value::numbers)).filter(|rgb| rgb.len() >= 3).unwrap_or_else(|| vec![48.0, 48.0, 56.0]);
+        let width = parent.and_then(|segment| number(segment.get("thickness"))).unwrap_or(8.0) * self.scale.abs();
+        Stroke { color: [rgb[0] as u8, rgb[1] as u8, rgb[2] as u8], width }
+    }
+
+    fn preview(&self, _selected: Option<usize>, documents: &Documents) -> Preview {
+        let mut preview = Preview::default();
+        match &self.gesture {
+            Some(Gesture::Stroke { circle, start, current, snapped, .. }) => {
+                if *circle {
+                    let centre = [(start[0] + current[0]) / 2.0, (start[1] + current[1]) / 2.0];
+                    preview.circle = Some((centre, ((current[0] - start[0]).powi(2) + (current[1] - start[1]).powi(2)).sqrt() / 2.0));
+                } else {
+                    preview.band = Some((*start, *current));
+                }
+                preview.stroke = Some(self.stroke(documents));
+                preview.snapped = *snapped;
+            }
+            Some(Gesture::Rig { .. }) | None => {}
+        }
+        if let Some(chain) = &self.chain {
+            preview.path = chain.points.clone();
+            preview.markers = chain.points.clone();
+            preview.band = chain.points.last().map(|last| (*last, chain.current));
+            preview.stroke = Some(self.stroke(documents));
+        }
+        if let Some(polygon) = &self.polygon {
+            preview.path = polygon.points.clone();
+            preview.markers = polygon.points.clone();
+            preview.closed = polygon.points.len() >= 3;
+        }
+        preview
+    }
+}
+
+/// The definition `type_id` in the document's records.
+fn definition(records: &Value, type_id: u32) -> Option<Value> {
+    records.get("figure_types").and_then(Value::elements)?.iter().find(|figure| number(figure.get("figure_type_id")) == Some(f64::from(type_id)))
+}
+
+fn records_of(documents: &Documents) -> Option<&Value> {
+    documents.active().and_then(|document| document.records().ok())
+}
+
+/// The record of figure `uid` in a frame's records.
+fn object_of(frame: &Value, uid: u32) -> Option<Value> {
+    frame.get("objects").and_then(Value::elements)?.iter().find(|object| number(object.get("unique_id")) == Some(f64::from(uid)))
+}

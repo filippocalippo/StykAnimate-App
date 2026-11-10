@@ -86,5 +86,9 @@ pub mod identity;
 #[cfg(feature = "engine")]
 pub mod tools;
 
+/// The Build workspace: the figure and rig builder (`docs/native/build.md`).
+#[cfg(feature = "engine")]
+pub mod builder;
+
 #[cfg(feature = "engine")]
 mod file_actions;
