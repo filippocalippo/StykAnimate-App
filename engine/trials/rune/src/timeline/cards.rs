@@ -15,7 +15,8 @@ use trial_shell::look::Palette;
 const BAR: f32 = 372.0;
 const CARD: f32 = 112.0;
 
-fn card(s: &State, card: &Card, current: bool, selected: bool, hovered: bool, longest: u32, hold: Option<u32>, p: &Palette) -> El {
+#[allow(clippy::too_many_arguments)]
+fn card(s: &State, card: &Card, current: bool, selected: bool, hovered: bool, longest: u32, hold: Option<u32>, picture: Option<rune::Pixels>, p: &Palette) -> El {
     let frames = hold.unwrap_or(card.end - card.tick);
     let inbetweens = frames.saturating_sub(1);
     let thumb_w = CARD - 12.0;
@@ -36,6 +37,9 @@ fn card(s: &State, card: &Card, current: bool, selected: bool, hovered: bool, lo
                 .size(thumb_w, thumb_h)
                 .radius(8.0)
                 .fill(c(p.artboard_placeholder))
+                // The frame's picture, made by the core off the interface thread; the place stays until it lands.
+                .clip_rounded(8.0)
+                .children(picture.map(|picture| el().absolute(0.0, 0.0).size(thumb_w, thumb_h).pixels(&picture)))
                 .border(outline.0, outline.1)
                 .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                     s.timeline_ui.focused = true;
@@ -82,14 +86,21 @@ fn card(s: &State, card: &Card, current: bool, selected: bool, hovered: bool, lo
 
 fn card_menu(s: &mut State, index: usize, press: rune::PointerPress, tx: &mut Tx) {
     let heading = crate::ui::msg(s, &Msg::new("filmstrip.card").with("frame", (index + 1) as f64));
+    let can_paste = s.session.core().timeline().model().can_paste;
     let menu = PopupMenu::new()
         .item(PopupItem::new("-", heading).enabled(false))
         .item(PopupItem::new("duplicate", words(s, "common.duplicate")))
+        .item(PopupItem::new("copy", words(s, "sheetFilmstrip.copyFrames")))
+        .item(PopupItem::new("cut", words(s, "sheetFilmstrip.cutFrames")))
+        .item(PopupItem::new("paste", words(s, "sheetFilmstrip.pasteFrames")).enabled(can_paste))
         .item(PopupItem::new("extend", words(s, "commands.extendKeyframe")))
         .separator()
         .item(PopupItem::new("delete", words(s, "common.delete")));
     tx.popup_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
         Some("duplicate") => edit(s, Edit::DuplicateCard { index }),
+        Some("copy") => edit(s, Edit::Copy),
+        Some("cut") => edit(s, Edit::Cut),
+        Some("paste") => edit(s, Edit::Paste),
         Some("extend") => s.run(CommandId::ExtendKeyframe),
         Some("delete") => edit(s, Edit::DeleteCard { index }),
         _ => {}
@@ -157,6 +168,29 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
                             )
                             .child(el().key("card-delete").size(30.0, 30.0).radius(8.0).center().hover(c(p.surface_hover)).child(ic("trash", 15.0, c(p.text_2))).on_press(move |s: &mut State| edit(s, Edit::DeleteCard { index: at }))),
                     ),
+                // Easing (Mixed when the chosen cards differ) and the frame clipboard (`sheet-filmstrip.mjs`).
+                row()
+                    .gap(8.0)
+                    .items_center()
+                    .child(text(words(s, "filmstrip.easing")).font(BODY).color(c(p.text_3)).grow(1.0))
+                    .child(
+                        row().key("card-easing").h(30.0).w(120.0).px(10.0).gap(6.0).radius(8.0).items_center().fill(c(p.surface_sunken)).hover(c(p.surface_hover))
+                            .child(text(model.easing.map_or_else(|| words(s, "filmstrip.mixed"), |easing| words(s, easing.mode.label()))).font(LABEL).color(c(p.text_1)).grow(1.0).truncate())
+                            .child(ic("chevron-down", 12.0, c(p.text_3)))
+                            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                                let now = s.session.core().timeline().model().easing.map(|easing| easing.mode);
+                                let menu = PopupMenu::new().items(trial_shell::core::timeline::easing::Mode::ALL.iter().map(|mode| PopupItem::new(mode.id(), words(s, mode.label())).checked(now == Some(*mode))));
+                                tx.popup_menu(menu, "card-easing", |s: &mut State, picked, _tx| {
+                                    let mode = trial_shell::core::timeline::easing::Mode::ALL.into_iter().find(|mode| Some(mode.id()) == picked);
+                                    if let Some(mode) = mode {
+                                        edit(s, Edit::Easing(trial_shell::core::timeline::easing::Easing::mode(mode)));
+                                    }
+                                });
+                            }),
+                    )
+                    .child(el().w(12.0))
+                    .child(row().key("card-copy").h(30.0).px(8.0).gap(6.0).radius(8.0).items_center().hover(c(p.surface_hover)).child(ic("duplicate", 15.0, c(p.text_2))).child(text(words(s, "filmstrip.copy")).font(LABEL).color(c(p.text_2))).on_press(|s: &mut State| edit(s, Edit::Copy)))
+                    .child(row().key("card-paste").h(30.0).px(8.0).gap(6.0).radius(8.0).items_center().hover(c(p.surface_hover)).opacity(if model.can_paste { 1.0 } else { 0.45 }).child(ic("clipboard", 15.0, c(p.text_2))).child(text(words(s, "filmstrip.paste")).font(LABEL).color(c(p.text_2))).on_press(|s: &mut State| if s.session.core().timeline().model().can_paste { edit(s, Edit::Paste) })),
             ])
             .absolute(0.0, 0.0)
             .size(BAR, h)
@@ -175,7 +209,11 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         let hovered = hover == Some(one.index);
         let hold = held.filter(|(index, _)| *index == one.index).map(|(_, frames)| frames);
         let x = one.index as f32 * CARD;
-        let built = memo(format!("card-{}", one.index), (one.tick, one.end, is_current, is_selected, hovered, hold, longest, model.fps.to_bits()), || card(s, one, is_current, is_selected, hovered, longest, hold, p));
+        let thumbnail = model.thumbnails.cards.get(one.index - model.first_card).cloned().flatten();
+        let picture_id = thumbnail.as_ref().map(|t| t.id);
+        let built = memo(format!("card-{}", one.index), (one.tick, one.end, is_current, is_selected, hovered, hold, longest, model.fps.to_bits(), picture_id), || {
+            card(s, one, is_current, is_selected, hovered, longest, hold, thumbnail.as_ref().map(|t| super::picture(s, t)), p)
+        });
         el().absolute(x, 0.0).size(CARD, h).child(built)
     });
     // While playing the cards stay still: a short line moves along the duration bars to where playback is.

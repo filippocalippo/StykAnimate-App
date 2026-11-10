@@ -250,6 +250,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     // What the panels show over the window: a menu, the colour picker.
     root = root.children(properties::overlay(s, p));
     root = root.children(vfx::overlay(s, p));
+    root = root.children(timeline::overlay(s, p));
     root = root.children(library::overlay(s, p));
     root = root.children(build::overlay(s, p));
     root = root.children(devtools::overlay(s, p));

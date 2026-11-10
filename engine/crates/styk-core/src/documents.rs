@@ -284,6 +284,12 @@ impl Documents {
     pub fn has_clipboard(&self, kind: &str) -> bool { self.clipboards.contains_key(kind) }
     /// Borrowed COW copy operands for a command's draw recipe. No second clipboard owner.
     pub(crate) fn clipboard(&self, kind: &str) -> Option<&Value> { self.clipboards.get(kind).map(|c| &c.value) }
+    /// The clipboard of `kind` was copied in another document than the active one (the timeline then pastes it as today's
+    /// `pasteSheetClipboard` does, making the layers it needs).
+    pub(crate) fn clipboard_foreign(&self, kind: &str) -> Option<bool> {
+        let active = self.active()?;
+        self.clipboards.get(kind).map(|c| c.source != (active.id(), active.lineage()))
+    }
 
     fn can_switch(&self) -> Result<(), DocumentsError> {
         if self.host.as_ref().is_some_and(host::Host::blocks_switch) { return Err(DocumentsError::Busy); }
