@@ -234,3 +234,33 @@ uses this module's picking queries and the existing artwork picker. Only Select'
 figure/joint/empty click is implemented here. Selection decorations and broader tools
 remain outside this slice. Inspector edits, undo and redo explicitly start document
 publication through the production UI effect adapter.
+
+## What the stage does in Animate (2026-11-10, branch `port/stage-features`)
+
+- **The playhead on show.** When the interface is not steering the playhead (no playback, scrub or seek on its way:
+  `timeline::Panel::steering`), the stage shows the document's (`Core::sync_stage_settings`): an undo, a redo, an open or
+  any edit that moved the playhead is on show at once. Before, only the timeline's own seeks told the stage, and an
+  undo of Add frame left the deleted frame on show until the playhead moved. `styk-probe` has the case.
+- **Presses wait their turn.** A stage press the document cannot take yet (the timeline telling it the playhead, an edit
+  on its worker) waits in `Core`'s pointer queue, in order, a move replacing the move before it; it is never answered
+  with a refusal. A press on a VFX handle drives the VFX panel's handle gesture instead of the tools.
+- **The tools worker** (`tools.rs`) answers four jobs on its one bounded lane, each keyed by document revision, tick and
+  view: a press's pick, a released marquee (Origins or Bounds, Shift/Ctrl toggles), the selection's bounds for Fit
+  selection, and the pick under a right press (the canvas menu) or a double click (a movieclip is entered).
+- **Selection commands** (`selection_actions.rs`): Delete, Duplicate, Copy, Cut, Paste (in place, instance, unique),
+  Flip, Center, Reset pose, Front/Back, one step up/down, Select all/Invert/Same, cycle figures, Alt+arrows, arrow
+  nudges, Add figure; each one session call, one history entry, over Edit together's frames when on.
+- **The Tweener** (`tools.rs`): the press selects (Shift toggles on release), a 3 px sideways drag begins the tween
+  (`beginTween`), each move updates it (`updateTween`, dx/300 or dx/3000 with Shift) and the stage draws the session's
+  frame; release commits one entry; a tween that never moved is cancelled. Its type comes from the rail's type menu.
+- **Movieclips**: Edit clip and a double click enter the clip's scope (`Request::EnterMovieclip`), the header shows
+  "Scene › name", and Scene is Done (`LeaveMovieclip`, publishing the edit).
+- **Drawn in the picture's pass, from the picture on show** (`stage::overlay`, `Core::stage_overlay`; the Rune
+  compositor reads it once after `prepare`): the grid (clipped to the visible canvas, coarsened below 8 px) and guides,
+  the camera's dotted outline (placed with the painted picture's matrix and camera: `Painter::camera_corners`), the VFX
+  handles, and the marquee. The backing is today's 8 px checkerboard. Onion skins are planned by the core
+  (`stage::onion::plan`, the keyframes around the frame on show) and composed into the picture by the frame workers.
+- **Settings**: the header's Joints, Paths and Grid, and the grid and guides, are canvas settings (saved).
+- **Not built here**: motion-path trails (the session's `trails` read samples many frames on its caller; it needs a
+  worker before the stage can draw it without a stall), the text tool's dialog, the camera tools and camera keys,
+  snapping feedback, the project's own figures in the Add menu, the guides' draggable labels.
