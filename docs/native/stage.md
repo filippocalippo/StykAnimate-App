@@ -125,10 +125,9 @@ iced still owns surface, device, features and limits. See `vendor/iced/VENDOR.md
   that matrix, so a front end drawing them in the stage's pass right after the picture cannot show them a frame apart
   (the Rune front end: `trials/rune/src/marks.rs`, beside the canvas backing). No handles while playing; none for
   figures the pick leaves out (hidden or locked layers, outside the layer focus).
-- A press goes to `tools`: its pick selects; if the button is still down, a joint is posed by the session on every
-  move (`poseJoint`) and the stage draws the session's frame on show (`Surface::set_shown`), and figures are drawn
-  moved (`Surface::set_translations`) and committed on release (`moveSelection` from the start, `commitDrag`). What a
-  drag drew ends with the revision that holds the edit (`release_translations`).
+- A press goes to `tools`: its pick selects; if the button is still down, the session edits the drag on every move and
+  the stage draws the session's frame on show (`Surface::set_shown`): see "Drags: the contract" below. What a drag
+  drew ends with the revision that holds the edit (`release_translations`).
 - Editing shows the canvas itself; only playback looks through the scene camera. A new stage opens on the
   document's playhead.
 - The header's switches are the stage's (`Event::Switch`); the rail's tools are `Event::Tool` and the registry's
@@ -269,3 +268,66 @@ publication through the production UI effect adapter.
 - **Not built here**: motion-path trails (the session's `trails` read samples many frames on its caller; it needs a
   worker before the stage can draw it without a stall), the text tool's dialog, the camera tools and camera keys,
   snapping feedback, the project's own figures in the Add menu, the guides' draggable labels.
+
+## Drags: the contract (2026-11-10, branch `port/drag-ik`)
+
+The Electron editor's drags (`src/app.mjs`: the overlay's `pointerdown`, `beginFigurePointerDrag`, `moveCanvasPointer`,
+`endDrag`) are the reference, call for call. The native tools (`styk-core/src/tools.rs`) make the same session calls
+with the same arguments in the same order, and on every pointer move the stage draws the session's frame of that move
+(`Documents::shown_scene`, `Surface::set_shown`): joined figures, IK chains and the segments beyond them are where the
+session puts them on that move's picture, never a picture offset committed on release. `tests/stage_drags.rs` drives
+the production press path and a second session called as the Electron editor calls it, and compares the frame after
+every move and the document after the release, bit for bit; `styk-probe` checks a joined root and an IK drag on real
+scenes.
+
+**The press (Select tool, left button).** The pick is today's `pick(p, {preferSelected: Alt && !R held, artwork: true})`
+on the tools worker: visible handles first (nearest, 8 px minimum), then the hidden static endpoints, then the artwork,
+where a line's body (`segment-body`) is taken before the figure's artwork. With the Joints switch off only artwork is
+picked; with R held, neither artwork nor bodies. A hit is a figure and a joint (`-1`: the figure), its kind (origin,
+joint handle, segment body, artwork), its point, and whether it only selects (`action === 'select'`: a static or 3D
+joint's handle, and a figure's artwork). Then, in today's order:
+
+1. Empty canvas: Shift or Ctrl draws a marquee that toggles against the selection; a plain press calls
+   `select(null)` and, held, draws one that replaces it.
+2. Shift (no Alt) on a joint, or on anything with R held: `select(uid, -1, {toggle: true})`, nothing dragged.
+3. Ctrl, or Shift on a figure (no Alt, no R): nothing changes yet. A release that did not travel 3 points toggles the
+   figure (`select(uid, -1, {toggle: true})`); travel begins the drag of step 5 with the press's modifiers (a hit that
+   only selects drags nothing).
+4. Alt on an origin (no R): `select(uid, -1, {add: selected})`; travel past 3 points begins step 5 as a duplicate. A
+   click inserts nothing.
+5. `beginFigurePointerDrag`: `select(uid, joint, {add: (joint < 0 || transform) && selected})`, where `transform` is
+   Alt on a joint (no R). A hit that only selects stops here. Then one begin call: Alt-duplicate
+   `beginDuplicateDrag({pasteMode: "instance" | "unique"})` (the `altDragDuplicate` setting), R held
+   `beginHandleEditDrag({bend: false})`, Alt on a joint `beginFigureHandleDrag(x, y, {rotate: true, scale: true, joint})`
+   at the press, a joint `beginDrag("Pose joint")`, a figure `beginTranslationDrag("Move connected figures")`. A press
+   on a segment's body keeps `offset = joint − press`, so the joint never jumps to the pointer. Ctrl at the press is
+   `constrain`. A press released before its pick answers was a click: it selected and drags nothing.
+
+**Every move** (the modifiers are the move's own) makes one call, then the stage shows the session's frame:
+
+- a joint: `poseJoint(p + offset, {stretch: Ctrl, isolate: CapsLock held or the Isolate switch, snapTolerance: 6 / zoom,
+  alternate: Shift, depth: D held, pixel: 1 / zoom, anchor: start + offset})`. IK is the session's: an enabled
+  controller moves its target (pinned) or bakes the chain (unpinned) and the segments beyond the chain keep the angles
+  their followers hold; Ctrl poses the node directly, as without a controller. A static joint is never posed;
+  a connector slides.
+- figures: `moveSelection(dx, dy, {fromStart: true, movePins: Shift})` from the press, `dx, dy` locked to the first axis
+  travelled past half a unit when `constrain`. The session moves every figure joined to the selection (whole
+  connected components), solves pinned IK limbs, and with Shift carries the pinned targets along. The Electron editor
+  draws a non-IK figure move as an offset until the release and makes the same `moveSelection` there; the result is
+  the same document, and the native stage shows the session's frame on every move instead, so joined figures and IK
+  follow live.
+- Alt on a joint: `transformFigureHandle(x, y, {ctrlKey, shiftKey})`.
+- R held: `editHandlePosition(x, y, {bend: false})`.
+
+**The release** applies its point first when it differs from the last move (not for Alt's transform), then
+`commitDrag`: one history entry for the gesture (none if nothing changed). With Edit together on and two or more frames
+chosen, a figure move (not a duplicate) is `cancelDrag` and then `moveSelectionInFrames(dx, dy, frames, {movePins})`.
+A lost pointer or a blurred window is `cancelDrag`. The holds come from the registry's `handle-edit-hold` (R),
+`isolate-hold` (CapsLock) and `depth-hold` (D); `toggle-isolate` is the Isolate switch.
+
+**Not built yet** (today's gestures with no native path): a right-button drag bends a joint (`maybe-bend`, `bendJoint`;
+the Rune stage sends only the left and middle buttons to `on_drag`), the 3D rig's rotation gizmo (`spatial`), the Rig
+tool's drags (`beginRigDrag`), motion-path point drags, camera handle drags, a Shift press or release during a figure
+move re-applying it (`refreshOriginDragModifiers`), and keeping a drag across Add frame (`addFrameKeepingDrag`). The
+Electron editor coalesces non-IK pose moves to one per display frame (and flushes at a quarter turn of travel to keep
+the winding); the native core applies every move it receives, which gives the same poses.
