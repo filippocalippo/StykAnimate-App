@@ -13,4 +13,4 @@ path = "src/main.rs"
 [dependencies]
 trial-shell = { path = "../shell" }
 wgpu = { version = "30", default-features = false }
-rune = { git = "https://github.com/anomalyco/rune", rev = "2bc3179d08355a8bb08fa54b9025780fe848b8f6" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "2bc3179d08355a8bb08fa54b9025780fe848b8f6", features = ["native-file-dialog"] }
