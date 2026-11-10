@@ -355,17 +355,37 @@ pub enum CanvasTarget {
 /// rarer paste kinds in a submenu, and Delete last.
 /// A row whose command has no handler yet shows disabled, never as a row that does nothing.
 pub fn canvas(target: &CanvasTarget, facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
-    fn ported(entries: Vec<Entry>) -> Vec<Entry> {
-        entries.into_iter().map(|entry| match entry {
-            Entry::Item(mut item) => {
-                if let RowAction::Command(id) = item.action && id.info().owner == crate::commands::Owner::NotYet && id != C::SceneSettings { item.disabled = true; }
-                item.submenu = item.submenu.map(ported);
-                Entry::Item(item)
-            }
-            other => other,
-        }).collect()
-    }
-    ported(canvas_rows(target, facts, presentation))
+    canvas_ported(canvas_rows(target, facts, presentation))
+}
+
+/// Rows whose command has no handler yet show disabled (Scene properties is the core's own).
+fn canvas_ported(entries: Vec<Entry>) -> Vec<Entry> {
+    entries.into_iter().map(|entry| match entry {
+        Entry::Item(mut item) => {
+            if let RowAction::Command(id) = item.action && id.info().owner == crate::commands::Owner::NotYet && id != C::SceneSettings { item.disabled = true; }
+            item.submenu = item.submenu.map(canvas_ported);
+            Entry::Item(item)
+        }
+        other => other,
+    }).collect()
+}
+
+/// The Add menu beside the rail's + (today's `addMenuItems` for Animate): what can be added to the scene. The project's
+/// own figures and the examples' animations are not listed yet; a row whose command has no handler shows disabled.
+pub fn add(facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
+    let b = Builder { presentation, facts };
+    use Entry::Separator as Rule;
+    canvas_ported(vec![
+        b.on(C::AddFigure, "person", "app.stickFigure"),
+        b.on(C::AddText, "text", "app.text"),
+        b.on(C::ImportSprite, "image", "app.image"),
+        b.on(C::Import, "import", "app.importFigures"),
+        b.on(C::MovieclipNew, "frame", "app.movieclip"),
+        b.figure(C::MovieclipCreate, "frame", "app.movieclipFromSelection"),
+        b.on(C::MovieclipRange, "frame", "app.movieclipFromFrames"),
+        Rule,
+        b.submenu(b.text("app.examples"), Some("layers"), false, vec![b.on(C::RigExamples, "person", "app.rigExamples2")]),
+    ])
 }
 
 fn canvas_rows(target: &CanvasTarget, facts: &Facts, presentation: &Presentation) -> Vec<Entry> {

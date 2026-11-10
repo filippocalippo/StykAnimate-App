@@ -710,6 +710,11 @@ impl Core {
                 .and_then(|(_, commands)| commands.get(index)).cloned().flatten()
         });
         if let Some((invoker, index)) = choice {
+            // The Tweener's type was chosen: it becomes the type, and the Tweener the tool.
+            if invoker == crate::stage::ids::RAIL_TWEENER && let Some(&tween) = crate::tools::TweenType::ALL.get(index) {
+                if let Some(tools) = &mut self.tools { tools.set_tween(tween); }
+                effects.extend(self.stage_event(crate::stage::Event::Tool(crate::stage::Tool::Tweener)));
+            }
             effects.push(Effect::OverlayChoice { invoker, index });
         }
         if self.overlays.menus().is_empty() { self.select_commands = None; }
@@ -1169,6 +1174,21 @@ impl Core {
             if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Stage(event))); return effects; }
             if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.context_menu(point, window, &mut self.documents, &stage, &self.view) { effects.push(warn(message)); }
             return effects;
+        }
+        // The rail's +: the Add menu opens beside it (today's `showAddMenu`, placed right-start).
+        if let crate::stage::Event::AddMenu { at: [x, y, width, height] } = event {
+            if let Some(open) = self.overlays.menu_of(crate::stage::ids::RAIL_ADD) { return self.overlay_event(crate::overlay::host::Event::CloseOverlay(open), self.now); }
+            let entries = crate::menus::add(&self.menu_facts(), &self.presentation);
+            let anchor = crate::overlay::menu::Anchor::Submenu(crate::overlay::placement::Rect { x, y, width, height });
+            return self.overlay_event(crate::overlay::host::Event::OpenMenu { entries, anchor, invoker: Some(crate::stage::ids::RAIL_ADD), keyboard: false }, self.now);
+        }
+        // The Tweener's tick: its types, as a select whose choice is the Tweener's type (`overlay_event`).
+        if let crate::stage::Event::TweenMenu { at: [x, y, width, height] } = event {
+            let current = self.tools.as_ref().map_or(crate::tools::TweenType::Breakdown, crate::tools::Tools::tween);
+            let options = crate::tools::TweenType::ALL.iter().map(|tween| (self.presentation.text(&Msg::new(tween.label())), false)).collect();
+            let chosen = crate::tools::TweenType::ALL.iter().position(|tween| *tween == current);
+            let anchor = crate::overlay::placement::Rect { x, y, width, height };
+            return self.overlay_event(crate::overlay::host::Event::Select { invoker: crate::stage::ids::RAIL_TWEENER, anchor, options, chosen, keyboard: false, press: self.now }, self.now);
         }
         // The header's Joints, Paths and Grid are settings (saved); the stage follows them in `refresh`.
         if let crate::stage::Event::Switch(switch @ (crate::stage::Switch::Joints | crate::stage::Switch::Paths | crate::stage::Switch::Grid), on) = event {

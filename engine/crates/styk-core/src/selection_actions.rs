@@ -92,6 +92,10 @@ pub fn run(context: &mut Context<'_>, id: CommandId, shift: bool, paste_depth: &
             let direction = match id { C::SelectionFront => Value::str("front"), C::SelectionBack => Value::str("back"), C::SelectionUp => Value::Num(1.0), _ => Value::Num(-1.0) };
             call(context, "orderSelection", &[direction, object(&[("frameIndices", range.unwrap_or(Value::Null))])])
         }
+        C::AddFigure => match range {
+            Some(frames) => call(context, "addFigureInFrames", &[Value::Null, frames]),
+            None => call(context, "addFigure", &[]),
+        },
         C::Copy => call(context, "copySelection", &[]),
         C::Cut => match range {
             Some(frames) => {

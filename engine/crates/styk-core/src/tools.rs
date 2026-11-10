@@ -34,11 +34,26 @@ const MARQUEE_MIN: f64 = 3.0;
 
 /// A press on the stage, from Down to Up: once its pick names a joint or a figure, the press drags it; once it names
 /// empty canvas, the press draws a marquee (`toggle` with Shift or Ctrl, against the selection it started from).
-struct Gesture { pointer: u32, start: [f64; 2], last: [f64; 2], held: bool, drag: Option<Drag>, marquee: Option<(bool, Vec<u32>)> }
+struct Gesture { pointer: u32, start: [f64; 2], last: [f64; 2], held: bool, drag: Option<Drag>, marquee: Option<(bool, Vec<u32>)>,
+    /// The Tweener: the figure a Shift press toggles on release when the press did not become a drag; Shift held now.
+    toggle: Option<u32>, fine: bool }
 /// A joint is posed by the session on every move; figures are drawn moved by the stage until the release commits the
 /// move, as today's app does. Either is one history entry, from `beginDrag` to `commitDrag`.
 struct Drag { document: DocumentId, kind: DragKind, start: [f64; 2], moved: bool }
-enum DragKind { Joint, Figures(Vec<u32>) }
+/// The Tweener's drag: the tween's value and the pointer's x it was last moved from (stage pixels).
+enum DragKind { Joint, Figures(Vec<u32>), Tween { value: f64, last_x: f64 } }
+
+/// The Tweener's types (today's `tweener-controls.mjs` `TYPES`), in its menu's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TweenType { #[default] Breakdown, Neighbor, Push, Relax }
+
+impl TweenType {
+    pub const ALL: [TweenType; 4] = [TweenType::Breakdown, TweenType::Neighbor, TweenType::Push, TweenType::Relax];
+    /// The session's name for it (`updateTween(value, mode)`).
+    pub fn mode(self) -> &'static str { match self { Self::Breakdown => "breakdown", Self::Neighbor => "neighbor", Self::Push => "push", Self::Relax => "relax" } }
+    /// Its catalogue label.
+    pub fn label(self) -> &'static str { match self { Self::Breakdown => "tweenerControls.breakdown", Self::Neighbor => "tweenerControls.blendToNeighbor", Self::Push => "tweenerControls.push", Self::Relax => "tweenerControls.relax" } }
+}
 
 /// One submitted query and one latest waiting press. Superseding input invalidates by event identity.
 pub struct Tools {
@@ -56,6 +71,8 @@ pub struct Tools {
     tool: crate::stage::Tool,
     /// Rectangle selects (`marqueeSelection`): Bounds, else Origins (today's default).
     bounds: bool,
+    /// The Tweener's type.
+    tween: TweenType,
     /// The selection's bounds a Fit selection asked for, until the core takes them.
     fit: Option<Option<[f64; 4]>>,
     /// A context menu its pick answered: the window point, and the figure and joint it selected.
@@ -102,7 +119,7 @@ impl Tools {
         Self::start_query(spawner, wake, pick)
     }
     fn start_query(spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>, query: impl FnMut(Request) -> Reply + Send + 'static) -> Result<Self, SpawnError> {
-        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None })
+        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None, tween: TweenType::Breakdown })
     }
     pub fn cancel(&mut self) {
         if let Some((_, cancel)) = self.current.take() { cancel.cancel(); }
@@ -123,7 +140,24 @@ impl Tools {
         if pointer.phase == PointerPhase::Move || pointer.phase == PointerPhase::Up {
             let Some(gesture) = self.gesture.as_mut().filter(|gesture| gesture.pointer == pointer.id) else { return Ok(()); };
             gesture.last = pointer.point;
+            gesture.fine = pointer.modifiers.contains(Modifiers::SHIFT);
             if pointer.phase == PointerPhase::Up { gesture.held = false; }
+            // The Tweener's press becomes a tween once it travels 3 px sideways (its pick has answered by then).
+            if self.tool == crate::stage::Tool::Tweener && pointer.phase == PointerPhase::Move && !self.pending()
+                && let Some(gesture) = self.gesture.as_ref().filter(|g| g.drag.is_none() && g.held && (g.last[0] - g.start[0]).abs() >= 3.0) {
+                let (toggle, start_x) = (gesture.toggle, gesture.start[0]);
+                self.begin_tween(toggle, start_x, documents, session)?;
+            }
+            // A Tweener click with Shift that never became a drag toggles the figure it pressed.
+            if pointer.phase == PointerPhase::Up && self.tool == crate::stage::Tool::Tweener
+                && let Some(uid) = self.gesture.as_ref().filter(|g| g.drag.is_none()).and_then(|g| g.toggle)
+                && let Some(document) = documents.active().map(|doc| doc.id()) {
+                let mut options = styk_doc::Obj::new();
+                options.set("toggle", Value::Bool(true));
+                answers::call(documents, document, "select", &[Value::Num(f64::from(uid)), Value::Num(-1.0), Value::object(options)], session)?;
+                self.gesture = None;
+                return Ok(());
+            }
             let result = self.apply(documents, surface, session);
             if pointer.phase == PointerPhase::Up {
                 let finished = self.finish(documents, surface, session);
@@ -143,10 +177,10 @@ impl Tools {
             }
             return result;
         }
-        if pointer.phase != PointerPhase::Down || pointer.button != Button::Left || self.tool != crate::stage::Tool::Select { return Ok(()); }
+        if pointer.phase != PointerPhase::Down || pointer.button != Button::Left || !matches!(self.tool, crate::stage::Tool::Select | crate::stage::Tool::Tweener) { return Ok(()); }
         self.cancel();
         if self.gesture.is_some() { self.abort(documents, surface, session); }
-        self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None });
+        self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None, toggle: None, fine: false });
         self.pointer = Some(pointer.id);
         self.submit_job(Job::Press, pointer.point, pointer.modifiers, documents, surface, view_state)
     }
@@ -195,6 +229,7 @@ impl Tools {
         // The facts owner adopts the evaluated frame. Never make select evaluate on the interface thread.
         if document.frame_records_ready().is_none() { return Ok(false); }
         let toggle = !reply.modifiers.contains(Modifiers::ALT) && (reply.modifiers.contains(Modifiers::SHIFT) || reply.modifiers.contains(Modifiers::CTRL) || reply.modifiers.contains(Modifiers::META));
+        let shift = reply.modifiers.contains(Modifiers::SHIFT);
         let id = document.id();
         let Some(reply) = self.ready.take() else { return Ok(false); };
         let hit = match (reply.job, reply.answer?) {
@@ -222,6 +257,20 @@ impl Tools {
             (_, Answer::Hit(hit)) => hit,
             _ => return Ok(false),
         };
+        // The Tweener's press only selects (Shift toggles on release, unless the press becomes a tween).
+        if self.tool == crate::stage::Tool::Tweener {
+            if let Some((uid, joint)) = hit {
+                if shift {
+                    if let Some(gesture) = self.gesture.as_mut() { gesture.toggle = Some(uid); }
+                } else if !view.selection.uids.contains(&uid) {
+                    let mut options = styk_doc::Obj::new();
+                    options.set("toggle", Value::Bool(false)); options.set("add", Value::Bool(false));
+                    answers::call(documents, id, "select", &[Value::Num(f64::from(uid)), Value::Num(f64::from(joint)), Value::object(options)], session)?;
+                }
+            }
+            if self.gesture.as_ref().is_some_and(|gesture| !gesture.held) { self.gesture = None; }
+            return Ok(true);
+        }
         let add = hit.is_some_and(|(uid, joint)| joint < 0 && view.selection.uids.contains(&uid));
         if hit.is_none() && toggle {
             // Shift or Ctrl on empty canvas: a marquee that toggles against the selection as it is.
@@ -262,10 +311,58 @@ impl Tools {
         self.apply(documents, surface, session)
     }
 
+    /// The Tweener's press became a drag: a figure Shift pressed joins the selection, and the session begins the tween
+    /// (one history entry, from `beginTween` to `commitDrag`), at 50% for a breakdown and 0 for the others.
+    fn begin_tween(&mut self, toggle: Option<u32>, start_x: f64, documents: &mut Documents, session: &mut answers::Session) -> Result<(), Msg> {
+        let document = documents.active().ok_or_else(unavailable)?;
+        let (id, selected) = (document.id(), document.view().map(|view| view.selection.uids.clone()).unwrap_or_default());
+        if let Some(uid) = toggle.filter(|uid| !selected.contains(uid)) {
+            let mut options = styk_doc::Obj::new();
+            options.set("toggle", Value::Bool(true));
+            answers::call(documents, id, "select", &[Value::Num(f64::from(uid)), Value::Num(-1.0), Value::object(options)], session)?;
+        }
+        if let Err(message) = answers::call(documents, id, "beginTween", &[], session) {
+            self.gesture = None;
+            return Err(message);
+        }
+        let value = if self.tween == TweenType::Breakdown { 0.5 } else { 0.0 };
+        if let Some(gesture) = self.gesture.as_mut() {
+            gesture.toggle = None;
+            gesture.drag = Some(Drag { document: id, kind: DragKind::Tween { value, last_x: start_x }, start: [0.0; 2], moved: false });
+        }
+        Ok(())
+    }
+
+    /// The Tweener's type, which the rail's Tweener shows and its next drag uses.
+    pub fn tween(&self) -> TweenType { self.tween }
+    pub fn set_tween(&mut self, tween: TweenType) { self.tween = tween; }
+
+    /// The tween being dragged: its value (for the readout beside the pointer).
+    pub fn tween_value(&self) -> Option<f64> {
+        match self.gesture.as_ref()?.drag.as_ref()?.kind { DragKind::Tween { value, .. } => Some(value), _ => None }
+    }
+
     /// The drag follows the pointer: a joint is posed by the session, figures are drawn moved by the stage.
     fn apply(&mut self, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) -> Result<(), Msg> {
+        let mode = self.tween;
         let Some(gesture) = self.gesture.as_mut() else { return Ok(()); };
         let Some(drag) = gesture.drag.as_mut() else { return Ok(()); };
+        // The tween: the pointer's sideways travel moves the value (dx / 300, dx / 3000 with Shift), every move one call.
+        if let DragKind::Tween { value, last_x } = &mut drag.kind {
+            let x = gesture.last[0];
+            if x == *last_x { return Ok(()); }
+            let low = if mode == TweenType::Neighbor { -1.0 } else { 0.0 };
+            *value = (*value + (x - *last_x) / if gesture.fine { 3000.0 } else { 300.0 }).clamp(low, 1.0);
+            *last_x = x;
+            drag.moved = true;
+            let (document, value) = (drag.document, *value);
+            answers::call(documents, document, "updateTween", &[Value::Num(value), Value::str(mode.mode())], session)?;
+            if let Some(shown) = documents.shown_scene(document) {
+                self.shown = self.shown.wrapping_add(1);
+                surface.set_shown(Some(crate::engine::Shown { serial: self.shown, prepared: shown.prepared.clone(), frame: shown.frame.clone(), scene: shown.scene.clone() }));
+            }
+            return Ok(());
+        }
         let (Some(point), Some(view)) = (document_point(surface, gesture.last), surface.view()) else { return Ok(()); };
         if point == drag.start && !drag.moved { return Ok(()); }
         drag.moved = true;
@@ -285,6 +382,7 @@ impl Tools {
                     surface.set_shown(Some(crate::engine::Shown { serial: self.shown, prepared: shown.prepared.clone(), frame: shown.frame.clone(), scene: shown.scene.clone() }));
                 }
             }
+            DragKind::Tween { .. } => {}
             DragKind::Figures(uids) => {
                 let delta = [point[0] - drag.start[0], point[1] - drag.start[1]];
                 surface.set_translations(uids.iter().map(|&uid| (uid, delta)).collect());
@@ -297,6 +395,14 @@ impl Tools {
     fn finish(&mut self, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) -> Result<(), Msg> {
         let Some(drag) = self.gesture.as_mut().and_then(|gesture| gesture.drag.take()) else { return Ok(()); };
         if let DragKind::Joint = &drag.kind && drag.moved { surface.release_translations(); }
+        // A tween that never moved changes nothing: it is cancelled, not committed.
+        if let DragKind::Tween { .. } = &drag.kind {
+            if !drag.moved {
+                surface.set_shown(None);
+                return answers::call(documents, drag.document, "cancelDrag", &[], session).map(drop);
+            }
+            surface.release_translations();
+        }
         if let DragKind::Figures(_) = &drag.kind {
             let point = self.gesture.as_ref().and_then(|gesture| document_point(surface, gesture.last));
             if let (true, Some(point)) = (drag.moved, point) {
@@ -316,7 +422,7 @@ impl Tools {
     pub fn abort(&mut self, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) {
         let Some(gesture) = self.gesture.take() else { return; };
         if let Some(drag) = gesture.drag {
-            match drag.kind { DragKind::Figures(_) => surface.set_translations(Vec::new()), DragKind::Joint => surface.set_shown(None) }
+            match drag.kind { DragKind::Figures(_) => surface.set_translations(Vec::new()), DragKind::Joint | DragKind::Tween { .. } => surface.set_shown(None) }
             let _ = answers::call(documents, drag.document, "cancelDrag", &[], session);
         }
     }

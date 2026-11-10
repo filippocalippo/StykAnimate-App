@@ -162,7 +162,11 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
             ("tool-tweener", "tween", Some(Tool::Tweener), true),
             ("tool-hand", "hand", Some(Tool::Hand), false),
         ];
-        let buttons = buttons.into_iter().map(|(key, name, which, tick)| {
+        let buttons = buttons.into_iter().enumerate().map(|(index, (key, name, which, tick))| {
+            // Its rectangle in the window: under the rail's grip (6 + 14 + 6 points down), one 40-point button and a 6-point gap each.
+            let at = [rail.x + 6.0, rail.y + 26.0 + 46.0 * index as f64, 40.0, 40.0];
+            // A tool with a list opens it from its corner tick or a right press (today's `.rail-tick`, `contextmenu`).
+            let list = move |s: &mut State| match which { None => s.send(Command::Stage(Event::AddMenu { at })), _ => s.send(Command::Stage(Event::TweenMenu { at })) };
             let on = which == Some(tool);
             let mut button = el().key(key)
                 .size(40.0, 40.0)
@@ -171,7 +175,7 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
                 .fill(if on { c(p.accent) } else { Color::TRANSPARENT })
                 .hover(if on { c(p.accent_strong) } else { c(p.surface_hover) })
                 .on_press(move |s: &mut State| match which {
-                    None => s.run(CommandId::AddFigure),
+                    None => s.send(Command::Stage(Event::AddMenu { at })),
                     Some(Tool::Select) => s.run(CommandId::ToolSelect),
                     Some(Tool::Hand) => s.run(CommandId::ToolHand),
                     Some(tool) => s.send(Command::Stage(Event::Tool(tool))),
@@ -179,7 +183,10 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
                 .child(ic(name, 19.0, if on { c(p.text_on_accent) } else { c(p.text_2) }));
             if tick {
                 // The corner tick of a tool with a list (today's `.rail-tick`).
-                button = button.child(el().absolute(31.0, 31.0).size(4.0, 4.0).fill(if on { c(p.text_on_accent) } else { c(p.text_3) }));
+                button = button
+                    .child(el().key(format!("{key}-tick")).absolute(26.0, 26.0).size(14.0, 14.0).on_press(move |s: &mut State| list(s))
+                        .child(el().absolute(5.0, 5.0).size(4.0, 4.0).fill(if on { c(p.text_on_accent) } else { c(p.text_3) })))
+                    .on_secondary_press(move |s: &mut State, _at: rune::PointerPress, _tx: &mut Tx| list(s));
             }
             button
         });
