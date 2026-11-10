@@ -110,6 +110,41 @@ fn main() {
     }
     let ms = |at: Option<Duration>| at.map_or(f64::NAN, |at| at.as_secs_f64() * 1000.0);
     println!("open to first picture: {:.0} ms (the document open and its stage made at {:.0} ms, its first picture on show at {:.0} ms)", opened.elapsed().as_secs_f64() * 1000.0, ms(staged), ms(pictured));
+
+    // Edits right after the project opened must reach the picture at once: the revision and the frame on show follow the
+    // document's. Add frame moves the playhead to the new frame; Undo takes it back without the timeline seeking.
+    {
+        use trial_shell::core::commands::{Command, CommandId};
+        let document = |session: &Session| session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| (view.revision, view.tick))).unwrap_or((0, 0.0));
+        let mut step = |session: &mut Session, name: &str, command: Command| {
+            let before = document(session);
+            let start = Instant::now();
+            session.send(command);
+            let mut count = 0u32;
+            let on_show = |session: &Session| {
+                let (revision, tick) = document(session);
+                let stage = session.stage();
+                stage.as_ref().and_then(|stage| stage.revisions()).is_some_and(|(asked, shown)| asked == revision && shown == Some(revision))
+                    && stage.as_ref().and_then(|stage| stage.shown_tick()) == Some(tick) && session.stage_ready()
+            };
+            loop {
+                turn(session);
+                count += 1;
+                if std::env::var_os("PROBE_TRACE").is_some() && count < 12 { println!("  turn {count}: document {:?} stage tick {:?} revisions {:?} shown {:?} status {:?} steering {}", document(session), session.stage().and_then(|s| s.tick()), session.stage().and_then(|s| s.revisions()), session.stage().and_then(|s| s.shown_tick()), session.stage().map(|s| s.status()), session.core().timeline().steering()); }
+                if (document(session) != before && on_show(session)) || start.elapsed() > Duration::from_secs(5) { break; }
+            }
+            // A few more turns: nothing may take the picture back to a stale frame.
+            for _ in 0..20 { turn(session); }
+            let after = document(session);
+            let shown = session.stage().and_then(|stage| stage.shown_tick());
+            println!("{name}: document (revision, frame) {before:?} -> {after:?}, picture on show after {count} turns ({:.0} ms), frame on show {shown:?}: {}",
+                start.elapsed().as_secs_f64() * 1000.0, if on_show(session) { "current" } else { "STALE" });
+        };
+        step(&mut session, "an edit right after open (Add frame)", Command::Run(CommandId::AddFrame));
+        step(&mut session, "its undo", Command::Run(CommandId::Undo));
+        step(&mut session, "its redo", Command::Run(CommandId::Redo));
+        step(&mut session, "its undo again", Command::Run(CommandId::Undo));
+    }
     for _ in 0..50 {
         turn(&mut session);
     }
@@ -474,6 +509,108 @@ fn main() {
             println!("{name}: the line's preview was at the pointer on the move's own turn {same} of 40 times");
         }
         report(&format!("{name}: turns from a move to its picture on show"), &mut turns);
+    }
+
+    // Leave Build, its edits undone, for the Animate cases below on the scene as it was.
+    session.send(Command::Build(BuildEvent::RequestExit));
+    for _ in 0..20 {
+        turn(&mut session);
+    }
+    session.send(Command::Build(BuildEvent::Answer(trial_shell::core::builder::Exit::Discard)));
+    session.host_mut().shell_event(trial_shell::core::shell::Event::Workspace(trial_shell::core::shell::workspace::Workspace::Animate));
+    for _ in 0..100 {
+        turn(&mut session);
+    }
+    println!("build: left {}, a notice {:?}", !session.core().builder().active(), session.take_notice());
+
+    // A middle-button drag pans: turns from each move to its view's picture on show.
+    {
+        let mut turns = Vec::new();
+        let at = [540.0, 280.0];
+        session.pointer(Phase::Down, MouseButton::Middle, at, Keys::default());
+        for step in 1..=40u32 {
+            session.pointer(Phase::Move, MouseButton::Middle, [at[0] + f64::from(step % 20) * 3.0, at[1]], Keys::default());
+            let Some(stage) = session.stage() else { break };
+            let want = stage.view().expect("a view");
+            let mut count = 0u32;
+            loop {
+                turn(&mut session);
+                count += 1;
+                let on_show = stage.artboard().is_some_and(|[x, y, ..]| (x - want.pan[0]).abs() < 0.01 && (y - want.pan[1]).abs() < 0.01);
+                if on_show || count > 600 { break; }
+            }
+            turns.push(f64::from(count));
+        }
+        session.pointer(Phase::Up, MouseButton::Middle, at, Keys::default());
+        report("middle-button pan: turns from a move to its picture on show", &mut turns);
+        session.fit();
+        for _ in 0..50 { turn(&mut session); }
+    }
+
+    // A marquee from empty canvas: it is drawn from the press's own state, so a move shows in the turn it arrives; the
+    // release asks the tools worker which figures it takes. Turns from the release to the selection.
+    {
+        use trial_shell::core::commands::{Command, CommandId};
+        session.send(Command::Run(CommandId::ZoomOut));
+        session.send(Command::Run(CommandId::ZoomOut));
+        for _ in 0..50 { turn(&mut session); }
+        let corner = [6.0, 6.0];
+        session.pointer(Phase::Down, MouseButton::Left, corner, Keys::default());
+        let mut waited = 0;
+        while session.core().tools_pending() && waited < 600 { turn(&mut session); waited += 1; }
+        let mut shown = 0u32;
+        for step in 1..=40u32 {
+            let to = [corner[0] + f64::from(step) * 26.0, corner[1] + f64::from(step) * 14.0];
+            session.pointer(Phase::Move, MouseButton::Left, to, Keys::default());
+            let over = session.core().stage_overlay().over;
+            if over.first().is_some_and(|quad| (quad.rect[2] - (to[0] - corner[0]) as f32).abs() < 0.5) { shown += 1; }
+            turn(&mut session);
+        }
+        let selected = |session: &Session| session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.selection.uids.len())).unwrap_or(0);
+        session.pointer(Phase::Up, MouseButton::Left, [corner[0] + 1040.0, corner[1] + 560.0], Keys::default());
+        let start = Instant::now();
+        let mut count = 0u32;
+        while selected(&session) == 0 && count < 600 { turn(&mut session); count += 1; }
+        println!("marquee: the rectangle followed the pointer on the move's own turn {shown} of 40 times; the release selected {} figures after {count} turns ({:.0} ms)", selected(&session), start.elapsed().as_secs_f64() * 1000.0);
+        session.fit();
+        for _ in 0..50 { turn(&mut session); }
+    }
+
+    // The Tweener: a press on a figure, then a sideways drag; each move is one session call and the stage draws the
+    // session's frame. Turns from a move to its picture on show, and the history entries a drag adds.
+    {
+        use trial_shell::core::commands::Command;
+        use trial_shell::core::stage::{Event, Tool};
+        session.send(Command::Stage(Event::Tool(Tool::Tweener)));
+        let marks = session.stage().map(|stage| stage.marks()).unwrap_or_default();
+        if let Some(mark) = marks.iter().find(|mark| mark.joint < 0 && inside(mark.at)).copied() {
+            let at = [f64::from(mark.at[0]), f64::from(mark.at[1])];
+            let undo = |session: &Session| session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.history.undo)).unwrap_or(0);
+            let before = undo(&session);
+            session.take_notice();
+            session.pointer(Phase::Down, MouseButton::Left, at, Keys::default());
+            let mut waited = 0;
+            while session.core().tools_pending() && waited < 600 { turn(&mut session); waited += 1; }
+            let mut turns = Vec::new();
+            for step in 1..=40u32 {
+                session.pointer(Phase::Move, MouseButton::Left, [at[0] + f64::from(step) * 3.0, at[1]], Keys::default());
+                let mut count = 0u32;
+                loop {
+                    turn(&mut session);
+                    count += 1;
+                    if session.stage_ready() || count > 600 { break; }
+                }
+                turns.push(f64::from(count));
+            }
+            session.pointer(Phase::Up, MouseButton::Left, [at[0] + 120.0, at[1]], Keys::default());
+            for _ in 0..100 { turn(&mut session); }
+            let refused = session.take_notice();
+            println!("tweener drag: its pick took {waited} turns, history entries added {}{}", undo(&session) - before, refused.map(|why| format!(" (the session said: {why})")).unwrap_or_default());
+            report("tweener drag: turns from a move to its picture on show", &mut turns);
+        } else {
+            println!("tweener drag: no figure on show to press");
+        }
+        session.send(Command::Stage(Event::Tool(Tool::Select)));
     }
 }
 

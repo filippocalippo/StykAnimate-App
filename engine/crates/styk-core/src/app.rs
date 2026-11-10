@@ -70,6 +70,13 @@ pub struct Core {
     command_queue: crate::command_queue::GestureQueue,
     space_origin: Option<crate::stage::View>,
     alt_graph: bool,
+    /// The key that runs the command now held Shift (an arrow nudge of ten).
+    shift: bool,
+    /// Presses on the stage that wait their turn behind document work, in order (a move replaces the move before it):
+    /// Animate's and Build's alike, each routed to its owner when it runs ([`Core::route_pointer`]).
+    waiting_pointers: std::collections::VecDeque<crate::stage::input::Pointer>,
+    /// The pointer dragging a VFX handle.
+    vfx_drag: Option<u32>,
     settings_mode_pending: bool,
     recovery: crate::recovery::Panel,
     /// The docked window's arrangement, gestures and saves (`docs/native/docking-views.md`).
@@ -89,9 +96,6 @@ pub struct Core {
     draw: crate::drawing::Draw,
     /// The Build workspace's session, tools and Structure model (`styk_core::builder`).
     builder: crate::builder::Builder,
-    /// Build's presses that arrived while the document was on its worker, in order (a move superseded by a newer move):
-    /// they run when it is free, never refused.
-    build_waiting: std::collections::VecDeque<crate::stage::input::Pointer>,
 }
 
 impl Default for Core {
@@ -112,7 +116,7 @@ impl Default for Core {
             presentation: Presentation::english(),
             timeline: Default::default(), settings: Default::default(), settings_store: None, deferred: Default::default(), now: 0,
             runtime: None, tools: None, pickers: Default::default(), file_waiting: None, audio_open: None, quit_pending: false,
-            command_queue: Default::default(), space_origin: None, alt_graph: false, settings_mode_pending: false,
+            command_queue: Default::default(), space_origin: None, alt_graph: false, shift: false, waiting_pointers: Default::default(), vfx_drag: None, settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
             color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
@@ -120,7 +124,6 @@ impl Default for Core {
             library_quit_held: false,
             draw: crate::drawing::Draw::default(),
             builder: Default::default(),
-            build_waiting: Default::default(),
         }
     }
 }
@@ -657,6 +660,7 @@ impl Core {
         if self.input_fenced() { return Vec::new(); }
         self.prune_stages();
         self.sync_stage();
+        self.sync_stage_settings();
         // In Draw, Properties shows the tool's options; leaving Draw ends a stroke in progress (it keeps its ink).
         let drawing = (self.dock.workspace() == crate::layout::Workspace::Draw).then(|| self.draw.studio().tool().icon());
         if self.view.drawing() != drawing {
@@ -735,6 +739,11 @@ impl Core {
                 .and_then(|(_, commands)| commands.get(index)).cloned().flatten()
         });
         if let Some((invoker, index)) = choice {
+            // The Tweener's type was chosen: it becomes the type, and the Tweener the tool.
+            if invoker == crate::stage::ids::RAIL_TWEENER && let Some(&tween) = crate::tools::TweenType::ALL.get(index) {
+                if let Some(tools) = &mut self.tools { tools.set_tween(tween); }
+                effects.extend(self.stage_event(crate::stage::Event::Tool(crate::stage::Tool::Tweener)));
+            }
             effects.push(Effect::OverlayChoice { invoker, index });
         }
         if self.overlays.menus().is_empty() { self.select_commands = None; }
@@ -923,6 +932,17 @@ impl Core {
                 Err(message) => effects.push(warn(message)),
             }
         }
+        if let Some((window, hit)) = self.tools.as_mut().and_then(crate::tools::Tools::take_menu) { effects.extend(self.open_stage_menu(window, hit)); }
+        // A double click on a movieclip enters it (today's `movieclip-edit` on a double click).
+        if let Some(Some((uid, _))) = self.tools.as_mut().and_then(crate::tools::Tools::take_twice)
+            && self.movieclip_of(uid).is_some() && let Some(document) = self.documents.active().map(|d| d.id()) {
+            let mut options = styk_doc::Obj::new();
+            options.set("toggle", styk_doc::Value::Bool(false)); options.set("add", styk_doc::Value::Bool(false));
+            match crate::answers::call(&mut self.documents, document, "select", &[styk_doc::Value::Num(f64::from(uid)), styk_doc::Value::Num(-1.0), styk_doc::Value::object(options)], &mut self.session) {
+                Ok(_) => effects.extend(self.dispatch(Command::Run(CommandId::MovieclipEdit))),
+                Err(message) => effects.push(warn(message)),
+            }
+        }
         self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
         effects.extend(self.vfx_event(crate::vfx::Event::Wake { now }));
@@ -931,6 +951,9 @@ impl Core {
         effects.extend(self.library.tick(now, selection));
         effects.extend(self.library_asks());
         let mut effects = self.library_quit(effects);
+        // The stage's presses that waited (Animate's and Build's, in the order they came) run before the commands that
+        // waited: a gesture stays whole, and a command run first could start new work and split it.
+        if !self.waiting_pointers.is_empty() && self.documents.active().is_some_and(|d| d.view().is_ok()) { self.run_waiting_pointers(&mut effects); }
         if self.documents.active().is_none_or(|d| d.view().is_ok()) {
             // Each waiting command gets one try per wake, in order; one that still cannot run waits again at the back.
             for _ in 0..self.deferred.len() {
@@ -938,18 +961,6 @@ impl Core {
                 // An edit asked of a project that is no longer in front is dropped quietly; a tab switch, a band event and a file
                 // command belong to no project and always run.
                 if identity == self.active_identity() || !Self::document_bound(&command) { effects.extend(self.dispatch(command)); }
-            }
-            // Build's presses that waited for the document, in order.
-            if !self.build_waiting.is_empty() && let Some(stage) = self.stage() {
-                let waiting = std::mem::take(&mut self.build_waiting);
-                for (index, pointer) in waiting.iter().enumerate() {
-                    self.build_press(*pointer, &stage, &mut effects, true);
-                    // Not free yet: the press went back to wait, and the ones after it wait behind it, in order.
-                    if !self.build_waiting.is_empty() {
-                        self.build_waiting.extend(waiting.iter().skip(index + 1).copied());
-                        break;
-                    }
-                }
             }
         }
         // One bounded admission per wake; a preceding command can start another exclusive operation.
@@ -988,7 +999,8 @@ impl Core {
         let scopes = if building { let mut scopes = scopes; if !in_library { scopes.insert(0, Scope::Builder); if self.builder.drafting() { scopes.insert(0, Scope::Polygon); } } scopes } else { scopes };
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || (building && (crate::builder::handles(crate::builder::in_build(id)) || id == CommandId::ZoomSelection)) || crate::drawing::studio::Studio::handles(id) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
+        // Fit selection (Shift+2) answers everywhere now: in Build it fits the built figure, elsewhere the selection.
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || (building && crate::builder::handles(crate::builder::in_build(id))) || crate::drawing::studio::Studio::handles(id) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || Self::stage_setting(id).is_some() || id == CommandId::ZoomSelection || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -1033,7 +1045,7 @@ impl Core {
                 crate::timeline::Payload::GlobalNavigation
             } else { crate::timeline::Payload::Modifiers(crate::timeline::Modifiers { extend: invocation.shift, toggle: false }) };
             self.timeline_event(crate::timeline::Event::Action { id: invocation.command, payload, now: self.now })
-        } else { self.run(invocation.command) }
+        } else { self.shift = invocation.shift; let effects = self.run(invocation.command); self.shift = false; effects }
     }
     fn timeline_event(&mut self, event: crate::timeline::Event) -> Vec<Effect> {
         use crate::timeline::{Event, Payload, Phase};
@@ -1196,15 +1208,66 @@ impl Core {
         };
         if supersedes && let Some(tools) = &mut self.tools { tools.cancel(); }
         if matches!(event, crate::stage::Event::Blur) {
+            // The waiting presses go (their release may be among them): the gesture they began ends here, Animate's and
+            // Build's alike, as a cancelled drag.
+            self.waiting_pointers.clear();
             let stage = self.stage();
             if let (Some(tools), Some(stage)) = (&mut self.tools, stage) { tools.abort(&mut self.documents, &stage, &mut self.session); }
-            let effects = self.dispatch(Command::Blur);
+            let mut effects = Vec::new();
+            if self.builder.dragging() {
+                let mut outcome = crate::builder::Outcome::default();
+                self.builder.abort(&mut self.documents, &mut self.session, &mut outcome);
+                self.build_outcome(Ok(outcome), &mut effects);
+            }
+            effects.extend(self.dispatch(Command::Blur));
             if let Some(stage) = self.stage() { drop(stage.event(event)); }
             return effects;
         }
         if let crate::stage::Event::Tool(tool) = event && let Some(tools) = &mut self.tools {
             if tools.dragging() { return Vec::new(); }
             tools.set_tool(tool);
+        }
+        // Animate's canvas menu and its double click into a movieclip are not Build's or a paint tool's (today Build has a
+        // menu of its own, and a paint tool takes no right press): there they do nothing.
+        if matches!(event, crate::stage::Event::ContextMenu { .. } | crate::stage::Event::DoubleClick { .. }) && (self.builder.active() || self.painting()) {
+            return Vec::new();
+        }
+        // A right press: the pick selects what is under it, then the menu opens (`wake`, when the pick answered).
+        if let crate::stage::Event::ContextMenu { point, window } = event {
+            let stage = self.stage();
+            let mut effects = Vec::new();
+            if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Stage(event))); return effects; }
+            if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.context_menu(point, window, &mut self.documents, &stage, &self.view) { effects.push(warn(message)); }
+            return effects;
+        }
+        // A double click: a movieclip under it is entered once its pick answers (`wake`).
+        if let crate::stage::Event::DoubleClick { point } = event {
+            let stage = self.stage();
+            let mut effects = Vec::new();
+            if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.double_click(point, &mut self.documents, &stage, &self.view) { effects.push(warn(message)); }
+            return effects;
+        }
+        // The rail's +: the Add menu opens beside it (today's `showAddMenu`, placed right-start).
+        if let crate::stage::Event::AddMenu { at: [x, y, width, height] } = event {
+            if let Some(open) = self.overlays.menu_of(crate::stage::ids::RAIL_ADD) { return self.overlay_event(crate::overlay::host::Event::CloseOverlay(open), self.now); }
+            let entries = crate::menus::add(&self.menu_facts(), &self.presentation);
+            let anchor = crate::overlay::menu::Anchor::Submenu(crate::overlay::placement::Rect { x, y, width, height });
+            return self.overlay_event(crate::overlay::host::Event::OpenMenu { entries, anchor, invoker: Some(crate::stage::ids::RAIL_ADD), keyboard: false }, self.now);
+        }
+        // The Tweener's tick: its types, as a select whose choice is the Tweener's type (`overlay_event`).
+        if let crate::stage::Event::TweenMenu { at: [x, y, width, height] } = event {
+            let current = self.tools.as_ref().map_or(crate::tools::TweenType::Breakdown, crate::tools::Tools::tween);
+            let options = crate::tools::TweenType::ALL.iter().map(|tween| (self.presentation.text(&Msg::new(tween.label())), false)).collect();
+            let chosen = crate::tools::TweenType::ALL.iter().position(|tween| *tween == current);
+            let anchor = crate::overlay::placement::Rect { x, y, width, height };
+            return self.overlay_event(crate::overlay::host::Event::Select { invoker: crate::stage::ids::RAIL_TWEENER, anchor, options, chosen, keyboard: false, press: self.now }, self.now);
+        }
+        // The header's Joints, Paths and Grid are settings (saved); the stage follows them in `refresh`.
+        if let crate::stage::Event::Switch(switch @ (crate::stage::Switch::Joints | crate::stage::Switch::Paths | crate::stage::Switch::Grid), on) = event {
+            use crate::settings::SettingId as S;
+            let id = match switch { crate::stage::Switch::Joints => S::ShowHandles, crate::stage::Switch::Paths => S::MotionPaths, _ => S::CanvasGrid };
+            let now = self.now;
+            return self.settings_event(crate::settings::Event::Set { id, value: styk_doc::Value::Bool(on), now });
         }
         if let crate::stage::Event::Space(held) = event {
             return if held { self.key_pressed(crate::text_entry::Chord::new("Space", false, false, false), false, false) } else { self.key_released("Space", false) };
@@ -1240,17 +1303,14 @@ impl Core {
                     }
                     _ => continue,
                 };
-                // Build's construction tools answer their own presses, on the frame of the input; a press that finds the
-                // document on its worker waits its turn instead of being refused.
-                if self.builder.takes_pointer() || (self.builder.dragging() && pointer.phase != crate::stage::input::PointerPhase::Down) || (self.builder.active() && !self.build_waiting.is_empty()) {
-                    self.build_press(pointer, &stage, &mut effects, false);
-                    continue;
+                // A press on a VFX handle drags it (the VFX panel's gesture), and what follows the press goes there too.
+                // Build's construction tools come first: there no VFX handle takes their presses.
+                if !self.builds(pointer) && self.vfx_gizmo_pointer(pointer, &mut effects) { continue; }
+                // A press the document cannot take yet (the timeline still telling it the playhead, an edit on its
+                // worker) waits its turn silently, and what follows it waits behind it, in order.
+                if !self.waiting_pointers.is_empty() || !self.route_pointer(pointer, &stage, &mut effects) {
+                    self.wait_pointer(pointer);
                 }
-                if pointer.phase == crate::stage::input::PointerPhase::Down && !self.finish_panels(&mut effects) {
-                    effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst")));
-                    continue;
-                }
-                if let Some(tools) = &mut self.tools && let Err(message) = tools.pointer(pointer, &mut self.documents, &stage, &self.view, &mut self.session) { effects.push(warn(message)); }
             }
         }
         if progress { effects.extend(self.timeline_event(crate::timeline::Event::Wake { now: self.now })); }
@@ -1313,34 +1373,33 @@ impl Core {
         effects
     }
 
-    /// A press for Build: after the ones waiting before it (`draining`: those are being run now).
-    fn build_press(&mut self, pointer: crate::stage::input::Pointer, stage: &Surface, effects: &mut Vec<Effect>, draining: bool) {
-        if !draining && !self.build_waiting.is_empty() {
-            self.wait_build(pointer);
-            return;
-        }
-        self.build_pointer(pointer, stage, effects);
+    /// Whether a pointer event of the stage is Build's: its construction tools answer their own presses, and a drag of
+    /// theirs keeps what follows its press.
+    fn builds(&self, pointer: crate::stage::input::Pointer) -> bool {
+        self.builder.takes_pointer() || (self.builder.dragging() && pointer.phase != crate::stage::input::PointerPhase::Down)
     }
 
-    /// A Build press waits for the document, in order. A move behind another move only needs the newer one, so the
-    /// queue holds gestures, not moves.
-    fn wait_build(&mut self, pointer: crate::stage::input::Pointer) {
+    /// One pointer event of the stage, to its owner: Build's construction tools, else Animate's tools (a VFX handle's
+    /// gesture was taken before). False, and nothing done, when the document cannot take it yet: the caller makes it
+    /// wait ([`Core::wait_pointer`]), live or from the queue, so Animate's and Build's presses keep one order.
+    fn route_pointer(&mut self, pointer: crate::stage::input::Pointer, stage: &Surface, effects: &mut Vec<Effect>) -> bool {
         use crate::stage::input::PointerPhase;
-        if pointer.phase == PointerPhase::Move && self.build_waiting.back().is_some_and(|last| last.phase == PointerPhase::Move) {
-            self.build_waiting.pop_back();
+        if self.builds(pointer) {
+            // Build's calls go to the session at once: any of its events waits while the document is on its worker.
+            let busy = self.documents.active().is_some_and(|document| document.view().is_err());
+            if busy || (pointer.phase == PointerPhase::Down && !self.finish_panels(effects)) { return false; }
+            self.build_pointer(pointer, stage, effects);
+            return true;
         }
-        if self.build_waiting.len() < 64 { self.build_waiting.push_back(pointer); }
+        if pointer.phase == PointerPhase::Down && !self.finish_panels(effects) { return false; }
+        if let Some(tools) = &mut self.tools && let Err(message) = tools.pointer(pointer, &mut self.documents, stage, &self.view, &mut self.session) { effects.push(warn(message)); }
+        true
     }
 
     /// A press, move or release for Build: in document units, with the bound instance's joints as the picture on show
-    /// draws them. One that finds the document on its worker waits ([`Core::wait_build`]).
+    /// draws them. The document is free ([`Core::route_pointer`] made it wait otherwise).
     fn build_pointer(&mut self, pointer: crate::stage::input::Pointer, stage: &Surface, effects: &mut Vec<Effect>) {
         use crate::stage::input::PointerPhase;
-        let busy = self.documents.active().is_some_and(|document| document.view().is_err());
-        if busy || (pointer.phase == PointerPhase::Down && !self.finish_panels(effects)) {
-            self.wait_build(pointer);
-            return;
-        }
         let (Some(view), Some(canvas)) = (stage.view(), stage.canvas()) else { return };
         let to_document = |p: [f64; 2]| view.stage_to_document(p, canvas, None);
         let uid = self.builder.bound_uid();
@@ -1464,6 +1523,163 @@ impl Core {
         if outcome.edited { effects.push(Effect::RequestFrame); }
     }
 
+    /// A press within reach of a VFX handle (today's 11 px, `vfx-gizmos.mjs`) begins the VFX panel's handle drag; its
+    /// moves and its release follow. True when the pointer event was the VFX handle's.
+    fn vfx_gizmo_pointer(&mut self, pointer: crate::stage::input::Pointer, effects: &mut Vec<Effect>) -> bool {
+        use crate::stage::input::{Button, PointerPhase};
+        use crate::vfx::gizmo::{Event as Gizmo, Point};
+        let at = Point { x: pointer.point[0], y: pointer.point[1] };
+        let event = match pointer.phase {
+            PointerPhase::Down if pointer.button == Button::Left && self.tool() == crate::stage::Tool::Select => {
+                let near = self.vfx.model().gizmos.iter()
+                    .map(|handle| (handle, (handle.point.x - at.x).powi(2) + (handle.point.y - at.y).powi(2)))
+                    .filter(|(_, distance)| *distance < crate::vfx::gizmo::HIT_DISTANCE_SQUARED)
+                    .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(handle, _)| (handle.row.clone(), handle.kind));
+                let Some((row, kind)) = near else { return false };
+                self.vfx_drag = Some(pointer.id);
+                Gizmo::Begin { row, kind, point: at }
+            }
+            _ if self.vfx_drag != Some(pointer.id) => return false,
+            PointerPhase::Move => Gizmo::Move(at),
+            PointerPhase::Up => { self.vfx_drag = None; Gizmo::End { lock: None } }
+            PointerPhase::Cancel => { self.vfx_drag = None; Gizmo::Cancel }
+            PointerPhase::Down => return false,
+        };
+        effects.extend(self.vfx_event(crate::vfx::Event::Gizmo(event)));
+        true
+    }
+
+    /// A press or move on the stage waits behind document work. A move replaces the move before it; the queue is bounded.
+    fn wait_pointer(&mut self, pointer: crate::stage::input::Pointer) {
+        use crate::stage::input::PointerPhase;
+        if pointer.phase == PointerPhase::Move && let Some(last) = self.waiting_pointers.back_mut().filter(|last| last.phase == PointerPhase::Move && last.id == pointer.id) {
+            *last = pointer;
+            return;
+        }
+        if self.waiting_pointers.len() >= 64 { self.waiting_pointers.clear(); }
+        self.waiting_pointers.push_back(pointer);
+    }
+
+    /// The presses that waited run in order once the document can take them, each to its owner then (Build's or
+    /// Animate's, [`Core::route_pointer`]); one that still cannot waits again at the front, the rest behind it.
+    fn run_waiting_pointers(&mut self, effects: &mut Vec<Effect>) {
+        while let Some(pointer) = self.waiting_pointers.front().copied() {
+            let Some(stage) = self.stage() else { self.waiting_pointers.clear(); return; };
+            if !self.route_pointer(pointer, &stage, effects) { return; }
+            self.waiting_pointers.pop_front();
+        }
+    }
+
+    /// Presses waiting their turn on the stage.
+    pub fn waiting_pointers(&self) -> usize { self.waiting_pointers.len() }
+
+    /// What the stage draws over its picture besides the handles (the grid, the guides, the marquee being drawn), placed
+    /// from the picture on show: a front end draws them in the picture's own pass. Nothing while playing.
+    pub fn stage_overlay(&self) -> crate::stage::overlay::Overlay {
+        use crate::settings::SettingId as S;
+        use crate::stage::overlay;
+        let Some(stage) = self.stage() else { return overlay::Overlay::default() };
+        let (Some(artboard), Some(canvas), Some(viewport)) = (stage.artboard(), stage.canvas(), stage.viewport()) else { return overlay::Overlay::default() };
+        if self.timeline.playing() { return overlay::Overlay::default(); }
+        let number = |id, default: f64| self.settings.value(id).as_f64().unwrap_or(default);
+        let on = |id| self.settings.value(id).as_bool().unwrap_or(false);
+        let aids = overlay::Aids {
+            grid: stage.switches().grid, spacing: number(S::CanvasGridSpacing, 40.0), opacity: number(S::CanvasGridOpacity, 0.18),
+            vertical: on(S::CanvasGuideVertical), horizontal: on(S::CanvasGuideHorizontal), x: number(S::CanvasGuideX, 0.5), y: number(S::CanvasGuideY, 0.75),
+        };
+        let mut drawn = overlay::Overlay { under: overlay::aids(&aids, artboard, canvas, viewport.size), ..Default::default() };
+        // The camera's outline, always in the editor (today's `drawCameraOutline`), under the handles.
+        if let Some(corners) = stage.camera_corners() { drawn.under.extend(overlay::camera_outline(corners, viewport.size)); }
+        // The VFX panel's handles for the effect it has open (the panel decides when there are some).
+        let handles: Vec<_> = self.vfx.model().gizmos.iter().map(|handle| ([handle.origin.x, handle.origin.y], [handle.point.x, handle.point.y], handle.active)).collect();
+        overlay::vfx(&handles, &mut drawn);
+        drawn.over = self.tools.as_ref().and_then(crate::tools::Tools::marquee).map(overlay::marquee).unwrap_or_default();
+        drawn
+    }
+
+    /// The figure type of the movieclip this figure on the frame on show is, if it is one (a read of what the session
+    /// already holds: never an evaluation).
+    fn movieclip_of(&self, uid: u32) -> Option<f64> {
+        use styk_doc::Value;
+        let doc = self.documents.active()?;
+        let frame = doc.frame_records_ready()?;
+        let object = frame.get("objects")?.as_arr()?.iter().find(|o| o.get("unique_id").and_then(Value::as_f64) == Some(f64::from(uid)))?.clone();
+        let type_id = object.get("figure_type_id")?.as_f64()?;
+        doc.figure_ready(type_id as u32)?.movieclip.is_some().then_some(type_id)
+    }
+
+    /// The movieclip the stage is inside, by name, while one is entered (the header's scope path "Scene › name").
+    pub fn stage_scope(&self) -> Option<String> {
+        self.documents.active().filter(|doc| doc.scope_depth() > 0).map(|doc| doc.name().to_string())
+    }
+
+    /// The stage's context menu at a window point, for the figure its pick selected (empty canvas when none).
+    fn open_stage_menu(&mut self, [x, y]: [f64; 2], hit: Option<(u32, i32)>) -> Vec<Effect> {
+        use styk_doc::Value;
+        let target = match hit {
+            None => crate::menus::CanvasTarget::Empty,
+            Some((uid, joint)) => {
+                let doc = self.documents.active();
+                let count = doc.and_then(|d| d.view().ok().map(|v| v.selection.uids.len())).unwrap_or(1).max(1);
+                let object = doc.and_then(|d| d.frame_records_ready()).and_then(|frame| {
+                    frame.get("objects")?.as_arr()?.iter().find(|o| o.get("unique_id").and_then(Value::as_f64) == Some(f64::from(uid))).cloned()
+                });
+                let joined = object.as_ref().is_some_and(|o| o.get("join").is_some_and(Value::is_object));
+                let name = object.as_ref().and_then(|o| o.get("figure_type_id")?.as_f64()).and_then(|id| doc?.figure_ready(id as u32)).map(|figure| figure.name.clone());
+                crate::menus::CanvasTarget::Figures { name, count, joint: joint >= 0, joined }
+            }
+        };
+        let entries = crate::menus::canvas(&target, &self.menu_facts(), &self.presentation);
+        let event = crate::overlay::host::Event::OpenMenu { entries, anchor: crate::overlay::menu::Anchor::Point { x, y }, invoker: None, keyboard: false };
+        self.overlay_event(event, self.now)
+    }
+
+    /// The registry's toggles that are a canvas setting (today's `editorSettings.commit` actions).
+    fn stage_setting(id: CommandId) -> Option<crate::settings::SettingId> {
+        use crate::settings::SettingId as S;
+        Some(match id {
+            CommandId::ToggleHandles => S::ShowHandles,
+            CommandId::ToggleUnselectedHandles => S::ShowUnselectedHandles,
+            CommandId::ToggleMotionPaths => S::MotionPaths,
+            CommandId::ToggleGrid => S::CanvasGrid,
+            CommandId::ToggleCamera => S::ShowCamera,
+            CommandId::ToggleSelectionOrigins => S::MarqueeSelection,
+            _ => return None,
+        })
+    }
+
+    /// The stage follows the canvas settings: the header's switches, Rectangle selects; and a Fit selection measured.
+    fn sync_stage_settings(&mut self) {
+        use crate::settings::SettingId as S;
+        use crate::stage::Switch;
+        let on = |id| self.settings.value(id).as_bool().unwrap_or(false);
+        let wanted = [(Switch::Joints, on(S::ShowHandles)), (Switch::Paths, on(S::MotionPaths)), (Switch::Grid, on(S::CanvasGrid))];
+        let bounds = self.settings.value(S::MarqueeSelection).as_str() == Some("bounds");
+        if let Some(tools) = &mut self.tools { tools.set_marquee_bounds(bounds); }
+        let Some(stage) = self.stage() else { return; };
+        // When the interface is not steering the playhead (no playback, scrub or seek on its way), the stage shows the
+        // document's: an open, an undo or any edit that moved it is on show at once, not when the playhead next moves.
+        if !self.timeline.steering() && let Some(tick) = self.documents.active().and_then(|doc| doc.view().ok()).map(|view| view.tick)
+            && stage.tick().is_some_and(|shown| shown != tick) {
+            drop(stage.event(crate::stage::Event::Frame(tick)));
+        }
+        // Onion skins at the keyframes around the frame on show (the timeline's Onion switch and its counts).
+        let onion = self.timeline.model().onion.clone();
+        let onions = match stage.tick() {
+            Some(tick) if onion.on && !self.timeline.playing() => {
+                let keys: Vec<u32> = self.timeline.key_ticks().collect();
+                crate::stage::onion::plan(&keys, tick, onion.before, onion.after)
+            }
+            _ => Vec::new(),
+        };
+        stage.set_onions(onions);
+        let switches = stage.switches();
+        for (switch, on) in wanted {
+            if switches.get(switch) != on { drop(stage.event(crate::stage::Event::Switch(switch, on))); }
+        }
+        if let Some(fit) = self.tools.as_mut().and_then(crate::tools::Tools::take_fit) { drop(stage.event(crate::stage::Event::FitSelection(fit))); }
+    }
+
     /// The registry's stage commands (the rail's tools, the zoom), as the stage events they are.
     fn stage_command(id: CommandId, view: Option<crate::stage::View>, viewport: Option<crate::stage::Viewport>) -> Option<crate::stage::Event> {
         use crate::stage::{Event, Tool};
@@ -1556,6 +1772,25 @@ impl Core {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
             return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });
         }
+        // The stage header's switches and the canvas preferences are settings: they are saved, and the stage follows them.
+        if let Some(setting) = Self::stage_setting(id) {
+            let value = match setting {
+                crate::settings::SettingId::MarqueeSelection => styk_doc::Value::str(if self.settings.value(setting).as_str() == Some("bounds") { "origins" } else { "bounds" }),
+                _ => styk_doc::Value::Bool(!self.settings.value(setting).as_bool().unwrap_or(false)),
+            };
+            let now = self.now;
+            return self.settings_event(crate::settings::Event::Set { id: setting, value, now }).into_iter().chain([Effect::RequestFrame]).collect();
+        }
+        if id == CommandId::SceneSettings {
+            // Scene properties: Properties shows the scene (today's `state.inspectorContext = 'scene'`).
+            self.view.set_context(crate::view_state::InspectorContext::Scene);
+            return vec![Effect::RequestFrame];
+        }
+        if id == CommandId::ZoomSelection {
+            let stage = self.stage();
+            if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.fit_selection(&mut self.documents, &stage, &self.view) { return vec![warn(message)]; }
+            return Vec::new();
+        }
         if let Some(event) = Self::stage_command(id, self.stage().and_then(|stage| stage.view()), self.stage().and_then(|stage| stage.viewport())) {
             return self.stage_event(event).into_iter().chain([Effect::RequestFrame]).collect();
         }
@@ -1592,6 +1827,22 @@ impl Core {
             }
             _ => {}
         }
+        // A movieclip: Edit enters the selected one (the session of its own document, on the stage), Done and Cancel
+        // leave it, publishing the edit or not.
+        if matches!(id, CommandId::MovieclipEdit | CommandId::MovieclipDone | CommandId::MovieclipCancel) {
+            let Some(document) = self.documents.active().map(|d| d.id()) else { return effects; };
+            let request = if id == CommandId::MovieclipEdit {
+                let selected = self.documents.active().and_then(|doc| doc.view().ok().and_then(|view| view.selection.uid));
+                match selected.and_then(|uid| self.movieclip_of(uid)) {
+                    Some(type_id) => crate::documents::Request::EnterMovieclip { document, type_id },
+                    None => { effects.push(warn(Msg::new("errors.editorMovieclips.selectAMovieclip"))); return effects; }
+                }
+            } else {
+                crate::documents::Request::LeaveMovieclip { document, save: id == CommandId::MovieclipDone }
+            };
+            effects.extend(self.file_request(request));
+            return effects;
+        }
         // Undo, redo, a selection or camera action on a project that is on its worker waits its turn behind that work.
         if matches!(id.info().owner, Owner::History | Owner::Selection | Owner::Camera) && self.documents.active().is_some_and(|document| document.view().is_err()) {
             effects.extend(self.defer(Command::Run(id)));
@@ -1606,7 +1857,7 @@ impl Core {
                 self.draw.replay(context.documents, id == CommandId::Redo);
                 crate::history::run(&mut context, id)
             }
-            Owner::Selection => crate::selection_actions::run(&mut context, id),
+            Owner::Selection => { let depth = self.settings.value(crate::settings::SettingId::PasteDepth); crate::selection_actions::run(&mut context, id, self.shift, depth.as_str().unwrap_or("same")) }
             Owner::Camera => crate::camera_actions::run(&mut context, id),
             Owner::ViewState => {
                 // `toggle-range-edit`: Edit together on or off.
@@ -1671,6 +1922,19 @@ mod merged_notice_tests {
         let effects = core.dispatch(Command::Wake { now: 1 });
         assert!(!refused(&effects), "{effects:?}");
         assert_eq!(core.waiting(), 0, "with nothing running every waiting command had its turn");
+    }
+    #[test]
+    fn stage_presses_that_must_wait_keep_their_order_and_a_move_replaces_the_move_before() {
+        use crate::stage::input::{Button, Pointer, PointerPhase};
+        let mut core = Core::new(Documents::new());
+        let at = |phase, x: f64| Pointer { id: 0, phase, point: [x, 0.0], button: Button::Left, modifiers: styk_services::input::Modifiers::NONE };
+        for pointer in [at(PointerPhase::Down, 1.0), at(PointerPhase::Move, 2.0), at(PointerPhase::Move, 3.0), at(PointerPhase::Up, 4.0)] { core.wait_pointer(pointer); }
+        assert_eq!(core.waiting_pointers.iter().map(|p| (p.phase, p.point[0])).collect::<Vec<_>>(), [(PointerPhase::Down, 1.0), (PointerPhase::Move, 3.0), (PointerPhase::Up, 4.0)]);
+        // With no project open nothing can take them: they are dropped quietly, never answered with a refusal.
+        let mut effects = Vec::new();
+        core.run_waiting_pointers(&mut effects);
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_eq!(core.waiting_pointers(), 0);
     }
     #[test]
     fn session_quit_clearance_survives_an_unrelated_late_failure() {
