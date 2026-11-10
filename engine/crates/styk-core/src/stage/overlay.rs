@@ -99,6 +99,46 @@ pub fn marquee(rect: [f64; 4]) -> Vec<Quad> {
     ]
 }
 
+/// The camera's outline (today's `drawCameraOutline`): round dots every 6 px, white 3 px under red `#dc4545` 1.5 px, along
+/// the camera's view of the picture on show (`corners` in stage pixels). Only the part on the stage is drawn, the dots keeping
+/// their places along each edge as the view pans.
+pub fn camera_outline(corners: [[f32; 2]; 4], size: [f64; 2]) -> Vec<Quad> {
+    const SPACING: f64 = 6.0;
+    let mut quads = Vec::new();
+    let (white, red) = ([1.0, 1.0, 1.0, 0.8], [0xdc as f32 / 255.0, 0x45 as f32 / 255.0, 0x45 as f32 / 255.0, 1.0]);
+    for edge in 0..4 {
+        let (a, b) = (corners[edge].map(f64::from), corners[(edge + 1) % 4].map(f64::from));
+        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if !length.is_finite() || length < 1.0 { continue; }
+        let Some((t0, t1)) = clip(a, b, [-3.0, -3.0, size[0] + 3.0, size[1] + 3.0]) else { continue };
+        let mut at = (t0 * length / SPACING).ceil() * SPACING;
+        for _ in 0..4096 {
+            // Each corner once: an edge's end is where the next one starts.
+            if at > t1 * length || (t1 >= 1.0 && at >= length - 1e-9) { break; }
+            let p = [a[0] + (b[0] - a[0]) * at / length, a[1] + (b[1] - a[1]) * at / length].map(|v| v as f32);
+            quads.push(Quad { rect: [p[0] - 1.5, p[1] - 1.5, 3.0, 3.0], color: white });
+            quads.push(Quad { rect: [p[0] - 0.75, p[1] - 0.75, 1.5, 1.5], color: red });
+            at += SPACING;
+        }
+    }
+    quads
+}
+
+/// The part of the segment from `a` to `b` inside `rect` (left, top, right, bottom), as parameters along it (Liang-Barsky).
+fn clip(a: [f64; 2], b: [f64; 2], rect: [f64; 4]) -> Option<(f64, f64)> {
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    let d = [b[0] - a[0], b[1] - a[1]];
+    for (p, q) in [(-d[0], a[0] - rect[0]), (d[0], rect[2] - a[0]), (-d[1], a[1] - rect[1]), (d[1], rect[3] - a[1])] {
+        if p == 0.0 {
+            if q < 0.0 { return None; }
+        } else {
+            let r = q / p;
+            if p < 0.0 { t0 = t0.max(r) } else { t1 = t1.min(r) }
+        }
+    }
+    (t0 <= t1).then_some((t0, t1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +168,21 @@ mod tests {
         assert!(quads.iter().any(|q| q.rect[0] == 340.0 && q.rect[2] == 1.0));
         assert!(quads.iter().any(|q| q.rect[1] == 252.5 && q.rect[3] == 1.0));
         assert!(aids(&Aids { vertical: true, ..off() }, [900.0, 0.0, 480.0, 270.0], [960, 540], [800.0, 400.0]).is_empty());
+    }
+
+    #[test]
+    fn the_camera_outline_is_dots_every_six_pixels_on_the_stage_only() {
+        let corners = [[10.0, 10.0], [70.0, 10.0], [70.0, 40.0], [10.0, 40.0]];
+        let quads = camera_outline(corners, [200.0, 200.0]);
+        // Each dot is a white square under a red one; the top edge from x = 10 to 70 has 11 dots.
+        let top: Vec<f32> = quads.iter().filter(|q| q.rect[2] == 3.0 && q.rect[1] == 8.5).map(|q| q.rect[0] + 1.5).collect();
+        assert_eq!(top.first(), Some(&10.0));
+        assert_eq!(top[1] - top[0], 6.0);
+        assert_eq!(top.len(), 11);
+        // An edge far off the stage draws nothing; a huge one only what is on the stage.
+        assert!(camera_outline([[-900.0, -900.0], [-800.0, -900.0], [-800.0, -800.0], [-900.0, -800.0]], [200.0, 200.0]).is_empty());
+        let huge = camera_outline([[-1e7, 50.0], [1e7, 50.0], [1e7, 1e7], [-1e7, 1e7]], [200.0, 200.0]);
+        assert!(huge.len() < 200, "{}", huge.len());
     }
 
     #[test]

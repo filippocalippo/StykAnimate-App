@@ -341,6 +341,11 @@ impl Surface {
         self.with(|inner| inner.painter.as_ref().and_then(Painter::marks)).flatten().unwrap_or_default()
     }
 
+    /// The camera's view of the picture on show, its corners in stage pixels (the canvas when the scene has no camera).
+    pub fn camera_corners(&self) -> Option<[[f32; 2]; 4]> {
+        self.with(|inner| inner.painter.as_ref().and_then(|painter| painter.camera_corners(inner.host.canvas()))).flatten()
+    }
+
     /// The canvas in document units.
     pub fn canvas(&self) -> Option<[u32; 2]> {
         self.with(|inner| inner.host.canvas())

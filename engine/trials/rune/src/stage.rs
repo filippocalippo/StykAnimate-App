@@ -67,10 +67,11 @@ pub fn header(s: &State, p: &Palette) -> El {
 
 /// The zoom menu (today's `showZoomMenu`): its rows run the registry's commands.
 fn zoom_menu(s: &State, width: f32, p: &Palette) -> El {
-    let rows: [(&str, &str, String, &str, CommandId); 7] = [
+    let rows: [(&str, &str, String, &str, CommandId); 8] = [
         ("zoom-in", "plus", msg(s, &Msg::new("app.zoomIn")), "+", CommandId::ZoomIn),
         ("zoom-out", "minus", msg(s, &Msg::new("app.zoomOut")), "−", CommandId::ZoomOut),
         ("zoom-reset", "frame", msg(s, &Msg::new("app.fitCanvas")), "Shift 1", CommandId::ZoomReset),
+        ("zoom-selection", "center", msg(s, &Msg::new("applicationMenu.fitSelection")), "Shift 2", CommandId::ZoomSelection),
         ("zoom-25", "zoom", "25%".to_string(), "", CommandId::Zoom25),
         ("zoom-50", "zoom", "50%".to_string(), "", CommandId::Zoom50),
         ("zoom-100", "zoom", "100%".to_string(), "", CommandId::Zoom100),
@@ -79,7 +80,7 @@ fn zoom_menu(s: &State, width: f32, p: &Palette) -> El {
     let mut menu = col().key("zoom-menu-list").absolute(width - 206.0, 4.0).w(196.0).padding(6.0).radius(12.0)
         .fill(c(p.surface_raised)).border(1.0, c(p.line_1)).shadow(4.0, 14.0, Color::BLACK.alpha(0.35));
     for (index, (key, icon, words, hint, id)) in rows.into_iter().enumerate() {
-        if index == 3 {
+        if index == 4 {
             menu = menu.child(el().h(1.0).w_full().fill(c(p.line_1)));
         }
         menu = menu.child(

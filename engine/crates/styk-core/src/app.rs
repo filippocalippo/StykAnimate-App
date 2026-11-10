@@ -1245,7 +1245,9 @@ impl Core {
             grid: stage.switches().grid, spacing: number(S::CanvasGridSpacing, 40.0), opacity: number(S::CanvasGridOpacity, 0.18),
             vertical: on(S::CanvasGuideVertical), horizontal: on(S::CanvasGuideHorizontal), x: number(S::CanvasGuideX, 0.5), y: number(S::CanvasGuideY, 0.75),
         };
-        let quads = crate::stage::overlay::aids(&aids, artboard, canvas, viewport.size);
+        let mut quads = crate::stage::overlay::aids(&aids, artboard, canvas, viewport.size);
+        // The camera's outline, always in the editor (today's `drawCameraOutline`), under the handles.
+        if let Some(corners) = stage.camera_corners() { quads.extend(crate::stage::overlay::camera_outline(corners, viewport.size)); }
         let over = self.tools.as_ref().and_then(crate::tools::Tools::marquee).map(crate::stage::overlay::marquee).unwrap_or_default();
         (quads, over)
     }
