@@ -23,3 +23,8 @@ pub fn poll(_s: &mut State, _tx: &mut rune::Tx) -> bool {
 pub fn key(_s: &mut State, _event: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
     false
 }
+
+/// What this panel shows over the window (a menu, a popover).
+pub fn overlay(_s: &State, _p: &Palette) -> Vec<El> {
+    Vec::new()
+}

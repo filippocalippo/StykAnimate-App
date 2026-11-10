@@ -217,6 +217,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     root = root.child(band::view(s, p));
     root = root.children(dock::view(s, p));
     // Over the docked window: the developer tools' overlay, then whatever the shell has open (Home, a menu, a dialog).
+    // What the panels show over the window: a menu, the colour picker.
+    root = root.children(properties::overlay(s, p));
+    root = root.children(vfx::overlay(s, p));
+    root = root.children(library::overlay(s, p));
     root = root.children(devtools::overlay(s, p));
     root = root.children(shell::overlay(s, p));
     if let Some((words, _)) = &s.notice {
