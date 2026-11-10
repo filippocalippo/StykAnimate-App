@@ -398,3 +398,11 @@ impl Panel {
         }
     }
 }
+
+/// The rows on show for `filter` with `collapsed` folders folded, and each one's neighbours for the layer arrows.
+#[cfg(test)]
+pub(in crate::timeline) fn display_for_tests(p: &Projection, filter: &str, collapsed: &[&str]) -> (Vec<String>, Vec<(usize, usize)>) {
+    let mut display = Display { collapsed: collapsed.iter().map(|id| id.to_string()).collect(), ..Display::default() };
+    display.rebuild(p, filter);
+    (display.rows.iter().map(|&at| p.rows[at].id.clone()).collect(), display.neighbors)
+}

@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use styk_doc::Value;
 pub struct Projection {
     pub row_index: std::collections::HashMap<String, usize>,
-    pub neighbors: Vec<(usize, usize)>,
     pub identity: Identity,
     pub rows: Vec<Layer>,
     /// The folder each layer row is in.
@@ -153,22 +152,7 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
     let audio = crate::audio::AudioState::from_document(report).unwrap_or_default();
     let audible = !audio.audible_clips().is_empty();
     let row_index = rows.iter().enumerate().map(|(i, row)| (row.id.clone(), i)).collect();
-    let mut neighbors = vec![(0, 0); rows.len()];
-    let mut previous = None;
-    for (i, row) in rows.iter().enumerate() {
-        neighbors[i].0 = previous.unwrap_or(i);
-        if !row.folder {
-            previous = Some(i);
-        }
-    }
-    let mut next = None;
-    for (i, row) in rows.iter().enumerate().rev() {
-        neighbors[i].1 = next.unwrap_or(i);
-        if !row.folder {
-            next = Some(i);
-        }
-    }
-    Projection { row_index, neighbors, identity, rows, parents, cards, total, fps, sheet: sheet.is_some(), audio, audible }
+    Projection { row_index, identity, rows, parents, cards, total, fps, sheet: sheet.is_some(), audio, audible }
 }
 
 #[cfg(test)]
@@ -186,8 +170,15 @@ mod tests {
         assert_eq!(rows.rows[4].depth, 1);
         assert!(rows.rows[4].locked);
         assert!(rows.rows[5].hidden);
-        assert_eq!(rows.neighbors[1].1, 4);
-        assert_eq!(rows.neighbors[4].0, 1);
-        assert_eq!(rows.neighbors[6].1, 6);
+        // The layer arrows skip folders, and Find layers and folds change what they step over.
+        let mut shown = super::super::panel::display_for_tests(&rows, "", &[]);
+        assert_eq!(shown.1[1].1, 4);
+        assert_eq!(shown.1[4].0, 1);
+        assert_eq!(shown.1[6].1, 6);
+        shown = super::super::panel::display_for_tests(&rows, "mid", &[]);
+        assert_eq!(shown.0, ["camera", "scene", "group", "middle"]);
+        shown = super::super::panel::display_for_tests(&rows, "", &["group"]);
+        assert_eq!(shown.0, ["camera", "scene", "empty", "group", "back"]);
+        assert_eq!(shown.1[3].1, 4, "a folded folder steps to the layer after it");
     }
 }

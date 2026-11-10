@@ -16,6 +16,8 @@ use std::sync::Arc;
 use styk_doc::{Obj, Value};
 use styk_services::{SpawnError, Spawner, worker::Worker};
 mod edits;
+#[cfg(test)]
+pub(super) use edits::display_for_tests;
 
 struct Request {
     identity: Identity,
