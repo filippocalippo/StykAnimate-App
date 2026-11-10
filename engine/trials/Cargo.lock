@@ -3467,6 +3467,7 @@ dependencies = [
  "styk-eval",
  "styk-export",
  "styk-math",
+ "styk-raster",
  "styk-render",
  "styk-services",
  "styk-trace",
