@@ -102,7 +102,7 @@ fn card_view(s: &State, card: &Card, width: f32, height: f32, p: &Palette) -> El
         info = info.child(text(label(s, &card.name)).font(LABEL).color(c(p.text_1)).truncate()).child(el().grow(1.0));
         info = info.child(
             el().key(format!("library-more-{}", id.0)).size(22.0, 22.0).radius(6.0).center().hover(c(p.surface_hover)).child(ic("more", 14.0, c(p.text_3))).help(msg(s, &card.more))
-                .on_press(move |s: &mut State| send(s, Event::More { item: id, anchor: Rect::default() })),
+                .on_press(move |s: &mut State| { let anchor = pressed(s, 22.0); send(s, Event::More { item: id, anchor }) }),
         );
     }
     let mut one = col().key(format!("library-card-{}", id.0)).w(width).h(height).gap(0.0).radius(12.0).help(msg(s, &card.tooltip)).child(picture).child(info);
@@ -220,8 +220,25 @@ fn head(s: &State, p: &Palette) -> El {
     }));
     let filter = row().key("library-filter").h(32.0).px(10.0).gap(4.0).items_center().radius(10.0).fill(c(p.surface_sunken)).hover(c(p.surface_hover))
         .child(text(shown).font(LABEL).color(c(p.text_2))).child(ic("chevron-down", 12.0, c(p.text_3)))
-        .on_press(|s: &mut State| s.library_ui.filter_open = !s.library_ui.filter_open);
-    let options = icon_button("library-options", "more", 32.0, 16.0, p).help(msg(s, &Msg::new("userLibrary.libraryOptions"))).on_press(|s: &mut State| send(s, Event::Options { anchor: Rect::default() }));
+        .on_press_tx(|s: &mut State, tx: &mut Tx| {
+            use crate::shell::popup::{OpenMenu as _, PopupMenu};
+            let current = match s.session.core().library().model().filter {
+                Filter::All => "all",
+                Filter::Figures => "figures",
+                Filter::Movieclips => "movieclips",
+            };
+            let options = [("all", "userLibrary.all"), ("figures", "userLibrary.figures"), ("movieclips", "userLibrary.movieclips")].map(|(id, key)| (id, msg(s, &Msg::new(key))));
+            tx.open_menu(PopupMenu::picker(options, current), "library-filter", |s: &mut State, picked, _tx| {
+                let filter = match picked {
+                    Some("all") => Filter::All,
+                    Some("figures") => Filter::Figures,
+                    Some("movieclips") => Filter::Movieclips,
+                    _ => return,
+                };
+                send(s, Event::Filter(filter));
+            });
+        });
+    let options = icon_button("library-options", "more", 32.0, 16.0, p).help(msg(s, &Msg::new("userLibrary.libraryOptions"))).on_press(|s: &mut State| { let anchor = pressed(s, 32.0); send(s, Event::Options { anchor }) });
     let mut crumbs = row().grow(1.0).min_w(0.0).gap(2.0).items_center();
     for (index, crumb) in model.crumbs.iter().enumerate() {
         if index > 0 {
@@ -395,20 +412,6 @@ fn dialog(s: &State, dialog: &Dialog, p: &Palette) -> El {
 pub fn overlay(s: &State, p: &Palette) -> Vec<El> {
     let model = s.session.core().library().model();
     let mut out = Vec::new();
-    if s.library_ui.filter_open {
-        let options = [(Filter::All, "userLibrary.all"), (Filter::Figures, "userLibrary.figures"), (Filter::Movieclips, "userLibrary.movieclips")];
-        let rows = options.iter().map(|(value, key)| {
-            let value = *value;
-            row().key(format!("library-filter-{key}")).w_full().h(30.0).px(10.0).gap(8.0).items_center().radius(8.0).hover(c(p.surface_hover))
-                .child(text(msg(s, &Msg::new(key))).font(LABEL).color(c(p.text_1))).child(el().grow(1.0))
-                .children((model.filter == value).then(|| ic("check", 14.0, c(p.accent))))
-                .on_press(move |s: &mut State| {
-                    s.library_ui.filter_open = false;
-                    send(s, Event::Filter(value));
-                })
-        });
-        out.push(col().key("library-filter-menu").anchored("library-filter", rune::Side::Bottom, rune::Align::End, 4.0).w(170.0).padding(6.0).gap(2.0).radius(16.0).fill(c(p.surface_raised)).border(1.0, c(p.line_2)).shadow(8.0, 24.0, Color { a: 0.35, ..Color::BLACK }).children(rows).modal(true, |s: &mut State| s.library_ui.filter_open = false));
-    }
     if let Some(ghost) = &model.ghost {
         // The ghost follows the pointer on the frame of the move: no spring.
         let mut card = row().key("library-ghost").absolute(ghost.at[0] + 14.0, ghost.at[1] + 14.0).instant_changes().h(36.0).pr(12.0).pl(4.0).gap(8.0).items_center().radius(18.0).fill(c(p.surface_inverse));
@@ -431,7 +434,7 @@ pub struct Local {
     sent_search: String,
     pub renaming: Option<TextEdit>,
     pub dialog_name: Option<TextEdit>,
-    pub filter_open: bool,
+
     pub scroll: Rc<Cell<f32>>,
     pub origin: Cell<[f32; 2]>,
     viewport: [f64; 5],
@@ -493,4 +496,10 @@ pub fn key(s: &mut State, event: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
         return true;
     }
     false
+}
+
+/// The element just pressed, as a square of `size` around the pointer: where the core places the menu it opens.
+fn pressed(s: &State, size: f64) -> Rect {
+    let [x, y] = s.shell.pointer;
+    Rect { x: f64::from(x) - size / 2.0, y: f64::from(y) - size / 2.0, w: size, h: size }
 }

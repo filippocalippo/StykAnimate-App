@@ -34,7 +34,8 @@ mod on {
     use super::{logs, params, profiler, state};
     use crate::State;
     use crate::ui::{BODY, c, msg};
-    use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx, text};
+    use rune::{El, Key, KeyEvent, Tx, text};
+    use crate::shell::popup::{PopupItem, PopupMenu};
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -372,7 +373,8 @@ mod on {
 mod off {
     //! The shipping build: the hooks the frame loop calls, doing nothing.
     use crate::State;
-    use rune::{El, PopupMenu};
+    use rune::El;
+    use crate::shell::popup::PopupMenu;
     use trial_shell::look::Palette;
 
     #[derive(Default)]

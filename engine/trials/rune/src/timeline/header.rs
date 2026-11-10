@@ -5,7 +5,8 @@
 use super::{Gesture, edit, timecode, words};
 use crate::State;
 use crate::ui::{LABEL, SMALL, TITLE, c, ic, segmented};
-use rune::{Color, Drag, El, Phase as DragPhase, PopupItem, PopupMenu, Tx, el, row, text, text_input};
+use rune::{Color, Drag, El, Phase as DragPhase, Tx, el, row, text, text_input};
+use crate::shell::popup::{OpenMenu as _, PopupItem, PopupMenu};
 use trial_shell::core::commands::{Command, CommandId};
 use trial_shell::core::settings::TimelineMode;
 use trial_shell::core::timeline::geometry::ZOOM;
@@ -87,7 +88,7 @@ pub fn header(s: &State, p: &Palette) -> El {
         let menu = PopupMenu::new()
             .item(PopupItem::new("selected", super::words(s, "timeline.playbackRange")).enabled(last > first))
             .item(PopupItem::new("clear", crate::ui::msg(s, &trial_shell::core::i18n::Msg::new("common.clear"))).enabled(has));
-        tx.popup_menu(menu, "playback-range", move |s: &mut State, picked, _tx| match picked {
+        tx.open_menu(menu, "playback-range", move |s: &mut State, picked, _tx| match picked {
             Some("selected") => s.timeline(CommandId::TimelinePlaybackRange, Payload::Range { first: first as f64 + 1.0, last: last as f64 + 1.0 }),
             Some("clear") => {
                 let total = f64::from(s.session.core().timeline().model().total.max(1));
@@ -256,7 +257,7 @@ pub fn header(s: &State, p: &Palette) -> El {
             .item(PopupItem::new("next-key", super::words(s, "commands.nextKeyframe")))
             .separator()
             .item(PopupItem::new("fit", super::words(s, "timeline.fit")));
-        tx.popup_menu(menu, "timeline-more", |s: &mut State, picked, _tx| match picked {
+        tx.open_menu(menu, "timeline-more", |s: &mut State, picked, _tx| match picked {
             Some("last") => s.timeline(CommandId::LastFrame, Payload::GlobalNavigation),
             Some("previous-key") => s.timeline(CommandId::PreviousKeyframe, Payload::None),
             Some("next-key") => s.timeline(CommandId::NextKeyframe, Payload::None),

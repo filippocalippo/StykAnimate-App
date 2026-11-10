@@ -9,7 +9,8 @@ use super::{Gesture, edit, words};
 use crate::State;
 use crate::ui::{LABEL, SMALL, c, ic};
 use rune::shape::Shape;
-use rune::{Color, Drag, El, Phase as DragPhase, PopupItem, PopupMenu, Tx, canvas, el, memo, row, text};
+use crate::shell::popup::{OpenMenu, PopupItem, PopupMenu};
+use rune::{Color, Drag, El, Phase as DragPhase, Tx, canvas, el, memo, row, text};
 use trial_shell::core::timeline::audio::{self as lane, DROP, Edit as A, ROW, TOOLBAR};
 use trial_shell::core::timeline::{Edit, Model};
 use trial_shell::look::Palette;
@@ -133,7 +134,7 @@ fn clip_menu(s: &mut State, id: String, press: rune::PointerPress, tx: &mut Tx) 
         .item(PopupItem::new("duplicate", words(s, "audioTimeline.duplicateAudioClip")))
         .separator()
         .item(PopupItem::new("delete", words(s, "audioTimeline.deleteAudioClip")));
-    tx.popup_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
+    tx.open_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
         Some("split") => send(s, A::Split { id: id.clone() }),
         Some("duplicate") => send(s, A::Duplicate { id: id.clone() }),
         Some("delete") => send(s, A::Delete { id: id.clone() }),
@@ -146,7 +147,7 @@ fn track_menu(s: &mut State, id: String, press: rune::PointerPress, tx: &mut Tx)
         .item(PopupItem::new("import", words(s, "audioTimeline.importAudioHere")))
         .separator()
         .item(PopupItem::new("delete", words(s, "audioTimeline.deleteAudioTrack")));
-    tx.popup_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
+    tx.open_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
         Some("import") => send(s, A::Import { path: None, track: Some(id.clone()), start: None }),
         Some("delete") => send(s, A::DeleteTrack { id: id.clone() }),
         _ => {}

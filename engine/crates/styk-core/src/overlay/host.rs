@@ -60,6 +60,10 @@ pub enum Purpose {
     Commands,
     /// The options of a select: a chosen row reports its index.
     Select { invoker: FocusId },
+    /// A part's own menu (a timeline card's, a dock panel's): its rows are choices (`RowAction::Choice`, numbered
+    /// across the menu and its submenus), and a chosen row reports its number to the part that opened it
+    /// (`Effect::OverlayChoice`). Its shortcut hints are the part's own, by choice.
+    Pick { invoker: FocusId },
 }
 
 /// One open menu of a tree, as a view draws it.
@@ -184,6 +188,8 @@ pub struct Host {
     animations: Vec<(u64, Animation, u64)>,
     animation_deadline: Option<u64>,
     bounds: Vec<(FocusId, Rect)>,
+    /// The shortcut words of the open pick menu, by choice number.
+    pick_hints: Vec<(usize, String)>,
 }
 
 impl Host {
@@ -253,7 +259,11 @@ impl Host {
 
     fn hints_of(&self, menu: &Menu, select: bool) -> Vec<ShortcutHint> {
         menu.items()
-            .map(|item| if select { ShortcutHint::default() } else { item.shortcuts(self.hints.platform, self.hints.desktop, &self.hints.scopes) })
+            .map(|item| match item.action {
+                _ if select => ShortcutHint::default(),
+                RowAction::Choice(choice) => self.pick_hints.iter().find(|(at, _)| *at == choice).map(|(_, text)| ShortcutHint { text: text.clone(), keyshortcuts: String::new() }).unwrap_or_default(),
+                _ => item.shortcuts(self.hints.platform, self.hints.desktop, &self.hints.scopes),
+            })
             .collect()
     }
 
@@ -526,6 +536,9 @@ impl Animation {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     OpenMenu { entries: Vec<Entry>, anchor: Anchor, invoker: Option<FocusId>, keyboard: bool },
+    /// A part's own menu ([`Purpose::Pick`]); `hints` are the shortcut words shown beside choices, by choice number.
+    /// It replaces whatever menus were open.
+    OpenPick { entries: Vec<Entry>, anchor: Anchor, invoker: FocusId, keyboard: bool, hints: Vec<(usize, String)> },
     Environment(Reason),
     ResolveClose { id: u64, allow: bool },
     /// The owner of a dialog, popover or sheet closes it (its answer was given): focus returns as the stack decides.
@@ -609,6 +622,14 @@ impl Host {
             // The press that closed this opener's menu (outside-press toggle) does not open it again on its release.
             Event::OpenMenu { invoker: Some(invoker), keyboard: false, .. } if self.last_activation == Some((invoker, self.press_sequence)) => return out,
             Event::OpenMenu { entries, anchor, invoker, keyboard } => out = self.open(entries, anchor, Purpose::Commands, invoker, keyboard, None, focus),
+            Event::OpenPick { entries, anchor, invoker, keyboard, hints } => {
+                let roots: Vec<u64> = self.menus.iter().filter(|menu| menu.parent.is_none()).map(|menu| menu.id).collect();
+                for root in roots {
+                    out.merge(self.close(root, Reason::Toggle, focus));
+                }
+                self.pick_hints = hints;
+                out.merge(self.open(entries, anchor, Purpose::Pick { invoker }, Some(invoker), keyboard, None, focus));
+            }
             Event::Environment(reason) => out = self.environment(reason, focus),
             Event::ResolveClose { id, allow } => { out.effects = self.stack.resolve_close(id, allow, focus); self.sync(&out.effects); }
             Event::CloseOverlay(id) => { out.effects = self.stack.finish(id, Reason::Selected, focus); self.sync(&out.effects); }

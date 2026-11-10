@@ -120,6 +120,22 @@ fn layer_toggle_keeps_one_member_and_activates_the_last_remaining_member() {
 }
 
 #[test]
+fn the_camera_and_scene_tracks_show_their_own_properties_and_a_layer_the_selection() {
+    use styk_core::view_state::InspectorContext;
+    let mut rig = Rig::new();
+    let select = |rig: &mut Rig, id: &str| {
+        rig.action(Id::TimelineSelectLayer, Payload::Layer { id: id.into(), modifiers: Modifiers::default() });
+    };
+    select(&mut rig, "camera");
+    assert_eq!(rig.core.view_state().context(), InspectorContext::Camera);
+    select(&mut rig, "layer-2");
+    assert_eq!(rig.core.view_state().layers(), &["layer-2"]);
+    assert_eq!(rig.core.view_state().context(), InspectorContext::Auto);
+    select(&mut rig, "scene");
+    assert_eq!(rig.core.view_state().context(), InspectorContext::Scene);
+}
+
+#[test]
 fn global_period_clamps_and_preserves_selection_but_timeline_period_moves_cells() {
     use styk_core::focus::{FocusArea, FocusId, FocusTarget, ScopeId, TargetKind};
     let mut rig = Rig::new();

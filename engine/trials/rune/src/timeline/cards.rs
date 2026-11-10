@@ -5,7 +5,8 @@
 use super::{Gesture, edit, words};
 use crate::State;
 use crate::ui::{BODY, LABEL, SMALL, TITLE, c, ic};
-use rune::{Color, Drag, El, Phase as DragPhase, PopupItem, PopupMenu, Tx, WheelEvent, el, memo, row, text};
+use rune::{Color, Drag, El, Phase as DragPhase, Tx, WheelEvent, el, memo, row, text};
+use crate::shell::popup::{OpenMenu as _, PopupItem, PopupMenu};
 use trial_shell::core::commands::{Command, CommandId};
 use trial_shell::core::i18n::Msg;
 use trial_shell::core::timeline::{Card, Edit, Event, Modifiers, Payload};
@@ -95,8 +96,8 @@ fn card_menu(s: &mut State, index: usize, press: rune::PointerPress, tx: &mut Tx
         .item(PopupItem::new("paste", words(s, "sheetFilmstrip.pasteFrames")).enabled(can_paste))
         .item(PopupItem::new("extend", words(s, "commands.extendKeyframe")))
         .separator()
-        .item(PopupItem::new("delete", words(s, "common.delete")));
-    tx.popup_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
+        .item(PopupItem::new("delete", words(s, "common.delete")).danger());
+    tx.open_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
         Some("duplicate") => edit(s, Edit::DuplicateCard { index }),
         Some("copy") => edit(s, Edit::Copy),
         Some("cut") => edit(s, Edit::Cut),
@@ -180,7 +181,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
                             .on_press_tx(|s: &mut State, tx: &mut Tx| {
                                 let now = s.session.core().timeline().model().easing.map(|easing| easing.mode);
                                 let menu = PopupMenu::new().items(trial_shell::core::timeline::easing::Mode::ALL.iter().map(|mode| PopupItem::new(mode.id(), words(s, mode.label())).checked(now == Some(*mode))));
-                                tx.popup_menu(menu, "card-easing", |s: &mut State, picked, _tx| {
+                                tx.open_menu(menu, "card-easing", |s: &mut State, picked, _tx| {
                                     let mode = trial_shell::core::timeline::easing::Mode::ALL.into_iter().find(|mode| Some(mode.id()) == picked);
                                     if let Some(mode) = mode {
                                         edit(s, Edit::Easing(trial_shell::core::timeline::easing::Easing::mode(mode)));

@@ -106,6 +106,7 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
         return Vec::new();
     }
     let focused = core.focus().focused();
+    let keyed = core.focus().focus_visible();
     let mut out = Vec::new();
     // A press anywhere outside the menus closes them, as a click outside a menu does today; the press goes no further.
     out.push(el().key("menu-outside").absolute(0.0, 0.0).w_full().h_full().on_press(|s: &mut State| {
@@ -125,7 +126,8 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
                 Entry::Item(item) => {
                     let row_index = index;
                     index += 1;
-                    let on = menu.hovered() == Some(row_index) || focused == Some(row_id(id, row_index)) || menu.current() == Some(row_index);
+                    // The pointer lights the row it is over; the keys light the current row (a pointer-opened menu shows none until a key).
+                    let on = menu.hovered() == Some(row_index) || (keyed && (focused == Some(row_id(id, row_index)) || menu.current() == Some(row_index)));
                     let ink = if item.disabled { c(p.text_disabled) } else if item.danger { c(p.danger_text) } else { c(p.text_1) };
                     let mut one = row().key(format!("menu-{id}-row-{row_index}")).h(ROW as f32).mx(PAD as f32).px(10.0).gap(10.0).items_center().radius(8.0)
                         .fill(if on && !item.disabled { c(p.surface_hover) } else { Color::TRANSPARENT })

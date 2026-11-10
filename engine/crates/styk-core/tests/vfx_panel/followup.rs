@@ -620,3 +620,29 @@ fn reorder_keeps_its_source_across_visible_windows() {
     h.undo_redo(&before, &after);
     assert!(h.notices.is_empty(), "{:?}", h.notices);
 }
+
+/// A paint field opens the shared colour picker on its paint (not a popover of its own), and a colour typed there
+/// lands on the effect as one edit.
+#[test]
+fn a_paint_field_opens_the_colour_picker_and_its_choice_lands_on_the_effect() {
+    let mut h = Harness::new(SHEET, vec![uuid(1), uuid(2), uuid(3)]);
+    let row = h.add("glow");
+    h.event(Event::Expand { row: row.clone(), open: true });
+    h.settle();
+    let (binding, focus) = h.core.vfx().model().rows.iter().flat_map(|row| row.fields.iter())
+        .find(|field| matches!(field.control, Control::Paint(_)))
+        .map(|field| (field.binding.clone(), field.focus.id))
+        .expect("a glow has a colour");
+    let before = h.depth();
+    h.event(Event::Open { kind: PopupKind::Paint(binding.clone()), anchor: Default::default(), invoker: focus, keyboard: true });
+    h.settle();
+    assert!(h.core.vfx().model().popup.is_none(), "no popover of the panel's own");
+    assert!(h.core.color_picker_state().request().is_some(), "the shared picker is open");
+    h.dispatch(Command::ColorPicker(styk_core::color_picker::Event::Hex("#ff0000".into())));
+    h.settle();
+    let styk_core::vfx::model::Property::Parameter(name) = &binding.property else { panic!("a parameter") };
+    let color = h.clips()[0].get("effects").unwrap().item(0).unwrap().path(&["params", name]).cloned().expect("the paint");
+    let text = json::to_string(&color);
+    assert!(text.contains("255") && text.contains("solid"), "{text}");
+    assert_eq!(h.depth(), before + 1, "one edit");
+}

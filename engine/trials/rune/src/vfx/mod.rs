@@ -305,6 +305,8 @@ fn field_view(s: &State, field: &Field, key: &str, p: &Palette) -> El {
                 line = line.on_press(move |s: &mut State| {
                     typing::end(s);
                     s.vfx_ui.anchor = Some(anchor.clone());
+                    // The core opens the shared colour picker on this paint: it sits beside the field, as Properties' does.
+                    s.properties_ui.picker_anchor = Some(anchor.clone());
                     send(s, Event::Open { kind: kind.clone(), anchor: Rect::default(), invoker, keyboard: false });
                 });
             }

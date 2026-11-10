@@ -10,7 +10,8 @@ use super::{Gesture, edit, words};
 use crate::State;
 use crate::ui::{BODY, LABEL, SMALL, c, ic};
 use rune::shape::{LineCap, Path, Shape};
-use rune::{Color, Drag, El, Phase as DragPhase, PointerEvent, PopupItem, PopupMenu, TextEdit, Tx, WheelEvent, canvas, el, memo, row, text, text_input};
+use rune::{Color, Drag, El, Phase as DragPhase, PointerEvent, TextEdit, Tx, WheelEvent, canvas, el, memo, row, text, text_input};
+use crate::shell::popup::{OpenMenu as _, PopupItem, PopupMenu};
 use std::ops::Range;
 use trial_shell::core::commands::{Command, CommandId};
 use trial_shell::core::i18n::Msg;
@@ -353,7 +354,7 @@ fn layer_menu(s: &mut State, id: &str, press: rune::PointerPress, tx: &mut Tx) {
             .item(PopupItem::new("rename", w("layerFolders.rename")))
             .item(PopupItem::new("fold", crate::ui::msg(s, &Msg::new(if layer.collapsed { "layerFolders.expand" } else { "layerFolders.collapse" }).with("name", name.clone()))))
             .separator()
-            .item(PopupItem::new("delete", w("common.delete")))
+            .item(PopupItem::new("delete", w("common.delete")).danger())
     } else if matches!(layer.kind, RowKind::Camera | RowKind::Scene) {
         PopupMenu::new()
             .item(PopupItem::new("-", name.clone()).enabled(false))
@@ -389,10 +390,10 @@ fn layer_menu(s: &mut State, id: &str, press: rune::PointerPress, tx: &mut Tx) {
             .separator()
             .submenu(w("timelineMenu.newLayer"), PopupMenu::new().item(PopupItem::new("new", w("layerTimeline.newLayer"))).item(PopupItem::new("new-drawing", w("layerTimeline.newDrawingLayer"))))
             .separator()
-            .item(PopupItem::new("delete", w("layerTimeline.deleteLayer")).enabled(!layer.locked && layers > 1))
+            .item(PopupItem::new("delete", w("layerTimeline.deleteLayer")).danger().enabled(!layer.locked && layers > 1))
     };
     let id = id.to_string();
-    tx.popup_menu(menu, press, move |s: &mut State, picked, _tx| {
+    tx.open_menu(menu, press, move |s: &mut State, picked, _tx| {
         let Some(picked) = picked else { return };
         let id = id.clone();
         match picked {
@@ -464,7 +465,7 @@ fn cell_menu(s: &mut State, on_row: bool, press: rune::PointerPress, tx: &mut Tx
             .item(PopupItem::new("scene", w("layerTimeline.selectScene")))
     };
     let at = [press.x, press.y];
-    tx.popup_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
+    tx.open_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
         Some("add") => s.run(CommandId::AddFrame),
         Some("easing") => {
             let easing = s.session.core().timeline().model().easing.unwrap_or_default();
@@ -559,7 +560,7 @@ fn label_head(s: &State, width: f32, height: f32, p: &Palette) -> El {
                             .item(PopupItem::new("drawing", words(s, "timeline.newDrawingLayer")))
                             .separator()
                             .item(PopupItem::new("folder", words(s, "layerFolders.newFolder")));
-                        tx.popup_menu(menu, "layer-add-more", |s: &mut State, picked, _tx| match picked {
+                        tx.open_menu(menu, "layer-add-more", |s: &mut State, picked, _tx| match picked {
                             Some("layer") => edit(s, Edit::NewLayer { drawing: false }),
                             Some("drawing") => edit(s, Edit::NewLayer { drawing: true }),
                             Some("folder") => edit(s, Edit::NewFolder),

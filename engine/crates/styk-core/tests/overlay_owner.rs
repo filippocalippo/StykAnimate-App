@@ -48,3 +48,16 @@ fn opening_a_menu_releases_the_shortcut_owners_held_key() {
     assert!(core.shortcuts_mut().held().is_empty());
     assert!(effects.iter().any(|effect| matches!(effect, Effect::ShortcutReleased(release) if release.cancelled)));
 }
+
+#[test]
+fn a_pick_menu_choice_reaches_the_part_that_opened_it() {
+    use styk_core::overlay::menu::RowAction;
+    let mut core = Core::default();
+    core.focus_mut().register(ScopeId::ROOT, vec![FocusTarget::new(7, FocusArea::Panels, TargetKind::Control)]);
+    let entries = vec![Entry::Item(Item::new(RowAction::Choice(0), "Duplicate")), Entry::Item(Item::new(RowAction::Choice(1), "Delete"))];
+    send(&mut core, Event::OpenPick { entries, anchor: Anchor::Point { x: 4.0, y: 4.0 }, invoker: FocusId(9), keyboard: true, hints: Vec::new() }, 0);
+    send(&mut core, Event::Key { key: "ArrowDown".into(), ctrl: false, meta: false, alt: false }, 10);
+    let effects = send(&mut core, Event::Key { key: "Enter".into(), ctrl: false, meta: false, alt: false }, 20);
+    assert!(effects.contains(&Effect::OverlayChoice { invoker: FocusId(9), index: 1 }), "{effects:?}");
+    assert!(core.overlays().menus().is_empty());
+}

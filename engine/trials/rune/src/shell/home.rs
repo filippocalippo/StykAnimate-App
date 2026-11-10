@@ -1,5 +1,5 @@
 //! Home: the page the application opens on (`docs/HOME.md`). Start a new animation in landscape, vertical or square,
-//! or open a file; the projects the person opened or saved, with their pictures, pins and folders; Learn and Help.
+//! or open a file; the projects the person opened or saved, with their pictures, pins and folders; and Help.
 //!
 //! The list is the host's (`styk_host::library`, read and written on its own worker); its order, search and words are
 //! the core's (`styk_core::shell::library`). Home shows over the docked window without moving it, and leaves as soon as
@@ -127,7 +127,7 @@ pub fn view(s: &State, p: &Palette) -> El {
     let mut head = row().w_full().items_end().gap(16.0).child(
         col().gap(4.0).grow(1.0)
             .child(text(t(s, if first { "home.welcome" } else { "home.welcomeBack" })).font(rune::TextStyle::new(26.0, 700.0)).color(c(p.text_1)))
-            .child(text(t(s, if first { "home.ledeFirst" } else { "home.lede" })).font(BODY).color(c(p.text_2))),
+            .child(text(t(s, if first { "native.home.ledeFirst" } else { "native.home.lede" })).font(BODY).color(c(p.text_2))),
     );
     if let Some(name) = front {
         head = head.child(
@@ -177,8 +177,9 @@ fn projects(s: &State, p: &Palette) -> El {
     let local = &s.shell.home;
     let mut tools = row().gap(8.0).items_center().child(text(t(s, "home.projects.title")).font(HEAD).color(c(p.text_1))).child(el().grow(1.0));
     let Some(lane) = s.session.host().library() else {
-        // No data folder: no list is kept, as the browser build says.
-        return col().gap(12.0).child(tools).child(empty(t(s, "home.projects.webTitle"), t(s, "home.projects.webText"), p));
+        // No data folder attached (a run kept off the person's profile): no list is kept, and Home shows the list's own
+        // empty state.
+        return col().gap(12.0).child(tools).child(empty(t(s, "home.projects.emptyTitle"), t(s, "home.projects.emptyText"), p));
     };
     let snapshot = lane.latest();
     tools = tools.child(

@@ -64,3 +64,21 @@ renderer's); the limits are in `screens/limits.toml`.
   and the text of `showMenu` itself), the real core's Undo and Redo through a row, the selection and open projects.
 - `crates/styk-app` (`top_band.rs`): the mounted band and overlay layer driven by clicks and keys through the production
   update; `automation/menu-interaction.script` (`menu hover|press <row>`, `expect menus <n>`, `expect history <n>`).
+
+## One menu system (Rune, 2026-11-10)
+
+Every menu of the application is drawn once, by the shell (`engine/trials/rune/src/shell/menus.rs`), from the core's overlay
+host: the mark's menu, Home's, and every part's own (a timeline card's or layer's, a dock panel's, the developer tools',
+Properties' selects and More menu, the Library's Show filter and card menus, a project tab's, Settings' language list). No part
+opens Windows' native pop-up menus.
+
+- A part builds a `shell::popup::PopupMenu` (the builder Rune's native menus had: items with ids, checks, a shortcut hint, an icon,
+  a red danger row, separators, submenus) and calls `tx.open_menu(menu, anchor, on_pick)` from a handler; `on_pick` runs with the
+  chosen id, or `None` when the menu closes without a choice.
+- The core opens it as a pick menu (`overlay::host::Event::OpenPick`, `Purpose::Pick`): its rows are choices numbered across the
+  menu and its submenus, a choice comes back as `Effect::OverlayChoice` (`Host::take_choices`), and the keys, hover delay,
+  placement and focus return are the overlay host's, as for every menu. A new pick menu replaces whatever menu was open.
+- An anchor is an element's key (the menu opens under it as the compositor last drew it) or a point in window points (a right
+  click). A pointer-opened menu lights only the row under the pointer; the keys light the current row.
+- Tooltips are Rune's drawn ones with today's look and timing (`shell::tooltip_look`): the ink pill, 12 px medium words, 0.5 s,
+  then 0.3 s for the next.

@@ -536,3 +536,30 @@ fn the_cover_of_a_closing_press_ends_with_that_press() {
     host.event(open(), &mut focus, 21);
     assert_eq!(host.menus().len(), 1);
 }
+
+/// A part's own menu (`OpenPick`): its choices report their numbers, across a submenu too, with the part's own hints,
+/// and opening one replaces the menu that was open.
+#[test]
+fn a_pick_menu_reports_its_choices_and_replaces_the_open_menu() {
+    use super::menu::RowAction;
+    let mut focus = page();
+    let mut host = Host::default();
+    host.event(Event::OpenMenu { entries: root(), anchor: Anchor::Root(Rect::default()), invoker: Some(INVOKER), keyboard: false }, &mut focus, 0);
+    assert_eq!(host.menus().len(), 1);
+    let choice = |n: usize, label: &str| Entry::Item(Item::new(RowAction::Choice(n), label));
+    let more = Entry::Item(Item { submenu: Some(vec![choice(1, "Before"), choice(2, "After")]), ..Item::new(RowAction::Choice(usize::MAX), "More") });
+    let picker = FocusId(8);
+    host.event(Event::OpenPick { entries: vec![choice(0, "Duplicate"), more], anchor: Anchor::Point { x: 10.0, y: 10.0 }, invoker: picker, keyboard: false, hints: vec![(0, "Ctrl+D".into())] }, &mut focus, 1);
+    assert_eq!(host.menus().len(), 1, "the pick replaced the menu that was open");
+    let id = host.menus()[0].id();
+    assert_eq!(host.menus()[0].purpose(), Purpose::Pick { invoker: picker });
+    assert_eq!(host.menus()[0].hint(0).text, "Ctrl+D");
+    assert_eq!(host.menus()[0].hint(1).text, "");
+    // The submenu opens from its row, and its second row is choice 2.
+    host.event(Event::Press { menu: id, index: 1 }, &mut focus, 2);
+    let child = host.menus().last().map(OpenMenu::id).expect("the submenu opened");
+    assert_ne!(child, id);
+    let update = host.event(Event::Press { menu: child, index: 1 }, &mut focus, 3);
+    assert_eq!(update.chose, Some(2));
+    assert!(host.menus().is_empty(), "a choice closes the whole menu");
+}

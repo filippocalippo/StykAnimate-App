@@ -16,6 +16,7 @@
 //! it is not set.
 
 pub mod library;
+pub mod migrate;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,10 @@ pub struct Options {
     /// The person's data folder: settings (`settings/`), recovery copies and the project list (`project-library/`)
     /// are attached under it unless given above. `None`: none of them.
     pub user_data: Option<PathBuf>,
+    /// An Electron data folder to carry over into `user_data` on the first start (`migrate`), and the Electron app's My
+    /// library folder. Only ever a folder named explicitly (`STYK_ELECTRON_DIR`, `STYK_ELECTRON_LIBRARY_DIR`).
+    pub electron: Option<PathBuf>,
+    pub electron_library: Option<PathBuf>,
     /// Play the project's sound on the system's output. Opened on a worker: start-up and the first picture never wait for
     /// it, and a machine with no output device plays silently.
     pub audio: bool,
@@ -63,7 +68,8 @@ impl Options {
         // A run kept off the person's desktop (`STYK_BACKGROUND_WINDOW`) makes no sound either, unless `STYK_AUDIO` asks for it.
         let audio = std::env::var_os("STYK_BACKGROUND_WINDOW").is_none() || std::env::var_os("STYK_AUDIO").is_some();
         let library = std::env::var_os("STYK_LIBRARY_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from);
-        Options { library, user_data: std::env::var_os("STYK_USER_DATA_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from), audio, ..Options::default() }
+        let named = |name: &str| std::env::var_os(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
+        Options { library, user_data: named("STYK_USER_DATA_DIR"), electron: named("STYK_ELECTRON_DIR"), electron_library: named("STYK_ELECTRON_LIBRARY_DIR"), audio, ..Options::default() }
     }
 }
 
@@ -91,6 +97,8 @@ pub struct Host {
     failures: Vec<String>,
     dialogs: VecDeque<(u64, DialogRequest)>,
     asks: Vec<Ask>,
+    /// Rows chosen in the parts' own menus (`Purpose::Pick`), for the front end that opened them.
+    choices: Vec<(styk_core::focus::FocusId, usize)>,
     quit: bool,
     user_data: Option<PathBuf>,
     library: Option<library::Lane>,
@@ -98,6 +106,8 @@ pub struct Host {
     /// The file the open running now was asked for (an imported Pivot file keeps no file of its own).
     opening: Option<PathBuf>,
     export: Option<styk_core::export::jobs::Job>,
+    /// The camera monitor's worker, while the camera's Preview section shows.
+    monitor: Option<styk_core::inspector::monitor::Monitor>,
 }
 
 impl Host {
@@ -121,6 +131,12 @@ impl Host {
             })
             .map_err(|error| format!("the document host did not start: {error}"))?;
         let user_data = options.user_data.clone();
+        // An Electron user's data, carried over once before any store reads its folder. A failure is said and changes
+        // nothing: the next start tries again.
+        let carried = match (&options.electron, &user_data) {
+            (Some(electron), Some(native)) => migrate::carry_over(electron, native, options.electron_library.as_deref()),
+            _ => Ok(migrate::Report::default()),
+        };
         let recovery = options.recovery.or_else(|| user_data.as_ref().map(|dir| Arc::new(styk_platform::recovery::LocalRecovery::new(dir.clone())) as Arc<dyn styk_services::recovery::Recovery>));
         let storage = match (options.storage, &user_data) {
             (Some(storage), _) => Some(storage),
@@ -138,9 +154,16 @@ impl Host {
         // attached; without it the presets live for the run).
         core.start_vfx_services(spawner.as_ref(), Arc::new(styk_platform::random::PlatformRandom), storage.clone(), Arc::new(styk_platform::clock::SystemWallClock::default()), "en".to_string(), progress.wake())
             .map_err(|error| error.to_string())?;
-        if let Some(root) = options.library.clone() {
+        // My library: the folder named for this run, else the one the Electron app used (recorded by the carry-over).
+        if let Some(root) = options.library.clone().or_else(|| user_data.as_deref().and_then(migrate::library_root)) {
             let services = styk_core::library::lanes::Services { root, files: Arc::new(styk_platform::files::LocalFiles), images: Arc::new(styk_platform::images::LocalImages), clock: engine_clock.clone(), reveal: Arc::new(styk_platform::shell::LocalReveal) };
             core.start_library(services).map_err(|error| error.to_string())?;
+        }
+        // The colour pickers' palettes (My palettes, recent colours): a storage folder of their own beside the settings,
+        // so their lane never contends with the settings' for one folder's lock.
+        if let Some(dir) = &user_data {
+            let palettes = Arc::new(styk_platform::storage::LocalStorage::new(dir.join("palettes"), spawner.as_ref()).map_err(|error| format!("palette storage: {error}"))?) as Arc<dyn styk_services::storage::Storage>;
+            core.start_palettes(spawner.as_ref(), palettes, progress.wake()).map_err(|error| error.to_string())?;
         }
         if let Some(storage) = storage {
             core.start_settings(spawner.as_ref(), storage, progress.wake()).map_err(|error| error.to_string())?;
@@ -159,8 +182,14 @@ impl Host {
             Some(dir) => Some(library::Lane::start(dir.join("project-library"), progress.wake())?),
             None => None,
         };
+        // The Electron app's recent files join the project list, oldest first, so the newest leads it.
+        if let (Some(lane), Ok(report)) = (&library, &carried) {
+            for path in &report.recent {
+                lane.change(library::Change::Remember(path.clone()));
+            }
+        }
         let shell = Shell::new(Window { width: 1440.0, height: 900.0, ui_scale: 1.0, controls: !cfg!(target_os = "macos") }, Metrics::TODAY, LABELS);
-        Ok(Host {
+        let mut host = Host {
             core,
             shell,
             progress,
@@ -173,13 +202,19 @@ impl Host {
             failures: Vec::new(),
             dialogs: VecDeque::new(),
             asks: Vec::new(),
+            choices: Vec::new(),
             quit: false,
             user_data,
             library,
             failure_serial: 0,
             opening: None,
             export: None,
-        })
+            monitor: None,
+        };
+        if let Err(error) = carried {
+            host.fail(error);
+        }
+        Ok(host)
     }
 
     /// The application clock, in milliseconds.
@@ -270,6 +305,12 @@ impl Host {
     }
 
     /// The band: tabs, Home, the workspace switch and the session buttons, as the shell lays them out.
+    /// The rows chosen in menus the front end opened with `overlay::host::Event::OpenPick` since the last call: the
+    /// menu's invoker and the choice's number.
+    pub fn take_choices(&mut self) -> Vec<(styk_core::focus::FocusId, usize)> {
+        std::mem::take(&mut self.choices)
+    }
+
     pub fn shell(&self) -> &Shell {
         &self.shell
     }
@@ -525,6 +566,7 @@ impl Host {
                 // The timeline answers every wake with a frame request. A front end draws when a view model changed or
                 // a worker woke it, so the request carries nothing new: waking on it would spin the loop at rest.
                 Effect::RequestFrame => {}
+                Effect::OverlayChoice { invoker, index } => self.choices.push((invoker, index)),
                 _ => {}
             }
         }
@@ -560,6 +602,22 @@ impl Host {
         Ok(())
     }
 
+    /// Starts a video export of the project in front (MP4, WebM, AVI or WMV, with its sound) through the bundled
+    /// encoder, on a worker. Nothing waits: progress and the ending arrive as with every export.
+    #[cfg(windows)]
+    pub fn start_video_export(&mut self, video: styk_core::export::jobs::Video, destination: PathBuf) -> Result<(), String> {
+        if self.export.as_ref().is_some_and(|job| job.outcome().is_none()) {
+            return Err("an export is running".into());
+        }
+        let document = self.core.documents.active().ok_or("no project is open")?;
+        let name = document.project_name().to_string();
+        let tree = document.records().map_err(|error| error.to_string())?.clone();
+        let service: Arc<dyn styk_services::video::VideoService> = Arc::new(styk_platform::video::FfmpegVideoService::new(encoder()));
+        let decoder: Arc<dyn styk_services::audio::AudioDecoder> = Arc::new(styk_platform::audio::FfmpegAudioDecoder::native());
+        self.export = Some(styk_core::export::jobs::Job::start_video(video, tree, name, destination, service, Some(decoder), self.progress.wake())?);
+        Ok(())
+    }
+
     /// The export running or just ended.
     pub fn export(&self) -> Option<&styk_core::export::jobs::Job> {
         self.export.as_ref()
@@ -583,6 +641,37 @@ impl Host {
         let effects = self.core.dispatch(Command::Overlay { event: styk_core::overlay::host::Event::ShowMessage(message), now });
         self.absorb(effects);
     }
+}
+
+impl Host {
+    /// The camera monitor follows the frame on show while `width` (pixels) is given, and its worker is let go when it is
+    /// `None`. Never waits: the picture arrives on a later frame ([`Host::camera_picture`]).
+    pub fn camera_monitor(&mut self, width: Option<u32>) {
+        let Some(width) = width else {
+            self.monitor = None;
+            return;
+        };
+        let Some(document) = self.core.documents.active() else { return };
+        let (Ok(view), Ok(tree)) = (document.view(), document.records()) else { return };
+        let (revision, tick, name) = (view.revision, view.tick.max(0.0) as u32, document.project_name().to_string());
+        let wake = self.progress.wake();
+        self.monitor.get_or_insert_with(|| styk_core::inspector::monitor::Monitor::start(wake)).show(tree, &name, revision, tick, width);
+    }
+
+    /// The camera monitor's newest picture.
+    pub fn camera_picture(&self) -> Option<styk_core::inspector::monitor::Picture> {
+        self.monitor.as_ref().and_then(|monitor| monitor.latest())
+    }
+}
+
+/// The bundled encoder: `STYK_FFMPEG`, else beside the program or in a development checkout's `build/video-encoder`,
+/// else `ffmpeg` on the path. No install or copy.
+#[cfg(windows)]
+fn encoder() -> PathBuf {
+    std::env::var_os("STYK_FFMPEG").map(PathBuf::from).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        exe.ancestors().skip(1).flat_map(|dir| [dir.join("ffmpeg.exe"), dir.join("video-encoder/ffmpeg.exe"), dir.join("build/video-encoder/ffmpeg.exe")]).find(|path| path.is_file())
+    }).unwrap_or_else(|| PathBuf::from("ffmpeg.exe"))
 }
 
 impl Host {

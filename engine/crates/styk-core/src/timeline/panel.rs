@@ -616,6 +616,12 @@ impl Panel {
             selected.push(id.clone());
         }
         view.set_layers(selected);
+        // The camera's and the scene's tracks show their own Properties, a layer's row the selection's (`selectedTrackId`).
+        view.set_context(match id.as_str() {
+            "camera" => crate::view_state::InspectorContext::Camera,
+            "scene" => crate::view_state::InspectorContext::Scene,
+            _ => crate::view_state::InspectorContext::Auto,
+        });
         let total = p.total;
         self.model.geometry.reveal(self.model.tick, Some(index), shown.rows.len(), total);
         let contents = self.model.mode == TimelineMode::Advanced && id != "camera";
