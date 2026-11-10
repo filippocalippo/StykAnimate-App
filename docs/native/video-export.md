@@ -3,8 +3,11 @@
 Spike S3, 2026-11-06 (design revised with its review; every finding accepted). Today's app encodes MP4, WebM, AVI and WMV
 with a bundled FFmpeg 7.1 process and installed Windows codecs with a Video for Windows helper. The native app runs **the
 same binaries with the same arguments**, so its files equal today's byte for byte, with the exceptions named in
-[Byte parity](#byte-parity). The export dialog and its interface are not part of this page (they come with the shell and
-the dialogs); this page is the headless export path: request, frames, encoder, destination, cancellation.
+[Byte parity](#byte-parity). The export dialog is the shell's (`engine/trials/rune/src/shell/export.rs`: the format, quality and sound); the app runs a video
+export as `styk_core::export::jobs::Job::start_video` (an export engine of its own on a worker, the CPU renderer, the offline
+mixer for the sound, progress and a cancel supervisor), started by `styk_host::Host::start_video_export` with the bundled
+FFmpeg (`STYK_FFMPEG`, beside the program, or a checkout's `build/video-encoder`). The rest of this page is the headless export
+path: request, frames, encoder, destination, cancellation.
 
 ## What exists
 

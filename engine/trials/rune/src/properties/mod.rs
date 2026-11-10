@@ -397,6 +397,24 @@ fn row_view(s: &State, one: &Row, key: &str, p: &Palette) -> El {
             col().key(key.to_string()).w_full().gap(8.0).child(line).children(rows(s, inner, key, p))
         }
         Row::Slot(slot) => crate::properties::slot(s, *slot, key, p),
+        // One entry of a list to pick from (a camera move, a kind of move to add): its glyph, its name over a quiet
+        // caption, its own buttons at the end; pressed, it picks.
+        Row::Item { row: item, caption, pick, selected } => {
+            let pick = *pick;
+            let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(text(msg(s, &item.label)).font(LABEL).color(c(p.text_1)).truncate());
+            if let Some(caption) = caption {
+                words = words.child(text(label(s, caption)).font(SMALL).color(c(p.text_3)).truncate());
+            }
+            let tall = caption.is_some();
+            let mut line = row().key(key.to_string()).w_full().h(if tall { 44.0 } else { 32.0 }).px(8.0).gap(10.0).items_center().radius(RADIUS)
+                .fill(if *selected { c(p.surface_selected) } else { Color::TRANSPARENT })
+                .hover(if *selected { c(p.surface_selected_hover) } else { c(p.surface_hover) })
+                .on_press(move |s: &mut State| act(s, Action::Panel(pick)))
+                .child(el().size(28.0, 28.0).radius(8.0).fill(c(p.surface_sunken)).center().child(ic(item.glyph, 16.0, c(if *selected { p.accent_text } else { p.text_2 }))))
+                .child(words);
+            line = line.children(item.actions.iter().enumerate().map(|(index, one)| button(s, one, format!("{key}-item-{index}"), p)));
+            line
+        }
     }
 }
 
@@ -409,11 +427,52 @@ pub fn switch_view(checked: bool, p: &Palette) -> El {
 /// A part of the panel with a view of its own (the camera monitor, IK, drawing sets, ...) that is not built yet: it
 /// takes no room, rather than showing a placeholder.
 fn slot(s: &State, slot: trial_shell::core::inspector::model::Slot, key: &str, p: &Palette) -> El {
+    use trial_shell::core::inspector::model::Slot;
     match slot {
+        Slot::CameraMonitor => {
+            // The frame as the scene camera frames it, the canvas's shape, over the sunken well until the first picture.
+            let width = (width(s) - 2.0 * SIDE).max(80.0);
+            // Today's monitor is a 16:10 well with the camera's picture fitted inside it.
+            let height = width * 10.0 / 16.0;
+            let mut well = el().key(key.to_string()).w_full().h(height).radius(10.0).clip_rounded(10.0).fill(c(p.surface_sunken)).border(1.0, c(p.line_1));
+            if s.properties_ui.monitor.is_some() {
+                well = well.pixels_fit(&s.properties_ui.monitor_pixels, rune::SurfaceFit::Fit);
+            }
+            well
+        }
         // The Draw workspace's tool panel is Draw's own view.
-        trial_shell::core::inspector::model::Slot::DrawTools => crate::draw::properties(s, p),
+        Slot::DrawTools => crate::draw::properties(s, p),
         _ => el().key(key.to_string()),
     }
+}
+
+/// Whether a section of the model holds this slot.
+fn holds(rows: &[Row], slot: trial_shell::core::inspector::model::Slot) -> bool {
+    rows.iter().any(|row| match row {
+        Row::Slot(one) => *one == slot,
+        Row::Grid { rows, .. } | Row::Group { rows, .. } => holds(rows, slot),
+        _ => false,
+    })
+}
+
+/// The camera monitor follows the frame on show while the camera's Preview shows, and its worker is let go otherwise.
+fn monitor(s: &mut State) -> bool {
+    use trial_shell::core::inspector::model::Slot;
+    let shown = s.inspector().is_some_and(|model| model.sections.iter().any(|section| section.open && holds(&section.rows, Slot::CameraMonitor)));
+    if !shown {
+        s.session.host_mut().camera_monitor(None);
+        return std::mem::take(&mut s.properties_ui.monitor).is_some();
+    }
+    let pixels = ((width(s) - 2.0 * SIDE).max(80.0) * 2.0) as u32;
+    s.session.host_mut().camera_monitor(Some(pixels));
+    let Some(picture) = s.session.host().camera_picture() else { return false };
+    let stamp = (picture.revision, picture.tick, picture.width);
+    if s.properties_ui.monitor == Some(stamp) {
+        return false;
+    }
+    s.properties_ui.monitor = Some(stamp);
+    s.properties_ui.monitor_pixels.set(picture.width, picture.height, picture.rgba.to_vec());
+    true
 }
 
 fn section_view(s: &State, section: &Section, first: bool, p: &Palette) -> El {
@@ -529,7 +588,7 @@ fn header(s: &State, inspector: &trial_shell::core::inspector::model::Inspector,
         line = line.child(row().grow(1.0).min_w(0.0).child(name));
     }
     let open = s.properties_ui.menu == Some(menu::Open::More);
-    let mut more = icon_button("target-more", "more", 28.0, 16.0, p).on_press(|s: &mut State| menu::toggle(s, menu::Open::More));
+    let mut more = icon_button("target-more", "more", 28.0, 16.0, p).on_press_tx(|s: &mut State, tx: &mut Tx| menu::toggle(s, tx, menu::Open::More));
     if open {
         more = more.fill(c(p.surface_selected));
     }
@@ -596,8 +655,9 @@ pub struct Local {
     pub menu: Option<menu::Open>,
     pub picker_anchor: Option<String>,
     pub picker: picker::Local,
-    /// The More menu's rows while it is open (the core's Edit menu, made when it opened).
-    pub more: Vec<trial_shell::core::overlay::menu::Entry>,
+    /// The camera monitor's picture on show (its revision, frame and width) and its pixels.
+    pub monitor: Option<(u64, u32, u32)>,
+    pub monitor_pixels: rune::Pixels,
     sections: RefCell<Vec<(Section, u64)>>,
     next: std::cell::Cell<u64>,
 }
@@ -631,7 +691,7 @@ impl Local {
             format!("{:?}", typing.target).hash(&mut hasher);
             typing.edit.hash(&mut hasher);
         }
-        format!("{:?}{:?}", self.scrubbing, self.menu).hash(&mut hasher);
+        format!("{:?}{:?}{:?}", self.scrubbing, self.menu, self.monitor).hash(&mut hasher);
         hasher.finish()
     }
 }
@@ -640,6 +700,7 @@ impl Local {
 pub fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
     let mut touched = field::poll(s);
     touched |= picker::poll(s);
+    touched |= monitor(s);
     // A field whose row went away (another selection, an undo) is left.
     if let Some(Target::Number(key)) = s.properties_ui.typing.as_ref().map(|typing| typing.target) {
         if s.inspector().is_some_and(|model| model.number(key).is_none()) {

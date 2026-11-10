@@ -99,6 +99,98 @@ impl<V> WaveformCache<V> {
     }
 }
 
+
+/// One clip's bars: the recording's stored peaks over the clip's part of it (`offset` to `offset + duration`), one bar
+/// per three pixels of the clip's `width_px` (at most 2,048), each the loudest peak under it, times the clip's gain with
+/// its fades and dimmed on a muted track (`audio-timeline.mjs` 260-262). Values are 0 to 1.
+pub fn bars(peaks: &[f32], recording: f64, clip: &Clip, muted: bool, width_px: u32) -> Vec<f32> {
+    let count = ((width_px / 3).max(1) as usize).min(2048);
+    if peaks.is_empty() || !(recording > 0.0) || !(clip.duration > 0.0) {
+        return vec![0.0; count];
+    }
+    let per_second = peaks.len() as f64 / recording;
+    let dim = if muted { 0.35 } else { 1.0 };
+    (0..count)
+        .map(|bar| {
+            let from = clip.duration * bar as f64 / count as f64;
+            let to = clip.duration * (bar + 1) as f64 / count as f64;
+            let a = ((clip.offset + from) * per_second).floor().max(0.0) as usize;
+            let b = (((clip.offset + to) * per_second).ceil() as usize).max(a + 1).min(peaks.len());
+            let peak = peaks.get(a.min(peaks.len() - 1)..b).map_or(0.0, |slice| slice.iter().copied().fold(0.0f32, f32::max));
+            let middle = clip.start + (from + to) / 2.0;
+            let fade = super::model::clip_gain_at(clip, middle) / clip.gain.max(f64::MIN_POSITIVE);
+            (f64::from(peak) * (clip.gain * fade).min(1.0) * dim).clamp(0.0, 1.0) as f32
+        })
+        .collect()
+}
+
+/// One clip's bars to make.
+pub struct Job {
+    pub key: WaveformKey,
+    pub peaks: Arc<[f32]>,
+    pub recording: f64,
+    pub clip: Clip,
+    pub muted: bool,
+}
+
+/// Makes the bars of the clips on show on a worker, keeps them by everything that changes them (bounded in bytes) and
+/// keeps each clip's last bars while newer ones are made, so a zoom or an edit never blanks a waveform.
+#[cfg(feature = "engine")]
+pub struct Lane {
+    worker: Option<styk_services::worker::Worker<Vec<Job>, Vec<(WaveformKey, Arc<[f32]>)>>>,
+    cache: WaveformCache<crate::timeline::audio::Bars>,
+    asked: Vec<WaveformKey>,
+    serial: u64,
+}
+
+#[cfg(feature = "engine")]
+impl Lane {
+    /// At most 512 sets of bars and 4 MiB.
+    pub fn start(spawner: &dyn styk_services::Spawner, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Lane, styk_services::SpawnError> {
+        let worker = styk_services::worker::Worker::start(
+            spawner,
+            "styk waveforms",
+            |jobs: Vec<Job>| jobs.into_iter().map(|job| { let made = bars(&job.peaks, job.recording, &job.clip, job.muted, job.key.width_px); (job.key, Arc::from(made)) }).collect(),
+            wake,
+        )?;
+        Ok(Lane { worker: Some(worker), cache: WaveformCache::new(512, 4 << 20), asked: Vec::new(), serial: 0 })
+    }
+    /// The bars made for `key`, if any.
+    pub fn get(&mut self, key: &WaveformKey) -> Option<crate::timeline::audio::Bars> {
+        self.cache.get(key).cloned()
+    }
+    /// Takes what the worker made. True when new bars arrived.
+    pub fn poll(&mut self) -> bool {
+        let Some(made) = self.worker.as_ref().and_then(|worker| worker.take()) else { return false };
+        self.asked.clear();
+        for (key, peaks) in made {
+            self.serial += 1;
+            let bytes = peaks.len() * 4 + 64;
+            self.cache.insert(key, crate::timeline::audio::Bars { id: self.serial, peaks }, bytes);
+        }
+        true
+    }
+    /// Asks for the bars not made yet; one batch at a time, the newest wanted when the worker frees.
+    pub fn want(&mut self, jobs: Vec<Job>) {
+        let jobs: Vec<Job> = jobs.into_iter().filter(|job| self.cache.get(&job.key).is_none()).collect();
+        if jobs.is_empty() || !self.asked.is_empty() {
+            return;
+        }
+        let keys: Vec<WaveformKey> = jobs.iter().map(|job| job.key.clone()).collect();
+        if let Some(worker) = &self.worker
+            && worker.submit(jobs).is_ok()
+        {
+            self.asked = keys;
+        }
+    }
+    pub fn pending(&self) -> bool {
+        !self.asked.is_empty()
+    }
+    pub fn bytes(&self) -> usize {
+        self.cache.bytes()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

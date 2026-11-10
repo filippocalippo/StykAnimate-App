@@ -439,6 +439,11 @@ impl Surface {
         })
     }
 
+    /// A stage point (the pointer's logical stage coordinates) in document coordinates; `None` while the stage is busy.
+    pub fn stage_to_document(&self, point: [f64; 2]) -> Option<[f64; 2]> {
+        self.with(|inner| inner.host.view().stage_to_document(point, inner.host.canvas(), None))
+    }
+
     pub fn viewport(&self) -> Option<Viewport> {
         self.with(|inner| inner.host.viewport())
     }

@@ -232,3 +232,92 @@ mod tests {
         assert!(WindowError::Unsupported.to_string().contains("not supported"));
     }
 }
+
+/// Where this program's main window stands: its restored frame (outer, in physical desktop pixels), its scale (DPI / 96)
+/// and whether it is maximized. What a window remembers for the next start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f32,
+    pub maximized: bool,
+}
+
+/// The placement of this process's largest visible top-level window (the main window), read from the system. `None`
+/// where the platform has no such call or no window is visible.
+pub fn own_placement() -> Option<Placement> {
+    placement::own_placement()
+}
+
+/// Whether the top of a frame (physical desktop pixels) is on one of the screens attached now: a window remembered on a
+/// screen that is gone opens where the system puts it instead.
+pub fn on_screen(x: i32, y: i32, width: i32, height: i32) -> bool {
+    placement::on_screen(x, y, width, height)
+}
+
+#[cfg(windows)]
+mod placement {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SW_SHOWMAXIMIZED, WINDOWPLACEMENT};
+
+    unsafe extern "system" fn each(window: HWND, found: LPARAM) -> i32 {
+        let mut process = 0u32;
+        // SAFETY: `window` is a live top-level window the enumeration handed us; `found` is the `Vec` below.
+        unsafe {
+            GetWindowThreadProcessId(window, &mut process);
+            if process == GetCurrentProcessId() && IsWindowVisible(window) != 0 {
+                let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                if GetWindowRect(window, &mut rect) != 0 {
+                    let area = i64::from(rect.right - rect.left) * i64::from(rect.bottom - rect.top);
+                    (*(found as *mut Vec<(HWND, i64)>)).push((window, area));
+                }
+            }
+        }
+        1
+    }
+
+    pub fn on_screen(x: i32, y: i32, width: i32, height: i32) -> bool {
+        use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
+        let top = RECT { left: x + width / 4, top: y, right: x + width - width / 4, bottom: y + 32.min(height) };
+        // SAFETY: a plain query over a rectangle.
+        !unsafe { MonitorFromRect(&top, MONITOR_DEFAULTTONULL) }.is_null()
+    }
+
+    pub fn own_placement() -> Option<super::Placement> {
+        let mut found: Vec<(HWND, i64)> = Vec::new();
+        // SAFETY: the callback only pushes into `found`, which outlives the call.
+        unsafe { EnumWindows(Some(each), &mut found as *mut _ as LPARAM) };
+        let (window, _) = found.into_iter().max_by_key(|(_, area)| *area)?;
+        let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+        placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        // SAFETY: `window` is ours and visible; `placement` is sized as the call requires.
+        if unsafe { GetWindowPlacement(window, &mut placement) } == 0 {
+            return None;
+        }
+        let dpi = unsafe { GetDpiForWindow(window) }.max(96);
+        let rect = placement.rcNormalPosition;
+        Some(super::Placement {
+            x: rect.left,
+            y: rect.top,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+            scale: dpi as f32 / 96.0,
+            maximized: placement.showCmd == SW_SHOWMAXIMIZED as u32,
+        })
+    }
+}
+
+#[cfg(not(windows))]
+mod placement {
+    pub fn own_placement() -> Option<super::Placement> {
+        None
+    }
+
+    pub fn on_screen(_: i32, _: i32, _: i32, _: i32) -> bool {
+        true
+    }
+}

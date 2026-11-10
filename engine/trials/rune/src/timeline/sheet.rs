@@ -10,7 +10,8 @@ use super::{Gesture, edit, words};
 use crate::State;
 use crate::ui::{BODY, LABEL, SMALL, c, ic};
 use rune::shape::{LineCap, Path, Shape};
-use rune::{Color, Drag, El, Phase as DragPhase, PointerEvent, PopupItem, PopupMenu, TextEdit, Tx, WheelEvent, canvas, el, memo, row, text, text_input};
+use rune::{Color, Drag, El, Phase as DragPhase, PointerEvent, TextEdit, Tx, WheelEvent, canvas, el, memo, row, text, text_input};
+use crate::shell::popup::{OpenMenu as _, PopupItem, PopupMenu};
 use std::ops::Range;
 use trial_shell::core::commands::{Command, CommandId};
 use trial_shell::core::i18n::Msg;
@@ -353,7 +354,7 @@ fn layer_menu(s: &mut State, id: &str, press: rune::PointerPress, tx: &mut Tx) {
             .item(PopupItem::new("rename", w("layerFolders.rename")))
             .item(PopupItem::new("fold", crate::ui::msg(s, &Msg::new(if layer.collapsed { "layerFolders.expand" } else { "layerFolders.collapse" }).with("name", name.clone()))))
             .separator()
-            .item(PopupItem::new("delete", w("common.delete")))
+            .item(PopupItem::new("delete", w("common.delete")).danger())
     } else if matches!(layer.kind, RowKind::Camera | RowKind::Scene) {
         PopupMenu::new()
             .item(PopupItem::new("-", name.clone()).enabled(false))
@@ -378,7 +379,7 @@ fn layer_menu(s: &mut State, id: &str, press: rune::PointerPress, tx: &mut Tx) {
             .separator()
             .submenu(
                 w("timelineMenu.organize"),
-                PopupMenu::new().item(PopupItem::new("up", w("layerTimeline.moveLayerUp"))).item(PopupItem::new("down", w("layerTimeline.moveLayerDown"))).separator().item(PopupItem::new("folder", w("layerFolders.newFolder"))),
+                PopupMenu::new().item(PopupItem::new("up", w("layerTimeline.moveLayerUp"))).item(PopupItem::new("down", w("layerTimeline.moveLayerDown"))).item(PopupItem::new("duplicate", w("native.timeline.duplicateLayer"))).separator().item(PopupItem::new("folder", w("layerFolders.newFolder"))),
             )
             .submenu(
                 w("timelineMenu.visibilityAndLock"),
@@ -389,10 +390,10 @@ fn layer_menu(s: &mut State, id: &str, press: rune::PointerPress, tx: &mut Tx) {
             .separator()
             .submenu(w("timelineMenu.newLayer"), PopupMenu::new().item(PopupItem::new("new", w("layerTimeline.newLayer"))).item(PopupItem::new("new-drawing", w("layerTimeline.newDrawingLayer"))))
             .separator()
-            .item(PopupItem::new("delete", w("layerTimeline.deleteLayer")).enabled(!layer.locked && layers > 1))
+            .item(PopupItem::new("delete", w("layerTimeline.deleteLayer")).danger().enabled(!layer.locked && layers > 1))
     };
     let id = id.to_string();
-    tx.popup_menu(menu, press, move |s: &mut State, picked, _tx| {
+    tx.open_menu(menu, press, move |s: &mut State, picked, _tx| {
         let Some(picked) = picked else { return };
         let id = id.clone();
         match picked {
@@ -404,6 +405,7 @@ fn layer_menu(s: &mut State, id: &str, press: rune::PointerPress, tx: &mut Tx) {
             "up" => edit(s, Edit::Step { id, by: -1 }),
             "down" => edit(s, Edit::Step { id, by: 1 }),
             "folder" => edit(s, Edit::NewFolder),
+            "duplicate" => edit(s, Edit::DuplicateLayer { id }),
             "new" => edit(s, Edit::NewLayer { drawing: false }),
             "new-drawing" => edit(s, Edit::NewLayer { drawing: true }),
             "color-none" => edit(s, Edit::Color { id, color: None }),
@@ -429,13 +431,20 @@ fn cell_menu(s: &mut State, on_row: bool, press: rune::PointerPress, tx: &mut Tx
         } else {
             crate::ui::msg(s, &Msg::new("filmstrip.card").with("frame", (first + 1) as f64))
         };
+        let model = s.session.core().timeline().model();
+        let (can_copy, can_paste) = (model.can_copy, model.can_paste);
         PopupMenu::new()
             .item(PopupItem::new("-", heading).enabled(false))
             .item(PopupItem::new("add", w("layerTimeline.addFrame")))
+            .item(PopupItem::new("easing", w("layerTimeline.changeEasing")))
             .item(PopupItem::new("extend", w("layerTimeline.extendExposure")))
             .separator()
             .item(PopupItem::new("blank", w("commands.insertBlankKey")))
             .item(PopupItem::new("copied", w("commands.insertCopiedKey")))
+            .separator()
+            .item(PopupItem::new("copy", w("layerTimeline.copyFrames")).enabled(can_copy))
+            .item(PopupItem::new("cut", w("layerTimeline.cutFrames")).enabled(can_copy))
+            .item(PopupItem::new("paste", w("layerTimeline.pasteFrames")).enabled(can_paste))
             .separator()
             .item(PopupItem::new("clear", w("layerTimeline.deleteSelectedKeys")).enabled(last > 0))
             .item(PopupItem::new("remove", w("layerTimeline.removeFrames")))
@@ -455,8 +464,16 @@ fn cell_menu(s: &mut State, on_row: bool, press: rune::PointerPress, tx: &mut Tx
             .item(PopupItem::new("camera", w("layerTimeline.selectCamera")))
             .item(PopupItem::new("scene", w("layerTimeline.selectScene")))
     };
-    tx.popup_menu(menu, press, |s: &mut State, picked, _tx| match picked {
+    let at = [press.x, press.y];
+    tx.open_menu(menu, press, move |s: &mut State, picked, _tx| match picked {
         Some("add") => s.run(CommandId::AddFrame),
+        Some("easing") => {
+            let easing = s.session.core().timeline().model().easing.unwrap_or_default();
+            s.timeline_ui.easing = Some(super::popovers::EasingOpen { at, easing, handle: None });
+        }
+        Some("copy") => edit(s, Edit::Copy),
+        Some("cut") => edit(s, Edit::Cut),
+        Some("paste") => edit(s, Edit::Paste),
         Some("extend") => s.run(CommandId::ExtendKeyframe),
         Some("blank") => s.run(CommandId::InsertBlankKey),
         Some("copied") => s.run(CommandId::InsertCopiedKey),
@@ -543,7 +560,7 @@ fn label_head(s: &State, width: f32, height: f32, p: &Palette) -> El {
                             .item(PopupItem::new("drawing", words(s, "timeline.newDrawingLayer")))
                             .separator()
                             .item(PopupItem::new("folder", words(s, "layerFolders.newFolder")));
-                        tx.popup_menu(menu, "layer-add-more", |s: &mut State, picked, _tx| match picked {
+                        tx.open_menu(menu, "layer-add-more", |s: &mut State, picked, _tx| match picked {
                             Some("layer") => edit(s, Edit::NewLayer { drawing: false }),
                             Some("drawing") => edit(s, Edit::NewLayer { drawing: true }),
                             Some("folder") => edit(s, Edit::NewFolder),
@@ -589,7 +606,10 @@ fn cell_at(s: &State, x: f64, y: f64) -> Option<(usize, u32)> {
 pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
     let model = s.session.core().timeline().model();
     let g = &model.geometry;
-    let [w, h] = size;
+    let [w, full] = size;
+    // The sound under the rows takes its share of the sheet (the core's geometry was told the rows' height).
+    let lane_h = super::audio::height(model, full);
+    let h = (full - lane_h).max(0.0);
     let names = g.label_width as f32;
     let ruler_h = g.ruler_height as f32;
     let step = g.tick_width as f32;
@@ -604,8 +624,9 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
     let (selected_layers, span) = chosen(model);
     let hover = s.timeline_ui.hover;
     let moving = if let Gesture::Move { by, .. } = s.timeline_ui.gesture { Some(by) } else { None };
+    let resizing = if let Gesture::Resize { frames, .. } = &s.timeline_ui.gesture { Some(*frames) } else { None };
     // The hand is on the playhead, a range of cells, keys, a layer, a scrollbar or the zoom.
-    let hand = matches!(s.timeline_ui.gesture, Gesture::Scrub | Gesture::Select | Gesture::Move { .. } | Gesture::Layer { .. } | Gesture::Bar { .. } | Gesture::Zoom);
+    let hand = matches!(s.timeline_ui.gesture, Gesture::Scrub | Gesture::Select | Gesture::Move { .. } | Gesture::Layer { .. } | Gesture::Bar { .. } | Gesture::Zoom | Gesture::Resize { .. } | Gesture::Clip { .. });
     let active = model.active_layer.clone();
 
     let lane_el = |layer: &Layer, y: f32| {
@@ -783,6 +804,45 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         });
     sheet = sheet.child(grid);
 
+    // The chosen exposure's end: a grip on its row while the pointer is on that row (or dragging it), which drags the
+    // pose longer or shorter (today's edge drag).
+    if let Some(grip) = &model.grip
+        && let Some(layer) = model.layers.iter().find(|layer| layer.id == grip.layer)
+        && (hover.is_some_and(|(row, _)| row == layer.index) || resizing.is_some())
+    {
+        let size = g.row_size(layer.index) as f32;
+        let y = g.row_y(layer.index, rows) as f32;
+        let end = grip.tick + resizing.unwrap_or(grip.end - grip.tick);
+        let x = names + end as f32 * step - sx;
+        if x > names - 4.0 && x < w + 4.0 && y >= ruler_h {
+            let (id, tick, frames) = (grip.layer.clone(), grip.tick, grip.end - grip.tick);
+            let row_index = layer.index;
+            sheet = sheet.child(
+                el().key("exposure-grip").absolute(x - 6.0, y).size(12.0, size).instant_changes()
+                    .child(el().absolute(4.5, size / 2.0 - 7.0).size(3.0, 14.0).radius(1.5).fill(c(p.accent_line)))
+                    .on_hover_change(move |s: &mut State, inside: bool, _tx: &mut Tx| {
+                        if inside {
+                            s.timeline_ui.hover = Some((row_index, end.saturating_sub(1)));
+                        }
+                    })
+                    .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
+                        s.timeline_ui.focused = true;
+                        let step = s.session.core().timeline().model().geometry.tick_width;
+                        let next = (i64::from(frames) + (f64::from(drag.dx) / step).round() as i64).clamp(1, 65535) as u32;
+                        match drag.phase {
+                            DragPhase::Down | DragPhase::Move => s.timeline_ui.gesture = Gesture::Resize { id: id.clone(), tick, frames: next },
+                            DragPhase::Up => {
+                                s.timeline_ui.gesture = Gesture::None;
+                                if next != frames {
+                                    edit(s, Edit::Resize { id: id.clone(), tick, frames: next });
+                                }
+                            }
+                        }
+                    }),
+            );
+        }
+    }
+
     // The playhead: a 1.5 pt line under the keys and a tab in the ruler. Red while Auto key keys every edit.
     let x = names + (tick as f32 + 0.5) * step - sx;
     if x >= names - 1.0 && x <= w {
@@ -839,6 +899,16 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
                 .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| scrollbar(s, drag, true, at, thumb, track, content_h - view_h))
                 .child(el().absolute(4.0, at + 4.0).size(6.0, (thumb - 8.0).max(8.0)).radius(3.0).fill(if dragging { c(p.scrollbar_thumb_hover) } else { c(p.scrollbar_thumb) }).hover(c(p.scrollbar_thumb_hover)).instant_changes()),
         );
+    }
+    // The sound under the rows, and the playhead through it.
+    if lane_h > 0.0 {
+        sheet = sheet.child(super::audio::view(s, names, w, h, lane_h, p));
+        let x = names + (tick as f32 + 0.5) * step - sx;
+        let bar = super::audio::toolbar_height();
+        if x >= names && x <= w && lane_h > bar && !model.audio.tracks.is_empty() {
+            let line = if model.auto_key { c(p.danger_dot) } else { c(p.sheet_playhead) };
+            sheet = sheet.child(held(el().key("playhead-audio").absolute(x - 0.75, h + bar).size(1.5, lane_h - bar).fill(line), hand));
+        }
     }
     sheet.on_wheel(|s: &mut State, wheel: WheelEvent, _tx: &mut Tx| {
         // Over the layer names the wheel scrolls the rows, as it does over the grid.
@@ -910,7 +980,7 @@ fn grid_drag(s: &mut State, drag: &mut Drag, tx: &mut Tx, names: f32) {
                 model.layers.iter().find(|layer| layer.index == row).is_some_and(|layer| layers.contains(&layer.id) && !layer.locked) && span.is_some_and(|(first, last)| (first..=last).contains(&(tick as usize)))
             });
             if inside && !mods.shift && !mods.cmd {
-                s.timeline_ui.gesture = Gesture::Move { by: 0, copy: mods.alt };
+                s.timeline_ui.gesture = Gesture::Move { by: 0, copy: mods.alt, scroll: g.scroll_x };
                 return;
             }
             s.timeline_ui.gesture = Gesture::Select;
@@ -919,8 +989,12 @@ fn grid_drag(s: &mut State, drag: &mut Drag, tx: &mut Tx, names: f32) {
         DragPhase::Move => match s.timeline_ui.gesture.clone() {
             Gesture::Scrub => s.timeline(CommandId::TimelineScrub, Payload::Scrub { phase: Phase::Move, x: point[0] }),
             Gesture::Select => {
-                // The range follows the pointer along the row the press began on.
+                // The range follows the pointer along the row the press began on; at the sheet's edge the sheet scrolls.
                 let y = start[1];
+                let now = s.session.now();
+                s.send(Command::Timeline(Event::EdgeDrag { point: Some([point[0], y]), origin: start[0], extend: true, now }));
+                let model = s.session.core().timeline().model();
+                let g = &model.geometry;
                 if let Some(tick) = g.tick(point[0]) {
                     let x = g.label_width + (f64::from(tick) + 0.5) * g.tick_width - g.scroll_x;
                     let current = model.selected.last();
@@ -929,16 +1003,29 @@ fn grid_drag(s: &mut State, drag: &mut Drag, tx: &mut Tx, names: f32) {
                     }
                 }
             }
-            Gesture::Move { copy, .. } => {
-                let by = (f64::from(drag.dx) / g.tick_width).round() as i64;
+            Gesture::Move { copy, scroll, .. } => {
+                // The keys follow the pointer, and the sheet's scroll at its edges.
+                let by = ((f64::from(drag.dx) + g.scroll_x - scroll) / g.tick_width).round() as i64;
                 let first = chosen(model).1.map_or(0, |(first, _)| first) as i64;
-                s.timeline_ui.gesture = Gesture::Move { by: by.max(-first), copy };
+                s.timeline_ui.gesture = Gesture::Move { by: by.max(-first), copy, scroll };
+                let now = s.session.now();
+                s.send(Command::Timeline(Event::EdgeDrag { point: Some(point), origin: start[0], extend: false, now }));
             }
             _ => {}
         },
         DragPhase::Up => match std::mem::take(&mut s.timeline_ui.gesture) {
             Gesture::Scrub => s.timeline(CommandId::TimelineScrub, Payload::Scrub { phase: Phase::End, x: point[0] }),
-            Gesture::Move { by, copy } => {
+            Gesture::Select => {
+                let now = s.session.now();
+                s.send(Command::Timeline(Event::EdgeDrag { point: None, origin: 0.0, extend: true, now }));
+            }
+            Gesture::Move { copy, scroll, .. } => {
+                let now = s.session.now();
+                s.send(Command::Timeline(Event::EdgeDrag { point: None, origin: 0.0, extend: false, now }));
+                let model = s.session.core().timeline().model();
+                let g = &model.geometry;
+                let first = chosen(model).1.map_or(0, |(first, _)| first) as i64;
+                let by = (((f64::from(drag.dx) + g.scroll_x - scroll) / g.tick_width).round() as i64).max(-first);
                 if by != 0 {
                     edit(s, Edit::MoveKeys { by, copy });
                 } else if drag.dx.abs() + drag.dy.abs() < 4.0 {

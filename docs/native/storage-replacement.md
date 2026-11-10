@@ -55,3 +55,17 @@ write steps and checks complete old/new repository project bytes. Both safety
 checks also pass on the original writer; neither is represented as a fail-first
 writer defect. These process-termination tests do not simulate physical power loss.
 Frozen fixtures and existing test expectations remain unchanged.
+
+## Carrying over an Electron profile (2026-11-10)
+
+`styk_host::migrate::carry_over(electron, native, library)` runs once, at the host's start, when an Electron data folder is
+named (`STYK_ELECTRON_DIR`, with `STYK_ELECTRON_LIBRARY_DIR` for My library) and a native data folder is attached. The native
+stores already read the Electron formats, so it only places files, never over anything the native app has:
+`editor-settings.json` and `vfx-presets.json` into `settings/` (the settings store imports the first), `project-library/`
+whole, `recovery.styk`/`.json` and `recovery-<uuid>.*`; `recent-files.json`'s paths join the project list oldest first; My
+library's folder is recorded in `library-root.txt` and the host opens it when no `STYK_LIBRARY_DIR` is given. Copies are staged
+and renamed, the Electron folder is only read, links and junctions are refused, telemetry is never carried, and
+`carried-over.json` (written last) makes it once. Not carried yet: the workspace layout (`workspace-preferences.json`, the
+docking store's own format) and what the Electron page kept in Chromium's local storage (recent colours, personal palettes,
+drawing brushes; the reader is on branch `t3/tauri-legacy-storage`). The colour palettes now keep a storage folder of their own
+(`palettes/`): sharing the settings' made the settings' next load fail.

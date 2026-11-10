@@ -87,6 +87,12 @@ pub struct Core {
     palette_salt: u64,
     /// The palettes' storage lane, and the store version its newest snapshot holds.
     palette_store: Option<crate::color_picker::persistence::Persistence>,
+    /// The effect paint field the colour picker edits, and a paint chosen for it waiting to reach the VFX panel.
+    vfx_paint: Option<(u64, crate::vfx::model::Binding)>,
+    vfx_commit: Option<(crate::vfx::model::Binding, Arc<str>)>,
+    vfx_paint_serial: u64,
+    /// The eyedropper's sample on its way: the picker's request and the worker's answer.
+    eyedrop: Option<(u64, std::sync::mpsc::Receiver<Result<[u8; 3], String>>)>,
     palette_saved: u64,
     /// The Library panel's My library (`docs/native/plans/L1.md`).
     library: crate::library::Panel,
@@ -119,7 +125,7 @@ impl Default for Core {
             command_queue: Default::default(), space_origin: None, alt_graph: false, shift: false, waiting_pointers: Default::default(), vfx_drag: None, settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
-            color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
+            color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0, vfx_paint: None, vfx_commit: None, vfx_paint_serial: 0, eyedrop: None,
             library: crate::library::Panel::default(),
             library_quit_held: false,
             draw: crate::drawing::Draw::default(),
@@ -156,6 +162,7 @@ impl Core {
         self.tools = Some(crate::tools::Tools::start(spawner.as_ref(), progress.wake())?);
         self.vfx.start(spawner.as_ref(), progress.wake())?;
         self.start_timeline(spawner.as_ref(), progress.wake())?;
+        self.timeline.start_thumbnails(spawner.clone(), clock.clone(), progress.wake())?;
         self.set_facts(Facts::start(spawner.as_ref(), progress.wake())?);
         self.draw.start(spawner.clone(), clock.clone(), progress.wake());
         self.runtime = Some(Runtime { spawner, clock, progress, published: None }); Ok(())
@@ -221,6 +228,13 @@ impl Core {
             self.inspector.finish(&mut self.documents, &mut self.session, &mut effects);
         }
         effects.extend(self.vfx.update(event, &mut self.documents, &mut self.session, &mut self.overlays, &mut self.focus, self.now));
+        // A paint field opens the shared colour picker (Solid and Gradient), not a popover of its own.
+        if let Some(crate::vfx::model::Popup { body: crate::vfx::model::PopupBody::Paint { binding, paint }, .. }) = self.vfx.model().popup.clone() {
+            effects.extend(self.vfx.update(crate::vfx::Event::ClosePopup, &mut self.documents, &mut self.session, &mut self.overlays, &mut self.focus, self.now));
+            self.vfx_paint_serial += 1;
+            let request = (1 << 44) + self.vfx_paint_serial;
+            self.picker_parts().vfx_opened(request, binding, &paint.json, &mut effects);
+        }
         if let Some(tick) = self.vfx.seek.take() {
             effects.extend(self.timeline_event(crate::timeline::Event::Action { id: CommandId::TimelineSeek, payload: crate::timeline::Payload::EffectKey(tick), now: self.now }));
         }
@@ -288,6 +302,8 @@ impl Core {
             overlays: &mut self.overlays,
             focus: &mut self.focus,
             presentation: &self.presentation,
+            vfx_paint: &mut self.vfx_paint,
+            vfx_commit: &mut self.vfx_commit,
         }
     }
     /// The popover's model, rebuilt only when the picker, the active document or its revision changed.
@@ -728,7 +744,7 @@ impl Core {
             && let Some(effect) = self.vfx.popup_key(key, &self.overlays, &mut self.focus) { return vec![effect]; }
         use crate::overlay::host::Purpose;
         let invoker = self.overlays.menus().iter().find_map(|m| match m.purpose() {
-            Purpose::Select { invoker } => Some(invoker),
+            Purpose::Select { invoker } | Purpose::Pick { invoker } => Some(invoker),
             Purpose::Commands => None,
         });
         let update = self.overlays.event(event, &mut self.focus, now);
@@ -862,7 +878,11 @@ impl Core {
                 // keeps it unique in the store).
                 self.palette_salt = self.palette_salt.wrapping_add(0x9e37_79b9);
                 let (now, salt) = (self.overlays.now(), self.palette_salt);
-                self.picker_parts().event(event, now, salt)
+                let mut effects = self.picker_parts().event(event, now, salt);
+                if let Some((binding, json)) = self.vfx_commit.take() {
+                    effects.extend(self.vfx_event(crate::vfx::Event::Paint { binding, json }));
+                }
+                effects
             }
             Command::Palettes(event) => { self.palettes_event(event); Vec::new() }
             Command::Run(id) => self.run(id),
@@ -908,6 +928,10 @@ impl Core {
         let choice = match result { Ok(choice) => Some(choice), Err(_) => { effects.push(warn(Msg::new("privacyUi.operationFailedPleaseTryAgain"))); None } };
         match self.pickers.answer(id, choice) {
             Ok(crate::file_actions::Answer::Document(request)) => effects.extend(self.file_request(request)),
+            Ok(crate::file_actions::Answer::Audio { path, track, start }) => {
+                use crate::timeline::{Edit, Event, audio::Edit as Audio};
+                effects.extend(self.timeline_event(Event::Edit(Edit::Audio(Audio::Import { path: Some(path), track, start }))));
+            }
             Ok(_) => {}
             Err(message) => effects.push(warn(message)),
         }
@@ -944,6 +968,14 @@ impl Core {
             }
         }
         self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
+        // The eyedropper is offered wherever there is a stage to sample, and its sample lands when the worker answers.
+        let sampler = self.stage().is_some();
+        self.color_picker.set_sampler(sampler);
+        if let Some((request, answer)) = self.eyedrop.as_ref().and_then(|(request, receiver)| receiver.try_recv().ok().map(|answer| (*request, answer))) {
+            self.eyedrop = None;
+            let result = answer.map_err(|_| Msg::new("errors.canvasColorSample.chooseAColorInsideTheCanvas"));
+            effects.extend(self.picker_parts().sampled(request, result));
+        }
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
         effects.extend(self.vfx_event(crate::vfx::Event::Wake { now }));
         effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
@@ -1050,6 +1082,11 @@ impl Core {
     fn timeline_event(&mut self, event: crate::timeline::Event) -> Vec<Effect> {
         use crate::timeline::{Event, Payload, Phase};
         let mut effects = Vec::new();
+        // Import audio with no file chosen yet: the picker first (`file_actions::Pickers::audio`).
+        if let Event::Edit(crate::timeline::Edit::Audio(crate::timeline::audio::Edit::Import { path: None, track, start })) = &event {
+            if let Some((id, request)) = self.pickers.audio(&self.presentation, track.clone(), *start) { effects.push(Effect::Dialog { id, request }); }
+            return effects;
+        }
         if let Event::Action { id, payload, now } = &event {
             self.now = *now;
             if *id == CommandId::ToggleAutoKey {
@@ -1303,11 +1340,27 @@ impl Core {
                     }
                     _ => continue,
                 };
+                // The colour picker's eyedropper is armed: the stage's presses are its own, and a primary press samples the
+                // frame on show there.
+                if self.color_picker.eyedropper_armed() {
+                    if pointer.phase == crate::stage::input::PointerPhase::Down {
+                        let at = stage.stage_to_document(pointer.point).unwrap_or([-1.0, -1.0]);
+                        if let Some(Some(asked)) = self.color_picker.stage_press(at[0], at[1], pointer.button == crate::stage::input::Button::Left) {
+                            let source = self.documents.active().and_then(|document| Some((document.records().ok()?.clone(), document.project_name().to_string(), document.view().ok()?.tick)));
+                            if let (Some((tree, name, tick)), Some(runtime)) = (source, &self.runtime) {
+                                let receiver = crate::inspector::monitor::sample(tree, name, tick.max(0.0) as u32, [asked.x, asked.y], runtime.progress.wake());
+                                self.eyedrop = Some((asked.request, receiver));
+                            }
+                        }
+                    }
+                    continue;
+                }
                 // A press on a VFX handle drags it (the VFX panel's gesture), and what follows the press goes there too.
                 // Build's construction tools come first: there no VFX handle takes their presses.
                 if !self.builds(pointer) && self.vfx_gizmo_pointer(pointer, &mut effects) { continue; }
                 // A press the document cannot take yet (the timeline still telling it the playhead, an edit on its
-                // worker) waits its turn silently, and what follows it waits behind it, in order.
+                // worker) waits its turn silently, and what follows it waits behind it, in order (Build's and Animate's
+                // alike, `route_pointer`).
                 if !self.waiting_pointers.is_empty() || !self.route_pointer(pointer, &stage, &mut effects) {
                     self.wait_pointer(pointer);
                 }
@@ -1663,12 +1716,18 @@ impl Core {
             && stage.tick().is_some_and(|shown| shown != tick) {
             drop(stage.event(crate::stage::Event::Frame(tick)));
         }
-        // Onion skins at the keyframes around the frame on show (the timeline's Onion switch and its counts).
+        // Onion skins around the frame on show: the timeline's Onion switch, its counts and its settings window.
         let onion = self.timeline.model().onion.clone();
         let onions = match stage.tick() {
             Some(tick) if onion.on && !self.timeline.playing() => {
                 let keys: Vec<u32> = self.timeline.key_ticks().collect();
-                crate::stage::onion::plan(&keys, tick, onion.before, onion.after)
+                // The Selected scope: every other figure of the frame on show is left out of the ghosts.
+                let hidden: Vec<u32> = if onion.selected_only && let Some(doc) = self.documents.active() && let Ok(view) = doc.view() && !view.selection.uids.is_empty() {
+                    doc.frame_records_ready().and_then(|frame| frame.get("objects")?.as_arr().map(|objects| objects.iter()
+                        .filter_map(|object| object.get("unique_id")?.as_f64()).map(|uid| uid as u32)
+                        .filter(|uid| !view.selection.uids.contains(uid)).collect())).unwrap_or_default()
+                } else { Vec::new() };
+                crate::stage::onion::plan_with(&keys, tick, self.timeline.model().total, &onion, &hidden)
             }
             _ => Vec::new(),
         };
@@ -1768,6 +1827,11 @@ impl Core {
         // part, Ctrl+D duplicates it); outside Build, "Edit in Build" switches the workspace.
         if let Some(effects) = self.build_run(id) { return effects; }
         if id.info().owner == Owner::Vfx { return self.vfx_event(crate::vfx::Event::Action { id, payload: crate::vfx::Payload::None }); }
+        // Copy, Cut and Paste while the timeline has the keyboard are its frames' (`layer-timeline.mjs` `copySelection`).
+        if matches!(id, CommandId::Copy | CommandId::Cut | CommandId::Paste) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none() {
+            let edit = match id { CommandId::Copy => crate::timeline::Edit::Copy, CommandId::Cut => crate::timeline::Edit::Cut, _ => crate::timeline::Edit::Paste };
+            return self.timeline_event(crate::timeline::Event::Edit(edit));
+        }
         if id.info().owner == Owner::Timeline || (id == CommandId::Cancel && self.timeline.playing()) || (matches!(id, CommandId::SelectAll | CommandId::Cancel) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none()) {
             let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
             return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });
@@ -1790,6 +1854,10 @@ impl Core {
             let stage = self.stage();
             if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.fit_selection(&mut self.documents, &stage, &self.view) { return vec![warn(message)]; }
             return Vec::new();
+        }
+        // Delete with the timeline focused deletes its frames, as today's timeline hotkeys do.
+        if id == CommandId::Delete && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none() {
+            return self.timeline_event(crate::timeline::Event::Action { id: CommandId::DeleteFrame, payload: crate::timeline::Payload::None, now: self.now });
         }
         if let Some(event) = Self::stage_command(id, self.stage().and_then(|stage| stage.view()), self.stage().and_then(|stage| stage.viewport())) {
             return self.stage_event(event).into_iter().chain([Effect::RequestFrame]).collect();

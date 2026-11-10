@@ -185,11 +185,16 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     // between a resize and the core.
     if s.drawn == [0.0, 0.0] {
         tx.wake_after(std::time::Duration::from_millis(30));
-    } else if s.window != s.drawn {
-        // The person is steering the window's size: what follows it lands on the frame, with no spring.
-        tx.instant();
-        s.window = s.drawn;
-        s.dock(DockEvent::Resized { width: f64::from(s.drawn[0]), height: f64::from(s.drawn[1]), scale: 1.0 });
+    } else {
+        // The interface's own size: the window's, divided by the UI scale the person chose (Settings › Appearance).
+        let k = shell::ui_scale(s);
+        let logical = [s.drawn[0] / k, s.drawn[1] / k];
+        if s.window != logical {
+            // The person is steering the window's size: what follows it lands on the frame, with no spring.
+            tx.instant();
+            s.window = logical;
+            s.dock(DockEvent::Resized { width: f64::from(logical[0]), height: f64::from(logical[1]), scale: 1.0 });
+        }
     }
     if let Some([width, height]) = timeline::size(s) {
         let geometry = &s.session.core().timeline().model().geometry;
@@ -242,19 +247,25 @@ fn on_key_up(s: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     // The theme follows the setting; "system" is the dark the app has today on a dark desktop.
     let p = shell::palette(s);
-    let _ = cx;
-    let mut root = el().key("root").w_full().h_full().fill(c(p.surface_field));
+    cx.help_look(shell::tooltip_look(p));
+    let k = shell::ui_scale(s);
+    let mut root = if k == 1.0 { el().key("root").w_full().h_full() } else { el().key("root").w(s.window[0]).h(s.window[1]).origin(0.0, 0.0).scale(k) };
+    root = root.fill(c(p.surface_field));
     root = root.child(band::view(s, p));
     root = root.children(dock::view(s, p));
     // Over the docked window: the developer tools' overlay, then whatever the shell has open (Home, a menu, a dialog).
     // What the panels show over the window: a menu, the colour picker.
     root = root.children(properties::overlay(s, p));
     root = root.children(vfx::overlay(s, p));
+    root = root.children(timeline::overlay(s, p));
     root = root.children(library::overlay(s, p));
     root = root.children(build::overlay(s, p));
     root = root.children(devtools::overlay(s, p));
     root = root.children(shell::overlay(s, p));
-    root.on_pointer_move(|s: &mut State, at: rune::PointerPress| s.shell.pointer = [at.x, at.y])
+    root.on_pointer_move(|s: &mut State, at: rune::PointerPress| {
+        let k = shell::ui_scale(s);
+        s.shell.pointer = [at.x / k, at.y / k];
+    })
         .on_key_up(on_key_up)
         .on_drop_files(|s: &mut State, files: &[std::path::PathBuf], _tx: &mut Tx| shell::dropped(s, files))
 }
@@ -291,6 +302,11 @@ impl Compositor<State> for Stage {
         let scale = rt.env.scale;
         rt.state.drawn = [size.0 as f32 / scale, size.1 as f32 / scale];
         shell::timing::frame(&mut rt.state);
+        // A part's menu anchored to an element opens beside it as drawn.
+        if let Some(key) = shell::popup::wanted(&rt.state) {
+            let rect = rt.presented(&key).map(|(rect, _)| rect);
+            shell::popup::drawn(&mut rt.state, key, rect);
+        }
         let place = rt.presented("stage-picture").map(|(rect, _)| rect).filter(|rect| rect[2] >= 1.0 && rect[3] >= 1.0);
         let surface = rt.state.session.stage();
         if let (Some(surface), Some([x, y, w, h])) = (&surface, place) {
@@ -390,7 +406,8 @@ fn main() {
             return;
         }
     }
-    let size = shell::window::remembered().unwrap_or((1440.0, 900.0));
+    let remembered = shell::window::remembered().filter(|_| !background && !headless);
+    let size = remembered.map_or((1440.0, 900.0), |window| window.size);
     let spec = AppSpec::<State> { min_size: Some((1100.0, 700.0)), setup: Some(setup), poll: Some(poll), on_key: Some(on_key), ..AppSpec::new("StykAnimate", size, init, view) };
     // Frameless: the band is the title bar, Rune draws the caption buttons over its trailing edge and keeps the
     // system's resize edges, snapping and window menu.
@@ -398,6 +415,12 @@ fn main() {
     // A run that must stay off the desktop of the person at the computer: off-screen and without focus.
     if background {
         app = app.window_options(rune::WindowOptions { position: Some((-16000, -16000)), ..Default::default() }).open_inactive();
+    } else if let Some(window) = remembered {
+        // Where it was when it last closed, and maximized again if it was.
+        if let Some(position) = window.position {
+            app = app.window_options(rune::WindowOptions { position: Some(position), ..Default::default() });
+        }
+        app = app.maximized(window.maximized);
     }
     let _ = HANDLE.set(app.handle());
     app.run();

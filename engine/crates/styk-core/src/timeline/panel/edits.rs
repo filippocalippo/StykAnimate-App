@@ -108,9 +108,19 @@ impl Panel {
     }
     /// Runs the queued edits once the session is free.
     pub(super) fn drain(&mut self, documents: &mut Documents, view: &mut ViewState, session: &mut answers::Session, stage: Option<&Surface>) -> Result<(), Msg> {
+        if self.recording.is_some() && self.free(documents) {
+            self.add_recording(documents, session)?;
+        }
         while !self.queued.is_empty() && self.free(documents) {
             let Some(edit) = self.queued.pop_front() else { break };
-            self.apply(edit, documents, view, session, stage)?;
+            // A document that turned busy under the edit (a save starting) takes it when it is free again.
+            match self.apply(edit.clone(), documents, view, session, stage) {
+                Err(message) if busy(&message) => {
+                    self.queued.push_front(edit);
+                    break;
+                }
+                other => other?,
+            }
         }
         Ok(())
     }
@@ -138,9 +148,27 @@ impl Panel {
                 self.model.renaming = id;
                 Ok(())
             }
+            Edit::Audio(super::super::audio::Edit::Open(open)) => {
+                self.model.audio.open = open;
+                Ok(())
+            }
+            Edit::Audio(super::super::audio::Edit::Select { clip, track }) => {
+                self.model.audio.track = track.or_else(|| clip.as_deref().and_then(|id| self.model.audio.clip(id)).map(|(track, _)| track.id.clone()));
+                self.model.audio.clip = clip;
+                Ok(())
+            }
+            Edit::Audio(super::super::audio::Edit::ScrubSound(on)) => {
+                self.model.audio.scrub_sound = on;
+                Ok(())
+            }
+            Edit::Audio(super::super::audio::Edit::Import { path: Some(path), track, start }) => self.import(path, track, start),
             Edit::Onion { before, after } => {
                 self.model.onion.before = before.min(99);
                 self.model.onion.after = after.min(99);
+                Ok(())
+            }
+            Edit::OnionSettings(onion) => {
+                self.model.onion = Onion { before: onion.before.min(99), after: onion.after.min(99), opacity: onion.opacity.min(100), step: onion.step.clamp(1, 20), ..onion };
                 Ok(())
             }
             Edit::DuplicateCard { index } | Edit::DeleteCard { index } | Edit::Hold { index, .. } if self.projection.as_ref().is_none_or(|p| index >= p.cards.len()) => Err(invalid()),
@@ -161,7 +189,10 @@ impl Panel {
     }
     fn later(&mut self, edit: Edit, documents: &mut Documents, view: &mut ViewState, session: &mut answers::Session, stage: Option<&Surface>) -> Result<(), Msg> {
         if self.free(documents) && self.queued.is_empty() {
-            return self.apply(edit, documents, view, session, stage);
+            match self.apply(edit.clone(), documents, view, session, stage) {
+                Err(message) if busy(&message) => {}
+                other => return other,
+            }
         }
         // The frame on show reaches the document first; the edit runs right after it.
         self.push_sync();
@@ -180,7 +211,7 @@ impl Panel {
         ids
     }
     /// Every row of the scene (`sheet-filmstrip.mjs` `ids`): what Simple mode's frames are made of.
-    fn all_ids(documents: &Documents) -> Vec<String> {
+    pub(super) fn all_ids(documents: &Documents) -> Vec<String> {
         let mut ids = vec!["scene".to_string(), "camera".to_string()];
         if let Some(order) = documents.active().and_then(|d| d.records().ok()).and_then(|r| r.path(&["_styk", "layers", "order"])).and_then(Value::elements) {
             ids.extend(order.iter().filter_map(|id| id.as_str().map(str::to_string)));
@@ -197,7 +228,7 @@ impl Panel {
         answers::call(documents, document, method, args, session)
     }
     /// The playhead follows the document after an edit that moved it (a duplicated frame, moved keys).
-    fn follow(&mut self, documents: &Documents, stage: Option<&Surface>) {
+    pub(super) fn follow(&mut self, documents: &Documents, stage: Option<&Surface>) {
         if let Some(tick) = documents.active().and_then(|d| d.view().ok()).map(|v| v.tick)
             && self.shown.is_none_or(|shown| shown != tick)
         {
@@ -322,7 +353,14 @@ impl Panel {
                 Ok(())
             }
             Edit::Frame(id) => self.frame(id, documents, view, session, stage),
-            Edit::Filter(_) | Edit::Collapse { .. } | Edit::Rename(_) | Edit::Onion { .. } => Ok(()),
+            Edit::Copy | Edit::Cut | Edit::Paste => self.clipboard(edit, documents, view, session, stage),
+            Edit::Easing(easing) => self.easing(easing, documents, view, session),
+            Edit::Resize { id, tick, frames } => self
+                .session_call(documents, session, "sheetSetDuration", &[Value::Num(f64::from(frames.clamp(1, 65535))), Value::str(&id), Value::Num(f64::from(tick))])
+                .map(drop),
+            Edit::DuplicateLayer { id } => self.duplicate_layer(&id, documents, view, session),
+            Edit::Audio(edit) => self.audio_edit(edit, documents, session),
+            Edit::Filter(_) | Edit::Collapse { .. } | Edit::Rename(_) | Edit::Onion { .. } | Edit::OnionSettings(_) => Ok(()),
         }
     }
     /// The registry's frame commands (`layer-timeline.mjs` `addFrame`, `extendKeyframe`, `removeFrames`,

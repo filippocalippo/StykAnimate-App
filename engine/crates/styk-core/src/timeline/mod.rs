@@ -1,9 +1,14 @@
 //! Timeline models and input policy. The session owns the playhead and edits; views only report input.
+pub mod audio;
+pub mod easing;
 pub mod geometry;
 #[cfg(feature = "engine")]
 mod panel;
 #[cfg(feature = "engine")]
 mod projection;
+#[cfg(feature = "engine")]
+pub mod thumbnails;
+pub mod sync;
 pub mod transport;
 use crate::{commands::CommandId, i18n::Msg, identity::DocumentId, settings::TimelineMode};
 #[cfg(feature = "engine")]
@@ -22,6 +27,8 @@ pub struct Exposure {
     pub empty: bool,
     /// The pose eases toward the next key (it is not held and the next key is not blank).
     pub tween: bool,
+    /// How the key eases toward the next one (`keyframe-easing.mjs`).
+    pub easing: easing::Easing,
 }
 /// What a row of the sheet is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -47,10 +54,41 @@ pub struct Onion {
     pub on: bool,
     pub before: u32,
     pub after: u32,
+    /// The onion settings window (`onion-controls.mjs`, `settings.mjs` defaults): how strong (percent), for all figures
+    /// or the selected ones, tinted, faded with distance, the range drawn on the ruler, sampled every key or every
+    /// `step` frames, drawn over the figures, joined figures together, the camera's outline, and each side's colour.
+    pub opacity: u8,
+    pub selected_only: bool,
+    pub tint: bool,
+    pub fade: bool,
+    pub markers: bool,
+    pub every_frame: bool,
+    pub step: u32,
+    pub on_top: bool,
+    pub joined: bool,
+    pub camera: bool,
+    pub before_color: [u8; 3],
+    pub after_color: [u8; 3],
 }
 impl Default for Onion {
     fn default() -> Self {
-        Self { on: false, before: 1, after: 1 }
+        Self {
+            on: false,
+            before: 1,
+            after: 1,
+            opacity: 14,
+            selected_only: false,
+            tint: true,
+            fade: true,
+            markers: true,
+            every_frame: false,
+            step: 1,
+            on_top: false,
+            joined: true,
+            camera: false,
+            before_color: [0xe7, 0x6b, 0x70],
+            after_color: [0x54, 0x9d, 0xe7],
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +149,43 @@ pub struct Model {
     pub longest_card: u32,
     /// The animation has sound.
     pub audible: bool,
+    /// The selected keys' easing, when they share one; `None` when they differ or nothing is chosen.
+    pub easing: Option<easing::Easing>,
+    /// Copy and Cut have frames to take; Paste has frames to put.
+    pub can_copy: bool,
+    pub can_paste: bool,
+    /// The selected exposure's end, which drags longer or shorter: the layer, its key and where it ends.
+    pub grip: Option<Grip>,
+    /// The sound under the sheet: its tracks, clips and their waveforms.
+    pub audio: audio::Lane,
+    /// The pictures of the frames on show (Simple mode's cards).
+    pub thumbnails: Thumbnails,
+}
+/// The end of an exposure, as the sheet draws its grip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grip {
+    pub layer: String,
+    pub tick: u32,
+    pub end: u32,
+}
+/// One frame's picture, straight RGBA. Equal when it is the same picture (`id`), never by its bytes.
+#[derive(Clone, Debug)]
+pub struct Thumbnail {
+    pub id: u64,
+    pub tick: u32,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: std::sync::Arc<[u8]>,
+}
+impl PartialEq for Thumbnail {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+/// The pictures of the cards in view, in the order of `Model::cards`; `None` until a card's picture is made.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Thumbnails {
+    pub cards: Vec<Option<Thumbnail>>,
 }
 impl Default for Model {
     fn default() -> Self {
@@ -141,6 +216,12 @@ impl Default for Model {
             current_card: None,
             longest_card: 1,
             audible: false,
+            easing: None,
+            can_copy: false,
+            can_paste: false,
+            grip: None,
+            audio: audio::Lane { scrub_sound: true, ..Default::default() },
+            thumbnails: Thumbnails::default(),
         }
     }
 }
@@ -251,8 +332,22 @@ pub enum Edit {
     Hold { index: usize, frames: u32 },
     /// Onion skins' frames before and after.
     Onion { before: u32, after: u32 },
+    /// Every onion setting at once (the onion settings window).
+    OnionSettings(Onion),
     ShowAllLayers,
     UnlockAllLayers,
+    /// The selected frames (Simple mode: the selected cards) to the clipboard, and back at the selected cell.
+    Copy,
+    Cut,
+    Paste,
+    /// The selected keys' easing (`layer-timeline.mjs` `applyEasing`).
+    Easing(easing::Easing),
+    /// How many frames an exposure holds: its end dragged (`frames` from its key at `tick`).
+    Resize { id: String, tick: u32, frames: u32 },
+    /// A copy of a layer and its frames above it, named "… copy" (today's Draw layer menu).
+    DuplicateLayer { id: String },
+    /// The sound under the sheet (`audio-timeline.mjs`).
+    Audio(audio::Edit),
     /// A registry frame command (Add frame, Extend, the blank and copied keys, Remove frames, Clear keys), as the
     /// registry runs it; kept here when it waits for the document.
     Frame(CommandId),
@@ -270,4 +365,7 @@ pub enum Event {
     Edit(Edit),
     Wake { now: u64 },
     RasterExport(bool),
+    /// The pointer while a range of cells or keys is dragged (points from the sheet's top-left), so the sheet scrolls at
+    /// its edges; `None` when the drag ends. `extend` grows the selection to the cell under it as the sheet scrolls.
+    EdgeDrag { point: Option<[f64; 2]>, origin: f64, extend: bool, now: u64 },
 }

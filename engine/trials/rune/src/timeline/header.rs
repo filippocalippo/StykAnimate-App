@@ -5,7 +5,8 @@
 use super::{Gesture, edit, timecode, words};
 use crate::State;
 use crate::ui::{LABEL, SMALL, TITLE, c, ic, segmented};
-use rune::{Color, Drag, El, Phase as DragPhase, PopupItem, PopupMenu, Tx, el, row, text, text_input};
+use rune::{Color, Drag, El, Phase as DragPhase, Tx, el, row, text, text_input};
+use crate::shell::popup::{OpenMenu as _, PopupItem, PopupMenu};
 use trial_shell::core::commands::{Command, CommandId};
 use trial_shell::core::settings::TimelineMode;
 use trial_shell::core::timeline::geometry::ZOOM;
@@ -87,7 +88,7 @@ pub fn header(s: &State, p: &Palette) -> El {
         let menu = PopupMenu::new()
             .item(PopupItem::new("selected", super::words(s, "timeline.playbackRange")).enabled(last > first))
             .item(PopupItem::new("clear", crate::ui::msg(s, &trial_shell::core::i18n::Msg::new("common.clear"))).enabled(has));
-        tx.popup_menu(menu, "playback-range", move |s: &mut State, picked, _tx| match picked {
+        tx.open_menu(menu, "playback-range", move |s: &mut State, picked, _tx| match picked {
             Some("selected") => s.timeline(CommandId::TimelinePlaybackRange, Payload::Range { first: first as f64 + 1.0, last: last as f64 + 1.0 }),
             Some("clear") => {
                 let total = f64::from(s.session.core().timeline().model().total.max(1));
@@ -238,31 +239,16 @@ pub fn header(s: &State, p: &Palette) -> El {
                 .radius(6.0)
                 .center()
                 .hover(c(p.surface_hover))
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                    let count = |n: u32, now: u32, side: &str| PopupItem::new(format!("{side}{n}"), n.to_string()).checked(n == now);
-                    let before = PopupMenu::new().items((0..=5).map(|n| count(n, onion.before, "b")));
-                    let after = PopupMenu::new().items((0..=5).map(|n| count(n, onion.after, "a")));
-                    let menu = PopupMenu::new()
-                        .item(PopupItem::new("toggle", super::words(s, "timeline.onion")).checked(onion.on))
-                        .separator()
-                        .submenu(super::words(s, "onionFrameField.before"), before)
-                        .submenu(super::words(s, "onionFrameField.after"), after);
-                    tx.popup_menu(menu, "onion-more", move |s: &mut State, picked, _tx| {
-                        let Some(picked) = picked else { return };
-                        if picked == "toggle" {
-                            return s.run(CommandId::ToggleOnion);
-                        }
-                        let n = picked[1..].parse::<u32>().unwrap_or(1);
-                        let (before, after) = if picked.starts_with('b') { (n, onion.after) } else { (onion.before, n) };
-                        edit(s, Edit::Onion { before, after });
-                    });
-                })
+                .fill(if s.timeline_ui.onion_open { c(p.surface_selected) } else { Color::TRANSPARENT })
+                // The onion skin settings window (`onion-controls.mjs`), over this arrow.
+                .on_press(|s: &mut State| s.timeline_ui.onion_open = !s.timeline_ui.onion_open)
                 .child(ic("chevron-down", 12.0, c(p.text_3))),
         );
-    let audio = s.timeline_ui.audio;
+    let _ = onion;
+    let audio = model.audio.open;
     let audible = model.audible;
     let audio_button = toggle("audio", "music", audio, p)
-        .on_press(|s: &mut State| s.timeline_ui.audio = !s.timeline_ui.audio)
+        .on_press(move |s: &mut State| edit(s, Edit::Audio(trial_shell::core::timeline::audio::Edit::Open(!audio))))
         .children(audible.then(|| el().absolute(19.0, 5.0).size(6.0, 6.0).radius(3.0).fill(c(p.success_dot)).border(1.5, c(p.surface))));
     let more = button("timeline-more", "more", p).on_press_tx(|s: &mut State, tx: &mut Tx| {
         let menu = PopupMenu::new()
@@ -271,7 +257,7 @@ pub fn header(s: &State, p: &Palette) -> El {
             .item(PopupItem::new("next-key", super::words(s, "commands.nextKeyframe")))
             .separator()
             .item(PopupItem::new("fit", super::words(s, "timeline.fit")));
-        tx.popup_menu(menu, "timeline-more", |s: &mut State, picked, _tx| match picked {
+        tx.open_menu(menu, "timeline-more", |s: &mut State, picked, _tx| match picked {
             Some("last") => s.timeline(CommandId::LastFrame, Payload::GlobalNavigation),
             Some("previous-key") => s.timeline(CommandId::PreviousKeyframe, Payload::None),
             Some("next-key") => s.timeline(CommandId::NextKeyframe, Payload::None),

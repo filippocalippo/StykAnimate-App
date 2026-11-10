@@ -24,6 +24,8 @@ pub mod contexts;
 pub mod facts;
 #[cfg(feature = "engine")]
 pub mod memory;
+#[cfg(feature = "engine")]
+pub mod monitor;
 pub mod model;
 pub mod order;
 pub mod paint;
@@ -251,6 +253,8 @@ pub struct PanelState {
     pub connector_part: ConnectorPart,
     pub palette_page: usize,
     pub fills_page: usize,
+    /// The camera move chosen in Camera › Motion (its id); the first when none is or it is gone.
+    pub motion: Option<Arc<str>>,
     version: u64,
 }
 
@@ -892,7 +896,7 @@ impl Panel {
             return true;
         }
         let range = documents.get(id).and_then(|document| Range::of(view, document));
-        match Gesture::begin(documents, id, field.key, field.edit.value(), range, session) {
+        match Gesture::begin(documents, id, field.key, field.edit.value(), range, self.state.motion.as_deref(), session) {
             Ok(gesture) => {
                 field.gesture = Some(gesture);
                 true
@@ -987,6 +991,19 @@ impl Panel {
                         answers::call(documents, id, "updateBuilderSegmentStyle", &[object(&[("gradient", gradient)]), object(&[("branch", Value::Bool(false))])], session).map(|_| ())
                     }
                     Toggle::BuilderBranch => Err(Msg::new("errors.engineOwner.notSupported")),
+                    Toggle::IkEnabled | Toggle::IkPinned | Toggle::IkStretch => {
+                        let field = match toggle {
+                            Toggle::IkEnabled => "enabled",
+                            Toggle::IkPinned => "pinned",
+                            _ => "allowStretch",
+                        };
+                        answers::call(documents, id, "setNodeIK", &[object(&[(field, Value::Bool(on))])], session).map(|_| ())
+                    }
+                    Toggle::ParallaxEnabled | Toggle::ParallaxLinked => {
+                        let layer = documents.get(id).and_then(|document| document.records().ok()).map(|records| facts::active_layer(records).to_string()).unwrap_or_default();
+                        let field = if toggle == Toggle::ParallaxEnabled { "enabled" } else { "linked" };
+                        answers::call(documents, id, "setLayerParallax", &[Value::str(&layer), object(&[(field, Value::Bool(on))])], session).map(|_| ())
+                    }
                 };
                 Self::report(result, &mut effects);
             }
@@ -996,6 +1013,14 @@ impl Panel {
                     Choice::SegmentShape => answers::call(documents, id, "convertSegment", &[Value::str(&value)], session).map(|_| ()),
                     // On the session's worker (today's `assignFiguresToLayerAsync`); [`Panel::layer_moved`] finishes it.
                     Choice::FigureLayer => self.move_to_layer(documents, id, value.clone()),
+                    Choice::MovieclipMode => answers::call(documents, id, "setMovieclipPlayback", &[object(&[("mode", Value::str(&value))]), object(&[("allFrames", Value::Bool(true))])], session).map(|_| ()),
+                    Choice::ParallaxPreset => {
+                        let layer = documents.get(id).and_then(|document| document.records().ok()).map(|records| facts::active_layer(records).to_string()).unwrap_or_default();
+                        match value.parse::<f64>() {
+                            Ok(response) => answers::call(documents, id, "setLayerParallax", &[Value::str(&layer), object(&[("x", Value::Num(response)), ("y", Value::Num(response)), ("linked", Value::Bool(true)), ("enabled", Value::Bool(true))])], session).map(|_| ()),
+                            Err(_) => Ok(()),
+                        }
+                    }
                 };
                 Self::report(result, &mut effects);
             }
@@ -1010,6 +1035,11 @@ impl Panel {
                 self.finish(documents, session, &mut effects);
                 self.state.camera_tab = if value == "motion" { CameraTab::Motion } else { CameraTab::Transform };
                 self.bump();
+            }
+            Event::Segment(Segments::IkBend, value) => {
+                self.finish(documents, session, &mut effects);
+                let direction = value.parse::<f64>().unwrap_or(0.0).clamp(-1.0, 1.0);
+                Self::report(answers::call(documents, id, "setNodeIK", &[object(&[("bendDirection", Value::Num(direction))])], session).map(|_| ()), &mut effects);
             }
             Event::Segment(Segments::ConnectorPart, value) => {
                 self.state.connector_part = if value == "segment" { ConnectorPart::Segment } else { ConnectorPart::Slider };
@@ -1063,6 +1093,55 @@ impl Panel {
                 };
                 *page = page.saturating_add_signed(step as isize);
                 self.bump();
+            }
+            PanelAction::IkChain(length) => {
+                self.finish(documents, session, effects);
+                Self::report(answers::call(documents, id, "setNodeIK", &[object(&[("chainLength", Value::Num(f64::from(length.clamp(1, 256))))])], session).map(|_| ()), effects);
+            }
+            PanelAction::ParallaxReference => {
+                self.finish(documents, session, effects);
+                let Some(document) = documents.get(id) else { return };
+                let layer = document.records().ok().map(|records| facts::active_layer(records).to_string()).unwrap_or_default();
+                let [x, y, _, _] = document.frame_records().map(|frame| facts::camera(&frame)).unwrap_or([0.0, 0.0, 1.0, 0.0]);
+                Self::report(answers::call(documents, id, "setLayerParallax", &[Value::str(&layer), object(&[("reference", object(&[("x", Value::Num(x)), ("y", Value::Num(y))]))])], session).map(|_| ()), effects);
+            }
+            PanelAction::MotionAdd(_) | PanelAction::MotionSelect(_) | PanelAction::MotionToggle(_) | PanelAction::MotionDuplicate | PanelAction::MotionDelete | PanelAction::MotionBake => {
+                self.finish(documents, session, effects);
+                let clips = documents.get(id).and_then(|document| document.records().ok()).map(contexts::motion_clips).unwrap_or_default();
+                let chosen = contexts::chosen_motion(&clips, self.state.motion.as_deref());
+                let clip_id = |at: usize| clips.get(at).and_then(|clip| clip.get("id")).cloned();
+                let named = |value: &Value| value.as_str().map(Arc::from).or_else(|| value.get("id").and_then(Value::as_str).map(Arc::from));
+                let result = match action {
+                    PanelAction::MotionAdd(kind) => match contexts::MOTION_KINDS.get(usize::from(kind)) {
+                        Some(kind) => answers::call_drawing(documents, id, "addCameraMotion", &[Value::str(kind), Value::object(styk_doc::Obj::new())], session).map(|added| self.state.motion = named(&added)),
+                        None => Ok(()),
+                    },
+                    PanelAction::MotionSelect(at) => {
+                        self.state.motion = clip_id(at as usize).as_ref().and_then(Value::as_str).map(Arc::from);
+                        Ok(())
+                    }
+                    PanelAction::MotionToggle(at) => match clips.get(at as usize) {
+                        Some(clip) => {
+                            let on = clip.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                            answers::call(documents, id, "setCameraMotion", &[clip.get("id").cloned().unwrap_or(Value::Null), object(&[("enabled", Value::Bool(!on))])], session).map(|_| ())
+                        }
+                        None => Ok(()),
+                    },
+                    PanelAction::MotionDuplicate => match chosen.and_then(clip_id) {
+                        Some(clip) => answers::call_drawing(documents, id, "duplicateCameraMotion", &[clip], session).map(|copy| self.state.motion = named(&copy)),
+                        None => Ok(()),
+                    },
+                    PanelAction::MotionDelete => match chosen.and_then(clip_id) {
+                        Some(clip) => {
+                            self.state.motion = None;
+                            answers::call(documents, id, "deleteCameraMotion", &[clip], session).map(|_| ())
+                        }
+                        None => Ok(()),
+                    },
+                    _ => answers::call(documents, id, "bakeCameraMotion", &[], session).map(|_| ()),
+                };
+                self.bump();
+                Self::report(result, effects);
             }
             PanelAction::DeletePolygon(index) => {
                 self.finish(documents, session, effects);
@@ -1187,7 +1266,7 @@ impl Panel {
             ColorTarget::Palette(_) => now.0 != picker.selection.0 || figure_changed || tick != picker.tick,
             ColorTarget::Figure => tick != picker.tick || now.1 != picker.selection.1,
             ColorTarget::Segment | ColorTarget::SegmentGradient => tick != picker.tick || now.0 != picker.selection.0 || now.2 != picker.selection.2 || figure_changed,
-            ColorTarget::Background | ColorTarget::Polygon(_) => false,
+            ColorTarget::Background | ColorTarget::Polygon(_) | ColorTarget::VfxPaint => false,
         };
         if changed {
             let key = if matches!(picker.request.target, ColorTarget::Palette(_)) { "errors.app.selectionChangedReopenThePalette" } else { "errors.app.selectionChangedReopenTheColorPicker" };
@@ -1220,6 +1299,8 @@ impl Panel {
             } else { answers::call(documents, id, method, args, session).map(|_| None) }
         };
         match picker.request.target {
+            // The VFX panel commits its own paints; the Inspector never holds such a request.
+            ColorTarget::VfxPaint => Err(Msg::new("errors.app.selectionChangedReopenTheColorPicker")),
             ColorTarget::Background => {
                 if paint.is_solid() {
                     let background = paint.background(None)?;

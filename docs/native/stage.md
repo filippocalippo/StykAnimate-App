@@ -262,7 +262,9 @@ publication through the production UI effect adapter.
   compositor reads it once after `prepare`): the grid (clipped to the visible canvas, coarsened below 8 px) and guides,
   the camera's dotted outline (placed with the painted picture's matrix and camera: `Painter::camera_corners`), the VFX
   handles, and the marquee. The backing is today's 8 px checkerboard. Onion skins are planned by the core
-  (`stage::onion::plan`, the keyframes around the frame on show) and composed into the picture by the frame workers.
+  (`stage::onion::plan_with`: the keyframes, or every N frames, around the frame on show, with the onion settings
+  window's strength, Fade, Tint and colours, Show on top and Selected scope) and composed into the picture by the frame
+  workers. Joined and the camera's ghost of the settings window are not drawn on the stage yet.
 - **Settings**: the header's Joints, Paths and Grid, and the grid and guides, are canvas settings (saved).
 - **Not built here**: motion-path trails (the session's `trails` read samples many frames on its caller; it needs a
   worker before the stage can draw it without a stall), the text tool's dialog, the camera tools and camera keys,

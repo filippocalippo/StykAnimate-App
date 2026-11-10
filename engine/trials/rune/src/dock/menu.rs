@@ -5,7 +5,8 @@
 use super::{store, title};
 use crate::State;
 use crate::ui::{BODY, LABEL, TITLE, c, msg};
-use rune::{Color, El, Key, KeyEvent, PopupItem, PopupMenu, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{Color, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text, text_input};
+use crate::shell::popup::{OpenMenu as _, PopupItem, PopupMenu};
 use trial_shell::core::dock::Event as DockEvent;
 use trial_shell::core::i18n::Msg;
 use trial_shell::core::layout::{GroupId, PanelId, Workspace};
@@ -67,8 +68,8 @@ pub fn panel_menu(s: &mut State, tx: &mut Tx, group: GroupId, anchor: Option<Str
         }
     };
     match anchor {
-        Some(key) => tx.popup_menu(menu, key.as_str(), on_pick),
-        None => tx.popup_menu(menu, at, on_pick),
+        Some(key) => tx.open_menu(menu, key.as_str(), on_pick),
+        None => tx.open_menu(menu, at, on_pick),
     }
 }
 
