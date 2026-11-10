@@ -74,6 +74,8 @@ pub struct Core {
     shift: bool,
     /// Presses on the stage that wait their turn behind document work, in order (a move replaces the move before it).
     waiting_pointers: std::collections::VecDeque<crate::stage::input::Pointer>,
+    /// The pointer dragging a VFX handle.
+    vfx_drag: Option<u32>,
     settings_mode_pending: bool,
     recovery: crate::recovery::Panel,
     /// The docked window's arrangement, gestures and saves (`docs/native/docking-views.md`).
@@ -109,7 +111,7 @@ impl Default for Core {
             presentation: Presentation::english(),
             timeline: Default::default(), settings: Default::default(), settings_store: None, deferred: Default::default(), now: 0,
             runtime: None, tools: None, pickers: Default::default(), file_waiting: None, audio_open: None, quit_pending: false,
-            command_queue: Default::default(), space_origin: None, alt_graph: false, shift: false, waiting_pointers: Default::default(), settings_mode_pending: false,
+            command_queue: Default::default(), space_origin: None, alt_graph: false, shift: false, waiting_pointers: Default::default(), vfx_drag: None, settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
             color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
@@ -1232,6 +1234,8 @@ impl Core {
                     }
                     _ => continue,
                 };
+                // A press on a VFX handle drags it (the VFX panel's gesture), and what follows the press goes there too.
+                if self.vfx_gizmo_pointer(pointer, &mut effects) { continue; }
                 // A press the document cannot take yet (the timeline still telling it the playhead, an edit on its
                 // worker) waits its turn silently, and what follows it waits behind it, in order.
                 if !self.waiting_pointers.is_empty() || (pointer.phase == crate::stage::input::PointerPhase::Down && !self.finish_panels(&mut effects)) {
@@ -1243,6 +1247,32 @@ impl Core {
         }
         if progress { effects.extend(self.timeline_event(crate::timeline::Event::Wake { now: self.now })); }
         effects
+    }
+
+    /// A press within reach of a VFX handle (today's 11 px, `vfx-gizmos.mjs`) begins the VFX panel's handle drag; its
+    /// moves and its release follow. True when the pointer event was the VFX handle's.
+    fn vfx_gizmo_pointer(&mut self, pointer: crate::stage::input::Pointer, effects: &mut Vec<Effect>) -> bool {
+        use crate::stage::input::{Button, PointerPhase};
+        use crate::vfx::gizmo::{Event as Gizmo, Point};
+        let at = Point { x: pointer.point[0], y: pointer.point[1] };
+        let event = match pointer.phase {
+            PointerPhase::Down if pointer.button == Button::Left && self.tool() == crate::stage::Tool::Select => {
+                let near = self.vfx.model().gizmos.iter()
+                    .map(|handle| (handle, (handle.point.x - at.x).powi(2) + (handle.point.y - at.y).powi(2)))
+                    .filter(|(_, distance)| *distance < crate::vfx::gizmo::HIT_DISTANCE_SQUARED)
+                    .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(handle, _)| (handle.row.clone(), handle.kind));
+                let Some((row, kind)) = near else { return false };
+                self.vfx_drag = Some(pointer.id);
+                Gizmo::Begin { row, kind, point: at }
+            }
+            _ if self.vfx_drag != Some(pointer.id) => return false,
+            PointerPhase::Move => Gizmo::Move(at),
+            PointerPhase::Up => { self.vfx_drag = None; Gizmo::End { lock: None } }
+            PointerPhase::Cancel => { self.vfx_drag = None; Gizmo::Cancel }
+            PointerPhase::Down => return false,
+        };
+        effects.extend(self.vfx_event(crate::vfx::Event::Gizmo(event)));
+        true
     }
 
     /// A press or move on the stage waits behind document work. A move replaces the move before it; the queue is bounded.
@@ -1271,22 +1301,26 @@ impl Core {
 
     /// What the stage draws over its picture besides the handles (the grid, the guides, the marquee being drawn), placed
     /// from the picture on show: a front end draws them in the picture's own pass. Nothing while playing.
-    pub fn stage_overlay(&self) -> (Vec<crate::stage::overlay::Quad>, Vec<crate::stage::overlay::Quad>) {
+    pub fn stage_overlay(&self) -> crate::stage::overlay::Overlay {
         use crate::settings::SettingId as S;
-        let Some(stage) = self.stage() else { return (Vec::new(), Vec::new()) };
-        let (Some(artboard), Some(canvas), Some(viewport)) = (stage.artboard(), stage.canvas(), stage.viewport()) else { return (Vec::new(), Vec::new()) };
-        if self.timeline.playing() { return (Vec::new(), Vec::new()); }
+        use crate::stage::overlay;
+        let Some(stage) = self.stage() else { return overlay::Overlay::default() };
+        let (Some(artboard), Some(canvas), Some(viewport)) = (stage.artboard(), stage.canvas(), stage.viewport()) else { return overlay::Overlay::default() };
+        if self.timeline.playing() { return overlay::Overlay::default(); }
         let number = |id, default: f64| self.settings.value(id).as_f64().unwrap_or(default);
         let on = |id| self.settings.value(id).as_bool().unwrap_or(false);
-        let aids = crate::stage::overlay::Aids {
+        let aids = overlay::Aids {
             grid: stage.switches().grid, spacing: number(S::CanvasGridSpacing, 40.0), opacity: number(S::CanvasGridOpacity, 0.18),
             vertical: on(S::CanvasGuideVertical), horizontal: on(S::CanvasGuideHorizontal), x: number(S::CanvasGuideX, 0.5), y: number(S::CanvasGuideY, 0.75),
         };
-        let mut quads = crate::stage::overlay::aids(&aids, artboard, canvas, viewport.size);
+        let mut drawn = overlay::Overlay { under: overlay::aids(&aids, artboard, canvas, viewport.size), ..Default::default() };
         // The camera's outline, always in the editor (today's `drawCameraOutline`), under the handles.
-        if let Some(corners) = stage.camera_corners() { quads.extend(crate::stage::overlay::camera_outline(corners, viewport.size)); }
-        let over = self.tools.as_ref().and_then(crate::tools::Tools::marquee).map(crate::stage::overlay::marquee).unwrap_or_default();
-        (quads, over)
+        if let Some(corners) = stage.camera_corners() { drawn.under.extend(overlay::camera_outline(corners, viewport.size)); }
+        // The VFX panel's handles for the effect it has open (the panel decides when there are some).
+        let handles: Vec<_> = self.vfx.model().gizmos.iter().map(|handle| ([handle.origin.x, handle.origin.y], [handle.point.x, handle.point.y], handle.active)).collect();
+        overlay::vfx(&handles, &mut drawn);
+        drawn.over = self.tools.as_ref().and_then(crate::tools::Tools::marquee).map(overlay::marquee).unwrap_or_default();
+        drawn
     }
 
     /// The figure type of the movieclip this figure on the frame on show is, if it is one (a read of what the session

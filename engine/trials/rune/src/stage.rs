@@ -240,7 +240,7 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
 pub struct Local {
     pub zoom_menu: bool,
     /// The overlay last drawn (`Core::stage_overlay`), to know when it changed.
-    pub overlay: (Vec<trial_shell::core::stage::overlay::Quad>, Vec<trial_shell::core::stage::overlay::Quad>),
+    pub overlay: trial_shell::core::stage::overlay::Overlay,
 }
 
 /// This part's turn in the frame loop. True when the view must run again.

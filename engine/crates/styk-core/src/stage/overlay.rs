@@ -139,6 +139,49 @@ fn clip(a: [f64; 2], b: [f64; 2], rect: [f64; 4]) -> Option<(f64, f64)> {
     (t0 <= t1).then_some((t0, t1))
 }
 
+/// A disc with a ring (a VFX handle): centre and radius in stage pixels, colours straight RGBA.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disc {
+    pub at: [f32; 2],
+    pub radius: f32,
+    pub fill: [f32; 4],
+    pub ring: [f32; 4],
+    pub ring_width: f32,
+}
+
+/// Everything the stage draws over its picture besides the joint handles: rectangles under the handles (the grid, the
+/// guides, the camera's outline, the VFX handles' lines), discs (the VFX handles), rectangles over everything (the marquee).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    pub under: Vec<Quad>,
+    pub discs: Vec<Disc>,
+    pub over: Vec<Quad>,
+}
+
+/// The VFX panel's handles (today's `vfx-gizmos.mjs` `draw`): a dashed `#4eb8ff` line from the effect's centre to each
+/// handle, then the handle, white with a 2 px `#087fcc` ring (radius 5.5), or `#109fff` and radius 7 while dragged.
+/// `handles` are (centre, handle, dragged) in stage pixels.
+pub fn vfx(handles: &[([f64; 2], [f64; 2], bool)], overlay: &mut Overlay) {
+    let line = [0x4e as f32 / 255.0, 0xb8 as f32 / 255.0, 1.0, 1.0];
+    for &(origin, point, _) in handles {
+        let length = (point[0] - origin[0]).hypot(point[1] - origin[1]);
+        if !length.is_finite() { continue; }
+        // A one-pixel dashed line, 4 on and 4 off, as one-pixel squares along it.
+        let steps = (length.ceil() as usize).min(4096);
+        for step in 0..steps {
+            if (step / 4) % 2 == 1 { continue; }
+            let t = step as f64 / length.max(1.0);
+            let at = [origin[0] + (point[0] - origin[0]) * t, origin[1] + (point[1] - origin[1]) * t];
+            overlay.under.push(Quad { rect: [at[0] as f32 - 0.5, at[1] as f32 - 0.5, 1.0, 1.0], color: line });
+        }
+    }
+    let ring = [0x08 as f32 / 255.0, 0x7f as f32 / 255.0, 0xcc as f32 / 255.0, 1.0];
+    for &(_, point, dragged) in handles {
+        let fill = if dragged { [0x10 as f32 / 255.0, 0x9f as f32 / 255.0, 1.0, 1.0] } else { [1.0, 1.0, 1.0, 1.0] };
+        overlay.discs.push(Disc { at: point.map(|v| v as f32), radius: if dragged { 7.0 } else { 5.5 }, fill, ring, ring_width: 2.0 });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

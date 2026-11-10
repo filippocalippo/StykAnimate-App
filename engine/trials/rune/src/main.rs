@@ -295,14 +295,17 @@ impl Compositor<State> for Stage {
             self.marks = Some(marks::Marks::new(device, format));
             self.quads = Some(marks::Quads::new(device, format));
         }
+        // What is drawn over the picture, placed from the picture `prepare` just took: the grid, guides, camera outline,
+        // VFX handles and marquee.
+        let overlay = rt.state.session.core().stage_overlay();
         // The handles of the picture on show, read once after `prepare` took the newest picture: drawn right over it.
         if let (Some(marks), Some(surface), Some([_, _, w, h])) = (self.marks.as_mut(), &surface, place) {
-            marks.upload(device, queue, &surface.marks(), scale, [w * scale, h * scale]);
+            marks.upload(device, queue, &surface.marks(), &overlay.discs, scale, [w * scale, h * scale]);
         }
         // The grid, the guides and the marquee, placed from the picture on show as the handles are.
         if let (Some(quads), Some([_, _, w, h])) = (self.quads.as_mut(), place) {
-            let (under, over) = rt.state.session.core().stage_overlay();
-            quads.upload(device, queue, &under, &over, scale, [w * scale, h * scale]);
+            let (under, over) = (&overlay.under, &overlay.over);
+            quads.upload(device, queue, under, over, scale, [w * scale, h * scale]);
         }
         let marks = self.marks.as_ref();
         let quads = self.quads.as_ref();

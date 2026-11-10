@@ -482,7 +482,7 @@ fn main() {
         for step in 1..=40u32 {
             let to = [corner[0] + f64::from(step) * 26.0, corner[1] + f64::from(step) * 14.0];
             session.pointer(Phase::Move, MouseButton::Left, to, Keys::default());
-            let (_, over) = session.core().stage_overlay();
+            let over = session.core().stage_overlay().over;
             if over.first().is_some_and(|quad| (quad.rect[2] - (to[0] - corner[0]) as f32).abs() < 0.5) { shown += 1; }
             turn(&mut session);
         }

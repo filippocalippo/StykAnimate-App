@@ -6,7 +6,7 @@
 //! today's `paintCanvasHandle` does: filled with the handle's colour, a 1 px ring for IK joints and selected joints.
 
 use trial_shell::core::stage::Mark;
-use trial_shell::core::stage::overlay::Quad;
+use trial_shell::core::stage::overlay::{Disc, Quad};
 
 pub struct Marks {
     format: wgpu::TextureFormat,
@@ -27,6 +27,7 @@ struct Instance {
     shape: f32,
     fill: [f32; 4],
     ring: [f32; 4],
+    ring_width: f32,
 }
 
 const SHADER: &str = "
@@ -40,13 +41,14 @@ struct Out {
     @location(2) shape: f32,
     @location(3) fill: vec4<f32>,
     @location(4) ring: vec4<f32>,
+    @location(5) ring_width: f32,
 };
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32, @location(0) centre: vec2<f32>, @location(1) radius: f32,
-           @location(2) shape: f32, @location(3) fill: vec4<f32>, @location(4) ring: vec4<f32>) -> Out {
+           @location(2) shape: f32, @location(3) fill: vec4<f32>, @location(4) ring: vec4<f32>, @location(5) ring_width: f32) -> Out {
     let corner = vec2<f32>(f32(index & 1u) * 2.0 - 1.0, f32((index >> 1u) & 1u) * 2.0 - 1.0);
-    let extent = radius + 1.5;
+    let extent = radius + ring_width + 0.5;
     let at = centre + corner * extent;
     var out: Out;
     out.position = vec4<f32>(at.x / view.size.x * 2.0 - 1.0, 1.0 - at.y / view.size.y * 2.0, 0.0, 1.0);
@@ -55,6 +57,7 @@ fn vs_main(@builtin(vertex_index) index: u32, @location(0) centre: vec2<f32>, @l
     out.shape = shape;
     out.fill = fill;
     out.ring = ring;
+    out.ring_width = ring_width;
     return out;
 }
 
@@ -65,10 +68,10 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     if (in.shape > 0.5) { d = abs(in.local.x) + abs(in.local.y); }
     let edge = d - in.radius;
     let inside = clamp(0.5 - edge, 0.0, 1.0);
-    if (inside <= 0.0 && (in.ring.a <= 0.0 || edge > 1.5)) { discard; }
+    if (inside <= 0.0 && (in.ring.a <= 0.0 || edge > in.ring_width + 0.5)) { discard; }
     var colour = in.fill * inside;
     if (in.ring.a > 0.0) {
-        let ring = clamp(1.0 - abs(edge), 0.0, 1.0) * in.ring.a;
+        let ring = clamp(in.ring_width * 0.5 + 0.5 - abs(edge), 0.0, 1.0) * in.ring.a;
         colour = vec4<f32>(mix(colour.rgb, in.ring.rgb, ring), max(colour.a, ring));
     }
     return vec4<f32>(colour.rgb * colour.a, colour.a);
@@ -90,7 +93,7 @@ impl Marks {
             }],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("styk.marks"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32, 2 => Float32, 3 => Float32x4, 4 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32, 2 => Float32, 3 => Float32x4, 4 => Float32x4, 5 => Float32];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("styk.marks"),
             layout: Some(&pipeline_layout),
@@ -123,10 +126,11 @@ impl Marks {
 
     /// Uploads the marks for this frame: `marks` in logical stage pixels, `scale` the window's density, `size` the stage's
     /// viewport in device pixels. Call before the pass; the buffer only grows.
-    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, marks: &[Mark], scale: f32, size: [f32; 2]) {
+    /// `discs` (the VFX handles) are drawn after the joint handles.
+    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, marks: &[Mark], discs: &[Disc], scale: f32, size: [f32; 2]) {
         let _ = &self.layout;
         self.count = 0;
-        if marks.is_empty() {
+        if marks.is_empty() && discs.is_empty() {
             return;
         }
         let colour = |c: [u8; 3], a: f32| [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, a];
@@ -139,7 +143,9 @@ impl Marks {
                 shape: if mark.connector { 1.0 } else { 0.0 },
                 fill: colour(mark.color, 1.0),
                 ring: if mark.ik { colour([0x0d, 0x99, 0xff], 1.0) } else { colour([0, 0, 0], 1.0) },
+                ring_width: 1.0,
             })
+            .chain(discs.iter().map(|disc| Instance { centre: [disc.at[0] * scale, disc.at[1] * scale], radius: disc.radius * scale, shape: 0.0, fill: disc.fill, ring: disc.ring, ring_width: disc.ring_width * scale }))
             .collect();
         if data.is_empty() {
             return;
