@@ -12,12 +12,16 @@ struct Log {
     out: std::io::BufWriter<std::fs::File>,
     parts: Vec<(&'static str, f64)>,
     frame: u64,
+    /// The newest input already counted.
+    input: Option<std::time::Instant>,
+    /// When this frame's turn began (the loop's poll).
+    began: Option<std::time::Instant>,
 }
 
 thread_local! {
     static LOG: RefCell<Option<Log>> = RefCell::new(std::env::var_os("STYK_TURN_LOG").and_then(|path| {
         let file = std::fs::File::create(path).ok()?;
-        Some(Log { out: std::io::BufWriter::new(file), parts: Vec::new(), frame: 0 })
+        Some(Log { out: std::io::BufWriter::new(file), parts: Vec::new(), frame: 0, input: None, began: None })
     }));
 }
 
@@ -48,7 +52,21 @@ pub fn time<T>(part: &'static str, work: impl FnOnce() -> T) -> T {
 pub fn frame() {
     LOG.with_borrow_mut(|log| {
         let Some(log) = log else { return };
-        let mut line = format!("{{\"k\":{}", log.frame);
+        // When the frame was encoded (ms since the program started) and, when an input arrived since the last frame, how
+        // long ago the newest did: its wait for this frame, its handling and the encoding (the screen adds the queue of
+        // presented frames and the scan-out).
+        let now = std::time::Instant::now();
+        let mut line = format!("{{\"k\":{},\"t\":{:.3}", log.frame, now.duration_since(crate::shell::timing::start()).as_secs_f64() * 1000.0);
+        // The whole turn on the interface thread, wall time: from the poll to the end of the frame's encoding.
+        if let Some(began) = log.began.take() {
+            line.push_str(&format!(",\"turn\":{:.3}", now.duration_since(began).as_secs_f64() * 1000.0));
+        }
+        if let Some(input) = rune::last_input()
+            && log.input != Some(input)
+        {
+            log.input = Some(input);
+            line.push_str(&format!(",\"input\":{:.3}", now.duration_since(input).as_secs_f64() * 1000.0));
+        }
         for (name, ms) in log.parts.drain(..) {
             line.push_str(&format!(",\"{name}\":{ms:.4}"));
         }
@@ -87,4 +105,25 @@ fn now_ms() -> f64 {
         static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         EPOCH.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
     }
+}
+
+/// The loop's poll began a turn.
+pub fn begin() {
+    LOG.with_borrow_mut(|log| {
+        if let Some(log) = log {
+            log.began = Some(std::time::Instant::now());
+        }
+    });
+}
+
+/// Records `value` under `part` in this frame's line (the last one recorded wins): what the frame showed.
+pub fn value(part: &'static str, value: f64) {
+    LOG.with_borrow_mut(|log| {
+        if let Some(log) = log {
+            match log.parts.iter_mut().find(|(name, _)| *name == part) {
+                Some((_, slot)) => *slot = value,
+                None => log.parts.push((part, value)),
+            }
+        }
+    });
 }

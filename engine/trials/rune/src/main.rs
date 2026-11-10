@@ -14,6 +14,8 @@
 mod backing;
 mod marks;
 mod band;
+#[cfg(feature = "devtools")]
+mod drive;
 mod perf;
 mod devtools;
 mod dock;
@@ -85,6 +87,9 @@ pub struct State {
     pub library_ui: library::Local,
     pub shell: shell::Local,
     pub devtools: devtools::Local,
+    /// `STYK_DRIVE`: the window driving itself through a measurement.
+    #[cfg(feature = "devtools")]
+    pub drive: drive::Drive,
     /// Headless (`--snap`, `--script`): each frame waits a little, so the workers' real time passes.
     headless: bool,
 }
@@ -211,6 +216,13 @@ impl State {
     }
 }
 
+/// Rune runs the program without a window (`--snap`, `--script`, `--tree`, `--trace`), unless `--native` asks for the
+/// real window (`--native --trace` records a window's frames).
+fn headless() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace")) && !args.iter().any(|arg| arg == "--native")
+}
+
 struct Wake0(rune::Waker);
 
 impl Wake for Wake0 {
@@ -228,8 +240,8 @@ fn init() -> State {
     if file.is_none() {
         session.host_mut().shell_event(trial_shell::core::shell::Event::Home);
     }
-    let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
-    State { session, seen: Seen::default(), committed: std::time::Instant::now(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), headless }
+    let headless = headless();
+    State { session, seen: Seen::default(), committed: std::time::Instant::now(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), #[cfg(feature = "devtools")] drive: Default::default(), headless }
 }
 
 fn setup(s: &mut State, waker: rune::Waker) {
@@ -243,6 +255,7 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     }
     // After the headless pause: the turn measured is the interface thread's own work.
     devtools::begin(s);
+    perf::begin();
     let waker = s.waker.clone();
     let woken = perf::time("woken", || s.session.woken(&waker));
     // The docking model and the timeline are told their sizes here, from what was drawn: no layout callback stands
@@ -370,6 +383,11 @@ impl Compositor<State> for Stage {
         // Waiting is bounded: a picture that never comes leaves the window at rest after two seconds, and the worker's
         // wake (`poll`) still brings it when it does.
         let pending = surface.as_ref().is_some_and(|surface| surface.status() == trial_shell::core::stage::PaintStatus::Pending);
+        if let Some(surface) = &surface {
+            // The picture this frame shows, and whether a newer one is on its way (0 ready, 1 pending, 2 failed).
+            perf::value("picture", surface.shown_tick().unwrap_or(-1.0));
+            perf::value("status", match surface.status() { trial_shell::core::stage::PaintStatus::Ready => 0.0, trial_shell::core::stage::PaintStatus::Pending => 1.0, _ => 2.0 });
+        }
         self.waiting = if pending { Some(self.waiting.unwrap_or_else(std::time::Instant::now)) } else { None };
         let waiting = self.waiting.is_some_and(|since| since.elapsed() < std::time::Duration::from_secs(2));
         self.animating = rt.state.session.animating() || waiting;
@@ -416,6 +434,10 @@ impl Compositor<State> for Stage {
         perf::stop("ui.draw", draw);
         drop(span);
         devtools::rendered(f.rt);
+        #[cfg(feature = "devtools")]
+        if drive::step(f.rt) {
+            self.animating = true;
+        }
         perf::frame();
     }
 }
@@ -437,7 +459,7 @@ fn on_close(s: &mut State, tx: &mut Tx) {
 fn main() {
     shell::timing::start();
     let background = std::env::var_os("STYK_BACKGROUND_WINDOW").is_some();
-    let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
+    let headless = headless();
     // One program per profile: a later start hands its arguments to the running one and ends. Only for a person's own
     // run (a data folder named, on the desktop).
     if !background && !headless && let Some(dir) = std::env::var_os("STYK_USER_DATA_DIR") {
