@@ -114,7 +114,8 @@ fn number(s: &State, number: &NumberRow, key: String, p: &Palette) -> El {
             }
         });
     }
-    let mut one = well(key.clone(), typing.is_some() || scrubbing, !live, p).child(handle);
+    // A value being scrubbed follows the pointer on the frame of the input: no spring.
+    let mut one = well(key.clone(), typing.is_some() || scrubbing, !live, p).instant_changes().child(handle);
     let invalid = shown.as_ref().is_some_and(|field| field.invalid.is_some());
     if typing.is_some() {
         let input = text_input(&s.properties_ui.typing.as_ref().map(|typing| typing.edit.clone()).unwrap_or_default(), VALUE)

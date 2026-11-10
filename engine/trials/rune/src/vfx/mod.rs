@@ -205,7 +205,7 @@ fn number_field(s: &State, field: &Field, number: &m::Number, key: &str, p: &Pal
             send(s, Event::Field { binding: scrub.clone(), event: FieldEvent::Scrub(event) });
         });
     }
-    let mut line = well(key.to_string(), typing || scrubbing, !live, p).child(handle);
+    let mut line = well(key.to_string(), typing || scrubbing, !live, p).instant_changes().child(handle);
     if typing {
         line = line.child(input(s, &format!("{key}-input")));
     } else {
@@ -236,7 +236,7 @@ fn number_field(s: &State, field: &Field, number: &m::Number, key: &str, p: &Pal
     let at = ((number.value - number.min) / span).clamp(0.0, 1.0) as f32;
     let (min, max) = (number.min, number.max);
     let slide = binding.clone();
-    let track = el().key(format!("{key}-slider")).w_full().h(14.0).cursor(Cursor::Pointer)
+    let track = el().key(format!("{key}-slider")).instant_changes().w_full().h(14.0).cursor(Cursor::Pointer)
         .child(el().absolute(0.0, 5.0).w_full().h(4.0).radius(2.0).fill(c(p.slider_track)))
         .child(el().absolute(0.0, 5.0).h(4.0).w_frac(at).radius(2.0).fill(c(p.slider_fill)))
         .child(row().absolute(0.0, 0.0).w_full().h(14.0).child(el().w_frac(at)).child(el().ml(-7.0).size(14.0, 14.0).radius(7.0).fill(c(p.slider_thumb))))

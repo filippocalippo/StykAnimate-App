@@ -114,7 +114,7 @@ fn edit_access(s: &mut State) -> &mut TextEdit {
 /// commits.
 fn slider(key: &str, value: f64, paint: El, on_move: fn(&mut State, f64), on_commit: fn(&mut State), p: &Palette) -> El {
     let thumb = el().absolute((value as f32).clamp(0.0, 1.0) * (INNER - 14.0), 0.0).size(14.0, 14.0).radius(7.0).fill(c(p.slider_thumb)).border(2.0, Color::WHITE);
-    el().key(key.to_string()).w(INNER).h(14.0).cursor(Cursor::Pointer)
+    el().key(key.to_string()).w(INNER).h(14.0).cursor(Cursor::Pointer).instant_changes()
         .child(paint.absolute(0.0, 2.0).size(INNER, 10.0).radius(5.0))
         .child(thumb)
         .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
@@ -135,7 +135,7 @@ fn square(model: &Model, _p: &Palette) -> El {
     let sv = model.sv;
     let hue = rgb(sv.hue_color);
     let (x, y) = (sv.saturation as f32 * INNER, (1.0 - sv.value as f32) * 150.0);
-    el().key("picker-sv").w(INNER).h(150.0).radius(8.0).clip_rounded(8.0).fill(hue).cursor(Cursor::Crosshair)
+    el().key("picker-sv").instant_changes().w(INNER).h(150.0).radius(8.0).clip_rounded(8.0).fill(hue).cursor(Cursor::Crosshair)
         .child(el().absolute(0.0, 0.0).size(INNER, 150.0).linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, Color::WHITE), (1.0, Color { a: 0.0, ..Color::WHITE })]))
         .child(el().absolute(0.0, 0.0).size(INNER, 150.0).linear_gradient(std::f32::consts::PI, [(0.0, Color { a: 0.0, ..Color::BLACK }), (1.0, Color::BLACK)]))
         .child(el().absolute(x - 7.0, y - 7.0).size(14.0, 14.0).radius(7.0).border(2.0, Color::WHITE).shadow(0.0, 2.0, Color { a: 0.5, ..Color::BLACK }))
@@ -162,7 +162,7 @@ fn gradient(s: &State, model: &Model, p: &Palette) -> Option<El> {
         .child(icon_button("picker-reverse", "swap", 28.0, 15.0, p).on_press(|s: &mut State| send(s, PickEvent::Reverse)))
         .child(icon_button("picker-rotate", "rotate", 28.0, 15.0, p).on_press(|s: &mut State| send(s, PickEvent::Rotate)));
     let stops: Vec<(f32, Color)> = gradient.preview.stops.iter().take(8).map(|stop| (stop.offset as f32, rgb(stop.rgb()))).collect();
-    let mut ramp = el().key("picker-ramp").w(INNER).h(28.0).child(el().absolute(0.0, 6.0).size(INNER, 16.0).radius(4.0).linear_gradient(std::f32::consts::FRAC_PI_2, stops).border(1.0, c(p.swatch_ring)));
+    let mut ramp = el().key("picker-ramp").instant_changes().w(INNER).h(28.0).child(el().absolute(0.0, 6.0).size(INNER, 16.0).radius(4.0).linear_gradient(std::f32::consts::FRAC_PI_2, stops).border(1.0, c(p.swatch_ring)));
     ramp = ramp.on_drag(|s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
         if drag.phase == Phase::Up && !drag.cancelled() && drag.dx.abs() < 4.0 {
             send(s, PickEvent::RampClick(f64::from(drag.x / drag.w.max(1.0))));
