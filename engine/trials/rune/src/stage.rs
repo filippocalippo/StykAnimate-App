@@ -47,7 +47,8 @@ pub fn header(s: &State, p: &Palette) -> El {
         .child(
             row().key("grid-split").items_center()
                 .child(switch(s, "grid", "grid", &msg(s, &Msg::new("chrome.grid")), Switch::Grid, p))
-                .child(el().key("grid-more").size(18.0, 28.0).radius(8.0).center().hover(c(p.surface_hover)).child(ic("chevron-down", 12.0, c(p.text_3)))),
+                .child(el().key("grid-more").size(18.0, 28.0).radius(8.0).center().hover(c(p.surface_hover)).child(ic("chevron-down", 12.0, c(p.text_3)))
+                    .on_press(|s: &mut State| { s.stage_ui.guides = !s.stage_ui.guides; s.stage_ui.zoom_menu = false; })),
         )
         .child(switch(s, "effects", "fx", &msg(s, &Msg::new("chrome.effects")), Switch::Effects, p))
         .child(el().w(4.0))
@@ -83,6 +84,60 @@ fn crumb(s: &State, size: String, p: &Palette) -> El {
             .child(crumb.on_press(|s: &mut State| s.run(CommandId::SceneSettings)).child(text(size).font(BODY).color(c(p.text_3))))
             .child(el().size(18.0, 12.0).radius(3.0).fill(Color::WHITE)),
     }
+}
+
+/// The Grid and guides popover (today's `CanvasGuides` panel, ST-029): the guides (each shown or not, at its place in canvas
+/// pixels), Lock guides and Center guides, and the grid (shown or not, its cell size and opacity). Every row is a setting.
+fn guides_menu(s: &State, width: f32, p: &Palette) -> El {
+    use trial_shell::core::settings::SettingId as S;
+    let settings = s.session.core().settings();
+    let on = |id| settings.value(id).as_bool().unwrap_or(false);
+    let number = |id, default: f64| settings.value(id).as_f64().unwrap_or(default);
+    let canvas = s.session.stage().and_then(|stage| stage.canvas()).unwrap_or([960, 540]);
+    let set = |id: S, value: trial_shell::core::engine::Value| move |s: &mut State| {
+        let now = s.session.now();
+        s.send(Command::Settings(trial_shell::core::settings::Event::Set { id, value: value.clone(), now }));
+    };
+    let toggle = |key: &'static str, words: String, id: S| {
+        let current = on(id);
+        row().key(key).h(30.0).px(8.0).gap(8.0).items_center().radius(8.0).hover(c(p.surface_hover))
+            .child(text(words).font(BODY).color(c(p.text_1)))
+            .child(el().grow(1.0))
+            .child(el().size(28.0, 16.0).radius(8.0).fill(if current { c(p.accent) } else { c(p.surface_sunken) })
+                .child(el().absolute(if current { 14.0 } else { 2.0 }, 2.0).size(12.0, 12.0).radius(6.0).fill(Color::WHITE)))
+            .on_press(set(id, trial_shell::core::engine::Value::Bool(!current)))
+    };
+    let stepper = |key: &'static str, words: String, shown: String, id: S, value: f64, step: f64| {
+        row().key(key).h(30.0).px(8.0).gap(6.0).items_center()
+            .child(text(words).font(BODY).color(c(p.text_2)))
+            .child(el().grow(1.0))
+            .child(icon_button(format!("{key}-less"), "minus", 24.0, 13.0, p).on_press(set(id, trial_shell::core::engine::Value::Num(value - step))))
+            .child(text(shown).font(LABEL).color(c(p.text_1)))
+            .child(icon_button(format!("{key}-more"), "plus", 24.0, 13.0, p).on_press(set(id, trial_shell::core::engine::Value::Num(value + step))))
+    };
+    let heading = |words: String| row().h(26.0).px(8.0).items_center().child(text(words).font(LABEL).color(c(p.text_2)));
+    let (x, y) = (number(S::CanvasGuideX, 0.5), number(S::CanvasGuideY, 0.75));
+    let (spacing, opacity) = (number(S::CanvasGridSpacing, 40.0), number(S::CanvasGridOpacity, 0.18));
+    col().key("guides-menu").absolute(width - 420.0, 4.0).w(280.0).padding(6.0).gap(2.0).radius(12.0)
+        .fill(c(p.surface_raised)).border(1.0, c(p.line_1)).shadow(4.0, 14.0, Color::BLACK.alpha(0.35))
+        .child(heading(msg(s, &Msg::new("canvasGuides.guides"))))
+        .child(toggle("guide-vertical", format!("{} · X {}", msg(s, &Msg::new("canvasGuides.vertical")), (x * f64::from(canvas[0])).round()), S::CanvasGuideVertical))
+        .child(toggle("guide-horizontal", format!("{} · Y {}", msg(s, &Msg::new("canvasGuides.horizontal")), (y * f64::from(canvas[1])).round()), S::CanvasGuideHorizontal))
+        .child(toggle("guide-lock", msg(s, &Msg::new("canvasGuides.lockGuides")), S::CanvasGuidesLocked))
+        .child(row().key("guide-center").h(30.0).px(8.0).gap(8.0).items_center().radius(8.0).hover(c(p.surface_hover))
+            .child(ic("center", 15.0, c(p.text_2)))
+            .child(text(msg(s, &Msg::new("canvasGuides.centerGuides"))).font(BODY).color(c(p.text_1)))
+            .on_press(|s: &mut State| {
+                let now = s.session.now();
+                for id in [S::CanvasGuideX, S::CanvasGuideY] {
+                    s.send(Command::Settings(trial_shell::core::settings::Event::Set { id, value: trial_shell::core::engine::Value::Num(0.5), now }));
+                }
+            }))
+        .child(el().h(1.0).w_full().fill(c(p.line_1)))
+        .child(heading(msg(s, &Msg::new("canvasGuides.grid"))))
+        .child(toggle("grid-show", msg(s, &Msg::new("canvasGuides.showGrid")), S::CanvasGrid))
+        .child(stepper("grid-cell", msg(s, &Msg::new("canvasGuides.cellSize")), format!("{spacing:.0} px"), S::CanvasGridSpacing, spacing, 10.0))
+        .child(stepper("grid-opacity", msg(s, &Msg::new("canvasGuides.opacity")), format!("{:.0}%", opacity * 100.0), S::CanvasGridOpacity, opacity, 0.05))
 }
 /// The zoom menu (today's `showZoomMenu`): its rows run the registry's commands.
 fn zoom_menu(s: &State, width: f32, p: &Palette) -> El {
@@ -228,6 +283,10 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
                 .children(buttons),
         );
     }
+    if s.stage_ui.guides {
+        let width = s.session.stage().and_then(|stage| stage.viewport()).map_or(800.0, |viewport| viewport.size[0] as f32);
+        area = area.child(guides_menu(s, width, p));
+    }
     if s.stage_ui.zoom_menu {
         let width = s.session.stage().and_then(|stage| stage.viewport()).map_or(800.0, |viewport| viewport.size[0] as f32);
         area = area.child(zoom_menu(s, width, p));
@@ -239,6 +298,8 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
 #[derive(Default)]
 pub struct Local {
     pub zoom_menu: bool,
+    /// The Grid and guides popover (the Grid switch's chevron) is open.
+    pub guides: bool,
     /// The overlay last drawn (`Core::stage_overlay`), to know when it changed.
     pub overlay: trial_shell::core::stage::overlay::Overlay,
 }
@@ -271,7 +332,8 @@ pub fn key(s: &mut State, event: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
             "!" => CommandId::ZoomReset,
             _ => return false,
         },
-        Key::Escape if s.stage_ui.zoom_menu => {
+        Key::Escape if s.stage_ui.zoom_menu || s.stage_ui.guides => {
+            s.stage_ui.guides = false;
             s.stage_ui.zoom_menu = false;
             return true;
         }
