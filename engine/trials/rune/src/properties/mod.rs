@@ -10,7 +10,7 @@ mod menu;
 mod picker;
 
 use crate::State;
-use crate::ui::{BODY, LABEL, SMALL, c, ic, icon_button, label, msg, rgb, segmented};
+use crate::ui::{LABEL, SMALL, c, ic, icon_button, label, msg, rgb, segmented};
 use rune::memo::memo_with_hash;
 use rune::{Align, Color, Cursor, Drag, El, Phase, ScrollSpec, Side, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 use std::cell::RefCell;
@@ -314,7 +314,7 @@ fn row_view(s: &State, one: &Row, key: &str, p: &Palette) -> El {
             let mut one = row().key(key.to_string()).w_full().h(FIELD).pl(10.0).pr(8.0).gap(8.0).items_center().radius(RADIUS).fill(c(p.surface_sunken))
                 .child(text(msg(s, &switch.label)).font(SMALL).color(c(p.text_3)).truncate())
                 .child(el().grow(1.0))
-                .child(switch_track(checked, p));
+                .child(switch_view(checked, p));
             if switch.disabled {
                 one = one.opacity(0.5);
             } else {
@@ -399,7 +399,8 @@ fn row_view(s: &State, one: &Row, key: &str, p: &Palette) -> El {
     }
 }
 
-fn switch_track(checked: bool, p: &Palette) -> El {
+/// A switch (`.ui-switch`): its track and knob, which lands on the frame of the press.
+pub fn switch_view(checked: bool, p: &Palette) -> El {
     let knob = el().absolute(if checked { 16.0 } else { 2.0 }, 2.0).size(16.0, 16.0).radius(8.0).fill(if checked { c(p.switch_knob_on) } else { c(p.switch_knob_off) });
     el().size(34.0, 20.0).radius(10.0).fill(if checked { c(p.accent) } else { c(p.control_soft) }).child(knob)
 }
@@ -432,7 +433,7 @@ fn section_view(s: &State, section: &Section, first: bool, p: &Palette) -> El {
         head = head.child(toggle);
         if let Some(switch) = &section.switch {
             let (toggle, checked) = (switch.toggle, switch.checked);
-            let mut track = el().key(format!("section-{id}-switch")).child(switch_track(checked, p));
+            let mut track = el().key(format!("section-{id}-switch")).child(switch_view(checked, p));
             if !switch.disabled {
                 track = track.on_press(move |s: &mut State| s.send(Command::Inspector(Event::Toggle(toggle, !checked))));
             }
