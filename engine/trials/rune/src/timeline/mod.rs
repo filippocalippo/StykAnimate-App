@@ -10,7 +10,9 @@ mod cards;
 mod header;
 mod sheet;
 
-pub use header::header;
+pub fn header(s: &State, p: &trial_shell::look::Palette) -> rune::El {
+    profile::time("header", || header::header(s, p))
+}
 
 use crate::State;
 use rune::{Key, KeyEvent, TextEdit, Tx};
@@ -46,7 +48,7 @@ pub fn size(s: &State) -> Option<[f64; 2]> {
 /// `size` is the body's size in points: the core's geometry is told it, and answers which rows and frames fit.
 pub fn body(s: &State, body: rune::El, size: [f32; 2], p: &trial_shell::look::Palette) -> rune::El {
     let model = s.session.core().timeline().model();
-    if model.mode == TimelineMode::Simple { cards::body(s, body, size, p) } else { sheet::body(s, body, size, p) }
+    profile::time("body", || if model.mode == TimelineMode::Simple { cards::body(s, body, size, p) } else { sheet::body(s, body, size, p) })
 }
 
 /// What the hand is doing in the sheet: none of it is a feature, all of it ends in a core command.
@@ -236,4 +238,33 @@ pub fn close_fields(s: &mut State) {
         s.timeline_ui.searching = false;
     }
     s.timeline_ui.search.focused = false;
+}
+
+/// `STYK_TIMELINE_PROFILE=1`: what building the timeline's view costs on the interface thread, printed every 240 builds
+/// (the median, the 95th percentile and the slowest, in milliseconds).
+pub mod profile {
+    use std::cell::RefCell;
+    use std::time::Instant;
+    thread_local! {
+        static SAMPLES: RefCell<std::collections::HashMap<&'static str, Vec<f64>>> = RefCell::new(Default::default());
+        static ON: bool = std::env::var_os("STYK_TIMELINE_PROFILE").is_some();
+    }
+    pub fn time<T>(part: &'static str, build: impl FnOnce() -> T) -> T {
+        if !ON.with(|on| *on) {
+            return build();
+        }
+        let start = Instant::now();
+        let out = build();
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        SAMPLES.with_borrow_mut(|all| {
+            let samples = all.entry(part).or_default();
+            samples.push(ms);
+            if samples.len() == 240 {
+                samples.sort_by(f64::total_cmp);
+                eprintln!("timeline {part}: 240 builds, median {:.3} ms, p95 {:.3} ms, max {:.3} ms", samples[120], samples[228], samples[239]);
+                samples.clear();
+            }
+        });
+        out
+    }
 }

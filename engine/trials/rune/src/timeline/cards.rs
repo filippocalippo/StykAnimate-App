@@ -52,6 +52,7 @@ fn card(s: &State, card: &Card, current: bool, selected: bool, hovered: bool, lo
         )
         .child(
             el().key(format!("hold-{}", card.index))
+                .instant_changes()
                 .absolute(10.0, 8.0 + thumb_h + 20.0)
                 .size(CARD - 20.0, 25.0)
                 .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| {

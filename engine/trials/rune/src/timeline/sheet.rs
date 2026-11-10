@@ -604,6 +604,8 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
     let (selected_layers, span) = chosen(model);
     let hover = s.timeline_ui.hover;
     let moving = if let Gesture::Move { by, .. } = s.timeline_ui.gesture { Some(by) } else { None };
+    // The hand is on the playhead, a range of cells, keys, a layer, a scrollbar or the zoom.
+    let hand = matches!(s.timeline_ui.gesture, Gesture::Scrub | Gesture::Select | Gesture::Move { .. } | Gesture::Layer { .. } | Gesture::Bar { .. } | Gesture::Zoom);
     let active = model.active_layer.clone();
 
     let lane_el = |layer: &Layer, y: f32| {
@@ -637,7 +639,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         .size(grid_w, body_h)
         .clip_rounded(0.0)
         .child(
-            el().key("lanes-scroll")
+            held(el().key("lanes-scroll"), hand)
                 .absolute(-sx, -sy - pinned_h)
                 .size((ticks.end + 2) as f32 * step, (body_h + sy + pinned_h).max(0.0))
                 .child(canvas(backdrop(total, step, &ticks, body_h + sy + pinned_h + 32.0, p)).absolute(0.0, 0.0).size((ticks.end + 2) as f32 * step, body_h + sy + pinned_h + 32.0))
@@ -649,7 +651,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         .size(names, body_h)
         .clip_rounded(0.0)
         .fill(c(p.sheet_surface))
-        .child(el().key("labels-scroll").absolute(0.0, -sy - pinned_h).size(names, (body_h + sy + pinned_h).max(0.0)).children(scrolling.iter().map(|layer| label_el(layer, g.row_top(layer.index) as f32))));
+        .child(held(el().key("labels-scroll").absolute(0.0, -sy - pinned_h).size(names, (body_h + sy + pinned_h).max(0.0)).children(scrolling.iter().map(|layer| label_el(layer, g.row_top(layer.index) as f32))), hand));
     let mut sheet = body.fill(c(p.sheet_surface)).child(lanes).child(labels);
     if !fixed.is_empty() {
         sheet = sheet
@@ -660,7 +662,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
                     .clip_rounded(0.0)
                     .fill(c(p.sheet_surface))
                     .child(
-                        el().absolute(-sx, 0.0)
+                        held(el().absolute(-sx, 0.0), hand)
                             .size((ticks.end + 2) as f32 * step, pinned_h)
                             .child(canvas(backdrop(total, step, &ticks, pinned_h, p)).absolute(0.0, 0.0).size((ticks.end + 2) as f32 * step, pinned_h))
                             .children(fixed.iter().map(|layer| lane_el(layer, g.row_top(layer.index) as f32))),
@@ -683,20 +685,20 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
             let x = names + (first as i64 + by) as f32 * step - sx;
             let width = (last - first + 1) as f32 * step;
             if y >= ruler_h && x + width > names {
-                sheet = sheet.child(el().absolute(x + 1.5, y + 3.0).size((width - 3.0).max(2.0), size - 6.0).radius(6.0).border(1.5, c(p.accent_line)).border_dash(4.0, 3.0));
+                sheet = sheet.child(el().absolute(x + 1.5, y + 3.0).size((width - 3.0).max(2.0), size - 6.0).radius(6.0).border(1.5, c(p.accent_line)).border_dash(4.0, 3.0).instant_changes());
             }
         }
     }
     // A layer being moved: a line where it will land.
     if let Gesture::Layer { to: Some(to), moved: true, .. } = &s.timeline_ui.gesture {
         let y = g.row_y(*to, rows) as f32;
-        sheet = sheet.child(el().absolute(4.0, y - 1.0).size(names - 8.0, 2.0).radius(1.0).fill(c(p.accent)));
+        sheet = sheet.child(el().absolute(4.0, y - 1.0).size(names - 8.0, 2.0).radius(1.0).fill(c(p.accent)).instant_changes());
     }
 
     // The ruler, the playback range and the onion markers over it, and the head of the layer list.
     let ruler_key = (ticks.start, ticks.end, step.to_bits(), total, ruler_h as u32);
     let ruler_el = memo("ruler-numbers", ruler_key, || ruler(total, step, &ticks, ruler_h, p));
-    let mut ruler_box = el().key("ruler").absolute(names, 0.0).size(grid_w, ruler_h).clip_rounded(0.0).fill(c(p.sheet_surface)).child(el().absolute(-sx, 0.0).child(ruler_el));
+    let mut ruler_box = el().key("ruler").absolute(names, 0.0).size(grid_w, ruler_h).clip_rounded(0.0).fill(c(p.sheet_surface)).child(held(el().absolute(-sx, 0.0), hand).child(ruler_el));
     if let Some((first, end)) = model.transport.range {
         let x0 = first as f32 * step - sx;
         let x1 = end as f32 * step - sx;
@@ -724,7 +726,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         }
     }
     sheet = sheet
-        .child(ruler_box)
+        .child(held(ruler_box, matches!(s.timeline_ui.gesture, Gesture::Range { .. })))
         .child(label_head(s, names, ruler_h, p))
         .child(el().absolute(0.0, ruler_h - 1.0).size(names, 1.0).fill(c(p.sheet_line)))
         .child(el().absolute(names - 1.0, 0.0).size(1.0, h).fill(c(p.sheet_line)));
@@ -788,16 +790,16 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         let number = (tick as i64 + 1).to_string();
         let tab_w = (number.len() as f32 * 7.0 + 8.0).max(30.0);
         sheet = sheet
-            .child(el().key("playhead-line").absolute(x - 0.75, (ruler_h - 20.0) / 2.0 + 10.0).size(1.5, (h - ruler_h / 2.0).max(0.0)).fill(line))
+            .child(held(el().key("playhead-line").absolute(x - 0.75, (ruler_h - 20.0) / 2.0 + 10.0).size(1.5, (h - ruler_h / 2.0).max(0.0)).fill(line), hand))
             .child(
-                el().key("playhead-tab")
+                held(el().key("playhead-tab")
                     .absolute(x - tab_w / 2.0, (ruler_h - 20.0) / 2.0)
                     .size(tab_w, 20.0)
                     .radius(6.0)
                     .center()
                     .fill(tab)
                     .border(2.0, c(p.sheet_surface))
-                    .child(text(number).font(rune::TextStyle::new(11.0, 600.0).features("'tnum' 1")).color(c(p.sheet_playhead_ink))),
+                    .child(text(number).font(rune::TextStyle::new(11.0, 600.0).features("'tnum' 1")).color(c(p.sheet_playhead_ink))), hand),
             );
     }
     // The timing of keys being dragged, beside the playhead's tab ("12 → 14").
@@ -820,7 +822,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
                 .absolute(names, h - BAR)
                 .size(track, BAR)
                 .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| scrollbar(s, drag, false, at, thumb, track, content_w - grid_w))
-                .child(el().absolute(at + 4.0, 4.0).size((thumb - 8.0).max(8.0), 6.0).radius(3.0).fill(if dragging { c(p.scrollbar_thumb_hover) } else { c(p.scrollbar_thumb) }).hover(c(p.scrollbar_thumb_hover))),
+                .child(el().absolute(at + 4.0, 4.0).size((thumb - 8.0).max(8.0), 6.0).radius(3.0).fill(if dragging { c(p.scrollbar_thumb_hover) } else { c(p.scrollbar_thumb) }).hover(c(p.scrollbar_thumb_hover)).instant_changes()),
         );
     }
     let content_h = g.row_top(rows) as f32 - pinned_h;
@@ -835,7 +837,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
                 .absolute(w - BAR, top)
                 .size(BAR, track)
                 .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| scrollbar(s, drag, true, at, thumb, track, content_h - view_h))
-                .child(el().absolute(4.0, at + 4.0).size(6.0, (thumb - 8.0).max(8.0)).radius(3.0).fill(if dragging { c(p.scrollbar_thumb_hover) } else { c(p.scrollbar_thumb) }).hover(c(p.scrollbar_thumb_hover))),
+                .child(el().absolute(4.0, at + 4.0).size(6.0, (thumb - 8.0).max(8.0)).radius(3.0).fill(if dragging { c(p.scrollbar_thumb_hover) } else { c(p.scrollbar_thumb) }).hover(c(p.scrollbar_thumb_hover)).instant_changes()),
         );
     }
     sheet.on_wheel(|s: &mut State, wheel: WheelEvent, _tx: &mut Tx| {
@@ -861,9 +863,9 @@ fn range_handle(x: f32, height: f32, first: bool, p: &Palette) -> El {
             let x = g.label_width + f64::from(x + 7.0 + drag.dx) - 0.0;
             let tick = g.tick(x).unwrap_or(0);
             // The range is 1-based and inclusive in the command, half-open in the model.
-            let (first, last) = if first { (f64::from(tick.min(end.saturating_sub(1))) + 1.0, f64::from(end)) } else { (f64::from(start) + 1.0, f64::from(tick.max(start + 1))) };
-            s.timeline_ui.gesture = if drag.phase == DragPhase::Up { Gesture::None } else { Gesture::Range { first: true } };
-            s.timeline(CommandId::TimelinePlaybackRange, Payload::Range { first, last });
+            let (from, to) = if first { (f64::from(tick.min(end.saturating_sub(1))) + 1.0, f64::from(end)) } else { (f64::from(start) + 1.0, f64::from(tick.max(start + 1))) };
+            s.timeline_ui.gesture = if drag.phase == DragPhase::Up { Gesture::None } else { Gesture::Range { first } };
+            s.timeline(CommandId::TimelinePlaybackRange, Payload::Range { first: from, last: to });
         })
 }
 
@@ -947,4 +949,10 @@ fn grid_drag(s: &mut State, drag: &mut Drag, tx: &mut Tx, names: f32) {
             _ => {}
         },
     }
+}
+
+/// While the hand drags something of the sheet (the playhead, a range, keys, a layer, a scrollbar, the zoom), what it
+/// drags follows the pointer on the frame of the input; everything else keeps Rune's short springs.
+fn held(element: El, dragging: bool) -> El {
+    if dragging { element.instant_changes() } else { element }
 }

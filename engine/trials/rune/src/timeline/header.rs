@@ -192,6 +192,8 @@ pub fn header(s: &State, p: &Palette) -> El {
     let thumb = slider_x(zoom);
     let slider = el()
         .key("timeline-zoom")
+        // The thumb is under the hand: it follows the pointer on the frame of the input.
+        .instant_changes()
         .size(SLIDER, 24.0)
         .on_drag(|s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
             s.timeline_ui.gesture = if drag.phase == DragPhase::Up { Gesture::None } else { Gesture::Zoom };
