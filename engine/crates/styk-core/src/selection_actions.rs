@@ -125,6 +125,19 @@ pub fn run(context: &mut Context<'_>, id: CommandId) -> Result<(), Msg> {
                 None => call(context, "pasteSelection", &[options]),
             }
         }
+        // `select-all`: every figure of the frame on show, except those on a locked layer (`selectMany`).
+        C::SelectAll => {
+            let document = context.documents.active().ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
+            let locked: Vec<String> = document.records().ok().and_then(|records| records.path(&["_styk", "layers", "byId"]).and_then(Value::as_obj).map(|layers| layers.iter().filter(|(_, layer)| matches!(layer.get("locked"), Some(Value::Bool(true)))).map(|(id, _)| id.to_string()).collect())).unwrap_or_default();
+            let frame = document.frame_records().map_err(|_| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
+            let records = document.records().ok().cloned();
+            let uids: Vec<f64> = frame.get("objects").and_then(Value::elements).map(|objects| objects.iter().filter_map(|object| {
+                let uid = object.get("unique_id").and_then(Value::as_f64)?;
+                let layer = records.as_ref().map(|records| crate::inspector::facts::layer_of(records, uid as u32));
+                (!layer.is_some_and(|layer| locked.iter().any(|id| **id == *layer))).then_some(uid)
+            }).collect()).unwrap_or_default();
+            call(context, "selectMany", &[Value::nums(&uids)])
+        }
         // The selected movieclip (`movieclip-ui.mjs`): unique, broken apart on this frame, baked into the scene, laid on
         // the next keyframe.
         C::MovieclipUnique => call(context, "makeMovieclipUnique", &[]),
