@@ -28,6 +28,7 @@ pub mod model;
 pub mod order;
 pub mod paint;
 pub mod property;
+pub mod quick;
 
 use std::sync::Arc;
 
