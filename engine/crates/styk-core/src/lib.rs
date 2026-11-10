@@ -44,6 +44,7 @@ pub mod frames;
 #[cfg(feature = "engine")]
 pub mod history;
 pub mod i18n;
+pub mod color_picker;
 pub mod inspector;
 pub mod launch;
 pub mod layout;

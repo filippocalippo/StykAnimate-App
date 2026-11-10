@@ -48,6 +48,10 @@ pub enum Command {
     Stage(crate::stage::Event),
     /// The docked window: panels, groups, dividers and drags (`styk_core::dock`).
     Dock(crate::dock::Event),
+    /// The colour picker's popover: its fields, sliders, gradient editor and palettes (`styk_core::color_picker`).
+    ColorPicker(crate::color_picker::Event),
+    /// The palettes' storage lane: its worker answers, the final drain at quit, session end (`color_picker::persistence`).
+    Palettes(crate::color_picker::persistence::Event),
 }
 
 /// How a refusal or a failure reaches the person (the error policy: a message key and scalar parameters).

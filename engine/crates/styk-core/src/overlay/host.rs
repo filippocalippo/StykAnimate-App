@@ -571,6 +571,8 @@ impl Host {
     }
     pub fn press_sequence(&self) -> u64 { self.press_sequence }
     pub fn now(&self) -> u64 { self.now }
+    /// A focus target's bounds as the last walk of the tree measured them (an anchor at the moment it opens something).
+    pub fn bounds_of(&self, id: FocusId) -> Option<Rect> { self.bounds.iter().rev().find(|(target, _)| *target == id).map(|(_, bounds)| *bounds) }
     fn schedule_animation(&mut self, now: u64, fired: bool) {
         if self.animations.is_empty() { self.animation_deadline = None; }
         else if fired || self.animation_deadline.is_none() {

@@ -34,6 +34,9 @@ struct Runtime {
     published: Option<(DocumentId, u64, u64)>,
 }
 
+/// What the colour picker's model is made from: the picker's version and the active document and its revision.
+type PickerKey = (u64, Option<(DocumentId, u64)>);
+
 pub struct Core {
     pub documents: Documents,
     view: ViewState,
@@ -69,6 +72,13 @@ pub struct Core {
     recovery: crate::recovery::Panel,
     /// The docked window's arrangement, gestures and saves (`docs/native/docking-views.md`).
     dock: crate::dock::Dock,
+    /// The colour picker's popover and the palettes every picker shares (`styk_core::color_picker`).
+    color_picker: crate::color_picker::Picker,
+    color_picker_model: Option<(PickerKey, Arc<crate::color_picker::model::Model>)>,
+    palette_salt: u64,
+    /// The palettes' storage lane, and the store version its newest snapshot holds.
+    palette_store: Option<crate::color_picker::persistence::Persistence>,
+    palette_saved: u64,
 }
 
 impl Default for Core {
@@ -91,6 +101,7 @@ impl Default for Core {
             command_queue: Default::default(), space_origin: None, alt_graph: false, settings_mode_pending: false,
             recovery: crate::recovery::Panel::default(),
             dock: crate::dock::Dock::new(crate::layout::Size { w: 1560.0, h: 1000.0 }, 1.0, "unhosted"),
+            color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
         }
     }
 }
@@ -142,10 +153,86 @@ impl Core {
     pub fn set_audio(&mut self, audio: Result<crate::audio::AudioTransport, String>) { self.timeline.set_audio(audio); }
     /// Receipt of the Settings maintenance lane; the app combines it with layout's receipt after QuitReady.
     pub fn settings_idle(&self) -> bool { self.settings_store.as_ref().is_none_or(|store| store.idle()) }
+    /// Loads the palettes every picker shares and saves each change (`color_picker::persistence`). The picker keeps its
+    /// store; changes made before the load lands are replayed onto it.
+    pub fn start_palettes(&mut self, spawner: &dyn styk_services::Spawner, storage: Arc<dyn styk_services::storage::Storage>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), styk_services::SpawnError> {
+        self.palette_store = Some(crate::color_picker::persistence::Persistence::start(spawner, storage, wake)?);
+        self.color_picker.begin_load();
+        Ok(())
+    }
+    /// Receipt of the palettes' lane, which the app combines with layout's and Settings' after QuitReady.
+    pub fn palettes_idle(&self) -> bool { self.palette_store.as_ref().is_none_or(|store| store.idle()) }
+    /// When the palettes' lane must wake (a debounce, a retry); `None` while a worker answer is the wake.
+    pub fn palettes_deadline(&self) -> Option<u64> { self.palette_store.as_ref().and_then(|s| s.deadline()) }
+    fn palettes_event(&mut self, event: crate::color_picker::persistence::Event) {
+        use crate::color_picker::persistence::{Completion, Event};
+        match event {
+            Event::Wake { now } => {
+                // Storage failures are silent, as today's (`Palette storage is optional`); the lane retries or settles.
+                if let Some(Completion::Loaded(Ok(loaded))) = self.palette_store.as_mut().and_then(|store| store.poll(now)) {
+                    if self.color_picker.loaded(loaded.store) {
+                        self.sync_palettes();
+                        if let Some(store) = &mut self.palette_store { drop(store.poll(now)); }
+                    } else {
+                        self.palette_saved = self.color_picker.store().version();
+                    }
+                }
+            }
+            Event::Finish { now } => {
+                if let Some(store) = &mut self.palette_store { store.finish(now); }
+                self.palettes_event(Event::Wake { now });
+            }
+            Event::Abandon => self.palette_store = None,
+        }
+    }
+    /// A palette change since the last snapshot becomes the lane's newest pending write (after the load settled).
+    fn sync_palettes(&mut self) {
+        let version = self.color_picker.store().version();
+        let Some(store) = &mut self.palette_store else { return };
+        if store.loaded() && version != self.palette_saved {
+            store.changed(self.color_picker.store().to_value(), self.now.max(self.overlays.now()));
+            self.palette_saved = version;
+        }
+    }
+    /// The colour picker's popover model while it is open (rebuilt by [`Core::refresh`] when its key changes).
+    pub fn color_picker(&self) -> Option<Arc<crate::color_picker::model::Model>> {
+        self.color_picker_model.as_ref().map(|(_, model)| model.clone())
+    }
+    /// The colour picker and its palettes.
+    pub fn color_picker_state(&self) -> &crate::color_picker::Picker {
+        &self.color_picker
+    }
+    fn picker_parts(&mut self) -> crate::color_picker::wiring::Parts<'_> {
+        crate::color_picker::wiring::Parts {
+            picker: &mut self.color_picker,
+            inspector: &mut self.inspector,
+            documents: &mut self.documents,
+            view: &mut self.view,
+            session: &mut self.session,
+            overlays: &mut self.overlays,
+            focus: &mut self.focus,
+            presentation: &self.presentation,
+        }
+    }
+    /// The popover's model, rebuilt only when the picker, the active document or its revision changed.
+    fn refresh_color_picker(&mut self) -> Vec<Effect> {
+        let effects = self.picker_parts().refresh();
+        let document = self.documents.active().map(|document| (document.id(), document.revision()));
+        let key = (self.color_picker.version(), document);
+        if self.color_picker_model.as_ref().is_some_and(|(old, _)| *old == key) {
+            return effects;
+        }
+        let project = crate::color_picker::wiring::project_colors(&self.documents);
+        self.color_picker_model = self.color_picker.model(project.as_deref()).map(|model| match self.color_picker_model.take() {
+            Some((_, old)) if *old == model => (key, old),
+            _ => (key, Arc::new(model)),
+        });
+        effects
+    }
     fn input_fenced(&self) -> bool { self.documents.edits_locked() || self.session_end_expired() }
     pub fn next_deadline(&self) -> Option<u64> {
-        if self.input_fenced() { return self.overlay_deadline().into_iter().chain(self.settings_store.as_ref().and_then(|s| s.deadline())).min(); }
-        [self.overlay_deadline(), self.timeline.deadline(), self.inspector.deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()),
+        if self.input_fenced() { return [self.overlay_deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline()].into_iter().flatten().min(); }
+        [self.overlay_deadline(), self.timeline.deadline(), self.inspector.deadline(), self.settings_store.as_ref().and_then(|s| s.deadline()), self.palettes_deadline(),
             ((!self.command_queue.is_empty() || self.settings_mode_pending) && !self.activity().operation).then_some(self.now)].into_iter().flatten().min()
     }
     /// Shared barrier used by the document host before save, scope changes, close, quit and session end.
@@ -384,6 +471,8 @@ impl Core {
         let mut document_effects = Vec::new();
         effects.extend(self.recovery.refresh(&mut self.documents, &mut self.overlays, &mut self.focus, &self.presentation, &mut document_effects));
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
+        effects.extend(self.refresh_color_picker());
+        self.sync_palettes();
         effects
     }
 
@@ -430,7 +519,9 @@ impl Core {
             let releases: Vec<_> = self.shortcuts.release_all().collect();
             for release in releases { effects.push(Effect::ShortcutReleased(release)); if !self.input_fenced() { effects.extend(self.invoke(crate::command_queue::Invocation::release(release, self.documents.active().map(|d| d.id())))); } }
         }
+        let from_host = update.effects.clone();
         effects.extend(update.effects.into_iter().map(Effect::Overlay));
+        self.picker_parts().overlay_effects(&from_host, &mut effects);
         if let Some(id) = update.dismissed { effects.push(Effect::MessageDismissed(id)); }
         if let Some(command) = update.run { effects.extend(self.dispatch(Command::Run(command))); }
         if let Some(document) = update.activate { effects.extend(self.dispatch(Command::Activate(document))); }
@@ -451,8 +542,10 @@ impl Core {
             return match command {
                 Command::Overlay { event, now } => self.overlay_event(event, now),
                 Command::Settings(event @ (crate::settings::Event::Finish { .. } | crate::settings::Event::Wake { .. } | crate::settings::Event::Abandon)) => self.settings_event(event),
+                Command::Palettes(event) => { self.palettes_event(event); Vec::new() }
                 Command::Wake { now } => {
                     self.now = now;
+                    self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
                     let mut effects = self.settings_event(crate::settings::Event::Wake { now });
                     effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
                     effects
@@ -512,12 +605,21 @@ impl Core {
                 if self.timeline.finish(&mut self.documents, &mut self.session, stage.as_deref()).is_err() {
                     self.defer(Command::Inspector(event))
                 } else {
-                    let effects = self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event);
+                    let mut effects = self.inspector.update(&mut self.documents, &mut self.view, &mut self.session, &self.presentation, event);
                     // A layer move that began now is timed from now (its dialog shows after 150 ms).
                     self.inspector.stamp(self.now, &self.overlays);
+                    self.picker_parts().inspector_opened(&mut effects);
                     effects
                 }
             }
+            Command::ColorPicker(event) => {
+                // A new personal palette's id: the application clock and a per-window sequence (`Store::fresh_id`
+                // keeps it unique in the store).
+                self.palette_salt = self.palette_salt.wrapping_add(0x9e37_79b9);
+                let (now, salt) = (self.overlays.now(), self.palette_salt);
+                self.picker_parts().event(event, now, salt)
+            }
+            Command::Palettes(event) => { self.palettes_event(event); Vec::new() }
             Command::Run(id) => self.run(id),
             Command::Recovery(event) => self.recovery.event(event, &mut self.documents, &mut self.overlays, &mut self.focus, &mut document_effects),
             Command::Activate(id) => self.activate(id),
@@ -582,6 +684,7 @@ impl Core {
                 Err(message) => effects.push(warn(message)),
             }
         }
+        self.palettes_event(crate::color_picker::persistence::Event::Wake { now });
         effects.extend(self.settings_event(crate::settings::Event::Wake { now }));
         effects.extend(self.overlay_event(crate::overlay::host::Event::Tick, now));
         if self.documents.active().is_none_or(|d| d.view().is_ok()) {
