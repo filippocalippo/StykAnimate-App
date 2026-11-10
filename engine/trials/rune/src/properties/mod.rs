@@ -406,10 +406,10 @@ pub fn switch_view(checked: bool, p: &Palette) -> El {
     el().size(34.0, 20.0).radius(10.0).fill(if checked { c(p.accent) } else { c(p.control_soft) }).child(knob)
 }
 
-/// A part of the panel with a view of its own the core has no model for yet: its place, quietly.
-fn slot(s: &State, slot: trial_shell::core::inspector::model::Slot, key: &str, p: &Palette) -> El {
-    let _ = s;
-    el().key(key.to_string()).w_full().h(FIELD).radius(RADIUS).fill(c(p.surface_sunken)).center().child(text(format!("{slot:?}")).font(SMALL).color(c(p.text_3)))
+/// A part of the panel with a view of its own (the camera monitor, IK, drawing sets, ...) that is not built yet: it
+/// takes no room, rather than showing a placeholder.
+fn slot(_s: &State, _slot: trial_shell::core::inspector::model::Slot, key: &str, _p: &Palette) -> El {
+    el().key(key.to_string())
 }
 
 fn section_view(s: &State, section: &Section, first: bool, p: &Palette) -> El {
