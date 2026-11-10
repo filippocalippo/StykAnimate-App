@@ -61,12 +61,11 @@ pub struct Desktop {
     pub recent_files: bool,
     pub feedback: bool,
     pub updates: bool,
-    pub telemetry: bool,
 }
 
 impl Desktop {
     /// The desktop application with every capability (the packaged app).
-    pub const FULL: Desktop = Desktop { new_window: true, recent_files: true, feedback: true, updates: true, telemetry: true };
+    pub const FULL: Desktop = Desktop { new_window: true, recent_files: true, feedback: true, updates: true };
 }
 
 /// A panel of the View > Panels submenu.
@@ -262,16 +261,14 @@ impl Builder<'_> {
                 self.on(C::DeleteFrame, "trash", "applicationMenu.deleteKeyframe"),
             ],
             AppMenu::Help => {
-                let mut rows = vec![self.on(C::Help, "help", "applicationMenu.keyboardShortcuts"), self.on(C::Tutorials, "learn", "commands.tutorials"), self.on(C::Performance, "activity", "applicationMenu.performance")];
+                let mut rows = vec![self.on(C::Help, "help", "applicationMenu.keyboardShortcuts"), self.on(C::Performance, "activity", "applicationMenu.performance")];
                 if desktop.feedback {
                     rows.extend([Rule, self.on(C::Feedback, "help", "applicationMenu.sendFeedbackReportABug")]);
                 }
                 if desktop.updates {
                     rows.extend([Rule, self.on(C::CheckUpdates, "import", "applicationMenu.checkForUpdates"), self.on(C::ReleaseNotes, "file", "applicationMenu.whatSNew"), self.on(C::Donate, "help", "applicationMenu.supportDevelopment")]);
                 }
-                if desktop.telemetry {
-                    rows.extend([Rule, self.on(C::Privacy, "settings", "applicationMenu.privacyDiagnostics"), self.on(C::Website, "help", "applicationMenu.stykanimateWebsite")]);
-                }
+                rows.extend([Rule, self.on(C::Website, "help", "applicationMenu.stykanimateWebsite")]);
                 rows
             }
         }
@@ -466,7 +463,10 @@ mod tests {
         let file = application(AppMenu::File, &web, &english);
         let disabled: Vec<&str> = items(&file).iter().filter(|item| item.disabled).map(|item| item.label.as_str()).collect();
         assert_eq!(disabled, ["New window", "Open recent…", "Save figure…"]);
-        assert_eq!(items(&application(AppMenu::Help, &web, &english)).len(), 3);
-        assert_eq!(items(&application(AppMenu::Help, &Facts::default(), &english)).len(), 3 + 1 + 3 + 2);
+        // Keyboard shortcuts, Performance and the website; no tutorials and no privacy row (the native app collects nothing).
+        let help: Vec<String> = items(&application(AppMenu::Help, &web, &english)).iter().map(|item| item.label.clone()).collect();
+        assert_eq!(help.len(), 3, "{help:?}");
+        assert_eq!(items(&application(AppMenu::Help, &Facts::default(), &english)).len(), 2 + 1 + 3 + 1);
+        assert!(!help.iter().any(|label| label.contains("Tutorial") || label.contains("Privacy")));
     }
 }
