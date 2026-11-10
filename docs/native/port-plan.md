@@ -84,3 +84,24 @@ first step. Rune's own documentation is its `crates/rune/README.md` in the cargo
 - the probe's numbers are no worse than when you started, and you state them;
 - the core's tests pass; your work is committed on your branch;
 - your final report lists what is built, what is not and why, and the PNGs you looked at.
+
+## Scope (owner, 2026-11-10)
+
+- **Not in the native app:** the tutorials (removed completely: no Home entry, no command, no menu item, no setting)
+  and telemetry (nothing is collected, asked or sent; it will be designed again later). Do not port either, and
+  remove what the core still carries of them.
+- **The bar for speed and feel is night and day against the Electron app**, not parity: every interaction on the
+  frame of its input, on heavy scenes too.
+- **Release work comes later**, once the code is done: installer, updater, file associations, the release pipeline,
+  other platforms.
+
+## Waves
+
+1. Running: the stage and frame pipeline, the timeline, Properties with VFX and Library, the shell, docking with the
+   developer tools, audio.
+2. After the stage lands (they build on it): a deep performance pass over the whole application; the Draw workspace
+   (brushes, cels, pen input); the Build workspace (the rig builder); movieclip editing, the text tool, the camera
+   tools and onion skins on the stage.
+3. After the shell lands: the online library and asset packs; carrying over an Electron user's settings, library and
+   recent projects; a pass over every language.
+4. Integration: the branches merged, the owner's hands-on rounds and their fixes, the smoke tests ported.
