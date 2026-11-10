@@ -1032,7 +1032,7 @@ impl Core {
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
         // Fit selection (Shift+2) answers everywhere now: in Build it fits the built figure, elsewhere the selection.
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || (building && crate::builder::handles(crate::builder::in_build(id))) || crate::drawing::studio::Studio::handles(id) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_hold(id).is_some() || id == CommandId::ToggleIsolate || Self::stage_command(id, None, None).is_some() || Self::stage_setting(id).is_some() || id == CommandId::ZoomSelection || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || (building && crate::builder::handles(crate::builder::in_build(id))) || crate::drawing::studio::Studio::handles(id) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || Self::stage_setting(id).is_some() || id == CommandId::ZoomSelection || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -1948,9 +1948,12 @@ impl Core {
             Owner::Selection => { let depth = self.settings.value(crate::settings::SettingId::PasteDepth); crate::selection_actions::run(&mut context, id, self.shift, depth.as_str().unwrap_or("same")) }
             Owner::Camera => crate::camera_actions::run(&mut context, id),
             Owner::ViewState => {
-                // `toggle-range-edit`: Edit together on or off.
-                let on = !context.view.apply_range() && context.view.edit_range().len() > 1;
-                context.view.set_apply_range(on);
+                // `toggle-range-edit`: Edit together on or off. The stage's holds act on their press and release
+                // (`Core::invoke`), and Isolate before this (`toggle-isolate`).
+                if id == CommandId::ToggleRangeEdit {
+                    let on = !context.view.apply_range() && context.view.edit_range().len() > 1;
+                    context.view.set_apply_range(on);
+                }
                 return effects;
             }
             Owner::Timeline | Owner::Vfx | Owner::NotYet => {
