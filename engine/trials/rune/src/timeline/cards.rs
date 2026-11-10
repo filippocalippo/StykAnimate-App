@@ -100,14 +100,14 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
     let g = &model.geometry;
     let [w, h] = size;
     let tick = model.tick.floor().max(0.0) as u32;
-    let current = model.cards.iter().find(|card| card.tick <= tick && tick < card.end.max(card.tick + 1)).map(|card| card.index);
+    let current = model.current_card.as_ref().map(|card| card.index);
     let hover = s.timeline_ui.card_hover;
     let held = if let Gesture::Hold { index, frames } = s.timeline_ui.gesture { Some((index, frames)) } else { None };
     let longest = model.longest_card;
 
     // ---- The frame bar ----
     let at = current.unwrap_or(0);
-    let shown = model.cards.iter().find(|card| card.index == at).cloned();
+    let shown = model.current_card.clone();
     let frames = shown.as_ref().map_or(1, |card| card.end.saturating_sub(card.tick).max(1));
     let seconds = f64::from(frames) / model.fps.max(1.0);
     let title = crate::ui::msg(s, &Msg::new("filmstrip.frameOf").with("frame", (at + 1) as f64).with("total", model.card_count as f64));
@@ -178,9 +178,9 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         el().absolute(x, 0.0).size(CARD, h).child(built)
     });
     // While playing the cards stay still: a short line moves along the duration bars to where playback is.
-    let playhead = current.and_then(|index| model.cards.iter().find(|card| card.index == index)).map(|card| {
+    let playhead = model.current_card.as_ref().map(|card| {
         let thumb_h = (CARD - 12.0) * 3.0 / 5.0;
-        let along = (tick - card.tick) as f32 / (card.end - card.tick).max(1) as f32;
+        let along = tick.saturating_sub(card.tick) as f32 / (card.end - card.tick).max(1) as f32;
         let bar = ((CARD - 20.0) * (card.end - card.tick) as f32 / longest.max(1) as f32).max(6.0).min(CARD - 20.0);
         el().key("card-playhead").absolute(card.index as f32 * CARD + 10.0 + bar * along - 1.0, 8.0 + thumb_h + 20.0 + 6.0).size(2.0, 13.0).radius(1.0).fill(c(p.accent_line))
     });

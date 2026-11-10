@@ -3,6 +3,8 @@
 use std::ops::Range;
 /// Today's zoom range (`layer-timeline.mjs` `zoomRange`): pixels per frame.
 pub const ZOOM: (f64, f64) = (1., 36.);
+/// Simple mode's frame bar, left of the cards (`.sheet-filmstrip > .sheet-framebar`).
+pub const FRAME_BAR: f64 = 372.;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geometry {
     pub width: f64,
@@ -15,6 +17,8 @@ pub struct Geometry {
     pub label_width: f64,
     pub card_width: f64,
     pub card_scroll: f64,
+    /// Where the strip of cards begins: right of Simple mode's frame bar (`FRAME_BAR`) in the application.
+    pub strip_left: f64,
     edge_rest: f64,
 }
 impl Default for Geometry {
@@ -30,6 +34,7 @@ impl Default for Geometry {
             label_width: 220.,
             card_width: 112.,
             card_scroll: 0.,
+            strip_left: 0.,
             edge_rest: 0.,
         }
     }
@@ -130,11 +135,13 @@ impl Geometry {
         self.scroll(x, y, rows, total.max(tick as u32));
     }
     pub fn cards(&self, count: usize) -> Range<usize> {
+        let width = self.strip();
         let first = ((self.card_scroll / self.card_width).floor() as usize).saturating_sub(1).min(count);
-        first..(first + (self.width / self.card_width).ceil() as usize + 3).min(count)
+        first..(first + (width / self.card_width).ceil() as usize + 3).min(count)
     }
     pub fn card(&self, x: f64, count: usize) -> Option<usize> {
-        if !x.is_finite() || x < 0. || x >= self.width {
+        let width = self.strip();
+        if !x.is_finite() || x < 0. || x >= width {
             return None;
         }
         let index = ((x + self.card_scroll) / self.card_width).floor() as usize;
@@ -142,15 +149,15 @@ impl Geometry {
     }
     pub fn scroll_cards(&mut self, x: f64, count: usize) {
         if x.is_finite() {
-            self.card_scroll = x.clamp(0., (count as f64 * self.card_width - self.width).max(0.));
+            self.card_scroll = x.clamp(0., (count as f64 * self.card_width - self.strip()).max(0.));
         }
     }
     pub fn reveal_card(&mut self, index: usize, count: usize) {
         let left = index as f64 * self.card_width;
         let x = if left < self.card_scroll {
             left
-        } else if left + self.card_width > self.card_scroll + self.width {
-            left + self.card_width - self.width
+        } else if left + self.card_width > self.card_scroll + self.strip() {
+            left + self.card_width - self.strip()
         } else {
             self.card_scroll
         };
@@ -181,5 +188,11 @@ impl Geometry {
         let old = self.scroll_x;
         self.scroll(old + whole, self.scroll_y, rows, total);
         self.scroll_x != old
+    }
+}
+impl Geometry {
+    /// The width of the strip of cards.
+    pub fn strip(&self) -> f64 {
+        (self.width - self.strip_left).max(0.)
     }
 }

@@ -101,6 +101,8 @@ pub struct Panel {
     display: Display,
     /// Edits that arrived while the document was busy, run in order once it is free (newest eight).
     queued: std::collections::VecDeque<Edit>,
+    /// Simple mode brings the card on show into view once its cards arrive.
+    reveal_card: bool,
 }
 #[derive(Default)]
 struct Display {
@@ -297,7 +299,13 @@ impl Panel {
             self.transport.range(self.transport.model.range, p.total);
             self.model.row_count = self.display.rows.len();
             self.model.card_count = p.cards.len();
-            self.model.longest_card = p.cards.iter().map(|card| card.end.saturating_sub(card.tick)).max().unwrap_or(1).max(1);
+            self.model.longest_card = p.longest;
+            let tick = self.model.tick.max(0.).floor() as u32;
+            let at = p.cards.partition_point(|card| card.tick <= tick).saturating_sub(1);
+            self.model.current_card = p.cards.get(at).cloned();
+            if std::mem::take(&mut self.reveal_card) && self.model.mode == TimelineMode::Simple {
+                self.model.geometry.reveal_card(at, p.cards.len());
+            }
             let visible = self.model.geometry.rows(self.display.rows.len());
             let ticks = self.model.geometry.ticks();
             self.model.first_row = visible.first().copied().unwrap_or(0);
@@ -359,6 +367,7 @@ impl Panel {
         view.set_timeline_selection(Selection::Empty);
         view.set_layers(Vec::new());
         view.set_apply_range(false);
+        self.reveal_card = true;
         Ok(())
     }
     fn pause(&mut self) {
@@ -588,6 +597,7 @@ impl Panel {
         let result = match event {
             Event::Viewport { width, height } => {
                 self.model.geometry.viewport(width, height);
+                self.model.geometry.strip_left = geometry::FRAME_BAR;
                 Ok(())
             }
             Event::Scroll { x, y } => {

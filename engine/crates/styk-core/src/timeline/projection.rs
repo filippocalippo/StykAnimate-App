@@ -9,6 +9,8 @@ pub struct Projection {
     /// The folder each layer row is in.
     pub parents: Vec<Option<String>>,
     pub cards: Vec<Card>,
+    /// The longest hold among the cards.
+    pub longest: u32,
     pub total: u32,
     pub fps: f64,
     pub sheet: bool,
@@ -43,8 +45,9 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
         keys.extend(timeline.iter().map(|(tick, _)| *tick as u32));
     }
     let ticks: Vec<_> = keys.into_iter().collect();
-    let cards =
+    let cards: Vec<Card> =
         ticks.iter().enumerate().map(|(index, &tick)| Card { index, tick, end: ticks.get(index + 1).copied().unwrap_or(total) }).collect();
+    let longest = cards.iter().map(|card| card.end.saturating_sub(card.tick)).max().unwrap_or(1).max(1);
     let mut ids = vec!["camera".to_string(), "scene".to_string()];
     let mut ordered: Vec<_> = layers
         .and_then(|l| l.get("order"))
@@ -152,7 +155,7 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
     let audio = crate::audio::AudioState::from_document(report).unwrap_or_default();
     let audible = !audio.audible_clips().is_empty();
     let row_index = rows.iter().enumerate().map(|(i, row)| (row.id.clone(), i)).collect();
-    Projection { row_index, identity, rows, parents, cards, total, fps, sheet: sheet.is_some(), audio, audible }
+    Projection { row_index, identity, rows, parents, cards, longest, total, fps, sheet: sheet.is_some(), audio, audible }
 }
 
 #[cfg(test)]

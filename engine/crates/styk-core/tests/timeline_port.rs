@@ -172,8 +172,16 @@ fn layers_are_made_renamed_hidden_locked_moved_and_deleted_by_the_session() {
 #[test]
 fn simple_cards_hold_longer_and_are_removed() {
     let mut rig = Rig::new();
+    rig.core.dispatch(Command::Timeline(Event::Viewport { width: 500., height: 200. }));
+    let last = f64::from(rig.core.timeline().model().total - 1);
+    rig.action(Id::TimelineSeek, Payload::Number(last));
     rig.core.dispatch(Command::Run(Id::TimelineSimple));
     rig.settle();
+    // The card on show is known wherever the strip is, and the strip brings it into view.
+    let model = rig.core.timeline().model();
+    let current = model.current_card.clone().expect("the card on show");
+    assert!(f64::from(current.tick) <= last && last < f64::from(current.end), "{current:?}");
+    assert!(model.cards.iter().any(|card| card.index == current.index), "the card on show is among the cards in view");
     let cards = rig.core.timeline().model().card_count;
     assert!(cards >= 2, "{cards}");
     let total = rig.core.timeline().model().total;

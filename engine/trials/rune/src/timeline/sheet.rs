@@ -228,7 +228,7 @@ fn label(s: &State, layer: &Layer, size: f32, selected: bool, active: bool, p: &
             .key("layer-rename")
             .single_line()
             .grow(1.0)
-            .h(26.0)
+            .py(5.0)
             .px(6.0)
             .radius(4.0)
             .border(1.0, c(p.sheet_accent))
@@ -611,10 +611,9 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         let selected = selected_layers.iter().any(|id| *id == layer.id).then_some(span).flatten();
         let hover_tick = hover.filter(|(row, _)| *row == layer.index).map(|(_, tick)| tick);
         let key = LaneKey { version: layer.version, ticks: (ticks.start, ticks.end), step: step.to_bits(), size: size as u32, selected, hover: hover_tick, moving: None, total };
-        memo(format!("lane-{}", layer.id), key, || {
-            let shape = lane(layer, size, step, ticks.clone(), selected, hover_tick, total, p);
-            canvas(shape).key(format!("lane-{}", layer.id)).absolute(0.0, y).size((ticks.end + 2) as f32 * step, size)
-        })
+        let width = (ticks.end + 2) as f32 * step;
+        let built = memo(format!("lane-{}", layer.id), key, || canvas(lane(layer, size, step, ticks.clone(), selected, hover_tick, total, p)).size(width, size));
+        el().key(format!("lane-at-{}", layer.id)).absolute(0.0, y).size(width, size).child(built)
     };
     let label_el = |layer: &Layer, y: f32| {
         let size = g.row_size(layer.index) as f32;

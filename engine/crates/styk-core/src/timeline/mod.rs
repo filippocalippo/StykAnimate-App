@@ -105,6 +105,8 @@ pub struct Model {
     pub auto_key: bool,
     /// The layer being renamed in place.
     pub renaming: Option<String>,
+    /// The Simple card that holds the frame on show, wherever the strip is scrolled.
+    pub current_card: Option<Card>,
     /// The longest hold among the Simple cards, the scale of their duration bars.
     pub longest_card: u32,
     /// The animation has sound.
@@ -136,6 +138,7 @@ impl Default for Model {
             onion: Onion::default(),
             auto_key: false,
             renaming: None,
+            current_card: None,
             longest_card: 1,
             audible: false,
         }
