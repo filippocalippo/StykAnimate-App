@@ -5,7 +5,7 @@
 
 use crate::State;
 use crate::ui::{BODY, HEAD, LABEL, SMALL, c, ic, msg};
-use rune::{Color, El, ScrollSpec, col, el, row, text};
+use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 use trial_shell::core::commands::Command;
 use trial_shell::core::i18n::Msg;
 use trial_shell::core::settings::{Event, Schema, SettingId as S, schema};
@@ -127,13 +127,21 @@ fn control(s: &State, item: &Line, p: &Palette) -> El {
                 .child(text(hex).font(BODY).color(c(p.text_2)))
         }
         Schema::Language => {
-            // Every language of the catalogue, in its own name; the next one on a press, as a compact picker.
-            let locales = trial_shell::core::i18n::locales();
+            // Every language of the catalogue, each in its own name, as a list to choose from; the interface re-words
+            // itself on the frame the choice lands.
             let current = value.as_str().unwrap_or("en").to_string();
-            let index = locales.iter().position(|(locale, _)| *locale == current).unwrap_or(0);
-            let next = locales.get((index + 1) % locales.len().max(1)).map(|(locale, _)| locale.to_string()).unwrap_or_else(|| "en".into());
+            let chosen = current.clone();
             row().key("setting-locale").h(30.0).px(12.0).gap(6.0).items_center().radius(9.0).border(1.0, c(p.line_control)).hover(c(p.surface_hover))
-                .on_press(move |s: &mut State| set(s, S::Locale, Value::Str(next.clone().into())))
+                .on_press_tx(move |_s: &mut State, tx: &mut Tx| {
+                    use crate::shell::popup::{OpenMenu as _, PopupMenu};
+                    let locales = trial_shell::core::i18n::locales();
+                    let menu = PopupMenu::picker(locales.iter().map(|(locale, _)| (locale.to_string(), language_name(locale))), &chosen);
+                    tx.open_menu(menu, "setting-locale", |s: &mut State, picked, _tx| {
+                        if let Some(locale) = picked {
+                            set(s, S::Locale, Value::Str(locale.to_string().into()));
+                        }
+                    });
+                })
                 .child(text(language_name(&current)).font(LABEL).color(c(p.text_1)))
                 .child(ic("chevron-down", 12.0, c(p.text_3)))
         }

@@ -178,11 +178,31 @@ fn quiet(key: &str, words: &'static str, s: &State, p: &Palette) -> El {
 
 /// What this part keeps for itself between frames.
 #[derive(Default)]
-pub struct Local {}
+pub struct Local {
+    /// The language the band's words were last measured in.
+    measured: Option<String>,
+}
 
-/// This part's turn in the frame loop. True when the view must run again.
-pub fn poll(_s: &mut State, _tx: &mut rune::Tx) -> bool {
-    false
+/// This part's turn in the frame loop. True when the view must run again. When the language changes (and at the
+/// start), the band's words are measured in it, so the band lays out around words of that language.
+pub fn poll(s: &mut State, _tx: &mut rune::Tx) -> bool {
+    let locale = s.session.core().settings().value(trial_shell::core::settings::SettingId::Locale).as_str().unwrap_or("en").to_string();
+    if s.band.measured.as_deref() == Some(locale.as_str()) {
+        return false;
+    }
+    s.band.measured = Some(locale);
+    let width = |key: &'static str, style: rune::TextStyle| rune::text::measure(&word(s, key), &[], style, None).0;
+    let labels = trial_shell::core::shell::band::Labels {
+        animate: width("chrome.animate", LABEL),
+        draw: width("chrome.draw", LABEL),
+        build: width("chrome.build", LABEL),
+        export: width("chrome.export", TITLE),
+        cancel: width("common.cancel", TITLE),
+        test_rig: width("chrome.testRig", TITLE),
+        done: width("common.done", TITLE),
+    };
+    s.shell_event(ShellEvent::Labels(labels));
+    true
 }
 
 /// A key nobody above took. True when this part used it.

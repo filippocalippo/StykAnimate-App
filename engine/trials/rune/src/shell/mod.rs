@@ -573,6 +573,12 @@ pub fn tooltip_look(p: &Palette) -> rune::HelpLook {
         .keycaps(Color::TRANSPARENT, c(p.text_inverse_2), rune::TextStyle::new(12.0, 500.0).lh(16.0), false)
 }
 
+/// The UI scale the person chose (Settings › Appearance › UI scale, 75 to 150%), as a factor.
+pub fn ui_scale(s: &State) -> f32 {
+    let percent = s.session.core().settings().value(trial_shell::core::settings::SettingId::UiScale).as_f64().unwrap_or(100.0);
+    (percent as f32 / 100.0).clamp(0.75, 1.5)
+}
+
 /// The colours of the theme the person chose (Settings › Appearance › Theme).
 pub fn palette(s: &State) -> &'static Palette {
     use trial_shell::look::Theme;

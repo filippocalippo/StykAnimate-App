@@ -274,9 +274,16 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if let Some((request, turns)) = s.shell.popup.waiting.take() {
         let anchor = match &request.at {
-            At::Point(x, y) => Some(Anchor::Point { x: f64::from(*x), y: f64::from(*y) }),
+            // Window points: the interface's own are those divided by the UI scale.
+            At::Point(x, y) => {
+                let k = f64::from(crate::shell::ui_scale(s));
+                Some(Anchor::Point { x: f64::from(*x) / k, y: f64::from(*y) / k })
+            }
             At::Key(key) => match s.shell.popup.rect.take() {
-                Some((drawn, Some([x, y, w, h]))) if &drawn == key => Some(Anchor::Root(Rect { x: f64::from(x), y: f64::from(y), width: f64::from(w), height: f64::from(h) })),
+                Some((drawn, Some([x, y, w, h]))) if &drawn == key => {
+                    let k = crate::shell::ui_scale(s);
+                    Some(Anchor::Root(Rect { x: f64::from(x / k), y: f64::from(y / k), width: f64::from(w / k), height: f64::from(h / k) }))
+                }
                 // Not drawn (scrolled away, or a key pressed it from elsewhere): at the pointer.
                 Some((drawn, None)) if &drawn == key => Some(pointer(s)),
                 _ if turns > 3 => Some(pointer(s)),
