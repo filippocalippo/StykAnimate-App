@@ -3461,6 +3461,7 @@ dependencies = [
  "icu_provider 1.4.0",
  "styk-alloc",
  "styk-doc",
+ "styk-draw",
  "styk-drawing",
  "styk-edit",
  "styk-engine",
