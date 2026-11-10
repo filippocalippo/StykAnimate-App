@@ -352,6 +352,51 @@ fn main() {
         }
     }
     println!("playing 3 s while panning every turn: {pictures} pictures shown, the view moved on show {views} times in {step} turns, playhead at frame {}", session.view().timeline.tick.floor() as i64 + 1);
+    session.toggle_play();
+    for _ in 0..200 {
+        turn(&mut session);
+    }
+
+    // Dragging a joint and a figure, through the pointer events the interface sends: a press on a handle of the picture
+    // on show, its pick, then a move on every turn. How many turns from a move to its picture on show?
+    use trial_shell::{Keys, MouseButton, Phase};
+    let marks = session.stage().map(|stage| stage.marks()).unwrap_or_default();
+    let inside = |at: [f32; 2]| at[0] > 60.0 && at[1] > 60.0 && at[0] < 1000.0 && at[1] < 500.0;
+    let joint = marks.iter().find(|mark| mark.joint >= 0 && inside(mark.at)).copied();
+    let figure = marks.iter().find(|mark| mark.joint < 0 && inside(mark.at)).copied();
+    for (name, mark) in [("drag a joint", joint), ("drag a figure", figure)] {
+        let Some(mark) = mark else {
+            println!("{name}: no handle on show to press");
+            continue;
+        };
+        let at = [f64::from(mark.at[0]), f64::from(mark.at[1])];
+        session.pointer(Phase::Down, MouseButton::Left, at, Keys::default());
+        let mut waited = 0;
+        while session.core().tools_pending() && waited < 600 {
+            turn(&mut session);
+            waited += 1;
+        }
+        let mut turns = Vec::new();
+        for step in 1..=40u32 {
+            let to = [at[0] + f64::from(step) * 2.0, at[1] + f64::from(step)];
+            session.pointer(Phase::Move, MouseButton::Left, to, Keys::default());
+            let mut count = 0u32;
+            loop {
+                turn(&mut session);
+                count += 1;
+                if session.stage_ready() || count > 600 {
+                    break;
+                }
+            }
+            turns.push(f64::from(count));
+        }
+        session.pointer(Phase::Up, MouseButton::Left, [at[0] + 80.0, at[1] + 40.0], Keys::default());
+        for _ in 0..100 {
+            turn(&mut session);
+        }
+        println!("{name}: its pick took {waited} turns");
+        report(&format!("{name}: turns from a move to its picture on show"), &mut turns);
+    }
 
 }
 

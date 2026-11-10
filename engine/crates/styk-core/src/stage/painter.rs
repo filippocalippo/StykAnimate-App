@@ -114,6 +114,10 @@ struct Picture {
     prepare_ms: f32,
     /// From the frame's request to it being complete on the scheduler, queue and snapshot included.
     latency_ms: f32,
+    /// The joint handles made with its frame.
+    handles: Option<Arc<styk_eval::picking::Handles>>,
+    /// Where the document was painted: document units to device pixels (`[a, b, c, d, e, f]`).
+    matrix: [f64; 6],
     /// Painting, by phase: planning, pictures (uploads and decodes waited for), recording and submitting, the GPU.
     phases: [f32; 4],
 }
@@ -346,6 +350,26 @@ impl Painter {
         styk_trace::mark!("stage.present");
         true
     }
+    /// The handles of the picture on show, placed at its view in logical stage pixels (radii scaled to its zoom as
+    /// today: `clamp(base × zoom, 2, 5)`), with the very matrix the picture was painted with.
+    pub fn marks(&self) -> Option<Vec<super::Mark>> {
+        let picture = self.shown.as_ref()?.picture.as_ref().ok()?;
+        let handles = picture.handles.as_ref()?;
+        let density = picture.ticket.key().view.density;
+        let [a, b, c, d, e, f] = picture.matrix;
+        let zoom = a.hypot(b) / density;
+        Some(handles.handles.iter().map(|handle| super::Mark {
+            at: [((a * handle.point[0] + c * handle.point[1] + e) / density) as f32, ((b * handle.point[0] + d * handle.point[1] + f) / density) as f32],
+            radius: (handle.screen_radius * zoom).clamp(2.0, 5.0) as f32,
+            color: handle.color,
+            selected: handle.selected,
+            connector: handle.connector,
+            ik: handle.ik,
+            uid: handle.uid,
+            joint: handle.joint,
+        }).collect())
+    }
+
     pub fn shown_key(&self) -> Option<&PaintKey> {
         self.shown
             .as_ref()
@@ -495,6 +519,7 @@ fn run(
             active.recycle_frame(output);
         }
         let mut phases = [0.0f32; 4];
+        let mut matrix = [0.0f64; 6];
         let mut gpu = None;
         let mut result = paint(
             active,
@@ -505,6 +530,7 @@ fn run(
             &shared,
             clock.as_ref(),
             &mut phases,
+            &mut matrix,
         )
         .map(|(frame, done)| {
             gpu = Some(done);
@@ -514,6 +540,8 @@ fn run(
                 paint_ms: clock.now().saturating_sub(start).as_secs_f64() * 1000.0,
                 prepare_ms: ready.frame.ms,
                 latency_ms: ready.latency.as_secs_f32() * 1000.0,
+                handles: ready.handles.clone(),
+                matrix,
                 phases,
             }
         });
@@ -597,6 +625,7 @@ fn paint(
     shared: &Arc<Shared>,
     clock: &dyn Clock,
     phases: &mut [f32; 4],
+    matrix: &mut [f64; 6],
 ) -> Result<(RenderedFrame, Arc<AtomicBool>), PaintError> {
     let mut lap = { let mut at = clock.now(); move |phase: &mut f32| { let now = clock.now(); *phase = now.saturating_sub(at).as_secs_f32() * 1000.0; at = now; } };
     #[cfg(feature = "devtools")]
@@ -647,6 +676,7 @@ fn paint(
         camera_view: camera.is_some(),
         camera_limit: styk_render::CAMERA_PREVIEW_LIMIT,
     };
+    *matrix = view.matrix;
     renderer.set_orientation(orient);
     renderer.set_multisampled(input.samples == 4);
     let plan = renderer.plan_frame(&ready.frame.list, &view, input.size);

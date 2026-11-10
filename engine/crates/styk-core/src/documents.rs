@@ -325,6 +325,13 @@ impl Documents {
 
     /// Today's command name/arguments and optional view inputs. A session refusal is `answer.result`,
     /// with its original `EditError` and events. A host refusal means no session was called.
+    /// The frame the session of `id` shows (a gesture in progress, else the document at the playhead), typed and built.
+    /// Only what changed since its last frame is built again, so a drag builds the figure it moves.
+    pub fn shown_scene(&mut self, id: DocumentId) -> Option<Arc<styk_edit::ShownScene>> {
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == id)?;
+        tab.prepared.session.get_mut().ok()?.show("null", false).ok()
+    }
+
     pub fn call(&mut self, id: DocumentId, method: &str, args: &[Value], view: &Value) -> Result<CallAnswer, DocumentsError> {
         if self.edits_locked() { return Err(DocumentsError::Busy); }
         if matches!(method, "@setClipboard" | "copySelection" | "cutSelection" | "sheetCopyFrames" | "copyCameraMotion" | "copyCamera" | "copySegmentValues" | "copyVfxClip" | "copyAudioClip" | "cutAudioClip" | "pasteSelection" | "pasteFiguresInFrames" | "sheetPasteFrames" | "pasteCamera" | "pasteCameraMotion" | "pasteSegmentValues" | "pasteAudioClip" | "pasteVfxClip") {

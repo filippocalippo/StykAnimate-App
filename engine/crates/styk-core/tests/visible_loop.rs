@@ -334,3 +334,45 @@ fn instance_style_facts_and_pending_context_survive_without_a_colour_commit_path
     send(&mut core, Command::Run(CommandId::Undo)); settle(&mut core, &progress);
     assert_eq!(shown_colour(&core), Some([13, 153, 255]));
 }
+
+fn press(core: &mut Core, phase: PointerPhase, point: [f64; 2]) {
+    let stage = core.stage().unwrap();
+    let point = stage.view().unwrap().document_to_stage(point, [960, 540], None);
+    send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE })));
+}
+
+#[test]
+fn dragging_a_figure_and_a_joint_edits_the_document_once_per_gesture() {
+    use styk_core::inspector::{model::Kind, property::PropertyKey};
+    let (mut core, progress, _) = opened();
+    // A figure: pressed, its pick answers while the button is down, then two moves and the release.
+    press(&mut core, PointerPhase::Down, [480., 280.]);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    assert_eq!(core.documents.active().unwrap().selection().unwrap().uid, Some(1));
+    press(&mut core, PointerPhase::Move, [500., 280.]);
+    let revision = core.documents.active().unwrap().revision();
+    press(&mut core, PointerPhase::Move, [520., 290.]);
+    assert_eq!(core.documents.active().unwrap().revision(), revision, "the figures are drawn moved; the document waits for the release");
+    press(&mut core, PointerPhase::Up, [520., 290.]);
+    settle(&mut core, &progress);
+    assert_eq!(core.inspector().model().unwrap().kind, Kind::Figure);
+    let root = |c: &Core, key| c.inspector().model().unwrap().number(key).unwrap().value;
+    assert_eq!((root(&core, PropertyKey::RootX), root(&core, PropertyKey::RootY)), (520., 290.));
+    assert_eq!(core.documents.active().unwrap().view().unwrap().history.undo, 1, "one gesture, one history entry");
+    // Its top joint, now 40 to the right and 10 down: posed on every move, one history entry for the gesture.
+    press(&mut core, PointerPhase::Down, [520., 212.]);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    assert_eq!(core.documents.active().unwrap().selection().unwrap().joint, 0);
+    let before = core.documents.active().unwrap().frame_records().unwrap();
+    press(&mut core, PointerPhase::Move, [560., 230.]);
+    assert_ne!(core.documents.active().unwrap().frame_records().unwrap(), before, "a joint is posed on the move itself");
+    press(&mut core, PointerPhase::Move, [580., 250.]);
+    press(&mut core, PointerPhase::Up, [580., 250.]);
+    settle(&mut core, &progress);
+    assert_eq!(core.documents.active().unwrap().view().unwrap().history.undo, 2);
+    assert_eq!(core.documents.active().unwrap().selection().unwrap().joint, 0);
+    // A click on the figure that does not move it adds nothing to the history.
+    click(&mut core, [520., 290.]);
+    settle(&mut core, &progress);
+    assert_eq!(core.documents.active().unwrap().view().unwrap().history.undo, 2);
+}

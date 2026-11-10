@@ -118,7 +118,7 @@ impl Core {
         let Some(runtime) = &self.runtime else { return; };
         if runtime.published == published { return; }
         let Some((id, revision, _)) = published else { return; };
-        if let Some(stage) = self.stage_of(id) { stage.revise(revision); }
+        if let Some(stage) = self.stage_of(id) { stage.revise(revision, self.documents.published_content().map_or(0, |(_, _, epoch)| epoch)); }
         else if let (Some(document), Some(source)) = (self.documents.get(id), self.documents.frame_source(id)) {
             let size = document.records().ok().map(|r| [r.get("canvas_width").and_then(styk_doc::Value::as_f64).unwrap_or(960.) as u32, r.get("canvas_height").and_then(styk_doc::Value::as_f64).unwrap_or(540.) as u32]).unwrap_or([960, 540]);
             if let Ok(frames) = crate::frames::Frames::new(document.lineage(), revision, 0, &source, crate::frames::Config::default(), runtime.spawner.as_ref(), runtime.clock.clone(), runtime.progress.wake()) {
@@ -376,6 +376,10 @@ impl Core {
         if self.input_fenced() { return Vec::new(); }
         self.prune_stages();
         self.sync_stage();
+        // The handles over the stage follow the selection; they are made with the frame they are drawn over.
+        if let (Some(stage), Some(selection)) = (self.stage(), self.documents.active().and_then(|doc| doc.selection().ok())) {
+            stage.set_selection(selection.uid, &selection.uids, selection.joint as i32);
+        }
         self.timeline.refresh(&self.documents, &mut self.view, &self.settings);
         let _ = self.documents.set_auto_key(self.settings.animation().timeline_mode == crate::settings::TimelineMode::Advanced && self.settings.view().auto_key);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
@@ -795,6 +799,8 @@ impl Core {
         };
         if supersedes && let Some(tools) = &mut self.tools { tools.cancel(); }
         if matches!(event, crate::stage::Event::Blur) {
+            let stage = self.stage();
+            if let (Some(tools), Some(stage)) = (&mut self.tools, stage) { tools.abort(&mut self.documents, &stage, &mut self.session); }
             let effects = self.dispatch(Command::Blur);
             if let Some(stage) = self.stage() { drop(stage.event(event)); }
             return effects;
@@ -821,7 +827,7 @@ impl Core {
                     effects.push(warn(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst")));
                     continue;
                 }
-                if let Some(tools) = &mut self.tools && let Err(message) = tools.pointer(pointer, &self.documents, &stage, &self.view) { effects.push(warn(message)); }
+                if let Some(tools) = &mut self.tools && let Err(message) = tools.pointer(pointer, &mut self.documents, &stage, &self.view, &mut self.session) { effects.push(warn(message)); }
             }
         }
         if progress { effects.extend(self.timeline_event(crate::timeline::Event::Wake { now: self.now })); }

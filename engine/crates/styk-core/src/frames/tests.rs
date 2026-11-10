@@ -1068,3 +1068,29 @@ fn frames_ahead_keep_their_slot_while_the_playhead_moves_by_one() {
     frames.close();
     while spawner.run_next() {}
 }
+
+#[test]
+fn a_frame_asked_with_handles_carries_the_handles_of_that_frame() {
+    let source = document();
+    let (mut frames, spawner) = frames(source.clone(), Config::default());
+    let mut inputs = Inputs::default();
+    inputs.scene.handles = Some(styk_engine::frame_builder::HandleRequest { selected_joint: -1, show_unselected: true, ..Default::default() });
+    frames.request(Consumer::Stage, 0.0, Arc::new(inputs.clone())).unwrap();
+    drain(&frames);
+    let read = frames.stage_ticket().unwrap().read().unwrap().unwrap();
+    let handles = read.handles.expect("handles were asked for");
+    assert!(!handles.handles.is_empty(), "the fixture's figures have joints");
+    // Moved figures carry their handles with them.
+    let uid = handles.handles[0].uid;
+    let point = handles.handles[0].point;
+    inputs.scene.translations = vec![(uid, [10.0, -4.0])];
+    frames.request(Consumer::Stage, 0.0, Arc::new(inputs)).unwrap();
+    drain(&frames);
+    let moved = frames.stage_ticket().unwrap().read().unwrap().unwrap().handles.unwrap();
+    assert_eq!(moved.handles[0].point, [point[0] + 10.0, point[1] - 4.0]);
+    frames.request(Consumer::Stage, 0.0, Arc::new(Inputs::default())).unwrap();
+    drain(&frames);
+    assert!(frames.stage_ticket().unwrap().read().unwrap().unwrap().handles.is_none());
+    frames.close();
+    while spawner.run_next() {}
+}

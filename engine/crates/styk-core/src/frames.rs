@@ -172,6 +172,8 @@ impl Key {
             background,
             translations,
             onions,
+            shown,
+            handles,
         } = &inputs.scene;
         let mut hash = DefaultHasher::new();
         (document, revision, resource_epoch).hash(&mut hash);
@@ -184,6 +186,8 @@ impl Key {
                 number(&mut hash, *value);
             }
         }
+        shown.as_ref().map(|shown| shown.serial).hash(&mut hash);
+        handles.hash(&mut hash);
         onions.len().hash(&mut hash);
         for Onion {
             tick,
@@ -286,6 +290,8 @@ struct Request {
 struct Entry {
     key: Key,
     fingerprint: u64,
+    /// The joint handles made with the frame, when its inputs asked for them.
+    handles: Option<Arc<styk_eval::picking::Handles>>,
     /// The creating request's checked, document-lifetime-unique serial.
     id: u64,
     epoch: u64,
@@ -661,6 +667,21 @@ impl Frames {
         Ok(())
     }
 
+    /// The document was republished at the same revision with other content (a drag in progress): every ticket and
+    /// frame made so far is obsolete, as on a new revision.
+    pub fn republish(&mut self) -> Result<(), Error> {
+        if self.shared.closed.load(Ordering::Acquire) {
+            return Err(Error::Closed);
+        }
+        let epoch = self.shared.epoch.load(Ordering::Relaxed).checked_add(1).ok_or(Error::IdentityExhausted)?;
+        self.shared.epoch.store(epoch, Ordering::Release);
+        for slot in 0..SLOTS {
+            self.cancel_slot(slot);
+        }
+        self.flush();
+        Ok(())
+    }
+
     /// Latest wins within one consumer. Stage has its own reserved slot and can
     /// never be displaced by previews. Busy admission stays in the local outbox.
     pub fn request(
@@ -906,6 +927,8 @@ pub(crate) struct WorkerFrame {
     pub pictures: Option<styk_engine::Engine>,
     /// From its request to its frame being complete on the scheduler (queue, snapshot and build).
     pub latency: Duration,
+    /// The joint handles made with the frame, when its inputs asked for them.
+    pub handles: Option<Arc<styk_eval::picking::Handles>>,
 }
 
 impl WorkerTicket {
@@ -982,7 +1005,7 @@ impl WorkerTicket {
         if !self.current() {
             return Ok(None);
         }
-        let (frame, source, latency) = {
+        let (frame, source, latency, handles) = {
             let Ok(state) = self.shared.state.try_lock() else {
                 return Ok(None);
             };
@@ -1014,7 +1037,7 @@ impl WorkerTicket {
                 background: entry.frame.background,
                 ms: entry.frame.ms,
             };
-            (frame, state.source.clone(), entry.latency)
+            (frame, state.source.clone(), entry.latency, entry.handles.clone())
         };
         let pictures = source.as_ref().and_then(|source| source.picture_engine());
         let generation = source
@@ -1032,6 +1055,7 @@ impl WorkerTicket {
             generation,
             pictures,
             latency,
+            handles,
         }))
     }
 }
@@ -1198,18 +1222,22 @@ impl Shared {
                 let Some(frame) = frame else {
                     return Ok(None);
                 };
+                let handles = builder.take_handles();
+                let handle_bytes = handles.as_ref().map_or(0, |h| h.handles.capacity() * std::mem::size_of::<styk_eval::picking::Handle>() + h.groups.capacity() * std::mem::size_of::<styk_eval::picking::Group>());
                 let bytes = styk_eval::drawlist::retained_bytes_checked(&frame.list)
                     .map_err(|_| Error::Accounting)?
+                    .checked_add(handle_bytes)
+                    .ok_or(Error::Accounting)?
                     .checked_add(std::mem::size_of::<Entry>())
                     .and_then(|bytes| bytes.checked_add(request.key.inputs.retained_bytes()))
                     .ok_or(Error::Accounting)?;
-                Ok(Some((frame, bytes)))
+                Ok(Some((frame, handles, bytes)))
             });
         self.finish(request, answer);
         true
     }
 
-    fn finish(&self, request: Request, answer: Result<Option<(FrameData, usize)>, Error>) {
+    fn finish(&self, request: Request, answer: Result<Option<(FrameData, Option<Arc<styk_eval::picking::Handles>>, usize)>, Error>) {
         let mut retired = Vec::new();
         let mut state = styk_doc::lock::spinning(&self.state);
         state.stats.inflight -= 1;
@@ -1244,7 +1272,7 @@ impl Shared {
         let status = match answer {
             Err(error) => Status::Failed(error),
             Ok(None) => Status::Pending,
-            Ok(Some((frame, bytes))) => {
+            Ok(Some((frame, handles, bytes))) => {
                 state.stats.prepared += 1;
                 let limit = if request.priority == Priority::Playback {
                     self.lookahead_bytes
@@ -1311,6 +1339,7 @@ impl Shared {
                     retired.push(Entry {
                         key: request.key.clone(),
                         fingerprint: request.fingerprint,
+                        handles,
                         id: request.stamp,
                         epoch: request.epoch,
                         frame,
@@ -1330,6 +1359,7 @@ impl Shared {
                     state.cache.push(Entry {
                         key: request.key.clone(),
                         fingerprint: request.fingerprint,
+                        handles,
                         id: request.stamp,
                         epoch: request.epoch,
                         frame,
