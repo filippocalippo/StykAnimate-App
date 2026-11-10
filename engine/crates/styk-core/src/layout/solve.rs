@@ -60,6 +60,8 @@ pub struct Env {
     pub float_host: FloatHost,
     pub previous: FitState,
     pub open: Option<GroupId>,
+    /// Each group's tab widths as the views measure their names: where a dragged tab inserts ([`tab_cells`]).
+    pub tabs: BTreeMap<GroupId, Vec<f64>>,
 }
 impl Env {
     pub fn new(w: f64, h: f64) -> Self {
@@ -72,6 +74,7 @@ impl Env {
             float_host: FloatHost::Os,
             previous: FitState::default(),
             open: None,
+            tabs: BTreeMap::new(),
         }
     }
 }
@@ -663,8 +666,20 @@ pub fn preview(
     e: &Env,
     w: Workspace,
 ) -> Result<(Layout, Rect), LayoutError> {
+    preview_of(l, p, None, z, e, w)
+}
+
+/// [`preview`] of a whole group's move when `group` is given (the group of `p`), else of `p` alone.
+fn preview_of(
+    l: &Layout,
+    p: &PanelId,
+    group: Option<GroupId>,
+    z: Zone,
+    e: &Env,
+    w: Workspace,
+) -> Result<(Layout, Rect), LayoutError> {
     let mut next = l.clone();
-    next.apply(Operation::Move(p.clone(), z), w)?;
+    next.apply(group.map_or_else(|| Operation::Move(p.clone(), z.clone()), |g| Operation::MoveGroup(g, z.clone())), w)?;
     let solution = solve(&next, e);
     let gid = next
         .groups()
@@ -692,10 +707,12 @@ pub fn drop_zone(l: &Layout, p: &PanelId, s: &Solution, e: &Env, x: f64, y: f64)
                 .iter()
                 .find(|g| g.id == *id)
                 .map_or(1, |g| g.tabs.len());
-            return Zone::Tab {
-                group: *id,
-                index: (((x - r.x) / r.w.max(1.)) * count as f64).round() as usize,
-            };
+            // The tab goes before the first tab whose middle is right of the pointer: the cells the views draw.
+            let index = tab_cells(*r, &tab_widths(e.tabs.get(id), count))
+                .iter()
+                .filter(|c| c.x + c.w / 2. < x)
+                .count();
+            return Zone::Tab { group: *id, index };
         }
     }
     for d in &s.dividers {
@@ -777,6 +794,42 @@ pub fn drop_zone(l: &Layout, p: &PanelId, s: &Solution, e: &Env, x: f64, y: f64)
     }
 }
 
+/// A tab's width when the views have not said how wide its name is.
+pub const TAB_WIDTH: f64 = 96.;
+
+/// The widths of `count` tabs: the measured ones when they are known for every tab, else [`TAB_WIDTH`] each.
+pub fn tab_widths(measured: Option<&Vec<f64>>, count: usize) -> Vec<f64> {
+    match measured {
+        Some(widths) if widths.len() == count && widths.iter().all(|w| w.is_finite() && *w > 0.) => widths.clone(),
+        _ => vec![TAB_WIDTH; count],
+    }
+}
+
+/// Where a group's tabs are in its header: side by side from the header's left, 12 points in plus the track's
+/// 3, each as wide as `widths` says, 30 tall and centred on the header; narrowed in proportion when they do not fit.
+/// Views draw tabs in these cells and a dragged tab inserts by them, so the drop index is the one under the pointer.
+pub fn tab_cells(header: Rect, widths: &[f64]) -> Vec<Rect> {
+    let inner = (header.w - 24. - 6. - 36.).max(0.);
+    let total: f64 = widths.iter().sum();
+    let fit = if total > inner && total > 0. { inner / total } else { 1. };
+    let h = 30f64.min(header.h);
+    let y = header.y + (header.h - h) / 2.;
+    let mut x = header.x + 12. + 3.;
+    widths
+        .iter()
+        .map(|w| {
+            let cell = Rect { x, y, w: w * fit, h };
+            x += w * fit;
+            cell
+        })
+        .collect()
+}
+
+/// The smallest a subtree can be with every group in it shown: a float smaller than its root's would fold them.
+pub fn node_min(node: &Node) -> Size {
+    super::summary::Summaries::new(node, 6.).items[0].min
+}
+
 /// A drag owns a snapshot; no operation reaches the live layout until release.
 #[derive(Clone, Debug)]
 pub struct DragSession {
@@ -785,6 +838,10 @@ pub struct DragSession {
     pub zone: Option<Zone>,
     pub preview: Option<Rect>,
     bounds: Option<Rect>,
+    /// The origin solved for the window it is dragged in: solved once, not on every sample.
+    solved: Option<(Size, Solution)>,
+    /// The whole group moves, not only `source` (its active tab).
+    group: Option<GroupId>,
 }
 impl DragSession {
     pub fn new(layout: &Layout, source: PanelId) -> Result<Self, LayoutError> {
@@ -797,29 +854,53 @@ impl DragSession {
             zone: None,
             preview: None,
             bounds: None,
+            solved: None,
+            group: None,
         })
+    }
+    /// A drag of a whole group (its header's empty part): it lands as one group, its tabs and active tab kept.
+    pub fn for_group(layout: &Layout, group: GroupId) -> Result<Self, LayoutError> {
+        let g = layout.groups().into_iter().find(|g| g.id == group).ok_or(LayoutError::Missing)?;
+        let source = g.tabs.get(g.active).cloned().ok_or(LayoutError::Missing)?;
+        Ok(Self { group: Some(group), ..Self::new(layout, source)? })
+    }
+    /// The group this drag moves whole, if it does.
+    pub fn group(&self) -> Option<GroupId> {
+        self.group
+    }
+    /// The pointer moved into another coordinate space (a float): the next sample is placed afresh.
+    pub fn forget_bounds(&mut self) {
+        self.bounds = None;
     }
     pub fn moved(&mut self, e: &Env, x: f64, y: f64, w: Workspace) -> Result<(), LayoutError> {
         if !x.is_finite() || !y.is_finite() {
             return Err(LayoutError::InvalidGeometry);
         }
-        if self.bounds.is_some_and(|r| {
-            Rect {
-                x: r.x - 4.,
-                y: r.y - 4.,
-                w: r.w + 8.,
-                h: r.h + 8.,
-            }
-            .contains(x, y)
-        }) {
+        if self.solved.as_ref().is_none_or(|(size, _)| *size != e.window) {
+            self.solved = Some((e.window, solve(&self.origin, e)));
+        }
+        let Some((_, solved)) = &self.solved else { return Err(LayoutError::Missing) };
+        // A header and the window's edges always answer for themselves: the hold area of a split never covers them.
+        let first = solved.headers.iter().any(|(id, r)| solved.hosts.get(id).copied().flatten() == e.hit_host && r.contains(x, y))
+            || (e.hit_host.is_none() && (x < 16. || y < 16. || x > e.window.w - 16. || y > e.window.h - 16.));
+        if !first
+            && self.bounds.is_some_and(|r| {
+                Rect {
+                    x: r.x - 4.,
+                    y: r.y - 4.,
+                    w: r.w + 8.,
+                    h: r.h + 8.,
+                }
+                .contains(x, y)
+            })
+        {
             return Ok(());
         }
-        let solved = solve(&self.origin, e);
-        let zone = drop_zone(&self.origin, &self.source, &solved, e, x, y);
-        match preview(&self.origin, &self.source, zone.clone(), e, w) {
+        let zone = drop_zone(&self.origin, &self.source, solved, e, x, y);
+        match preview_of(&self.origin, &self.source, self.group, zone.clone(), e, w) {
             Ok((_, r)) => {
                 self.preview = Some(r);
-                self.bounds = Some(zone_bounds(&zone, &solved, e));
+                self.bounds = Some(zone_bounds(&zone, solved, e));
                 self.zone = Some(zone);
                 Ok(())
             }
@@ -840,7 +921,10 @@ impl DragSession {
             return Err(LayoutError::InvalidTarget);
         }
         let zone = self.zone.ok_or(LayoutError::InvalidTarget)?;
-        layout.apply(Operation::Move(self.source, zone), w)
+        match self.group {
+            Some(group) => layout.apply(Operation::MoveGroup(group, zone), w),
+            None => layout.apply(Operation::Move(self.source, zone), w),
+        }
     }
     /// Cancellation drops only the snapshot and preview; the live owner was never changed.
     pub fn cancel(self) {}

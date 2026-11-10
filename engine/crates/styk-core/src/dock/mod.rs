@@ -19,7 +19,7 @@ pub use place::{keyboard_places, zone_label};
 pub use crate::layout::{default_layout, default_timeline_height, set_timeline};
 
 use crate::layout::store::{Entry, ImportResult, LayoutFile, MigrationGeometry, SaveQueue, Stamp, import_v2, state_from_value, state_to_value};
-use crate::layout::{DragSession, Env, GroupId, Layout, LayoutError, LayoutState, Node, NodeId, Operation, PanelId, Rect, Size, Solution, Workspace, Zone, solve};
+use crate::layout::{DragSession, Env, FloatHost, FloatId, GroupId, Layout, LayoutError, LayoutState, Node, NodeId, Operation, PanelId, Rect, Screen, Size, Solution, Workspace, Zone, solve};
 use styk_doc::Value;
 use crate::i18n::Msg;
 
@@ -88,6 +88,75 @@ pub enum Event {
     Workspace(Workspace),
     /// The host's wake at [`Dock::deadline`].
     Tick,
+    /// The primary button went down on a floating panel's frame (`grip` says which part: its header moves it, an edge
+    /// or a corner resizes it). The float comes to the front.
+    FloatPressed { float: FloatId, grip: Grip, x: f64, y: f64 },
+    /// A press anywhere in a float: it comes to the front.
+    FloatRaise(FloatId),
+    /// The float's dock-back button: its panels go back where they came from.
+    DockBack(FloatId),
+    /// Float this panel over the window (a menu or a button, without a drag).
+    Float(PanelId),
+    /// Keep the current arrangement under a name (the Layout menu's Save).
+    SaveLayout(String),
+    /// Give a saved layout another name.
+    RenameLayout { id: String, name: String },
+    /// Forget a saved layout.
+    DeleteLayout(String),
+    /// Show a saved layout in the current workspace (one undo step).
+    ApplyLayout(String),
+    /// A `.stylayout` file's bytes: it becomes a saved layout.
+    ImportLayout(Vec<u8>),
+    /// The current workspace goes back to its default arrangement (one undo step).
+    ResetLayout,
+    /// A group folds to its strip (`true`) or expands again (the panel menu's Fold to strip and Expand).
+    Collapse { group: GroupId, on: bool },
+    /// How wide a group's tabs are, as the view measured their names: the cells tabs are drawn in and dropped by.
+    TabWidths { group: GroupId, widths: Vec<f64> },
+}
+
+/// The part of a float's frame a press landed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grip {
+    Move,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Grip {
+    /// Which edges follow the pointer: left, top, right, bottom.
+    fn edges(self) -> (bool, bool, bool, bool) {
+        match self {
+            Grip::Move => (true, true, true, true),
+            Grip::Left => (true, false, false, false),
+            Grip::Right => (false, false, true, false),
+            Grip::Top => (false, true, false, false),
+            Grip::Bottom => (false, false, false, true),
+            Grip::TopLeft => (true, true, false, false),
+            Grip::TopRight => (false, true, true, false),
+            Grip::BottomLeft => (true, false, false, true),
+            Grip::BottomRight => (false, false, true, true),
+        }
+    }
+}
+
+/// The smallest a float may be resized to, in points.
+pub const FLOAT_MIN: Size = Size { w: 220.0, h: 120.0 };
+
+/// A float's default size when a panel floats without a drag that sizes it, in points.
+pub const FLOAT_SIZE: Size = Size { w: 320.0, h: 400.0 };
+
+/// A saved layout, as the Layout menu lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    pub id: String,
+    pub name: String,
 }
 
 /// What the dock asks of the host.
@@ -116,6 +185,19 @@ pub struct DragView {
 struct Press {
     panel: PanelId,
     origin: (f64, f64),
+    /// The whole group moves (a press on the empty part of its header), not one tab.
+    group: Option<GroupId>,
+}
+
+#[derive(Clone, Debug)]
+struct Floating {
+    float: FloatId,
+    grip: Grip,
+    from: (f64, f64),
+    /// The float's frame when pressed, in points.
+    start: Rect,
+    /// The arrangement with the float where the pointer has taken it; committed on release as one undo step.
+    layout: Layout,
 }
 
 #[derive(Clone, Debug)]
@@ -135,9 +217,10 @@ enum Target {
 enum Gesture {
     Idle,
     Pressed(Press),
-    Dragging { session: Box<DragSession>, source: PanelId, pointer: (f64, f64) },
+    Dragging { session: Box<DragSession>, source: PanelId, pointer: (f64, f64), offset: (f64, f64) },
     Resizing(Box<crate::layout::DividerDrag>),
     Moving(Move),
+    Floating(Box<Floating>),
 }
 
 /// The three arrangements, the solution for the window, the gesture in progress and the save queue.
@@ -166,6 +249,8 @@ pub struct Dock {
     read_only: bool,
     /// Workspaces the person changed before the stored arrangements arrived: those are theirs, not the file's.
     touched: [bool; 3],
+    /// Each group's tab widths, as the view measured them.
+    tab_widths: std::collections::BTreeMap<GroupId, Vec<f64>>,
 }
 
 impl Dock {
@@ -205,6 +290,7 @@ impl Dock {
             writer: writer.into(),
             read_only: false,
             touched: [false; 3],
+            tab_widths: Default::default(),
         };
         dock.refit();
         dock
@@ -220,6 +306,7 @@ impl Dock {
     pub fn layout(&self) -> &Layout {
         match &self.gesture {
             Gesture::Resizing(resize) => resize.layout(),
+            Gesture::Floating(floating) => &floating.layout,
             _ => &self.states[self.active].current,
         }
     }
@@ -252,7 +339,7 @@ impl Dock {
     /// Whether the pointer must be followed beyond the widgets that started the gesture (the host subscribes to the cursor
     /// and the button while it is).
     pub fn tracking(&self) -> bool {
-        matches!(self.gesture, Gesture::Pressed(_) | Gesture::Dragging { .. })
+        matches!(self.gesture, Gesture::Pressed(_) | Gesture::Dragging { .. } | Gesture::Floating(_))
     }
 
     /// Whether Escape belongs to the dock: a gesture is in progress, or a flyout or sheet is open.
@@ -276,7 +363,7 @@ impl Dock {
 
     /// Whether a tab or a divider is being moved (the stage is not asked for frames meanwhile).
     pub fn dragging(&self) -> bool {
-        matches!(self.gesture, Gesture::Dragging { .. } | Gesture::Resizing(_) | Gesture::Moving(_))
+        matches!(self.gesture, Gesture::Dragging { .. } | Gesture::Resizing(_) | Gesture::Moving(_) | Gesture::Floating(_))
     }
 
     /// The divider held: its split and index.
@@ -290,11 +377,19 @@ impl Dock {
     /// The drag or keyboard move in progress, for the drop overlay.
     pub fn drag(&self) -> Option<DragView> {
         match &self.gesture {
-            Gesture::Dragging { session, source, pointer } => {
-                let forced = self.shift;
-                let zone = if forced { Some(Zone::Float { rect: Rect { x: pointer.0, y: pointer.1, w: 320.0, h: 400.0 } }) } else { session.zone.clone() };
+            Gesture::Dragging { session, source, pointer, offset } => {
+                let zone = match &session.zone {
+                    _ if self.shift => Some(self.float_zone(*pointer)),
+                    Some(Zone::Float { .. }) => Some(self.float_zone(*pointer)),
+                    other => other.clone(),
+                };
                 let label = zone.as_ref().map(zone_label);
-                Some(DragView { source: source.clone(), zone, label, preview: if forced { None } else { session.preview }, pointer: *pointer })
+                let preview = match &zone {
+                    // A float lands where the pointer lets go, at its default size: its frame is the preview.
+                    Some(Zone::Float { rect }) => Some(Rect { x: rect.x / self.scale, y: rect.y / self.scale, w: rect.w / self.scale, h: rect.h / self.scale }),
+                    _ => session.preview.map(|r| Rect { x: r.x + offset.0, y: r.y + offset.1, ..r }),
+                };
+                Some(DragView { source: source.clone(), zone, label, preview, pointer: *pointer })
             }
             Gesture::Moving(m) => {
                 let (zone, rect) = m.places.get(m.at)?;
@@ -507,7 +602,9 @@ impl Dock {
                     let collapsed = self.layout().groups().into_iter().find(|g| g.id == group).is_some_and(|g| g.collapsed);
                     self.edit(Operation::Collapse(group, !collapsed), &mut effects);
                 } else if let Some(panel) = self.panel_at(group, tab) {
-                    self.gesture = Gesture::Pressed(Press { panel, origin: (x, y) });
+                    // The empty part of a header moves the whole group; a tab moves only itself.
+                    let whole = tab.is_none() && self.layout().groups().into_iter().any(|g| g.id == group && g.tabs.len() > 1);
+                    self.gesture = Gesture::Pressed(Press { panel, origin: (x, y), group: whole.then_some(group) });
                 }
             }
             Event::PointerMoved { x, y } => self.pointer_moved(x, y),
@@ -602,8 +699,157 @@ impl Dock {
                 }
             }
             Event::Tick => {}
+            Event::FloatPressed { float, grip, x, y } => {
+                self.cancel_gesture();
+                self.raise(float);
+                if let Some(start) = self.float_rect(float) {
+                    let layout = self.states[self.active].current.clone();
+                    self.gesture = Gesture::Floating(Box::new(Floating { float, grip, from: (x, y), start, layout }));
+                }
+            }
+            Event::FloatRaise(float) => self.raise(float),
+            Event::DockBack(float) => self.edit(Operation::DockBack(float), &mut effects),
+            Event::Float(panel) => {
+                let centre = (self.window.w / 2.0 - FLOAT_SIZE.w / 2.0 + 24.0, self.window.h / 2.0 - FLOAT_SIZE.h / 2.0 + 16.0);
+                let zone = self.float_zone(centre);
+                self.edit(Operation::Move(panel, zone), &mut effects);
+            }
+            Event::SaveLayout(name) => {
+                let stamp = self.next_stamp();
+                let id = format!("user-{}", stamp.millis);
+                let layout = self.layout().clone();
+                match self.file.save_user(&id, name.trim(), &[self.workspace()], &layout, stamp) {
+                    Ok(()) => self.file_changed(),
+                    Err(error) => effects.push(Effect::Message(refusal(&error))),
+                }
+            }
+            Event::RenameLayout { id, name } => {
+                let workspace = self.workspace();
+                let found = self.file.user.get(&id).and_then(|entry| crate::layout::store::from_value(entry.value.get("layout")?, workspace).ok());
+                match found {
+                    Some(layout) => {
+                        let stamp = self.next_stamp();
+                        match self.file.save_user(&id, name.trim(), &[workspace], &layout, stamp) {
+                            Ok(()) => self.file_changed(),
+                            Err(error) => effects.push(Effect::Message(refusal(&error))),
+                        }
+                    }
+                    None => effects.push(Effect::Message(Msg::new("dock.invalidTarget"))),
+                }
+            }
+            Event::DeleteLayout(id) => {
+                let stamp = self.next_stamp();
+                match self.file.delete_user(&id, stamp) {
+                    Ok(_) => self.file_changed(),
+                    Err(error) => effects.push(Effect::Message(refusal(&error))),
+                }
+            }
+            Event::ApplyLayout(id) => {
+                let workspace = self.workspace();
+                let layout = self.file.user.get(&id).and_then(|entry| entry.value.get("layout")).map(|v| crate::layout::store::from_value(v, workspace));
+                match layout {
+                    Some(Ok(layout)) => {
+                        self.cancel_gesture();
+                        self.open = None;
+                        self.commit(layout, &mut effects);
+                    }
+                    Some(Err(error)) => effects.push(Effect::Message(refusal(&error))),
+                    None => effects.push(Effect::Message(Msg::new("dock.invalidTarget"))),
+                }
+            }
+            Event::ImportLayout(bytes) => match crate::layout::store::import_named(&bytes, self.workspace()) {
+                Ok((name, layout, _warnings)) => {
+                    let stamp = self.next_stamp();
+                    let id = format!("user-{}", stamp.millis);
+                    match self.file.save_user(&id, &name, &[self.workspace()], &layout, stamp) {
+                        Ok(()) => self.file_changed(),
+                        Err(error) => effects.push(Effect::Message(refusal(&error))),
+                    }
+                }
+                Err(error) => effects.push(Effect::Message(refusal(&error))),
+            },
+            Event::TabWidths { group, widths } => {
+                self.tab_widths.insert(group, widths);
+            }
+            Event::Collapse { group, on } => {
+                if !on && self.open == Some(group) {
+                    self.open = None;
+                }
+                self.edit(Operation::Collapse(group, on), &mut effects);
+            }
+            Event::ResetLayout => {
+                self.cancel_gesture();
+                self.open = None;
+                let workspace = self.workspace();
+                let layout = default_layout(workspace, self.window.h).unwrap_or_else(|_| crate::layout::essentials(workspace));
+                self.commit(layout, &mut effects);
+            }
         }
         effects
+    }
+
+    /// Brings a float to the front. Painter order is kept with the arrangement but is no undo step.
+    fn raise(&mut self, float: FloatId) {
+        let floats = &mut self.states[self.active].current.floats;
+        if let Some(at) = floats.iter().position(|f| f.id == float)
+            && at + 1 != floats.len()
+        {
+            let f = floats.remove(at);
+            floats.push(f);
+            self.changed(self.active);
+            self.refit();
+        }
+    }
+
+    /// The saved layouts changed: the file is written after the debounce.
+    fn file_changed(&mut self) {
+        if self.read_only {
+            return;
+        }
+        if let Ok(bytes) = self.file.encode() {
+            let _ = self.saves.changed(self.clock, bytes);
+        }
+    }
+
+    fn float_moved(&mut self, x: f64, y: f64) {
+        let env = self.env();
+        let workspace = self.workspace();
+        let (window, scale) = (self.window, self.scale);
+        let Gesture::Floating(floating) = &mut self.gesture else { return };
+        let (dx, dy) = (x - floating.from.0, y - floating.from.1);
+        let (left, top, right, bottom) = floating.grip.edges();
+        let s = floating.start;
+        // No smaller than its panels can be shown at: a smaller float would fold them away.
+        let least = self.states[self.active].current.floats.iter().find(|f| f.id == floating.float).map_or(FLOAT_MIN, |f| crate::layout::node_min(&f.root));
+        let (min_w, min_h) = (FLOAT_MIN.w.max(least.w), FLOAT_MIN.h.max(least.h));
+        let mut r = s;
+        if floating.grip == Grip::Move {
+            r.x = (s.x + dx).clamp(0.0, (window.w - s.w).max(0.0));
+            r.y = (s.y + dy).clamp(0.0, (window.h - 40.0).max(0.0));
+        } else {
+            if left {
+                let x0 = (s.x + dx).clamp(0.0, (s.x + s.w - min_w).max(0.0));
+                r.w = s.x + s.w - x0;
+                r.x = x0;
+            }
+            if right {
+                r.w = (s.w + dx).clamp(min_w, (window.w - s.x).max(min_w));
+            }
+            if top {
+                let y0 = (s.y + dy).clamp(0.0, (s.y + s.h - min_h).max(0.0));
+                r.h = s.y + s.h - y0;
+                r.y = y0;
+            }
+            if bottom {
+                r.h = (s.h + dy).clamp(min_h, (window.h - s.y).max(min_h));
+            }
+        }
+        let mut next = self.states[self.active].current.clone();
+        let frame = Rect { x: r.x * scale, y: r.y * scale, w: r.w * scale, h: r.h * scale };
+        if next.place_float(floating.float, frame, &env, workspace).is_ok() {
+            floating.layout = next;
+            self.refit();
+        }
     }
 
     /// Whether this press is the second of a double click on `target`; remembers it otherwise.
@@ -618,7 +864,80 @@ impl Dock {
         env.scale = self.scale;
         env.previous = self.solution.fit.clone();
         env.open = self.open;
+        env.tabs = self.tab_widths.clone();
+        // Floats are panels over the window (not separate OS windows): the window is their one screen.
+        env.float_host = FloatHost::InWindow;
+        env.screens = vec![Screen { key: 0, work: Rect { x: 0.0, y: 0.0, w: self.window.w * self.scale, h: self.window.h * self.scale }, scale: self.scale, primary: true }];
         env
+    }
+
+    /// A float at the pointer, at the default size, as the drop zone gives it (in the window's physical pixels).
+    fn float_zone(&self, pointer: (f64, f64)) -> Zone {
+        let (w, h) = (FLOAT_SIZE.w.min(self.window.w), FLOAT_SIZE.h.min(self.window.h));
+        let x = (pointer.0 - 24.0).clamp(0.0, (self.window.w - w).max(0.0));
+        let y = (pointer.1 - 16.0).clamp(0.0, (self.window.h - h).max(0.0));
+        Zone::Float { rect: Rect { x: x * self.scale, y: y * self.scale, w: w * self.scale, h: h * self.scale } }
+    }
+
+    /// The float the pointer is over (the topmost), with its origin in window points.
+    fn float_at(&self, x: f64, y: f64) -> Option<(FloatId, (f64, f64))> {
+        self.layout().floats.iter().rev().find_map(|f| {
+            let r = self.float_rect(f.id)?;
+            r.contains(x, y).then_some((f.id, (r.x, r.y)))
+        })
+    }
+
+    /// A float's frame in window points.
+    pub fn float_rect(&self, float: FloatId) -> Option<Rect> {
+        let r = self.solution.floats.get(&float)?;
+        let scale = self.solution.float_scales.get(&float).copied().unwrap_or(self.scale);
+        Some(Rect { x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale })
+    }
+
+    /// The floats in painter order (the last is in front), each with its frame in window points.
+    pub fn floats(&self) -> Vec<(FloatId, Rect)> {
+        self.layout().floats.iter().filter_map(|f| Some((f.id, self.float_rect(f.id)?))).collect()
+    }
+
+    /// The float a group is drawn in, with that float's origin in window points; `None` for the window itself.
+    pub fn host_of(&self, group: GroupId) -> Option<(FloatId, (f64, f64))> {
+        let float = self.solution.hosts.get(&group).copied().flatten()?;
+        let r = self.float_rect(float)?;
+        Some((float, (r.x, r.y)))
+    }
+
+    /// The panels that are closed, for the Window menu.
+    pub fn closed(&self) -> &[PanelId] {
+        &self.layout().closed
+    }
+
+    /// The saved layouts, by name.
+    pub fn named(&self) -> Vec<Named> {
+        let mut out: Vec<Named> = self.file.user.iter().filter_map(|(id, entry)| Some(Named { id: id.clone(), name: entry.value.get("name")?.as_str()?.to_string() })).collect();
+        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+        out
+    }
+
+    /// A saved layout as a `.stylayout` file, for export.
+    pub fn export_layout(&self, id: &str) -> Result<Vec<u8>, Msg> {
+        let entry = self.file.user.get(id).ok_or_else(|| Msg::new("dock.invalidTarget"))?;
+        let name = entry.value.get("name").and_then(|n| n.as_str()).unwrap_or("Layout").to_string();
+        let value = entry.value.get("layout").ok_or_else(|| Msg::new("dock.invalidTarget"))?;
+        let layout = crate::layout::store::from_value(value, self.workspace()).map_err(|e| refusal(&e))?;
+        crate::layout::store::export_named(&name, &layout).map_err(|e| refusal(&e))
+    }
+
+    /// The tab widths last measured for a group.
+    pub fn tab_widths(&self, group: GroupId) -> Option<&Vec<f64>> {
+        self.tab_widths.get(&group)
+    }
+
+    /// The tab cells of a group's header, in window points: where each tab is drawn and where a dragged tab inserts.
+    pub fn tab_cells(&self, group: GroupId) -> Vec<Rect> {
+        let Some(header) = self.solution.headers.get(&group) else { return Vec::new() };
+        let count = self.layout().groups().into_iter().find(|g| g.id == group).map_or(0, |g| g.tabs.len());
+        let offset = self.host_of(group).map_or((0.0, 0.0), |(_, o)| o);
+        crate::layout::tab_cells(*header, &crate::layout::tab_widths(self.tab_widths.get(&group), count)).into_iter().map(|r| Rect { x: r.x + offset.0, y: r.y + offset.1, ..r }).collect()
     }
 
     /// Registry commands reach the same operations as tab/strip controls. Keyboard routing supplies focus,
@@ -732,6 +1051,7 @@ impl Dock {
         match std::mem::replace(&mut self.gesture, Gesture::Idle) {
             Gesture::Resizing(_) => self.refit(),
             Gesture::Dragging { session, .. } => session.cancel(),
+            Gesture::Floating(_) => self.refit(),
             Gesture::Pressed(_) | Gesture::Moving(_) | Gesture::Idle => {}
         }
     }
@@ -740,8 +1060,17 @@ impl Dock {
         if !x.is_finite() || !y.is_finite() {
             return;
         }
+        if matches!(self.gesture, Gesture::Floating(_)) {
+            self.float_moved(x, y);
+            return;
+        }
         let workspace = self.workspace();
-        let env = self.env();
+        // Over a float, the drop zones are the float's own, in its coordinates.
+        let over = self.float_at(x, y);
+        let mut env = self.env();
+        env.hit_host = over.map(|(id, _)| id);
+        let offset = over.map_or((0.0, 0.0), |(_, o)| o);
+        let (lx, ly) = (x - offset.0, y - offset.1);
         match &mut self.gesture {
             Gesture::Pressed(press) => {
                 let (dx, dy) = (x - press.origin.0, y - press.origin.1);
@@ -749,21 +1078,31 @@ impl Dock {
                     return;
                 }
                 let source = press.panel.clone();
+                let group = press.group;
                 self.swallow_click = true;
                 // A press that became a drag was not a click: it starts no double click.
                 self.last_press = None;
-                match DragSession::new(&self.states[self.active].current, source.clone()) {
+                let current = &self.states[self.active].current;
+                let session = match group {
+                    Some(group) => DragSession::for_group(current, group),
+                    None => DragSession::new(current, source.clone()),
+                };
+                match session {
                     Ok(mut session) => {
                         // A place the pointer cannot take leaves the session without a zone: the drop does nothing.
-                        let _ = session.moved(&env, x, y, workspace);
-                        self.gesture = Gesture::Dragging { session: Box::new(session), source, pointer: (x, y) };
+                        let _ = session.moved(&env, lx, ly, workspace);
+                        self.gesture = Gesture::Dragging { session: Box::new(session), source, pointer: (x, y), offset };
                     }
                     Err(_) => self.gesture = Gesture::Idle,
                 }
             }
-            Gesture::Dragging { session, pointer, .. } => {
+            Gesture::Dragging { session, pointer, offset: held, .. } => {
                 *pointer = (x, y);
-                let _ = session.moved(&env, x, y, workspace);
+                if *held != offset {
+                    session.forget_bounds();
+                }
+                *held = offset;
+                let _ = session.moved(&env, lx, ly, workspace);
             }
             _ => {}
         }
@@ -773,24 +1112,23 @@ impl Dock {
         let workspace = self.workspace();
         self.swallow_ends = self.swallow_click;
         match std::mem::replace(&mut self.gesture, Gesture::Idle) {
-            Gesture::Dragging { session, pointer, .. } => {
-                let zone = if self.shift { Some(Zone::Float { rect: Rect { x: pointer.0, y: pointer.1, w: 320.0, h: 400.0 } }) } else { session.zone.clone() };
-                match zone {
-                    None => session.cancel(),
-                    Some(Zone::Float { .. }) => {
-                        session.cancel();
-                        effects.push(Effect::Message(Msg::new("dock.floatsUnavailable")));
-                    }
-                    Some(_) => {
-                        let mut next = self.layout().clone();
-                        match session.release(&mut next, workspace) {
-                            Ok(_) => self.commit(next, effects),
-                            Err(error) => effects.push(Effect::Message(refusal(&error))),
-                        }
+            Gesture::Dragging { mut session, pointer, .. } => {
+                // Shift floats the panel where the pointer lets go, whatever is under it; a float lands at the pointer.
+                if self.shift || matches!(session.zone, Some(Zone::Float { .. })) {
+                    session.zone = Some(self.float_zone(pointer));
+                }
+                if session.zone.is_none() {
+                    session.cancel();
+                } else {
+                    let mut next = self.layout().clone();
+                    match session.release(&mut next, workspace) {
+                        Ok(_) => self.commit(next, effects),
+                        Err(error) => effects.push(Effect::Message(refusal(&error))),
                     }
                 }
             }
             Gesture::Resizing(resize) => self.finish(*resize, effects),
+            Gesture::Floating(floating) => self.commit(floating.layout, effects),
             Gesture::Pressed(_) | Gesture::Moving(_) | Gesture::Idle => {}
         }
     }

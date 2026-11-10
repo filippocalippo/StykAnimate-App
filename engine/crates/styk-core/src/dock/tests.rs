@@ -156,25 +156,155 @@ fn escape_and_blur_cancel_a_drag_and_leave_the_arrangement_as_it_was() {
 }
 
 #[test]
-fn shift_forces_float_and_part_one_refuses_it_visibly() {
+fn shift_floats_a_panel_over_the_window_where_the_pointer_lets_go() {
     let mut d = dock(1560.0, 1000.0);
-    let before = d.layout().clone();
     let start = centre(d.solution().headers[&PROPERTIES]);
     d.handle(Event::Shift(true), 1);
     d.handle(Event::HeaderPressed { group: PROPERTIES, tab: Some(1), x: start.0, y: start.1 }, 1);
     d.handle(Event::PointerMoved { x: 400.0, y: 300.0 }, 1);
-    assert_eq!(d.drag().and_then(|v| v.label), Some(Msg::new("dockKeyboard.floatHere")));
+    let view = d.drag().expect("a drag");
+    assert_eq!(view.label, Some(Msg::new("dockKeyboard.floatHere")));
+    assert_eq!(view.preview, Some(Rect { x: 376.0, y: 284.0, w: FLOAT_SIZE.w, h: FLOAT_SIZE.h }), "the preview is the float's frame");
     let effects = d.handle(Event::PointerReleased, 2);
-    assert!(effects.iter().any(|e| matches!(e, Effect::Message(text) if text.key == "dock.floatsUnavailable")), "{effects:?}");
-    assert_eq!(*d.layout(), before);
-    // Dropped outside every window the same refusal answers, with or without Shift.
+    assert!(effects.is_empty(), "{effects:?}");
+    let floats = d.floats();
+    assert_eq!(floats.len(), 1);
+    assert_eq!(floats[0].1, Rect { x: 376.0, y: 284.0, w: FLOAT_SIZE.w, h: FLOAT_SIZE.h }, "the float is where the preview was");
+    let vfx = group_of(&d, "vfx");
+    assert_eq!(d.host_of(vfx).map(|(id, _)| id), Some(floats[0].0), "VFX is drawn in the float");
+    assert!(d.solution().groups.contains_key(&vfx));
+    // One undo puts it back.
     d.handle(Event::Shift(false), 3);
+    d.handle(Event::Undo, 3);
+    assert!(d.floats().is_empty());
+    // Dropped where no group is (over the band), the panel floats too.
     d.handle(Event::HeaderPressed { group: PROPERTIES, tab: Some(1), x: start.0, y: start.1 }, 3);
     d.handle(Event::PointerMoved { x: 400.0, y: 20.0 }, 3);
     assert_eq!(d.drag().and_then(|v| v.zone).map(|z| matches!(z, Zone::Float { .. })), Some(true));
-    let effects = d.handle(Event::PointerReleased, 4);
-    assert!(effects.iter().any(|e| matches!(e, Effect::Message(_))));
-    assert_eq!(*d.layout(), before);
+    d.handle(Event::PointerReleased, 4);
+    assert_eq!(d.floats().len(), 1);
+}
+
+#[test]
+fn a_float_moves_and_resizes_live_as_one_undo_step_within_the_window_and_its_minimum() {
+    let mut d = dock(1560.0, 1000.0);
+    d.handle(Event::Float(panel("library")), 1);
+    let (id, start) = d.floats()[0];
+    let history = d.states[d.active].history.len();
+    d.handle(Event::FloatPressed { float: id, grip: Grip::Move, x: start.x + 50.0, y: start.y + 10.0 }, 2);
+    d.handle(Event::PointerMoved { x: start.x + 150.0, y: start.y + 60.0 }, 2);
+    assert_eq!(d.floats()[0].1, Rect { x: start.x + 100.0, y: start.y + 50.0, ..start }, "the float follows the pointer on its frame");
+    assert!(d.dragging());
+    d.handle(Event::PointerReleased, 3);
+    assert_eq!(d.states[d.active].history.len(), history + 1, "one undo step");
+    let moved = d.floats()[0].1;
+    // Far past the window's edge, it stays inside.
+    d.handle(Event::FloatPressed { float: id, grip: Grip::Move, x: moved.x + 50.0, y: moved.y + 10.0 }, 4);
+    d.handle(Event::PointerMoved { x: 9_000.0, y: 9_000.0 }, 4);
+    d.handle(Event::PointerReleased, 4);
+    let r = d.floats()[0].1;
+    assert!(r.x + r.w <= 1560.0 && r.y <= 1000.0, "{r:?}");
+    // A corner resizes it, never below what its panel can be shown at; Escape restores what it was.
+    d.handle(Event::FloatPressed { float: id, grip: Grip::BottomLeft, x: r.x, y: r.y + r.h }, 5);
+    d.handle(Event::PointerMoved { x: r.x + 900.0, y: r.y - 900.0 }, 5);
+    let small = d.floats()[0].1;
+    let library = crate::layout::spec("library").expect("a spec").min;
+    assert_eq!((small.w, small.h), (FLOAT_MIN.w.max(library.w), FLOAT_MIN.h.max(library.h)));
+    assert!(d.solution().groups.contains_key(&group_of(&d, "library")), "the panel still shows");
+    assert_eq!(small.x + small.w, r.x + r.w, "the right edge stays");
+    d.handle(Event::Escape, 6);
+    assert_eq!(d.floats()[0].1, r);
+}
+
+#[test]
+fn a_press_on_a_float_brings_it_to_the_front_and_dock_back_returns_its_panels() {
+    let mut d = dock(1560.0, 1000.0);
+    d.handle(Event::Float(panel("library")), 1);
+    d.handle(Event::Float(panel("vfx")), 2);
+    let order: Vec<_> = d.floats().iter().map(|(id, _)| *id).collect();
+    assert_eq!(order.len(), 2);
+    d.handle(Event::FloatRaise(order[0]), 3);
+    assert_eq!(d.floats().iter().map(|(id, _)| *id).collect::<Vec<_>>(), [order[1], order[0]]);
+    d.handle(Event::DockBack(order[0]), 4);
+    d.handle(Event::DockBack(order[1]), 5);
+    assert!(d.floats().is_empty());
+    let tabs: Vec<_> = d.layout().groups().into_iter().find(|g| g.id == PROPERTIES).map(|g| g.tabs.iter().map(|p| p.kind.clone()).collect()).unwrap_or_default();
+    assert_eq!(tabs, ["properties", "vfx", "library"], "back where they were, in their order");
+}
+
+#[test]
+fn a_tab_dropped_over_a_float_joins_the_float_and_the_preview_is_in_window_points() {
+    let mut d = dock(1560.0, 1000.0);
+    d.handle(Event::Float(panel("library")), 1);
+    let (_, frame) = d.floats()[0];
+    let library = group_of(&d, "library");
+    let start = centre(d.solution().headers[&PROPERTIES]);
+    d.handle(Event::HeaderPressed { group: PROPERTIES, tab: Some(1), x: start.0, y: start.1 }, 2);
+    d.handle(Event::PointerMoved { x: frame.x + frame.w / 2.0, y: frame.y + frame.h / 2.0 }, 2);
+    let view = d.drag().expect("a drag");
+    assert_eq!(view.zone, Some(Zone::Tab { group: library, index: usize::MAX }));
+    let preview = view.preview.expect("a preview");
+    assert!(frame.contains(preview.x + 1.0, preview.y + 1.0), "{preview:?} lies in the float {frame:?}");
+    d.handle(Event::PointerReleased, 3);
+    assert!(d.layout().groups().into_iter().any(|g| g.id == library && g.tabs.contains(&panel("vfx"))));
+}
+
+#[test]
+fn the_empty_part_of_a_header_moves_the_whole_group_and_a_tab_only_itself() {
+    let mut d = dock(1560.0, 1000.0);
+    let header = d.solution().headers[&PROPERTIES];
+    let (x, y) = (header.x + header.w - 6.0, header.y + 10.0);
+    d.handle(Event::HeaderPressed { group: PROPERTIES, tab: None, x, y }, 1);
+    // To the window's left edge.
+    d.handle(Event::PointerMoved { x: 300.0, y: 500.0 }, 1);
+    d.handle(Event::PointerMoved { x: 4.0, y: 500.0 }, 1);
+    assert_eq!(d.drag().and_then(|v| v.zone), Some(Zone::WindowEdge { side: Side::Left }));
+    d.handle(Event::PointerReleased, 2);
+    let group = d.layout().groups().into_iter().find(|g| g.tabs.contains(&panel("properties"))).cloned().expect("properties");
+    assert_eq!(group.tabs.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>(), ["properties", "vfx", "library"], "the group moved whole");
+    assert!(d.solution().groups[&group.id].x < 20.0, "it is on the left now");
+}
+
+#[test]
+fn a_tab_inserts_where_the_cells_the_views_draw_say() {
+    let mut d = dock(1560.0, 1000.0);
+    // The cells are as wide as the view measured the names.
+    d.handle(Event::TabWidths { group: PROPERTIES, widths: vec![90.0, 50.0, 70.0] }, 1);
+    let cells = d.tab_cells(PROPERTIES);
+    assert_eq!(cells.iter().map(|c| c.w).collect::<Vec<_>>(), [90.0, 50.0, 70.0]);
+    assert!(cells.windows(2).all(|pair| pair[0].x + pair[0].w <= pair[1].x + 0.001));
+    // Library dropped just right of the middle of the first cell goes second.
+    let x = cells[0].x + cells[0].w / 2.0 + 2.0;
+    drag(&mut d, PROPERTIES, Some(2), &[(x, cells[0].y + 40.0), (x, cells[0].y + 5.0)], 10);
+    let tabs: Vec<_> = d.layout().groups().into_iter().find(|g| g.id == PROPERTIES).map(|g| g.tabs.iter().map(|p| p.kind.clone()).collect()).unwrap_or_default();
+    assert_eq!(tabs, ["properties", "library", "vfx"]);
+}
+
+#[test]
+fn saved_layouts_are_kept_renamed_applied_exported_imported_and_deleted() {
+    let mut d = dock(1560.0, 1000.0);
+    d.set_wall_time(1_000);
+    d.handle(Event::Close(panel("library")), 1);
+    d.handle(Event::SaveLayout("  Lean  ".into()), 2);
+    let named = d.named();
+    assert_eq!(named.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["Lean"]);
+    let id = named[0].id.clone();
+    d.handle(Event::RenameLayout { id: id.clone(), name: "Lean right".into() }, 3);
+    assert_eq!(d.named()[0].name, "Lean right");
+    d.handle(Event::ResetLayout, 4);
+    assert!(!d.closed().contains(&panel("library")), "reset brings the default back");
+    d.handle(Event::ApplyLayout(id.clone()), 5);
+    assert!(d.closed().contains(&panel("library")), "the saved layout shows");
+    d.handle(Event::Undo, 6);
+    assert!(!d.closed().contains(&panel("library")), "applying is one undo step");
+    let bytes = d.export_layout(&id).expect("exported");
+    d.handle(Event::DeleteLayout(id), 7);
+    assert!(d.named().is_empty());
+    d.handle(Event::ImportLayout(bytes), 8);
+    assert_eq!(d.named().iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["Lean right"]);
+    assert!(d.save_pending(), "the file is written");
+    let refused = d.handle(Event::SaveLayout("   ".into()), 9);
+    assert!(refused.iter().any(|e| matches!(e, Effect::Message(_))), "an empty name is refused");
 }
 
 #[test]
