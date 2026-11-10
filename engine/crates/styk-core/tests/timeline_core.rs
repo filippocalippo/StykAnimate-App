@@ -117,13 +117,22 @@ fn layer_toggle_keeps_one_member_and_activates_the_last_remaining_member() {
     assert_eq!(rig.core.timeline().model().active_layer, "camera");
     assert_eq!(rig.core.documents.active().unwrap().view().unwrap().sheet_selection, Some(("camera", false)));
     assert_eq!(testing::undo_depth(&rig.core), 0);
-    // The camera's and the scene's tracks show their own Properties; a layer's row the selection's.
+}
+
+#[test]
+fn the_camera_and_scene_tracks_show_their_own_properties_and_a_layer_the_selection() {
     use styk_core::view_state::InspectorContext;
+    let mut rig = Rig::new();
+    let select = |rig: &mut Rig, id: &str| {
+        rig.action(Id::TimelineSelectLayer, Payload::Layer { id: id.into(), modifiers: Modifiers::default() });
+    };
+    select(&mut rig, "camera");
     assert_eq!(rig.core.view_state().context(), InspectorContext::Camera);
-    select(&mut rig, "scene", false);
-    assert_eq!(rig.core.view_state().context(), InspectorContext::Scene);
-    select(&mut rig, "one", false);
+    select(&mut rig, "layer-2");
+    assert_eq!(rig.core.view_state().layers(), &["layer-2"]);
     assert_eq!(rig.core.view_state().context(), InspectorContext::Auto);
+    select(&mut rig, "scene");
+    assert_eq!(rig.core.view_state().context(), InspectorContext::Scene);
 }
 
 #[test]
