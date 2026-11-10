@@ -1006,6 +1006,7 @@ impl Panel {
                     Choice::SegmentShape => answers::call(documents, id, "convertSegment", &[Value::str(&value)], session).map(|_| ()),
                     // On the session's worker (today's `assignFiguresToLayerAsync`); [`Panel::layer_moved`] finishes it.
                     Choice::FigureLayer => self.move_to_layer(documents, id, value.clone()),
+                    Choice::MovieclipMode => answers::call(documents, id, "setMovieclipPlayback", &[object(&[("mode", Value::str(&value))]), object(&[("allFrames", Value::Bool(true))])], session).map(|_| ()),
                     Choice::ParallaxPreset => {
                         let layer = documents.get(id).and_then(|document| document.records().ok()).map(|records| facts::active_layer(records).to_string()).unwrap_or_default();
                         match value.parse::<f64>() {

@@ -76,7 +76,7 @@ pub fn fresh_uuid() -> String {
 }
 
 pub fn call(documents: &mut Documents, id: DocumentId, method: &str, args: &[Value], session: &mut Session) -> Result<Value, Msg> {
-    if matches!(method, "updateBuilderSegmentStyle" | "replaceFigureColor") {
+    if matches!(method, "updateBuilderSegmentStyle" | "replaceFigureColor" | "setMovieclipPlayback") {
         use crate::documents::{Request, Effect};
         return match documents.dispatch(Request::Call { document: id, method: method.into(), args: args.to_vec(), view: Value::Null }) {
             Ok(Effect::Started(_)) => Ok(Value::Null),

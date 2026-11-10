@@ -235,7 +235,7 @@ fn build_for(document: &Document, frame: &Value, inputs: &Inputs<'_>, object: Op
         (InspectorContext::Scene, _) | (_, None) => scene(records, &frame),
         (_, Some(object)) => match instance_figure(document, &object, inputs.shown) {
             None => scene(records, &frame),
-            Some(figure) if count == 1 && figure.movieclip.is_some() => movieclip(&figure, records),
+            Some(figure) if count == 1 && figure.movieclip.is_some() => movieclip(&figure, &object, records),
             Some(_) if count > 1 => figures(document, records, &frame, inputs, count),
             Some(figure) if spatial_origin(records, figure.id) => spatial_rig(&figure, &object),
             Some(figure) => {
@@ -1221,8 +1221,58 @@ fn ik_section(figure: &Figure, object: &Value, segment: &Segment) -> Section {
     section("ik", Some(msg("ikView.ik")), rows).titled(true)
 }
 
+/// A movieclip instance's sections (`movieclipSections`): Playback (how it plays, its first frame and speed, the frame on
+/// show), Transform, Extend and Bake and export.
+fn movieclip_sections(figure: &Figure, object: &Value, records: &Value) -> Vec<Section> {
+    let settings = object.get("_stykMovieclip");
+    let mode = settings.and_then(|p| p.get("mode")).and_then(Value::as_str).unwrap_or("loop");
+    let single = mode == "single";
+    let offset = settings.and_then(|p| num(p.get("offset"))).unwrap_or(0.0);
+    let speed = settings.and_then(|p| num(p.get("speed"))).unwrap_or(1.0);
+    let duration = figure.movieclip.as_ref().map_or(1.0, |clip| clip.duration);
+    let modes = [("loop", "movieclipUi.loop"), ("hold", "movieclipUi.playOnceHold"), ("once", "movieclipUi.playOnceHide"), ("single", "movieclipUi.singleFrame")];
+    let plays = Row::Select(SelectRow {
+        choice: Choice::MovieclipMode,
+        label: msg("movieclipUi.plays"),
+        description: msg("movieclipUi.movieclipPlayback"),
+        value: Some(Arc::from(mode)),
+        placeholder: None,
+        options: modes.iter().map(|(value, key)| SelectOption { value: Arc::from(*value), label: Label::key(key), disabled: false }).collect(),
+        disabled: false,
+        span: true,
+        bare: false,
+    });
+    let mut speed_row = number(PropertyKey::MovieclipSpeed, msg("movieclipUi.speed"), speed, "×").range(0.001, 100.0).described(msg("movieclipUi.movieclipSpeed"));
+    speed_row.disabled = single;
+    let playback = section("playback", Some(msg("movieclipUi.playback")), vec![
+        grid(vec![plays]),
+        grid(vec![
+            Row::Number(number(PropertyKey::MovieclipOffset, msg(if single { "movieclipUi.hold" } else { "movieclipUi.start" }), offset + 1.0, "").range(1.0, 10_000_001.0).described(msg(if single { "movieclipUi.movieclipHoldFrame" } else { "movieclipUi.movieclipStartFrame" }))),
+            Row::Number(speed_row),
+        ]),
+        Row::Meta(Msg::new("counts.frames").with("count", duration)),
+    ]);
+    let angle = item_f64(object.get("angles"), 0).unwrap_or(0.0) - figure.segments.first().map_or(0.0, |segment| segment.angle);
+    let transform = section("transform", Some(msg("movieclipUi.transform")), vec![grid(vec![
+        Row::Number(number(PropertyKey::RootX, plain("X"), num(object.get("root_x")).unwrap_or(0.0), "px")),
+        Row::Number(number(PropertyKey::RootY, plain("Y"), num(object.get("root_y")).unwrap_or(0.0), "px")),
+        Row::Number(number(PropertyKey::Rotation, msg("movieclipUi.angle"), degrees(angle), "°")),
+        Row::Number(number(PropertyKey::Scale, msg("movieclipUi.scale"), num(object.get("scale")).unwrap_or(1.0) * 100.0, "%").range(0.01, f64::INFINITY)),
+        Row::Number(number(PropertyKey::FigureOpacity, msg("movieclipUi.opacity"), (1.0 - num(object.get("field28")).unwrap_or(0.0) / 255.0) * 100.0, "%").range(0.0, 100.0)),
+        Row::Number(number(PropertyKey::FigureZOrder, msg("movieclipUi.zIndex"), num(object.get("_stykZIndex")).unwrap_or(0.0), "").range(-1_000_000.0, 1_000_000.0)),
+    ])]);
+    let _ = records;
+    let outline = |command: CommandId, icon: Option<&'static str>, label: &'static str, tip: &'static str| button(command, icon, label).outline().tip(tip);
+    let extend = section("extend", Some(msg("movieclipUi.extend")), vec![Row::Actions(ActionsRow { label: None, items: vec![outline(CommandId::MovieclipExtend, Some("plus"), "movieclipUi.add", "movieclipUi.addThisClipToTheNextKeyframes")] })]).titled(false);
+    let bake = section("bake", Some(msg("movieclipUi.bakeAndExport")), vec![Row::Actions(ActionsRow { label: None, items: vec![
+        outline(CommandId::MovieclipBreak, None, "movieclipUi.breakApartFrame", "movieclipUi.bakeTheClipIntoTheScene"),
+        outline(CommandId::MovieclipBake, None, "movieclipUi.bakeAnimation", "movieclipUi.bakeTheClipIntoTheScene"),
+    ] })]).titled(false);
+    vec![playback, transform, extend, bake]
+}
+
 /// A movieclip instance: its target and the movieclip chunk's sections.
-fn movieclip(figure: &Figure, _records: &Value) -> Inspector {
+fn movieclip(figure: &Figure, object: &Value, records: &Value) -> Inspector {
     let name = if figure.name.is_empty() { Label::key("inspectorView.figure") } else { Label::plain(figure.name.as_str()) };
     Inspector {
         kind: Kind::Movieclip,
@@ -1230,7 +1280,7 @@ fn movieclip(figure: &Figure, _records: &Value) -> Inspector {
         scope: None,
         library: false,
         quick: Some("movieclip"),
-        sections: vec![section("movieclip", None, vec![Row::Slot(Slot::Movieclip)])],
+        sections: movieclip_sections(figure, object, records),
     }
 }
 

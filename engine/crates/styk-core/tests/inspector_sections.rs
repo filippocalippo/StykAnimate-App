@@ -131,3 +131,23 @@ fn a_joint_s_ik_turns_on_shows_its_options_and_sets_its_chain_and_bend() {
     let chain = rows(&core).into_iter().find_map(|row| if let Row::Stepper(stepper) = row { Some(stepper.field.value) } else { None });
     assert_eq!(chain, Some(1.0));
 }
+
+#[test]
+fn a_movieclip_shows_its_playback_and_plays_another_way_when_chosen() {
+    use styk_core::inspector::model::Kind;
+    use styk_core::inspector::property::PropertyKey;
+    const CLIP: &[u8] = include_bytes!("../../../tests/edit/clip-break-active-layer-native.document.json");
+    let mut core = testing::core_with_document(CLIP, "Clip.styk", Arc::new(Threads)).unwrap();
+    testing::call(&mut core, "select", "[1,-1]").unwrap();
+    testing::settle_facts(&mut core).unwrap();
+    let clip = model(&core);
+    assert_eq!(clip.kind, Kind::Movieclip);
+    let ids: Vec<&str> = clip.sections.iter().map(|section| section.id).collect();
+    assert_eq!(ids, ["playback", "transform", "extend", "bake"]);
+    assert_eq!(clip.number(PropertyKey::MovieclipSpeed).map(|row| row.value), Some(0.8));
+    assert_eq!(clip.number(PropertyKey::MovieclipOffset).map(|row| row.value), Some(1.25));
+    send(&mut core, Event::Choose(Choice::MovieclipMode, Arc::from("single")));
+    let mode = all_rows(&model(&core)).into_iter().find_map(|row| if let Row::Select(select) = row { (select.choice == Choice::MovieclipMode).then(|| select.value.clone()) } else { None }).flatten();
+    assert_eq!(mode.as_deref(), Some("single"));
+    assert!(model(&core).number(PropertyKey::MovieclipSpeed).is_some_and(|row| row.disabled), "a single frame has no speed");
+}

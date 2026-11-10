@@ -239,6 +239,8 @@ pub enum Choice {
     SegmentShape,
     /// The active layer's parallax preset (`0.15`, `0.45`, `1`, `1.4`).
     ParallaxPreset,
+    /// How a movieclip plays: `loop`, `hold`, `once` or `single` (`setMovieclipPlayback`).
+    MovieclipMode,
 }
 
 #[derive(Clone, Debug, PartialEq)]

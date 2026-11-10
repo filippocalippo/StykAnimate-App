@@ -125,6 +125,12 @@ pub fn run(context: &mut Context<'_>, id: CommandId) -> Result<(), Msg> {
                 None => call(context, "pasteSelection", &[options]),
             }
         }
+        // The selected movieclip (`movieclip-ui.mjs`): unique, broken apart on this frame, baked into the scene, laid on
+        // the next keyframe.
+        C::MovieclipUnique => call(context, "makeMovieclipUnique", &[]),
+        C::MovieclipBreak => call(context, "breakApartMovieclip", &[]),
+        C::MovieclipBake => call(context, "bakeMovieclip", &[]),
+        C::MovieclipExtend => call(context, "addMovieclipToNextKeyframes", &[Value::Num(1.0)]),
         _ => Err(Msg::new("errors.engineOwner.notSupported")),
     }
 }
