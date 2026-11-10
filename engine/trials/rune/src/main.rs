@@ -478,7 +478,14 @@ fn main() {
     let spec = AppSpec::<State> { min_size: Some((1100.0, 700.0)), setup: Some(setup), poll: Some(poll), on_key: Some(on_key), ..AppSpec::new("StykAnimate", size, init, view) };
     // Frameless: the band is the title bar, Rune draws the caption buttons over its trailing edge and keeps the
     // system's resize edges, snapping and window menu.
-    let mut app = App::new(spec).compositor(Stage::default()).titlebar(rune::Titlebar::new(band::HEIGHT)).keep_running().on_close(on_close);
+    let mut app = App::new(spec).compositor(Stage::default()).titlebar(rune::Titlebar::new(band::HEIGHT)).keep_running().on_close(on_close)
+        // The frame was submitted and presented: the playback picture in it is acknowledged now, so the next frame of
+        // the animation is asked for on the next turn (`Surface::submitted`).
+        .on_frame_drawn(|rt: &rune::Runtime<State>| {
+            if let Some(stage) = rt.state.session.stage() {
+                stage.submitted();
+            }
+        });
     // A run that must stay off the desktop of the person at the computer: off-screen and without focus.
     if background {
         app = app.window_options(rune::WindowOptions { position: Some((-16000, -16000)), ..Default::default() }).open_inactive();

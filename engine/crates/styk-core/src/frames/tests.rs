@@ -1094,3 +1094,39 @@ fn a_frame_asked_with_handles_carries_the_handles_of_that_frame() {
     frames.close();
     while spawner.run_next() {}
 }
+
+/// Playback frames built far ahead never take the whole pool: one worker stays free for the stage's own demand and the
+/// next frames of playback, which are often already built and answered at once. Without it, three workers building
+/// frames ahead made the frame playback shows next wait for one of them, and a 60 Hz display dropped frames.
+#[test]
+fn frames_built_ahead_leave_a_worker_for_the_stage_and_the_next_frames() {
+    let source = document();
+    let (mut frames, spawner) = frames(source, Config { workers: 3, ..Config::default() });
+    frames.lookahead(0, 0..40, false, 20, Config::default().lookahead_bytes, Arc::new(Inputs::default())).unwrap();
+    let next = Consumer::Playback(0).slot().unwrap();
+    let far = Consumer::Playback(5).slot().unwrap();
+    {
+        let mut state = frames.shared.state.lock().unwrap();
+        assert_eq!(state.next_demand(3), Some(next), "the next frame of playback goes first");
+        // Two workers already build frames far ahead: the third takes no more of them.
+        state.speculating = 2;
+        assert_eq!(state.next_demand(3), Some(next), "the next frames are not speculative");
+        for slot in [next, next + 1] {
+            state.demands[slot].as_mut().unwrap().queued = false;
+        }
+        assert_eq!(state.next_demand(3), None, "frames far ahead wait for a worker that is not the last free one");
+        assert!(state.demands[far].as_ref().is_some_and(|demand| demand.queued));
+        state.speculating = 1;
+        assert!(state.next_demand(3).is_some_and(|slot| slot > next + 1), "with two workers free, frames ahead are built");
+        state.speculating = 0;
+    }
+    frames.request(Consumer::Stage, 3.0, Arc::new(Inputs::default())).unwrap();
+    {
+        let mut state = frames.shared.state.lock().unwrap();
+        state.speculating = 2;
+        assert_eq!(state.next_demand(3), Some(Consumer::Stage.slot().unwrap()), "the stage's demand is taken by the free worker");
+        state.speculating = 0;
+    }
+    frames.close();
+    while spawner.run_next() {}
+}

@@ -530,6 +530,29 @@ fn transport_acknowledges_the_matching_rendered_submission_once_and_rejects_repl
     surface.end_transport(); frame(&gpu,&surface,1,&output,size); assert_eq!(surface.take_submission(),None);
 }
 
+/// A front end that says when its frame was submitted (a window's drawn frame) has the playback picture in it
+/// acknowledged at once: the transport takes it on its next turn, without waiting for another prepare.
+#[test]
+fn a_submitted_frame_acknowledges_its_playback_picture_on_the_next_turn() {
+    use styk_core::timeline::transport::Demand;
+    let gpu=gpu(); let core=core_with(Arc::new(platform_spawn::ThreadSpawner),Arc::new(FixedClock::new()));
+    let surface=core.stage().unwrap(); let size=[960,540]; let output=target(&gpu,size);
+    surface.submitted();
+    assert_eq!(surface.take_submission(),None,"nothing was recorded: nothing to acknowledge");
+    let first=Demand {token:1,tick:0.}; surface.transport_frame(first);
+    settle(&gpu,&surface,1,&output,size);
+    assert_eq!(surface.take_submission(),None,"recorded, not yet said to be submitted");
+    surface.submitted();
+    assert_eq!(surface.take_submission(),Some(first),"submitted: acknowledged on the next turn");
+    assert_eq!(surface.take_submission(),None,"once");
+    // A demand replaced before its frame was submitted is never acknowledged by the older picture.
+    let second=Demand {token:2,tick:0.}; surface.transport_frame(second);
+    settle(&gpu,&surface,1,&output,size);
+    let third=Demand {token:3,tick:0.}; surface.transport_frame(third);
+    surface.submitted();
+    assert_ne!(surface.take_submission(),Some(second),"a replaced demand is not acknowledged");
+}
+
 #[path = "support/audio.rs"]
 mod audio_support;
 #[test]
