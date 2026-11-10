@@ -14,6 +14,7 @@
 mod backing;
 mod marks;
 mod band;
+mod perf;
 mod devtools;
 mod dock;
 mod library;
@@ -38,15 +39,21 @@ use ui::c;
 /// The effect slot the stage's picture is drawn in.
 const STAGE: u32 = 1;
 
-/// What the view was last built from: when none of it changed, the view does not run again.
+/// What the view was last built from: when none of it changed, the view does not run again. `State::changed` compares
+/// it with the core field by field every turn and copies only what changed (the timeline's model is not cloned on a
+/// turn that did not change it).
 #[derive(Default, PartialEq)]
 struct Seen {
     timeline: TimelineModel,
-    inspector: Option<usize>,
+    /// Whether the playhead is in view, and its tab's digits.
+    playhead: (bool, usize),
+    inspector: Option<Arc<Inspector>>,
     solution: Solution,
     groups: Vec<(u32, usize, usize)>,
-    artboard: Option<[f64; 4]>,
-    zoom: Option<f64>,
+    /// What the view draws of the stage: whether a picture is coming (the words while it opens), the canvas size and
+    /// the zoom in whole percent (the header), the pointer. Not where the canvas lies: the compositor reads that every
+    /// frame, so a pan never runs the view.
+    stage: (bool, Option<[u32; 2]>, Option<i64>, Option<trial_shell::core::stage::Cursor>),
     project: String,
     dirty: bool,
     dragging: bool,
@@ -60,6 +67,8 @@ struct Seen {
 pub struct State {
     pub session: Session,
     seen: Seen,
+    /// When the view last ran from `poll`.
+    committed: std::time::Instant,
     waker: Waker,
     /// The window's size in points, as the docking model was last told it.
     pub window: [f32; 2],
@@ -109,32 +118,91 @@ impl State {
         self.session.core().inspector().model().cloned()
     }
 
-    fn look(&self) -> Seen {
+    /// Whether anything the view draws changed since it last ran; brings `seen` up to date. Cheap enough for every
+    /// turn: the large parts (the timeline's model, the docking solution, the band) are compared where they are and
+    /// copied only when they differ.
+    pub fn changed(&mut self) -> bool {
+        fn update<T: PartialEq + Clone>(slot: &mut T, now: &T) -> bool {
+            if slot == now {
+                return false;
+            }
+            *slot = now.clone();
+            true
+        }
         let core = self.session.core();
         let dock = core.dock();
         let stage = self.session.stage();
         let document = core.documents.active();
-        Seen {
-            timeline: core.timeline().model().clone(),
-            inspector: core.inspector().model().map(|model| Arc::as_ptr(model) as usize),
-            solution: dock.solution().clone(),
-            groups: dock.layout().groups().iter().map(|group| (group.id, group.tabs.len(), group.active)).collect(),
-            artboard: stage.as_ref().and_then(|stage| stage.artboard()),
-            zoom: stage.as_ref().and_then(|stage| stage.view()).map(|view| view.zoom),
-            project: document.map(|document| document.project_name().to_string()).unwrap_or_default(),
-            dirty: document.is_some_and(|document| document.dirty()),
-            dragging: dock.dragging(),
-            shell: { let shell = self.session.host().shell(); (Some(shell.layout().clone()), shell.tabs().to_vec(), shell.home(), shell.hover()) },
-            overlays: (
-                core.overlays().menus().iter().map(|menu| (menu.id(), menu.hovered(), menu.current())).collect(),
-                core.overlays().messages().current().map(|message| message.id),
-                core.recovery().closing().is_some(),
-                core.recovery_chooser().is_some(),
-                core.focus().focused(),
-            ),
-            library: self.session.host().library().map_or(0, |lane| lane.latest().serial),
-            settings: trial_shell::core::settings::SettingId::ALL.iter().map(|id| core.settings().value(*id)).collect(),
+        let seen = &mut self.seen;
+        // In the Advanced sheet the playhead, the time and the cell under the playhead follow live (`timeline::Follow`):
+        // a new frame on show runs no view unless the playhead leaves the frames in view or gains a digit.
+        let model = core.timeline().model();
+        let same = if timeline::follows(model) { timeline::same_but_playhead(&seen.timeline, model) } else { seen.timeline == *model };
+        // Which parts changed (`STYK_SEEN_LOG=1` names them on stderr: why the view ran).
+        let mut why: Vec<&'static str> = Vec::new();
+        let mut mark = |part: &'static str, changed: bool| {
+            if changed {
+                why.push(part);
+            }
+        };
+        mark("timeline", !same);
+        if !same {
+            seen.timeline = model.clone();
         }
+        mark("playhead", update(&mut seen.playhead, &timeline::playhead_key(model)));
+        // The inspector's model is made again on every frame of playback while something is selected: compared by what
+        // it holds, it runs the view only when a value it shows changed.
+        let inspector = core.inspector().model();
+        if seen.inspector.as_ref().map(Arc::as_ptr) != inspector.map(Arc::as_ptr) {
+            let differs = match (&seen.inspector, inspector) {
+                (Some(seen), Some(now)) => **seen != **now,
+                (None, None) => false,
+                _ => true,
+            };
+            seen.inspector = inspector.cloned();
+            mark("inspector", differs);
+        }
+        mark("solution", update(&mut seen.solution, dock.solution()));
+        let groups = dock.layout().groups();
+        if seen.groups.len() != groups.len() || seen.groups.iter().zip(groups.iter()).any(|(seen, group)| *seen != (group.id, group.tabs.len(), group.active)) {
+            seen.groups = groups.iter().map(|group| (group.id, group.tabs.len(), group.active)).collect();
+            mark("groups", true);
+        }
+        let drawn = stage.as_ref().map_or((false, None, None, None), |stage| (stage.artboard().is_some(), stage.canvas(), stage.view().map(|view| (view.zoom * 100.0).round() as i64), Some(stage.cursor())));
+        mark("stage", update(&mut seen.stage, &drawn));
+        if document.map_or("", |document| document.project_name()) != seen.project {
+            seen.project = document.map(|document| document.project_name().to_string()).unwrap_or_default();
+            mark("project", true);
+        }
+        mark("dirty", update(&mut seen.dirty, &document.is_some_and(|document| document.dirty())));
+        mark("dragging", update(&mut seen.dragging, &dock.dragging()));
+        let shell = self.session.host().shell();
+        if seen.shell.0.as_ref() != Some(shell.layout()) || seen.shell.1.as_slice() != shell.tabs() || seen.shell.2 != shell.home() || seen.shell.3 != shell.hover() {
+            seen.shell = (Some(shell.layout().clone()), shell.tabs().to_vec(), shell.home(), shell.hover());
+            mark("shell", true);
+        }
+        let overlays = core.overlays();
+        let menus = overlays.menus();
+        if seen.overlays.0.len() != menus.len() || seen.overlays.0.iter().zip(menus.iter()).any(|(seen, menu)| *seen != (menu.id(), menu.hovered(), menu.current())) {
+            seen.overlays.0 = menus.iter().map(|menu| (menu.id(), menu.hovered(), menu.current())).collect();
+            mark("menus", true);
+        }
+        let rest = (overlays.messages().current().map(|message| message.id), core.recovery().closing().is_some(), core.recovery_chooser().is_some(), core.focus().focused());
+        if (seen.overlays.1, seen.overlays.2, seen.overlays.3, seen.overlays.4) != rest {
+            (seen.overlays.1, seen.overlays.2, seen.overlays.3, seen.overlays.4) = rest;
+            mark("overlays", true);
+        }
+        mark("library", update(&mut seen.library, &self.session.host().library().map_or(0, |lane| lane.latest().serial)));
+        let ids = trial_shell::core::settings::SettingId::ALL;
+        if seen.settings.len() != ids.len() || ids.iter().zip(&seen.settings).any(|(id, value)| core.settings().value(*id) != *value) {
+            seen.settings = ids.iter().map(|id| core.settings().value(*id)).collect();
+            mark("settings", true);
+        }
+        static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !why.is_empty() && *LOG.get_or_init(|| std::env::var_os("STYK_SEEN_LOG").is_some()) {
+            eprintln!("seen: {}", why.join(" "));
+        }
+        !why.is_empty()
     }
 
     /// An event of the band, for the core's shell.
@@ -161,7 +229,7 @@ fn init() -> State {
         session.host_mut().shell_event(trial_shell::core::shell::Event::Home);
     }
     let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
-    State { session, seen: Seen::default(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), headless }
+    State { session, seen: Seen::default(), committed: std::time::Instant::now(), waker: Waker::noop().clone(), window: [0.0, 0.0], drawn: [0.0, 0.0], band: Default::default(), dock_ui: Default::default(), stage_ui: Default::default(), timeline_ui: Default::default(), properties_ui: Default::default(), vfx_ui: Default::default(), library_ui: Default::default(), shell: Default::default(), devtools: Default::default(), headless }
 }
 
 fn setup(s: &mut State, waker: rune::Waker) {
@@ -176,7 +244,7 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     // After the headless pause: the turn measured is the interface thread's own work.
     devtools::begin(s);
     let waker = s.waker.clone();
-    let woken = s.session.woken(&waker);
+    let woken = perf::time("woken", || s.session.woken(&waker));
     // The docking model and the timeline are told their sizes here, from what was drawn: no layout callback stands
     // between a resize and the core.
     if s.drawn == [0.0, 0.0] {
@@ -193,24 +261,30 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
             s.send(Command::Timeline(TimelineEvent::Viewport { width, height }));
         }
     }
-    s.session.frame();
+    perf::time("core", || s.session.frame());
+    // What follows the playhead moves to the frame on show, without the view.
+    timeline::follow(s);
     // Each part's own turn: timers, results of its own workers, sizes it reports to the core.
     let mut touched = false;
-    touched |= band::poll(s, tx);
-    touched |= dock::poll(s, tx);
-    touched |= stage::poll(s, tx);
-    touched |= timeline::poll(s, tx);
-    touched |= properties::poll(s, tx);
-    touched |= vfx::poll(s, tx);
-    touched |= library::poll(s, tx);
-    touched |= shell::poll(s, tx);
-    touched |= devtools::poll(s, tx);
-    let seen = s.look();
-    let changed = seen != s.seen;
-    if changed {
-        s.seen = seen;
+    touched |= perf::time("poll.band", || band::poll(s, tx));
+    touched |= perf::time("poll.dock", || dock::poll(s, tx));
+    touched |= perf::time("poll.stage", || stage::poll(s, tx));
+    touched |= perf::time("poll.timeline", || timeline::poll(s, tx));
+    touched |= perf::time("poll.properties", || properties::poll(s, tx));
+    touched |= perf::time("poll.vfx", || vfx::poll(s, tx));
+    touched |= perf::time("poll.library", || library::poll(s, tx));
+    touched |= perf::time("poll.shell", || shell::poll(s, tx));
+    touched |= perf::time("poll.devtools", || devtools::poll(s, tx));
+    let changed = perf::time("look", || s.changed());
+    // A worker that finished something the view does not draw (a frame built ahead, a picture painted: the compositor
+    // shows those) runs no view. While workers keep reporting, the view still runs at least every quarter second, so
+    // nothing it reads outside the comparison above can stay stale for longer.
+    let stale = woken && s.committed.elapsed() >= std::time::Duration::from_millis(250);
+    if changed || touched || stale {
+        s.committed = std::time::Instant::now();
+        return true;
     }
-    woken || changed || touched || s.headless
+    false
 }
 
 /// The keys the application takes when no field has them.
@@ -247,7 +321,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     root = root.children(library::overlay(s, p));
     root = root.children(devtools::overlay(s, p));
     root = root.children(shell::overlay(s, p));
-    root.on_pointer_move(|s: &mut State, at: rune::PointerPress| s.shell.pointer = [at.x, at.y])
+    // Where the pointer is, for the keys that go to the panel under it: bookkeeping no view draws, so a pointer moving
+    // over the window never runs the view for it.
+    root.on_pointer_move_local(|s: &mut State, at: rune::PointerEvent, tx: &mut Tx| {
+        s.shell.pointer = [at.window_x, at.window_y];
+        tx.live_only();
+    })
         .on_key_up(on_key_up)
         .on_drop_files(|s: &mut State, files: &[std::path::PathBuf], _tx: &mut Tx| shell::dropped(s, files))
 }
@@ -258,6 +337,9 @@ struct Stage {
     backing: Option<backing::Backing>,
     marks: Option<marks::Marks>,
     animating: bool,
+    /// Since when the stage has been waiting for a picture to a newer demand: the window keeps drawing meanwhile, so
+    /// the picture shows on the refresh after it is painted without the view running for it.
+    waiting: Option<std::time::Instant>,
     device: Option<rune::compose::DeviceKey>,
     gpu: u64,
 }
@@ -283,9 +365,14 @@ impl Compositor<State> for Stage {
         let place = rt.presented("stage-picture").map(|(rect, _)| rect).filter(|rect| rect[2] >= 1.0 && rect[3] >= 1.0);
         let surface = rt.state.session.stage();
         if let (Some(surface), Some([x, y, w, h])) = (&surface, place) {
-            surface.prepare(Place { origin: [f64::from(x), f64::from(y)], size: [f64::from(w), f64::from(h)], dpr: f64::from(scale) }, Gpu { id: self.gpu, device, queue, format });
+            perf::time("stage.prepare", || surface.prepare(Place { origin: [f64::from(x), f64::from(y)], size: [f64::from(w), f64::from(h)], dpr: f64::from(scale) }, Gpu { id: self.gpu, device, queue, format }));
         }
-        self.animating = rt.state.session.animating();
+        // Waiting is bounded: a picture that never comes leaves the window at rest after two seconds, and the worker's
+        // wake (`poll`) still brings it when it does.
+        let pending = surface.as_ref().is_some_and(|surface| surface.status() == trial_shell::core::stage::PaintStatus::Pending);
+        self.waiting = if pending { Some(self.waiting.unwrap_or_else(std::time::Instant::now)) } else { None };
+        let waiting = self.waiting.is_some_and(|since| since.elapsed() < std::time::Duration::from_secs(2));
+        self.animating = rt.state.session.animating() || waiting;
         if self.backing.as_ref().is_none_or(|backing| backing.format() != format) {
             self.backing = Some(backing::Backing::new(device, format));
         }
@@ -294,13 +381,14 @@ impl Compositor<State> for Stage {
         }
         // The handles of the picture on show, read once after `prepare` took the newest picture: drawn right over it.
         if let (Some(marks), Some(surface), Some([_, _, w, h])) = (self.marks.as_mut(), &surface, place) {
-            marks.upload(device, queue, &surface.marks(), scale, [w * scale, h * scale]);
+            perf::time("marks", || marks.upload(device, queue, &surface.marks(), scale, [w * scale, h * scale]));
         }
         let marks = self.marks.as_ref();
         let backing = self.backing.as_ref();
         let clear = rt.clear_color();
         let span = devtools::render_span(&rt.state);
-        f.ui.prepare(device, queue, &mut rt.text.atlas, &rt.instances, size);
+        perf::time("ui.prepare", || f.ui.prepare(device, queue, &mut rt.text.atlas, &rt.instances, size));
+        let draw = perf::start();
         f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
             if site.mark != STAGE {
                 return;
@@ -325,8 +413,10 @@ impl Compositor<State> for Stage {
                 }
             }
         });
+        perf::stop("ui.draw", draw);
         drop(span);
         devtools::rendered(f.rt);
+        perf::frame();
     }
 }
 

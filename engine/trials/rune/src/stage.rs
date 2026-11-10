@@ -111,7 +111,8 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
         .instant_changes()
         .fill(c(p.surface_stage))
         .cursor(cursor)
-        .on_drag(|s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
+        .on_drag(|s: &mut State, drag: &mut Drag, tx: &mut Tx| {
+            let menu = s.stage_ui.zoom_menu;
             let phase = match drag.phase {
                 DragPhase::Down => {
                     s.stage_ui.zoom_menu = false;
@@ -121,10 +122,19 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
                 DragPhase::Up if drag.cancelled() => Phase::Cancel,
                 DragPhase::Up => Phase::Up,
             };
-            s.session.pointer(phase, MouseButton::Left, [f64::from(drag.x), f64::from(drag.y)], Keys::default());
+            crate::perf::time("input.stage", || s.session.pointer(phase, MouseButton::Left, [f64::from(drag.x), f64::from(drag.y)], Keys::default()));
+            // The picture, its handles and the canvas follow in the compositor: the view runs only when something it
+            // draws changed (the pointer's shape, the zoom, the selection's panels).
+            if !menu && !s.changed() {
+                tx.live_only();
+            }
         })
-        .on_wheel(|s: &mut State, wheel: WheelEvent, _tx: &mut Tx| {
-            s.session.wheel(None, Some([f64::from(wheel.dx), f64::from(wheel.dy)]), [f64::from(wheel.x), f64::from(wheel.y)], keys(wheel.mods));
+        .on_wheel(|s: &mut State, wheel: WheelEvent, tx: &mut Tx| {
+            crate::perf::time("input.stage", || s.session.wheel(None, Some([f64::from(wheel.dx), f64::from(wheel.dy)]), [f64::from(wheel.x), f64::from(wheel.y)], keys(wheel.mods)));
+            // A pan moves only the picture: no view. A zoom changes the header's percentage, and runs it.
+            if !s.changed() {
+                tx.live_only();
+            }
             true
         });
     if stage.as_ref().and_then(|stage| stage.artboard()).is_none() {

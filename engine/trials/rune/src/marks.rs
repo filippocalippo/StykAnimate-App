@@ -15,6 +15,8 @@ pub struct Marks {
     bind: wgpu::BindGroup,
     instances: Option<(wgpu::Buffer, u64)>,
     count: u32,
+    /// What was last uploaded, and for which density and viewport: an unchanged frame writes nothing.
+    uploaded: (Vec<Mark>, f32, [f32; 2]),
 }
 
 /// One mark as the shader reads it: centre and radius in device pixels of the stage's viewport, the fill, the ring.
@@ -113,7 +115,7 @@ impl Marks {
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor { label: Some("styk.marks.view"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("styk.marks"), layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }] });
-        Marks { format, pipeline, layout, uniform, bind, instances: None, count: 0 }
+        Marks { format, pipeline, layout, uniform, bind, instances: None, count: 0, uploaded: (Vec::new(), 0.0, [0.0, 0.0]) }
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -124,6 +126,11 @@ impl Marks {
     /// viewport in device pixels. Call before the pass; the buffer only grows.
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, marks: &[Mark], scale: f32, size: [f32; 2]) {
         let _ = &self.layout;
+        // The handles are those of the picture on show: most frames draw the same ones again.
+        if self.uploaded.0.as_slice() == marks && self.uploaded.1 == scale && self.uploaded.2 == size {
+            return;
+        }
+        self.uploaded = (marks.to_vec(), scale, size);
         self.count = 0;
         if marks.is_empty() {
             return;

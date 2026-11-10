@@ -112,15 +112,17 @@ struct LaneKey {
 }
 
 /// A row's exposures, seams, selection, keys and hovered cell, as `_paintRow` draws them, in absolute frame
-/// coordinates (the container is moved by the scroll).
-fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option<(usize, usize)>, hover: Option<u32>, total: u32, p: &Palette) -> Shape {
+/// coordinates (the container is moved by the scroll): what lies under the selection, and what lies over it (the keys,
+/// the hovered cell, a lock's veil). The cell selected while nothing is chosen follows the playhead between the two
+/// (`cell`).
+fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option<(usize, usize)>, hover: Option<u32>, total: u32, p: &Palette) -> (Shape, Shape) {
     let mut shape = Shape::new();
     let lo = ticks.start as f32 * step - 8.0;
     let hi = (ticks.end + 1) as f32 * step + 8.0;
     // A hairline under every lane.
     shape = block(shape, lo, size - 1.0, hi - lo, 1.0, c(p.sheet_lane));
     if layer.folder {
-        return shape;
+        return (shape, Shape::new());
     }
     let (top, height) = cell_box(size);
     let color = match layer.kind {
@@ -172,6 +174,8 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
         shape = shape.fill_path(&rounded(x + 1.0, top, (width - 2.0).max(2.0), height, radius), c(p.sheet_cell_selected));
         shape = shape.stroke_path(&rounded(x, top - 2.0, width.max(2.0), height + 4.0, 7.0f32.min(width / 2.0)), 2.0, LineCap::Round, c(p.accent_line));
     }
+    let under = shape;
+    let mut shape = Shape::new();
     // Keys: ink dots at the start of their bar (Camera gold, Scene violet); blank keys and drawings hollow.
     let dot = 2.5f32.max((if size <= 24.0 { 3.5 } else { 4.5f32 }).min(step * 0.34));
     for e in &layer.exposures {
@@ -194,7 +198,20 @@ fn lane(layer: &Layer, size: f32, step: f32, ticks: Range<u32>, selected: Option
     if layer.locked {
         shape = block(shape, lo, 0.0, hi - lo, size, with_alpha(c(p.sheet_surface), 0.45));
     }
-    shape
+    (under, shape)
+}
+
+/// The cell selected while nothing is chosen (the active layer's, under the playhead): placed at the frame the view
+/// was built on, and moved with the playhead by its live offset.
+fn cell(at: f64, step: f32, size: f32, follow: &super::Follow, p: &Palette) -> El {
+    let (top, height) = cell_box(size);
+    let width = step.max(2.0);
+    let radius = 6.0f32.min(width / 2.0).min(height / 2.0);
+    let ring = 7.0f32.min(width / 2.0);
+    el().absolute(at as f32 * step, 0.0).size(width, size).live_offset(&follow.offset)
+        .child(el().absolute(1.0, top).size((width - 2.0).max(2.0), height).radius(radius).fill(c(p.sheet_cell_selected)))
+        // A 2-point ring centred on the outline, as the sheet strokes it: drawn inside a box one point larger.
+        .child(el().absolute(-1.0, top - 3.0).size(width + 2.0, height + 6.0).radius(ring + 1.0).border(2.0, c(p.accent_line)))
 }
 
 /// The grid past the animation's end: a quieter fill behind a clear end line.
@@ -649,15 +666,30 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
     // The hand is on the playhead, a range of cells, keys, a layer, a scrollbar or the zoom.
     let hand = matches!(s.timeline_ui.gesture, Gesture::Scrub | Gesture::Select | Gesture::Move { .. } | Gesture::Layer { .. } | Gesture::Bar { .. } | Gesture::Zoom);
     let active = model.active_layer.clone();
+    // The playhead, and the cell selected while nothing is chosen, are placed at this frame and follow it live.
+    super::placed(s);
+    let empty = matches!(model.selected, Selection::Empty);
+    let frame = model.tick.floor().max(0.0);
 
     let lane_el = |layer: &Layer, y: f32| {
         let size = g.row_size(layer.index) as f32;
-        let selected = selected_layers.iter().any(|id| *id == layer.id).then_some(span).flatten();
-        let hover_tick = hover.filter(|(row, _)| *row == layer.index).map(|(_, tick)| tick);
+        let chosen_row = selected_layers.iter().any(|id| *id == layer.id);
+        // The cell under the playhead is drawn by `cell`, so a lane does not change as the playhead moves.
+        let selected = if empty { None } else { chosen_row.then_some(span).flatten() };
+        let hover_tick = hover.filter(|(row, _)| *row == layer.index).map(|(_, tick)| tick).filter(|tick| !(empty && chosen_row && f64::from(*tick) == frame));
         let key = LaneKey { version: layer.version, ticks: (ticks.start, ticks.end), step: step.to_bits(), size: size as u32, selected, hover: hover_tick, moving: None, total };
         let width = (ticks.end + 2) as f32 * step;
-        let built = memo(format!("lane-{}", layer.id), key, || canvas(lane(layer, size, step, ticks.clone(), selected, hover_tick, total, p)).size(width, size));
-        el().key(format!("lane-at-{}", layer.id)).absolute(0.0, y).size(width, size).child(built)
+        let drawn = std::cell::OnceCell::new();
+        let shapes = || drawn.get_or_init(|| lane(layer, size, step, ticks.clone(), selected, hover_tick, total, p)).clone();
+        let under = memo(format!("lane-{}", layer.id), &key, || canvas(shapes().0).absolute(0.0, 0.0).size(width, size));
+        let over = memo(format!("lane-ink-{}", layer.id), &key, || canvas(shapes().1).absolute(0.0, 0.0).size(width, size));
+        let cell = (empty && chosen_row && !layer.folder).then(|| cell(frame, step, size, &s.timeline_ui.follow, p));
+        // A row without the live cell is drawn from a raster of itself while it does not change (`dock::group`).
+        let row = el().key(format!("lane-at-{}", layer.id)).absolute(0.0, y).size(width, size);
+        match cell {
+            Some(cell) => row.child(under).child(cell).child(over),
+            None => row.cache().child(under).child(over),
+        }
     };
     let label_el = |layer: &Layer, y: f32| {
         let size = g.row_size(layer.index) as f32;
@@ -689,6 +721,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         );
     let labels = el()
         .key("labels")
+        .cache()
         .absolute(0.0, top)
         .size(names, body_h)
         .clip_rounded(0.0)
@@ -740,7 +773,7 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
     // The ruler, the playback range and the onion markers over it, and the head of the layer list.
     let ruler_key = (ticks.start, ticks.end, step.to_bits(), total, ruler_h as u32);
     let ruler_el = memo("ruler-numbers", ruler_key, || ruler(total, step, &ticks, ruler_h, p));
-    let mut ruler_box = el().key("ruler").absolute(names, 0.0).size(grid_w, ruler_h).clip_rounded(0.0).fill(c(p.sheet_surface)).child(held(el().absolute(-sx, 0.0), hand).child(ruler_el));
+    let mut ruler_box = el().key("ruler").cache().absolute(names, 0.0).size(grid_w, ruler_h).clip_rounded(0.0).fill(c(p.sheet_surface)).child(held(el().absolute(-sx, 0.0), hand).child(ruler_el));
     if let Some((first, end)) = model.transport.range {
         let x0 = first as f32 * step - sx;
         let x1 = end as f32 * step - sx;
@@ -832,7 +865,8 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
         let number = (tick as i64 + 1).to_string();
         let tab_w = (number.len() as f32 * 7.0 + 8.0).max(30.0);
         sheet = sheet
-            .child(held(el().key("playhead-line").absolute(x - 0.75, (ruler_h - 20.0) / 2.0 + 10.0).size(1.5, (h - ruler_h / 2.0).max(0.0)).fill(line), hand))
+            // Placed at this frame; the live offset moves it with the playhead on every frame of playback and scrubbing.
+            .child(held(el().key("playhead-line").absolute(x - 0.75, (ruler_h - 20.0) / 2.0 + 10.0).size(1.5, (h - ruler_h / 2.0).max(0.0)).fill(line).live_offset(&s.timeline_ui.follow.offset), hand))
             .child(
                 held(el().key("playhead-tab")
                     .absolute(x - tab_w / 2.0, (ruler_h - 20.0) / 2.0)
@@ -841,7 +875,8 @@ pub fn body(s: &State, body: El, size: [f32; 2], p: &Palette) -> El {
                     .center()
                     .fill(tab)
                     .border(2.0, c(p.sheet_surface))
-                    .child(text(number).font(rune::TextStyle::new(11.0, 600.0).features("'tnum' 1")).color(c(p.sheet_playhead_ink))), hand),
+                    .live_offset(&s.timeline_ui.follow.offset)
+                    .child(text(number).live_text(&s.timeline_ui.follow.number).font(rune::TextStyle::new(11.0, 600.0).features("'tnum' 1")).color(c(p.sheet_playhead_ink))), hand),
             );
     }
     // The timing of keys being dragged, beside the playhead's tab ("12 → 14").
@@ -959,7 +994,15 @@ fn grid_drag(s: &mut State, drag: &mut Drag, tx: &mut Tx, names: f32) {
             s.timeline(CommandId::TimelineSelectCell, Payload::Cell { point: start, modifiers: Modifiers { extend: mods.shift, toggle: mods.cmd } });
         }
         DragPhase::Move => match s.timeline_ui.gesture.clone() {
-            Gesture::Scrub => s.timeline(CommandId::TimelineScrub, Payload::Scrub { phase: Phase::Move, x: point[0] }),
+            Gesture::Scrub => {
+                s.timeline(CommandId::TimelineScrub, Payload::Scrub { phase: Phase::Move, x: point[0] });
+                // The playhead, its number and the time follow live; the view runs only when something else changed
+                // (the sheet scrolled along, the playhead left the frames in view).
+                super::follow(s);
+                if !s.changed() {
+                    tx.live_only();
+                }
+            }
             Gesture::Select => {
                 // The range follows the pointer along the row the press began on.
                 let y = start[1];
