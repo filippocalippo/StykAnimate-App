@@ -559,10 +559,12 @@ fn wrapped_lookahead_moves_forward_and_a_smaller_budget_keeps_the_nearest() {
                 Status::Ready
             );
         }
+        // The third does not fit: refused by the budget, or, once a frame was measured, not asked for at all.
         assert!(matches!(
             status(&frames, Consumer::Playback(2)),
-            Status::Failed(Error::Budget { .. })
+            Status::Failed(Error::Budget { .. }) | Status::Pending
         ));
+        assert!(frames.wanted[Consumer::Playback(2).slot().unwrap()].is_none() || start == 2, "after the first round the lookahead asks for the two that fit");
     }
     frames.lookahead(1, 0..3, true, 3, charge, view).unwrap();
     drain(&frames);
@@ -1127,6 +1129,23 @@ fn frames_built_ahead_leave_a_worker_for_the_stage_and_the_next_frames() {
         assert_eq!(state.next_demand(3), Some(Consumer::Stage.slot().unwrap()), "the stage's demand is taken by the free worker");
         state.speculating = 0;
     }
+    frames.close();
+    while spawner.run_next() {}
+}
+
+/// The lookahead asks for no more frames than its budget holds at the size the document's frames are: a scene whose
+/// frames are large gets a shorter lookahead instead of frames built, refused and built again on every turn.
+#[test]
+fn the_lookahead_asks_for_no_more_frames_than_its_budget_holds() {
+    let source = document();
+    let (mut frames, spawner) = frames(source, Config::default());
+    let budget = 32 << 20;
+    assert_eq!(frames.lookahead(0, 0..100, false, LOOKAHEAD, budget, Arc::new(Inputs::default())).unwrap(), LOOKAHEAD, "before a frame was measured, the whole lookahead");
+    frames.shared.frame_bytes.store(4 << 20, Ordering::Relaxed);
+    assert_eq!(frames.lookahead(0, 0..100, false, LOOKAHEAD, budget, Arc::new(Inputs::default())).unwrap(), 8, "frames of 4 MiB: the eight a 32 MiB budget holds");
+    assert!(frames.wanted[Consumer::Playback(8).slot().unwrap()].is_none(), "the rest are cancelled");
+    frames.shared.frame_bytes.store(64 << 20, Ordering::Relaxed);
+    assert_eq!(frames.lookahead(0, 0..100, false, LOOKAHEAD, budget, Arc::new(Inputs::default())).unwrap(), 2, "never fewer than the next two");
     frames.close();
     while spawner.run_next() {}
 }
