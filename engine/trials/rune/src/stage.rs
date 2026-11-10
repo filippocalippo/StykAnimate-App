@@ -47,7 +47,9 @@ fn zoom_by(s: &mut State, factor: f64) {
 /// points.
 pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
     let stage = s.session.stage();
+    // The stage answers on the frame of the input: nothing inside it travels or fades on its own.
     let mut area = body
+        .instant_changes()
         .fill(c(p.surface_stage))
         .on_drag(|s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
             let phase = match drag.phase {
@@ -62,9 +64,7 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
             true
         });
     match stage.as_ref().and_then(|stage| stage.artboard()) {
-        Some([x, y, w, h]) => {
-            area = area.child(el().key("artboard").absolute(x as f32, y as f32).size(w as f32, h as f32).fill(Color::WHITE));
-        }
+        Some(_) => {}
         None => {
             area = area.child(col().absolute(0.0, 0.0).w_full().h_full().center().child(text("Opening the project…").font(BODY).color(c(p.text_3))));
         }

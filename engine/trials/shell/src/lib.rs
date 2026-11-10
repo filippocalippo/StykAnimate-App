@@ -150,9 +150,6 @@ impl Session {
         self.host.frame();
         if self.shown.is_none() && self.host.stage().is_some() {
             self.shown = Some(std::time::Instant::now());
-            if let Some(stage) = self.host.stage() {
-                stage.set_gestures(styk_core::stage::Gestures { scroll_zooms: false, smooth: false, reduced_motion: true });
-            }
             self.fit();
             if let Some(tick) = self.first.take() {
                 self.seek(tick);
