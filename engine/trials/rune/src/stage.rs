@@ -34,6 +34,9 @@ fn switch(s: &State, key: &str, icon: &str, words: &str, which: Switch, p: &Pale
 }
 
 pub fn header(s: &State, p: &Palette) -> El {
+    if crate::draw::active(s) {
+        return crate::draw::header(s, p);
+    }
     let stage = s.session.stage();
     let view = stage.as_ref().and_then(|stage| stage.view());
     let size = stage.as_ref().and_then(|stage| stage.canvas()).map(|[w, h]| format!("{w} × {h}")).unwrap_or_default();
@@ -104,6 +107,7 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
     let cursor = match stage.as_ref().map(|stage| stage.cursor()) {
         Some(Cursor::Grab) => Pointer::Grab,
         Some(Cursor::Grabbing) => Pointer::Grabbing,
+        _ if s.session.core().painting() => Pointer::Crosshair,
         _ => Pointer::Default,
     };
     // The stage answers on the frame of the input: nothing inside it travels or fades on its own.
@@ -133,8 +137,14 @@ pub fn body(s: &State, body: El, origin: [f32; 2], p: &Palette) -> El {
     // The picture, its backing and its handles, at their place in painter order: under the floating controls.
     area = area.child(effect(STAGE).key("stage-picture").absolute(0.0, 0.0).w_full().h_full());
 
-    // The tool rail, where the docking model puts it: the Animate tools of today's rail.
-    if let Some(rail) = s.session.core().dock().tool_rail() {
+    // The tool rail, where the docking model puts it: Draw's tools in Draw, else the Animate tools of today's rail.
+    if crate::draw::active(s) {
+        if let Some(rail) = s.session.core().dock().tool_rail() {
+            area = area.children(crate::draw::rail(s, [rail.x as f32 - origin[0], rail.y as f32 - origin[1]], [rail.w as f32, rail.h as f32], p));
+        }
+        let width = s.session.stage().and_then(|stage| stage.viewport()).map_or(800.0, |viewport| viewport.size[0] as f32);
+        area = area.children(crate::draw::hud(s, width, p)).children(crate::draw::presets_overlay(s, p));
+    } else if let Some(rail) = s.session.core().dock().tool_rail() {
         let tool = s.session.core().tool();
         let buttons: [(&str, &str, Option<Tool>, bool); 4] = [
             ("tool-add", "plus", None, true),

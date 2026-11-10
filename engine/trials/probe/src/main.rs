@@ -50,6 +50,8 @@ fn main() {
 
     // One turn of a front end's loop. Returns whether the picture on show answers the newest demand.
     let spent = std::cell::Cell::new([0.0f64; 4]);
+    // The pen case measures at the end of the render and takes the pause itself.
+    let no_pause = std::cell::Cell::new(false);
     let mut turn = |session: &mut Session| {
         let mut at = Instant::now();
         let mut lap = |slot: usize| {
@@ -76,6 +78,9 @@ fn main() {
             queue.submit([encoder.finish()]);
         }
         lap(2);
+        if no_pause.get() {
+            return;
+        }
         match pace {
             Some(ms) if pump => {
                 let until = Instant::now() + Duration::from_secs_f64(ms / 1000.0);
@@ -123,6 +128,11 @@ fn main() {
         let model = core.timeline().model();
         println!("timeline mode {:?} total {} fps {} rows {} first {} layers {:?}", model.mode, model.total, model.fps, model.row_count, model.first_row, model.layers.iter().map(|layer| (layer.index, text(core, &layer.name), layer.depth, layer.folder, layer.exposures.len())).collect::<Vec<_>>());
         println!("{:#?}", core.inspector().model());
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--pen") {
+        no_pause.set(true);
+        pen(&mut session, &mut turn, pace.unwrap_or(0.0));
         return;
     }
     let total = session.view().timeline.total.max(2);
@@ -408,6 +418,132 @@ fn main() {
         report(&format!("{name}: turns from a move to its picture on show"), &mut turns);
     }
 
+}
+
+/// The pen in the Draw workspace: strokes of pen samples at 240 Hz, pushed by a thread into the platform's input queue as
+/// the `WM_POINTER` source pushes them, while the loop turns at the display's pace. For each sample: the time from its
+/// push to the end of the turn whose ink holds it (the turn whose render pass draws it), and in turns; samples that
+/// never became ink are dropped. Then the time from the lift to the committed stroke's picture on show.
+fn pen(session: &mut Session, turn: &mut dyn FnMut(&mut Session), pace: f64) {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use trial_shell::core::services::input::{InputEvent, InputQueue, PenButtons, PenSample, Phase, SampleFlags, Tool, Valid};
+    session.host_mut().shell_event(trial_shell::core::shell::Event::Workspace(trial_shell::core::shell::workspace::Workspace::Draw));
+    let queue = InputQueue::new();
+    let progress = session.host().progress();
+    queue.set_waker(Arc::new(move || progress.notify()));
+    session.host_mut().core.set_pen_queue(queue.clone());
+    for _ in 0..30 {
+        turn(session);
+    }
+    session.take_notice();
+    // When each sample was pushed, by its time stamp.
+    let pushed: Arc<Mutex<HashMap<u64, (Instant, u64)>>> = Arc::default();
+    // Turns begun so far: a sample pushed while turn k ran (or after it) is on time when it is ink by the end of turn k + 1.
+    let begun = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (mut latency, mut turns, mut commit, mut work) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut sent, mut inked) = (0usize, 0usize);
+    for stroke in 0..6u32 {
+        let feeder = {
+            let (queue, pushed, begun) = (queue.clone(), pushed.clone(), begun.clone());
+            std::thread::spawn(move || {
+                let period = Duration::from_secs_f64(1.0 / 240.0);
+                let begin = Instant::now();
+                let count = 360u32;
+                for i in 0..=count {
+                    let at = begin + period * i;
+                    while Instant::now() < at {
+                        std::thread::sleep(Duration::from_micros(250));
+                    }
+                    let t = f64::from(i) / f64::from(count);
+                    let angle = t * std::f64::consts::TAU * 1.5 + f64::from(stroke);
+                    let x = 544.0 + (160.0 + 40.0 * f64::from(stroke)) * angle.cos() * (0.4 + 0.6 * t);
+                    let y = 282.0 + 160.0 * angle.sin() * (0.4 + 0.6 * t);
+                    let time_ns = started_ns(begin) + u64::from(stroke) * 10_000_000_000 + u64::from(i) * 4_166_667;
+                    let mut sample = PenSample::at(time_ns, 7, Tool::Pen, x, y);
+                    sample.phase = if i == 0 { Phase::Down } else if i == count { Phase::Up } else { Phase::Move };
+                    sample.buttons = if i == count { PenButtons::NONE } else { PenButtons::TIP };
+                    sample.pressure = if i == count { 0.0 } else { (0.3 + 0.6 * (t * std::f64::consts::PI).sin()) as f32 };
+                    sample.valid = Valid::PRESSURE.with(Valid::TILT);
+                    sample.flags = SampleFlags::NONE;
+                    pushed.lock().unwrap().insert(time_ns, (Instant::now(), begun.load(std::sync::atomic::Ordering::SeqCst)));
+                    queue.push(InputEvent::Sample(sample));
+                }
+                count as usize
+            })
+        };
+        let mut seen: HashMap<u64, ()> = HashMap::new();
+        let mut done_at = None;
+        loop {
+            begun.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let turn_start = Instant::now();
+            turn(session);
+            work.push(turn_start.elapsed().as_secs_f64() * 1000.0);
+            let now = Instant::now();
+            if let Some(ink) = session.core().draw().ink() {
+                for stroke_ink in &ink.strokes {
+                    for point in stroke_ink.paths.first().into_iter().flatten() {
+                        if seen.insert(point.time_ns, ()).is_none()
+                            && let Some((at, when)) = pushed.lock().unwrap().get(&point.time_ns).copied()
+                        {
+                            latency.push(now.duration_since(at).as_secs_f64() * 1000.0);
+                            turns.push((begun.load(std::sync::atomic::Ordering::SeqCst) - when) as f64);
+                        }
+                    }
+                }
+            }
+            // The display's pace: the rest of the refresh interval.
+            let until = turn_start + Duration::from_secs_f64(pace / 1000.0);
+            while Instant::now() < until {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            if feeder.is_finished() && done_at.is_none() {
+                done_at = Some(Instant::now());
+            }
+            if let Some(done) = done_at {
+                let draw = session.core().draw();
+                if !draw.busy() && draw.ink().is_none_or(|ink| ink.strokes.is_empty()) {
+                    commit.push(done.elapsed().as_secs_f64() * 1000.0);
+                    break;
+                }
+                if done.elapsed() > Duration::from_secs(20) {
+                    println!("pen: stroke {stroke} never reached the picture");
+                    break;
+                }
+            }
+        }
+        let count = feeder.join().unwrap_or(0);
+        sent += count;
+        inked += seen.len();
+        pushed.lock().unwrap().clear();
+    }
+    let late = turns.iter().filter(|t| **t > 1.0).count();
+    println!("pen: turns from a sample to its ink: {} by the next refresh, {late} later", turns.len() - late);
+    report("pen: turns from a sample to its ink", &mut turns);
+    let stats = session.core().draw().stats();
+    let undo = session.core().documents.active().and_then(|doc| doc.view().ok().map(|view| view.history.undo)).unwrap_or(0);
+    println!("pen at 240 Hz, a turn per {pace} ms: {sent} samples sent, {inked} inked, {} dropped; {} strokes committed, history depth {undo}", sent.saturating_sub(inked), stats.commits);
+    report_p99("pen: sample to its ink on show, ms", &mut latency, pace);
+    report("pen: a turn on the interface thread while drawing (render included), ms", &mut work);
+    report("pen: lift to the stroke's committed picture on show, ms", &mut commit);
+    println!("pen: last commit on the interface thread {:.2} ms, its cel encoded on the worker in {:.2} ms; samples the worker refused {}", stats.commit_ms, stats.encode_ms, stats.refused);
+}
+
+/// A sample's time stamp base: nanoseconds since the probe's process began, as a monotonic clock would give.
+fn started_ns(at: Instant) -> u64 {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    at.duration_since(*ORIGIN.get_or_init(Instant::now)).as_nanos() as u64 + 1_000_000_000
+}
+
+fn report_p99(name: &str, values: &mut [f64], pace: f64) {
+    if values.is_empty() {
+        println!("{name}: nothing measured");
+        return;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    let at = |q: f64| values[((values.len() - 1) as f64 * q).round() as usize];
+    let within = values.iter().filter(|v| **v <= pace + 0.5).count();
+    println!("{name}: median {:.2}, p95 {:.2}, p99 {:.2}, max {:.2}; {} of {} by the next refresh ({:.1}%)", at(0.5), at(0.95), at(0.99), at(1.0), within, values.len(), 100.0 * within as f64 / values.len() as f64);
 }
 
 fn report(name: &str, values: &mut [f64]) {

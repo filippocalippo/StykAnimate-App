@@ -86,6 +86,15 @@ pub enum Request {
     Fetch { tiles: Vec<(i64, i64)> },
     Snapshot { token: u64 },
     Ping { token: u64 },
+    /// From now on the document's session owns the history (the Draw workspace): an ended stroke is not kept for
+    /// [`Request::Undo`], it is answered with [`Reply::Encoded`] holding its changes and the cel's tile blob.
+    External,
+    /// Applies a pixel commit's changes, before (`after == false`, an undo) or after (a redo), without history, and answers
+    /// [`Reply::Changed`] then [`Reply::Encoded`] (with no changes).
+    Apply { changes: Arc<Vec<TileChange>>, after: bool },
+    /// A flood fill at cel pixel `(x, y)` (`floodTiles`), bounded by `bounds` (`[x, y, width, height]` in cel pixels): in
+    /// external mode answered like an ended stroke, by [`Reply::Encoded`] with `stroke: Some(id)` and the fill's changes.
+    Fill { id: u64, x: f64, y: f64, color: [f64; 4], tolerance: f64, expansion: f64, gap: f64, bounds: [i64; 4] },
     Shutdown,
     /// Holds the worker until released, so a test can queue work behind it.
     #[cfg(test)]
@@ -185,6 +194,12 @@ pub enum Reply {
     Failed { stroke: u64, message: String, restore: Vec<(i64, i64)>, stamp: u64 },
     Snapshot { token: u64, tiles: Vec<(i64, i64, Vec<u8>)> },
     Pong { token: u64 },
+    /// In external mode, after a stroke ended (`changes` holds its before and after tiles, `stroke` its id) or a change
+    /// was applied: the cel as the document publishes it. `blob` is the `styk_tiles` tile blob (PNG tiles, only the
+    /// changed ones encoded again), `bounds` the alpha bounds `[x, y, width, height]` of its pixels.
+    Encoded { stroke: Option<u64>, changes: Option<Arc<Vec<TileChange>>>, blob: Arc<[u8]>, bounds: Option<[i64; 4]>, encode_ms: f64 },
+    /// The cel could not be encoded (more tiles than a blob holds).
+    EncodeFailed { stroke: Option<u64>, message: String },
 }
 
 struct OpenStroke {
@@ -273,6 +288,16 @@ pub struct Worker {
 impl Worker {
     /// Starts the worker over a cel of `tiles` (empty for a blank cel) as a task of `spawner`; its timings are read from `clock`.
     pub fn spawn(tiles: Vec<(i64, i64, Vec<u8>)>, waker: Waker, clock: Arc<dyn Clock>, spawner: &dyn Spawner) -> Result<Worker, SpawnError> {
+        Worker::start(tiles, None, waker, clock, spawner)
+    }
+
+    /// Starts the worker over a published cel: `blob` (its `styk_tiles`) is decoded on the worker's own thread, before
+    /// any request is taken. A blob that does not decode starts an empty cel and answers [`Reply::EncodeFailed`].
+    pub fn spawn_cel(blob: Option<Arc<[u8]>>, waker: Waker, clock: Arc<dyn Clock>, spawner: &dyn Spawner) -> Result<Worker, SpawnError> {
+        Worker::start(Vec::new(), blob, waker, clock, spawner)
+    }
+
+    fn start(tiles: Vec<(i64, i64, Vec<u8>)>, blob: Option<Arc<[u8]>>, waker: Waker, clock: Arc<dyn Clock>, spawner: &dyn Spawner) -> Result<Worker, SpawnError> {
         let (requests, receiver) = channel();
         let (reply_sender, replies) = channel();
         let shared = Arc::new(Shared {
@@ -288,7 +313,7 @@ impl Worker {
         });
         let thread_shared = shared.clone();
         // The task is never joined: it ends when it sees the shutdown flag.
-        spawner.spawn("styk-drawing", Box::new(move || run(tiles, receiver, reply_sender, thread_shared, waker, clock)))?;
+        spawner.spawn("styk-drawing", Box::new(move || run(tiles, blob, receiver, reply_sender, thread_shared, waker, clock)))?;
         Ok(Worker { requests, replies: Mutex::new(replies), shared })
     }
 
@@ -511,18 +536,40 @@ struct State {
     tile_stamp: HashMap<(i64, i64), u64>,
     undo: Vec<Vec<TileChange>>,
     redo: Vec<Vec<TileChange>>,
+    /// The document's session keeps the history: nothing is kept in `undo` and `redo`.
+    external: bool,
+    /// The PNG of every tile of the cel, so a publication encodes only what changed.
+    encoded: HashMap<(i32, i32), Arc<[u8]>>,
+    encoder: styk_drawing::codec::TileEncoder,
     replies: Sender<Reply>,
     shared: Arc<Shared>,
     waker: Waker,
     clock: Arc<dyn Clock>,
 }
 
-fn run(tiles: Vec<(i64, i64, Vec<u8>)>, requests: Receiver<Request>, replies: Sender<Reply>, shared: Arc<Shared>, waker: Waker, clock: Arc<dyn Clock>) {
+fn run(tiles: Vec<(i64, i64, Vec<u8>)>, blob: Option<Arc<[u8]>>, requests: Receiver<Request>, replies: Sender<Reply>, shared: Arc<Shared>, waker: Waker, clock: Arc<dyn Clock>) {
     let mut cel = TileStore::new();
     for (tx, ty, pixels) in tiles {
         let _ = cel.set(tx, ty, Some(&pixels));
     }
-    let mut state = State { cel, engine: StrokeEngine::new(), current: None, seq: 0, stamp: 0, tile_stamp: HashMap::new(), undo: Vec::new(), redo: Vec::new(), replies, shared: shared.clone(), waker, clock };
+    // The published PNG of each tile is kept: a publication encodes only the tiles a change touched.
+    let mut encoded = HashMap::new();
+    if let Some(blob) = blob.filter(|blob| !blob.is_empty()) {
+        match styk_drawing::codec::decode_tile_blob(&blob, None, 1e12) {
+            Ok(decoded) => {
+                for tile in decoded {
+                    if cel.set(i64::from(tile.tx), i64::from(tile.ty), Some(&tile.pixels[..])).is_ok() && cel.has(i64::from(tile.tx), i64::from(tile.ty)) {
+                        encoded.insert((tile.tx, tile.ty), tile.png);
+                    }
+                }
+            }
+            Err(error) => {
+                let _ = replies.send(Reply::EncodeFailed { stroke: None, message: error.to_string() });
+                waker();
+            }
+        }
+    }
+    let mut state = State { cel, engine: StrokeEngine::new(), current: None, seq: 0, stamp: 0, tile_stamp: HashMap::new(), undo: Vec::new(), redo: Vec::new(), external: false, encoded, encoder: styk_drawing::codec::TileEncoder::new(), replies, shared: shared.clone(), waker, clock };
     while let Ok(first) = requests.recv() {
         // Everything that arrived while the last batch was drawn is one batch of samples.
         let mut batch = vec![first];
@@ -589,6 +636,30 @@ impl State {
                 self.reply(Reply::Snapshot { token, tiles });
             }
             Request::Ping { token } => self.reply(Reply::Pong { token }),
+            Request::External => self.external = true,
+            Request::Fill { id, x, y, color, tolerance, expansion, gap, bounds } => {
+                self.cancel_open_for_history();
+                let options = styk_drawing::fill::FillOptions { x, y, color, tolerance, expansion, gap, bounds: styk_drawing::tiles::Rect::new(bounds[0], bounds[1], bounds[2], bounds[3]), ..Default::default() };
+                match styk_drawing::fill::flood_tiles(&mut self.cel, &options) {
+                    Ok(changes) => {
+                        let keys: Vec<(i64, i64)> = changes.iter().map(|c| (c.tx as i64, c.ty as i64)).collect();
+                        let stamp = self.restamp(&keys);
+                        self.reply(Reply::Changed { tiles: keys, stamp });
+                        let changes = Arc::new(changes);
+                        self.publish(Some(id), Some(changes.clone()), &changes);
+                    }
+                    Err(error) => self.reply(Reply::EncodeFailed { stroke: Some(id), message: error.to_string() }),
+                }
+            }
+            Request::Apply { changes, after } => {
+                self.cancel_open_for_history();
+                if apply_tile_changes(&mut self.cel, &changes, after).is_ok() {
+                    let tiles: Vec<(i64, i64)> = changes.iter().map(|c| (c.tx as i64, c.ty as i64)).collect();
+                    let stamp = self.restamp(&tiles);
+                    self.reply(Reply::Changed { tiles, stamp });
+                    self.publish(None, None, &changes);
+                }
+            }
             #[cfg(test)]
             Request::Hold { release: hold, entered } => {
                 let (released, signal) = &*hold;
@@ -841,14 +912,52 @@ impl State {
                 }
                 let keys: Vec<(i64, i64)> = changes.iter().map(|c| (c.tx as i64, c.ty as i64)).collect();
                 self.restamp(&keys);
-                if !changes.is_empty() {
+                self.reply(Reply::Finished { stroke: id, changed_tiles, dabs: current.sink.dabs });
+                if self.external {
+                    let changes = Arc::new(changes);
+                    self.publish(Some(id), Some(changes.clone()), &changes);
+                } else if !changes.is_empty() {
                     self.undo.push(changes);
                     self.redo.clear();
                 }
-                self.reply(Reply::Finished { stroke: id, changed_tiles, dabs: current.sink.dabs });
             }
             Ok(None) => {}
             Err(error) => self.failed(id, error.to_string(), current.sink.seeded),
+        }
+    }
+
+    /// Encodes the tiles `changed` touched again (the rest come from the cache), assembles the cel's blob and answers
+    /// [`Reply::Encoded`]. Runs on this thread, never the interface's.
+    fn publish(&mut self, stroke: Option<u64>, changes: Option<Arc<Vec<TileChange>>>, changed: &[TileChange]) {
+        let started = self.clock.now();
+        if self.encoded.is_empty() {
+            // The first publication of this worker: every tile of the cel.
+            for tile in self.cel.iter() {
+                self.encoded.insert((tile.tx, tile.ty), self.encoder.encode(&tile.pixels[..]));
+            }
+        } else {
+            for change in changed {
+                let key = (change.tx, change.ty);
+                match self.cel.get(i64::from(key.0), i64::from(key.1)) {
+                    Some(tile) => {
+                        let png = self.encoder.encode(&tile.pixels[..]);
+                        self.encoded.insert(key, png);
+                    }
+                    None => {
+                        self.encoded.remove(&key);
+                    }
+                }
+            }
+        }
+        let mut tiles: Vec<styk_drawing::codec::EncodedTile> = self.encoded.iter().map(|(&(tx, ty), png)| styk_drawing::codec::EncodedTile { tx, ty, png: png.clone() }).collect();
+        tiles.sort_by_key(|tile| (tile.ty, tile.tx));
+        match styk_drawing::codec::assemble_tile_blob(&tiles) {
+            Ok(blob) => {
+                let bounds = self.cel.bounds().map(|r| [r.x, r.y, r.width, r.height]);
+                let encode_ms = self.clock.now().saturating_sub(started).as_secs_f64() * 1000.0;
+                self.reply(Reply::Encoded { stroke, changes, blob: blob.into(), bounds, encode_ms });
+            }
+            Err(error) => self.reply(Reply::EncodeFailed { stroke, message: error.to_string() }),
         }
     }
 

@@ -386,7 +386,7 @@ impl TileSync {
                 self.held.push(Held { upto, tiles });
                 self.release_held();
             }
-            Reply::Snapshot { .. } | Reply::Pong { .. } => {}
+            Reply::Snapshot { .. } | Reply::Pong { .. } | Reply::Encoded { .. } | Reply::EncodeFailed { .. } => {}
         }
     }
 

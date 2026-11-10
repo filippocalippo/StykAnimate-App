@@ -85,6 +85,8 @@ pub struct Core {
     library: crate::library::Panel,
     /// `QuitReady` waits for the Library's write in flight (`docs/native/recovery.md`).
     library_quit_held: bool,
+    /// The Draw workspace: its tools and tips, the stroke in progress and the pen's queue (`styk_core::drawing`).
+    draw: crate::drawing::Draw,
 }
 
 impl Default for Core {
@@ -111,6 +113,7 @@ impl Default for Core {
             color_picker: Default::default(), color_picker_model: None, palette_salt: 0, palette_store: None, palette_saved: 0,
             library: crate::library::Panel::default(),
             library_quit_held: false,
+            draw: crate::drawing::Draw::default(),
         }
     }
 }
@@ -144,6 +147,7 @@ impl Core {
         self.vfx.start(spawner.as_ref(), progress.wake())?;
         self.start_timeline(spawner.as_ref(), progress.wake())?;
         self.set_facts(Facts::start(spawner.as_ref(), progress.wake())?);
+        self.draw.start(spawner.clone(), clock.clone(), progress.wake());
         self.runtime = Some(Runtime { spawner, clock, progress, published: None }); Ok(())
     }
     /// Opening an output can wait for a device. The caller supplies the services; the core opens it on its worker.
@@ -175,6 +179,12 @@ impl Core {
     pub fn tools_pending(&self) -> bool { self.tools.as_ref().is_some_and(crate::tools::Tools::pending) }
     /// The rail's tool.
     pub fn tool(&self) -> crate::stage::Tool { self.tools.as_ref().map_or(crate::stage::Tool::Select, crate::tools::Tools::tool) }
+    /// The Draw workspace: its state, its quick bar and the ink of the strokes in progress.
+    pub fn draw(&self) -> &crate::drawing::Draw { &self.draw }
+    /// Gives the Draw workspace the platform's pen queue for the window (the front end attaches the source).
+    pub fn set_pen_queue(&mut self, queue: styk_services::input::InputQueue) { self.draw.set_queue(queue); }
+    /// Draw is the workspace and its tool paints: presses on the stage are strokes.
+    pub fn painting(&self) -> bool { self.dock.workspace() == crate::layout::Workspace::Draw && self.draw.paints() }
     pub fn timeline(&self) -> &crate::timeline::Panel { &self.timeline }
     pub fn settings(&self) -> &crate::settings::Settings { &self.settings }
     pub fn start_timeline(&mut self, spawner: &dyn styk_services::Spawner, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), styk_services::SpawnError> {
@@ -638,6 +648,12 @@ impl Core {
         if self.input_fenced() { return Vec::new(); }
         self.prune_stages();
         self.sync_stage();
+        // In Draw, Properties shows the tool's options; leaving Draw ends a stroke in progress (it keeps its ink).
+        let drawing = (self.dock.workspace() == crate::layout::Workspace::Draw).then(|| self.draw.studio().tool().icon());
+        if self.view.drawing() != drawing {
+            if drawing.is_none() { self.draw.finish(); }
+            self.view.set_drawing(drawing);
+        }
         // The handles over the stage follow the selection; they are made with the frame they are drawn over.
         if let (Some(stage), Some(doc)) = (self.stage(), self.documents.active()) && let Ok(selection) = doc.selection() {
             // Locked layers and the layer focus, as the pick reads them (`tools::query`): no handles where no press lands.
@@ -776,8 +792,10 @@ impl Core {
             }
             Command::KeyPressed { chord, repeat, prevented } => self.key_pressed(chord, repeat, prevented),
             Command::KeyReleased { key, cancelled } => self.key_released(&key, cancelled),
+            Command::Draw(event) => self.draw_event(event),
             Command::Blur => {
                 self.alt_graph = false;
+                self.draw.finish();
                 let releases: Vec<_> = self.shortcuts.release_all().collect();
                 let mut effects = Vec::new();
                 self.vfx.finish(&mut self.documents, &mut self.session, &mut effects);
@@ -918,7 +936,7 @@ impl Core {
         effects
     }
     fn activity(&self) -> crate::command_queue::Activity {
-        crate::command_queue::Activity { operation: self.documents.active().is_some_and(|d| d.view().is_err()), ..Default::default() }
+        crate::command_queue::Activity { operation: self.documents.active().is_some_and(|d| d.view().is_err()), stroke: self.draw.busy(), ..Default::default() }
     }
     fn key_pressed(&mut self, mut chord: crate::text_entry::Chord, repeat: bool, prevented: bool) -> Vec<Effect> {
         if chord.key == "AltRight" && chord.ctrl && chord.alt { self.alt_graph = true; }
@@ -934,9 +952,11 @@ impl Core {
             _ => Vec::new(),
         };
         let in_library = library.is_some();
+        // The Draw workspace's keys (B, E, G, L, U, [ ], 1–0, Shift+M, X) answer while it is the workspace.
+        let scopes = { let mut scopes = scopes; if self.dock.workspace() == crate::layout::Workspace::Draw && !in_library { scopes.insert(0, Scope::Drawing); } scopes };
         #[cfg(feature = "devtools")]
         let scopes = { let mut scopes = scopes; scopes.insert(0, Scope::Developer); scopes };
-        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
+        let pressed = self.shortcuts.press(&self.focus, &chord, &scopes, Input { repeat, prevented, composing: self.focus.composing(), blocked_by_overlay: self.overlays.top().is_some(), home: self.documents.active().is_none(), ..Default::default() }, |id| if in_library { id.info().shortcut.is_some_and(|key| key.scope == Scope::Library) } else { id.info().owner != Owner::NotYet || crate::drawing::studio::Studio::handles(id) || matches!(id, CommandId::SelectAll | CommandId::Cancel) || Self::stage_command(id, None, None).is_some() || matches!(id, CommandId::Zoom25 | CommandId::Zoom50 | CommandId::Zoom100 | CommandId::Zoom200) });
         match pressed {
             Press::Run(activation) => {
                 let invocation = crate::command_queue::Invocation::press(activation, self.documents.active().map(|d| d.id()));
@@ -1162,6 +1182,22 @@ impl Core {
         }
         let progress = matches!(event, crate::stage::Event::Progress | crate::stage::Event::Tick);
         let mut effects = Vec::new();
+        // Draw with a painting tool: presses on the canvas are strokes. The platform's queue carries pen, touch and mouse
+        // samples when a source is attached; without one the stage's own pointer is the mouse.
+        let painting = self.painting();
+        if matches!(event, crate::stage::Event::Progress) {
+            let queued = self.draw.take_queued(painting);
+            if !queued.is_empty() { effects.extend(self.draw_feed(&queued)); }
+            effects.extend(self.draw_poll());
+        }
+        if painting && let crate::stage::Event::Pointer(pointer) = &event
+            && pointer.button == crate::stage::input::Button::Left && self.space_origin.is_none() {
+            if !self.draw.has_queue() && let Some(viewport) = self.stage().and_then(|stage| stage.viewport()) {
+                let sample = self.draw.pointer_sample(pointer, &viewport);
+                effects.extend(self.draw_feed(&[sample]));
+            }
+            return effects;
+        }
         if let Some(stage) = self.stage() && let Ok(outcome) = stage.event(event) {
             for routed in outcome.routed {
                 let pointer = match routed {
@@ -1180,6 +1216,62 @@ impl Core {
             }
         }
         if progress { effects.extend(self.timeline_event(crate::timeline::Event::Wake { now: self.now })); }
+        effects
+    }
+
+    /// A view's event of the Draw workspace: a tool, a slider, a colour, a preset.
+    fn draw_event(&mut self, event: crate::drawing::studio::Event) -> Vec<Effect> {
+        if event == crate::drawing::studio::Event::NewLayer {
+            let mut effects = Vec::new();
+            if !self.finish_panels(&mut effects) || self.draw.busy() { effects.extend(self.defer(Command::Draw(event))); return effects; }
+            let Some(id) = self.documents.active().map(|d| d.id()) else { return effects };
+            match crate::answers::call(&mut self.documents, id, "createDrawingLayer", &[styk_doc::Value::Null], &mut self.session) {
+                Ok(layer) => {
+                    if let Some(layer) = layer.get("id").and_then(styk_doc::Value::as_str) {
+                        let _ = crate::answers::call(&mut self.documents, id, "setActiveLayer", &[styk_doc::Value::str(layer)], &mut self.session);
+                    }
+                    effects.push(Effect::RequestFrame);
+                }
+                Err(message) => effects.push(warn(message)),
+            }
+            return effects;
+        }
+        let tool = matches!(event, crate::drawing::studio::Event::Tool(_) | crate::drawing::studio::Event::Select(_) | crate::drawing::studio::Event::Shape(_));
+        if tool { self.draw.finish(); }
+        let pan = matches!(event, crate::drawing::studio::Event::Tool(crate::drawing::studio::Tool::Pan));
+        self.draw.studio_mut().handle(event, self.now);
+        if tool && let Some(stage) = self.stage() { drop(stage.event(crate::stage::Event::PanTool(pan))); }
+        Vec::new()
+    }
+
+    /// What a press of the Draw workspace needs of the stage now.
+    fn draw_stage(&self) -> Option<crate::drawing::Stage> {
+        let stage = self.stage()?;
+        let (viewport, view, canvas) = (stage.viewport()?, stage.view()?, stage.canvas()?);
+        let model = self.timeline.model();
+        let paintable = |layer: &crate::timeline::Layer| layer.drawing && !layer.hidden && !layer.locked;
+        let layer = model.layers.iter().find(|layer| layer.id == model.active_layer).map(|layer| (layer.id.clone(), paintable(layer)))
+            .or_else(|| (!model.active_layer.is_empty()).then(|| (model.active_layer.clone(), false)));
+        let fallback = model.layers.iter().find(|layer| paintable(layer)).map(|layer| (layer.id.clone(), self.presentation.label(&layer.name)));
+        let tick = self.documents.active().and_then(|document| document.view().ok().map(|view| view.tick)).unwrap_or(model.tick);
+        Some(crate::drawing::Stage { viewport, view, canvas, space_held: self.space_origin.is_some(), playing: self.timeline.playing(), tick, layer, fallback })
+    }
+
+    /// Feeds input samples to the stroke in progress (a press resolves its cel then).
+    pub fn draw_feed(&mut self, events: &[styk_services::input::InputEvent]) -> Vec<Effect> {
+        let Some(stage) = self.draw_stage() else { return Vec::new() };
+        let outcome = self.draw.feed(events, &stage, &mut self.documents, &mut self.session);
+        let mut effects: Vec<Effect> = outcome.notices.into_iter().map(warn).collect();
+        if outcome.committed { effects.push(Effect::RequestFrame); }
+        effects
+    }
+
+    /// The drawing worker's answers: a finished stroke goes into the document.
+    fn draw_poll(&mut self) -> Vec<Effect> {
+        let shown = self.stage().and_then(|stage| stage.shown_revision());
+        let outcome = self.draw.poll(&mut self.documents, &mut self.session, shown);
+        let mut effects: Vec<Effect> = outcome.notices.into_iter().map(warn).collect();
+        if outcome.committed { effects.push(Effect::RequestFrame); }
         effects
     }
 
@@ -1258,6 +1350,12 @@ impl Core {
 
     /// Routes a registry command to its owner, after the panels finish what they have open.
     fn run(&mut self, id: CommandId) -> Vec<Effect> {
+        // Draw's own commands (its tools, tip keys, colours, mirror) change only its state.
+        if let Some(changed) = self.draw.studio_mut().run(id, self.now) {
+            if changed { self.draw.finish(); }
+            return Vec::new();
+        }
+        if id == CommandId::Cancel && self.draw.discard() { return vec![Effect::RequestFrame]; }
         // The mark opens its menu at once, as today's `showMenu`: it finishes nothing, the command a row runs does.
         if id.info().owner == Owner::Menu { return self.open_mark_menu(); }
         if id == CommandId::Cancel && self.vfx.cancellable() { return self.vfx.cancel(&mut self.documents, &mut self.session); }
@@ -1311,7 +1409,11 @@ impl Core {
         let result = match id.info().owner {
             #[cfg(feature = "devtools")]
             Owner::Developer => return effects,
-            Owner::History => crate::history::run(&mut context, id),
+            Owner::History => {
+                // The pixels of the entry's drawing commits go with it (the session names them before it moves).
+                self.draw.replay(context.documents, id == CommandId::Redo);
+                crate::history::run(&mut context, id)
+            }
             Owner::Selection => crate::selection_actions::run(&mut context, id),
             Owner::Camera => crate::camera_actions::run(&mut context, id),
             Owner::ViewState => {
