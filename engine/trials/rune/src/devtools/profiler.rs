@@ -140,6 +140,22 @@ fn colour(name: &str, p: &Palette) -> Color {
 }
 
 pub fn view(s: &State, body: El, p: &Palette) -> El {
+    // Built again only when the capture, its reading or the recording's tenth of a second changes: a capture read can
+    // be thousands of bars, never rebuilt on a frame that did not change it.
+    let pr = &s.devtools.profiler;
+    let tenths = pr.since.map(|since| (since.elapsed().as_secs_f64() * 10.0) as u64);
+    let version = (
+        pr.profile.as_ref().map(|profile| Arc::as_ptr(profile) as usize),
+        pr.capture.as_ref().map(|capture| Arc::as_ptr(capture) as usize),
+        (pr.drain.is_some(), pr.stopping, pr.analysing.is_some(), tenths),
+        pr.error.as_deref(),
+        s.window[0].to_bits(),
+        crate::ui::look_key(s, p),
+    );
+    body.child(rune::memo::memo("dev-profiler-content", version, || content(s, p)))
+}
+
+fn content(s: &State, p: &Palette) -> El {
     let pr = &s.devtools.profiler;
     let recording = pr.drain.is_some();
     let status = if let Some(since) = pr.since.filter(|_| !pr.stopping) {
@@ -166,7 +182,7 @@ pub fn view(s: &State, body: El, p: &Palette) -> El {
     }
     let Some(profile) = &pr.profile else {
         content = content.child(text(words(s, "dev.profiler.noSummary")).font(SMALL).color(c(p.text_3)));
-        return body.child(content.absolute(0.0, 0.0).w_full().h_full().scroll(ScrollSpec { stick_bottom: false }));
+        return content.key("dev-profiler-scroll").absolute(0.0, 0.0).w_full().h_full().scroll(ScrollSpec { stick_bottom: false });
     };
     // The flame view: each thread a band of lanes, a span a bar from its start to its end.
     let width = (s.window[0] * 0.5).max(300.0);
@@ -224,5 +240,5 @@ pub fn view(s: &State, body: El, p: &Palette) -> El {
                 .children([named.mean, named.p95, named.max, named.total].map(|us| text(format!("{:.3}", us / 1000.0)).font(SMALL).color(c(p.text_2)).w(64.0))),
         );
     }
-    body.child(content.absolute(0.0, 0.0).w_full().h_full().scroll(ScrollSpec { stick_bottom: false }))
+    content.key("dev-profiler-scroll").absolute(0.0, 0.0).w_full().h_full().scroll(ScrollSpec { stick_bottom: false })
 }

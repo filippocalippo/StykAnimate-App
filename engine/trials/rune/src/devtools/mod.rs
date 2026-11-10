@@ -64,6 +64,8 @@ mod on {
         asked: Option<f64>,
         /// When the overlay's numbers were last brought up to date, and the numbers.
         refreshed: Option<Instant>,
+        /// Counts the overlay's refreshes: what the tools draw is built again only when it moves (`memo`).
+        pub(super) serial: u64,
         sampled: Option<Instant>,
         pub(super) summary: Summary,
         pub(super) build: Spread,
@@ -98,6 +100,7 @@ mod on {
                 shown: None,
                 asked: None,
                 refreshed: None,
+                serial: 0,
                 sampled: None,
                 summary: Summary::default(),
                 build: Spread::default(),
@@ -299,6 +302,7 @@ mod on {
         let due = s.devtools.refreshed.is_none_or(|at| at.elapsed() >= refresh);
         if due {
             s.devtools.refreshed = Some(Instant::now());
+            s.devtools.serial += 1;
             let now = s.devtools.now_ms();
             s.devtools.meter.budget = s.devtools.params.budget_ms() as f32;
             s.devtools.meter.freeze = s.devtools.params.freeze_ms() as f32;

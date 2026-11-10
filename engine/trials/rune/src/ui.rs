@@ -101,3 +101,9 @@ pub fn segmented(key: &str, labels: &[String], chosen: usize, cell: f32, height:
     });
     el().key(key).size(cell * labels.len() as f32 + 6.0, height).radius(height / 2.0).fill(c(p.control_soft)).child(thumb).child(row().absolute(3.0, 3.0).children(cells))
 }
+
+/// What every memoized subtree's words and colours depend on besides its own data: the theme and the language. Part of
+/// the version of each `memo` that draws catalogue words or palette colours.
+pub fn look_key(s: &State, p: &Palette) -> (usize, usize) {
+    (std::ptr::from_ref(p) as usize, s.session.core().presentation().locale().as_ptr() as usize)
+}

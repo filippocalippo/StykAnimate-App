@@ -52,6 +52,12 @@ fn value_text(value: &Value) -> String {
 }
 
 pub fn view(s: &State, body: El, p: &Palette) -> El {
+    // Read and drawn again when the overlay's numbers refresh (ten times a second), not on every run of the view.
+    let version = (s.devtools.serial, s.window[0].to_bits(), crate::ui::look_key(s, p));
+    body.child(rune::memo::memo("dev-state-list", version, || list(s, p)))
+}
+
+fn list(s: &State, p: &Palette) -> El {
     let snapshot = snapshot(s);
     let mut list = col().w_full().gap(12.0).padding(12.0);
     list = list.child(row().child(super::profiler::button("dev-state-export", "export", &words(s, "dev.export.state"), true, p).on_press_tx(|s: &mut State, tx: &mut Tx| super::export::state(s, tx))).child(rune::el().w(8.0)).child(super::profiler::button("dev-tree-export", "export", &words(s, "dev.export.tree"), true, p).on_press_tx(|s: &mut State, tx: &mut Tx| super::export::tree(s, tx))));
@@ -77,5 +83,5 @@ pub fn view(s: &State, body: El, p: &Palette) -> El {
             list = list.child(card);
         }
     }
-    body.child(list.absolute(0.0, 0.0).w_full().h_full().scroll(ScrollSpec { stick_bottom: false }))
+    list.key("dev-state-scroll").absolute(0.0, 0.0).w_full().h_full().scroll(ScrollSpec { stick_bottom: false })
 }

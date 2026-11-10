@@ -7,7 +7,8 @@
 use super::on::words;
 use crate::State;
 use crate::ui::{LABEL, SMALL, c, msg};
-use rune::{Color, El, col, el, row, text};
+use rune::shape::{LineCap, Shape};
+use rune::{Color, El, canvas, col, el, row, text};
 use std::hash::{Hash, Hasher};
 use trial_shell::core::dev_extension::meter::Spread;
 use trial_shell::core::i18n::Msg;
@@ -44,33 +45,30 @@ fn line(label: String, value: String, p: &Palette) -> El {
     col().gap(1.0).child(text(label).font(SMALL).color(c(p.text_3))).child(text(value).font(LABEL).color(c(p.text_1)))
 }
 
-pub fn view(s: &State, p: &Palette) -> Vec<El> {
-    let mut out = Vec::new();
-    let dock = s.session.core().dock();
-    let Some(stage) = dock.solution().stages.values().next().copied() else { return out };
+/// The overlay's card: the graph of the interface thread's turns and the numbers of the last refresh.
+fn card(s: &State, banner: bool, p: &Palette) -> El {
     let d = &s.devtools;
     let summary = &d.summary;
-    // The graph: one bar per turn, the newest at the right.
+    // The graph: one bar per turn, the newest at the right, and a mark under every late one, as one shape (bars
+    // drawn as segments: one instance each, no element of their own).
     let turns: Vec<f32> = d.meter.turns().map(|t| t.ms).collect();
     let shown = &turns[turns.len().saturating_sub(BARS)..];
-    let mut graph = el().key("dev-graph").size(BARS as f32 * 2.0, GRAPH_H).fill(c(p.surface_well)).radius(4.0);
+    let mut bars = Shape::new();
+    let mut marks = Shape::new();
     for (i, ms) in shown.iter().enumerate() {
         let (late, freeze) = d.meter.judge(*ms);
-        let h = (ms / SCALE_MS).min(1.0) * GRAPH_H;
+        let h = ((ms / SCALE_MS).min(1.0) * GRAPH_H).max(1.0);
         let ink = if freeze { c(p.danger_strong) } else if late { c(p.warning_text) } else { c(p.accent) };
-        let x = (BARS - shown.len() + i) as f32 * 2.0;
-        graph = graph.child(el().absolute(x, GRAPH_H - h.max(1.0)).size(1.5, h.max(1.0)).fill(ink));
-    }
-    // A mark under every late turn, so even a short one shows.
-    let mut marks = el().key("dev-late-marks").size(BARS as f32 * 2.0, 3.0);
-    for (i, ms) in shown.iter().enumerate() {
-        let (late, freeze) = d.meter.judge(*ms);
+        let x = (BARS - shown.len() + i) as f32 * 2.0 + 0.75;
+        bars = bars.line([x, GRAPH_H - h], [x, GRAPH_H], 1.5, LineCap::Butt, ink);
         if late {
-            marks = marks.child(el().absolute((BARS - shown.len() + i) as f32 * 2.0, 0.0).size(1.5, 3.0).fill(if freeze { c(p.danger_strong) } else { c(p.warning_text) }));
+            marks = marks.line([x, 0.0], [x, 3.0], 1.5, LineCap::Butt, if freeze { c(p.danger_strong) } else { c(p.warning_text) });
         }
     }
     let budget_y = GRAPH_H - (d.meter.budget / SCALE_MS).min(1.0) * GRAPH_H;
-    graph = graph.child(el().absolute(0.0, budget_y).size(BARS as f32 * 2.0, 1.0).fill(c(p.text_3).alpha(0.6)));
+    bars = bars.line([0.0, budget_y + 0.5], [BARS as f32 * 2.0, budget_y + 0.5], 1.0, LineCap::Butt, c(p.text_3).alpha(0.6));
+    let graph = el().key("dev-graph").size(BARS as f32 * 2.0, GRAPH_H).fill(c(p.surface_well)).radius(4.0).child(canvas(bars).absolute(0.0, 0.0).size(BARS as f32 * 2.0, GRAPH_H));
+    let marks = el().key("dev-late-marks").size(BARS as f32 * 2.0, 3.0).child(canvas(marks).absolute(0.0, 0.0).size(BARS as f32 * 2.0, 3.0));
 
     let measures = d.measures.as_ref();
     let paint_last = measures.and_then(|m| m.paint_ms).map_or_else(String::new, |ms| format!("  last {ms:.1} ms"));
@@ -96,11 +94,22 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
         .child(line(words(s, "dev.overlay.private"), msg(s, &Msg::new("dev.overlay.megabytes").with("value", format!("{:.0}", d.private_bytes as f64 / 1048576.0))), p))
         .child(text(format!("{}, {} dropped", msg(s, &Msg::new("dev.overlay.late").with("late", summary.late).with("freezes", summary.freezes)), summary.dropped)).font(SMALL).color(if summary.freezes > 0 { c(p.danger_text) } else if summary.late > 0 { c(p.warning_text) } else { c(p.text_3) }));
     // The freeze watchdog: the newest freeze, for three seconds.
-    if let Some((at, ms)) = summary.last_freeze
-        && d.now_ms() - at < 3000.0
-    {
+    if let (true, Some((_, ms))) = (banner, summary.last_freeze) {
         card = card.child(row().key("dev-freeze").h(26.0).px(10.0).items_center().radius(13.0).fill(c(p.danger_strong)).child(text(msg(s, &Msg::new("dev.overlay.freeze").with("ms", format!("{ms:.0}")))).font(LABEL).color(c(p.on_danger))));
     }
+    card
+}
+
+pub fn view(s: &State, p: &Palette) -> Vec<El> {
+    let mut out = Vec::new();
+    let dock = s.session.core().dock();
+    let Some(stage) = dock.solution().stages.values().next().copied() else { return out };
+    let d = &s.devtools;
+    // The card changes only when its numbers are brought up to date (`overlay.refresh_hz`, ten a second): between
+    // refreshes the view reuses it, so the tools cost the window nothing on the frames they do not change.
+    let banner = d.summary.last_freeze.is_some_and(|(at, _)| d.now_ms() - at < 3000.0);
+    let version = (d.serial, d.meter.budget.to_bits(), banner, crate::ui::look_key(s, p));
+    let card = rune::memo::memo("dev-overlay-card", version, || card(s, banner, p).cache());
     out.push(el().key("dev-overlay-place").absolute(stage.x as f32 + 12.0, stage.y as f32 + 12.0).child(card));
 
     // The element inspector: the element under the pointer, outlined, and what it is.
