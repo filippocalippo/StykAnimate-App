@@ -6,6 +6,7 @@ pub fn initialize_with(clock: std::sync::Arc<dyn styk_services::clock::Clock>) {
     let _ = styk_trace::clock::install(clock);
 }
 pub mod capture;
+pub mod profile;
 pub mod protocol;
 pub mod scenario;
 pub mod stats;

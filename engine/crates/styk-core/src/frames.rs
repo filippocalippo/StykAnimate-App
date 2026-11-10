@@ -1012,6 +1012,8 @@ impl Shared {
                 if request.key.tick >= f64::from(generation.playable_ticks()) {
                     return Err(Error::InvalidRequest);
                 }
+                #[cfg(feature = "devtools")]
+                let _trace = styk_trace::span!("frame.build");
                 let frame = builder.prepare(
                     &generation,
                     request.key.tick,

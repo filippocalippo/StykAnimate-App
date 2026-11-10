@@ -2,19 +2,26 @@
 pub use crate::commands::CommandId;
 use crate::{commands::Effect, i18n::Msg};
 
+/// The performance overlay's meter: the interface thread's turns, the stage's pictures, the freezes.
+#[path = "dev_extension_meter.rs"]
+pub mod meter;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Profiler,
     Logs,
     Parameters,
+    /// The application's state: documents, the timeline, the frame cache, the paint worker, memory and threads.
+    State,
 }
 impl Panel {
-    pub const ALL: [Self; 3] = [Self::Profiler, Self::Logs, Self::Parameters];
+    pub const ALL: [Self; 4] = [Self::Profiler, Self::Logs, Self::Parameters, Self::State];
     pub const fn id(self) -> &'static str {
         match self {
             Self::Profiler => "dev.profiler",
             Self::Logs => "dev.logs",
             Self::Parameters => "dev.parameters",
+            Self::State => "dev.state",
         }
     }
     /// The panel with this dock kind.
@@ -27,6 +34,7 @@ impl Panel {
             Self::Profiler => "activity",
             Self::Logs => "list",
             Self::Parameters => "sliders",
+            Self::State => "inspector",
         }
     }
 }
@@ -91,25 +99,34 @@ pub const PANELS: &[crate::layout::PanelSpec] = &[
     crate::layout::PanelSpec {
         kind: "dev.profiler",
         min: crate::layout::Size { w: 256., h: 160. },
-        pref: crate::layout::Size { w: 480., h: 300. },
+        pref: crate::layout::Size { w: 400., h: 300. },
         max: None,
         keep: 0,
-        home: crate::layout::Side::Bottom,
+        home: crate::layout::Side::Right,
         multi: 1,
     },
     crate::layout::PanelSpec {
         kind: "dev.logs",
         min: crate::layout::Size { w: 256., h: 160. },
-        pref: crate::layout::Size { w: 480., h: 300. },
+        pref: crate::layout::Size { w: 400., h: 300. },
         max: None,
         keep: 0,
-        home: crate::layout::Side::Bottom,
+        home: crate::layout::Side::Right,
         multi: 1,
     },
     crate::layout::PanelSpec {
         kind: "dev.parameters",
         min: crate::layout::Size { w: 256., h: 160. },
-        pref: crate::layout::Size { w: 320., h: 360. },
+        pref: crate::layout::Size { w: 400., h: 360. },
+        max: None,
+        keep: 0,
+        home: crate::layout::Side::Right,
+        multi: 1,
+    },
+    crate::layout::PanelSpec {
+        kind: "dev.state",
+        min: crate::layout::Size { w: 256., h: 160. },
+        pref: crate::layout::Size { w: 400., h: 360. },
         max: None,
         keep: 0,
         home: crate::layout::Side::Right,
@@ -151,6 +168,7 @@ pub mod ids {
             Panel::Profiler => 0,
             Panel::Logs => 1,
             Panel::Parameters => 2,
+            Panel::State => 3,
         };
         FocusId(BASE + index * PER_PANEL + slot.min(PER_PANEL - 1))
     }

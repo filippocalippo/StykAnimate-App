@@ -10,7 +10,20 @@ publish.workspace = true
 name = "styk-rune"
 path = "src/main.rs"
 
+[features]
+default = ["devtools"]
+# The developer tools (F12): the performance overlay, the profiler, logs, the state inspector and live parameters.
+# A shipping build turns it off and contains none of their code: `cargo build --release -p trial-rune --no-default-features`.
+devtools = ["styk-core/devtools", "styk-trace/enabled", "dep:styk-devtools-engine", "dep:serde_json"]
+
 [dependencies]
 trial-shell = { path = "../shell" }
+# The same packages trial-shell starts, named here for their features and the services the docking store uses.
+styk-core = { path = "../../crates/styk-core" }
+styk-platform = { path = "../../crates/styk-platform" }
+styk-services = { path = "../../crates/styk-services" }
+styk-trace = { path = "../../crates/styk-trace" }
+styk-devtools-engine = { path = "../../crates/styk-devtools-engine", optional = true }
+serde_json = { version = "1", optional = true }
 wgpu = { version = "30", default-features = false }
-rune = { git = "https://github.com/anomalyco/rune", rev = "2bc3179d08355a8bb08fa54b9025780fe848b8f6" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "2bc3179d08355a8bb08fa54b9025780fe848b8f6", features = ["native-file-dialog"] }

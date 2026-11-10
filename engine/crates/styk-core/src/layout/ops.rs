@@ -60,7 +60,17 @@ impl Layout {
             Operation::DeveloperOpen(panel) => {
                 let p = PanelId::new(panel.id());
                 if !self.panels().contains(&p) { self.closed.push(p.clone()); }
-                if self.closed.contains(&p) { self.restore(p)?; }
+                if self.closed.contains(&p) {
+                    // The developer panels share one group: one that opens while another shows joins it as a tab.
+                    let shared = self.groups().iter().find(|g| g.tabs.iter().any(|t| t.kind.starts_with("dev.") && *t != p)).map(|g| g.id);
+                    match shared.and_then(|id| self.group_mut(id)) {
+                        Some(group) => {
+                            group.tabs.push(p.clone());
+                            self.closed.retain(|c| *c != p);
+                        }
+                        None => self.restore(p)?,
+                    }
+                }
             }
             Operation::Move(p, z) => self.move_panel(p, z)?,
             Operation::MoveGroup(id, z) => {

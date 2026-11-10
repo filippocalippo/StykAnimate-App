@@ -71,6 +71,27 @@ struct Inner {
     calls: Vec<Call>,
 }
 
+/// The stage's own numbers, read by [`Surface::measures`].
+#[cfg(feature = "devtools")]
+#[derive(Clone, Debug)]
+pub struct Measures {
+    /// The frame scheduler's cache and queue.
+    pub frames: Option<frames::Stats>,
+    /// How long the picture on show took the paint worker, GPU completion included.
+    pub paint_ms: Option<f64>,
+    /// When the picture now being painted was asked for, on the stage's clock, in milliseconds.
+    pub asked: Option<f64>,
+    /// The stage's clock now, in milliseconds.
+    pub now: f64,
+    pub status: PaintStatus,
+    /// Whether the paint worker is running.
+    pub painter: bool,
+    pub quality: f64,
+    pub samples: u8,
+    /// What the picture on show was painted for: a new one shows when it changes.
+    pub shown: Option<super::PaintKey>,
+}
+
 impl Surface {
     /// `host` is composed by the document's owner (the frame scheduler, the injected spawner and clock); its scheduler
     /// wakes through `progress.wake()`, as do the painter and the input queue. The painter is created later, by
@@ -105,6 +126,38 @@ impl Surface {
                 calls: Vec::new(),
             }),
         }
+    }
+
+    /// What the stage and its frame scheduler measure, for the developer tools: one short `try_lock`, `None` while
+    /// another thread holds the stage. Nothing is measured for it: these are the numbers the owners keep anyway.
+    #[cfg(feature = "devtools")]
+    pub fn measures(&self) -> Option<Measures> {
+        self.with(|inner| Measures {
+            frames: inner.host.frames().stats(),
+            paint_ms: inner.painter.as_ref().and_then(|painter| painter.paint_ms()),
+            asked: inner.inflight,
+            now: inner.clock.now().as_secs_f64() * 1000.0,
+            status: inner.status.clone(),
+            painter: inner.painter.is_some(),
+            quality: inner.quality,
+            samples: inner.samples,
+            shown: inner.painter.as_ref().and_then(Painter::shown_key).cloned(),
+        })
+    }
+
+    /// The developer tools' live parameters: the picture's resolution and its multisampling, applied to the next
+    /// demand. Playback quality sets both again when it changes.
+    #[cfg(feature = "devtools")]
+    pub fn tune(&self, quality: Option<f64>, samples: Option<u8>) {
+        self.with(|inner| {
+            if let Some(quality) = quality.filter(|q| q.is_finite()) {
+                inner.quality = quality.clamp(0.25, 1.0);
+            }
+            if let Some(samples) = samples.filter(|s| matches!(s, 1 | 4)) {
+                inner.samples = samples;
+            }
+            inner.dirty = true;
+        });
     }
 
     fn with<R>(&self, run: impl FnOnce(&mut Inner) -> R) -> Option<R> {
