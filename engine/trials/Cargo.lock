@@ -5925,6 +5925,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "trial-probe"
+version = "0.1.0"
+dependencies = [
+ "pollster 0.4.0",
+ "trial-shell",
+ "wgpu",
+]
+
+[[package]]
 name = "trial-rune"
 version = "0.1.0"
 dependencies = [

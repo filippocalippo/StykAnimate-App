@@ -67,3 +67,38 @@ Floem (wgpu 22) and Xilem/Masonry (Vello 0.6, behind the engine's wgpu).
 (`timeline/panel.rs`, the last push). A front end that redraws on that effect never rests: both egui and Slint sat
 at 55 to 90 % of a core with nothing happening until `styk-host` stopped waking on it. The iced interface took the
 same effect as a reason to poll again. The request should be made only when the timeline changed the frame on show.
+
+## Why it feels slow: the core takes several drawn frames to show one (2026-11-10)
+
+The owner's first minutes with the trials: "PREPARING" on every scrub, frames arriving late, the timeline flickering
+while it plays. `engine/trials/probe` (`styk-probe`) measures the application with no toolkit at all: a real GPU
+device, an offscreen target, and the loop a front end runs (`--pace <ms>` waits a display refresh between turns).
+
+| On the sample file | As fast as the loop turns | A turn per 144 Hz refresh | A turn per 60 Hz refresh |
+| --- | --- | --- | --- |
+| One seek, to the picture on show | 6 ms | 33 ms (4 to 6 turns) | 74 ms (4 turns) |
+| The stage asked directly for a frame | | 22 ms (3 turns) | 52 ms (3 turns) |
+| Scrub, distinct frames shown per second | 209 | 24 | 15 |
+| Seeks sent one per turn that were refused | 239 of 240 | 239 of 240 | 239 of 240 |
+| Turns the timeline's layer list was empty while playing | | on every frame change | on every frame change |
+
+The work for a frame is about a millisecond; the engine is not the limit, and neither is a toolkit. The core is
+a chain of workers whose results are only picked up when the interface thread next turns, and a turn is a drawn
+frame:
+
+1. **A seek is a queued call on the document's exclusive worker** (`timeline/panel.rs`, `seek` and `flush_calls`):
+   call, republish, timeline projection, frame, paint, each a turn apart. A second seek while one is on its way is
+   refused with "Preparing" instead of replacing it (the scrub command does keep the newest target; the trials sent
+   seeks).
+2. **The stage needs three drawn frames for one picture** (`stage/surface.rs`, `stage/painter.rs`, `frames.rs`): the
+   demand is made at one `prepare`, the frame's result is collected at the next and handed to the paint worker, and
+   the picture is presented at the third. Turning the application between drawn frames (`--pump`) does not shorten
+   this: the hand-over is tied to `prepare`.
+3. **The timeline's model is emptied while its worker rebuilds it** (`timeline/panel.rs`, `refresh`): its rows vanish
+   for a turn on every playhead change. That is the flicker.
+
+What fixes it, in order of effect: the frame's result goes from the scheduler straight to the paint worker, so a
+picture is one drawn frame behind its demand; a scrub asks the stage for the frame at once (as playback does) and
+tells the document when it settles; the timeline keeps its last rows until the new ones arrive; a seek replaces the
+one before it. `styk-probe --pace 6.9` is the gate: one seek to picture within two turns, and a scrub showing a
+frame on nearly every turn.

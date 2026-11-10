@@ -1,0 +1,16 @@
+[package]
+name = "trial-probe"
+description = "Measures the application's own latency with no toolkit: how long a seek takes to reach the timeline and the stage."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "styk-probe"
+path = "src/main.rs"
+
+[dependencies]
+trial-shell = { path = "../shell" }
+wgpu = { version = "30" }
+pollster = "0.4"

@@ -181,6 +181,20 @@ impl Session {
         }
     }
 
+    /// Whether the picture on show answers the newest demand, and whether the timeline still waits for its worker.
+    pub fn stage_ready(&self) -> bool {
+        self.host.stage().is_some_and(|stage| stage.ready())
+    }
+
+    pub fn timeline_pending(&self) -> bool {
+        self.host.core.timeline().model().pending
+    }
+
+    /// The messages for the person since the last call, for a measurement that counts refusals.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
     /// Whether something still moves on its own (playback, an easing view): the front end keeps drawing.
     pub fn animating(&self) -> bool {
         self.host.core.timeline().playing() || self.host.stage().is_some_and(|stage| stage.moving())
@@ -230,6 +244,25 @@ impl Session {
     pub fn seek(&mut self, tick: f64) {
         let now = self.host.now();
         self.host.send(Command::Timeline(TimelineEvent::Action { id: CommandId::TimelineSeek, payload: Payload::Number(tick.max(0.0)), now }));
+    }
+
+    /// A scrub over the timeline: the core keeps only the newest target while one is on its way. `phase` is 0 to
+    /// begin, 1 to move and 2 to end.
+    pub fn scrub(&mut self, phase: u8, tick: f64) {
+        let now = self.host.now();
+        let geometry = &self.host.core.timeline().model().geometry;
+        let x = geometry.label_width - geometry.scroll_x + (tick.max(0.0) + 0.5) * geometry.tick_width;
+        let phase = match phase {
+            0 => styk_core::timeline::Phase::Begin,
+            1 => styk_core::timeline::Phase::Move,
+            _ => styk_core::timeline::Phase::End,
+        };
+        self.host.send(Command::Timeline(TimelineEvent::Action { id: CommandId::TimelineScrub, payload: Payload::Scrub { phase, x }, now }));
+    }
+
+    /// Asks the stage itself for a frame, past the timeline and the document: what playback does.
+    pub fn show_frame(&mut self, tick: f64) {
+        self.host.send(Command::Stage(StageEvent::Frame(tick)));
     }
 
     /// Play or pause.
