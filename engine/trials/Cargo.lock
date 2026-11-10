@@ -4092,6 +4092,7 @@ name = "trial-rune"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "serde_json",
  "styk-core",
  "styk-devtools-engine",
  "styk-platform",

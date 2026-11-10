@@ -56,7 +56,9 @@ pub fn view(s: &State, float: FloatId, frame: Rect, p: &Palette) -> El {
                 .absolute(x, y)
                 .size(gw.max(0.0), gh.max(0.0))
                 .cursor(cursor)
-                .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| {
+                .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
+                    // A float being moved or resized follows the pointer on its frame.
+                    tx.instant();
                     let [px, py] = drag.window_point().map(f64::from);
                     match drag.phase {
                         Phase::Down => s.dock(DockEvent::FloatPressed { float, grip, x: px, y: py }),

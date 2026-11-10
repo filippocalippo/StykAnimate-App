@@ -98,6 +98,7 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
                 .radius(look::RADIUS)
                 .fill(c(p.accent_soft).alpha(0.72))
                 .border(1.5, c(p.accent_line))
+                .instant_changes()
                 .center();
             if let Some(words) = &words {
                 let glyph = match drag.zone {
@@ -122,6 +123,7 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
                 .radius(14.0)
                 .center()
                 .fill(c(p.surface_raised))
+                .instant_changes()
                 .shadow(4.0, 14.0, Color::BLACK.alpha(0.4))
                 .child(text(name).font(SMALL).color(c(p.text_1))),
         );

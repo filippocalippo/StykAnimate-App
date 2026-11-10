@@ -28,6 +28,10 @@ pub fn view(s: &State, group: &TabGroup, rect: Rect, origin: (f64, f64), host: O
     let header_drag = move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
         let [x, y] = drag.window_point().map(f64::from);
         super::shift(s, tx);
+        // What the pointer steers follows it on its frame; the drop settles on the default springs.
+        if drag.phase != Phase::Up {
+            tx.instant();
+        }
         match (drag.phase, host) {
             (Phase::Down, Some(float)) => s.dock(DockEvent::FloatPressed { float, grip: trial_shell::core::dock::Grip::Move, x, y }),
             (Phase::Down, None) => s.dock(DockEvent::HeaderPressed { group: id, tab: None, x, y }),
@@ -132,6 +136,9 @@ fn tabs(s: &State, group: &TabGroup, origin: (f64, f64), w: f32, p: &Palette) ->
                 }
                 let [x, y] = drag.window_point().map(f64::from);
                 super::shift(s, tx);
+                if drag.phase != Phase::Up {
+                    tx.instant();
+                }
                 match drag.phase {
                     Phase::Down => s.dock(DockEvent::HeaderPressed { group: id, tab: Some(index), x, y }),
                     Phase::Move => s.dock(DockEvent::PointerMoved { x, y }),
@@ -183,6 +190,9 @@ pub fn strip(s: &State, group: &TabGroup, rect: Rect, p: &Palette) -> El {
                 .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
                     let [x, y] = drag.window_point().map(f64::from);
                     super::shift(s, tx);
+                    if drag.phase != Phase::Up {
+                        tx.instant();
+                    }
                     match drag.phase {
                         Phase::Down => s.dock(DockEvent::HeaderPressed { group: id, tab: Some(index), x, y }),
                         Phase::Move => s.dock(DockEvent::PointerMoved { x, y }),
@@ -215,13 +225,18 @@ pub fn divider(s: &State, divider: &Divider, offset: (f64, f64), p: &Palette) ->
         .center()
         .focusable(true)
         .child(el().size(if horizontal { 2.0 } else { 36.0 }, if horizontal { 36.0 } else { 2.0 }).radius(1.0).fill(if held { c(p.accent) } else { Color::TRANSPARENT }).hover(c(p.accent)))
-        .on_drag(move |s: &mut State, drag: &mut Drag, _tx: &mut Tx| match drag.phase {
-            Phase::Down => s.dock(DockEvent::DividerPressed { split, index }),
-            Phase::Move => s.dock(DockEvent::DividerMoved(f64::from(if horizontal { drag.dx } else { drag.dy }))),
-            Phase::Up if drag.cancelled() => s.dock(DockEvent::Escape),
-            Phase::Up => s.dock(DockEvent::DividerReleased),
+        .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| {
+            // A divider and the panels it resizes follow the pointer on its frame, the release too.
+            tx.instant();
+            match drag.phase {
+                Phase::Down => s.dock(DockEvent::DividerPressed { split, index }),
+                Phase::Move => s.dock(DockEvent::DividerMoved(f64::from(if horizontal { drag.dx } else { drag.dy }))),
+                Phase::Up if drag.cancelled() => s.dock(DockEvent::Escape),
+                Phase::Up => s.dock(DockEvent::DividerReleased),
+            }
         })
-        .on_key(move |s: &mut State, event: &KeyEvent, _tx: &mut Tx| {
+        .on_key(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
+            tx.instant();
             let shift = event.mods.shift;
             match (&event.key, horizontal) {
                 (Key::Left, true) | (Key::Up, false) => s.dock(DockEvent::DividerStep { split, index, direction: -1, shift }),

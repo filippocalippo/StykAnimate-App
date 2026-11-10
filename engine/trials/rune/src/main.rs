@@ -127,6 +127,8 @@ impl Wake for Wake0 {
 }
 
 fn init() -> State {
+    // The developer tools' trace clock, before any instrumented worker starts (nothing without the feature).
+    devtools::initialize();
     let launch = Launch::from_env();
     let session = Session::start(&launch).expect("the application starts");
     let headless = std::env::args().any(|arg| matches!(arg.as_str(), "--snap" | "--script" | "--tree" | "--trace"));
@@ -142,6 +144,8 @@ fn poll(s: &mut State, _seconds: f64, tx: &mut Tx) -> bool {
     if s.headless {
         std::thread::sleep(std::time::Duration::from_millis(12));
     }
+    // After the headless pause: the turn measured is the interface thread's own work.
+    devtools::begin(s);
     let waker = s.waker.clone();
     let woken = s.session.woken(&waker);
     // The docking model and the timeline are told their sizes here, from what was drawn: no layout callback stands
@@ -257,6 +261,7 @@ impl Compositor<State> for Stage {
         }
         self.animating = rt.state.session.animating();
         let clear = rt.clear_color();
+        let span = devtools::render_span(&rt.state);
         f.ui.prepare(device, queue, &mut rt.text.atlas, &rt.instances, size);
         f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
             if site.mark != STAGE {
@@ -272,6 +277,8 @@ impl Compositor<State> for Stage {
                 surface.present(pass);
             }
         });
+        drop(span);
+        devtools::rendered(f.rt);
     }
 }
 
