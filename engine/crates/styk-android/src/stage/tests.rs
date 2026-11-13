@@ -212,7 +212,7 @@ fn nothing_able_to_draw_is_a_failure_the_host_reads() {
 }
 
 /// The repository documents `styk-raster`'s GPU parity test compares, at its ticks and sizes.
-const CASES: [(&str, &str, u32, [u32; 2]); 7] = [
+const CASES: [(&str, &str, u32, [u32; 2]); 8] = [
     ("engine/crates/styk-eval/tests/fixtures/spatial/mesh-instances.json", "json", 1, [512, 288]),
     ("engine/crates/styk-eval/tests/fixtures/drawlist/outlined-text.json", "json", 0, [320, 160]),
     ("engine/crates/styk-eval/tests/fixtures/generators/smoke.json", "json", 12, [512, 288]),
@@ -220,6 +220,8 @@ const CASES: [(&str, &str, u32, [u32; 2]); 7] = [
     ("engine/crates/styk-eval/tests/fixtures/generators/explosions.json", "json", 6, [512, 288]),
     ("engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", "json", 0, [96, 54]),
     ("engine/tests/containers/project-images.styk", "styk", 0, [320, 180]),
+    // A phone's portrait surface (a Galaxy A26: 1080 × 2340), the canvas letterboxed in it.
+    ("engine/crates/styk-eval/tests/fixtures/spatial/mesh-instances.json", "json", 1, [1080, 2340]),
 ];
 
 #[test]
@@ -312,4 +314,28 @@ fn a_detached_stage_keeps_its_device_until_trimmed() {
     check_picture(&again, &shown);
     assert!(stage.close(WAIT));
     assert_eq!(live(), Live::default(), "a closed stage holds nothing");
+}
+
+/// Found on the phone (13 November): with the canvas letterboxed in a portrait surface, the GPU renderer and the CPU
+/// rasterizer disagree about the background picture of `project-images.styk`, which lies partly outside the canvas: the GPU
+/// draws a 108 × 32 strip of it inside the canvas's top-right corner, the CPU draws nothing (2,516 solid pixels on an RTX 4070
+/// SUPER, 2,523 on a Mali-G68, the same on Vulkan and GLES). At a framing that fills the surface (320 × 180) both draw
+/// nothing there. The difference is between `styk-render` and `styk-raster`, whatever the device: it is reported to their
+/// owners and not fixed here. Run it with `--ignored` to see it.
+#[test]
+#[ignore = "a difference between styk-render and styk-raster, reported to their owners (docs/ANDROID.md, \"What is left\")"]
+fn a_background_picture_partly_outside_a_letterboxed_canvas_draws_the_same_on_both_renderers() {
+    let _serial = serial();
+    if adapter_for(Backend::Vulkan).is_err() {
+        gpu::missing("the renderers' comparison");
+        return;
+    }
+    let (stage, shown) = stage(&[Backend::Vulkan]);
+    let (window, posted) = memory_window();
+    stage.attach(window, [1080, 2340]).unwrap();
+    let document = fixture("engine/tests/containers/project-images.styk", "styk");
+    stage.update(move |painter| painter.show(document, 0)).unwrap();
+    stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some());
+    check_picture(&posted, &shown);
+    assert!(stage.close(WAIT));
 }

@@ -93,10 +93,13 @@ class StykStage @JvmOverloads constructor(
     /**
      * Compares a picture read back from the surface (`Bitmap.getPixels`, `width × height` ARGB words) with the CPU
      * rasterizer's picture of the frame the stage drew last. Draws on the CPU on the calling thread: not the main thread.
+     * When it fails and [dump] names a path in the app's own storage, both pictures are written beside it
+     * (`<dump>-surface.pam`, `<dump>-cpu.pam`) for a person to look at.
      */
-    fun compareWithCpu(argb: IntArray, width: Int, height: Int): Parity {
+    @JvmOverloads
+    fun compareWithCpu(argb: IntArray, width: Int, height: Int, dump: String? = null): Parity {
         Threads.requireBackground("Comparing with the CPU's picture")
-        return Parity.fromNative(NativeBridge.stageCompare(handle(), argb, width, height))
+        return Parity.fromNative(NativeBridge.stageCompare(handle(), argb, width, height, dump))
     }
 
     /** Releases the graphics device if no surface is attached: for `onTrimMemory`. The next attach makes one again. */

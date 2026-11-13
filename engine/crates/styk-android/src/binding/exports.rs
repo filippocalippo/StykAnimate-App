@@ -256,8 +256,9 @@ extern "system" fn stage_test_panic<'local>(mut env: JNIEnv<'local>, _: JClass<'
 
 /// The picture read back from the surface (`Bitmap.getPixels`: ARGB words, unpremultiplied) against the CPU rasterizer's
 /// picture of the draw list the stage drew last, by D13: solid pixels, mean, raw mean, largest difference, 1 when it
-/// passes, the tick shown.
-extern "system" fn stage_compare<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, argb: JIntArray<'local>, width: jint, height: jint) -> jdoubleArray {
+/// passes, the tick shown. When it fails and `dump` names a path, both pictures are written beside it for a person to look
+/// at (`<dump>-surface.pam`, `<dump>-cpu.pam`: a header and RGBA rows), in a folder of the app's own.
+extern "system" fn stage_compare<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, argb: JIntArray<'local>, width: jint, height: jint, dump: JString<'local>) -> jdoubleArray {
     call(&mut env, std::ptr::null_mut(), |env| {
         let object = STAGES.get(id(handle)?)?;
         let shown = object.shown.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or_else(|| Failure::error("the stage has shown no document's frame"))?;
@@ -273,6 +274,14 @@ extern "system" fn stage_compare<'local>(mut env: JNIEnv<'local>, _: JClass<'loc
         }).collect();
         let reference = cpu_picture(&shown);
         let difference = parity::compare(&rgba, &reference, width, height)?;
+        if !difference.passes() && !dump.is_null() {
+            let prefix = string(env, &dump)?;
+            for (name, pixels) in [("surface", &rgba), ("cpu", &reference)] {
+                let mut file = format!("P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n").into_bytes();
+                file.extend_from_slice(pixels);
+                std::fs::write(format!("{prefix}-{name}.pam"), file).map_err(|e| Failure::Error(format!("the picture could not be written beside {prefix}: {e}")))?;
+            }
+        }
         double_array(env, &[difference.solid as f64, difference.mean, difference.raw, difference.max as f64, if difference.passes() { 1.0 } else { 0.0 }, shown.tick as f64])
     })
 }
@@ -308,7 +317,7 @@ const METHODS: [(&str, &str); 21] = [
     ("stageTrim", "(J)V"),
     ("stageTestLoseDevice", "(J)V"),
     ("stageTestPanic", "(J)V"),
-    ("stageCompare", "(J[III)[D"),
+    ("stageCompare", "(J[IIILjava/lang/String;)[D"),
     ("stageRelease", "(J)V"),
 ];
 

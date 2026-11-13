@@ -5,6 +5,9 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+// The ABIs packaged: both by default; `-Pstyk.abis=arm64-v8a` for a run on one phone (scripts/android.mjs test does).
+val abis = providers.gradleProperty("styk.abis").orNull?.split(",")?.map(String::trim)?.filter(String::isNotEmpty) ?: listOf("arm64-v8a", "x86_64")
+
 android {
     namespace = "com.stykanimate.engine"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -14,6 +17,7 @@ android {
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
+        ndk { abiFilters += abis }
     }
 
     // libstyk_android.so for each ABI, built by `npm run android:engine` (git-ignored, under engine/target).
@@ -47,7 +51,7 @@ tasks.withType<Test>().configureEach {
 }
 
 // Packaging without the engine would give an app that fails at its first call: say what to run instead.
-val engineLibraries = listOf("arm64-v8a", "x86_64").map { rootProject.file("../engine/target/android/jniLibs/$it/libstyk_android.so") }
+val engineLibraries = abis.map { rootProject.file("../engine/target/android/jniLibs/$it/libstyk_android.so") }
 val checkEngineLibraries by tasks.registering {
     val libraries = engineLibraries
     inputs.files(libraries.filter { it.exists() })

@@ -5,8 +5,10 @@
  *   node scripts/android.mjs build [--skip-engine]             the library, the binding for this computer's JVM, then the Gradle project:
  *                                                               the debug library and test host, the instrumented tests' package and the
  *                                                               JVM tests, which call the binding (npm run android:build)
- *   node scripts/android.mjs test [--serial ID] [--repeat N] [--keep] [--gpu MODE] [--skip-build]
- *                                                               the instrumented tests on a device (npm run android:test)
+ *   node scripts/android.mjs test [--serial ID] [--repeat N] [--keep] [--gpu MODE] [--skip-build | --skip-engine] [--tests CLASS]
+ *                                                               the instrumented tests on a device (npm run android:test): the library
+ *                                                               built and packaged for the device's ABI only; --skip-engine packages the
+ *                                                               library already built; --tests runs one class (or class#method)
  *   node scripts/android.mjs gradle TASK…                       the project's Gradle wrapper, with the SDK set
  *
  * Needs the Android SDK (ANDROID_HOME or ANDROID_SDK_ROOT) with the NDK this file reads from android/gradle/libs.versions.toml
@@ -20,7 +22,9 @@
  *
  * The tests: a device given by --serial (or ANDROID_SERIAL), else an emulator this script starts without a window from an AVD
  * of its own (android/.emulator/), on port 5584, and stops afterwards (--keep leaves it running for the next run, which uses
- * it again). It never touches a device or emulator it did not start or was not given.
+ * it again). It never touches a device or emulator it did not start or was not given. On the device it changes four global
+ * settings for the run (animations off, the screen kept on while on the cable) and puts back the values it found when the run
+ * ends, fails or is interrupted; it never wakes or unlocks a device, and says so when the screen is off or locked.
  */
 import {spawn, spawnSync} from 'node:child_process';
 import {copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync} from 'node:fs';
@@ -53,9 +57,11 @@ export const TARGETS = {
 /** Google Play's page size: every LOAD segment of the library is aligned to it. */
 const PAGE = 16384;
 
+/** A failure the script reports in one sentence. It is thrown, never an exit: what a run changed on a device is put back first. */
+class Refusal extends Error {}
+
 function fail(message) {
-  console.error(`android: ${message}`);
-  process.exit(1);
+  throw new Refusal(message);
 }
 
 function run(command, args, options = {}) {
@@ -312,16 +318,49 @@ function stopEmulator(pid) {
   console.log(`android: stopped the emulator it started (process ${pid})`);
 }
 
+/** The test app's own external storage, where a failing comparison leaves its pictures (no permission needed to read it). */
+const TEST_STORAGE = '/sdcard/Android/data/com.stykanimate.shell/files';
+
+/** The settings a test run changes, in the order it sets them, and what it sets them to for the run. */
+const RUN_SETTINGS = [
+  // Animations off: the lifecycle tests wait for states, not for transitions.
+  ['window_animation_scale', '0'],
+  ['transition_animation_scale', '0'],
+  ['animator_duration_scale', '0'],
+  // The screen stays on while the phone is on the cable (AC, USB and wireless), so a long run is not cut by the screen
+  // going off, which would destroy the stage's surface under the tests.
+  ['stay_on_while_plugged_in', '7'],
+];
+
+function setting(device, name) {
+  const value = adb(device, ['shell', 'settings', 'get', 'global', name])?.stdout.trim();
+  return value === undefined || value === '' || value === 'null' ? null : value;
+}
+
+/** Puts back what the run found: a value, or no value at all (`settings delete`). */
+function restoreSettings(device, saved) {
+  for (const [name, value] of saved) {
+    if (value === null) adb(device, ['shell', 'settings', 'delete', 'global', name]);
+    else adb(device, ['shell', 'settings', 'put', 'global', name, value]);
+  }
+  const now = saved.map(([name]) => `${name}=${setting(device, name) ?? 'unset'}`);
+  console.log(`android: the device's settings are back: ${now.join(', ')}`);
+}
+
+/** Whether the screen is on and unlocked, which the activity tests need. Read only: the script never wakes or unlocks a device. */
+function screenReady(device) {
+  const power = adb(device, ['shell', 'dumpsys', 'power'])?.stdout ?? '';
+  const awake = /mWakefulness=Awake/.test(power);
+  const window = adb(device, ['shell', 'dumpsys', 'window'])?.stdout ?? '';
+  const locked = /mDreamingLockscreen=true|isKeyguardShowing=true|mShowingLockscreen=true|KeyguardShowing=true/.test(window);
+  return {awake, locked};
+}
+
 async function testOnDevice() {
   const serial = option('--serial') ?? process.env.ANDROID_SERIAL;
   const repeat = Number(option('--repeat') ?? 1);
   const keep = process.argv.includes('--keep');
   const gpu = option('--gpu') ?? 'swiftshader_indirect';
-  await testDocuments();
-  if (!process.argv.includes('--skip-build')) {
-    buildEngine(chosenAbis());
-    gradle(['--console=plain', ':shell:assembleDebug', ':shell:assembleDebugAndroidTest']);
-  }
   let device = serial;
   let started = null;
   if (device) {
@@ -338,19 +377,54 @@ async function testOnDevice() {
     device = EMULATOR_SERIAL;
   }
   try {
-    // Animations off: the lifecycle tests wait for states, not for transitions.
-    for (const setting of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) adb(device, ['shell', 'settings', 'put', 'global', setting, '0']);
+    // Only the device's own ABI is built and packaged (a phone: arm64-v8a).
+    const abi = adb(device, ['shell', 'getprop', 'ro.product.cpu.abi'])?.stdout.trim();
+    if (!TARGETS[abi]) fail(`${device} runs ${abi || 'an unknown ABI'}, which this build does not make (${Object.keys(TARGETS).join(', ')}).`);
+    await testDocuments();
+    if (!process.argv.includes('--skip-build')) {
+      if (!process.argv.includes('--skip-engine')) buildEngine([abi]);
+      gradle(['--console=plain', `-Pstyk.abis=${abi}`, ':shell:assembleDebug', ':shell:assembleDebugAndroidTest']);
+    }
+    const {awake, locked} = screenReady(device);
+    if (!awake || locked) fail(`${device}'s screen is ${awake ? 'locked' : 'off'}: the stage's tests need it on and unlocked. Wake and unlock it, then run again (the script never does it itself).`);
     const board = adb(device, ['shell', 'getprop', 'ro.product.model'])?.stdout.trim();
+    const release = adb(device, ['shell', 'getprop', 'ro.build.version.release'])?.stdout.trim();
     const renderer = adb(device, ['shell', 'getprop', 'ro.hardware.egl'])?.stdout.trim();
-    console.log(`android: testing on ${device} (${board}${started ? `, emulator -gpu ${gpu}` : ''}${renderer ? `, EGL ${renderer}` : ''})`);
-    for (let round = 1; round <= repeat; round++) {
-      adb(device, ['logcat', '-c']);
-      console.log(`android: instrumented tests, round ${round} of ${repeat}`);
-      gradle(['--console=plain', ':shell:connectedDebugAndroidTest'], {ANDROID_SERIAL: device});
-      const measured = adb(device, ['logcat', '-d', '-s', 'StykMeasure:I'])?.stdout ?? '';
-      const lines = measured.split(/\r?\n/).filter(line => line.includes('StykMeasure'));
-      writeFileSync(path.join(androidDir, 'shell', 'build', `measurements-${round}.txt`), lines.join('\n') + '\n');
-      for (const line of lines) console.log(`  ${line.slice(line.indexOf('StykMeasure'))}`);
+    console.log(`android: testing on ${device} (${board}, Android ${release}, ${abi}${started ? `, emulator -gpu ${gpu}` : ''}${renderer ? `, EGL ${renderer}` : ''})`);
+    const saved = RUN_SETTINGS.map(([name]) => [name, setting(device, name)]);
+    // Put back also when the run is interrupted (Ctrl+C, a killed job), not only when it ends.
+    const interrupted = signal => {
+      restoreSettings(device, saved);
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    };
+    process.once('SIGINT', interrupted);
+    process.once('SIGTERM', interrupted);
+    try {
+      for (const [name, value] of RUN_SETTINGS) adb(device, ['shell', 'settings', 'put', 'global', name, value]);
+      for (let round = 1; round <= repeat; round++) {
+        adb(device, ['logcat', '-c']);
+        console.log(`android: instrumented tests, round ${round} of ${repeat}`);
+        const filter = option('--tests');
+        // The packages stay installed until the pictures a failing comparison left are taken (they live in the test
+        // app's own storage); the script uninstalls them itself below.
+        const instrument = () => gradle(['--console=plain', `-Pstyk.abis=${abi}`, '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true', ':shell:connectedDebugAndroidTest', ...(filter ? [`-Pandroid.testInstrumentationRunnerArguments.class=${filter}`] : [])], {ANDROID_SERIAL: device});
+        try {
+          instrument();
+        } finally {
+          const measured = adb(device, ['logcat', '-d', '-s', 'StykMeasure:I'])?.stdout ?? '';
+          const lines = measured.split(/\r?\n/).filter(line => line.includes('StykMeasure'));
+          writeFileSync(path.join(androidDir, 'shell', 'build', `measurements-${round}.txt`), lines.join('\n') + '\n');
+          for (const line of lines) console.log(`  ${line.slice(line.indexOf('StykMeasure'))}`);
+          const pictures = path.join(androidDir, 'shell', 'build', `parity-${round}`);
+          rmSync(pictures, {recursive: true, force: true});
+          if (adb(device, ['pull', `${TEST_STORAGE}/parity`, pictures])?.status === 0) console.log(`android: the pictures of failing comparisons are in ${path.relative(root, pictures)}`);
+        }
+      }
+    } finally {
+      process.removeListener('SIGINT', interrupted);
+      process.removeListener('SIGTERM', interrupted);
+      for (const pkg of ['com.stykanimate.shell.test', 'com.stykanimate.shell']) adb(device, ['uninstall', pkg]);
+      restoreSettings(device, saved);
     }
   } finally {
     if (started && !keep) stopEmulator(started);
@@ -359,7 +433,14 @@ async function testOnDevice() {
 
 // --- Commands --------------------------------------------------------------------------------------------------------------
 
-const command = process.argv[2];
+try {
+  await main(process.argv[2]);
+} catch (error) {
+  console.error(`android: ${error instanceof Refusal ? error.message : error.stack}`);
+  process.exitCode = 1;
+}
+
+async function main(command) {
 if (command === 'engine') {
   buildEngine(chosenAbis());
 } else if (command === 'build') {
@@ -376,4 +457,5 @@ if (command === 'engine') {
   gradle(process.argv.slice(3));
 } else {
   fail('usage: node scripts/android.mjs engine | build | test | gradle TASK… (docs/ANDROID.md)');
+}
 }

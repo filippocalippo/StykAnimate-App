@@ -35,7 +35,7 @@ internal object NativeBridge {
     @JvmStatic external fun stageTrim(stage: Long)
     @JvmStatic external fun stageTestLoseDevice(stage: Long)
     @JvmStatic external fun stageTestPanic(stage: Long)
-    @JvmStatic external fun stageCompare(stage: Long, argb: IntArray, width: Int, height: Int): DoubleArray
+    @JvmStatic external fun stageCompare(stage: Long, argb: IntArray, width: Int, height: Int, dump: String?): DoubleArray
     @JvmStatic external fun stageRelease(stage: Long)
 }
 

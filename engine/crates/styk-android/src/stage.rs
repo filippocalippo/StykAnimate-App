@@ -23,7 +23,7 @@
 //!   failure ([`Status::failure`], the listener) and answers every later call with it.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -36,6 +36,9 @@ use crate::failure::{self, Failure};
 
 /// How long the render thread waits before asking a painter that was not ready again.
 const POLL: Duration = Duration::from_millis(4);
+/// How often an idle stage that holds a device asks it whether it was lost, as the browser's stage does
+/// (`docs/engine/rendering.md`, "A lost device"): a driver reports a loss when it is polled, not by itself.
+const DEVICE_POLL: Duration = Duration::from_secs(1);
 /// A device lost this many times within [`LOSS_WINDOW`] is not made again on that backend.
 const LOSSES: usize = 3;
 const LOSS_WINDOW: Duration = Duration::from_secs(10);
@@ -97,8 +100,20 @@ pub struct Gpu<'a> {
     pub backend: Backend,
 }
 
-/// What a stage draws. Called on the render thread only.
-pub trait Painter: Send + 'static {
+/// Wakes a stage's render thread from any thread: the painter's next [`Painter::turn`] runs soon. Wakes before that turn
+/// are one.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// What a stage draws. It lives on the render thread and is called there only, so it need not be able to cross threads
+/// (the application core's host cannot): [`Stage::start_with`] makes it there.
+pub trait Painter: 'static {
+    /// The render thread started: `wake` wakes it from any thread (a worker of the painter's own). Called once, first.
+    fn started(&mut self, _wake: Wake) {}
+    /// The painter's own work, run on the render thread after the commands of each turn of its loop (and when a wake
+    /// came): true when a frame is to be drawn.
+    fn turn(&mut self) -> bool {
+        false
+    }
     /// The stage made a device (its first, or one after a lost device): what drawing needs is made on it from now on.
     fn gpu_ready(&mut self, gpu: &Gpu);
     /// The device the painter drew with is going (lost, trimmed, the stage closing): drop everything made on it.
@@ -239,6 +254,8 @@ enum Command<P> {
     Resize([u32; 2]),
     Detach(SyncSender<()>),
     Update(Box<dyn FnOnce(&mut P) + Send>),
+    /// The painter's `Wake`: one more turn.
+    Wake,
     LoseDevice,
     Trim,
     Fail(String),
@@ -254,7 +271,15 @@ pub struct Stage<P: Painter> {
 
 impl<P: Painter> Stage<P> {
     /// Starts the render thread with `painter`, trying `backends` in order (at least one).
-    pub fn start(painter: P, backends: &[Backend]) -> Result<Stage<P>, Failure> {
+    pub fn start(painter: P, backends: &[Backend]) -> Result<Stage<P>, Failure>
+    where
+        P: Send,
+    {
+        Stage::start_with(move || painter, backends)
+    }
+
+    /// Starts the render thread with the painter `make` makes on it.
+    pub fn start_with(make: impl FnOnce() -> P + Send + 'static, backends: &[Backend]) -> Result<Stage<P>, Failure> {
         if backends.is_empty() {
             return Err(Failure::error("a stage needs at least one backend"));
         }
@@ -262,9 +287,17 @@ impl<P: Painter> Stage<P> {
         let (commands, received) = mpsc::channel();
         let thread_shared = shared.clone();
         let backends = backends.to_vec();
+        // The painter's wake: one `Wake` command in the channel however many wakes come before the thread takes it.
+        let pending = Arc::new(AtomicBool::new(false));
+        let (sender, flag) = (commands.clone(), pending.clone());
+        let wake: Wake = Arc::new(move || {
+            if !flag.swap(true, Ordering::SeqCst) {
+                let _ = sender.send(Command::Wake);
+            }
+        });
         let thread = std::thread::Builder::new()
             .name("styk-render".into())
-            .spawn(move || run(painter, backends, received, thread_shared))
+            .spawn(move || run(make, backends, received, thread_shared, wake, pending))
             .map_err(|e| Failure::Error(format!("could not start the render thread: {e}")))?;
         Ok(Stage { commands, shared, _thread: thread })
     }
@@ -563,11 +596,21 @@ struct RenderThread<P: Painter> {
     /// Nothing can draw on this device: the thread answers commands and draws nothing.
     failed: bool,
     losses: VecDeque<Instant>,
+    /// A `Wake` is in the channel.
+    pending: Arc<AtomicBool>,
 }
 
-fn run<P: Painter>(painter: P, backends: Vec<Backend>, commands: Receiver<Command<P>>, shared: Arc<Shared>) {
-    let mut thread = RenderThread { shared: shared.clone(), backends, unusable: Vec::new(), painter, gpu: None, window: None, cpu: false, size: [1, 1], dirty: false, waiting: false, failed: false, losses: VecDeque::new() };
+fn run<P: Painter>(make: impl FnOnce() -> P, backends: Vec<Backend>, commands: Receiver<Command<P>>, shared: Arc<Shared>, wake: Wake, pending: Arc<AtomicBool>) {
+    let painter = match failure::catch(|| Ok(make())) {
+        Ok(painter) => painter,
+        Err(failure) => {
+            shared.update(|status| (status.failure, status.stopped) = (Some(failure.clone()), true), Some(Event::Failed(failure.clone())));
+            return;
+        }
+    };
+    let mut thread = RenderThread { shared: shared.clone(), backends, unusable: Vec::new(), painter, gpu: None, window: None, cpu: false, size: [1, 1], dirty: false, waiting: false, failed: false, losses: VecDeque::new(), pending };
     let result = failure::catch(|| {
+        thread.painter.started(wake);
         thread.serve(&commands);
         Ok(())
     });
@@ -613,9 +656,18 @@ impl<P: Painter> RenderThread<P> {
                     }
                 }
             } else {
-                match commands.recv() {
-                    Ok(command) => Some(command),
-                    Err(_) => return,
+                // Idle. With a device, wake every second to ask it whether it was lost; without one, sleep until asked.
+                if self.gpu.is_some() {
+                    match commands.recv_timeout(DEVICE_POLL) {
+                        Ok(command) => Some(command),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                } else {
+                    match commands.recv() {
+                        Ok(command) => Some(command),
+                        Err(_) => return,
+                    }
                 }
             };
             if let Some(command) = command
@@ -634,6 +686,10 @@ impl<P: Painter> RenderThread<P> {
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return,
                 }
+            }
+            if self.painter.turn() {
+                self.dirty = true;
+                self.waiting = false;
             }
             self.check_device();
             if self.dirty && self.window.is_some() && !self.failed {
@@ -676,6 +732,7 @@ impl<P: Painter> RenderThread<P> {
                 self.waiting = false;
                 self.shared.update(|status| status.error = None, None);
             }
+            Command::Wake => self.pending.store(false, Ordering::SeqCst),
             Command::LoseDevice => {
                 if let Some(gpu) = &self.gpu {
                     gpu.device.destroy();
