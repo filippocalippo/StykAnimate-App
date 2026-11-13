@@ -320,3 +320,230 @@ fn an_edit_and_owner_drop_cancel_a_blocked_write_without_waiting_or_losing_good_
     receive.recv_timeout(Duration::from_secs(1)).expect("drop never joins the blocked recovery worker"); store.unblock();
     assert_eq!(store.records()[0].bytes, previous);
 }
+
+/// Going to the background writes a copy of every project with unsaved changes, now, past what holds an autosave (here a
+/// save's file picker on screen), and nothing quits: both projects stay open with their changes.
+#[test]
+fn going_to_the_background_writes_a_copy_of_every_edited_project_and_quits_nothing() {
+    use styk_core::lifecycle::Checkpoint;
+    let mut rig = Rig::new(Store::default()); rig.docs.set_autosave_seconds(0.0); rig.edit(30.0);
+    let second = rig.open("Second.styk"); rig.edit(40.0);
+    assert!(matches!(rig.send(Request::Save { document: second, save_as: true }), Effect::SaveDialog { .. }), "the save's picker is on screen");
+    rig.drain(); assert_eq!(rig.store.writes(), 0, "no copy was due yet");
+    assert_eq!(rig.docs.checkpoint_all(Duration::from_secs(5)), 2);
+    assert!(rig.docs.checkpoint_running());
+    let Effect::Recovery(Event::Checkpointed(done)) = rig.wait(|e| matches!(e, Effect::Recovery(Event::Checkpointed(_)) | Effect::QuitReady)) else { panic!("the checkpoint ended in a quit") };
+    assert_eq!(done, Checkpoint { written: 2, failed: 0, complete: true });
+    assert_eq!(rig.store.records().len(), 2, "one copy for each project");
+    assert_eq!(rig.docs.tabs().len(), 2); assert!(rig.docs.tabs().iter().all(Document::dirty), "the projects keep their unsaved changes");
+    assert!(!rig.docs.edits_locked() && !rig.docs.checkpoint_running());
+    assert_eq!(rig.docs.checkpoint_all(Duration::from_secs(5)), 0, "nothing is owed a copy any more"); rig.drain(); assert_eq!(rig.store.writes(), 2);
+    rig.edit(41.0); assert!(rig.docs.active().unwrap().dirty(), "editing goes on");
+}
+
+/// The budget ends the background checkpoint even while a copy is being written: what was not written is counted.
+#[test]
+fn a_background_checkpoint_ends_at_its_budget_while_a_copy_is_held() {
+    use styk_core::lifecycle::Checkpoint;
+    let mut rig = Rig::new(Store::default()); rig.docs.set_autosave_seconds(0.0); rig.edit(30.0);
+    rig.store.hold.store(true, Ordering::SeqCst);
+    assert_eq!(rig.docs.checkpoint_all(Duration::from_secs(1)), 1); rig.drain();
+    assert!(rig.store.entered.load(Ordering::SeqCst), "the copy is being written");
+    assert_eq!(rig.docs.recovery_deadline(), Some(Duration::from_secs(1)), "the budget's end wakes the loop");
+    rig.clock.advance(Duration::from_secs(1));
+    let Effect::Recovery(Event::Checkpointed(done)) = rig.wait(|e| matches!(e, Effect::Recovery(Event::Checkpointed(_)))) else { unreachable!() };
+    assert_eq!(done, Checkpoint { written: 0, failed: 1, complete: false });
+    rig.store.unblock(); rig.wait(|e| matches!(e, Effect::Recovery(Event::Written { current: true, .. })));
+    assert_eq!(rig.store.writes(), 1, "the copy on its way still lands");
+}
+
+/// The same rules through the application core, as a front end drives it (`styk_host::Host::frame`).
+mod through_the_core {
+    use super::*;
+    use styk_core::app::Core;
+    use styk_core::commands::{Command, Effect as Out};
+    use styk_core::lifecycle::{Checkpoint, Event as Life};
+    use styk_core::settings::{Event as Setting, SettingId};
+    use styk_core::stage::Progress;
+    use styk_core::stage::input::{Button, Pointer, PointerPhase};
+    use styk_services::Clock;
+    use styk_services::dialogs::Choice;
+    use styk_services::input::Modifiers;
+
+    struct Live { core: Core, store: Store, clock: FixedClock, notices: Vec<styk_core::i18n::Msg>, effects: Vec<Out> }
+    impl Live {
+        fn new() -> Live {
+            let progress = Progress::new(); let clock = FixedClock::new(); let files = Arc::new(MemoryFiles::default());
+            let mut documents = Documents::new();
+            documents.attach_host(HostOptions { engine: Engine::new(|| 0.0, Budgets::for_device(None)), spawner: Arc::new(Threads), files, startup: styk_doc::json::parse(STARTUP).unwrap(), clock: Arc::new(|| 0.0), notify: progress.wake() }).unwrap();
+            let mut core = Core::new(documents);
+            core.start_runtime(Arc::new(Threads), Arc::new(clock.clone()), progress).unwrap();
+            let mut live = Live { core, store: Store::default(), clock, notices: Vec::new(), effects: Vec::new() };
+            let effect = live.core.dispatch_document(Request::OpenBytes { bytes: Arc::from(STARTUP), name: "Front.styk".into() }).map_err(|(error, _)| error).unwrap();
+            let out = live.core.document_effect(&effect); live.keep(out);
+            live.until(|core| core.stage().is_some() && core.documents.active().is_some_and(|d| d.view().is_ok()) && !core.file_pending());
+            live.core.documents.attach_recovery(Arc::new(live.store.clone()), Arc::new(live.clock.clone())).unwrap();
+            live.drain(); live.effects.clear(); live.notices.clear();
+            live
+        }
+        /// One turn of the host's loop: recovery in step with the person, the documents' answers, every owner's wake.
+        fn frame(&mut self) {
+            self.core.drive_recovery(false);
+            while let Some(effect) = self.core.poll_document() { let out = self.core.document_effect(&effect); self.keep(out); }
+            let out = self.core.dispatch(Command::Wake { now: self.clock.now().as_millis() as u64 }); self.keep(out);
+        }
+        fn keep(&mut self, effects: Vec<Out>) {
+            for effect in &effects { if let Out::Notice(notice) = effect { self.notices.push(notice.message.clone()); } }
+            self.effects.extend(effects);
+        }
+        #[track_caller]
+        fn until(&mut self, ready: impl Fn(&Core) -> bool) {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop { self.frame(); if ready(&self.core) { return; } assert!(Instant::now() < deadline, "the core never got there"); std::thread::yield_now(); }
+        }
+        fn drain(&mut self) { let until = Instant::now() + Duration::from_millis(80); while Instant::now() < until { self.frame(); std::thread::yield_now(); } }
+        fn advance(&mut self, ms: u64) { self.clock.advance(Duration::from_millis(ms)); self.drain(); }
+        fn id(&self) -> DocumentId { self.core.documents.active().unwrap().id() }
+        fn edit(&mut self, fps: f64) { let id = self.id(); self.core.documents.call(id, "setFPS", &[Value::Num(fps)], &Value::Null).unwrap().result.unwrap(); }
+        fn send(&mut self, command: Command) { let out = self.core.dispatch(command); self.keep(out); }
+        fn keys(&self) -> Vec<String> { self.notices.iter().map(|msg| msg.key.to_string()).collect() }
+        fn autosave(&mut self, seconds: f64) { self.send(Command::Settings(Setting::Set { id: SettingId::AutosaveSeconds, value: Value::Num(seconds), now: 0 })); self.frame(); }
+        /// A press, a move or a release of the left button on the stage at a document point.
+        fn pointer(&mut self, phase: PointerPhase, at: [f64; 2]) {
+            let stage = self.core.stage().unwrap();
+            let point = stage.view().unwrap().document_to_stage(at, stage.canvas().unwrap(), None);
+            self.send(Command::Stage(styk_core::stage::Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE })));
+        }
+        /// A request to the documents host, as the core's file commands make it (retried while the host is busy).
+        #[track_caller]
+        fn request(&mut self, mut request: Request) {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let effect = loop {
+                match self.core.dispatch_document(request) {
+                    Ok(effect) => break effect,
+                    Err((HostError::Documents(DocumentsError::Busy), back)) => { request = back; self.frame(); }
+                    Err((error, _)) => panic!("{error}"),
+                }
+                assert!(Instant::now() < deadline, "the documents host stayed busy");
+            };
+            let out = self.core.document_effect(&effect); self.keep(out);
+        }
+        /// Save with its picker answered `target` (`None`: dismissed).
+        fn save_as(&mut self, target: Option<FileTarget>) {
+            let id = self.id();
+            self.request(Request::Save { document: id, save_as: true });
+            let dialog = self.effects.iter().rev().find_map(|effect| if let Out::Dialog { id, .. } = effect { Some(*id) } else { None }).expect("the save's picker");
+            self.send(Command::DialogAnswer { id: dialog, result: Ok(Choice::File(target)) });
+        }
+    }
+
+    /// The autosave interval setting reaches recovery: with ten seconds the copy is due ten seconds after the change.
+    #[test]
+    fn the_autosave_interval_setting_moves_when_the_next_copy_is_due() {
+        let mut live = Live::new();
+        live.autosave(10.0); assert_eq!(live.core.documents.autosave_seconds(), Some(10.0));
+        live.edit(30.0);
+        live.advance(2500); assert_eq!(live.store.writes(), 0, "not at today's 2.5 s default");
+        live.advance(7499); assert_eq!(live.store.writes(), 0);
+        live.advance(1); assert_eq!(live.store.writes(), 1, "ten seconds after the change");
+        live.autosave(0.0); live.edit(40.0); live.advance(600_000); assert_eq!(live.store.writes(), 1, "off writes none");
+    }
+
+    /// A copy waits while a figure is held in a drag, and is written once the drag lets go, with the drag's result.
+    #[test]
+    fn a_copy_waits_while_a_drag_is_held_and_is_written_after_it() {
+        let mut live = Live::new(); live.edit(30.0);
+        live.pointer(PointerPhase::Down, [488.0, 282.0]);
+        live.until(|core| !core.tools_pending());
+        live.pointer(PointerPhase::Move, [500.0, 300.0]); live.pointer(PointerPhase::Move, [520.0, 320.0]);
+        live.advance(7500); assert_eq!(live.store.writes(), 0, "no copy while the drag is held");
+        live.pointer(PointerPhase::Up, [520.0, 320.0]);
+        // The drag's commit and its publication first: a copy due while the document host works is tried a second later.
+        live.until(|core| !core.tools_pending() && !core.file_pending());
+        live.advance(2500); assert_eq!(live.store.writes(), 1, "the copy follows the drag");
+        let tree = live.core.documents.active().unwrap().records().unwrap().clone();
+        let saved = styk_engine::save::save_project(&[tree], &[], styk_engine::save::ProjectRequest { reservation: None, name: Some("Front".into()), original_first: false }, &|| false).unwrap();
+        assert_eq!(&live.store.records()[0].bytes[..], &saved.bytes[..], "the copy holds the drag's result");
+    }
+
+    /// Going to the background through the core ends a held drag, writes the copy and keeps everything open.
+    #[test]
+    fn going_to_the_background_ends_the_drag_writes_the_copy_and_comes_back() {
+        let mut live = Live::new(); live.autosave(0.0); live.edit(30.0);
+        live.pointer(PointerPhase::Down, [488.0, 282.0]); live.until(|core| !core.tools_pending());
+        live.pointer(PointerPhase::Move, [520.0, 320.0]);
+        live.send(Command::Lifecycle(Life::Background { budget: Duration::from_secs(5) }));
+        assert!(live.core.recovery().in_background());
+        live.until(|core| matches!(core.recovery().background_checkpoint(), Some(Some(_))));
+        assert_eq!(live.core.recovery().background_checkpoint(), Some(Some(Checkpoint { written: 1, failed: 0, complete: true })));
+        assert_eq!(live.store.writes(), 1);
+        assert!(!live.effects.contains(&Out::QuitReady), "nothing quits");
+        assert!(live.core.documents.active().unwrap().dirty() && !live.core.documents.edits_locked());
+        live.send(Command::Lifecycle(Life::Foreground)); assert!(!live.core.recovery().in_background());
+        live.edit(31.0); assert!(live.core.documents.active().unwrap().dirty(), "editing goes on");
+    }
+
+    /// The messages a person is owed about saves and copies, each with its key, and the band's save state.
+    #[test]
+    fn each_message_a_person_is_owed_arrives_with_its_key() {
+        use styk_core::shell::Event as Band;
+        let mut live = Live::new(); let id = live.id(); live.autosave(0.0);
+        // A dismissed picker is a cancelled save.
+        live.edit(30.0); live.save_as(None);
+        assert_eq!(live.keys(), ["app.saveCancelled"]); live.notices.clear();
+        // A save that lands: the band shows it saving, then "Project saved".
+        live.effects.clear(); live.save_as(Some(FileTarget::new("saved.styk")));
+        assert!(live.effects.contains(&Out::ShellReady(Band::SaveStarted(id))), "{:?}", live.effects);
+        live.until(|core| !core.documents.active().unwrap().dirty());
+        assert_eq!(live.keys(), ["app.projectSaved"]); live.notices.clear();
+        // Changes made while the save is written: a copy was saved.
+        live.edit(40.0);
+        live.request(Request::Save { document: id, save_as: false });
+        live.edit(50.0);
+        live.until(|core| !core.documents.saving(id)); live.drain();
+        assert_eq!(live.keys(), ["app.savedACopyNewerChangesAreStillUnsaved"]); live.notices.clear();
+        // What a save mended is said with its count (the engine's own case is `styk-engine/tests/save_openable.rs`).
+        let out = live.core.document_effect(&Effect::Saved { document: id, current: true, repairs: 2 }); live.keep(out);
+        assert_eq!(live.notices[0], styk_core::i18n::Msg::count("app.savedAfterMendingTheProject", 2.0)); live.notices.clear();
+        // A copy that cannot be written is said once, until a copy lands again.
+        live.store.fail.store(true, Ordering::SeqCst); live.autosave(2.5);
+        live.edit(60.0); live.advance(2500); live.until(|core| core.documents.copy_failure().is_some());
+        live.frame(); live.advance(30_000);
+        assert_eq!(live.keys(), ["app.recoveryCopyCouldNotBeWritten"], "said once");
+        assert!(live.notices[0].params.iter().any(|(name, _)| name == "message"));
+        live.store.fail.store(false, Ordering::SeqCst); live.advance(60_000);
+        live.until(|core| core.documents.copy_failure().is_none()); live.notices.clear();
+        live.store.fail.store(true, Ordering::SeqCst); live.edit(70.0); live.advance(2500); live.until(|core| core.documents.copy_failure().is_some()); live.frame();
+        assert_eq!(live.keys(), ["app.recoveryCopyCouldNotBeWritten"], "said again after a copy had landed");
+    }
+
+    /// A project mended as it opened says so, with the count of repairs.
+    #[test]
+    fn a_project_mended_as_it_opened_says_so() {
+        let mut live = Live::new();
+        live.request(Request::OpenDocument { document: dangling_replacement(), name: "Mended.styk".into() });
+        live.until(|core| core.documents.tabs().len() == 2 && !core.file_pending());
+        let repairs = live.core.documents.active().unwrap().repairs();
+        assert!(repairs > 0, "the fixture needs mending");
+        assert_eq!(live.notices, [styk_core::i18n::Msg::count("app.openedAfterMendingTheProject", repairs as f64)]);
+    }
+
+    /// A project with a movieclip whose retained scene replaces a figure by one it does not hold
+    /// (`styk-engine/tests/save_openable.rs`): opening mends it.
+    fn dangling_replacement() -> Value {
+        fn at<'a>(value: &'a mut Value, key: &str) -> &'a mut Value { value.make_obj().unwrap().get_mut(key).unwrap() }
+        let state = r#"{"layerTimeline":true,"propertyChannels":true,"tick":0,"frameIndex":0,"selectedUid":null,"selectedUids":[],"selectedJoint":-1,"activeLayerId":"layer-1","nextFrameIdentity":100,"nextUid":60}"#;
+        let mut session = styk_edit::session::Session::start(styk_doc::json::parse(include_bytes!("../../../tests/edit/sheet-movieclip.document.json")).unwrap(), state).unwrap();
+        let view = r#"{"tick":0,"frameIndex":0,"selectedUid":1,"selectedUids":[1],"selectedJoint":-1,"activeLayerId":"layer-1","draws":[],"drawPool":false}"#;
+        session.call("createMovieclip", r#"[{"start":0,"end":3}]"#, view);
+        let mut report = session.report().clone();
+        let figures = at(&mut report, "figure_types").make_arr().unwrap();
+        let clip = figures.iter_mut().filter(|figure| figure.path(&["_styk", "movieclip"]).is_some()).last().unwrap();
+        let source = at(at(at(at(at(at(at(clip, "_styk"), "movieclip"), "document"), "_styk"), "movieclipSource"), "document"), "_styk");
+        let frame = source.get("frameSources").and_then(Value::as_obj).unwrap().keys().next().unwrap().to_string();
+        let keys = at(at(at(at(source, "layerSheet"), "tracks"), "layer-1"), "keys").make_arr().unwrap();
+        let patch = styk_doc::json::parse(format!(r#"{{"uid":1,"frameId":"{frame}","replacementUid":12345}}"#).as_bytes()).unwrap();
+        keys[0].make_obj().unwrap().set("movieclipPatches", Value::array(vec![patch]));
+        report
+    }
+}

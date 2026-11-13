@@ -24,6 +24,8 @@ use crate::inspector::Panel;
 use crate::stage::Surface;
 use crate::view_state::ViewState;
 
+mod lifecycle;
+
 /// What every panel does when a command runs or the active document changes.
 pub trait Lifecycle {
     /// Commits what the panel has open (an edit in a field), as today's `finishCurrentEdit`.
@@ -791,6 +793,7 @@ impl Core {
                 Command::Overlay { event, now } => self.overlay_event(event, now),
                 Command::Settings(event @ (crate::settings::Event::Finish { .. } | crate::settings::Event::Wake { .. } | crate::settings::Event::Abandon)) => self.settings_event(event),
                 Command::Palettes(event) => { self.palettes_event(event); Vec::new() }
+                Command::Lifecycle(event @ (crate::lifecycle::Event::SurfaceLost | crate::lifecycle::Event::TrimMemory(_))) => self.lifecycle(event),
                 Command::Vfx(event @ (crate::vfx::Event::Finish { .. } | crate::vfx::Event::Wake { .. } | crate::vfx::Event::Abandon)) => self.vfx.maintenance(event),
                 Command::Wake { now } => {
                     self.now = now;
@@ -904,6 +907,7 @@ impl Core {
             }
             Command::Library(event) => self.library_event(event),
             Command::Build(event) => self.build_event(event),
+            Command::Lifecycle(event) => self.lifecycle(event),
         };
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         effects.extend(self.refresh());

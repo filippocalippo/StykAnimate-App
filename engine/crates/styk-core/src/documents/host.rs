@@ -360,6 +360,11 @@ impl Documents {
             || host.continue_save.is_some_and(|(stamp, _)| stamp.id == id)
             || matches!(host.prompt, Some(Prompt::Save { stamp, .. }) if stamp.id == id))
     }
+    /// The save being written now: its job (the identity its `Started` and its answer carry) and its project.
+    pub fn save_job(&self) -> Option<(JobId, DocumentId)> {
+        let pending = self.host.as_ref()?.pending.as_ref()?;
+        match pending.action { Action::Save { stamp, .. } => Some((pending.id, stamp.id)), _ => None }
+    }
     /// The stage accepts only this identity. An engine generation prepared for a stale head is never admitted here.
     pub fn published(&self) -> Option<(DocumentId, u64, u64)> {
         let (stamp, generation) = self.host.as_ref()?.published?;
@@ -1080,6 +1085,103 @@ mod close_wiring_regression {
         let reply = execute(&options, work);
         assert!(matches!(&reply.result, Err(HostError::Save(error)) if matches!(&**error, SaveError::Refused(key) if key.starts_with("errors.layerSheet."))), "{:?}", reply.result.as_ref().err());
         assert_eq!(&*files.get(&target).unwrap(), b"previous complete file", "nothing replaced the file");
+    }
+
+    /// A refused save of an open project (the same document as above, in a tab) is a failed save: the file on disk, the
+    /// project's recovery copy (removed only once a save lands) and its unsaved changes stay as they were.
+    #[test]
+    fn a_refused_save_leaves_the_file_the_recovery_copy_and_the_unsaved_project() {
+        use std::sync::Mutex;
+        use styk_services::recovery::{Recovery, RecoveryCopy, RecoveryError, RecoveryFuture, Record, Slot};
+        #[derive(Default)]
+        struct Shelf { copies: Mutex<Vec<(Slot, Vec<u8>)>>, serial: Mutex<u64> }
+        struct Store(Arc<Shelf>);
+        struct Copy(Arc<Shelf>, Slot);
+        impl Recovery for Store {
+            fn list<'a>(&'a self, _: &'a Cancel) -> RecoveryFuture<'a, Vec<Record>> { Box::pin(async { Ok(Vec::new()) }) }
+            fn create<'a>(&'a self, _: &'a Cancel) -> RecoveryFuture<'a, Arc<dyn RecoveryCopy>> { Box::pin(async move {
+                let mut serial = self.0.serial.lock().unwrap(); *serial += 1;
+                Ok(Arc::new(Copy(self.0.clone(), Slot::named(&format!("00000000-0000-4000-8000-{:012x}", *serial)).unwrap())) as Arc<dyn RecoveryCopy>)
+            }) }
+            fn claim<'a>(&'a self, _: &'a Record, _: &'a Cancel) -> RecoveryFuture<'a, Arc<dyn RecoveryCopy>> { Box::pin(async { Err(RecoveryError::Missing) }) }
+        }
+        impl RecoveryCopy for Copy {
+            fn slot(&self) -> &Slot { &self.1 }
+            fn read<'a>(&'a self, _: &'a Record, _: usize, _: &'a Cancel) -> RecoveryFuture<'a, Arc<[u8]>> { Box::pin(async { Err(RecoveryError::Missing) }) }
+            fn write<'a>(&'a self, _: Option<&'a Record>, bytes: &'a [u8], name: &'a str, _: &'a Cancel) -> RecoveryFuture<'a, Record> { Box::pin(async move {
+                let mut copies = self.0.copies.lock().unwrap(); copies.retain(|(slot, _)| *slot != self.1); copies.push((self.1.clone(), bytes.to_vec()));
+                Ok(Record { slot: self.1.clone(), name: name.into(), saved_at: String::new(), size: bytes.len(), version: [0; 32], read_only: false, selection: None })
+            }) }
+            fn remove<'a>(&'a self, _: &'a Record, _: &'a Cancel) -> RecoveryFuture<'a, ()> { Box::pin(async move { self.0.copies.lock().unwrap().retain(|(slot, _)| *slot != self.1); Ok(()) }) }
+        }
+        fn at<'a>(value: &'a mut Value, key: &str) -> &'a mut Value { value.make_obj().unwrap().get_mut(key).unwrap() }
+        #[track_caller]
+        fn until(documents: &mut Documents, wanted: impl Fn(&Effect) -> bool) -> Effect {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                if let Some(effect) = documents.poll() && wanted(&effect) { return effect; }
+                assert!(std::time::Instant::now() < deadline, "no answer"); std::thread::yield_now();
+            }
+        }
+        let startup = include_bytes!("../../../../tests/edit/startup.document.json");
+        let engine = Engine::new(|| 0.0, styk_engine::Budgets::for_device(None));
+        let prepared = PreparedDocument::open_bytes(&engine, Arc::from(startup.as_slice()), "Project.styk", &|| false).unwrap();
+        let files = Arc::new(MemoryFiles::default());
+        let target = FileTarget::new("Project.styk");
+        files.put(target.clone(), Arc::from(b"previous complete file".as_slice()));
+        let mut documents = Documents::new();
+        documents.attach_host(HostOptions { engine, spawner: Arc::new(Threads), files: files.clone(), startup: styk_doc::json::parse(startup).unwrap(), clock: Arc::new(|| 0.0), notify: Arc::new(|| {}) }).unwrap();
+        let id = documents.open(prepared).map_err(|(e, _)| e).unwrap();
+        documents.tabs[0].target = Some(target.clone());
+        documents.call(id, "setFPS", &[Value::Num(30.0)], &Value::Null).unwrap().result.unwrap();
+        let shelf = Arc::new(Shelf::default());
+        documents.attach_recovery(Arc::new(Store(shelf.clone())), Arc::new(styk_services::FixedClock::new())).unwrap();
+        until(&mut documents, |effect| matches!(effect, Effect::Recovery(recovery::Event::Listed)));
+        #[track_caller]
+        fn send(documents: &mut Documents, mut request: Request) -> Effect {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                match documents.dispatch(request) {
+                    Ok(effect) => return effect,
+                    Err((HostError::Documents(DocumentsError::Busy), back)) => { request = back; documents.poll(); std::thread::yield_now(); }
+                    Err((error, _)) => panic!("{error}"),
+                }
+                assert!(std::time::Instant::now() < deadline, "the documents host stayed busy");
+            }
+        }
+        send(&mut documents, Request::Recovery(recovery::Command::Checkpoint));
+        until(&mut documents, |effect| matches!(effect, Effect::Recovery(recovery::Event::Written { current: true, .. })));
+        let copy = shelf.copies.lock().unwrap().clone();
+        assert_eq!(copy.len(), 1, "the project has its copy");
+
+        // The project in the tab becomes one opening would refuse (a movieclip's retained scene with a broken layer counter, the
+        // engine's own case), with unsaved changes.
+        let document = styk_doc::json::parse(include_bytes!("../../../../tests/edit/sheet-movieclip.document.json")).unwrap();
+        let state = r#"{"layerTimeline":true,"propertyChannels":true,"tick":0,"frameIndex":0,"selectedUid":null,"selectedUids":[],"selectedJoint":-1,"activeLayerId":"layer-1","nextFrameIdentity":100,"nextUid":60}"#;
+        let view = r#"{"tick":0,"frameIndex":0,"selectedUid":1,"selectedUids":[1],"selectedJoint":-1,"activeLayerId":"layer-1","draws":[],"drawPool":false}"#;
+        let mut session = styk_edit::session::Session::start(document, state).unwrap();
+        session.call("createMovieclip", r#"[{"start":0,"end":3}]"#, view);
+        let mut tree = session.report().clone();
+        let figures = at(&mut tree, "figure_types").make_arr().unwrap();
+        let clip = figures.iter_mut().filter(|figure| figure.path(&["_styk", "movieclip"]).is_some()).last().unwrap();
+        let source = at(at(at(at(at(at(clip, "_styk"), "movieclip"), "document"), "_styk"), "movieclipSource"), "document");
+        at(at(source, "_styk"), "layerSheet").make_obj().unwrap().set("nextId", Value::Num(0.0));
+        let mut session = styk_edit::session::Session::start(tree, state).unwrap();
+        let answer = styk_doc::json::parse(session.call("setFPS", "[31]", view).as_bytes()).unwrap();
+        assert_eq!(answer.get("status").and_then(Value::as_str), Some("ok"), "{answer:?}");
+        let parked = std::mem::replace(&mut documents.tabs[0].prepared.session, SessionOwner::Ready(Box::new(session)));
+        assert!(documents.active().unwrap().dirty());
+
+        assert!(matches!(send(&mut documents, Request::Save { document: id, save_as: false }), Effect::Started(_)));
+        let Effect::Failed { error, .. } = until(&mut documents, |effect| matches!(effect, Effect::Failed { .. } | Effect::Saved { .. })) else { panic!("the save was written") };
+        assert!(matches!(&error, HostError::Save(error) if matches!(&**error, SaveError::Refused(key) if key.starts_with("errors.layerSheet."))), "{error:?}");
+        assert_eq!(&*files.get(&target).unwrap(), b"previous complete file", "the file on disk is as it was");
+        for _ in 0..50 { documents.poll(); std::thread::yield_now(); }
+        assert_eq!(*shelf.copies.lock().unwrap(), copy, "the recovery copy is as it was");
+        assert!(documents.tabs[0].recovery.holds_copy(), "the project still owns its copy");
+        assert!(documents.active().unwrap().dirty(), "the changes are still unsaved");
+        assert_eq!(documents.active().unwrap().target(), Some(&target));
+        drop(parked);
     }
 
     #[test]
