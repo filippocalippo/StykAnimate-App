@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 
 globalThis.stykDesktop = {};
 Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {platform: 'Win32'}});
-const {applicationMenuItems} = await import('../../../../../src/application-menu.mjs');
+const {applicationMenuItems, markMenuItems} = await import('../../../../../src/application-menu.mjs');
 const {HOTKEY_BY_ID, shortcutLabel} = await import('../../../../../src/hotkeys.mjs');
 const {messageTuple} = await import('../../../../../src/localization-bindings.mjs');
 const {t: interfaceText} = await import('../../../../../src/localization.mjs');
@@ -56,12 +56,14 @@ function state(editor, desktop) {
   let shown = [];
   const names = {file: 'File', edit: 'Edit', view: 'View', editor: 'Joint', animation: 'Animation', help: 'Help'};
   const commands = {label: () => interfaceText('overlays.palette.open'), shortcut: id => shortcut(id), keyShortcuts: () => ''};
-  new Function('foldedMenubarItems', 'openProjectsMenu', 'commands', 'messageTuple', 'interfaceText', 'desktop', 'showCommandMenu', 'anchor', body('showMenu'))(
-    () => [...Object.entries(names).map(([name, label]) => ({label, submenu: appMenu(name)})), null], () => [], commands, messageTuple, interfaceText, desktop, items => { shown = items; }, null);
+  // The band's menu buttons, in their order, as `showMenu` reads them from the page; one project open, so no Open projects row.
+  const document = {querySelectorAll: () => Object.entries(names).map(([name, label]) => ({textContent: label, dataset: {appMenu: name}}))};
+  new Function('markMenuItems', 'openProjectsMenu', 'commands', 'document', 'appMenuItems', 'showCommandMenu', 'anchor', body('showMenu'))(
+    markMenuItems, () => null, commands, document, appMenu, items => { shown = items; }, null);
   return {menus, mark: rows(shown.map(item => item?.command === 'command-palette' ? [item.command, item.icon, item.label, item.shortcut] : item)).map(item => item?.submenu ? {...item, submenu: item.submenu.map(clean)} : clean(item))};
 }
 
-const full = {newWindow: () => {}, listRecentFiles: () => {}, sendTelemetryFeedback: () => {}, getUpdateState: () => {}, getTelemetryState: () => {}};
+const full = {newWindow: () => {}, listRecentFiles: () => {}, supportRequest: () => {}, getUpdateState: () => {}, getStatsState: () => {}};
 const figure = {object: {}, selectedJoint: 2, selectedUids: new Set([1]), figure: {_styk: {}}};
 const nothing = {object: null, selectedJoint: -1, selectedUids: new Set(), figure: null};
 console.log(JSON.stringify({bare: state(nothing, full), figure: state(figure, full), web: state(nothing, undefined)}));

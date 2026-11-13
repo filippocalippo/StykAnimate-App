@@ -152,7 +152,7 @@ impl Panel {
 
     fn notice(error: &HostError) -> Vec<Effect> {
         vec![Effect::Notice(Notice {
-            message: match refusal(error) { Label::Msg(msg) => msg, Label::Plain(_) => Msg::new("privacyUi.operationFailedPleaseTryAgain") },
+            message: match refusal(error) { Label::Msg(msg) => msg, Label::Plain(_) => Msg::new("native.operationFailed") },
             severity: if matches!(error, HostError::Documents(_)) { Severity::Warning } else { Severity::Error },
         })]
     }

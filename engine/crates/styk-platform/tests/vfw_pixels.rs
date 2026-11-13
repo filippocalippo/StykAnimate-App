@@ -1,5 +1,7 @@
 //! The Windows codec helper's frame, held to `rgbaToVfwBgr24` (`src/vfw-pixels.mjs`) on every colour at every alpha:
 //! the fixture is the JavaScript's own output for an image whose pixel (x, y) is colour x at alpha y.
+// The video service is Windows only in this phase (`styk_platform::video`).
+#![cfg(windows)]
 
 use styk_platform::video::pixels::rgba_to_bgr24;
 

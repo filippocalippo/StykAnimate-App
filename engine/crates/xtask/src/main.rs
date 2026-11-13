@@ -6,7 +6,9 @@
 //! | `design check` | Fails if any of those files is stale, missing or stray. |
 //! | `locales generate` | Writes styk-core's language-neutral catalogue from `src/locales/*.mjs` (needs Node). |
 //! | `locales check` | Fails if that catalogue differs from `src/locales`. |
-//! | `check` | Both checks. |
+//! | `vfx generate` | Writes styk-eval's effect presentation metadata (`vfx/ui.json`) from `src/vfx-*.mjs` (needs Node). |
+//! | `vfx check` | Fails if that file differs from `src/vfx-*.mjs`. |
+//! | `check` | All three checks. |
 //!
 //! It depends on `std` alone, so it builds in seconds.
 
@@ -15,11 +17,12 @@ mod design;
 mod expr;
 mod locales;
 mod tokens;
+mod vfx;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <design generate | design check | locales generate | locales check | check>";
+const USAGE: &str = "usage: cargo xtask <design generate | design check | locales generate | locales check | vfx generate | vfx check | check>";
 
 fn root() -> PathBuf {
     // engine/crates/xtask -> the repository root.
@@ -38,7 +41,9 @@ fn run(args: &[String]) -> Result<(), String> {
         ["design", "check"] => design::check(&root),
         ["locales", "generate"] => locales::generate(&root),
         ["locales", "check"] => locales::check(&root),
-        ["check"] => design::check(&root).and_then(|()| locales::check(&root)),
+        ["vfx", "generate"] => vfx::generate(&root),
+        ["vfx", "check"] => vfx::check(&root),
+        ["check"] => design::check(&root).and_then(|()| locales::check(&root)).and_then(|()| vfx::check(&root)),
         _ => Err(USAGE.to_string()),
     }
 }

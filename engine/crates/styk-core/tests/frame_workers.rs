@@ -91,7 +91,8 @@ fn platform_workers_deliver_the_last_preparation_and_close_while_a_snapshot_is_s
             let (lock, changed) = &*self.gate;
             let mut open = lock.lock().unwrap();
             if !*open {
-                self.entered.try_send(()).unwrap();
+                // Any worker that reaches the closed gate says so; a second one finds the signal already waiting.
+                let _ = self.entered.try_send(());
                 while !*open {
                     open = changed.wait(open).unwrap();
                 }

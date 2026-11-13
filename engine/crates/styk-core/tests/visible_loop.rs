@@ -121,7 +121,7 @@ fn cancelled_or_failed_save_picker_releases_the_host_for_the_next_request() {
     send(&mut core, Command::DialogAnswer { id: first, result: Ok(Choice::File(None)) });
     assert!(core.file_pending(), "an obsolete answer must not end the current picker");
     let effects = send(&mut core, Command::DialogAnswer { id: second, result: Err("picker unavailable".into()) });
-    assert!(effects.iter().any(|effect| matches!(effect, Effect::Notice(notice) if notice.message.key == "privacyUi.operationFailedPleaseTryAgain")), "platform failures must use the translated presentation path");
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Notice(notice) if notice.message.key == "native.operationFailed")), "platform failures must use the translated presentation path");
     settle(&mut core, &progress);
     let third = dialog(&send(&mut core, Command::Run(CommandId::Open)));
     send(&mut core, Command::DialogAnswer { id: third, result: Ok(Choice::File(None)) });

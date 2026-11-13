@@ -180,17 +180,20 @@ fn the_artboard_follows_the_view_and_bad_input_is_refused_without_moving_the_vie
     assert_eq!(surface.status(), PaintStatus::Closed);
 }
 
-fn gpu() -> styk_render::native_gpu::NativeGpu {
+/// The test's GPU, or `None` when the run says on purpose that it has none (`STYK_ALLOW_NO_GPU=1`, the CI runners): the test
+/// then says so and passes. Without that a missing GPU fails the test with the reason, so a machine cannot pass it by checking nothing.
+fn gpu() -> Option<styk_render::native_gpu::NativeGpu> {
     // Exact frame comparisons use Vulkan: docs/native/frame-parity.md#dx12-msaa-repeatability-driver-floor.
     use styk_render::native_gpu::{Attempt, NativeGpu, open_attempt};
     let attempt = Attempt { name: "Vulkan repeatability test".into(), backends: wgpu::Backends::VULKAN, fxc: false, from_env: false };
-    let (instance, adapter, device, queue) = open_attempt(
-        &attempt,
-        "stage surface test",
-        &|a| wgpu::Limits::default().using_resolution(a.limits()),
-    )
-    .expect("Vulkan required for exact frame comparisons");
-    NativeGpu { instance, adapter, device, queue, attempt }
+    match open_attempt(&attempt, "stage surface test", &|a| wgpu::Limits::default().using_resolution(a.limits())) {
+        Ok((instance, adapter, device, queue)) => Some(NativeGpu { instance, adapter, device, queue, attempt }),
+        Err(reason) if std::env::var("STYK_ALLOW_NO_GPU").is_ok_and(|v| v == "1") => {
+            eprintln!("ignored: no Vulkan device ({reason}; STYK_ALLOW_NO_GPU=1)");
+            None
+        }
+        Err(reason) => panic!("Vulkan required for exact frame comparisons: {reason} (set STYK_ALLOW_NO_GPU=1 to run without a GPU)"),
+    }
 }
 
 fn target(gpu: &styk_render::native_gpu::NativeGpu, size: [u32; 2]) -> wgpu::Texture {
@@ -255,7 +258,7 @@ fn settle(gpu: &styk_render::native_gpu::NativeGpu, surface: &Surface, id: u64, 
 #[test]
 fn the_automated_interaction_ends_on_the_frame_export_makes() {
     use styk_core::automation::{Script, Step};
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let clock = Arc::new(FixedClock::new());
     let mut core = core_with(Arc::new(platform_spawn::ThreadSpawner), clock.clone());
     core.start_timeline(&platform_spawn::ThreadSpawner, Arc::new(|| {})).unwrap();
@@ -315,7 +318,7 @@ fn the_automated_interaction_ends_on_the_frame_export_makes() {
 
 #[test]
 fn the_render_path_orders_its_calls_never_waits_and_keeps_the_last_picture_while_a_frame_is_pending() {
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let mut core = core_with(Arc::new(platform_spawn::ThreadSpawner), Arc::new(FixedClock::new()));
     let surface = core.stage().expect("a stage");
     let size = [960, 540];
@@ -438,7 +441,7 @@ impl styk_services::Spawner for PaintWorker {
 
 #[test]
 fn a_paint_worker_that_cannot_start_is_reported_and_retried_only_with_a_new_graphics_context() {
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let spawner = Arc::new(PaintWorker { threads: platform_spawn::ThreadSpawner, refuse: true.into(), asked: AtomicUsize::new(0) });
     let core = core_with(spawner.clone(), Arc::new(FixedClock::new()));
     let surface = core.stage().expect("a stage");
@@ -515,7 +518,7 @@ fn a_closed_document_takes_its_stage_with_it() {
 #[test]
 fn transport_acknowledges_the_matching_rendered_submission_once_and_rejects_replaced_demands() {
     use styk_core::timeline::transport::Demand;
-    let gpu=gpu(); let core=core_with(Arc::new(platform_spawn::ThreadSpawner),Arc::new(FixedClock::new()));
+    let Some(gpu) = gpu() else { return }; let core=core_with(Arc::new(platform_spawn::ThreadSpawner),Arc::new(FixedClock::new()));
     let surface=core.stage().unwrap(); let size=[960,540]; let output=target(&gpu,size);
     let first=Demand {token:1,tick:0.}; surface.transport_frame(first);
     assert_eq!(surface.take_submission(),None);
@@ -535,7 +538,7 @@ fn transport_acknowledges_the_matching_rendered_submission_once_and_rejects_repl
 #[test]
 fn a_submitted_frame_acknowledges_its_playback_picture_on_the_next_turn() {
     use styk_core::timeline::transport::Demand;
-    let gpu=gpu(); let core=core_with(Arc::new(platform_spawn::ThreadSpawner),Arc::new(FixedClock::new()));
+    let Some(gpu) = gpu() else { return }; let core=core_with(Arc::new(platform_spawn::ThreadSpawner),Arc::new(FixedClock::new()));
     let surface=core.stage().unwrap(); let size=[960,540]; let output=target(&gpu,size);
     surface.submitted();
     assert_eq!(surface.take_submission(),None,"nothing was recorded: nothing to acknowledge");
@@ -562,7 +565,7 @@ fn space_and_cancel_stop_playback_while_the_document_seek_worker_is_held() {
     impl Drop for Release {
         fn drop(&mut self) { let _ = self.0.send(()); }
     }
-    let gpu = gpu(); let size = [960, 540]; let output = target(&gpu, size);
+    let Some(gpu) = gpu() else { return }; let size = [960, 540]; let output = target(&gpu, size);
     for key in ["Space", "Escape"] {
         let spawner = Arc::new(platform_spawn::ThreadSpawner);
         let clock = Arc::new(FixedClock::new()); let progress = styk_core::stage::Progress::new();
@@ -596,16 +599,21 @@ fn space_and_cancel_stop_playback_while_the_document_seek_worker_is_held() {
             core.dispatch(Command::Wake { now: 0 }); frame(&gpu, &surface, 1, &output, size);
             assert!(std::time::Instant::now() < until, "the first real picture must start playback"); std::thread::yield_now();
         }
-        arm.store(true, Ordering::SeqCst);
-        while core.documents.active().unwrap().view().is_ok() {
-            core.dispatch(Command::Wake { now: 100 }); frame(&gpu, &surface, 1, &output, size);
-            assert!(std::time::Instant::now() < until, "playback must dispatch its real seek to the held worker"); std::thread::yield_now();
+        // Playback tells the document its frame once, when it stops (`flush_sync`): the key stops it at once, and the seek that
+        // stop sends is the one the document lane holds.
+        for now in [100, 200] {
+            core.dispatch(Command::Wake { now }); frame(&gpu, &surface, 1, &output, size);
+            assert!(core.documents.active().unwrap().view().is_ok(), "playing sends the document no call");
         }
-        while !held.load(Ordering::SeqCst) { assert!(std::time::Instant::now() < until, "the document lane must reach the hold"); std::thread::yield_now(); }
-        assert!(core.timeline().playing()); assert!(core.timeline().model().pending);
+        arm.store(true, Ordering::SeqCst);
         core.dispatch(Command::KeyPressed { chord: styk_core::text_entry::Chord::new(key, false, false, false), repeat: false, prevented: false });
         core.dispatch(Command::KeyReleased { key: key.into(), cancelled: false });
-        assert_eq!(core.timeline().model().transport.state, State::Paused, "{key} must stop before the seek completes");
+        assert_eq!(core.timeline().model().transport.state, State::Paused, "{key} stops playback at once");
+        while !held.load(Ordering::SeqCst) {
+            core.dispatch(Command::Wake { now: 300 }); frame(&gpu, &surface, 1, &output, size);
+            assert!(std::time::Instant::now() < until, "the stop's seek must reach the held document lane"); std::thread::yield_now();
+        }
+        assert_eq!(core.timeline().model().transport.state, State::Paused, "{key} stays stopped while its seek is held");
         assert!(core.documents.active().unwrap().view().is_err(), "the seek is still held");
         drop(release);
         let mut calls = 0;
@@ -618,7 +626,7 @@ fn space_and_cancel_stop_playback_while_the_document_seek_worker_is_held() {
             core.dispatch(Command::Wake { now: 1000 }); frame(&gpu, &surface, 1, &output, size);
             assert!(std::time::Instant::now() < until, "stop settlement must complete"); std::thread::yield_now();
         }
-        assert_eq!(calls, 2, "the seek and the retained preview cleanup both complete on the real session lane");
+        assert_eq!(calls, 1, "the stop's seek completes on the real session lane: playing sent the document nothing else");
         for now in [1001, 2000, 3000] {
             core.dispatch(Command::Wake { now }); frame(&gpu, &surface, 1, &output, size);
             assert!(!core.timeline().playing(), "the completed seek must not restart playback");
@@ -656,7 +664,7 @@ fn audible_playback_starts_only_after_real_picture_submission_and_pause_stops_it
     core.dispatch(Command::Timeline(Timeline::Action {id:CommandId::Play,payload:Payload::None,now:0}));
     assert_eq!(surface.view(),manual_view,"disabled fit preserves the user's view at playback start");
     assert_eq!(fake.starts(),0,"preparing a plan cannot start sound before a picture is submitted");
-    let gpu=gpu();let size=[960,540];let output=target(&gpu,size);
+    let Some(gpu) = gpu() else { return };let size=[960,540];let output=target(&gpu,size);
     let until=std::time::Instant::now()+Duration::from_secs(30);
     while core.timeline().model().transport.state!=State::Playing {
         while core.poll_document().is_some() {}
@@ -721,7 +729,7 @@ fn a_project_with_sound_and_no_output_plays_its_picture_in_silence() {
     assert!(core.timeline().model().audible, "the project has sound");
     // No output was ever opened (a machine with no device, a run kept off the desktop): nothing waits for one.
     core.dispatch(Command::Timeline(Timeline::Action { id: CommandId::Play, payload: Payload::None, now: 0 }));
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let size = [960, 540];
     let output = target(&gpu, size);
     let until = std::time::Instant::now() + Duration::from_secs(30);

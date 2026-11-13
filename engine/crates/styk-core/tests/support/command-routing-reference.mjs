@@ -8,8 +8,11 @@ const app = readFileSync(new URL('../../../../../src/app.mjs', import.meta.url),
 const start = app.indexOf('const SHELL_FIELD_KEYS =');
 const end = app.indexOf("window.addEventListener('blur',", start);
 assert.ok(start >= 0 && end > start, 'reference keydown/keyup listeners must exist');
+// A run of held frame steps (`timelineHost.steps`) is a state of its own the cases below never enter: no run is active.
+const FRAME_STEPS = new Set(['previous-frame', 'next-frame', 'previous-keyframe', 'next-keyframe', 'previous-exposure', 'next-exposure']);
+const timelineHost = {steps: {active: false, finish() {}, keyup() {}}};
 const install = new Function('document', 'guarded', 'state', 'overlays', 'isHotkeyInput', 'hotkeys',
-  'hotkeyScopes', 'actions', 'refreshOriginDragModifiers', 'vfxInspector', 'home', '$', 'cancelDrag', app.slice(start, end));
+  'hotkeyScopes', 'actions', 'refreshOriginDragModifiers', 'vfxInspector', 'home', '$', 'cancelDrag', 'timelineHost', 'FRAME_STEPS', app.slice(start, end));
 
 const cases = {
   controls: ['select', 'checkbox', 'radio', 'other', 'text', 'none'].flatMap(role => [
@@ -51,7 +54,7 @@ const results = cases[process.argv[2]].map(spec => {
   install({addEventListener: (type, listener, capture = false) => listeners.push({type, listener, capture})},
     fn => fn, {home: false, drag: spec.drag, polygon: false}, {blocksHotkeys: () => !!spec.overlay},
     isHotkeyInput, hotkeys, () => spec.scopes ?? [], actions, () => {},
-    {ownsHistoryTarget: () => !!spec.vfx}, {blocksKey: () => false}, () => ({hidden: true}), () => runs.push('cancel-drag'));
+    {ownsHistoryTarget: () => !!spec.vfx}, {blocksKey: () => false}, () => ({hidden: true}), () => runs.push('cancel-drag'), timelineHost, FRAME_STEPS);
   const event = {...spec, target, defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }};
   for (const {listener} of listeners.filter(row => row.type === 'keydown').sort((a, b) => Number(b.capture) - Number(a.capture))) {

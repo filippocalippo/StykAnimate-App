@@ -1,5 +1,12 @@
 # Inventory: every feature and surface of today's app
 
+> **A snapshot.** This table describes the app as it was on 2 November 2026 (`99c62189`), built for the paused native
+> desktop port. Its file references are that day's, its "native owner" names crates of the discarded iced interface
+> (`styk-ui`, `styk-app`) where the core does not own the feature, and its status column predates that interface's
+> removal. `main` has moved on since (statistics replaced telemetry, the mark menu was regrouped, frame stepping and more):
+> read today's code for what the app does now. The core's command registry is still checked against Appendix A
+> (`engine/crates/styk-core/tests/commands.rs`), and the rows remain the list to close gaps against.
+
 Every feature and surface of StykAnimate as it is on `engine-rust` (`99c62189`), with where it lives today, its owner in
 the native app ([architecture.md](architecture.md)), the test that checks it today, its screen ID and its status. The
 native port is done when every row reaches **same** or **better**; nothing is dropped silently. A row that truly cannot

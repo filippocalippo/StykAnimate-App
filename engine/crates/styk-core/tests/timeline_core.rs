@@ -565,8 +565,13 @@ fn executable_legacy_policies_match_geometry_ranges_quality_hotkeys_and_settings
         )
         .unwrap();
         model.loaded(envelope);
-        for &id in SettingId::ALL {
-            assert_eq!(Some(&model.value(id)), case.get("values").unwrap().get(id.key()));
+        // Today's editor settings (`normalizeEditorSettings`), each the native setting of the same key; the native model has more
+        // (the language, the stage's display toggles), which today keeps elsewhere.
+        let values = case.get("values").unwrap().as_obj().unwrap();
+        assert!(!values.is_empty());
+        for (key, value) in values.iter() {
+            let id = SettingId::ALL.iter().copied().find(|id| id.key() == key.as_ref()).unwrap_or_else(|| panic!("no native setting {key}"));
+            assert_eq!(&model.value(id), value, "{key}");
         }
     }
     let mut rig = Rig::new();

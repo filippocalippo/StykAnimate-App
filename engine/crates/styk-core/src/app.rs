@@ -919,13 +919,13 @@ impl Core {
             Ok(effect) => self.document_effect(&effect).into_iter().chain([Effect::PollDocuments]).collect(),
             Err((HostError::Documents(DocumentsError::Busy), request)) => { self.file_waiting = Some(request); Vec::new() }
             Err((HostError::Documents(error), _)) => vec![warn(Msg::owned(error.message_key().to_owned()))],
-            Err(_) => vec![warn(Msg::new("privacyUi.operationFailedPleaseTryAgain"))],
+            Err(_) => vec![warn(Msg::new("native.operationFailed"))],
         }
     }
 
     fn dialog_answer(&mut self, id: u64, result: Result<styk_services::dialogs::Choice, String>) -> Vec<Effect> {
         let mut effects = Vec::new();
-        let choice = match result { Ok(choice) => Some(choice), Err(_) => { effects.push(warn(Msg::new("privacyUi.operationFailedPleaseTryAgain"))); None } };
+        let choice = match result { Ok(choice) => Some(choice), Err(_) => { effects.push(warn(Msg::new("native.operationFailed"))); None } };
         match self.pickers.answer(id, choice) {
             Ok(crate::file_actions::Answer::Document(request)) => effects.extend(self.file_request(request)),
             Ok(crate::file_actions::Answer::Audio { path, track, start }) => {
@@ -2040,7 +2040,7 @@ mod merged_notice_tests {
     #[test]
     fn dock_and_recovery_notices_share_the_overlay_identity_owner() {
         let mut core = Core::new(Documents::new());
-        core.show_notice(Notice { message: Msg::new("privacyUi.operationFailedPleaseTryAgain"), severity: Severity::Error });
+        core.show_notice(Notice { message: Msg::new("native.operationFailed"), severity: Severity::Error });
         let first = core.overlays().messages().current().unwrap().id;
         core.dispatch(Command::Dock(crate::dock::Event::Close(crate::layout::PanelId::new("stage"))));
         core.dispatch(Command::Overlay { event: crate::overlay::host::Event::MessageDismiss(first), now: 0 });

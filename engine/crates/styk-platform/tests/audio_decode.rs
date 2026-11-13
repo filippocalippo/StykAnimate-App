@@ -13,17 +13,22 @@ use styk_platform::audio::FfmpegAudioDecoder;
 use styk_services::audio::{AudioDecoder, AudioError};
 use styk_services::Cancel;
 
-fn ffmpeg() -> PathBuf {
+/// The bundled FFmpeg, or `None` (the test says why and skips) where it is not staged: it is git-ignored, so a fresh checkout and the CI
+/// runners have none.
+fn ffmpeg() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("STYK_FFMPEG") {
-        return PathBuf::from(path);
+        return Some(PathBuf::from(path));
     }
     let mut here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     loop {
         let candidate = here.join("build/video-encoder/ffmpeg.exe");
         if candidate.is_file() {
-            return candidate;
+            return Some(candidate);
         }
-        assert!(here.pop(), "the bundled FFmpeg was not found: set STYK_FFMPEG or copy it to build/video-encoder/ffmpeg.exe");
+        if !here.pop() {
+            eprintln!("skipped: the bundled FFmpeg is git-ignored and not in this checkout (build/video-encoder/ffmpeg.exe, made by `npm run build:video-encoder`); set STYK_FFMPEG or stage it to run these tests");
+            return None;
+        }
     }
 }
 
@@ -36,9 +41,9 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// A real MP3 of a one second 440 Hz tone, made by the bundled FFmpeg.
-fn mp3(dir: &Path, seconds: f64) -> Vec<u8> {
+fn mp3(program: &Path, dir: &Path, seconds: f64) -> Vec<u8> {
     let path = dir.join("tone.mp3");
-    let status = Command::new(ffmpeg())
+    let status = Command::new(program)
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
         .arg(format!("sine=frequency=440:sample_rate=44100:duration={seconds}"))
         .args(["-c:a", "libmp3lame", "-b:a", "128k"])
@@ -59,16 +64,17 @@ fn leftovers(root: &Path) -> Vec<String> {
 
 #[test]
 fn an_mp3_decodes_to_the_bytes_todays_desktop_service_makes() {
+    let Some(program) = ffmpeg() else { return };
     let dir = scratch("bytes");
-    let original = mp3(&dir, 1.0);
-    let decoder = FfmpegAudioDecoder::new(ffmpeg(), dir.join("work"));
+    let original = mp3(&program, &dir, 1.0);
+    let decoder = FfmpegAudioDecoder::new(program.clone(), dir.join("work"));
     let mut reserved = Vec::new();
     let decoded = decoder.decode(&original, 1.0, &mut |n| { reserved.push(n); Ok(()) }, &Cancel::new()).expect("decode");
     // Today's service: the same arguments, run once by hand on the same input.
     let input = dir.join("input.media");
     std::fs::write(&input, &original).unwrap();
     let reference = dir.join("reference.wav");
-    let status = Command::new(ffmpeg()).args(FfmpegAudioDecoder::arguments(&input, &reference)).status().unwrap();
+    let status = Command::new(&program).args(FfmpegAudioDecoder::arguments(&input, &reference)).status().unwrap();
     assert!(status.success());
     assert_eq!(decoded, std::fs::read(&reference).unwrap(), "the decoded WAV is byte for byte what the service's command line makes");
     assert_eq!(reserved, vec![decoded.len() as u64], "the output was reserved once, before it was read");
@@ -90,8 +96,9 @@ fn the_arguments_are_todays() {
 
 #[test]
 fn a_recording_that_is_not_audio_fails_with_the_decoders_message_and_leaves_nothing() {
+    let Some(program) = ffmpeg() else { return };
     let dir = scratch("garbage");
-    let decoder = FfmpegAudioDecoder::new(ffmpeg(), dir.join("work"));
+    let decoder = FfmpegAudioDecoder::new(program, dir.join("work"));
     let error = decoder.decode(b"this is not audio at all, just words", 1.0, &mut no_reserve(), &Cancel::new()).unwrap_err();
     let AudioError::Decode(message) = error else { panic!("{error:?}") };
     assert!(message.starts_with("This recording could not be decoded:"), "{message}");
@@ -101,11 +108,12 @@ fn a_recording_that_is_not_audio_fails_with_the_decoders_message_and_leaves_noth
 
 #[test]
 fn input_over_32_mib_is_refused_and_a_refusing_budget_ends_the_decode_before_the_output_is_read() {
+    let Some(program) = ffmpeg() else { return };
     let dir = scratch("limits");
-    let decoder = FfmpegAudioDecoder::new(ffmpeg(), dir.join("work"));
+    let decoder = FfmpegAudioDecoder::new(program.clone(), dir.join("work"));
     let error = decoder.decode(&vec![0u8; 32 * 1024 * 1024 + 1], 1.0, &mut no_reserve(), &Cancel::new()).unwrap_err();
     assert_eq!(error, AudioError::Decode("Audio recordings must be at most 32 MiB.".into()));
-    let original = mp3(&dir, 0.5);
+    let original = mp3(&program, &dir, 0.5);
     let refusal = AudioError::OverBudget { needed: 1, limit: 0 };
     let error = decoder.decode(&original, 0.5, &mut |_| Err(refusal.clone()), &Cancel::new()).unwrap_err();
     assert_eq!(error, refusal);
@@ -210,6 +218,7 @@ fn a_missing_decoder_is_reported_not_hidden() {
 
 #[test]
 fn leftover_folders_of_a_run_that_ended_badly_are_swept() {
+    let Some(program) = ffmpeg() else { return };
     let dir = scratch("sweep");
     let work = dir.join("work");
     let old = work.join("stykanimate-audio-dead-0");
@@ -223,7 +232,7 @@ fn leftover_folders_of_a_run_that_ended_badly_are_swept() {
     use std::os::windows::fs::OpenOptionsExt;
     // A directory is opened with backup semantics on Windows.
     std::fs::OpenOptions::new().write(true).custom_flags(0x0200_0000).open(&old).unwrap().set_modified(two_hours_ago).unwrap();
-    let _decoder = FfmpegAudioDecoder::new(ffmpeg(), &work);
+    let _decoder = FfmpegAudioDecoder::new(program, &work);
     assert!(!old.exists(), "a folder of a dead run is removed");
     assert!(fresh.exists() && other.exists(), "a recent one (maybe another running instance) and a stranger are left alone");
     let _ = std::fs::remove_dir_all(dir);

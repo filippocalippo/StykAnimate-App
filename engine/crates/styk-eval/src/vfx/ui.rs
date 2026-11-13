@@ -1,5 +1,5 @@
 //! Presentation metadata kept beside the typed effect vocabulary. No toolkit or localization dependency.
-//! Generated from today's descriptors by scripts/native-vfx-ui-metadata.mjs; ranges/types/defaults stay in Spec.
+//! Generated from the interface's descriptors by `cargo xtask vfx generate` (`cargo xtask check` fails when stale); ranges, types and defaults stay in Spec.
 use super::Kind;
 use styk_doc::Value;
 pub fn catalogue() -> &'static Value {

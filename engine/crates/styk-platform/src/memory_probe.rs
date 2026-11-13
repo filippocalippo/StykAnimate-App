@@ -408,11 +408,16 @@ mod stacks {
             let mut entry: THREADENTRY32 = zeroed();
             entry.dwSize = size_of::<THREADENTRY32>() as u32;
             let mut more = Thread32First(snapshot, &mut entry) != 0;
-            let mut count = 0;
+            // The snapshot lists every thread of the machine (thousands on a busy one); the bound is on this process's own,
+            // which are the ones queried. A process past it is reported incomplete (the loop stops with `more` set).
+            let mut own = 0;
             let mut incomplete = !more && GetLastError() != ERROR_NO_MORE_FILES;
-            while more && count < 4096 {
-                count += 1;
+            while more {
                 if entry.th32OwnerProcessID == GetCurrentProcessId() {
+                    own += 1;
+                    if own > 4096 {
+                        break;
+                    }
                     let thread = OpenThread(THREAD_QUERY_INFORMATION, 0, entry.th32ThreadID);
                     if !thread.is_null() {
                         let mut basic: Basic = zeroed();

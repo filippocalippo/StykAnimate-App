@@ -48,17 +48,20 @@ fn wait(
         }
     }
 }
-fn gpu() -> styk_render::native_gpu::NativeGpu {
+/// The test's GPU, or `None` when the run says on purpose that it has none (`STYK_ALLOW_NO_GPU=1`, the CI runners): the test
+/// then says so and passes. Without that a missing GPU fails the test with the reason, so a machine cannot pass it by checking nothing.
+fn gpu() -> Option<styk_render::native_gpu::NativeGpu> {
     // Exact frame comparisons use Vulkan: docs/native/frame-parity.md#dx12-msaa-repeatability-driver-floor.
     use styk_render::native_gpu::{Attempt, NativeGpu, open_attempt};
     let attempt = Attempt { name: "Vulkan repeatability test".into(), backends: wgpu::Backends::VULKAN, fxc: false, from_env: false };
-    let (instance, adapter, device, queue) = open_attempt(
-        &attempt,
-        "stage test",
-        &|a| wgpu::Limits::default().using_resolution(a.limits()),
-    )
-    .expect("Vulkan required for exact frame comparisons");
-    NativeGpu { instance, adapter, device, queue, attempt }
+    match open_attempt(&attempt, "stage test", &|a| wgpu::Limits::default().using_resolution(a.limits())) {
+        Ok((instance, adapter, device, queue)) => Some(NativeGpu { instance, adapter, device, queue, attempt }),
+        Err(reason) if std::env::var("STYK_ALLOW_NO_GPU").is_ok_and(|v| v == "1") => {
+            eprintln!("ignored: no Vulkan device ({reason}; STYK_ALLOW_NO_GPU=1)");
+            None
+        }
+        Err(reason) => panic!("Vulkan required for exact frame comparisons: {reason} (set STYK_ALLOW_NO_GPU=1 to run without a GPU)"),
+    }
 }
 fn setup(
     gpu: &styk_render::native_gpu::NativeGpu,
@@ -159,7 +162,7 @@ fn shutdown(host: &mut Host, painter: &mut Painter, wake: &mpsc::Receiver<()>, c
 
 #[test]
 fn painter_presents_export_pixels_and_keeps_its_picture_through_pending_work() {
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let (mut host, mut painter, generation, wake, clock) = setup(&gpu, PaintLimits::default());
     let size = host.canvas();
     host.request(0.0, 1.0, 4, SceneOptions::default()).unwrap();
@@ -290,7 +293,7 @@ fn painter_presents_export_pixels_and_keeps_its_picture_through_pending_work() {
 
 #[test]
 fn painter_uploads_complete_drawing_cels_and_effects_like_export() {
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let cases: &[&[u8]] = &[
         include_bytes!("../../styk-export/tests/fixtures/policy/plain-drawing.json"),
         include_bytes!("../../styk-export/tests/fixtures/policy/scene-filter.json"),
@@ -364,7 +367,7 @@ fn painter_uploads_complete_drawing_cels_and_effects_like_export() {
 
 #[test]
 fn output_budget_refuses_even_one_frame_and_close_reclaims_pending_work() {
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let (mut host, mut painter, _, wake, clock) = setup(
         &gpu,
         PaintLimits {
@@ -387,7 +390,7 @@ fn output_budget_refuses_even_one_frame_and_close_reclaims_pending_work() {
 
 #[test]
 fn working_budget_refuses_before_overwriting_the_last_complete_frame() {
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let (mut host, mut painter, _, wake, clock) = setup(
         &gpu,
         PaintLimits {
@@ -435,7 +438,7 @@ fn stage_benchmark_scenario() {
         "../../../../docs/native/scenarios/stage.styk-auto"
     ))
     .unwrap();
-    let gpu = gpu();
+    let Some(gpu) = gpu() else { return };
     let measured = SystemClock::new();
     let fixed = styk_services::FixedClock::new();
     let mut current: Option<(

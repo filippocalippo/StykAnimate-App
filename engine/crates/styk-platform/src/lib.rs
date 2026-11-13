@@ -42,7 +42,7 @@ macro_rules! video_tools {
 }
 
 pub mod clock;
-#[cfg(windows)]
+// The OS generator through ring, on every target.
 pub mod random;
 #[cfg(windows)]
 pub mod windows;
@@ -60,6 +60,11 @@ pub mod files;
 pub mod storage;
 #[cfg(windows)]
 pub mod recovery;
+// Elsewhere the same names answer that they are not available yet (`unavailable`), until each target has its own.
+#[cfg(not(windows))]
+mod unavailable;
+#[cfg(not(windows))]
+pub use unavailable::{files, recovery, storage};
 pub mod memory;
 pub mod images;
 

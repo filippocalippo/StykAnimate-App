@@ -4,6 +4,19 @@ use styk_services::{FixedClock, ManualSpawner};
 #[path = "../../../../styk-platform/src/spawn.rs"]
 mod platform_spawn;
 
+/// A GPU for these tests, or `None` when the run says on purpose it has none (`STYK_ALLOW_NO_GPU=1`, the CI runners): the test says
+/// so and passes. Without that a missing GPU fails with the reason.
+fn native_gpu(windows: bool, label: &str) -> Option<styk_render::native_gpu::NativeGpu> {
+    match styk_render::native_gpu::native_gpu(windows, label, |a| wgpu::Limits::default().using_resolution(a.limits())) {
+        Ok(gpu) => Some(gpu),
+        Err(reason) if std::env::var("STYK_ALLOW_NO_GPU").is_ok_and(|v| v == "1") => {
+            eprintln!("ignored: {label}: no GPU ({reason}; STYK_ALLOW_NO_GPU=1)");
+            None
+        }
+        Err(reason) => panic!("{label}: this test needs a GPU: {reason} (set STYK_ALLOW_NO_GPU=1 to run without one)"),
+    }
+}
+
 /// Holds delivery of real wgpu completions, not the renderer or paint loop.
 /// Production queue writes, submissions and resource destruction still run.
 #[derive(Default)]
@@ -100,7 +113,7 @@ fn stalled_painter(seed_pixels: bool, cancel: bool, warm: bool) {
     let has_image=|frame:WorkerFrame| frame.frame.list.prims.iter().any(|p|p.kind & 255 == styk_eval::drawlist::K_IMAGE);
     assert_eq!(has_image(current.read().unwrap().unwrap()),warm);
     assert!(has_image(next.read().unwrap().unwrap()));
-    let gpu=styk_render::native_gpu::native_gpu(false,"Painter submission bounds",|a|wgpu::Limits::default().using_resolution(a.limits())).unwrap();
+    let Some(gpu) = native_gpu(false, "Painter submission bounds") else { return };
     let jobs=Arc::new(ManualSpawner::new());
     let limits=PaintLimits::default();
     let mut painter=Painter::new(&gpu.device,&gpu.queue,wgpu::TextureFormat::Rgba8Unorm,
@@ -166,7 +179,7 @@ fn prefetched_stage_frame_records_no_upload_when_drawn() {
     while engine.step() {}
     let mut builder = styk_engine::frame_builder::FrameBuilder::default();
     let next = builder.prepare(&generation,0.,&Default::default(),||0.,||false).unwrap();
-    let gpu = styk_render::native_gpu::native_gpu(false,"stage prefetch",|a|wgpu::Limits::default().using_resolution(a.limits())).unwrap();
+    let Some(gpu) = native_gpu(false, "stage prefetch") else { return };
     let mut renderer = Renderer::new(&gpu.device,&gpu.queue,wgpu::TextureFormat::Rgba8Unorm);
     let mut pictures = pictures::Pictures::default();
     let current = styk_eval::drawlist::DrawList::default();
@@ -208,10 +221,7 @@ fn pose_only_revision_keeps_picture_payloads_and_uploads_warm() {
         .unwrap();
     engine.activate(&opened.typed, &opened.tree, 1).unwrap();
     let first = engine.generation().unwrap();
-    let gpu = styk_render::native_gpu::native_gpu(true, "warm picture regression", |a| {
-        wgpu::Limits::default().using_resolution(a.limits())
-    })
-    .unwrap();
+    let Some(gpu) = native_gpu(true, "warm picture regression") else { return };
     let mut renderer = Renderer::new(&gpu.device, &gpu.queue, wgpu::TextureFormat::Rgba8Unorm);
     let mut pictures = pictures::Pictures::default();
     let mut builder = FrameBuilder::default();
@@ -436,7 +446,7 @@ fn load_pictures(
 /// and format takes it, once, instead of compiling the engine's shaders when its first picture is due.
 #[test]
 fn a_renderer_made_ahead_is_taken_once_by_its_device_and_format() {
-    let gpu=styk_render::native_gpu::native_gpu(false,"Painter warm",|a|wgpu::Limits::default().using_resolution(a.limits())).unwrap();
+    let Some(gpu) = native_gpu(false, "Painter warm") else { return };
     let format=wgpu::TextureFormat::Rgba8Unorm;
     super::warm(&gpu.device,&gpu.queue,format,&platform_spawn::ThreadSpawner);
     super::warm(&gpu.device,&gpu.queue,format,&platform_spawn::ThreadSpawner);

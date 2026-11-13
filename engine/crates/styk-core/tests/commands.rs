@@ -40,12 +40,16 @@ fn registry_is_appendix_a_plus_the_native_layout_undo_command() {
     let appendix = include_str!("../../../../docs/native/INVENTORY.md").split("## Appendix A:").nth(1).unwrap().split("## Appendix B:").next().unwrap();
     let mut expected: BTreeSet<_> = appendix.lines().filter(|line| line.starts_with("| CMD-")).map(|line| line.split('`').nth(1).unwrap()).collect();
     expected.insert("layout-undo"); // Design 3.12 adds independent layout history to the native command set.
+    // The native app has no tutorials and collects nothing, so it has no Tutorials, leave-the-tutorial or Privacy command.
+    for absent in ["tutorials", "tutorial-leave", "privacy"] {
+        assert!(expected.remove(absent), "Appendix A lists {absent}");
+    }
     // The VFX and Library panels' own actions (rows, popups, menus) are native registry entries Appendix A does not list.
     expected.extend(product_commands().iter().filter(|id| matches!(id.info().owner, styk_core::commands::Owner::Vfx | styk_core::commands::Owner::Library)).map(|id| id.id()));
     let actual: BTreeSet<_> = product_commands().iter().map(|id| id.id()).collect();
     assert_eq!(actual, expected);
     assert_eq!(actual.len(), product_commands().len());
-    assert_eq!(actual.len(), 330); // 34 VFX panel actions and nine Library panel actions extend the native registry.
+    assert_eq!(actual.len(), 327); // 34 VFX panel actions and nine Library panel actions extend the native registry.
     for entry in CommandId::ALL.iter().map(|id| id.info()) {
         assert_eq!(CommandId::from_id(entry.id.id()), Some(entry.id));
         assert!(!entry.label.is_empty(), "{}", entry.id.id());
@@ -57,13 +61,28 @@ fn registry_is_appendix_a_plus_the_native_layout_undo_command() {
 fn all_unported_commands_dispatch_the_typed_not_available_effect() {
     use styk_core::app::Core;
     use styk_core::commands::{Command as AppCommand, Effect, Owner};
+    // Rows the stage's view, the display settings, the tools, the drawing studio, the movieclip session and Build take before the
+    // registry's owner routing: they keep the default owner and act (with no document open, some have nothing to do).
+    const TAKEN: &[&str] = &["zoom-in", "zoom-out", "zoom-reset", "zoom-selection", "toggle-handles", "toggle-unselected-handles",
+        "toggle-motion-paths", "toggle-grid", "toggle-camera", "toggle-selection-origins", "scene-settings", "movieclip-edit",
+        "movieclip-done", "movieclip-cancel", "edit-in-build-mode", "tool-select", "tool-pose", "tool-hand", "drawing-brush",
+        "drawing-eraser", "drawing-fill", "drawing-lasso", "drawing-shape", "drawing-smaller", "drawing-larger", "drawing-softer",
+        "drawing-harder", "drawing-opacity-10", "drawing-opacity-20", "drawing-opacity-30", "drawing-opacity-40", "drawing-opacity-50",
+        "drawing-opacity-60", "drawing-opacity-70", "drawing-opacity-80", "drawing-opacity-90", "drawing-opacity-100",
+        "drawing-mirror", "drawing-swap-colors"];
     let mut core = Core::default();
     for &id in CommandId::ALL {
         assert_eq!(id.info().id, id, "each variant must own its metadata");
         if id.info().owner == Owner::NotYet {
-            assert_eq!(core.dispatch(AppCommand::Run(id)), [Effect::NotAvailable(id)], "{}", id.id());
+            let effects = core.dispatch(AppCommand::Run(id));
+            if TAKEN.contains(&id.id()) {
+                assert!(!effects.contains(&Effect::NotAvailable(id)), "{} is taken by its handler", id.id());
+            } else {
+                assert_eq!(effects, [Effect::NotAvailable(id)], "{}", id.id());
+            }
         }
     }
+    assert!(TAKEN.iter().all(|id| CommandId::from_id(id).is_some_and(|id| id.info().owner == Owner::NotYet)), "every taken row keeps the default owner");
     assert_eq!(CommandId::from_id("not-a-command"), None);
     assert_eq!(CommandId::from_id("Undo"), None, "serialised identities keep the exact inventory spelling");
 }
@@ -75,19 +94,19 @@ fn menu_and_message_actions_reach_dispatch_with_their_registry_identity() {
     use styk_core::overlay::{menu, messages};
 
     let mut core = Core::default();
-    // Keep an unported command as the registry sentinel; V0's Save now has a document owner,
-    // exercised with real save/reopen in visible_loop rather than this document-free fixture.
+    // Export is the registry sentinel: the shell's dialog, it reaches dispatch as itself (`Effect::ShellCommand`). V0's Save has a
+    // document owner, exercised with real save/reopen in visible_loop rather than this document-free fixture.
     let mut menu = menu::Menu::new(vec![menu::Entry::Item(menu::Item::new(CommandId::Export, "Export"))]);
     menu.focus(0);
     let menu::Action::Activate { action: menu::RowAction::Command(command), close: true, .. } = menu.activate() else { panic!("menu activation"); };
-    assert_eq!(core.dispatch(AppCommand::Run(command)), [Effect::NotAvailable(CommandId::Export)]);
+    assert_eq!(core.dispatch(AppCommand::Run(command)), [Effect::ShellCommand(CommandId::Export)]);
 
     let mut slot = messages::Messages::default();
     slot.push(messages::Message::new(1, "export-again", messages::Tone::Warning, false, vec![messages::Action {
         command: CommandId::Export.into(), label: "Retry".into(), dismiss: true, outline: false,
     }]), 0);
     let messages::Do::Command(command) = slot.current().unwrap().actions[0].command.clone() else { panic!("a registry action") };
-    assert_eq!(core.dispatch(AppCommand::Run(command)), [Effect::NotAvailable(CommandId::Export)]);
+    assert_eq!(core.dispatch(AppCommand::Run(command)), [Effect::ShellCommand(CommandId::Export)]);
 }
 
 #[test]
@@ -97,13 +116,18 @@ fn executable_reference_matches_metadata_every_shortcut_and_both_polygon_gates()
     let reference = json::parse(&output.stdout).unwrap();
     let commands = reference.get("commands").unwrap().as_arr().unwrap();
     assert_eq!(commands.len(), 276, "the executable reference still covers every legacy command");
-    assert_eq!(product_commands().len(), commands.len() + 54, "ten timeline actions, 34 VFX actions, layout undo and nine Library panel actions (the menu rows and keys today's panel runs directly) extend the registry");
+    // Today's Tutorials, leave-the-tutorial and Privacy commands have no native counterpart (no tutorials, nothing collected).
+    assert_eq!(product_commands().len(), commands.len() + 54 - 3, "ten timeline actions, 34 VFX actions, layout undo and nine Library panel actions (the menu rows and keys today's panel runs directly) extend the registry");
     let safe = strings(&reference, "polygonActions");
     let keys = strings(&reference, "polygonKeys");
     let home = strings(&reference, "homeActions");
     let field_keys = strings(&reference, "fieldCommands");
     for command in commands {
         let id = text(command, "id");
+        if matches!(id, "tutorials" | "tutorial-leave" | "privacy") {
+            assert!(CommandId::from_id(id).is_none(), "{id} has no native counterpart");
+            continue;
+        }
         let native = entry(id);
         if !id.starts_with("zoom-") || !id[5..].bytes().all(|c| c.is_ascii_digit()) {
             assert_eq!(native.label, text(command, "labelKey"), "{id}: label");
@@ -111,7 +135,10 @@ fn executable_reference_matches_metadata_every_shortcut_and_both_polygon_gates()
         assert_eq!(native.icon, command.get("icon").and_then(Value::as_str), "{id}: icon");
         assert_eq!(native.category, text(command, "category"), "{id}: category");
         assert_eq!(native.keywords, strings(command, "keywords"), "{id}: keywords");
-        assert_eq!(native.requires.iter().map(|r| r.name()).collect::<Vec<_>>(), strings(command, "requires"), "{id}: requirements");
+        // Today's website row needs the statistics capability it shares a group with (`desktop:stats`); the native app collects
+        // nothing and shows the website everywhere (`menus` tests).
+        let requires = if id == "website" { Vec::new() } else { strings(command, "requires") };
+        assert_eq!(native.requires.iter().map(|r| r.name()).collect::<Vec<_>>(), requires, "{id}: requirements");
         let modes: Vec<_> = strings(command, "modes").iter().map(|m| match m.as_str() { "draw" => Mode::Draw, "rig" => Mode::Build, "animate" => Mode::Animate, _ => panic!("unknown mode") }).collect();
         assert_eq!(native.modes, modes, "{id}: modes");
         assert_eq!(native.toggle, flag(command, "toggle"), "{id}: toggle");

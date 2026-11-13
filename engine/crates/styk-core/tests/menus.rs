@@ -50,6 +50,28 @@ fn same(path: &str, native: &[Entry], today: &[Value]) {
     }
 }
 
+/// Today's rows of `menu` as the native app keeps them. Help has no Tutorials and no Privacy row (the native app has no
+/// tutorials and collects nothing: `menus::tests::the_desktop_decides_new_window_recent_files_and_the_help_groups`), and it keeps
+/// the website row where today shows it only beside Privacy (a desktop with statistics): `native` ends with that rule and row then.
+fn compare(path: &str, menu: AppMenu, native: &[Entry], today: &[Value]) {
+    if menu != AppMenu::Help {
+        return same(path, native, today);
+    }
+    let absent = |row: &Value| matches!(row.get("command").and_then(Value::as_str), Some("tutorials" | "privacy"));
+    let mut kept: Vec<Value> = today.iter().filter(|row| !absent(row)).cloned().collect();
+    // A rule left with nothing after it went with Privacy.
+    while matches!(kept.last(), Some(Value::Null)) {
+        kept.pop();
+    }
+    let website = |row: &Value| row.get("command").and_then(Value::as_str) == Some("website");
+    if kept.iter().any(website) {
+        return same(path, native, &kept);
+    }
+    let (rows, tail) = native.split_at(native.len() - 2);
+    assert!(matches!(tail, [Entry::Separator, Entry::Item(Item { action: RowAction::Command(CommandId::Website), .. })]), "{path}: the website row last");
+    same(path, rows, &kept);
+}
+
 #[test]
 fn every_row_of_every_menu_is_todays_in_three_states() {
     let today = reference();
@@ -64,19 +86,21 @@ fn every_row_of_every_menu_is_todays_in_three_states() {
         let menus_today = state.get("menus").unwrap();
         for menu in AppMenu::ALL {
             let rows = menus_today.get(menu.id()).and_then(Value::as_arr).unwrap();
-            same(&format!("{name}/{}", menu.id()), &menus::application(menu, &facts, &english), rows);
+            compare(&format!("{name}/{}", menu.id()), menu, &menus::application(menu, &facts, &english), rows);
         }
-        // The mark leads with the six menus as `{label, submenu}` rows (no command, no glyph), then today's rows.
+        // The mark (`markMenuItems`): Search commands, the six menus as `{label, submenu}` rows (no command, no glyph), Settings.
         let mark = state.get("mark").and_then(Value::as_arr).unwrap();
         let native = menus::mark(&facts, &english);
-        let (lead, rest) = (&native[..7], &native[7..]);
+        assert_eq!(native.len(), mark.len(), "{name}/mark: {} rows against today's {}", native.len(), mark.len());
+        let lead = &native[2..8];
         for (at, (entry, menu)) in lead.iter().zip(AppMenu::ALL).enumerate() {
-            let Entry::Item(item) = entry else { panic!("{name}: row {at} of the mark") };
-            assert_eq!((item.label.as_str(), item.icon.as_deref()), (mark[at].get("label").and_then(Value::as_str).unwrap(), None));
-            same(&format!("{name}/mark/{}", menu.id()), item.submenu.as_deref().unwrap(), mark[at].get("submenu").and_then(Value::as_arr).unwrap());
+            let Entry::Item(item) = entry else { panic!("{name}: row {} of the mark", at + 2) };
+            let row = &mark[at + 2];
+            assert_eq!((item.label.as_str(), item.icon.as_deref()), (row.get("label").and_then(Value::as_str).unwrap(), None));
+            compare(&format!("{name}/mark/{}", menu.id()), menu, item.submenu.as_deref().unwrap(), row.get("submenu").and_then(Value::as_arr).unwrap());
         }
-        assert_eq!(lead[6], Entry::Separator);
-        same(&format!("{name}/mark"), rest, &mark[7..]);
+        same(&format!("{name}/mark"), &native[..2], &mark[..2]);
+        same(&format!("{name}/mark"), &native[8..], &mark[8..]);
     }
 }
 
@@ -94,7 +118,7 @@ fn every_row_names_a_command_whose_label_is_in_the_catalogue_and_never_a_second_
     }
     let mut seen = Vec::new();
     walk(&menus::mark(&facts, &english), &mut seen);
-    assert!(seen.len() > 80, "{} rows", seen.len());
+    assert!(seen.len() > 70, "{} rows", seen.len());
     assert!(seen.iter().all(|command| CommandId::from_id(command.id()) == Some(*command)));
 }
 
@@ -117,9 +141,9 @@ fn the_mark_command_opens_the_menu_and_a_row_runs_its_command_through_dispatch()
     let menus: Vec<_> = core.overlays().menus().iter().map(|menu| menu.entries().len()).collect();
     assert_eq!(menus.len(), 1);
     assert!(core.overlays().menu_of(styk_core::shell::ids::MARK).is_some(), "the mark's menu is open from the mark");
-    // A command whose feature is not ported answers NotAvailable, and the menu closes.
-    let effects = press(&mut core, "Export…");
-    assert!(effects.contains(&Effect::NotAvailable(CommandId::Export)), "{effects:?}");
+    // A row's command reaches dispatch with its registry identity (Settings is the shell's page), and the menu closes.
+    let effects = press(&mut core, "Settings…");
+    assert!(effects.contains(&Effect::ShellCommand(CommandId::Settings)), "{effects:?}");
     assert!(core.overlays().menus().is_empty());
 }
 

@@ -1,4 +1,4 @@
-//! Windows OS-backed randomness. This service is polled on the caller's bounded worker lane.
+//! OS-backed randomness (ring's `SystemRandom`: the operating system's generator on every target). This service is polled on the caller's bounded worker lane.
 use ring::rand::{SecureRandom, SystemRandom};
 use styk_services::{
     Cancel,

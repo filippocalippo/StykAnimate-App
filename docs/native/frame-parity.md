@@ -8,7 +8,7 @@ fixed and what is left.
 ## Method
 
 - **Reference frames** are the export worker's own pictures: `createExportFrameRenderer(...).renderNativeTick(tick, {preserveAlpha: false})`
-  in today's app (Electron, WebGPU, an NVIDIA RTX 4070 SUPER, driver 32.0.16.1742), the PNG the worker hands to FFmpeg. They are
+  in today's app (Electron, WebGPU, an NVIDIA desktop graphics card, driver 32.0.16.1742), the PNG the worker hands to FFmpeg. They are
   taken **over black** (the engine's matte, what MP4 gets): the canvas's premultiplied round trip is lossless then, so the PNG is
   the straight frame the engine drew. Native frames are `styk export <file> <ticks> <folder> --matte` on the same machine: the
   same Rust renderer and the same `prim.wgsl`.
@@ -66,7 +66,7 @@ machine; nothing in the language guarantees it, which is why a test holds it.
   of two (700×400, 1000×650, 599×331) through the production primitive pipeline on Direct3D 12 with FXC named and on Vulkan, and
   requires the frames equal byte for byte; and rectangles on whole pixels must cover exactly their pixels on either backend (a
   broken pipeline fails there, the fold does not). With the old shader: `[700, 400]: 8 of 280000 pixels differ between Direct3D 12
-  (FXC) and Vulkan on NVIDIA GeForce RTX 4070 SUPER`; with the new one both pass. Without both backends it fails (or, with
+  (FXC) and Vulkan on an NVIDIA desktop graphics card`; with the new one both pass. Without both backends it fails (or, with
   `STYK_ALLOW_NO_GPU=1`, is ignored) with the reason; it exists on Windows only. An exact CPU model of the GPU's division and
   snapping was tried and dropped: a GPU's division need not be exactly rounded (Vulkan's is not), so the model is wrong in rare
   cases, and the cross-backend comparison is the check that does not depend on it.
@@ -141,7 +141,7 @@ compilers (FXC through wgpu; Chromium's own path, DXC being unusable here) and d
 
 ### DX12 MSAA repeatability driver floor
 
-ND (2026-11-08) established a separate **run-to-run driver floor** on NVIDIA GeForce RTX 4070 SUPER,
+ND (2026-11-08) established a separate **run-to-run driver floor** on an NVIDIA desktop graphics card,
 Windows driver 32.0.16.1742 (617.42), wgpu 30.0.1 with DX12/FXC. The trigger is
 `D3D12_RASTERIZER_DESC::MultisampleEnable = TRUE` with translucent triangles, four-sample
 RGBA8 UNORM targets and premultiplied blending. It is not a new tolerance for frame comparisons.
@@ -200,7 +200,7 @@ host presentation, texture upload/readback and single-sample ink tests do not re
 **DX12 MultisampleEnable causes nondeterministic translucent triangle MSAA on NVIDIA 617.42**
 
 wgpu-hal 30.0.1 sets `D3D12_RASTERIZER_DESC::MultisampleEnable` whenever sample count exceeds one.
-On RTX 4070 SUPER / driver 617.42 (32.0.16.1742), a constant-color triangle/quad grid with RGBA8
+On that card with driver 617.42 (32.0.16.1742), a constant-color triangle/quad grid with RGBA8
 UNORM, four samples and premultiplied blending changes two pixels by one level in two of 29 draws
 on each fresh device. Direct D3D12 without Naga or wgpu, and unoptimized FXC, reproduce it.
 Vulkan and opaque DX12 controls are stable. Keeping four samples but clearing only this flag

@@ -39,6 +39,16 @@ const STARTUP: &[u8] = include_bytes!("../../../tests/edit/startup.document.json
 /// The width of the band's words in Inter at today's sizes, until the front end measures them.
 const LABELS: Labels = Labels { animate: 52.140625, draw: 32.8125, build: 31.453125, export: 38.875, cancel: 40.9375, test_rig: 43.375, done: 31.03125 };
 
+/// The platform's preference store in `directory`, or none where the platform has none yet (`FileError::Unsupported`): what it
+/// would keep then lives for the run, as without a data folder.
+fn local_storage(directory: PathBuf, spawner: &dyn Spawner) -> Result<Option<Arc<dyn styk_services::storage::Storage>>, styk_services::files::FileError> {
+    match styk_platform::storage::LocalStorage::new(directory, spawner) {
+        Ok(storage) => Ok(Some(Arc::new(storage))),
+        Err(styk_services::files::FileError::Unsupported) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// What a front end may attach. The default attaches nothing that writes outside the documents the person opens.
 #[derive(Default)]
 pub struct Options {
@@ -140,7 +150,7 @@ impl Host {
         let recovery = options.recovery.or_else(|| user_data.as_ref().map(|dir| Arc::new(styk_platform::recovery::LocalRecovery::new(dir.clone())) as Arc<dyn styk_services::recovery::Recovery>));
         let storage = match (options.storage, &user_data) {
             (Some(storage), _) => Some(storage),
-            (None, Some(dir)) => Some(Arc::new(styk_platform::storage::LocalStorage::new(dir.join("settings"), spawner.as_ref()).map_err(|error| format!("settings storage: {error}"))?) as Arc<dyn styk_services::storage::Storage>),
+            (None, Some(dir)) => local_storage(dir.join("settings"), spawner.as_ref()).map_err(|error| format!("settings storage: {error}"))?,
             (None, None) => None,
         };
         if let Some(store) = recovery {
@@ -161,8 +171,9 @@ impl Host {
         }
         // The colour pickers' palettes (My palettes, recent colours): a storage folder of their own beside the settings,
         // so their lane never contends with the settings' for one folder's lock.
-        if let Some(dir) = &user_data {
-            let palettes = Arc::new(styk_platform::storage::LocalStorage::new(dir.join("palettes"), spawner.as_ref()).map_err(|error| format!("palette storage: {error}"))?) as Arc<dyn styk_services::storage::Storage>;
+        if let Some(dir) = &user_data
+            && let Some(palettes) = local_storage(dir.join("palettes"), spawner.as_ref()).map_err(|error| format!("palette storage: {error}"))?
+        {
             core.start_palettes(spawner.as_ref(), palettes, progress.wake()).map_err(|error| error.to_string())?;
         }
         if let Some(storage) = storage {
@@ -616,6 +627,12 @@ impl Host {
         let decoder: Arc<dyn styk_services::audio::AudioDecoder> = Arc::new(styk_platform::audio::FfmpegAudioDecoder::native());
         self.export = Some(styk_core::export::jobs::Job::start_video(video, tree, name, destination, service, Some(decoder), self.progress.wake())?);
         Ok(())
+    }
+
+    /// Video export where the platform has no video service yet: it says so and starts nothing.
+    #[cfg(not(windows))]
+    pub fn start_video_export(&mut self, _video: styk_core::export::jobs::Video, _destination: PathBuf) -> Result<(), String> {
+        Err("video export is not available on this platform yet".into())
     }
 
     /// The export running or just ended.

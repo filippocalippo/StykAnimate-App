@@ -13,10 +13,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 sha2 = "0.10"
 styk-services = { path = "../styk-services" }
 icu_collator = "=1.4.0"
+# The OS random generator (`random`) on every target; on Windows also the updater's SHA-512 and Ed25519.
+ring = "0.17"
 
 [target.'cfg(windows)'.dependencies]
-# The updater: SHA-512 of the installer, Ed25519 over the feed, HTTPS with rustls (ring provider).
-ring = "0.17"
+# The updater: HTTPS with rustls (ring provider) for the signed feed and the installer.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

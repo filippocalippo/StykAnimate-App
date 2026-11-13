@@ -1,6 +1,6 @@
 //! The application menus: the mark's StykAnimate menu and the menus it leads with (SH-057 to SH-065).
 //!
-//! What a menu holds and in which order is today's `src/application-menu.mjs` (`applicationMenuItems`) and the mark's
+//! What a menu holds and in which order is today's `src/application-menu.mjs` (`applicationMenuItems`, and `markMenuItems` for the mark's),
 //! `showMenu` in `src/app.mjs`, row for row: the registry command a row runs, its glyph, its catalogue label, and when it is
 //! disabled. Everything else a row shows comes from the one registry at display time (`overlay::menu::Item::shortcuts` reads
 //! the user's first binding, `Info::danger` colours a delete). Nothing here runs a command: a row carries its `CommandId`
@@ -289,45 +289,28 @@ impl Builder<'_> {
     }
 
     /// The open projects as a submenu, for two or more (`openProjectsMenu`).
-    fn projects(&self) -> Vec<Entry> {
+    fn projects(&self) -> Option<Entry> {
         if self.facts.projects.len() < 2 {
-            return Vec::new();
+            return None;
         }
         let rows = self.facts.projects.iter().map(|project| {
             let name = if project.name.is_empty() { self.text("app.untitled") } else { project.name.clone() };
             Entry::Item(Item { checked: Some(self.facts.front == Some(project.id)), ..Item::new(RowAction::Document(project.id), name) })
         });
-        vec![self.submenu(self.text("projectTabs.openProjects"), Some("layers"), false, rows.collect()), Entry::Separator]
+        Some(self.submenu(self.text("projectTabs.openProjects"), Some("layers"), false, rows.collect()))
     }
 
+    /// Today's `markMenuItems`: Search commands, the six application menus as submenus, the open projects where two or more
+    /// are open, then Settings. Every other command has its home in one of those menus, the band or the canvas.
     fn mark(&self) -> Vec<Entry> {
         use Entry::Separator as Rule;
-        let mut rows: Vec<Entry> = AppMenu::ALL.iter().map(|menu| self.submenu(self.text(menu.label()), None, false, self.menu(*menu))).collect();
-        rows.push(Rule);
-        rows.extend(self.projects());
-        rows.extend([
-            // The palette's row shows its first key only (Ctrl+P), from the registry.
-            self.on(C::CommandPalette, "search", "overlays.palette.open"),
-            Rule,
-            self.on(C::New, "plus", "app.newAnimation"),
-            self.on(C::Open, "folder", "app.openProject"),
-            self.row(C::OpenRecent, "clock", "app.openRecent", !self.facts.desktop.recent_files),
-            self.on(C::Save, "save", "common.save"),
-            self.on(C::SaveAs, "save", "common.saveAs"),
-            Rule,
-            self.on(C::Undo, "undo", "common.undo"),
-            self.on(C::Redo, "redo", "common.redo"),
-            Rule,
-            self.on(C::Import, "import", "app.importFigures"),
-            self.on(C::ImportSprite, "frame", "app.importSpriteImage"),
-            self.on(C::ImportBackground, "frame", "app.importBackgroundImage"),
-            self.on(C::AddText, "text", "app.createText"),
-            self.on(C::Export, "export", "common.export"),
-            Rule,
-            self.on(C::Settings, "settings", "app.settings"),
-            self.on(C::Help, "help", "app.keyboardShortcuts"),
-            self.on(C::Performance, "activity", "app.performance"),
-        ]);
+        // The palette's row shows its first key only (Ctrl+P), from the registry.
+        let mut rows = vec![self.on(C::CommandPalette, "search", "overlays.palette.open"), Rule];
+        rows.extend(AppMenu::ALL.iter().map(|menu| self.submenu(self.text(menu.label()), None, false, self.menu(*menu))));
+        if let Some(projects) = self.projects() {
+            rows.extend([Rule, projects]);
+        }
+        rows.extend([Rule, self.on(C::Settings, "settings", "app.settings")]);
         rows
     }
 }
@@ -337,8 +320,8 @@ pub fn application(menu: AppMenu, facts: &Facts, presentation: &Presentation) ->
     Builder { presentation, facts }.menu(menu)
 }
 
-/// The mark's StykAnimate menu: the six application menus as submenus, the open projects when two or more are open, Search
-/// commands, then the file, history, import and settings rows.
+/// The mark's StykAnimate menu: Search commands, the six application menus as submenus, the open projects when two or more are
+/// open, and Settings.
 pub fn mark(facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
     Builder { presentation, facts }.mark()
 }
@@ -482,14 +465,14 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_leads_with_the_six_menus_then_search_and_the_file_rows() {
+    fn the_mark_is_search_the_six_menus_and_settings() {
         let english = Presentation::english();
         let rows = mark(&Facts::default(), &english);
         let labels: Vec<&str> = items(&rows).iter().map(|item| item.label.as_str()).collect();
-        assert_eq!(labels[..6], ["File", "Edit", "View", "Joint", "Animation", "Help"]);
-        assert!(items(&rows)[..6].iter().all(|item| item.submenu.is_some() && item.icon.is_none()));
-        assert_eq!(labels[6], "Search commands…", "no open-projects row below two projects");
-        assert_eq!(rows.len(), 6 + 1 + 1 + 1 + 5 + 1 + 2 + 1 + 5 + 1 + 3);
+        assert_eq!(labels, ["Search commands…", "File", "Edit", "View", "Joint", "Animation", "Help", "Settings…"], "no open-projects row below two projects");
+        assert!(items(&rows)[1..7].iter().all(|item| item.submenu.is_some() && item.icon.is_none()));
+        assert_eq!((&rows[1], &rows[8]), (&Entry::Separator, &Entry::Separator));
+        assert_eq!(rows.len(), 1 + 1 + 6 + 1 + 1);
     }
 
     #[test]
@@ -499,7 +482,9 @@ mod tests {
         let b = DocumentId::preview(2);
         let facts = Facts { projects: vec![Project { id: a, name: "One".into() }, Project { id: b, name: String::new() }], front: Some(b), ..Facts::default() };
         let rows = mark(&facts, &english);
-        let open = items(&rows)[6];
+        // After the six menus, between rules, before Settings.
+        assert_eq!((&rows[8], &rows[10]), (&Entry::Separator, &Entry::Separator));
+        let open = items(&rows)[7];
         assert_eq!(open.label, "Open projects");
         let children = items(open.submenu.as_deref().unwrap());
         assert_eq!(children.iter().map(|child| (child.label.as_str(), child.checked)).collect::<Vec<_>>(), [("One", Some(false)), ("Untitled", Some(true))]);

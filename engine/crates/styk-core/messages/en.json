@@ -1,5 +1,6 @@
 {
   "native.notYet": "Not in this version yet",
+  "native.operationFailed": "Operation failed. Please try again.",
   "native.home.ledeFirst": "Start a new animation, or open one you already have.",
   "native.home.lede": "Pick up a project or start something new.",
   "native.export.running": "Exporting {name}…",
