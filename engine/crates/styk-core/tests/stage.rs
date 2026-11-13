@@ -239,6 +239,8 @@ fn pointer_and_pen_share_navigation_without_losing_terminal_events_or_pressure()
         point: [100.0, 100.0],
         button: Button::Middle,
         modifiers: Modifiers::NONE,
+        kind: styk_core::stage::input::PointerKind::Mouse,
+        time: 0,
     };
     assert_eq!(
         host.pointer(pointer, Navigation::default()).unwrap(),
