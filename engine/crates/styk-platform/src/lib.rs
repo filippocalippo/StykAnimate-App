@@ -127,6 +127,8 @@ pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, Str
         memory: memory::machine_memory(),
     };
     media(&mut services);
+    #[cfg(target_os = "android")]
+    android::install(&mut services);
     Ok(services)
 }
 
