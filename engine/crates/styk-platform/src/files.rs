@@ -190,6 +190,15 @@ fn recycle(path: &Path) -> Result<(), FileError> {
 #[cfg(windows)]
 fn sync_folder(_: &Path) {}
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::posix::{move_no_replace, sync_folder};
+
+/// POSIX has no bin the app may use: the file stays.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn recycle(_: &Path) -> Result<(), FileError> {
+    Err(FileError::Unsupported)
+}
+
 fn dir_entry(name: String, meta: &fs::Metadata) -> DirEntry {
     let kind = meta.file_type();
     let kind = if kind.is_symlink() { EntryKind::Link } else if kind.is_dir() { EntryKind::Folder } else if kind.is_file() { EntryKind::File } else { EntryKind::Other };
@@ -284,7 +293,10 @@ mod listing_tests {
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("a.stkz"), b"abc").unwrap();
         fs::create_dir(folder.join("sub")).unwrap();
+        #[cfg(windows)]
         let linked = std::os::windows::fs::symlink_dir(folder.join("sub"), folder.join("link")).is_ok();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(folder.join("sub"), folder.join("link")).is_ok();
         let cancel = Cancel::new();
         let mut entries = run_future(LocalFiles.list(&FileTarget::new(&folder), 16, &cancel)).unwrap();
         entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -296,7 +308,10 @@ mod listing_tests {
         assert_eq!(run_future(LocalFiles.list(&FileTarget::new(&folder), 1, &cancel)), Err(FileError::TooLarge), "refused, not truncated");
         assert_eq!(run_future(LocalFiles.list(&FileTarget::new(folder.join("gone")), 16, &cancel)), Err(FileError::NotFound));
         assert_eq!(run_future(LocalFiles.entry(&FileTarget::new(folder.join("gone")), &cancel)), Ok(None));
+        #[cfg(windows)]
         if linked { fs::remove_dir(folder.join("link")).unwrap(); }
+        #[cfg(unix)]
+        if linked { fs::remove_file(folder.join("link")).unwrap(); }
         fs::remove_file(folder.join("a.stkz")).unwrap();
         fs::remove_dir(folder.join("sub")).unwrap();
         fs::remove_dir(folder).unwrap();

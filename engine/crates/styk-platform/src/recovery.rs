@@ -1,54 +1,61 @@
-//! Windows recovery files. Construct with an explicit directory; never discover or touch a profile here.
-//! All futures are polled on the documents worker. A deny-sharing, delete-on-close lease survives
-//! for the open tab, excludes other processes and is released by the OS after a crash.
-use std::fs::{self, File, OpenOptions};
+//! Recovery files. Construct with an explicit directory; never discover or touch a profile here.
+//! All futures are polled on the documents worker. A lease survives for the open tab, excludes other processes and is
+//! released by the OS after a crash or a kill: on Windows a deny-sharing, delete-on-close handle on the slot's lock
+//! file; on Linux and Android an `flock` on it, checked to still be the file at its name, and the name unlinked on
+//! release (`os` below). Nothing reads a process id.
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
 use styk_services::{Cancel, files::{FileError, FileTarget, Files}, recovery::*};
-use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_READ, FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
 use crate::files::LocalFiles;
+use os::{Lease, is_link, lease_lock, open_access, remove_file, write_time};
 
 mod metadata;
+#[cfg(windows)]
 pub mod workspace;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;
 
 #[derive(Clone)]
-pub struct LocalRecovery { directory: PathBuf, legacy_guard: Arc<Mutex<Weak<File>>> }
+pub struct LocalRecovery {
+    directory: PathBuf,
+    /// The handle that excludes a running Electron app from the data folder (Windows only: no other platform shares one).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    legacy_guard: Arc<Mutex<Weak<File>>>,
+}
 impl LocalRecovery {
     pub fn new(directory: impl Into<PathBuf>) -> Self { Self { directory: directory.into(), legacy_guard: Arc::default() } }
     pub fn directory(&self) -> &Path { &self.directory }
     fn ensure_directory(&self) -> Result<(), RecoveryError> {
         fs::create_dir_all(&self.directory).map_err(io)?;
         let meta = fs::symlink_metadata(&self.directory).map_err(io)?;
-        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return Err(RecoveryError::Invalid); }
+        if !meta.is_dir() || is_link(&meta) { return Err(RecoveryError::Invalid); }
         Ok(())
     }
     fn path(&self, slot: &Slot, extension: &str) -> PathBuf { self.directory.join(format!("{}.{}", slot.stem(), extension)) }
     fn lease(&self, slot: Slot) -> Result<LocalCopy, RecoveryError> {
         self.ensure_directory()?;
-        // OPEN_ALWAYS reclaims an orphaned file. Ownership is the exclusive OS handle, never the
-        // file's existence; delete-on-close is only housekeeping and is not needed for correctness.
-        let lock = OpenOptions::new().read(true).write(true).access_mode(0x8000_0000 | 0x4000_0000 | 0x0001_0000).create(true).truncate(false).share_mode(0)
-            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(self.path(&slot, "lock")).map_err(|error| {
-                if matches!(error.raw_os_error(), Some(32 | 33)) { RecoveryError::Owned } else { io(error) }
-            })?;
-        if lock.metadata().map_err(io)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return Err(RecoveryError::Invalid); }
-        let legacy_guard = self.exclude_legacy();
-        let read_only = legacy_guard.is_none();
+        // Ownership is the exclusive OS lock, never the file's existence (an orphaned lock file is reclaimed).
+        let lock = lease_lock(&self.path(&slot, "lock"))?;
+        // Only Windows shares a data folder with a running Electron app to exclude; elsewhere a native slot is ours.
+        #[cfg(windows)]
+        let (legacy_guard, read_only) = { let guard = self.exclude_legacy(); let read_only = guard.is_none(); (guard, read_only) };
+        #[cfg(not(windows))]
+        let (legacy_guard, read_only) = (None, false);
         Ok(LocalCopy { store: self.clone(), slot, _lock: lock, _legacy_guard: legacy_guard, read_only, metadata_cleanup: Mutex::new(None) })
     }
     /// Electron 39's Chromium ProcessSingleton holds `<userData>/lockfile` with GENERIC_WRITE,
     /// FILE_SHARE_READ and DELETE_ON_CLOSE. Acquire a conflicting OS handle, and keep it for
     /// the entire adopted lease. Existence, PID guesses and a one-time probe are not proof.
     /// Every failure means unknown/live ownership, hence a read-only offer.
+    #[cfg(windows)]
     fn exclude_legacy(&self) -> Option<Arc<File>> {
+        use std::fs::OpenOptions;
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
         // Electron's independent windows do not lock their workspace. Only a directory already
         // adopted into this process's PID namespace proves that no live legacy window owns it.
         if self.directory.parent().and_then(Path::file_name).and_then(|name| name.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("workspaces"))
@@ -109,22 +116,97 @@ fn check(cancel: &Cancel) -> Result<(), RecoveryError> { if cancel.is_cancelled(
 fn open_regular(path: &Path) -> Result<File, RecoveryError> {
     open_access(path, false)
 }
-fn open_access(path: &Path, delete: bool) -> Result<File, RecoveryError> {
-    // Stable handles deny writes and renames while a chosen identity is checked/read/removed.
-    let access = 0x8000_0000 | if delete { 0x0001_0000 } else { 0 }; // GENERIC_READ | DELETE
-    let file = OpenOptions::new().access_mode(access).share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path).map_err(io)?;
-    let meta = file.metadata().map_err(io)?;
-    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return Err(RecoveryError::Invalid); }
-    Ok(file)
-}
-fn remove_handle(file: &File) -> Result<(), RecoveryError> {
-    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-    // The handle names the verified file even if an unrelated path is later replaced.
-    let ok = unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&info as *const FILE_DISPOSITION_INFO).cast(), std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32) };
-    if ok == 0 { Err(io(std::io::Error::last_os_error())) } else { Ok(()) }
+
+/// What the OS does for a lease, a stable read and a removal.
+#[cfg(windows)]
+mod os {
+    use super::*;
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_READ, FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
+
+    /// The lease: a deny-sharing, delete-on-close handle. Closing it (or the process ending) releases it.
+    pub(super) type Lease = File;
+
+    pub(super) fn is_link(meta: &fs::Metadata) -> bool { meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 }
+    pub(super) fn write_time(meta: &fs::Metadata) -> u64 { meta.last_write_time() }
+
+    pub(super) fn lease_lock(path: &Path) -> Result<Lease, RecoveryError> {
+        // OPEN_ALWAYS reclaims an orphaned file. Delete-on-close is only housekeeping and is not needed for correctness.
+        let lock = OpenOptions::new().read(true).write(true).access_mode(0x8000_0000 | 0x4000_0000 | 0x0001_0000).create(true).truncate(false).share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path).map_err(|error| {
+                if matches!(error.raw_os_error(), Some(32 | 33)) { RecoveryError::Owned } else { io(error) }
+            })?;
+        if is_link(&lock.metadata().map_err(io)?) { return Err(RecoveryError::Invalid); }
+        Ok(lock)
+    }
+
+    pub(super) fn open_access(path: &Path, delete: bool) -> Result<File, RecoveryError> {
+        // Stable handles deny writes and renames while a chosen identity is checked/read/removed.
+        let access = 0x8000_0000 | if delete { 0x0001_0000 } else { 0 }; // GENERIC_READ | DELETE
+        let file = OpenOptions::new().access_mode(access).share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path).map_err(io)?;
+        let meta = file.metadata().map_err(io)?;
+        if !meta.is_file() || is_link(&meta) { return Err(RecoveryError::Invalid); }
+        Ok(file)
+    }
+
+    pub(super) fn remove_file(file: &File, _path: &Path) -> Result<(), RecoveryError> {
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // The handle names the verified file even if an unrelated path is later replaced.
+        let ok = unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&info as *const FILE_DISPOSITION_INFO).cast(), std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32) };
+        if ok == 0 { Err(io(std::io::Error::last_os_error())) } else { Ok(()) }
+    }
 }
 
-struct LocalCopy { store: LocalRecovery, slot: Slot, _lock: File, _legacy_guard: Option<Arc<File>>, read_only: bool, metadata_cleanup: Mutex<Option<[u8; 32]>> }
+/// Linux and Android. POSIX has no deny-sharing open: every writer of a slot holds its lease, so a read or removal is
+/// checked against the file it opened instead (`same_file`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod os {
+    use super::*;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    /// The lease: an `flock` on the slot's lock file. The kernel drops it when the process ends however it ends; a
+    /// release unlinks the name while still holding it, so the next holder makes a fresh one.
+    pub(super) struct Lease { file: File, path: PathBuf }
+    impl Drop for Lease {
+        fn drop(&mut self) {
+            // Still ours: unlink before the descriptor (and the lock) goes.
+            if crate::posix::same_file(&self.file, &self.path) { let _ = fs::remove_file(&self.path); }
+        }
+    }
+
+    pub(super) fn is_link(meta: &fs::Metadata) -> bool { meta.file_type().is_symlink() }
+    pub(super) fn write_time(meta: &fs::Metadata) -> u64 { crate::posix::write_time(meta) }
+
+    pub(super) fn lease_lock(path: &Path) -> Result<Lease, RecoveryError> {
+        loop {
+            let file = crate::posix::open_lock(path, true).map_err(|error| if error.raw_os_error() == Some(libc::ELOOP) { RecoveryError::Invalid } else { io(error) })?;
+            if !file.metadata().map_err(io)?.is_file() { return Err(RecoveryError::Invalid); }
+            if !crate::posix::try_lock(&file).map_err(io)? { return Err(RecoveryError::Owned); }
+            // A holder that released between our open and our lock unlinked this file: its lock guards nothing.
+            if crate::posix::same_file(&file, path) { return Ok(Lease { file, path: path.to_path_buf() }); }
+        }
+    }
+
+    pub(super) fn open_access(path: &Path, _delete: bool) -> Result<File, RecoveryError> {
+        let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)
+            .map_err(|error| if error.raw_os_error() == Some(libc::ELOOP) { RecoveryError::Invalid } else { io(error) })?;
+        if !file.metadata().map_err(io)?.is_file() { return Err(RecoveryError::Invalid); }
+        Ok(file)
+    }
+
+    pub(super) fn remove_file(file: &File, path: &Path) -> Result<(), RecoveryError> {
+        // Remove the name only while it is still the verified file.
+        if !crate::posix::same_file(file, path) { return Err(RecoveryError::Changed); }
+        fs::remove_file(path).map_err(io)?;
+        if let Some(folder) = path.parent() { crate::posix::sync_folder(folder); }
+        Ok(())
+    }
+}
+
+struct LocalCopy { store: LocalRecovery, slot: Slot, _lock: Lease, _legacy_guard: Option<Arc<File>>, read_only: bool, metadata_cleanup: Mutex<Option<[u8; 32]>> }
 
 fn data_version(file: &mut File, cancel: &Cancel) -> Result<[u8; 32], RecoveryError> {
     let mut hash = Sha256::new(); let mut count = 0usize; let mut scratch = [0; 64 * 1024];
@@ -140,7 +222,7 @@ fn data_version(file: &mut File, cancel: &Cancel) -> Result<[u8; 32], RecoveryEr
 
 fn metadata_value(file: &mut File) -> Result<(Vec<u8>, [u8; 32]), RecoveryError> {
     let meta = file.metadata().map_err(io)?; let mut hash = Sha256::new();
-    hash.update(meta.last_write_time().to_le_bytes()); hash.update(meta.len().to_le_bytes());
+    hash.update(write_time(&meta).to_le_bytes()); hash.update(meta.len().to_le_bytes());
     let mut bytes = Vec::new();
     if meta.len() < 4096 {
         file.seek(SeekFrom::Start(0)).map_err(io)?;
@@ -176,12 +258,12 @@ impl LocalCopy {
         if size == 0 || size > MAX_BYTES { return Err(RecoveryError::Invalid); }
         let version = if fingerprint { data_version(file, cancel)? } else { [0; 32] };
         let mut hash = Sha256::new(); hash.update(version);
-        hash.update(meta.last_write_time().to_le_bytes());
+        hash.update(write_time(&meta).to_le_bytes());
         hash.update(meta.len().to_le_bytes());
         // A room check reads only stat/sidecar data, as today's store does. Hash complete payloads
         // only for an offered identity or an actual prune victim, not all spare files every autosave.
         Ok(Record { slot: self.slot.clone(), name: "Recovered animation".into(),
-            saved_at: metadata::file_time(meta.last_write_time()), size, version, read_only: self.read_only, selection: Some(hash.finalize().into()) })
+            saved_at: metadata::file_time(write_time(&meta)), size, version, read_only: self.read_only, selection: Some(hash.finalize().into()) })
     }
     fn with_metadata(mut record: Record, bytes: &[u8], version: [u8; 32]) -> Record {
         if let Some(data_selection) = record.selection {
@@ -214,10 +296,11 @@ impl LocalCopy {
         // Only worker calls reach this state; never wait for an optional cleanup operation.
         let Ok(mut pending) = self.metadata_cleanup.try_lock() else { return; };
         let Some(expected) = *pending else { return; };
-        match open_access(&self.store.path(&self.slot, "json"), true) {
+        let sidecar = self.store.path(&self.slot, "json");
+        match open_access(&sidecar, true) {
             Ok(mut file) => if let Ok((_, version)) = metadata_value(&mut file) {
                 // A different sidecar is somebody else's: do not delete it or keep retrying it.
-                if version != expected || remove_handle(&file).is_ok() { *pending = None; }
+                if version != expected || remove_file(&file, &sidecar).is_ok() { *pending = None; }
             },
             Err(RecoveryError::Missing) => *pending = None,
             Err(_) => {} // Retry this exact sidecar on the next lease operation.
@@ -226,10 +309,11 @@ impl LocalCopy {
     fn remove_checked(&self, record: &Record, cancel: &Cancel) -> Result<(), RecoveryError> {
         if self.read_only || record.read_only { return Err(RecoveryError::Owned); }
         self.retry_metadata_cleanup();
-        let mut file = open_access(&self.store.path(&self.slot, "styk"), true)?;
+        let data = self.store.path(&self.slot, "styk");
+        let mut file = open_access(&data, true)?;
         let sidecar = self.verify_file(&mut file, record, cancel)?;
         if !cancel.begin_commit() { return Err(FileError::Cancelled.into()); }
-        remove_handle(&file)?;
+        remove_file(&file, &data)?;
         drop(file); // Data removal committed: never return its obsolete record.
         if let Ok(mut pending) = self.metadata_cleanup.lock() { *pending = sidecar; }
         self.retry_metadata_cleanup();

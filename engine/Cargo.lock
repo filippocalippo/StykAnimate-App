@@ -1650,6 +1650,7 @@ version = "0.1.0"
 dependencies = [
  "icu_collator",
  "image",
+ "libc",
  "png",
  "raw-window-handle",
  "ring",

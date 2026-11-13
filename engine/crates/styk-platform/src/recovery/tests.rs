@@ -1,4 +1,8 @@
 use super::*;
+// The Windows calls these tests drive directly (the store keeps them in its `os` module).
+use std::fs::OpenOptions;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_READ};
 use crate::files::{WriteStep, WRITE_OBSERVER};
 use styk_services::worker::run_future;
 const OLD: &[u8] = include_bytes!("../../../../tests/containers/project-channels.styk");

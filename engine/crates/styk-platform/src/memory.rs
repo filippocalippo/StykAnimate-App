@@ -9,7 +9,11 @@ pub fn machine_memory() -> Option<styk_services::memory::MachineMemory> {
         if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 { return None; }
         Some(styk_services::memory::MachineMemory { physical: status.ullTotalPhys, available: status.ullAvailPhys })
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        crate::posix::memory::machine_memory()
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
     None
 }
 
