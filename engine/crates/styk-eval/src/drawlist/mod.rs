@@ -1004,9 +1004,15 @@ pub fn artwork_bounds(assets: &Assets, scene: &Scene) -> Option<[f64; 4]> {
 /// among them (the effects gizmo measures a figure by it): every item's box grown by half its stroke, its outline and three
 /// units, without the reach of the effects. `[x, y, width, height]` in whole units; `None` when they paint nothing.
 pub fn objects_artwork_bounds(scene: &Scene, images: &impl crate::vfx::layers::ImageSizes, slots: &[u32]) -> Option<[f64; 4]> {
+    selected_artwork_bounds(scene, images, |it| slots.contains(&it.slot))
+}
+
+/// The same unfiltered artwork measurement restricted to an owner's physical drawables.
+/// Native VFX node controls select a figure type and segment without copying a scene.
+pub fn selected_artwork_bounds(scene: &Scene, images: &impl crate::vfx::layers::ImageSizes, selected: impl Fn(&Item) -> bool) -> Option<[f64; 4]> {
     let mut acc = EMPTY;
     let mut any = false;
-    for it in scene.items.iter().filter(|it| slots.contains(&it.slot)) {
+    for it in scene.items.iter().filter(|it| selected(it)) {
         let Some(extent) = item_extent(scene, images, it) else { continue };
         extent.include(&mut acc, 0.0);
         any = true;

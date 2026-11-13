@@ -175,6 +175,8 @@ struct Inner {
     /// Worker threads that stopped under the engine ([`Engine::note_worker_lost`]).
     workers_lost: std::sync::atomic::AtomicU32,
     notifier: Option<Notifier>,
+    /// Woken whenever decoded pictures become ready ([`Engine::listen_pictures`]).
+    picture_listener: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// The engine. Cheap to clone; every clone is the same engine.
@@ -228,8 +230,20 @@ impl Engine {
                 progress: std::sync::atomic::AtomicU32::new(0),
                 workers_lost: std::sync::atomic::AtomicU32::new(0),
                 notifier,
+                picture_listener: std::sync::Mutex::new(None),
             }),
         }
+    }
+
+    /// The one listener woken, on the decoding worker, whenever decoded pictures are ready for the renderer (the stage's
+    /// paint worker, which would otherwise wait on a timer). Replacing it drops the one before.
+    pub fn listen_pictures(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
+        if let Ok(mut listener) = self.inner.picture_listener.lock() { *listener = wake; }
+    }
+
+    pub(crate) fn notify_pictures(&self) {
+        let listener = self.inner.picture_listener.lock().ok().and_then(|listener| listener.clone());
+        if let Some(listener) = listener { listener(); }
     }
 
     pub fn clock_source(&self) -> Arc<dyn Fn() -> f64 + Send + Sync> { self.inner.clock.clone() }

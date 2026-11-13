@@ -113,6 +113,26 @@ impl Editor {
             "drawingReplay" => Ok(Some(self.drawing_replay(arg(0).is_some_and(|redo| redo.truthy())))),
             "drawingBatch" => Ok(Some(self.drawing_batch())),
             "drawingRefs" => Ok(Some(self.drawing_refs())),
+            // `drawingTarget(id, tick)`: the exposure a stroke on layer `id` at `tick` paints (the native Draw workspace).
+            "drawingTarget" => (|| {
+                let id = arg(0).and_then(|id| id.as_str().map(str::to_string)).ok_or_else(|| EditError::Invalid("errors.editorDrawing.chooseADrawingLayer".into()))?;
+                let tick = arg(1).and_then(|tick| tick.as_f64()).unwrap_or(self.tick);
+                let target = self.drawing_target(&id, tick)?;
+                let mut out = styk_doc::Obj::new();
+                out.set("keyId", target.key);
+                out.set("start", Value::Num(target.start));
+                out.set("end", Value::Num(target.end));
+                out.set("celId", target.cel.map_or(Value::Null, |cel| Value::str(&cel)));
+                out.set("object", target.object.unwrap_or(Value::Null));
+                // What a cel the first stroke creates takes (`prepareDrawingCel`): the layer's figure, else the next identity.
+                let assigned = self.report.path(&["_styk", "layers", "assignments"]).and_then(Value::as_obj).and_then(|assignments| {
+                    assignments.iter().filter(|(_, layer)| layer.as_str() == Some(id.as_str())).filter_map(|(uid, _)| uid.parse::<f64>().ok()).reduce(f64::min)
+                });
+                out.set("uid", Value::Num(assigned.unwrap_or(self.next_uid as f64)));
+                let figures = crate::sheet::items(self.report.get("figure_types"));
+                out.set("figureTypeId", Value::Num(crate::drawing_structure::next_figure_type(&figures)));
+                Ok(Some(Value::object(out)))
+            })(),
             // A clipboard the session holds, as the interface hands it to another session (`@setClipboard`).
             "clipboard" => Ok(arg(0).and_then(|kind| kind.as_str().and_then(|kind| self.clipboard_wire(kind)))),
             // The reads of the 3D rig inspector and the effect clips' sampling (the interface never evaluates them itself).

@@ -91,6 +91,7 @@ mod trails;
 mod transform;
 mod tweener;
 mod vfx_clips;
+pub mod vfx;
 mod vfx_stack;
 
 use std::cell::RefCell;

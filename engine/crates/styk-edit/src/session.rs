@@ -1082,3 +1082,7 @@ fn prepare_call(editor: &mut Editor, view: &Value) {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session/vfx_tests.rs"]
+mod vfx_tests;
