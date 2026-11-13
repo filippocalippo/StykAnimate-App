@@ -1,7 +1,6 @@
 //! Every integration test of styk-core as one binary: one link instead of one per file. Each file below is a module, so
 //! `cargo test -p styk-core --test suite <file>::` runs one file's tests. A file that needs the process to itself (its own
 //! allocator, an allocation measurement) stays a binary of its own in Cargo.toml.
-mod audio_bounds;
 mod audio_goldens;
 mod audio_nonblocking;
 mod audio_transport;

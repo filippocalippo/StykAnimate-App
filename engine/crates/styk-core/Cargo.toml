@@ -66,6 +66,11 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 name = "suite"
 path = "tests/suite.rs"
 
+# Counts the threads of its process: it needs the process to itself.
+[[test]]
+name = "audio_bounds"
+path = "tests/audio_bounds.rs"
+
 [[test]]
 name = "allocator_drag_counted"
 path = "tests/allocator_drag_counted.rs"
