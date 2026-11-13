@@ -22,6 +22,9 @@ pub mod unattended;
 pub mod window;
 pub mod fonts;
 pub mod diagnostics;
+// Android's services through the NDK; its plain-Rust parts are also built into the desktop's unit tests.
+#[cfg(any(target_os = "android", test))]
+pub mod android;
 
 pub mod screenshot;
 
