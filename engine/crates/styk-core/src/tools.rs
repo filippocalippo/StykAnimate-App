@@ -27,6 +27,8 @@ enum Job {
     Menu([f64; 2]),
     /// A double click: the pick under it (a movieclip there is entered).
     Twice,
+    /// A finger's tap while another finger stays down: the figure under it joins the selection, or leaves it.
+    Toggle,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Answer { Hit(Option<Hit>), Ids(Vec<u32>), Bounds(Option<[f64; 4]>) }
@@ -35,7 +37,8 @@ enum Answer { Hit(Option<Hit>), Ids(Vec<u32>), Bounds(Option<[f64; 4]>) }
 /// it only selects (a static or 3D joint's handle, the figure's artwork: `action === 'select'`), and its point (the
 /// handle's; for a segment's body the joint it poses; for artwork the figure's origin).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Hit { uid: u32, joint: i32, kind: HitKind, select_only: bool, point: [f64; 2] }
+/// `root`: its figure's origin, which a two-finger turn of the figure pivots on (document units).
+struct Hit { uid: u32, joint: i32, kind: HitKind, select_only: bool, point: [f64; 2], root: [f64; 2] }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HitKind { Origin, Joint, Body, Artwork }
 impl Hit { fn pair(self) -> (u32, i32) { (self.uid, self.joint) } }
@@ -49,12 +52,19 @@ const MARQUEE_MIN: f64 = 3.0;
 /// A press on the stage, from Down to Up: once its pick names a joint or a figure, the press drags it; once it names
 /// empty canvas, the press draws a marquee (`toggle` with Shift or Ctrl, against the selection it started from).
 struct Gesture { pointer: u32, start: [f64; 2], last: [f64; 2], held: bool, drag: Option<Drag>, marquee: Option<(bool, Vec<u32>)>,
+    /// How far the press may travel and still be a tap (its pointer's kind), and whether it has left that slop: a pen's or a
+    /// finger's drag edits nothing until then, so a tap on a joint selects it and moves nothing (today's `pastSlop`).
+    slop: f64, past: bool,
     /// The Tweener: the figure a Shift press toggles on release when the press did not become a drag.
     toggle: Option<u32>,
     /// The modifiers of the last pointer event: each move reads its own, as today's `moveCanvasPointer` does.
     modifiers: Modifiers,
     /// A press whose meaning waits for the pointer to travel (today's `toggle-selection` and `duplicate-pending`).
-    wait: Option<Wait> }
+    wait: Option<Wait>,
+    /// What the press's pick named, once it answered (a second finger's gesture reads it).
+    hit: Option<Hit>,
+    /// A second finger is down on this joint's drag: the segment stretches to follow it, as Ctrl makes it.
+    stretch: bool }
 /// Ctrl, or Shift on a figure, toggles the figure on a release that did not travel, else drags it; Alt on a figure's
 /// origin duplicates the figure once the pointer travels. `moved`: the press travelled past the slop.
 #[derive(Clone, Copy, Debug)]
@@ -120,6 +130,8 @@ pub struct Tools {
     /// What today's poses read besides the pointer: Isolate (CapsLock held, or the Isolate switch), Depth (D held), Edit
     /// handles (R held).
     isolate_held: bool, isolate_mode: bool, depth_held: bool, handle_edit_held: bool,
+    /// Two fingers turning and spreading a figure (`crate::stage::touch`).
+    twist: Option<Twist>,
     /// Alt+drag on a figure's origin duplicates it as an independent copy rather than a linked instance (`altDragDuplicate`).
     unique_duplicates: bool,
 }
@@ -147,7 +159,7 @@ impl Tools {
 
     /// The marquee being drawn, in stage pixels (left, top, width, height), from the press to the pointer now.
     pub fn marquee(&self) -> Option<[f64; 4]> {
-        let gesture = self.gesture.as_ref().filter(|gesture| gesture.marquee.is_some() && gesture.held)?;
+        let gesture = self.gesture.as_ref().filter(|gesture| gesture.marquee.is_some() && gesture.held && (gesture.past || gesture.travelled()))?;
         let [left, top, right, bottom] = rect(gesture.start, gesture.last);
         Some([left, top, right - left, bottom - top])
     }
@@ -187,7 +199,7 @@ impl Tools {
     }
     fn start_query(spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>, query: impl FnMut(Request) -> Reply + Send + 'static) -> Result<Self, SpawnError> {
         Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None, twice: None, tween: TweenType::Breakdown,
-            isolate_held: false, isolate_mode: false, depth_held: false, handle_edit_held: false, unique_duplicates: false })
+            isolate_held: false, isolate_mode: false, depth_held: false, handle_edit_held: false, unique_duplicates: false, twist: None })
     }
     pub fn cancel(&mut self) {
         if let Some((_, cancel)) = self.current.take() { cancel.cancel(); }
@@ -212,7 +224,7 @@ impl Tools {
             if pointer.phase == PointerPhase::Up { gesture.held = false; }
             // The Tweener's press becomes a tween once it travels 3 px sideways (its pick has answered by then).
             if self.tool == crate::stage::Tool::Tweener && pointer.phase == PointerPhase::Move && !self.pending()
-                && let Some(gesture) = self.gesture.as_ref().filter(|g| g.drag.is_none() && g.held && (g.last[0] - g.start[0]).abs() >= 3.0) {
+                && let Some(gesture) = self.gesture.as_ref().filter(|g| g.drag.is_none() && g.held && (g.last[0] - g.start[0]).abs() >= WAIT_SLOP.max(g.slop)) {
                 let (toggle, start_x) = (gesture.toggle, gesture.start[0]);
                 self.begin_tween(toggle, start_x, documents, session)?;
             }
@@ -228,7 +240,7 @@ impl Tools {
             }
             // A waiting press drags once it travels past the slop (a toggle on artwork only stops being a click).
             if pointer.phase == PointerPhase::Move && !self.pending()
-                && let Some(gesture) = self.gesture.as_mut().filter(|g| g.drag.is_none() && g.held && travelled(g.start, g.last))
+                && let Some(gesture) = self.gesture.as_mut().filter(|g| g.drag.is_none() && g.held && g.travelled())
                 && let Some(wait) = gesture.wait {
                 match wait {
                     Wait::Toggle { hit, modifiers, moved: false } => {
@@ -247,7 +259,7 @@ impl Tools {
                 if let Some(gesture) = self.gesture.take_if(|gesture| gesture.marquee.is_some()) {
                     let (toggle, initial) = gesture.marquee.unwrap_or_default();
                     let rect = rect(gesture.start, gesture.last);
-                    if (rect[2] - rect[0]).hypot(rect[3] - rect[1]) > MARQUEE_MIN {
+                    if (rect[2] - rect[0]).hypot(rect[3] - rect[1]) > MARQUEE_MIN.max(gesture.slop) {
                         let job = Job::Marquee { rect, bounds: self.bounds, toggle, initial };
                         return result.and(finished).and(self.submit_job(job, gesture.start, pointer.modifiers, documents, surface, view_state));
                     }
@@ -262,7 +274,7 @@ impl Tools {
         if pointer.phase != PointerPhase::Down || pointer.button != Button::Left || !matches!(self.tool, crate::stage::Tool::Select | crate::stage::Tool::Tweener) { return Ok(()); }
         self.cancel();
         if self.gesture.is_some() { self.abort(documents, surface, session); }
-        self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None, toggle: None, modifiers: pointer.modifiers, wait: None });
+        self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None, slop: pointer.kind.slop(), past: pointer.kind.slop() == 0.0, toggle: None, modifiers: pointer.modifiers, wait: None, hit: None, stretch: false });
         self.pointer = Some(pointer.id);
         self.submit_job(Job::Press, pointer.point, pointer.modifiers, documents, surface, view_state)
     }
@@ -331,6 +343,10 @@ impl Tools {
             }
             (Job::Bounds(_), Answer::Bounds(bounds)) => { self.fit = Some(bounds); return Ok(true); }
             (Job::Twice, Answer::Hit(hit)) => { self.twice = Some(hit.map(Hit::pair)); return Ok(true); }
+            (Job::Toggle, Answer::Hit(hit)) => {
+                if let Some(hit) = hit { select(documents, id, Some(hit.uid), -1, true, false, session)?; }
+                return Ok(true);
+            }
             (Job::Menu(window), Answer::Hit(hit)) => {
                 let hit = hit.map(Hit::pair);
                 // Today's canvas menu selects the figure under it first, unless it is part of a selection of several.
@@ -359,6 +375,7 @@ impl Tools {
             if self.gesture.as_ref().is_some_and(|gesture| !gesture.held) { self.gesture = None; }
             return Ok(true);
         }
+        if let (Some(hit), Some(gesture)) = (hit, self.gesture.as_mut()) { gesture.hit = Some(hit); }
         let Some(hit) = hit else {
             // Empty canvas: Shift or Ctrl draws a marquee that toggles against the selection as it is; a plain press
             // clears the selection and, held, draws one that replaces it.
@@ -386,7 +403,7 @@ impl Tools {
         // stay as they are until the press is known).
         if (ctrl || shift && hit.joint < 0) && !alt && !handle_edit {
             let Some(gesture) = self.gesture.as_mut() else { return Ok(false) };
-            let travelled = travelled(gesture.start, gesture.last);
+            let travelled = gesture.travelled();
             if !gesture.held {
                 self.gesture = None;
                 if !travelled { select(documents, id, Some(hit.uid), -1, true, false, session)?; }
@@ -404,7 +421,7 @@ impl Tools {
             select(documents, id, Some(hit.uid), -1, false, selected, session)?;
             let Some(gesture) = self.gesture.as_mut() else { return Ok(true) };
             if !gesture.held { self.gesture = None; return Ok(true); }
-            if travelled(gesture.start, gesture.last) {
+            if gesture.travelled() {
                 self.begin_figure(hit, modifiers, true, documents, surface, session)?;
             } else {
                 gesture.wait = Some(Wait::Duplicate { hit, modifiers });
@@ -521,6 +538,9 @@ impl Tools {
             return Ok(());
         }
         if up && (gesture.last == drag.applied || matches!(drag.kind, DragKind::Transform)) { return Ok(()); }
+        // A pen or a finger wobbles: the drag edits nothing until the press leaves its slop (a release inside it neither).
+        gesture.past = gesture.past || (gesture.last[0] - gesture.start[0]).hypot(gesture.last[1] - gesture.start[1]) >= gesture.slop;
+        if !gesture.past { return Ok(()); }
         let (Some(point), Some(view)) = (document_point(surface, gesture.last), surface.view()) else { return Ok(()); };
         drag.applied = gesture.last;
         drag.moved = true;
@@ -530,7 +550,7 @@ impl Tools {
                 let offset = drag.offset.unwrap_or([0.0; 2]);
                 let anchor = drag.offset.map_or(drag.start, |offset| [drag.start[0] + offset[0], drag.start[1] + offset[1]]);
                 let options = object(&[
-                    ("stretch", Value::Bool(ctrl)), ("isolate", Value::Bool(pose.0)), ("snapTolerance", Value::Num(6.0 / view.zoom)),
+                    ("stretch", Value::Bool(ctrl || gesture.stretch)), ("isolate", Value::Bool(pose.0)), ("snapTolerance", Value::Num(6.0 / view.zoom)),
                     ("alternate", Value::Bool(shift)), ("depth", Value::Bool(pose.1)), ("pixel", Value::Num(1.0 / view.zoom)),
                     ("anchor", object(&[("x", Value::Num(anchor[0])), ("y", Value::Num(anchor[1]))])),
                 ]);
@@ -592,10 +612,96 @@ impl Tools {
             let _ = answers::call(documents, drag.document, "cancelDrag", &[], session);
         }
     }
+
+    /// A pointer was lost (the platform cancelled it: a palm, a gesture the system took, a second finger): its pick is
+    /// dropped and the edit its press began is undone. `None`: every pointer.
+    pub fn cancel_gesture(&mut self, pointer: Option<u32>, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) {
+        self.cancel_pointer(pointer);
+        if self.gesture.as_ref().is_some_and(|gesture| pointer.is_none_or(|id| gesture.pointer == id)) { self.abort(documents, surface, session); }
+    }
+
+    /// A second finger landed while this press is down (`crate::stage::touch`): what the pair means. A press dragging a
+    /// joint keeps dragging it, and its segment stretches while another finger is down; a press on a figure's origin or
+    /// artwork lets the pair turn and spread that figure (its move so far is undone). Anything else (empty canvas, a pick
+    /// that has not answered, the Tweener) is left for the caller to undo, and the fingers move the view.
+    pub fn second_finger(&mut self, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) -> crate::stage::touch::Together {
+        use crate::stage::touch::Together;
+        let Some(gesture) = self.gesture.as_ref().filter(|gesture| gesture.held) else { return Together::View };
+        let joint_drag = gesture.drag.as_ref().is_some_and(|drag| matches!(drag.kind, DragKind::Joint));
+        let hit = gesture.hit;
+        match hit {
+            Some(hit) if joint_drag && matches!(hit.kind, HitKind::Joint | HitKind::Body) => {
+                self.set_stretch(true);
+                Together::Stretch
+            }
+            Some(hit) if self.tool == crate::stage::Tool::Select && matches!(hit.kind, HitKind::Origin | HitKind::Artwork) && hit.root.iter().all(|v| v.is_finite()) => {
+                let Some(document) = documents.active().map(|document| document.id()) else { return Together::View };
+                self.cancel();
+                self.abort(documents, surface, session);
+                self.twist = Some(Twist { document, joint: hit.joint.max(0), root: hit.root, begun: false });
+                Together::Twist
+            }
+            _ => Together::View,
+        }
+    }
+
+    /// The joint's drag stretches its segment (a second finger is down), or poses it again.
+    pub fn set_stretch(&mut self, on: bool) {
+        if let Some(gesture) = self.gesture.as_mut() { gesture.stretch = on; }
+    }
+
+    /// Two fingers turn and spread a figure: begun, and not yet committed or undone.
+    pub fn twisting(&self) -> bool { self.twist.is_some_and(|twist| twist.begun) }
+
+    /// The pair moved from `start` (where the two fingers were when the second landed) to `now`, in stage points: the
+    /// figure turns by the turn of the line between them and scales by its change of length, about its origin. The
+    /// session's Transform figure edit (what Alt and a joint's drag make) follows a handle at the origin plus that line,
+    /// so the whole gesture is one history entry, from `beginFigureHandleDrag` to `commitDrag`.
+    pub fn twist(&mut self, start: [[f64; 2]; 2], now: [[f64; 2]; 2], documents: &mut Documents, surface: &Surface, session: &mut answers::Session) -> Result<(), Msg> {
+        let Some(twist) = self.twist else { return Ok(()) };
+        let points = [start[0], start[1], now[0], now[1]].map(|point| document_point(surface, point));
+        let [Some(a0), Some(b0), Some(a), Some(b)] = points else { return Ok(()) };
+        let handle = |a: [f64; 2], b: [f64; 2]| [twist.root[0] + b[0] - a[0], twist.root[1] + b[1] - a[1]];
+        if !twist.begun {
+            let [x, y] = handle(a0, b0);
+            let options = object(&[("rotate", Value::Bool(true)), ("scale", Value::Bool(true)), ("joint", Value::Num(f64::from(twist.joint)))]);
+            let begun = answers::call(documents, twist.document, "beginFigureHandleDrag", &[Value::Num(x), Value::Num(y), options], session);
+            match begun {
+                Ok(value) if value.truthy() => self.twist = Some(Twist { begun: true, ..twist }),
+                Ok(_) => { self.twist = None; return Ok(()); }
+                Err(message) => { self.twist = None; return Err(message); }
+            }
+        }
+        let [x, y] = handle(a, b);
+        answers::call(documents, twist.document, "transformFigureHandle", &[Value::Num(x), Value::Num(y), object(&[("ctrlKey", Value::Bool(false)), ("shiftKey", Value::Bool(false))])], session)?;
+        self.show(documents, twist.document, surface);
+        Ok(())
+    }
+
+    /// The pair lifted (`commit`: one history entry) or was cancelled (the figure is as it was).
+    pub fn end_twist(&mut self, commit: bool, documents: &mut Documents, surface: Option<&Surface>, session: &mut answers::Session) -> Result<(), Msg> {
+        let Some(twist) = self.twist.take().filter(|twist| twist.begun) else { return Ok(()) };
+        let result = answers::call(documents, twist.document, if commit { "commitDrag" } else { "cancelDrag" }, &[], session);
+        if let Some(surface) = surface {
+            if commit && result.as_ref().is_ok_and(Value::truthy) { surface.release_translations(); } else { surface.set_shown(None); }
+        }
+        result.map(drop)
+    }
+
+    /// A finger's tap while another stays down: the pick under it toggles that figure in the selection (Shift's click).
+    pub fn toggle_at(&mut self, point: [f64; 2], documents: &mut Documents, surface: &Surface, view_state: &crate::view_state::ViewState) -> Result<(), Msg> {
+        self.submit_job(Job::Toggle, point, Modifiers::NONE, documents, surface, view_state)
+    }
 }
 
-/// Whether a press travelled past the slop a waiting press needs before it drags.
-fn travelled(start: [f64; 2], last: [f64; 2]) -> bool { (last[0] - start[0]).hypot(last[1] - start[1]) >= WAIT_SLOP }
+/// Two fingers on a figure: the selected figures (and what is joined below them) turn and scale about its origin.
+#[derive(Clone, Copy, Debug)]
+struct Twist { document: DocumentId, joint: i32, root: [f64; 2], begun: bool }
+
+impl Gesture {
+    /// Whether the press travelled past the slop a waiting press needs before it drags (`Math.max(3, dragSlop(press))`).
+    fn travelled(&self) -> bool { (self.last[0] - self.start[0]).hypot(self.last[1] - self.start[1]) >= WAIT_SLOP.max(self.slop) }
+}
 
 fn object(fields: &[(&str, Value)]) -> Value {
     let mut object = styk_doc::Obj::new();
@@ -625,7 +731,7 @@ fn unavailable() -> Msg { Msg::new("errors.editorSessions.finishTheCurrentOperat
 
 fn pick(request: Request) -> Reply {
     let answer = match &request.job {
-        Job::Press | Job::Menu(_) | Job::Twice => query(&request).map(Answer::Hit),
+        Job::Press | Job::Menu(_) | Job::Twice | Job::Toggle => query(&request).map(Answer::Hit),
         Job::Marquee { rect, bounds, .. } => marquee(&request, *rect, *bounds).map(Answer::Ids),
         Job::Bounds(uids) => selection_bounds(&request, uids).map(Answer::Bounds),
     };
@@ -713,7 +819,8 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
     // Today's `pick(p, {preferSelected: altKey && !handleEditHeld, artwork: true})`: visible handles first, then the
     // hidden static endpoints, then the artwork (a segment's body before the figure's).
     let preferred = (request.modifiers.contains(Modifiers::ALT) && !request.handle_edit).then_some(request.selected).flatten();
-    let handle_hit = |handle: &picking::Handle| Hit { uid: handle.uid, joint: handle.joint,
+    let root = |uid: u32| scene.objects.iter().find(|object| object.uid == uid).map_or([f64::NAN; 2], |object| object.root);
+    let handle_hit = |handle: &picking::Handle| Hit { uid: handle.uid, joint: handle.joint, root: root(handle.uid),
         kind: if handle.kind == picking::Kind::Origin { HitKind::Origin } else { HitKind::Joint },
         select_only: handle.action == picking::Action::Select, point: handle.point };
     if request.handles {
@@ -735,8 +842,8 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
         return Ok(Some(Hit { kind: HitKind::Body, ..handle_hit(handle) }));
     }
     // The figure's artwork only selects it.
-    Ok(body.map(|hit| Hit { uid: hit.uid, joint: -1, kind: HitKind::Artwork, select_only: true,
-        point: scene.objects.iter().find(|object| object.uid == hit.uid).map_or([f64::NAN; 2], |object| object.root) }))
+    Ok(body.map(|hit| Hit { uid: hit.uid, joint: -1, kind: HitKind::Artwork, select_only: true, root: root(hit.uid),
+        point: root(hit.uid) }))
 }
 
 #[cfg(test)]

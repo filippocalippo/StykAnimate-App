@@ -335,3 +335,59 @@ tool's drags (`beginRigDrag`), motion-path point drags, camera handle drags, a S
 move re-applying it (`refreshOriginDragModifiers`), and keeping a drag across Add frame (`addFrameKeepingDrag`). The
 Electron editor coalesces non-IK pose moves to one per display frame (and flushes at a quarter turn of travel to keep
 the winding); the native core applies every move it receives, which gives the same poses.
+
+## Touch: fingers, pens and the modifier dock (2026-11-13, branch `android/touch`)
+
+Every rule that changes what the editor does under a finger or a pen is the core's (`styk-core/src/stage/touch.rs`), so a
+front end recognises gestures and the core decides their meaning. Today's rules are `src/touch/` and `src/pen-input.mjs`
+on the Electron line (`docs/TOUCH.md`).
+
+**What a front end sends.** Every finger's and pen's own events as `Event::Pointer` with their `PointerKind` (`Mouse`,
+`Pen`, `Finger`) and their time in milliseconds on the front end's monotonic clock; a pinch as `Zoom` and `Pan`; a long
+press as `ContextMenu` while the finger is still down; a double tap as `DoubleClick`; the dock's buttons as
+`Event::Modifier { modifier, press }`; and the device as `Event::Device { coarse, width, height }` (again when the window
+turns or resizes). `Core::touch()` is the state it draws (the dock's offered and active buttons), `Core::touch_active()`
+whether the touch interface is on (Settings › Interface › Touch interface against a coarse primary pointer), and
+`Core::form_factor()` the phone or tablet, upright or on its side, that `shell::band::Metrics::for_form` sizes the
+controls for (44 px on a phone, 40 and 42 on a tablet).
+
+**One finger** is the tool, as the mouse's left button. A press edits nothing until it leaves its slop (5 points for a
+pen, 10 for a finger, none for a mouse), and a release inside the slop applies nothing: a tap on a joint selects it and
+moves nothing. Waiting presses (a toggle, a duplicate) and the Tweener use `max(3, slop)`, a marquee needs its slop too.
+
+**A second finger** ends what the first began, unless the pair is a gesture of its own. Fingers that land and lift
+within 360 ms without wandering 15 points are a two-finger tap (Undo) or a three-finger tap (Redo), not while playing
+and not while a stroke is down. Otherwise the first finger's press decides:
+
+| The first finger's press | The pair does | History |
+| --- | --- | --- |
+| Dragging a joint (a handle or a segment's body) | The joint keeps following the first finger and its segment stretches, as with Ctrl, while another finger is down | The one drag: `beginDrag` … `poseJoint({stretch})` … `commitDrag` |
+| A figure's origin or artwork (Select and pose) | The line between the two fingers turns and scales the selected figures, and what is joined below them, about the figure's origin; the front end's pinch of the same fingers does not move the view | The move so far is `cancelDrag`; then `beginFigureHandleDrag` at the origin plus that line, `transformFigureHandle` on each move once a finger left its slop, `commitDrag` when a finger lifts |
+| Anything else (empty canvas, a pick not answered yet, the Tweener, Build, Draw) | The first finger's edit is undone (a Draw stroke the finger began is taken back, never a pen's); the fingers are ignored until they lift and the front end's pinch moves the view | None |
+
+While the first finger stays down, another finger's quick, still tap toggles the figure under it in the selection
+(Shift's click): once the 360 ms of a two-finger tap have passed, or at the first finger's lift. A finger dragged on empty
+canvas draws the marquee that selects the figures in its box.
+
+**A long press** of a lone finger (not in Draw, not while playing, not while a polygon is drafted) undoes the edit its
+press began, so nothing moves, then opens the menu of what is under it; the finger is ignored until it lifts. A
+pointer the platform cancels (`PointerPhase::Cancel`: a palm, a gesture the system took) undoes its press's edit, the
+tools' and Build's alike.
+
+**The modifier dock** is today's `MODIFIER_SETS`: per workspace and tool the buttons a front end shows (Stretch, Add,
+Transform, Handles in Animate's Select and pose; Add for the Tweener; Stretch and Add in Build's Select and Rig, Add for
+its drawing tools; Line, Pick, Size for Draw's brush and so on). A quick tap (under 350 ms, steering nothing) latches a
+button until it is tapped again or the tool changes; a button held while another finger works is a one-off. While a
+button is on, a pen's or a finger's events carry its key (Ctrl, Shift, Alt) and the drags read it as the keyboard's;
+Handles and Depth set the R and D holds. Bend (the right button) is listed but not offered until the stage has a bend
+drag (`BEND_LANDED`), and Depth waits for a fact that the selection has 3D parts.
+
+**Draw with a finger** (`fingerDraw`): Until a pen is used draws with a finger in the touch interface until a pen has
+drawn or posed; Always draws; Never, and Until a pen is used outside the touch interface, leave a finger to pan the
+view (the middle button's pan). `Draw::set_finger` gives the platform's queued samples the same rule.
+
+`tests/stage_drags.rs` ("Fingers and pens") states each gesture on a real document: the tap that moves nothing, a
+figure moved, a segment stretched by the dock and by a resting finger, a figure turned and scaled by two fingers, two
+and three fingers undoing and redoing but not during a pen's stroke, the dock's Add as Shift, the tap that adds while a
+finger is held, the box, the long press and finger drawing; `stage::touch`'s unit tests state today's gesture rules and
+the dock's sets.

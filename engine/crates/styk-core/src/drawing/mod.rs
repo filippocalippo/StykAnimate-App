@@ -38,11 +38,13 @@ pub struct Draw {
     queue: Option<InputQueue>,
     clock: Option<Arc<dyn styk_services::Clock>>,
     events: Vec<InputEvent>,
+    /// Settings › Interface › Draw with a finger, as the touch interface makes it (`stage::touch::finger_draws`).
+    finger: stroke_input::FingerDraw,
 }
 
 impl Default for Draw {
     fn default() -> Draw {
-        Draw { studio: studio::Studio::default(), live: None, queue: None, clock: None, events: Vec::new() }
+        Draw { studio: studio::Studio::default(), live: None, queue: None, clock: None, events: Vec::new(), finger: stroke_input::FingerDraw::Auto }
     }
 }
 
@@ -104,6 +106,12 @@ impl Draw {
         self.queue.is_some()
     }
 
+    /// Settings › Interface › Draw with a finger for the strokes from now on: `Auto` draws with a finger until a pen is
+    /// used (the touch interface's default), `Never` leaves a finger to pan, `Always` draws with it.
+    pub fn set_finger(&mut self, finger: stroke_input::FingerDraw) {
+        self.finger = finger;
+    }
+
     /// The tool paints a press on the canvas.
     pub fn paints(&self) -> bool {
         self.studio.tool().paints()
@@ -115,9 +123,12 @@ impl Draw {
 
     /// A pointer of the stage (logical stage points) as the sample a mouse makes, in window pixels.
     pub fn pointer_sample(&self, pointer: &crate::stage::input::Pointer, viewport: &crate::stage::Viewport) -> InputEvent {
-        use crate::stage::input::PointerPhase;
+        use crate::stage::input::{PointerKind, PointerPhase};
         let window = viewport.stage_to_window(pointer.point);
-        let mut sample = PenSample::at(self.now_ns(), 1, Device::Mouse, window[0] * viewport.dpr, window[1] * viewport.dpr);
+        // A finger's and a pen's own kind, so the finger rule and the pen's handling apply to them as to the platform's samples.
+        let device = match pointer.kind { PointerKind::Mouse => Device::Mouse, PointerKind::Pen => Device::Pen, PointerKind::Finger => Device::Touch };
+        let id = if pointer.kind == PointerKind::Mouse { 1 } else { pointer.id };
+        let mut sample = PenSample::at(self.now_ns(), id, device, window[0] * viewport.dpr, window[1] * viewport.dpr);
         sample.phase = match pointer.phase {
             PointerPhase::Down => Phase::Down,
             PointerPhase::Move => Phase::Move,
@@ -127,7 +138,7 @@ impl Draw {
         sample.pressure = if sample.phase == Phase::Up { 0.0 } else { 1.0 };
         sample.modifiers = pointer.modifiers;
         if pointer.phase == PointerPhase::Cancel {
-            return InputEvent::Interrupted { pointer: 1, time_ns: sample.time_ns, reason: styk_services::input::InterruptReason::Canceled };
+            return InputEvent::Interrupted { pointer: id, time_ns: sample.time_ns, reason: styk_services::input::InterruptReason::Canceled };
         }
         InputEvent::Sample(sample)
     }
@@ -186,7 +197,7 @@ impl Draw {
             tool,
             space_held: stage.space_held,
             playing: stage.playing,
-            finger: stroke_input::FingerDraw::Auto,
+            finger: self.finger,
             mapping,
             region,
             layer: layer.as_ref().map(|(id, _)| id.as_str()),

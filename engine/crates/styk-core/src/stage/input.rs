@@ -28,6 +28,42 @@ pub struct Pointer {
     pub point: [f64; 2],
     pub button: Button,
     pub modifiers: Modifiers,
+    /// What made the event: a mouse, a pen or a finger (its slop, the touch gestures, finger drawing).
+    pub kind: PointerKind,
+    /// When it happened, in milliseconds on the front end's monotonic clock (Android's `MotionEvent.getEventTime`). Only
+    /// differences are read: how quickly fingers lifted for a multi-finger tap.
+    pub time: u64,
+}
+
+/// What a pointer event came from (the browser's `pointerType`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PointerKind {
+    #[default]
+    Mouse,
+    /// A pen's tip or its eraser end.
+    Pen,
+    Finger,
+}
+
+impl PointerKind {
+    /// How far a press may travel, in logical pixels, and still be a tap: a tap on a joint selects it and moves nothing
+    /// (today's `SLOP` in `pen-input.mjs`: a pen wobbles a few pixels, a fingertip more; a mouse is exact).
+    pub const fn slop(self) -> f64 {
+        match self {
+            PointerKind::Mouse => 0.0,
+            PointerKind::Pen => 5.0,
+            PointerKind::Finger => 10.0,
+        }
+    }
+
+    /// The kind of a platform sample's device.
+    pub const fn of(tool: styk_services::input::Tool) -> PointerKind {
+        match tool {
+            styk_services::input::Tool::Pen | styk_services::input::Tool::Eraser => PointerKind::Pen,
+            styk_services::input::Tool::Touch => PointerKind::Finger,
+            styk_services::input::Tool::Mouse => PointerKind::Mouse,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Navigation {
@@ -144,6 +180,8 @@ impl Host {
                         point,
                         button: Button::Left,
                         modifiers: sample.modifiers,
+                        kind: PointerKind::of(sample.tool),
+                        time: sample.time_ns / 1_000_000,
                     },
                     navigation,
                 )

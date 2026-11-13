@@ -7,6 +7,8 @@ pub mod picking;
 pub mod overlay;
 #[cfg(feature = "engine")]
 pub mod onion;
+/// What fingers and pens mean on the stage: the slop, the multi-finger gestures, the modifier dock, the form factor.
+pub mod touch;
 mod event;
 mod progress;
 #[cfg(feature = "engine")]
