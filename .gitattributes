@@ -39,3 +39,7 @@
 *.so binary
 *.dylib binary
 
+*.jar binary
+
+# The Gradle wrapper's batch file keeps the line endings cmd reads labels and jumps by.
+/android/gradlew.bat text eol=crlf
