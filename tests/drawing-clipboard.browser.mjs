@@ -73,7 +73,7 @@ try{
 
   const corrupt=await page.evaluate(async()=>{
     const {e,d,surface}=await fixture();await d.action('copy-pixels');d.cancelSelection();const clip=e._drawingPixelClipboard;
-    const {drawingPNGBytes,drawingPNGDataURL}=await import('/src/drawing-png.mjs'),{crc32}=await import('/src/sticknodes/decoder/archive.mjs'),bytes=drawingPNGBytes(clip.tiles[0].png),view=new DataView(bytes.buffer);
+    const {drawingPNGBytes,drawingPNGDataURL}=await import('/src/drawing-png.mjs'),{crc32}=await import('/src/png-portable.mjs'),bytes=drawingPNGBytes(clip.tiles[0].png),view=new DataView(bytes.buffer);
     for(let pos=8;pos<bytes.length;){const length=view.getUint32(pos),end=pos+length+12;if(String.fromCharCode(...bytes.subarray(pos+4,pos+8))==='IDAT'){bytes[end-5]^=255;view.setUint32(end-4,crc32(bytes.subarray(pos+4,end-4)));break;}pos=end;}
     // The PNG container and CRC remain valid; its compressed stream must fail
     // and settle both stream endpoints before the worker reports the error.

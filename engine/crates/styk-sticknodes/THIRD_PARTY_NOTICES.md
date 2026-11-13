@@ -1,6 +1,6 @@
 # Third-party notices
 
-This crate is the Rust port of StykAnimate's JavaScript Stick Nodes importer
+This crate is the Rust port of StykAnimate's former JavaScript Stick Nodes importer
 (src/sticknodes/) and carries its notices.
 
 ## sticknodes-rs

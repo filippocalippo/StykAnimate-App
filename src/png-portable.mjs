@@ -1,5 +1,9 @@
-/** Lossless portable PNG encoding, avoiding canvas alpha premultiplication. */
-import {crc32} from './archive.mjs';
+/** PNG pieces the drawing code shares: CRC-32 and a lossless RGB/RGBA encoder over the browser's CompressionStream,
+ * which avoids canvas alpha premultiplication. They came from the JavaScript Stick Nodes decoder, which the engine's
+ * styk-sticknodes replaced; its pictures are now encoded in Rust (styk-sticknodes png.rs) with the same bytes. */
+const asBytes = input => input instanceof Uint8Array ? input : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : new Uint8Array(input);
+const CRC_TABLE=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
+export function crc32(input){let c=0xffffffff;for(const v of asBytes(input))c=CRC_TABLE[(c^v)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
 function pngJoin(parts){const out=new Uint8Array(parts.reduce((s,b)=>s+b.length,0));let offset=0;for(const part of parts){out.set(part,offset);offset+=part.length;}return out;}
 function pngChunk(type,data){const typeBytes=new TextEncoder().encode(type),out=new Uint8Array(data.length+12),view=new DataView(out.buffer);view.setUint32(0,data.length);out.set(typeBytes,4);out.set(data,8);view.setUint32(out.length-4,crc32(out.subarray(4,-4)));return out;}
 export async function encodePNGPortable({width,height,channels},pixels){

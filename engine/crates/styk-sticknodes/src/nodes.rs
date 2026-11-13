@@ -1,4 +1,4 @@
-//! The figure reader (`parseNodes` of `src/sticknodes/decoder/decoder.mjs`): the version-conditioned `.nodes` record
+//! The figure reader (`parseNodes` of the former JavaScript `decoder/decoder.mjs`): the version-conditioned `.nodes` record
 //! layout, read big- or little-endian, from a standalone file or embedded in a project.
 //!
 //! Format research based on sticknodes-rs (MIT), copyright 2025 vinceTheProgrammer; see the crate's notices. No Stick

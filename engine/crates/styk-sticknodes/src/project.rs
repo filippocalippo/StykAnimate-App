@@ -1,4 +1,4 @@
-//! Projects and movie clips (`src/sticknodes/decoder/project.mjs`): the version-aware `.stknds` and `.nodemc` readers,
+//! Projects and movie clips (the former JavaScript `decoder/project.mjs`): the version-aware `.stknds` and `.nodemc` readers,
 //! the standalone `.nodes` path (`openDocument`), and the posed figure an instance stands for.
 
 use std::collections::HashMap;

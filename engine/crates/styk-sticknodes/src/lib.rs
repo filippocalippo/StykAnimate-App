@@ -1,8 +1,8 @@
 //! Stick Nodes import: `.nodes` figures, `.nodemc` movie clips, `.stknds` projects and ZIP archives of them, decoded into
 //! the StykAnimate document the app opens (docs/sticknodes-import.md).
 //!
-//! This is the JavaScript importer (`src/sticknodes/adapter.mjs` and `src/sticknodes/decoder/`) in Rust, with the same
-//! result for every file: the same document JSON byte for byte (geometry through `styk-math`, pictures compressed as
+//! This is the app's importer: the JavaScript one (`src/sticknodes/adapter.mjs` and `src/sticknodes/decoder/`) in Rust, which
+//! replaced it after giving the same result for every file: the same document JSON byte for byte (geometry through `styk-math`, pictures compressed as
 //! Chromium's zlib compresses them, numbers and key order through `styk_doc`), the same warnings, and the same refusals
 //! with the same messages. Bytes in, a result out: no files, threads or clocks, and every count, size and nesting a file
 //! claims is checked against the JavaScript's limits before memory is spent on it.

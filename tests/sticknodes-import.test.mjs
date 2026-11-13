@@ -10,7 +10,6 @@ import {sticknodesDrawables,sticknodesSpriteAsset} from '../src/sticknodes/geome
 import {synchronizeExistingDerived} from '../src/document-normalize.mjs';
 import {documentChunks,applyDocumentChunk} from '../src/document-transport.mjs';
 import {ImportClient} from '../src/import-client.mjs';
-import {openDocument} from '../src/sticknodes/decoder/project.mjs';
 import {gzipSync} from 'node:zlib';
 /** What an open of the document gives: the engine validates and normalizes it, and the editor's read view of it comes back. */
 const prepareEditorLoad=document=>prepareLoadNow(structuredClone(document),{}).report;
@@ -60,6 +59,8 @@ test('native clip engine retains source FPS, loop, single and hold semantics',()
 
 const fixtureBytes=async key=>Buffer.from(JSON.parse(await readFile(new URL('./sticknodes-synthetic.json',import.meta.url)))[key],'base64');
 const relabel=(bytes,version,build)=>{const out=Buffer.from(bytes);out.writeInt32BE(version);out.writeInt32BE(build,4);return out;};
+// Where the figures a project embeds start: their version and build (431/117) after the project's own header.
+const embeddedFigures=bytes=>{const profile=Buffer.from([0,0,1,0xaf,0,0,0,0x75]),at=[];for(let i=bytes.indexOf(profile,1);i>0;i=bytes.indexOf(profile,i+1))at.push(i);return at;};
 function syntheticClip(nodes,version=431,build=117){
  const i=n=>{const b=Buffer.alloc(4);b.writeInt32BE(n);return b;},f=n=>{const b=Buffer.alloc(4);b.writeFloatBE(n);return b;},str=s=>Buffer.concat([i(Buffer.byteLength(s)),Buffer.from(s)]);
  return Buffer.concat([i(version),i(build),str('Synthetic clip'),i(1),i(1),i(0),i(0),i(0),i(0),i(0),i(24),i(2),Buffer.from([0,0]),i(1),str('Synthetic rig'),nodes,f(1),f(0),f(1),i(-1),i(0),i(0)]);
@@ -78,25 +79,25 @@ test('untested figure versions and profile combinations attempt raw and compress
 test('untested full projects and movie clips use existing layouts and retain their true profiles',async()=>{
  const nodes=await fixtureBytes('modernNodesBase64'),project=await fixtureBytes('latestBase64');
  for(const [filename,bytes] of [['future.stknds',project],['future.nodemc',syntheticClip(nodes)]]){
-  const known=await importStickNodes(bytes,{filename}),future=relabel(bytes,500,200),progress=[],doc=await openDocument(future,{filename,onProgress:p=>progress.push(p)});
-  assert.equal(doc.version,500);assert.equal(doc.build,200);assert.equal(doc.validation.layoutMode,'best-effort');assert.equal(doc.validation.sourceEOF,future.length);assert.ok(progress.some(p=>p.phase.includes('untested')));
+  const known=await importStickNodes(bytes,{filename}),future=relabel(bytes,500,200),progress=[],direct=await importStickNodes(future,{filename,onProgress:p=>progress.push(p)});
+  assert.equal(direct.document._styk.sticknodes.profile,'500-200');assert.ok(progress.some(p=>p.phase.includes('untested')));
   const result=await importStickNodes(gzipSync(future),{filename});prepareEditorLoad(result.document);
   assert.equal(result.kind,known.kind);assert.equal(result.document.figure_types.length,known.document.figure_types.length);assert.equal(result.document.keyframes.length,known.document.keyframes.length);
   assert.deepEqual(geometry(result.document).drawables.map(d=>d.points),geometry(known.document).drawables.map(d=>d.points));assert.ok(result.warnings.some(w=>w.code==='UNVERIFIED_LAYOUT'));
  }
 });
 test('known containers also attempt untested independently versioned embedded figures',async()=>{
- const bytes=await fixtureBytes('latestBase64'),source=await openDocument(bytes,{filename:'known.stknds'});
- for(const figure of source.figures){bytes.writeInt32BE(500,figure.dataRange.start);bytes.writeInt32BE(200,figure.dataRange.start+4);}
+ const bytes=await fixtureBytes('latestBase64'),figures=embeddedFigures(bytes);assert.equal(figures.length,2);
+ for(const start of figures){bytes.writeInt32BE(500,start);bytes.writeInt32BE(200,start+4);}
  const result=await importStickNodes(bytes,{filename:'mixed.stknds'});prepareEditorLoad(result.document);
  assert.equal(result.document._styk.sticknodes.profile,'431-117');assert.deepEqual(result.document._styk.sticknodes.layoutGuesses,[{format:'nodes',profile:'500-200',assumption:'existing-version-branches'}]);
  assert.ok(result.warnings.some(w=>w.code==='UNVERIFIED_LAYOUT'));
 });
-test('best-effort attempts still reject incompatible bodies, corrupt counts, references and trailing bytes',async()=>{
- const project=relabel(await fixtureBytes('latestBase64'),500,200),source=await openDocument(project,{filename:'future.stknds'}),editor=newOwnedEditor(),before=editor.serialize();
- const badCount=Buffer.from(project);badCount.writeInt32BE(2147483647,source.sections[1].start);
- const badReference=Buffer.from(project);badReference.writeInt32BE(999999,source.frames[0].instances[0].range.start+4);
- for(const bytes of [project.subarray(0,project.length-1),Buffer.concat([project,Buffer.from([7])]),badCount,badReference])await assert.rejects(importStickNodes(bytes,{filename:'future.stknds'}),e=>!e.code?.startsWith('UNSUPPORTED_'));
+test('best-effort attempts still reject incompatible bodies, truncation and trailing bytes',async()=>{
+ // A corrupt figure count and a dangling asset reference are refused as well: the engine's recorded cases
+ // future-project-bad-count and future-project-bad-reference (engine/crates/styk-sticknodes/tests/fixtures) state them.
+ const project=relabel(await fixtureBytes('latestBase64'),500,200),editor=newOwnedEditor(),before=editor.serialize();
+ for(const bytes of [project.subarray(0,project.length-1),Buffer.concat([project,Buffer.from([7])])])await assert.rejects(importStickNodes(bytes,{filename:'future.stknds'}),e=>!e.code?.startsWith('UNSUPPORTED_'));
  const badNode=relabel(await fixtureBytes('modernNodesBase64'),500,200);badNode[16]=99;await assert.rejects(importStickNodes(badNode,{filename:'future.nodes'}));
  const clip=syntheticClip(await fixtureBytes('modernNodesBase64'),500,200);await assert.rejects(importStickNodes(Buffer.concat([clip,Buffer.from([7])]),{filename:'future.nodemc'}),{code:'TRAILING_MOVIECLIP_BYTES'});
  assert.deepEqual(editor.serialize(),before);
@@ -146,4 +147,10 @@ test('worker progress and cancellation cannot complete or replace the next impor
 test('cancelling while file bytes are being read never dispatches stale decoding work',async t=>{
  const client=mockImportWorker(t);let finish;const request=client.importFile({name:'a.stknds',size:16,arrayBuffer:()=>new Promise(r=>finish=r)}),rejected=assert.rejects(request,{name:'AbortError'});
  client.cancelPending();finish(new ArrayBuffer(16));await rejected;assert.equal(client.worker.messages.length,0);
+});
+test('a decode running in the codec module stops at the shared flag the page sets',async()=>{
+ // The decode is one call into the engine's module: a cancel message cannot reach it, the page's shared flag can.
+ const cancel=new Int32Array(new SharedArrayBuffer(4)),bytes=await fixtureBytes('base64');
+ await assert.rejects(importStickNodes(bytes,{filename:'synthetic.stknds',cancel,onProgress:()=>Atomics.store(cancel,0,1)}),{name:'AbortError'});
+ Atomics.store(cancel,0,0);assert.equal((await importStickNodes(bytes,{filename:'synthetic.stknds',cancel})).kind,'styk');
 });

@@ -1,4 +1,4 @@
-//! The restricted ZIP reader (`src/sticknodes/decoder/archive.mjs`): no files are written; names, sizes and CRCs are
+//! The restricted ZIP reader (the former JavaScript `decoder/archive.mjs`): no files are written; names, sizes and CRCs are
 //! checked, and the whole archive's expanded size is budgeted from its directory before anything is inflated.
 
 use crate::error::{Result, decode, fail};

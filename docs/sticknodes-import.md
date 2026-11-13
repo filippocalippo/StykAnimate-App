@@ -82,17 +82,27 @@ file when exact native behavior or future reconversion matters.
 ## Integration and resource behavior
 
 `src/import-worker.mjs` routes the four extensions into
-`src/sticknodes/adapter.mjs`. It uses the existing ImportClient request protocol,
-progress reporting, cancellation and acknowledged document chunks. Decoding
-runs in a worker; definitions, PNG assets and clip timelines are shared. Shape
+`src/sticknodes/adapter.mjs`, which decodes them with the engine's Stick Nodes
+decoder (below), compiled into the codec module the import worker already loads
+for StykAnimate's own files (`styk-codec-wasm`, the instance it shares with
+`src/native-file-codec.mjs`). It uses the existing ImportClient request protocol,
+progress reporting and acknowledged document chunks. The decode is one call in
+the worker, never on the interface thread; a cancel message cannot reach it
+while it runs, so the import client gives each request a shared flag (on the
+cross-origin isolated desktop app and web build) that the decoder polls between
+steps. In a browser without isolation a cancelled decode runs to its end and its
+result is dropped. The module returns the document's JSON; texts are the one
+thing it asks the worker for, whose figures the text tool's compiler makes from
+the bundled Noto Sans (loaded the first time a text needs it, after which that
+decode runs again). Definitions, PNG assets and clip timelines are shared. Shape
 metadata contains active fields only, and per-pose overrides are sparse.
 
 The adapter returns the existing `{kind, document, warnings, timings}` contract:
 `stkz` for figure insertion, `stykmov` for movie-clip insertion, `styk` for project loading, and
 `sticknodes-archive` for archive selection. Native file dialogs, drag/drop,
 desktop file opening, recent files and packaged extension associations are wired.
-Packaged resources already include `src/**/*`, so no new runtime dependency or
-network service is required for Stick Nodes decoding.
+Packaged resources already include `src/**/*` and the engine's modules, so no new
+runtime dependency or network service is required for Stick Nodes decoding.
 
 Decoder limits include 256 MiB project input, 512 MiB expanded project payload,
 20,000 assets, 100,000 frames, one million instances, five million poses and
@@ -135,7 +145,7 @@ browser timer continued throughout, with a maximum observed delay of 427 ms.
 This is a single-machine responsiveness observation, not a frame-rate guarantee.
 
 Reproducible integration checks ship in `tests/sticknodes-import.test.mjs` and
-`tests/sticknodes-synthetic.json`. They cover conversion, rejection/cancellation,
+`tests/sticknodes-synthetic.json`, and run through the engine's decoder. They cover conversion, rejection/cancellation,
 transport, native normalization, clips, sprites/text, shape rendering, SVG,
 topology edits and legacy backgrounds. The synthetic fixtures exercise format
 branches and do not replace real-file evidence.
@@ -162,13 +172,15 @@ The private corpus audit and browser harnesses remain in the separate
 `sticknodes-project-lab` workspace. Original application binaries, decompiled
 sources and downloaded creative assets are not shipped in this integration.
 The decoder's upstream MIT notices are in
-`src/sticknodes/decoder/THIRD_PARTY_NOTICES.md`.
+`engine/crates/styk-sticknodes/THIRD_PARTY_NOTICES.md`.
 
 ## The Rust decoder
 
-The same import exists in the engine as the crate `engine/crates/styk-sticknodes`,
-so that a build without JavaScript (the Android app) opens these files too. It
-gives, for every file, what the JavaScript gives: the same document JSON byte for
+The decoder is the engine crate `engine/crates/styk-sticknodes`: the desktop app
+and the web build run it in the codec module, and a build without JavaScript (the
+Android app) calls it directly. It replaced the JavaScript decoder
+(`src/sticknodes/decoder/`, removed) after giving, for every file, what that
+decoder gave: the same document JSON byte for
 byte, the same warnings, and the same refusals with the same messages (the figure
 and archive readers keep their Italian messages, the project reader its English
 ones).

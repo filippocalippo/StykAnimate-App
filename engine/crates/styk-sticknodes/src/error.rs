@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// A `DecodeError` of `src/sticknodes/decoder/decoder.mjs`: a code, its message as the JavaScript words it (the figure
+/// A `DecodeError` of the former JavaScript `decoder/decoder.mjs` (now `src/sticknodes/adapter.mjs`): a code, its message as the JavaScript words it (the figure
 /// reader and the archive reader speak Italian, the project reader English), the byte offset and the field path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecodeError {

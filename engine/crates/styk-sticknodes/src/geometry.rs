@@ -1,4 +1,4 @@
-//! Parent-first forward kinematics of a figure (`layoutFigure` of `src/sticknodes/decoder/renderer.mjs`), in SVG
+//! Parent-first forward kinematics of a figure (`layoutFigure` of the former JavaScript `decoder/renderer.mjs`), in SVG
 //! coordinates (Y down) from the file's degrees with Y up. Every operation is the JavaScript's, in its order, with
 //! `styk-math` for `Math.cos`, `sin`, `atan2` and `hypot`, so the stored geometry is the JavaScript's bit for bit.
 //! What only the SVG preview drew (the curve's sample points) is not computed.

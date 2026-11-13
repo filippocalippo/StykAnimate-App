@@ -1123,6 +1123,7 @@ dependencies = [
  "styk-doc",
  "styk-formats",
  "styk-piv",
+ "styk-sticknodes",
  "wasm-bindgen",
 ]
 

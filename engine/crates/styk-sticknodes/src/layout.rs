@@ -1,4 +1,4 @@
-//! Version-conditioned project record layouts (`src/sticknodes/decoder/project-layout.mjs`), established by static
+//! Version-conditioned project record layouts (the former JavaScript `decoder/project-layout.mjs`), established by static
 //! analysis of the Android loader; no application code is distributed.
 //!
 //! The settings, style, text and camera records are kept as the JavaScript keeps them, as ordered fields, because the

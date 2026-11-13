@@ -1,7 +1,6 @@
 import {messageError} from './localized-error.mjs';
-import {encodePNGPortable} from './sticknodes/decoder/png-browser.mjs';
+import {crc32,encodePNGPortable} from './png-portable.mjs';
 import {DRAWING_MAX_PIXELS} from './drawing-model.mjs';
-import {crc32} from './sticknodes/decoder/archive.mjs';
 import {base64ToBytes,bytesToBase64} from './base64.mjs';
 export function drawingPNGBytes(url){
   if(typeof url!=='string'||!url.startsWith('data:image/png;base64,'))throw messageError(new Error(''), "errors.drawingPng.drawingPixelsNeedAnEmbeddedPng", {});
