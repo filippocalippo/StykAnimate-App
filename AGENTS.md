@@ -31,6 +31,7 @@ Several agents and people work in this repository at the same time. Run `git sta
 | Home, project list, tutorials | `docs/HOME.md`, `docs/TUTORIALS.md` |
 | The browser build | `docs/WEB.md`; Linux: `docs/LINUX.md` |
 | Packaging, updates, releases | `docs/DESKTOP-RELEASE.md`, `docs/UPDATES.md`, `docs/RELEASING.md` |
+| Android: the library Kotlin loads, the stage on a `Surface`, the Gradle project | `docs/ANDROID.md` |
 | Anything for speed, or how speed is measured | `docs/PERFORMANCE.md` |
 | The developer tools inside the app | `docs/DEVTOOLS.md` |
 | Statistics: what is sent, the numbers | `docs/STATISTICS.md` |
@@ -76,7 +77,7 @@ When you change a hot path, measure a dense scene before and after on the same m
 
 ## Where an engine change goes
 
-One crate owns each concern: `styk-doc` the store, `styk-formats` containers, `styk-piv` the Pivot codec, `styk-eval` evaluation and draw-list encoding, `styk-draw` the draw-list format, `styk-render` the GPU renderer, `styk-raster` the CPU renderer, `styk-edit` editing commands, `styk-export` export frames, `styk-drawing` drawing layers, `styk-math` V8-exact math, `styk-engine` the scheduler and jobs, `styk-wasm` the browser binding (`styk-codec-wasm` and `styk-drawing-wasm` are the codec's and the drawing engine's modules, `styk-alloc` their allocator), `styk-cli` tools.
+One crate owns each concern: `styk-doc` the store, `styk-formats` containers, `styk-piv` the Pivot codec, `styk-eval` evaluation and draw-list encoding, `styk-draw` the draw-list format, `styk-render` the GPU renderer, `styk-raster` the CPU renderer, `styk-edit` editing commands, `styk-export` export frames, `styk-drawing` drawing layers, `styk-math` V8-exact math, `styk-engine` the scheduler and jobs, `styk-wasm` the browser binding (`styk-codec-wasm` and `styk-drawing-wasm` are the codec's and the drawing engine's modules, `styk-alloc` their allocator), `styk-android` the Android library (the JNI binding Kotlin loads and the stage on an Android surface), `styk-cli` tools.
 
 - A new primitive or flag: define it in `styk-draw`, encode it in `styk_eval::drawlist`, draw it in `prim.wgsl` and in `styk-raster`, and test the encoding and both renderers' output.
 - A new evaluated feature or file field: read it into the typed views in `styk_eval::load` (unknown fields already survive in the store), evaluate it in `styk-eval`, and test both the expected result and what the interface reads of it.
