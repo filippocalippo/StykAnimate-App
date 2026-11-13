@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::answers::Session;
-use crate::commands::{Command, CommandId, Context, Effect, Notice, Owner, Severity};
+use crate::commands::{Command, CommandId, Effect, Notice, Owner, Severity};
 use crate::documents::{DocumentId, Documents};
 use crate::facts::Facts;
 use crate::focus::FocusState;
@@ -39,69 +39,69 @@ type PickerKey = (u64, Option<(DocumentId, u64)>);
 
 pub struct Core {
     pub documents: Documents,
-    view: ViewState,
-    inspector: Panel,
-    vfx: crate::vfx::Panel,
-    facts: Option<Facts>,
+    pub(crate) view: ViewState,
+    pub(crate) inspector: Panel,
+    pub(crate) vfx: crate::vfx::Panel,
+    pub(crate) facts: Option<Facts>,
     /// Each document's published generations, which the workers read (K-doc supplies them).
-    sources: HashMap<DocumentId, Arc<dyn FrameDocument>>,
+    pub(crate) sources: HashMap<DocumentId, Arc<dyn FrameDocument>>,
     /// Each document's stage, while it is open: the host and the painter (`docs/native/stage.md`).
     /// With the lineage of the document each belongs to: a tab replaced by another document keeps its identity.
-    stages: HashMap<DocumentId, (u64, Arc<Surface>)>,
-    session: Session,
-    focus: FocusState,
-    overlays: crate::overlay::host::Host,
-    shortcuts: crate::shortcuts::Shortcuts,
-    select_commands: Option<(crate::focus::FocusId, Vec<Option<Command>>)>,
-    presentation: Presentation,
-    timeline: crate::timeline::Panel,
-    settings: crate::settings::Settings,
-    settings_store: Option<crate::settings::persistence::Persistence>,
+    pub(crate) stages: HashMap<DocumentId, (u64, Arc<Surface>)>,
+    pub(crate) session: Session,
+    pub(crate) focus: FocusState,
+    pub(crate) overlays: crate::overlay::host::Host,
+    pub(crate) shortcuts: crate::shortcuts::Shortcuts,
+    pub(crate) select_commands: Option<(crate::focus::FocusId, Vec<Option<Command>>)>,
+    pub(crate) presentation: Presentation,
+    pub(crate) timeline: crate::timeline::Panel,
+    pub(crate) settings: crate::settings::Settings,
+    pub(crate) settings_store: Option<crate::settings::persistence::Persistence>,
     /// Commands that wait their turn behind what is running, in order (never refused for being busy).
-    deferred: std::collections::VecDeque<(Option<(DocumentId, u64)>, Command)>,
+    pub(crate) deferred: std::collections::VecDeque<(Option<(DocumentId, u64)>, Command)>,
     /// A terminal quit waits for the existing panel/session lifecycle barrier.
-    quit_pending: bool,
-    now: u64,
+    pub(crate) quit_pending: bool,
+    pub(crate) now: u64,
     runtime: Option<Runtime>,
-    tools: Option<crate::tools::Tools>,
-    pickers: crate::file_actions::Pickers,
-    file_waiting: Option<crate::documents::Request>,
-    audio_open: Option<styk_services::worker::Worker<(), Result<crate::audio::AudioTransport, String>>>,
-    command_queue: crate::command_queue::GestureQueue,
-    space_origin: Option<crate::stage::View>,
-    alt_graph: bool,
+    pub(crate) tools: Option<crate::tools::Tools>,
+    pub(crate) pickers: crate::file_actions::Pickers,
+    pub(crate) file_waiting: Option<crate::documents::Request>,
+    pub(crate) audio_open: Option<styk_services::worker::Worker<(), Result<crate::audio::AudioTransport, String>>>,
+    pub(crate) command_queue: crate::command_queue::GestureQueue,
+    pub(crate) space_origin: Option<crate::stage::View>,
+    pub(crate) alt_graph: bool,
     /// The key that runs the command now held Shift (an arrow nudge of ten).
-    shift: bool,
+    pub(crate) shift: bool,
     /// Presses on the stage that wait their turn behind document work, in order (a move replaces the move before it):
     /// Animate's and Build's alike, each routed to its owner when it runs ([`Core::route_pointer`]).
-    waiting_pointers: std::collections::VecDeque<crate::stage::input::Pointer>,
+    pub(crate) waiting_pointers: std::collections::VecDeque<crate::stage::input::Pointer>,
     /// The pointer dragging a VFX handle.
-    vfx_drag: Option<u32>,
-    settings_mode_pending: bool,
-    recovery: crate::recovery::Panel,
+    pub(crate) vfx_drag: Option<u32>,
+    pub(crate) settings_mode_pending: bool,
+    pub(crate) recovery: crate::recovery::Panel,
     /// The docked window's arrangement, gestures and saves (`docs/native/docking-views.md` on the `native-next` branch).
-    dock: crate::dock::Dock,
+    pub(crate) dock: crate::dock::Dock,
     /// The colour picker's popover and the palettes every picker shares (`styk_core::color_picker`).
-    color_picker: crate::color_picker::Picker,
-    color_picker_model: Option<(PickerKey, Arc<crate::color_picker::model::Model>)>,
-    palette_salt: u64,
+    pub(crate) color_picker: crate::color_picker::Picker,
+    pub(crate) color_picker_model: Option<(PickerKey, Arc<crate::color_picker::model::Model>)>,
+    pub(crate) palette_salt: u64,
     /// The palettes' storage lane, and the store version its newest snapshot holds.
-    palette_store: Option<crate::color_picker::persistence::Persistence>,
+    pub(crate) palette_store: Option<crate::color_picker::persistence::Persistence>,
     /// The effect paint field the colour picker edits, and a paint chosen for it waiting to reach the VFX panel.
-    vfx_paint: Option<(u64, crate::vfx::model::Binding)>,
-    vfx_commit: Option<(crate::vfx::model::Binding, Arc<str>)>,
-    vfx_paint_serial: u64,
+    pub(crate) vfx_paint: Option<(u64, crate::vfx::model::Binding)>,
+    pub(crate) vfx_commit: Option<(crate::vfx::model::Binding, Arc<str>)>,
+    pub(crate) vfx_paint_serial: u64,
     /// The eyedropper's sample on its way: the picker's request and the worker's answer.
-    eyedrop: Option<(u64, std::sync::mpsc::Receiver<Result<[u8; 3], String>>)>,
-    palette_saved: u64,
+    pub(crate) eyedrop: Option<(u64, std::sync::mpsc::Receiver<Result<[u8; 3], String>>)>,
+    pub(crate) palette_saved: u64,
     /// The Library panel's My library (`docs/native/plans/L1.md` on the `native-next` branch).
-    library: crate::library::Panel,
+    pub(crate) library: crate::library::Panel,
     /// `QuitReady` waits for the Library's write in flight (`docs/native/recovery.md`).
-    library_quit_held: bool,
+    pub(crate) library_quit_held: bool,
     /// The Draw workspace: its tools and tips, the stroke in progress and the pen's queue (`styk_core::drawing`).
-    draw: crate::drawing::Draw,
+    pub(crate) draw: crate::drawing::Draw,
     /// The Build workspace's session, tools and Structure model (`styk_core::builder`).
-    builder: crate::builder::Builder,
+    pub(crate) builder: crate::builder::Builder,
 }
 
 impl Default for Core {
@@ -154,6 +154,11 @@ macro_rules! library_cx {
 fn warn(message: Msg) -> Effect {
     Effect::Notice(Notice { message, severity: Severity::Warning })
 }
+
+// The routing table is a child of this module: its steps call the core's own wiring (the panels' barrier, the deferred
+// queue, the Library's view) as `Core::run` did.
+#[path = "routes.rs"]
+pub(crate) mod routes;
 
 impl Core {
     /// The VFX panel's engine-free view contract.
@@ -1827,147 +1832,8 @@ impl Core {
         effects.extend(crate::dev_extension::route(event));effects
     }
 
-    /// Routes a registry command to its owner, after the panels finish what they have open.
-    fn run(&mut self, id: CommandId) -> Vec<Effect> {
-        // Draw's own commands (its tools, tip keys, colours, mirror) change only its state.
-        if let Some(changed) = self.draw.studio_mut().run(id, self.now) {
-            if changed { self.draw.finish(); }
-            return Vec::new();
-        }
-        if id == CommandId::Cancel && self.draw.discard() { return vec![Effect::RequestFrame]; }
-        // Isolate (`toggle-isolate`): every joint drag after it poses the joint alone, until it is turned off.
-        if id == CommandId::ToggleIsolate {
-            if let Some(tools) = &mut self.tools { let on = !tools.hold(crate::tools::Hold::IsolateMode); tools.set_hold(crate::tools::Hold::IsolateMode, on); }
-            return Vec::new();
-        }
-        // The mark opens its menu at once, as today's `showMenu`: it finishes nothing, the command a row runs does.
-        if id.info().owner == Owner::Menu { return self.open_mark_menu(); }
-        if id == CommandId::Cancel && self.vfx.cancellable() { return self.vfx.cancel(&mut self.documents, &mut self.session); }
-        // Build answers its own commands while it is active, and the everyday ones it stands in for (Delete deletes the
-        // part, Ctrl+D duplicates it); outside Build, "Edit in Build" switches the workspace.
-        if let Some(effects) = self.build_run(id) { return effects; }
-        if id.info().owner == Owner::Vfx { return self.vfx_event(crate::vfx::Event::Action { id, payload: crate::vfx::Payload::None }); }
-        // Copy, Cut and Paste while the timeline has the keyboard are its frames' (`layer-timeline.mjs` `copySelection`).
-        if matches!(id, CommandId::Copy | CommandId::Cut | CommandId::Paste) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none() {
-            let edit = match id { CommandId::Copy => crate::timeline::Edit::Copy, CommandId::Cut => crate::timeline::Edit::Cut, _ => crate::timeline::Edit::Paste };
-            return self.timeline_event(crate::timeline::Event::Edit(edit));
-        }
-        if id.info().owner == Owner::Timeline || (id == CommandId::Cancel && self.timeline.playing()) || (matches!(id, CommandId::SelectAll | CommandId::Cancel) && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none()) {
-            let payload = if matches!(id, CommandId::FirstFrame | CommandId::PreviousFrame | CommandId::NextFrame | CommandId::LastFrame) { crate::timeline::Payload::GlobalNavigation } else { crate::timeline::Payload::None };
-            return self.timeline_event(crate::timeline::Event::Action { id, payload, now: self.now });
-        }
-        // The stage header's switches and the canvas preferences are settings: they are saved, and the stage follows them.
-        if let Some(setting) = Self::stage_setting(id) {
-            let value = match setting {
-                crate::settings::SettingId::MarqueeSelection => styk_doc::Value::str(if self.settings.value(setting).as_str() == Some("bounds") { "origins" } else { "bounds" }),
-                _ => styk_doc::Value::Bool(!self.settings.value(setting).as_bool().unwrap_or(false)),
-            };
-            let now = self.now;
-            return self.settings_event(crate::settings::Event::Set { id: setting, value, now }).into_iter().chain([Effect::RequestFrame]).collect();
-        }
-        if id == CommandId::SceneSettings {
-            // Scene properties: Properties shows the scene (today's `state.inspectorContext = 'scene'`).
-            self.view.set_context(crate::view_state::InspectorContext::Scene);
-            return vec![Effect::RequestFrame];
-        }
-        if id == CommandId::ZoomSelection {
-            let stage = self.stage();
-            if let (Some(tools), Some(stage)) = (&mut self.tools, stage) && let Err(message) = tools.fit_selection(&mut self.documents, &stage, &self.view) { return vec![warn(message)]; }
-            return Vec::new();
-        }
-        // Delete with the timeline focused deletes its frames, as today's timeline hotkeys do.
-        if id == CommandId::Delete && self.focus.area() == Some(crate::focus::FocusArea::Timeline) && self.focus.text_entry().is_none() {
-            return self.timeline_event(crate::timeline::Event::Action { id: CommandId::DeleteFrame, payload: crate::timeline::Payload::None, now: self.now });
-        }
-        if let Some(event) = Self::stage_command(id, self.stage().and_then(|stage| stage.view()), self.stage().and_then(|stage| stage.viewport())) {
-            return self.stage_event(event).into_iter().chain([Effect::RequestFrame]).collect();
-        }
-        let mut effects = Vec::new();
-        if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Run(id))); return effects; }
-        // A page or dialog of the window: the front end shows it in this turn.
-        if id.info().owner == Owner::Shell { effects.push(Effect::ShellCommand(id)); return effects; }
-        match id.info().owner {
-            Owner::Files => {
-                // A picker or a file request is on its way: this one waits behind it.
-                if self.pickers.pending() || self.file_waiting.is_some() { effects.extend(self.defer(Command::Run(id))); return effects; }
-                if let Some(request) = crate::file_actions::request(id, &self.documents) { effects.extend(self.file_request(request)); }
-                return effects;
-            }
-            #[cfg(feature = "devtools")]
-            Owner::Developer => { effects.extend(self.dev_extension_dispatch(crate::dev_extension::command(id))); return effects; },
-            Owner::Dock => {
-                let focused = self.focus.focused().filter(|id| self.dock.panel_of(*id).is_some())
-                    .or_else(|| self.focus.focused_area().and_then(|area| self.dock.region_panel_target(area)));
-                let asked = self.dock.run(id, focused, self.overlays.now());
-                effects.extend(self.dock_effects(asked));
-                return effects;
-            }
-            Owner::Library => {
-                let cx = library_cx!(self);
-                effects.extend(self.library.run(id, &cx));
-                effects.extend(self.library_asks());
-                return effects;
-            }
-            Owner::Focus => {
-                self.focus.set_regions(self.dock.regions());
-                effects.extend(self.focus.cycle_area(id == CommandId::FocusNextRegion).map(Effect::FocusTarget));
-                return effects;
-            }
-            _ => {}
-        }
-        // A movieclip: Edit enters the selected one (the session of its own document, on the stage), Done and Cancel
-        // leave it, publishing the edit or not.
-        if matches!(id, CommandId::MovieclipEdit | CommandId::MovieclipDone | CommandId::MovieclipCancel) {
-            let Some(document) = self.documents.active().map(|d| d.id()) else { return effects; };
-            let request = if id == CommandId::MovieclipEdit {
-                let selected = self.documents.active().and_then(|doc| doc.view().ok().and_then(|view| view.selection.uid));
-                match selected.and_then(|uid| self.movieclip_of(uid)) {
-                    Some(type_id) => crate::documents::Request::EnterMovieclip { document, type_id },
-                    None => { effects.push(warn(Msg::new("errors.editorMovieclips.selectAMovieclip"))); return effects; }
-                }
-            } else {
-                crate::documents::Request::LeaveMovieclip { document, save: id == CommandId::MovieclipDone }
-            };
-            effects.extend(self.file_request(request));
-            return effects;
-        }
-        // Undo, redo, a selection or camera action on a project that is on its worker waits its turn behind that work.
-        if matches!(id.info().owner, Owner::History | Owner::Selection | Owner::Camera) && self.documents.active().is_some_and(|document| document.view().is_err()) {
-            effects.extend(self.defer(Command::Run(id)));
-            return effects;
-        }
-        let mut context = Context { documents: &mut self.documents, view: &mut self.view, session: &mut self.session };
-        let result = match id.info().owner {
-            #[cfg(feature = "devtools")]
-            Owner::Developer => return effects,
-            Owner::History => {
-                // The pixels of the entry's drawing commits go with it (the session names them before it moves).
-                self.draw.replay(context.documents, id == CommandId::Redo);
-                crate::history::run(&mut context, id)
-            }
-            Owner::Selection => { let depth = self.settings.value(crate::settings::SettingId::PasteDepth); crate::selection_actions::run(&mut context, id, self.shift, depth.as_str().unwrap_or("same")) }
-            Owner::Camera => crate::camera_actions::run(&mut context, id),
-            Owner::ViewState => {
-                // `toggle-range-edit`: Edit together on or off. The stage's holds act on their press and release
-                // (`Core::invoke`), and Isolate before this (`toggle-isolate`).
-                if id == CommandId::ToggleRangeEdit {
-                    let on = !context.view.apply_range() && context.view.edit_range().len() > 1;
-                    context.view.set_apply_range(on);
-                }
-                return effects;
-            }
-            Owner::Timeline | Owner::Vfx | Owner::NotYet => {
-                effects.push(Effect::NotAvailable(id));
-                return effects;
-            }
-            Owner::Dock | Owner::Focus | Owner::Files | Owner::Menu | Owner::Library | Owner::Shell => return effects,
-        };
-        match result {
-            Ok(()) => effects.push(Effect::RequestFrame),
-            Err(message) => effects.push(warn(message)),
-        }
-        effects
-    }
+    /// Routes a registry command: the first step of the routing table that answers it (`routes.rs`).
+    fn run(&mut self, id: CommandId) -> Vec<Effect> { routes::run(self, id) }
 
     /// Shared resolver and field/IME gates for the registered dock/focus commands. Other features
     /// remain with their existing host; an unmodified/extra-modifier chord never starts a layout edit.

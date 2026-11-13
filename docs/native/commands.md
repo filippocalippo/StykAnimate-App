@@ -50,6 +50,28 @@ continuation returns the terminal cancellation of the already accepted hold. No 
 dialog's own field, and preserves the VFX field-history override outside a dialog. A dialog blocks document commands.
 This follows the executable native-menu handler even though the inventory's abbreviated description says “nothing”.
 
+## Routing
+
+`Core::run` walks one table, `STEPS` in `styk-core/src/routes.rs`, and the first step that answers a registry command
+ends the walk. Three kinds of step, in a fixed order:
+
+- A claim is asked for every command and takes one from its owner in a context: Draw's own keys, Build's stand-ins
+  while Build is active, the timeline's frames while it has the keyboard, Escape discarding a stroke, the stage's tools,
+  zoom and switches. Answering `None` lets the walk go on.
+- One settle step has the panels finish what they have open (`Core::finish_panels`); a command that cannot run yet waits
+  its turn (`Core::defer`) and is never refused for being busy. Rows above it answer without settling.
+- An owner row is asked only for its `Owner`'s commands. Every owner has exactly one row, so no command reaches two
+  owners. A row without a route, or a route that answers `None`, answers `Effect::NotAvailable`.
+
+A feature module answers through `pub(crate) fn route(core: &mut Core, id: CommandId) -> Option<Vec<Effect>>`; `Core`'s
+fields are visible to the crate for it. A feature lands by giving its owner's row that route and its commands that owner
+in `commands/metadata/data.rs`. The owners waiting for their features are `Lifecycle` (above the settle step: going to
+the background must not wait for the panels), `Text`, `Export`, `Import`, `Share`, `Figures`, `MotionPaths`, `Rig`,
+`DrawSelection`, `Home` and `Settings`. Each row sits between comment lines, so packages that land together edit
+different lines. The table's own tests prove that every owner has one row and that every command, on a core with no
+project, ends at its own owner's row or at a claim that takes it there; `tests/command_owners.rs` proves that every
+owner with a route answers its commands.
+
 ## Gesture barrier
 
 `command_queue::GestureQueue` holds fixed-size `Invocation` records, never document data, callbacks or arbitrary
