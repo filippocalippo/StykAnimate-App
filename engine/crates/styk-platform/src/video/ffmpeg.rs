@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use styk_services::video::{
-    codec_dimensions, Capabilities, CodecSupport, Committed, Container, FfmpegRequest, FrameLayout, VideoError, VideoRequest, VideoService, VideoSession,
+    codec_dimensions, Capabilities, CodecSupport, Committed, Container, FfmpegRequest, FrameLayout, SoundSupport, VideoError, VideoRequest, VideoService, VideoSession,
 };
 use styk_services::video_limits::{check_service, RawVideoConfig};
 use styk_services::Cancel;
@@ -72,10 +72,15 @@ impl FfmpegVideoService {
                 for container in [Container::Webm, Container::Mp4, Container::Avi, Container::Asf] {
                     for &codec in container.codecs() {
                         let supported = has_word(&encoders, codec.encoder()) && has_word(&muxers, container.muxer());
-                        codecs.push(CodecSupport { container, codec, supported, reason: (!supported).then(|| format!("The native encoder does not support {} in this format.", codec.id())) });
+                        codecs.push(CodecSupport { container, codec, supported, reason: (!supported).then(|| format!("The native encoder does not support {} in this format.", codec.id())), alpha: codec.alpha(), limits: None });
                     }
                 }
-                (Capabilities { available: codecs.iter().any(|c| c.supported), reason: None, version: version.lines().next().unwrap_or("").to_string(), codecs }, encoders)
+                // The sound each container gets, as `begin` checks it.
+                let sound = [Container::Webm, Container::Mp4, Container::Avi, Container::Asf]
+                    .into_iter()
+                    .map(|container| SoundSupport { container, codec: container.audio_codec().into(), supported: has_word(&encoders, container.audio_codec()), reason: None })
+                    .collect();
+                (Capabilities { available: codecs.iter().any(|c| c.supported), reason: None, version: version.lines().next().unwrap_or("").to_string(), codecs, sound }, encoders)
             }
             _ => (
                 Capabilities {
@@ -83,6 +88,7 @@ impl FfmpegVideoService {
                     reason: Some("This desktop build does not include a working native video encoder. Export WebM or use a build with native video support.".into()),
                     version: String::new(),
                     codecs: Vec::new(),
+                    sound: Vec::new(),
                 },
                 String::new(),
             ),
@@ -121,9 +127,7 @@ impl VideoService for FfmpegVideoService {
     }
 
     fn begin(&self, destination: &Path, request: &VideoRequest, cancel: &Cancel) -> Result<Box<dyn VideoSession>, VideoError> {
-        let VideoRequest::Ffmpeg(request) = request else {
-            return Err(VideoError::Unavailable("This service encodes with FFmpeg.".into()));
-        };
+        let request = &FfmpegRequest::from_request(request)?;
         check_service(&raw_config(request))?;
         // The destination first: a folder that cannot be written is refused before the encoder is even asked.
         let stage = Stage::create(destination)?;
