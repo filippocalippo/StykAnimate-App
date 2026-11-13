@@ -225,10 +225,9 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+// The settings are read back from the platform's own storage, which Windows has (and POSIX targets once theirs lands).
+#[cfg(all(test, windows))]
 mod host_tests {
-    use super::*;
-
     /// A carried-over profile starts in its language and theme: the settings land, and the words follow them.
     #[test]
     fn a_carried_over_profile_starts_in_its_language() {
@@ -237,7 +236,7 @@ mod host_tests {
         let (old, new) = (dir.join("electron"), dir.join("native"));
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("editor-settings.json"), br#"{"theme":"light","locale":"de"}"#).unwrap();
-        let mut host = crate::Host::start(crate::Options { user_data: Some(new.clone()), electron: Some(old.clone()), ..crate::Options::default() }).unwrap();
+        let mut host = crate::Host::start(crate::Options { user_data: Some(new.clone()), electron: Some(old.clone()), ..crate::Options::new(styk_platform::services(Some(&new)).unwrap()) }).unwrap();
         let started = std::time::Instant::now();
         while host.core.settings().value(styk_core::settings::SettingId::Locale).as_str() != Some("de") {
             assert!(started.elapsed().as_secs() < 30, "the settings loaded");
@@ -250,7 +249,7 @@ mod host_tests {
         assert_eq!(host.core.settings().value(styk_core::settings::SettingId::Theme).as_str(), Some("light"));
         drop(host);
         // The next start reads the native settings it now keeps, with nothing said.
-        let mut host = crate::Host::start(crate::Options { user_data: Some(new.clone()), electron: Some(old.clone()), ..crate::Options::default() }).unwrap();
+        let mut host = crate::Host::start(crate::Options { user_data: Some(new.clone()), electron: Some(old.clone()), ..crate::Options::new(styk_platform::services(Some(&new)).unwrap()) }).unwrap();
         let started = std::time::Instant::now();
         while host.core.settings().value(styk_core::settings::SettingId::Locale).as_str() != Some("de") {
             assert!(started.elapsed().as_secs() < 30, "the settings loaded again");

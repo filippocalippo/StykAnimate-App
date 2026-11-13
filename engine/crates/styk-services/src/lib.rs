@@ -41,3 +41,6 @@ pub mod storage;
 
 pub mod dialogs;
 pub mod random;
+
+pub mod services;
+pub use services::Services;
