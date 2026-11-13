@@ -35,6 +35,17 @@ dependencies {
     testImplementation(libs.junit)
 }
 
+// The JVM tests of the binding load the library built for this computer (`npm run android:build` makes it, with the
+// `jni` feature) and skip, saying so, when it is not there: the JNI boundary is then tested without a device.
+val jvmLibrary = rootProject.file("../engine/target/debug/" + System.mapLibraryName("styk_android"))
+val repository = rootProject.file("..")
+tasks.withType<Test>().configureEach {
+    systemProperty("styk.jvmLibrary", jvmLibrary.absolutePath)
+    systemProperty("styk.repository", repository.absolutePath)
+    systemProperty("java.library.path", jvmLibrary.parentFile.absolutePath)
+    inputs.files(provider { listOf(jvmLibrary).filter { it.exists() } }).withPropertyName("jvmLibrary")
+}
+
 // Packaging without the engine would give an app that fails at its first call: say what to run instead.
 val engineLibraries = listOf("arm64-v8a", "x86_64").map { rootProject.file("../engine/target/android/jniLibs/$it/libstyk_android.so") }
 val checkEngineLibraries by tasks.registering {

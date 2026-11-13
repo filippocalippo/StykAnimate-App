@@ -12,7 +12,7 @@ Nothing here changes the desktop or browser app: `styk-android` is a crate of it
 
 | Where | What |
 | --- | --- |
-| `engine/crates/styk-android/` | The library. `failure.rs` (errors and panics), `registry.rs` (objects Kotlin holds), `stage.rs` (the render thread and the surface lifecycle) and `android/` (`glue.rs` the JNI plumbing, `window.rs` the `ANativeWindow`, `log.rs` logcat, `exports.rs` the functions Kotlin calls) are kept; `document.rs`, `painter.rs` and `parity.rs` are the proof, replaced later. Off Android only the plain-Rust parts compile, and their tests run on the desktop. |
+| `engine/crates/styk-android/` | The library. `failure.rs` (errors and panics), `registry.rs` (objects Kotlin holds), `stage.rs` (the render thread and the surface lifecycle), `binding/` (the `jni` feature: `glue.rs` the JNI plumbing, `exports.rs` the functions Kotlin calls) and `android/` (Android only: `window.rs` the `ANativeWindow`, `log.rs` logcat) are kept; `document.rs`, `painter.rs` and `parity.rs` are the proof, replaced later. Without the `jni` feature only the plain-Rust parts compile (what `npm run engine:test` builds); with it on the desktop, the binding is the library the Kotlin JVM tests load. |
 | `android/` | The Gradle project (Kotlin DSL, `gradle/libs.versions.toml`, the wrapper). |
 | `android/styk/` | The library module `com.stykanimate.engine`: `NativeBridge.kt` (the native methods), `StykStage.kt` (the stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`. No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`. |
 | `android/shell/` | The test host `com.stykanimate.shell`: one activity with a `SurfaceView`. **Not the product's interface** ([README](../android/shell/README.md)). Instrumented tests in `src/androidTest/`. |
@@ -28,7 +28,7 @@ on where these are on a machine, and each says what to install when something is
 | Command | Does |
 | --- | --- |
 | `npm run android:engine` | `libstyk_android.so` for `arm64-v8a` and `x86_64` (`-- --abi x86_64` for one): `cargo rustc --crate-type cdylib` of `styk-android` with the `android` profile, linked by the NDK's clang for API 26 with 16 KB pages, then checked: the script reads every LOAD segment's alignment and fails below 16 KB. Adds the Rust targets to the pinned toolchain when they are missing. Output: `engine/target/android/jniLibs/<abi>/` (stripped, what Gradle packages) and `engine/target/android/symbols/<abi>/` (with debug information, for symbolizing a crash). |
-| `npm run android:build` | The library, then Gradle: the debug library (`styk-debug.aar`), the test host (`shell-debug.apk`), the instrumented tests' package, and the JVM tests. `-- --skip-engine` reuses the library. |
+| `npm run android:build` | The library, the binding built for this computer (`cargo rustc --crate-type cdylib --features jni`, the dev profile, into `engine/target/debug/`), then Gradle: the debug library (`styk-debug.aar`), the test host (`shell-debug.apk`), the instrumented tests' package, and the JVM tests, which load that binding. `-- --skip-engine` reuses the Android libraries. |
 | `npm run android:test` | The instrumented tests on a device (below). `-- --repeat 3`, `--serial <id>`, `--keep`, `--gpu host`, `--skip-build`. |
 | `node scripts/android.mjs gradle <tasks>` | The project's Gradle wrapper with the SDK set. |
 | `cargo test --manifest-path engine/Cargo.toml -p styk-android` | The library's Rust tests (also part of `npm run engine:test`). |
@@ -81,9 +81,9 @@ AGP 9 and Gradle 9 exist (AGP 9 applies Kotlin itself, without the Kotlin plugin
 
 `System.loadLibrary("styk_android")` (`NativeBridge`'s initializer) runs `JNI_OnLoad`: it keeps the `JavaVM`, installs the
 panic hook and the logcat logger, and registers every native method of `com.stykanimate.engine.NativeBridge` from one table
-(`METHODS` in `exports.rs`: name and JNI signature). A method Kotlin declares with another signature fails the load itself
-(`UnsatisfiedLinkError` with the JVM's `NoSuchMethodError`), never a call later; the instrumented `LibraryTest` checks the other
-direction, that every `external` Kotlin declares is registered. Kotlin never holds a pointer: it holds numbers that name
+(`METHODS` in `binding/exports.rs`: name and JNI signature). A method Kotlin declares with another signature fails the load itself
+(`UnsatisfiedLinkError` with the JVM's `NoSuchMethodError`), never a call later; `BindingTest` (on the desktop JVM, every build)
+and the instrumented `LibraryTest` check the other direction, that every `external` Kotlin declares is registered. Kotlin never holds a pointer: it holds numbers that name
 objects in a registry (`registry.rs`); a closed object's number answers "closed", and every call holds its own reference, so
 closing an object while another thread is inside a call on it frees it when that call returns.
 
@@ -106,7 +106,7 @@ process; the hook has logged a panic's message first.
 | Thread | What runs on it |
 | --- | --- |
 | Android's main thread | Only posts to the other threads. `StykStage.detach` (from `surfaceDestroyed`) waits until the render thread has let go of the surface, at most one frame and never more than two seconds: Android requires that nothing draws on a surface once `surfaceDestroyed` returns. Opening a document, waiting for a frame and drawing on the CPU throw `IllegalStateException` there (`Threads.requireBackground`). |
-| `styk-render` (one per stage) | The graphics device, the surface, the painter, every frame. Attaches itself to the JVM as a daemon the first time it calls the stage's listener, and is detached when it ends. |
+| `styk-render` (one per stage) | The graphics device, the surface, the painter, every frame. Attaches itself to the JVM the first time it calls the stage's listener, as a daemon (it never keeps the process alive) and under its own name (it shows as `styk-render` in a Java stack trace or an ANR report), and detaches when it ends. |
 | `styk-engine-N` (two per document by default, at most four) | The engine's work: pictures decoded, frames prepared. They end when the document is closed, at their next task, and drop what they hold there. |
 | `styk-release` | Frees a closed document or stage, so that a large document's memory is never given back on the thread that closed it. |
 | The caller's | Decoding a file (`StykDocument.open`), the tests' waits and CPU comparisons. |
@@ -157,7 +157,7 @@ first, as the browser's stage does, 8 MiB at a time) or `styk-raster` on the CPU
 | Layer | What it states | Where |
 | --- | --- | --- |
 | Rust, desktop | Errors and panics as failures with their place; the registry; the D13 comparison; the eight fixtures' size, frame count and last frame; a refused file; a panicking engine thread failing its document; the stage on the CPU (the card, a document's frame byte for byte, resizes, twenty attach and detach rounds with no window left, a panic stopping it, a failed document, a refused backend and the next one drawing, nothing able to draw); on the GPU, Vulkan and GLES, seven documents against the CPU by D13, a lost device replaced and the frame right again, three losses giving the backend up, a detached stage keeping its device until trimmed. | `cargo test -p styk-android` |
-| JVM | The records the library returns, the backends' numbers, the events, the main-thread guard. | `android/styk/src/test` |
+| JVM | The records the library returns, the backends' numbers, the events, the main-thread guard (`RecordsTest`); and **the binding itself**, built for the desktop (`BindingTest`): loading registers all 21 methods and Kotlin declares no other, a panic in a call and on an engine thread arrive as `StykPanicException`, a refused file as `StykException`, a document reports its size and frames, closed handles answer "closed" on both sides, and a stage's render thread calls its listener as a JVM thread named `styk-render` and reports its panic. It skips, saying so, when the desktop binding is not built. | `android/styk/src/test` |
 | Instrumented | The library loads and every declared method is registered; a panic in a call, a refused file and a panicking engine thread arrive as exceptions; opening on the main thread is refused; eight repository projects open with their size and frame count; a closed document's threads end; **the surface against the CPU** on Vulkan, GLES and the CPU backend, eight documents each (a backend the device cannot open is reported and skipped); a lost device; a panic on the render thread; **the lifecycle**: twenty rounds of a rotation, the background and back, and the view hidden and shown, the picture right after every step, one window, surface and device at the end, native heap growth under 16 MiB and PSS growth under 24 MiB (less than one leaked phone-sized surface); the measurement. | `android/shell/src/androidTest` |
 
 **The comparison with the CPU** reads the surface back as the system has it (`PixelCopy` reads the buffer last queued to the
@@ -194,7 +194,8 @@ computer, run the tests on a device (`--serial`).
 `.github/workflows/android.yml`, for changes under `android/`, `engine/`, the script, the toolchain file or itself, on Ubuntu:
 the pinned toolchain with both Android targets, the pinned NDK (cached), `cargo test -p styk-android` (with
 `STYK_ALLOW_NO_GPU=1`), the library for both ABIs with its 16 KB check, the debug library, the test host, the instrumented
-tests' package and the JVM tests; it uploads the two packages and the library, and writes their sizes to the run's summary.
+tests' package and the JVM tests, which call the binding built for the runner (so a Kotlin declaration that drifts from the Rust
+table fails CI); it uploads the two packages and the library, and writes their sizes to the run's summary.
 Compiled Rust dependencies and Gradle's are cached (pull requests read what `main` wrote); the target is under ten minutes warm.
 **It does not run the instrumented tests**: they need a device or an emulator with graphics, which the runners do not offer, as
 `AGENTS.md` says of the browser suite. Run `npm run android:test` before merging a change to the stage, the binding or the
@@ -207,11 +208,26 @@ tested.
 
 - **Replaced:** `document.rs` and `painter.rs` (the host owns documents and frames; its painter draws the core's stage view with
   `styk_core::stage::Painter` on the device the stage hands it, implementing `stage::Painter`), the `document*`, `stageShow` and
-  `stageCompare` functions of `exports.rs` and their Kotlin side (`StykDocument`, `DocumentInfo`, `StykStage.show`, `Parity`).
+  `stageCompare` functions of `binding/exports.rs` and their Kotlin side (`StykDocument`, `DocumentInfo`, `StykStage.show`, `Parity`).
   The parity test then compares the core's own CPU picture.
-- **Kept:** `failure.rs`, `registry.rs`, `stage.rs` (render thread, lifecycle, backends, device loss), `android/glue.rs`,
-  `window.rs`, `log.rs`, the registration table and its test, `NativeBridge`'s pattern, `StykStage`'s surface handling,
-  `StageStatus` and `StageEvent`, `Threads`, the scripts, the Gradle project, the CI job and the lifecycle tests.
+- **Kept:** `failure.rs`, `registry.rs`, `stage.rs` (render thread, lifecycle, backends, device loss), `binding/glue.rs`,
+  `android/window.rs`, `android/log.rs`, the registration table and its two tests, the desktop build of the binding and
+  `BindingTest`'s pattern, `NativeBridge`'s pattern, `StykStage`'s surface handling, `StageStatus` and `StageEvent`,
+  `Threads`, the scripts, the Gradle project, the CI job and the lifecycle tests.
+
+How the core's commands and view models should cross (a recommendation; the later task decides):
+
+- **One schema, generated on both sides.** The Rust types of `styk-core`'s commands and view models are the source; a
+  generator (an `xtask` beside the core's existing generators) writes the Kotlin side and a hash of the layout that
+  `JNI_OnLoad` checks against the one Kotlin was generated with, as the method table is checked now. Hand-written JNI for
+  dozens of types is how the two sides drift.
+- **View models: a flat binary layout read in place.** `frame()` writes the frame's view models into a buffer the library
+  owns and reuses; Kotlin reads it through one direct `ByteBuffer` (`NewDirectByteBuffer`, no copy) with generated accessors
+  that read fields at offsets: no object per timeline cell, no garbage per frame, one JNI call per frame. A timeline of
+  thousands of cells costs its bytes, not thousands of allocations. Typed records made by JNI calls per field, or a general
+  serialization (UniFFI's records, JSON), allocate per cell per frame on Android's collector.
+- **Commands: small typed messages** encoded with the same generated codec into a byte array, one `send` call per input;
+  they are few and small, so their cost does not matter, their types do.
 
 ## What is left
 

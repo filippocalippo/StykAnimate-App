@@ -13,7 +13,7 @@ const ERROR: c_int = 6;
 /// Logcat cuts a line at about 4 KiB: longer text (a backtrace) is written in pieces at line breaks.
 const PIECE: usize = 3000;
 
-pub fn write(priority: c_int, text: &str) {
+fn write(priority: c_int, text: &str) {
     let mut piece = String::new();
     for line in text.lines() {
         if !piece.is_empty() && piece.len() + line.len() + 1 > PIECE {
@@ -41,6 +41,10 @@ fn write_piece(priority: c_int, text: &str) {
 /// The panic hook's writer.
 pub fn panic(text: &str) {
     write(ERROR, text);
+}
+
+pub fn warn(text: &str) {
+    write(WARN, text);
 }
 
 struct Logger;

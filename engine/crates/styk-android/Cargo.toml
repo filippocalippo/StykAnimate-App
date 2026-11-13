@@ -12,15 +12,20 @@ publish.workspace = true
 [lib]
 crate-type = ["rlib"]
 
+[features]
+# The JNI binding Kotlin calls. The Android build always enables it; on the desktop it makes the library the Kotlin JVM tests
+# load (npm run android:build), so that the boundary is tested without a device.
+jni = ["dep:jni"]
+
 [dependencies]
 styk-engine = { path = "../styk-engine" }
 styk-eval = { path = "../styk-eval" }
 styk-render = { path = "../styk-render" }
 styk-raster = { path = "../styk-raster" }
 pollster = "0.4"
+jni = { version = "=0.21.1", default-features = false, optional = true }
 
-# The JNI and the NDK exist on Android alone. ndk-sys is the copy wgpu's Android backend already links.
+# The NDK exists on Android alone. ndk-sys is the copy wgpu's Android backend already links.
 [target.'cfg(target_os = "android")'.dependencies]
-jni = { version = "=0.21.1", default-features = false }
 ndk-sys = "=0.6.0"
 log = "0.4"

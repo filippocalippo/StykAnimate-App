@@ -1,6 +1,7 @@
 name: Android
 # The Android library and its test host (docs/ANDROID.md): the Rust library for both ABIs, the Gradle project's debug library,
-# test host and instrumented tests' package, and the tests that need no device (styk-android's Rust tests, the JVM tests).
+# test host and instrumented tests' package, and the tests that need no device (styk-android's Rust tests, the JVM tests,
+# which load the binding built for the runner: a Kotlin declaration that drifts from the Rust table fails here).
 # The instrumented tests are not run here: they need a device or an emulator with graphics, which these runners do not
 # offer (docs/ANDROID.md, "What CI runs"). Run them with `npm run android:test` before a change to the stage is merged.
 on:

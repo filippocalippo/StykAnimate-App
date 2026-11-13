@@ -1,7 +1,5 @@
-//! What exists on Android alone: the JNI plumbing (`glue`: loading, threads, exceptions), the window made from a Kotlin
-//! `Surface` (`window`), logcat (`log`) and the functions Kotlin calls (`exports`, registered by `JNI_OnLoad`).
+//! What exists on Android alone: the window made from a Kotlin `Surface` (`window`) and logcat (`log`). The JNI binding that
+//! uses them is `crate::binding`.
 
-mod exports;
-mod glue;
-mod log;
-mod window;
+pub(crate) mod log;
+pub(crate) mod window;

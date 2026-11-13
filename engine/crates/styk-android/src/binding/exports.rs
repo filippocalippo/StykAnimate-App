@@ -19,7 +19,8 @@ use jni::sys::{jboolean, jdoubleArray, jint, jlong, jlongArray, jobjectArray, js
 use jni::{JNIEnv, NativeMethod};
 
 use super::glue::{call, jni_error, Listener};
-use super::window::NativeWindow;
+#[cfg(target_os = "android")]
+use crate::android::window::NativeWindow;
 use crate::document::{self, Document};
 use crate::failure::Failure;
 use crate::painter::{cpu_picture, DocumentPainter, ShownSlot};
@@ -157,8 +158,17 @@ extern "system" fn stage_create<'local>(mut env: JNIEnv<'local>, _: JClass<'loca
 extern "system" fn stage_attach<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, surface: JObject<'local>, width: jint, height: jint) {
     call(&mut env, (), |env| {
         let object = STAGES.get(id(handle)?)?;
-        let window = NativeWindow::from_surface(env, &surface).ok_or_else(|| Failure::error("the surface has no window (it was released)"))?;
-        object.stage.attach(Box::new(window), [width.max(1) as u32, height.max(1) as u32])
+        #[cfg(target_os = "android")]
+        {
+            let window = NativeWindow::from_surface(env, &surface).ok_or_else(|| Failure::error("the surface has no window (it was released)"))?;
+            object.stage.attach(Box::new(window), [width.max(1) as u32, height.max(1) as u32])
+        }
+        // The desktop build of the binding (the JVM tests) has no Android Surface to draw on.
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (env, surface, width, height, object);
+            Err(Failure::error("a stage draws on an Android Surface: there is none on this platform"))
+        }
     })
 }
 

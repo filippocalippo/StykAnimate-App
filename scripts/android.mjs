@@ -2,8 +2,9 @@
  * The Android build and its tests (docs/ANDROID.md):
  *
  *   node scripts/android.mjs engine [--abi arm64-v8a,x86_64]   libstyk_android.so for each ABI (npm run android:engine)
- *   node scripts/android.mjs build [--skip-engine]             the library, then the Gradle project: the debug library and test host,
- *                                                               the instrumented tests' package and the JVM tests (npm run android:build)
+ *   node scripts/android.mjs build [--skip-engine]             the library, the binding for this computer's JVM, then the Gradle project:
+ *                                                               the debug library and test host, the instrumented tests' package and the
+ *                                                               JVM tests, which call the binding (npm run android:build)
  *   node scripts/android.mjs test [--serial ID] [--repeat N] [--keep] [--gpu MODE] [--skip-build]
  *                                                               the instrumented tests on a device (npm run android:test)
  *   node scripts/android.mjs gradle TASK…                       the project's Gradle wrapper, with the SDK set
@@ -153,7 +154,7 @@ function buildEngine(abis) {
       [`CFLAGS_${cc}`]: target,
     });
     console.log(`android: building libstyk_android.so for ${abi} (${rust}, API ${MIN_SDK}, NDK ${NDK})`);
-    run('cargo', ['rustc', '--manifest-path', path.join(engineDir, 'Cargo.toml'), '--package', 'styk-android', '--lib', '--crate-type', 'cdylib', '--profile', 'android', '--target', rust, '--locked'], {env});
+    run('cargo', ['rustc', '--manifest-path', path.join(engineDir, 'Cargo.toml'), '--package', 'styk-android', '--lib', '--crate-type', 'cdylib', '--features', 'jni', '--profile', 'android', '--target', rust, '--locked'], {env});
     const built = path.join(engineDir, 'target', rust, 'android', 'libstyk_android.so');
     if (!existsSync(built)) fail(`cargo reported success but ${built} is missing.`);
     const misaligned = loadAlignments(built).filter(align => align < PAGE);
@@ -166,6 +167,15 @@ function buildEngine(abis) {
     run(tools.strip, ['--strip-unneeded', '-o', packaged, built]);
     console.log(`android: ${abi}: ${mib(statSync(packaged).size)} packaged (${mib(statSync(symbols).size)} with symbols), LOAD segments aligned to ${Math.min(...loadAlignments(packaged))} bytes`);
   }
+}
+
+/**
+ * The binding built for this computer (the `jni` feature, the dev profile), which the library module's JVM tests load: the JNI
+ * boundary, its registration and its failures are then tested on every build without a device (android/styk BindingTest).
+ */
+function buildJvmLibrary() {
+  console.log("android: building the binding for this computer's JVM (the JVM tests load it)");
+  run('cargo', ['rustc', '--manifest-path', path.join(engineDir, 'Cargo.toml'), '--package', 'styk-android', '--lib', '--crate-type', 'cdylib', '--features', 'jni', '--locked']);
 }
 
 function gradle(tasks, extraEnv = {}) {
@@ -354,6 +364,7 @@ if (command === 'engine') {
   buildEngine(chosenAbis());
 } else if (command === 'build') {
   if (!process.argv.includes('--skip-engine')) buildEngine(chosenAbis());
+  buildJvmLibrary();
   gradle(['--console=plain', ':styk:assembleDebug', ':shell:assembleDebug', ':shell:assembleDebugAndroidTest', 'testDebugUnitTest']);
   for (const apk of ['shell/build/outputs/apk/debug/shell-debug.apk', 'styk/build/outputs/aar/styk-debug.aar']) {
     const file = path.join(androidDir, apk);
