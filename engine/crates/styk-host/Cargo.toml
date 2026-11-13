@@ -1,0 +1,12 @@
+[package]
+name = "styk-host"
+description = "Starts the application core on the platform's services and pumps it. No toolkit: every front end sits on this."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+styk-core = { path = "../styk-core" }
+styk-platform = { path = "../styk-platform" }
+styk-services = { path = "../styk-services" }

@@ -28,6 +28,7 @@ jobs:
       pull-requests: read
     outputs:
       engine: ${{ steps.scope.outputs.engine }}
+      core: ${{ steps.scope.outputs.core }}
       app: ${{ steps.scope.outputs.app }}
       oracle: ${{ steps.scope.outputs.oracle }}
       unit-os: ${{ steps.scope.outputs.unit-os }}
@@ -40,13 +41,19 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           engine=true
+          core=true
           app=true
           oracle=true
           # The list holds at most 3000 files: a larger change, or a list that cannot be read, runs everything.
           if [ -n "$PR" ] && files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename') \
             && [ "$(wc -l <<< "$files")" -lt 3000 ]; then
-            # The Rust tests read the engine and the fixtures it shares with the unit tests.
-            grep -qE '^(engine/|tests/fixtures/|\.github/(workflows|actions)/|(package\.json|rust-toolchain\.toml)$)' <<< "$files" || engine=false
+            # The Rust tests read the engine and the fixtures it shares with the unit tests. The application core's crates
+            # (docs/native/README.md) have a job of their own: a change only to them does not run the engine's tests.
+            app_crates='^engine/crates/(styk-core|styk-services|styk-platform|styk-host|styk-trace|styk-design|xtask)/'
+            grep -vE "$app_crates" <<< "$files" | grep -qE '^(engine/|tests/fixtures/|\.github/(workflows|actions)/|(package\.json|rust-toolchain\.toml)$)' || engine=false
+            # The core runs on the engine and holds itself to today's interface: its tests run today's JavaScript (src/) as
+            # the reference, and `cargo xtask check` compares its catalogue, design data and effect metadata with src/.
+            grep -qE '^(engine/|src/|tests/fixtures/|\.github/(workflows|actions)/|(package\.json|rust-toolchain\.toml)$)' <<< "$files" || core=false
             # Documentation alone cannot change the Windows, browser or packaged results.
             grep -qvE '(\.md$|^docs/|^LICENSE$|^\.github/(ISSUE_TEMPLATE/|CODEOWNERS$))' <<< "$files" || app=false
             # The Python codec is a development oracle the app does not run (backend/README.md): its own tests follow its files.
@@ -55,6 +62,7 @@ jobs:
           # The unit tests always run on Linux, and on Windows too unless only documentation changed.
           if [ "$app" = true ]; then unit_os='["ubuntu-24.04","windows-latest"]'; else unit_os='["ubuntu-24.04"]'; fi
           echo "engine=$engine" >> "$GITHUB_OUTPUT"
+          echo "core=$core" >> "$GITHUB_OUTPUT"
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "oracle=$oracle" >> "$GITHUB_OUTPUT"
           # What ships is the engine's WebAssembly build, which the unit tests exercise on both platforms. Its native
@@ -63,7 +71,7 @@ jobs:
           if [ -n "$PR" ]; then engine_os='["ubuntu-24.04"]'; else engine_os='["ubuntu-24.04","windows-latest"]'; fi
           echo "unit-os=$unit_os" >> "$GITHUB_OUTPUT"
           echo "engine-os=$engine_os" >> "$GITHUB_OUTPUT"
-          echo "Rust tests: $engine. Windows, browser and packaged checks: $app. Python oracle tests: $oracle." >> "$GITHUB_STEP_SUMMARY"
+          echo "Rust tests: $engine. Application core tests: $core. Windows, browser and packaged checks: $app. Python oracle tests: $oracle." >> "$GITHUB_STEP_SUMMARY"
 
   engine-wasm:
     # The engine's WebAssembly modules, built once for every job below. Unchanged engine sources reuse the build
@@ -81,8 +89,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: src/engine/pkg
-          # Everything under engine/ except tests, fixtures and notes, with the scripts that build and check the modules.
-          key: engine-pkg-${{ hashFiles('engine/**', '!engine/target/**', '!engine/tests/**', '!engine/crates/*/tests/**', '!engine/**/*.md', '!engine/*.tsv', 'rust-toolchain.toml', 'scripts/engine-build.mjs', 'scripts/engine-verify-pkg.mjs', '.github/actions/engine-build/action.yml') }}
+          # Everything under engine/ except tests, fixtures and notes, with the scripts that build and check the modules. The
+          # application core's crates are left out: the WebAssembly build compiles none of them.
+          key: engine-pkg-${{ hashFiles('engine/**', '!engine/target/**', '!engine/tests/**', '!engine/crates/*/tests/**', '!engine/**/*.md', '!engine/*.tsv', '!engine/crates/styk-core/**', '!engine/crates/styk-services/**', '!engine/crates/styk-platform/**', '!engine/crates/styk-host/**', '!engine/crates/styk-trace/**', '!engine/crates/styk-design/**', '!engine/crates/xtask/**', 'rust-toolchain.toml', 'scripts/engine-build.mjs', 'scripts/engine-verify-pkg.mjs', '.github/actions/engine-build/action.yml') }}
       - name: Build the engine
         if: steps.pkg.outputs.cache-hit != 'true'
         uses: ./.github/actions/engine-build
@@ -210,7 +219,53 @@ jobs:
           workspaces: engine -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Engine tests
-        run: cargo test --manifest-path engine/Cargo.toml --workspace --exclude styk-wasm --no-fail-fast
+        # The application core's crates run in the job below, beside this one.
+        run: >-
+          cargo test --manifest-path engine/Cargo.toml --workspace --exclude styk-wasm --no-fail-fast
+          --exclude styk-core --exclude styk-services --exclude styk-platform --exclude styk-host
+          --exclude styk-trace --exclude styk-design --exclude xtask
+
+  core:
+    # The application core for native front ends (docs/native/README.md): styk-core and its services, host, design data,
+    # instrumentation and task runner. Beside the engine's job, with a cache of its own (its dependencies are not the
+    # engine's alone); Linux for a pull request, Linux and Windows on main, where styk-platform has its Windows services.
+    name: Application core tests (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.engine-os) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      # The runners have no GPU: the stage tests that draw on one say so and pass.
+      STYK_ALLOW_NO_GPU: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (the pinned stable, rust-toolchain.toml)
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustc --version
+      # Node runs today's JavaScript: the reference the core's tests and `cargo xtask check` compare with (no packages).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine -> target
+          key: application-core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The core's catalogue, design data and effect metadata equal src/
+        working-directory: engine
+        run: cargo xtask check
+      - name: Application core tests
+        run: >-
+          cargo test --manifest-path engine/Cargo.toml --no-fail-fast
+          -p styk-core -p styk-services -p styk-platform -p styk-host -p styk-trace -p styk-design -p xtask
 
   web:
     needs: [changes, engine-wasm]
@@ -289,7 +344,7 @@ jobs:
     # One check to require in branch protection: green when every job above passed or was skipped as not needed.
     name: Tests passed
     if: always()
-    needs: [changes, engine-wasm, checks, unit, oracle, engine, web, linux-app]
+    needs: [changes, engine-wasm, checks, unit, oracle, engine, core, web, linux-app]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
