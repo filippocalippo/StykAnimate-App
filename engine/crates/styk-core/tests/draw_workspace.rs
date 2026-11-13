@@ -274,3 +274,51 @@ fn a_stroke_on_a_version_1_drawing_keeps_its_pixels_under_the_new_stroke() {
     let records = core.documents.active().unwrap().records().unwrap().clone();
     assert_eq!(cel::figure_of(&records, &old).unwrap().path(&["_styk", "drawing", "version"]).and_then(Value::as_f64), Some(1.0));
 }
+
+/// A document with a drawing layer exported to a Pivot file and opened again shows the drawing: Pivot cannot carry tile
+/// blobs, so the cel is written as a picture of its artwork (`styk_edit::export::drawings`, today's `src/drawing-flatten.mjs`).
+#[test]
+fn a_drawing_exported_to_a_pivot_file_and_opened_again_shows_the_drawing() {
+    use styk_core::export::jobs::{Job, Kind, Outcome, Place};
+    use styk_services::files::{FileTarget, fake::MemoryFiles};
+    let mut core = core();
+    let mut draw = Draw::default();
+    draw.start(Arc::new(Threads), Arc::new(styk_services::SystemClock::new()), Arc::new(|| {}));
+    let mut session = answers::Session::default();
+    draw.feed(&stroke((100.0, 100.0), (400.0, 220.0), 1000), &stage(&core), &mut core.documents, &mut session);
+    settle(&mut draw, &mut core, &mut session, |draw, _| !draw.busy());
+    let (_, blob) = cel_tiles(&core).expect("the cel holds the stroke");
+    let mut store = styk_drawing::tiles::TileStore::new();
+    for tile in styk_drawing::codec::decode_tile_blob(&blob, None, 1e12).unwrap() { store.set(i64::from(tile.tx), i64::from(tile.ty), Some(&tile.pixels[..])).unwrap(); }
+    let bounds = store.bounds().unwrap();
+    let artwork = store.read_rect(bounds.x, bounds.y, bounds.width, bounds.height);
+
+    let records = core.documents.active().unwrap().records().unwrap().clone();
+    let files = Arc::new(MemoryFiles::default());
+    let target = FileTarget::new("Drawn.piv");
+    let job = Job::start(Kind::Pivot, records, "Drawn".into(), target.clone(), Place { spawner: Arc::new(Threads), files: files.clone() }, Arc::new(|| {})).unwrap();
+    let started = Instant::now();
+    let outcome = loop {
+        if let Some(outcome) = job.outcome() { break outcome; }
+        assert!(started.elapsed() < Duration::from_secs(60), "the export ends");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    let bytes = files.get(&target).expect("the file is written");
+
+    let engine = styk_core::engine::Engine::new(|| 0.0, styk_engine::Budgets::for_device(None));
+    let reopened = styk_core::documents::PreparedDocument::open_bytes(&engine, bytes, "Drawn.piv", &|| false).expect("the Pivot file opens");
+    let mut documents = styk_core::documents::Documents::new();
+    documents.open(reopened).map_err(|(error, _)| error).unwrap();
+    let records = documents.active().unwrap().records().unwrap().clone();
+    let figures = records.get("figure_types").and_then(Value::elements).unwrap();
+    let picture = figures.iter().find_map(|figure| {
+        let asset = figure.get("image_assets")?.item(0)?;
+        let png = styk_drawing::png::decode_png(&asset.get("data_url")?.payload_bytes()?, None).ok()?;
+        (png.width as i64 == bounds.width && png.height as i64 == bounds.height).then(|| (figure.get("figure_type_id").and_then(Value::as_f64), png.pixels))
+    });
+    let (figure, pixels) = picture.expect("a picture of the cel's size");
+    assert_eq!(pixels, artwork, "the drawing's pixels, exactly");
+    let shown = documents.active().unwrap().frame_records().unwrap();
+    assert!(shown.get("objects").and_then(Value::elements).unwrap().iter().any(|object| object.get("figure_type_id").and_then(Value::as_f64) == figure), "the frame shows it");
+}

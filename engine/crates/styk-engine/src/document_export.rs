@@ -134,6 +134,17 @@ impl Engine {
                 return Ok(DocumentExport { bytes: written.bytes, figure_type_id, drawings, raw_bytes: written.raw_bytes });
             }
             Output::Pivot { format } => {
+                // Pivot cannot carry tile blobs: drawing cels become ordinary sprites placed where they were (what today's app does
+                // to the codec request, `src/drawing-flatten.mjs`). The bytes written leave the interface nothing to flatten.
+                if drawings {
+                    styk_edit::export::drawings::flatten_drawings(&mut document, &stop).map_err(|error| {
+                        stopped(match error {
+                            styk_edit::EditError::Invalid(message) if message == styk_edit::export::CANCELLED => DocumentExportError::Cancelled,
+                            styk_edit::EditError::Invalid(message) => DocumentExportError::Refused(message),
+                            styk_edit::EditError::Unported(feature) => DocumentExportError::Unported(feature),
+                        })
+                    })?;
+                }
                 let original = take_original(&mut document);
                 // What the codec's route reads of the request it is sent: the document as text read back (no negative zero, no NaN, no infinity).
                 let body = styk_doc::json::read_back(&codec_request(document, format, request, figure_type_id), || if stop() { Err(()) } else { Ok(()) })
@@ -159,6 +170,8 @@ impl Engine {
                 framed
             }
         };
+        // A Pivot file was flattened above: nothing is left for the interface to flatten.
+        let drawings = drawings && !matches!(output, Output::Pivot { .. });
         Ok(DocumentExport { raw_bytes: bytes.len(), bytes, figure_type_id, drawings })
     }
 }
