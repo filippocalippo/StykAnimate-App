@@ -5,7 +5,7 @@ const ADLER_BASE: u32 = 65521;
 const ADLER_RUN: usize = 5552;
 
 /// Continues an Adler-32 checksum (`1` starts one).
-pub(crate) fn adler32(seed: u32, data: &[u8]) -> u32 {
+pub fn adler32(seed: u32, data: &[u8]) -> u32 {
     let (mut a, mut b) = (seed & 0xffff, seed >> 16);
     for chunk in data.chunks(ADLER_RUN) {
         // Sixteen bytes at a time: the sums of a block do not depend on one another, so they are taken together (a compiler
@@ -51,7 +51,7 @@ const fn crc_table() -> [u32; 256] {
 static CRC_TABLE: [u32; 256] = crc_table();
 
 /// CRC-32 of `data`, as `zlib.crc32` returns it.
-pub(crate) fn crc32(data: &[u8]) -> u32 {
+pub fn crc32(data: &[u8]) -> u32 {
     let mut c = 0xffff_ffffu32;
     for &byte in data {
         c = CRC_TABLE[((c ^ byte as u32) & 0xff) as usize] ^ (c >> 8);

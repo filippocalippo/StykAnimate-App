@@ -1251,6 +1251,7 @@ dependencies = [
  "sha2",
  "styk-doc",
  "styk-formats",
+ "styk-zlib",
 ]
 
 [[package]]
@@ -1296,6 +1297,10 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
 ]
+
+[[package]]
+name = "styk-zlib"
+version = "0.1.0"
 
 [[package]]
 name = "syn"
