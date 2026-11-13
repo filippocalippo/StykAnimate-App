@@ -1,0 +1,26 @@
+[package]
+name = "styk-android"
+description = "The Android library of StykAnimate: the JNI binding Kotlin loads and the engine's stage on an Android surface (docs/ANDROID.md)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# An rlib only, so that the desktop builds and tests the plain-Rust parts and links no dynamic library nobody loads. The
+# Android build (`npm run android:engine`, scripts/android.mjs) makes the shared library Kotlin loads, libstyk_android.so,
+# with `cargo rustc --crate-type cdylib`.
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+styk-engine = { path = "../styk-engine" }
+styk-eval = { path = "../styk-eval" }
+styk-render = { path = "../styk-render" }
+styk-raster = { path = "../styk-raster" }
+pollster = "0.4"
+
+# The JNI and the NDK exist on Android alone. ndk-sys is the copy wgpu's Android backend already links.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "=0.21.1", default-features = false }
+ndk-sys = "=0.6.0"
+log = "0.4"

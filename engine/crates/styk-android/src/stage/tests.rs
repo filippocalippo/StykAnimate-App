@@ -1,0 +1,315 @@
+//! The stage off Android: its thread, its lifecycle and its backends on windows held in memory. On the CPU always; on the
+//! GPU (the frames are drawn into a texture, since a memory window has no handles) by the engine's rule for GPU tests: a
+//! machine without a GPU adapter fails them unless `STYK_ALLOW_NO_GPU=1` says so on purpose (CI's runners), and software
+//! adapters do not count (`styk-render/tests/support/gpu.rs`). What needs a real `Surface` is tested on a device
+//! (`android/shell/src/androidTest`).
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use super::*;
+use crate::document::Document;
+use crate::painter::{cpu_picture, DocumentPainter, ShownSlot};
+use crate::parity;
+
+#[allow(dead_code)]
+#[path = "../../../styk-render/tests/support/gpu.rs"]
+mod gpu;
+
+const WAIT: Duration = Duration::from_secs(60);
+
+/// The tests count windows, surfaces and devices of the whole process: one at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type Posted = Arc<Mutex<Option<(Vec<u8>, [u32; 2])>>>;
+
+/// A window that keeps the last picture posted to it.
+struct MemoryWindow {
+    posted: Posted,
+    /// Handles wgpu cannot make a surface from on the desktop, for the tests of a refused backend.
+    bogus: bool,
+}
+
+impl Window for MemoryWindow {
+    fn handles(&self) -> Option<(RawWindowHandle, RawDisplayHandle)> {
+        self.bogus.then(|| {
+            let window = wgpu::rwh::AndroidNdkWindowHandle::new(std::ptr::NonNull::<std::ffi::c_void>::dangling());
+            (RawWindowHandle::AndroidNdk(window), RawDisplayHandle::Android(wgpu::rwh::AndroidDisplayHandle::new()))
+        })
+    }
+
+    fn post(&mut self, rgba: &[u8], size: [u32; 2]) -> Result<(), String> {
+        assert_eq!(rgba.len(), size[0] as usize * size[1] as usize * 4, "a picture of the size posted");
+        *self.posted.lock().unwrap() = Some((rgba.to_vec(), size));
+        Ok(())
+    }
+}
+
+fn memory_window() -> (Box<dyn Window>, Posted) {
+    let posted: Posted = Arc::default();
+    (Box::new(MemoryWindow { posted: posted.clone(), bogus: false }), posted)
+}
+
+fn fixture(path: &str, extension: &str) -> Arc<Document> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let bytes = std::fs::read(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    Arc::new(Document::open(&bytes, extension, "fixture", 2).unwrap_or_else(|e| panic!("{path}: {e}")))
+}
+
+fn stage(backends: &[Backend]) -> (Stage<DocumentPainter>, ShownSlot) {
+    let painter = DocumentPainter::new();
+    let shown = painter.shown();
+    (Stage::start(painter, backends).unwrap(), shown)
+}
+
+/// Waits until more than `after` frames were presented.
+fn presented_after(stage: &Stage<DocumentPainter>, after: u64) -> Status {
+    let status = stage.wait(WAIT, |status| status.presented > after || status.error.is_some());
+    assert!(status.presented > after, "no frame was presented: {status:?}");
+    status
+}
+
+/// The picture posted last against the CPU rasterizer's picture of the draw list the stage drew, by D13.
+fn check_picture(posted: &Posted, shown: &ShownSlot) -> parity::Difference {
+    let (pixels, size) = posted.lock().unwrap().clone().expect("a picture was posted");
+    let shown = shown.lock().unwrap().clone().expect("a frame was shown");
+    assert_eq!(shown.size, size);
+    let reference = cpu_picture(&shown);
+    let difference = parity::compare(&pixels, &reference, size[0] as usize, size[1] as usize).unwrap();
+    assert!(difference.passes(), "tick {} at {size:?}: {difference:?}", shown.tick);
+    difference
+}
+
+/// Whether `backend` has a hardware adapter here that gives a device.
+fn adapter_for(backend: Backend) -> Result<(), String> {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = backend.wgpu_backends();
+    gpu::device(&wgpu::Instance::new(descriptor), backend.wgpu_backends()).map(|_| ())
+}
+
+#[test]
+fn the_cpu_draws_the_card_then_a_documents_frame_and_follows_resizes() {
+    let _serial = serial();
+    let (stage, shown) = stage(&[Backend::Cpu]);
+    let (window, posted) = memory_window();
+    stage.attach(window, [64, 40]).unwrap();
+    let status = presented_after(&stage, 0);
+    assert_eq!((status.backend, status.attached, status.size), (Some(Backend::Cpu), true, [64, 40]));
+    let (card, _) = posted.lock().unwrap().clone().unwrap();
+    assert!(card.chunks(4).all(|p| p == [245, 245, 245, 255]), "nothing to show is the card");
+
+    let document = fixture("engine/tests/containers/project-images.styk", "styk");
+    let last = document.info().frames - 1;
+    let shown_document = document.clone();
+    stage.update(move |painter| painter.show(shown_document, last)).unwrap();
+    let status = presented_after(&stage, status.presented);
+    assert_eq!(shown.lock().unwrap().as_ref().map(|s| s.tick), Some(last));
+    // The CPU against the CPU: the same bytes.
+    assert_eq!(check_picture(&posted, &shown).max, 0);
+
+    stage.resize([200, 120]).unwrap();
+    presented_after(&stage, status.presented);
+    assert_eq!(check_picture(&posted, &shown).max, 0);
+    assert_eq!(posted.lock().unwrap().as_ref().unwrap().1, [200, 120]);
+    assert!(stage.close(WAIT));
+}
+
+#[test]
+fn detaching_lets_go_of_the_window_and_twenty_cycles_leave_nothing_behind() {
+    let _serial = serial();
+    let (stage, shown) = stage(&[Backend::Cpu]);
+    let document = fixture("engine/crates/styk-eval/tests/fixtures/drawlist/outlined-text.json", "json");
+    let held = document.clone();
+    stage.update(move |painter| painter.show(held, 0)).unwrap();
+    let before = live();
+    let mut presented = 0;
+    for cycle in 0..20u32 {
+        let (window, posted) = memory_window();
+        // A rotation: the other way round every cycle.
+        let size = if cycle % 2 == 0 { [96, 54] } else { [54, 96] };
+        stage.attach(window, size).unwrap();
+        presented = presented_after(&stage, presented).presented;
+        check_picture(&posted, &shown);
+        assert!(stage.detach(Duration::from_secs(5)), "the render thread let go in time");
+        let status = stage.status();
+        assert!(!status.attached && status.failure.is_none(), "{status:?}");
+    }
+    assert_eq!(live(), before, "every window was released");
+    assert!(stage.close(WAIT));
+    assert_eq!(live(), before);
+}
+
+#[test]
+fn a_panic_on_the_render_thread_stops_the_stage_and_every_later_call_reports_it() {
+    let _serial = serial();
+    let (stage, _) = stage(&[Backend::Cpu]);
+    let (window, _posted) = memory_window();
+    stage.attach(window, [32, 32]).unwrap();
+    presented_after(&stage, 0);
+    stage.fail_for_test("a test asked the render thread to fail").unwrap();
+    let status = stage.wait(WAIT, |status| status.stopped);
+    assert!(status.stopped && !status.attached, "{status:?}");
+    let failure = status.failure.expect("the panic is the failure");
+    assert!(failure.is_panic() && failure.message().contains("a test asked the render thread to fail"), "{failure:?}");
+    assert_eq!(stage.resize([10, 10]).unwrap_err(), failure, "later calls answer the panic");
+    assert!(stage.detach(Duration::from_secs(1)), "a stopped stage holds no surface to wait for");
+    assert!(stage.close(WAIT));
+}
+
+#[test]
+fn a_document_that_failed_is_an_error_of_the_stage_that_goes_on() {
+    let _serial = serial();
+    let (stage, _) = stage(&[Backend::Cpu]);
+    let document = fixture("engine/crates/styk-eval/tests/fixtures/drawlist/outlined-text.json", "json");
+    document.fail_on_engine_thread();
+    std::thread::sleep(Duration::from_millis(200));
+    let (window, _posted) = memory_window();
+    stage.attach(window, [32, 32]).unwrap();
+    stage.update(move |painter| painter.show(document, 0)).unwrap();
+    let status = stage.wait(WAIT, |status| status.error.is_some());
+    assert!(status.error.as_ref().is_some_and(|e| e.is_panic() && e.message().contains("an engine thread stopped")), "{status:?}");
+    assert!(status.failure.is_none() && !status.stopped);
+    stage.update(|painter| painter.clear()).unwrap();
+    let status = stage.wait(WAIT, |status| status.error.is_none() && status.presented > 0);
+    assert!(status.presented > 0, "the card is drawn again: {status:?}");
+    assert!(stage.close(WAIT));
+}
+
+#[test]
+fn a_backend_that_cannot_open_is_refused_and_the_next_one_draws() {
+    let _serial = serial();
+    let (stage, shown) = stage(&[Backend::Vulkan, Backend::Cpu]);
+    let events: Arc<Mutex<Vec<(i32, String)>>> = Arc::default();
+    let kept = events.clone();
+    stage.set_listener(Some(Arc::new(move |event: &Event| kept.lock().unwrap().push(event.to_record()))));
+    let posted: Posted = Arc::default();
+    stage.attach(Box::new(MemoryWindow { posted: posted.clone(), bogus: true }), [48, 48]).unwrap();
+    let document = fixture("engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", "json");
+    stage.update(move |painter| painter.show(document, 0)).unwrap();
+    let status = stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some());
+    assert_eq!(status.backend, Some(Backend::Cpu), "{status:?}");
+    check_picture(&posted, &shown);
+    let events = events.lock().unwrap().clone();
+    assert!(events.iter().any(|(kind, message)| *kind == 2 && message.starts_with("Vulkan")), "{events:?}");
+    assert!(events.iter().any(|(kind, message)| *kind == 1 && message.starts_with("Cpu")), "{events:?}");
+    assert!(stage.close(WAIT));
+}
+
+#[test]
+fn nothing_able_to_draw_is_a_failure_the_host_reads() {
+    let _serial = serial();
+    let (stage, _) = stage(&[Backend::Vulkan]);
+    stage.attach(Box::new(MemoryWindow { posted: Arc::default(), bogus: true }), [8, 8]).unwrap();
+    let status = stage.wait(WAIT, |status| status.failure.is_some());
+    let failure = status.failure.expect("refused");
+    assert!(!failure.is_panic() && failure.message().starts_with("nothing can draw on this device"), "{failure:?}");
+    assert!(stage.detach(Duration::from_secs(5)));
+    assert!(stage.close(WAIT));
+}
+
+/// The repository documents `styk-raster`'s GPU parity test compares, at its ticks and sizes.
+const CASES: [(&str, &str, u32, [u32; 2]); 7] = [
+    ("engine/crates/styk-eval/tests/fixtures/spatial/mesh-instances.json", "json", 1, [512, 288]),
+    ("engine/crates/styk-eval/tests/fixtures/drawlist/outlined-text.json", "json", 0, [320, 160]),
+    ("engine/crates/styk-eval/tests/fixtures/generators/smoke.json", "json", 12, [512, 288]),
+    ("engine/crates/styk-eval/tests/fixtures/vfx/pose-native.json", "json", 6, [320, 192]),
+    ("engine/crates/styk-eval/tests/fixtures/generators/explosions.json", "json", 6, [512, 288]),
+    ("engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", "json", 0, [96, 54]),
+    ("engine/tests/containers/project-images.styk", "styk", 0, [320, 180]),
+];
+
+#[test]
+fn the_gpu_draws_what_the_cpu_draws_and_a_lost_device_is_replaced() {
+    let _serial = serial();
+    let mut tested = Vec::new();
+    for backend in [Backend::Vulkan, Backend::Gles] {
+        if let Err(reason) = adapter_for(backend) {
+            eprintln!("{backend:?} not tested here: {reason}");
+            continue;
+        }
+        tested.push(backend);
+        let (stage, shown) = stage(&[backend]);
+        let (window, posted) = memory_window();
+        stage.attach(window, [64, 64]).unwrap();
+        let mut presented = presented_after(&stage, 0).presented;
+        let mut failures = Vec::new();
+        for (path, extension, tick, size) in CASES {
+            let document = fixture(path, extension);
+            stage.update(move |painter| painter.show(document, tick)).unwrap();
+            stage.resize(size).unwrap();
+            let status = stage.wait(WAIT, |status| status.presented > presented && shown.lock().unwrap().as_ref().is_some_and(|s| s.size == size && s.tick == tick));
+            presented = status.presented;
+            let (pixels, posted_size) = posted.lock().unwrap().clone().unwrap();
+            let reference = cpu_picture(shown.lock().unwrap().as_ref().unwrap());
+            let difference = parity::compare(&pixels, &reference, posted_size[0] as usize, posted_size[1] as usize).unwrap();
+            eprintln!("{backend:?} {} · {path} tick {tick} at {size:?}: {difference:?}", status.adapter);
+            if !difference.passes() {
+                failures.push(format!("{path} tick {tick}: {difference:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{backend:?}: {failures:#?}");
+
+        // A lost device: reported, replaced, and the frame drawn again with its pictures on the new one.
+        let devices = live().devices;
+        stage.lose_device().unwrap();
+        let status = stage.wait(WAIT, |status| status.device_losses == 1 && status.presented > presented);
+        assert_eq!((status.device_losses, status.backend), (1, Some(backend)), "{status:?}");
+        assert!(status.presented > presented);
+        check_picture(&posted, &shown);
+        assert_eq!(live().devices, devices, "the lost device was dropped");
+
+        // Lost three times within ten seconds: that backend is given up.
+        stage.lose_device().unwrap();
+        stage.wait(WAIT, |status| status.device_losses == 2 && status.backend.is_some());
+        stage.lose_device().unwrap();
+        let status = stage.wait(WAIT, |status| status.device_losses == 3 && status.failure.is_some());
+        assert!(status.failure.as_ref().is_some_and(|f| f.message().starts_with("nothing can draw")), "{status:?}");
+        assert_eq!(live().devices, devices - 1, "no device is left");
+        assert!(stage.detach(Duration::from_secs(5)));
+        assert!(stage.close(WAIT));
+        assert_eq!(live(), Live::default(), "a closed stage holds nothing");
+    }
+    if tested.is_empty() {
+        gpu::missing("the stage on Vulkan or GLES");
+    }
+}
+
+#[test]
+fn a_detached_stage_keeps_its_device_until_trimmed() {
+    let _serial = serial();
+    let Some(backend) = [Backend::Vulkan, Backend::Gles].into_iter().find(|backend| adapter_for(*backend).is_ok()) else {
+        gpu::missing("a stage that keeps its device");
+        return;
+    };
+    let (stage, shown) = stage(&[backend]);
+    let document = fixture("engine/crates/styk-eval/tests/fixtures/drawlist/outlined-text.json", "json");
+    stage.update(move |painter| painter.show(document, 0)).unwrap();
+    let devices = live().devices;
+    let (window, posted) = memory_window();
+    stage.attach(window, [160, 90]).unwrap();
+    let mut presented = presented_after(&stage, 0).presented;
+    assert_eq!(live().devices, devices + 1);
+    for _ in 0..3 {
+        assert!(stage.detach(Duration::from_secs(5)));
+        assert_eq!(live().devices, devices + 1, "a detach keeps the device");
+        let (window, again) = memory_window();
+        stage.attach(window, [160, 90]).unwrap();
+        presented = presented_after(&stage, presented).presented;
+        check_picture(&again, &shown);
+    }
+    drop(posted);
+    assert!(stage.detach(Duration::from_secs(5)));
+    stage.trim().unwrap();
+    stage.wait(WAIT, |status| status.backend.is_none());
+    assert_eq!(live().devices, devices, "trimmed: the device is released");
+    let (window, again) = memory_window();
+    stage.attach(window, [160, 90]).unwrap();
+    presented_after(&stage, presented);
+    check_picture(&again, &shown);
+    assert!(stage.close(WAIT));
+    assert_eq!(live(), Live::default(), "a closed stage holds nothing");
+}

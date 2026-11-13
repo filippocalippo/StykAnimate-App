@@ -40,6 +40,19 @@ strip = false
 [profile.wasm-dev.package."*"]
 opt-level = 3
 
+# The Android library (`npm run android:engine`, docs/ANDROID.md): the release profile's code, every setting written out so
+# that no CARGO_PROFILE_RELEASE_* variable of a build machine changes what ships. Panics unwind: the binding turns one into an
+# exception in Kotlin. The script strips the debug information from the copy it packages and keeps the other for symbolizing.
+[profile.android]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = "line-tables-only"
+panic = "unwind"
+strip = false
+incremental = false
+
 # Dependencies stay fast in debug builds so tests on real files finish in seconds.
 [profile.dev.package."*"]
 opt-level = 3
