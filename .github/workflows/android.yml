@@ -1,0 +1,112 @@
+name: Android
+# The Android library and its test host (docs/ANDROID.md): the Rust library for both ABIs, the Gradle project's debug library,
+# test host and instrumented tests' package, and the tests that need no device (styk-android's Rust tests, the JVM tests).
+# The instrumented tests are not run here: they need a device or an emulator with graphics, which these runners do not
+# offer (docs/ANDROID.md, "What CI runs"). Run them with `npm run android:test` before a change to the stage is merged.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'engine/**'
+      - 'scripts/android.mjs'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'engine/**'
+      - 'scripts/android.mjs'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
+env:
+  NODE_VERSION: '24.11.0'
+  JAVA_VERSION: '17'
+jobs:
+  android:
+    name: Android build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      # The runners have no GPU: the stage's GPU tests say so and pass (engine/crates/styk-render/tests/support/gpu.rs).
+      STYK_ALLOW_NO_GPU: '1'
+      GRADLE_OPTS: '-Dorg.gradle.daemon=false'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - name: Rust toolchain (the pinned stable, rust-toolchain.toml) with the Android targets
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --target aarch64-linux-android --target x86_64-linux-android
+          rustc --version
+      - name: The NDK version the build pins
+        id: ndk
+        run: |
+          version=$(sed -n 's/^ndk = "\(.*\)"/\1/p' android/gradle/libs.versions.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # The runner's SDK (ANDROID_HOME is the machine's, not the workflow's env context).
+          echo "path=$ANDROID_HOME/ndk/$version" >> "$GITHUB_OUTPUT"
+      - name: Reuse the pinned NDK
+        id: ndk-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.ndk.outputs.path }}
+          key: android-ndk-${{ steps.ndk.outputs.version }}
+      - name: Install the pinned NDK
+        if: steps.ndk-cache.outputs.cache-hit != 'true'
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${{ steps.ndk.outputs.version }}" > /dev/null
+      # Compiled dependencies only, for the host's tests and both Android targets. Pull requests read what main wrote.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine -> target
+          key: android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Reuse Gradle's wrapper and dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: android-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/**/*.gradle.kts') }}
+          restore-keys: android-gradle-
+      - name: The binding's Rust tests
+        run: cargo test --manifest-path engine/Cargo.toml -p styk-android
+      - name: The library for arm64-v8a and x86_64 (16 KB pages checked)
+        run: node scripts/android.mjs engine
+      - name: The debug library, the test host, the instrumented tests' package and the JVM tests
+        run: node scripts/android.mjs build --skip-engine
+      - name: Sizes
+        run: |
+          {
+            echo "| What | Size |"
+            echo "| --- | --- |"
+            for file in engine/target/android/jniLibs/*/libstyk_android.so android/styk/build/outputs/aar/styk-debug.aar android/shell/build/outputs/apk/debug/shell-debug.apk; do
+              echo "| \`$file\` | $(du -h "$file" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-debug
+          path: |
+            android/shell/build/outputs/apk/debug/shell-debug.apk
+            android/shell/build/outputs/apk/androidTest/debug/shell-debug-androidTest.apk
+            android/styk/build/outputs/aar/styk-debug.aar
+          retention-days: 7
+          if-no-files-found: error

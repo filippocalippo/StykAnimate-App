@@ -1,0 +1,367 @@
+/**
+ * The Android build and its tests (docs/ANDROID.md):
+ *
+ *   node scripts/android.mjs engine [--abi arm64-v8a,x86_64]   libstyk_android.so for each ABI (npm run android:engine)
+ *   node scripts/android.mjs build [--skip-engine]             the library, then the Gradle project: the debug library and test host,
+ *                                                               the instrumented tests' package and the JVM tests (npm run android:build)
+ *   node scripts/android.mjs test [--serial ID] [--repeat N] [--keep] [--gpu MODE] [--skip-build]
+ *                                                               the instrumented tests on a device (npm run android:test)
+ *   node scripts/android.mjs gradle TASK…                       the project's Gradle wrapper, with the SDK set
+ *
+ * Needs the Android SDK (ANDROID_HOME or ANDROID_SDK_ROOT) with the NDK this file reads from android/gradle/libs.versions.toml
+ * (or ANDROID_NDK_HOME pointing at that version), rustup with the toolchain rust-toolchain.toml pins, and a JDK 17 or newer
+ * for Gradle. Nothing depends on Android Studio or on where any of them is on this machine.
+ *
+ * The library: `cargo rustc --crate-type cdylib` of engine/crates/styk-android with the `android` profile, linked by the NDK's
+ * own clang for the minimum API level, with 16 KB pages (Google Play requires them; the script checks every LOAD segment of
+ * the result). The copy Gradle packages, engine/target/android/jniLibs/<abi>/, has its debug information stripped; the copy
+ * with it, for symbolizing a crash report, is engine/target/android/symbols/<abi>/.
+ *
+ * The tests: a device given by --serial (or ANDROID_SERIAL), else an emulator this script starts without a window from an AVD
+ * of its own (android/.emulator/), on port 5584, and stops afterwards (--keep leaves it running for the next run, which uses
+ * it again). It never touches a device or emulator it did not start or was not given.
+ */
+import {spawn, spawnSync} from 'node:child_process';
+import {copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync} from 'node:fs';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '..');
+const androidDir = path.join(root, 'android');
+const engineDir = path.join(root, 'engine');
+const outDir = path.join(engineDir, 'target', 'android');
+const windows = process.platform === 'win32';
+const exe = name => (windows ? `${name}.exe` : name);
+
+const catalogue = readFileSync(path.join(androidDir, 'gradle', 'libs.versions.toml'), 'utf8');
+/** A version the Gradle project's catalogue pins: one place for both builds. */
+function pinned(key) {
+  const found = catalogue.match(new RegExp(`^${key} = "([^"]+)"`, 'm'));
+  if (!found) throw new Error(`android/gradle/libs.versions.toml has no ${key}`);
+  return found[1];
+}
+export const NDK = pinned('ndk');
+export const MIN_SDK = pinned('minSdk');
+/** The emulator image the tests start when no device is given, and its API level. */
+export const EMULATOR_IMAGE = pinned('emulatorImage');
+
+/** The ABIs built: phones (arm64-v8a) and the emulator on an x86-64 computer. 32-bit ARM is not built (docs/ANDROID.md). */
+export const TARGETS = {
+  'arm64-v8a': {rust: 'aarch64-linux-android', clang: 'aarch64-linux-android'},
+  x86_64: {rust: 'x86_64-linux-android', clang: 'x86_64-linux-android'},
+};
+/** Google Play's page size: every LOAD segment of the library is aligned to it. */
+const PAGE = 16384;
+
+function fail(message) {
+  console.error(`android: ${message}`);
+  process.exit(1);
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {stdio: 'inherit', ...options});
+  if (result.error) fail(`${command} could not be started: ${result.error.message}`);
+  if (result.status !== 0) fail(`${path.basename(command)} ${args.slice(0, 3).join(' ')}… failed (exit ${result.status})`);
+  return result;
+}
+
+function output(command, args, options = {}) {
+  const result = spawnSync(command, args, {encoding: 'utf8', ...options});
+  return result.error ? null : {status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? ''};
+}
+
+export function sdkRoot() {
+  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if (!sdk) fail('set ANDROID_HOME to the Android SDK (the folder with platform-tools/ and ndk/; Android Studio shows it under Settings, Languages & Frameworks, Android SDK).');
+  if (!existsSync(sdk)) fail(`ANDROID_HOME is ${sdk}, which does not exist.`);
+  return sdk;
+}
+
+function revision(directory) {
+  const properties = path.join(directory, 'source.properties');
+  if (!existsSync(properties)) return null;
+  return readFileSync(properties, 'utf8').match(/^Pkg\.Revision\s*=\s*(\S+)/m)?.[1] ?? null;
+}
+
+export function ndkRoot() {
+  const given = process.env.ANDROID_NDK_HOME || process.env.ANDROID_NDK_ROOT;
+  const ndk = given || path.join(sdkRoot(), 'ndk', NDK);
+  const install = `install it with: sdkmanager "ndk;${NDK}" (Android Studio: Settings, Android SDK, SDK Tools, NDK (Side by side), Show Package Details)`;
+  if (!existsSync(ndk)) fail(given ? `ANDROID_NDK_HOME is ${ndk}, which does not exist; ${install}.` : `the Android NDK ${NDK} is not installed; ${install}, or set ANDROID_NDK_HOME to it.`);
+  const found = revision(ndk);
+  if (found !== NDK) fail(`${ndk} is NDK ${found ?? 'of an unknown version'}; this build pins ${NDK} (android/gradle/libs.versions.toml): ${install}.`);
+  return ndk;
+}
+
+function ndkTools(ndk) {
+  const host = {win32: 'windows-x86_64', linux: 'linux-x86_64', darwin: 'darwin-x86_64'}[process.platform];
+  if (!host) fail(`the NDK has no tools for ${process.platform}.`);
+  const bin = path.join(ndk, 'toolchains', 'llvm', 'prebuilt', host, 'bin');
+  const tools = {clang: path.join(bin, exe('clang')), ar: path.join(bin, exe('llvm-ar')), strip: path.join(bin, exe('llvm-strip'))};
+  for (const [name, file] of Object.entries(tools)) if (!existsSync(file)) fail(`the NDK at ${ndk} has no ${name} (${file}).`);
+  return tools;
+}
+
+/** The toolchain rust-toolchain.toml pins, with the Android targets (added once when missing). */
+function rustTargets(targets) {
+  const toolchain = readFileSync(path.join(root, 'rust-toolchain.toml'), 'utf8').match(/^channel = "([^"]+)"/m)[1];
+  const installed = output('rustup', ['target', 'list', '--installed', '--toolchain', toolchain]);
+  if (!installed || installed.status !== 0) fail(`rustup is needed, with the toolchain ${toolchain} (https://rustup.rs).`);
+  const missing = targets.filter(target => !installed.stdout.split(/\r?\n/).includes(target));
+  if (missing.length) {
+    console.log(`android: adding the Rust targets ${missing.join(', ')} to ${toolchain}`);
+    run('rustup', ['target', 'add', '--toolchain', toolchain, ...missing]);
+  }
+  return toolchain;
+}
+
+/** Every LOAD segment's alignment, read from the ELF program headers (64-bit, little-endian). */
+export function loadAlignments(file) {
+  const elf = readFileSync(file);
+  if (elf.readUInt32BE(0) !== 0x7f454c46 || elf[4] !== 2 || elf[5] !== 1) throw new Error(`${file} is not a 64-bit little-endian ELF file`);
+  const phoff = Number(elf.readBigUInt64LE(0x20));
+  const phentsize = elf.readUInt16LE(0x36);
+  const phnum = elf.readUInt16LE(0x38);
+  const alignments = [];
+  for (let i = 0; i < phnum; i++) {
+    const at = phoff + i * phentsize;
+    if (elf.readUInt32LE(at) === 1) alignments.push(Number(elf.readBigUInt64LE(at + 0x30)));
+  }
+  return alignments;
+}
+
+const mib = bytes => `${(bytes / 1048576).toFixed(2)} MiB`;
+
+function buildEngine(abis) {
+  const ndk = ndkRoot();
+  const tools = ndkTools(ndk);
+  const toolchain = rustTargets(abis.map(abi => TARGETS[abi].rust));
+  for (const abi of abis) {
+    const {rust, clang} = TARGETS[abi];
+    const key = rust.toUpperCase().replaceAll('-', '_');
+    const cc = rust.replaceAll('-', '_');
+    const target = `--target=${clang}${MIN_SDK}`;
+    const env = {...process.env, RUSTUP_TOOLCHAIN: toolchain};
+    // A RUSTFLAGS of the machine would replace the target's flags below, and with them the page size.
+    delete env.RUSTFLAGS;
+    delete env.CARGO_ENCODED_RUSTFLAGS;
+    Object.assign(env, {
+      [`CARGO_TARGET_${key}_LINKER`]: tools.clang,
+      [`CARGO_TARGET_${key}_RUSTFLAGS`]: [`-Clink-arg=${target}`, `-Clink-arg=-Wl,-z,max-page-size=${PAGE}`, '-Clink-arg=-Wl,--build-id=sha1'].join(' '),
+      // C the engine compiles (zstd) uses the same compiler and API level.
+      [`CC_${cc}`]: tools.clang,
+      [`AR_${cc}`]: tools.ar,
+      [`CFLAGS_${cc}`]: target,
+    });
+    console.log(`android: building libstyk_android.so for ${abi} (${rust}, API ${MIN_SDK}, NDK ${NDK})`);
+    run('cargo', ['rustc', '--manifest-path', path.join(engineDir, 'Cargo.toml'), '--package', 'styk-android', '--lib', '--crate-type', 'cdylib', '--profile', 'android', '--target', rust, '--locked'], {env});
+    const built = path.join(engineDir, 'target', rust, 'android', 'libstyk_android.so');
+    if (!existsSync(built)) fail(`cargo reported success but ${built} is missing.`);
+    const misaligned = loadAlignments(built).filter(align => align < PAGE);
+    if (misaligned.length) fail(`${built} has LOAD segments aligned to ${misaligned.join(', ')} bytes: Google Play requires ${PAGE}.`);
+    const symbols = path.join(outDir, 'symbols', abi, 'libstyk_android.so');
+    const packaged = path.join(outDir, 'jniLibs', abi, 'libstyk_android.so');
+    mkdirSync(path.dirname(symbols), {recursive: true});
+    mkdirSync(path.dirname(packaged), {recursive: true});
+    copyFileSync(built, symbols);
+    run(tools.strip, ['--strip-unneeded', '-o', packaged, built]);
+    console.log(`android: ${abi}: ${mib(statSync(packaged).size)} packaged (${mib(statSync(symbols).size)} with symbols), LOAD segments aligned to ${Math.min(...loadAlignments(packaged))} bytes`);
+  }
+}
+
+function gradle(tasks, extraEnv = {}) {
+  const env = {...process.env, ANDROID_HOME: sdkRoot(), ...extraEnv};
+  const wrapper = windows ? path.join(androidDir, 'gradlew.bat') : path.join(androidDir, 'gradlew');
+  // gradlew.bat is a batch file: Windows runs it through cmd.
+  return run(windows ? 'cmd.exe' : wrapper, windows ? ['/d', '/c', wrapper, ...tasks] : tasks, {cwd: androidDir, env});
+}
+
+function option(name) {
+  const at = process.argv.indexOf(name);
+  return at >= 0 ? process.argv[at + 1] : undefined;
+}
+
+function chosenAbis() {
+  const abis = (option('--abi') ?? Object.keys(TARGETS).join(',')).split(',').filter(Boolean);
+  for (const abi of abis) if (!TARGETS[abi]) fail(`there is no ABI ${abi}: ${Object.keys(TARGETS).join(', ')}.`);
+  return abis;
+}
+
+/**
+ * The documents the measurement draws, generated by the performance system's own workload generator (perf/workloads.mjs,
+ * which needs the repository's npm packages). Without them the measurement says it was skipped.
+ */
+async function testDocuments() {
+  let generator;
+  try {
+    generator = await import('../perf/workloads.mjs');
+  } catch (error) {
+    console.warn(`android: the measurement's documents cannot be generated (${error.message}): run npm ci first; the measurement is skipped.`);
+    return;
+  }
+  const {file, workload} = generator;
+  const target = path.join(androidDir, 'shell', 'build', 'test-documents');
+  mkdirSync(target, {recursive: true});
+  for (const id of ['small', 'large']) {
+    const generated = file(workload(id));
+    copyFileSync(generated.path, path.join(target, `workload-${id}.json`));
+    console.log(`android: workload ${id}: ${mib(generated.bytes)}`);
+  }
+}
+
+// --- The device ------------------------------------------------------------------------------------------------------------
+
+const EMULATOR_PORT = 5584;
+const EMULATOR_SERIAL = `emulator-${EMULATOR_PORT}`;
+const AVD_HOME = path.join(androidDir, '.emulator', 'avd');
+const AVD = 'styk-test';
+const PID_FILE = path.join(androidDir, '.emulator', 'emulator.pid');
+
+function adb(serial, args, options = {}) {
+  return output(path.join(sdkRoot(), 'platform-tools', exe('adb')), serial ? ['-s', serial, ...args] : args, options);
+}
+
+function devices() {
+  const listed = adb(null, ['devices']);
+  return (listed?.stdout ?? '').split(/\r?\n/).slice(1).map(line => line.split(/\s+/)).filter(([serial, state]) => serial && state === 'device').map(([serial]) => serial);
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The AVD the tests start: written here from the pinned image, so that it is the same on every machine. */
+function ensureAvd() {
+  const [, api, tag, abi] = EMULATOR_IMAGE.split(';');
+  const image = path.join(sdkRoot(), ...EMULATOR_IMAGE.split(';'));
+  if (!existsSync(image)) fail(`the emulator image ${EMULATOR_IMAGE} is not installed: sdkmanager "${EMULATOR_IMAGE}" (or give a device with --serial).`);
+  const folder = path.join(AVD_HOME, `${AVD}.avd`);
+  mkdirSync(folder, {recursive: true});
+  writeFileSync(path.join(AVD_HOME, `${AVD}.ini`), `avd.ini.encoding=UTF-8\npath=${folder}\ntarget=${api}\n`);
+  const config = path.join(folder, 'config.ini');
+  if (!existsSync(config)) {
+    writeFileSync(config, [
+      `AvdId=${AVD}`, 'avd.ini.encoding=UTF-8', `abi.type=${abi}`, `hw.cpu.arch=${abi === 'arm64-v8a' ? 'arm64' : abi}`, 'hw.cpu.ncore=2',
+      'hw.ramSize=3072', 'vm.heapSize=256', 'disk.dataPartition.size=3G', `image.sysdir.1=${EMULATOR_IMAGE.split(';').join('/')}/`, `tag.id=${tag}`,
+      'hw.lcd.width=1080', 'hw.lcd.height=2400', 'hw.lcd.density=420', 'hw.gpu.enabled=yes', 'hw.keyboard=no', 'hw.audioInput=no', 'hw.audioOutput=no',
+      'hw.camera.back=none', 'hw.camera.front=none', 'showDeviceFrame=no', '',
+    ].join('\n'));
+  }
+}
+
+async function startEmulator(gpu) {
+  const sdk = sdkRoot();
+  const emulator = path.join(sdk, 'emulator', exe('emulator'));
+  if (!existsSync(emulator)) fail('the Android emulator is not installed: sdkmanager "emulator" (or give a device with --serial).');
+  const accel = output(emulator, ['-accel-check']);
+  if (!accel || accel.status !== 0) {
+    const reason = (accel?.stdout ?? '').split(/\r?\n/).filter(line => line && line !== 'accel:' && !/^\d+$/.test(line)).join(' ');
+    fail(`this computer cannot run the Android emulator (${reason || 'no hardware acceleration'}): an x86-64 image needs hardware virtualization, which must be on in the firmware. Connect a device and pass --serial, or run the tests on a computer that has it (docs/ANDROID.md, "Running the tests").`);
+  }
+  ensureAvd();
+  const log = path.join(androidDir, '.emulator', 'emulator.log');
+  console.log(`android: starting the emulator ${AVD} without a window (-gpu ${gpu}, ${EMULATOR_IMAGE}); its log is ${path.relative(root, log)}`);
+  const child = spawn(emulator, ['-avd', AVD, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-gpu', gpu, '-port', String(EMULATOR_PORT)], {
+    env: {...process.env, ANDROID_AVD_HOME: AVD_HOME, ANDROID_SDK_ROOT: sdk, ANDROID_HOME: sdk},
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
+  });
+  const lines = [];
+  child.stdout.on('data', chunk => lines.push(chunk));
+  child.stderr.on('data', chunk => lines.push(chunk));
+  child.unref();
+  writeFileSync(PID_FILE, String(child.pid));
+  const started = Date.now();
+  while (Date.now() - started < 15 * 60 * 1000) {
+    if (child.exitCode !== null) {
+      writeFileSync(log, Buffer.concat(lines));
+      fail(`the emulator stopped while starting (exit ${child.exitCode}); see ${path.relative(root, log)}.`);
+    }
+    if (devices().includes(EMULATOR_SERIAL) && adb(EMULATOR_SERIAL, ['shell', 'getprop', 'sys.boot_completed'])?.stdout.trim() === '1') {
+      writeFileSync(log, Buffer.concat(lines));
+      console.log(`android: ${EMULATOR_SERIAL} booted in ${Math.round((Date.now() - started) / 1000)} s`);
+      return child.pid;
+    }
+    await new Promise(resolve => setTimeout(resolve, 3000));
+  }
+  stopEmulator(child.pid);
+  fail('the emulator did not finish booting within 15 minutes.');
+}
+
+function stopEmulator(pid) {
+  adb(EMULATOR_SERIAL, ['emu', 'kill']);
+  const until = Date.now() + 30000;
+  while (alive(pid) && Date.now() < until) spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 500)']);
+  if (alive(pid)) process.kill(pid);
+  rmSync(PID_FILE, {force: true});
+  console.log(`android: stopped the emulator it started (process ${pid})`);
+}
+
+async function testOnDevice() {
+  const serial = option('--serial') ?? process.env.ANDROID_SERIAL;
+  const repeat = Number(option('--repeat') ?? 1);
+  const keep = process.argv.includes('--keep');
+  const gpu = option('--gpu') ?? 'swiftshader_indirect';
+  await testDocuments();
+  if (!process.argv.includes('--skip-build')) {
+    buildEngine(chosenAbis());
+    gradle(['--console=plain', ':shell:assembleDebug', ':shell:assembleDebugAndroidTest']);
+  }
+  let device = serial;
+  let started = null;
+  if (device) {
+    if (!devices().includes(device)) fail(`${device} is not connected (adb devices).`);
+  } else {
+    const previous = existsSync(PID_FILE) ? Number(readFileSync(PID_FILE, 'utf8')) : null;
+    if (previous && alive(previous) && devices().includes(EMULATOR_SERIAL)) {
+      console.log(`android: using the emulator this script started before (process ${previous})`);
+      started = previous;
+    } else {
+      if (devices().includes(EMULATOR_SERIAL)) fail(`${EMULATOR_SERIAL} is running and this script did not start it: stop it, or pass it with --serial.`);
+      started = await startEmulator(gpu);
+    }
+    device = EMULATOR_SERIAL;
+  }
+  try {
+    // Animations off: the lifecycle tests wait for states, not for transitions.
+    for (const setting of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) adb(device, ['shell', 'settings', 'put', 'global', setting, '0']);
+    const board = adb(device, ['shell', 'getprop', 'ro.product.model'])?.stdout.trim();
+    const renderer = adb(device, ['shell', 'getprop', 'ro.hardware.egl'])?.stdout.trim();
+    console.log(`android: testing on ${device} (${board}${started ? `, emulator -gpu ${gpu}` : ''}${renderer ? `, EGL ${renderer}` : ''})`);
+    for (let round = 1; round <= repeat; round++) {
+      adb(device, ['logcat', '-c']);
+      console.log(`android: instrumented tests, round ${round} of ${repeat}`);
+      gradle(['--console=plain', ':shell:connectedDebugAndroidTest'], {ANDROID_SERIAL: device});
+      const measured = adb(device, ['logcat', '-d', '-s', 'StykMeasure:I'])?.stdout ?? '';
+      const lines = measured.split(/\r?\n/).filter(line => line.includes('StykMeasure'));
+      writeFileSync(path.join(androidDir, 'shell', 'build', `measurements-${round}.txt`), lines.join('\n') + '\n');
+      for (const line of lines) console.log(`  ${line.slice(line.indexOf('StykMeasure'))}`);
+    }
+  } finally {
+    if (started && !keep) stopEmulator(started);
+  }
+}
+
+// --- Commands --------------------------------------------------------------------------------------------------------------
+
+const command = process.argv[2];
+if (command === 'engine') {
+  buildEngine(chosenAbis());
+} else if (command === 'build') {
+  if (!process.argv.includes('--skip-engine')) buildEngine(chosenAbis());
+  gradle(['--console=plain', ':styk:assembleDebug', ':shell:assembleDebug', ':shell:assembleDebugAndroidTest', 'testDebugUnitTest']);
+  for (const apk of ['shell/build/outputs/apk/debug/shell-debug.apk', 'styk/build/outputs/aar/styk-debug.aar']) {
+    const file = path.join(androidDir, apk);
+    if (existsSync(file)) console.log(`android: ${apk}: ${mib(statSync(file).size)}`);
+  }
+} else if (command === 'test') {
+  await testOnDevice();
+} else if (command === 'gradle') {
+  gradle(process.argv.slice(3));
+} else {
+  fail('usage: node scripts/android.mjs engine | build | test | gradle TASK… (docs/ANDROID.md)');
+}
