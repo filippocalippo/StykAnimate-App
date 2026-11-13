@@ -15,18 +15,21 @@ impl Prepared<'_> {
     pub fn handle(&self, point: [f64; 2], options: &engine::PickOptions) -> Option<engine::Hit> {
         engine::pick_handle(self.handles, point, options)
     }
+    /// The handle a press at `point` takes: the nearest within `reach` stage pixels (the pointer's,
+    /// [`crate::stage::input::PointerKind::reach`]) or within its own drawn radius when that is larger.
     pub fn hover(
         &self,
         point: [f64; 2],
         matrix: [f64; 6],
         preferred_uid: Option<u32>,
+        reach: f64,
     ) -> Option<engine::Hit> {
         self.handle(
             point,
             &engine::PickOptions {
                 nearest: true,
                 preferred_uid,
-                min_radius: 8.0,
+                min_radius: reach,
                 projection: Some(engine::Projection(matrix)),
                 ..Default::default()
             },

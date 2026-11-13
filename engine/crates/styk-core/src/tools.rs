@@ -14,6 +14,8 @@ struct Press {
     /// Today's `pick` options: handles are shown (the Joints switch), segment bodies are picked (not by the Tweener),
     /// and neither artwork nor segment bodies are picked while handles are being edited (R held).
     handles: bool, segments: bool, handle_edit: bool,
+    /// What made the press: how near a joint or a segment it must be to take it.
+    kind: crate::stage::input::PointerKind,
 }
 /// What the worker is asked: the pick under a press, the figures a released marquee takes, or the selection's bounds.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +136,8 @@ pub struct Tools {
     twist: Option<Twist>,
     /// Alt+drag on a figure's origin duplicates it as an independent copy rather than a linked instance (`altDragDuplicate`).
     unique_duplicates: bool,
+    /// The kind of pointer that pressed last: its pick's reach (`PointerKind::reach`).
+    kind: crate::stage::input::PointerKind,
 }
 
 /// The holds a stage drag reads (`state.isolateHeld`, `state.isolateMode`, `state.depthHeld`, `state.handleEditHeld`).
@@ -199,7 +203,7 @@ impl Tools {
     }
     fn start_query(spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>, query: impl FnMut(Request) -> Reply + Send + 'static) -> Result<Self, SpawnError> {
         Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None, twice: None, tween: TweenType::Breakdown,
-            isolate_held: false, isolate_mode: false, depth_held: false, handle_edit_held: false, unique_duplicates: false, twist: None })
+            isolate_held: false, isolate_mode: false, depth_held: false, handle_edit_held: false, unique_duplicates: false, twist: None, kind: crate::stage::input::PointerKind::Mouse })
     }
     pub fn cancel(&mut self) {
         if let Some((_, cancel)) = self.current.take() { cancel.cancel(); }
@@ -276,6 +280,7 @@ impl Tools {
         if self.gesture.is_some() { self.abort(documents, surface, session); }
         self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None, slop: pointer.kind.slop(), past: pointer.kind.slop() == 0.0, toggle: None, modifiers: pointer.modifiers, wait: None, hit: None, stretch: false });
         self.pointer = Some(pointer.id);
+        self.kind = pointer.kind;
         self.submit_job(Job::Press, pointer.point, pointer.modifiers, documents, surface, view_state)
     }
 
@@ -290,7 +295,7 @@ impl Tools {
         let handles = surface.switches().joints;
         self.waiting = Some(Press { serial: self.serial, key, cancel, focus: view_state.layer_focus_lock(document.id(), document.lineage()), point,
             selected: view.selection.uid, joint: view.selection.joint, modifiers, job,
-            handles, segments: handles && self.tool != crate::stage::Tool::Tweener, handle_edit: self.handle_edit_held });
+            handles, segments: handles && self.tool != crate::stage::Tool::Tweener, handle_edit: self.handle_edit_held, kind: self.kind });
         self.flush(documents);
         Ok(())
     }
@@ -824,10 +829,10 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
         kind: if handle.kind == picking::Kind::Origin { HitKind::Origin } else { HitKind::Joint },
         select_only: handle.action == picking::Action::Select, point: handle.point };
     if request.handles {
-        if let Some(hit) = prepared.hover(world, matrix, preferred) { return Ok(Some(handle_hit(&handles.handles[hit.handle]))); }
+        if let Some(hit) = prepared.hover(world, matrix, preferred, request.kind.reach()) { return Ok(Some(handle_hit(&handles.handles[hit.handle]))); }
         let static_handles = picking::handles(&scene, &frame, &picking::HandleOptions { select_static: true, ..options }).map_err(|_| ())?;
         let static_prepared = crate::stage::picking::Prepared { scene: &scene, frame: &frame, handles: &static_handles.handles };
-        if let Some(hit) = static_prepared.hover(world, matrix, preferred) { return Ok(Some(handle_hit(&static_handles.handles[hit.handle]))); }
+        if let Some(hit) = static_prepared.hover(world, matrix, preferred, request.kind.reach()) { return Ok(Some(handle_hit(&static_handles.handles[hit.handle]))); }
     }
     // Neither artwork nor a segment's body is pressed while handles are being edited.
     if request.handle_edit { return Ok(None); }
@@ -837,7 +842,7 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
     let body = styk_export::pick::artwork_cancellable(&mut styk_export::pick::Picker::default(), doc, &generation.assets, &frame, world, request.key.view.zoom, &hidden, &locked, &cancelled).map_err(|_| ())?;
     if cancelled() { return Err(()); }
     // A press on a line's body poses the joint it ends in (`segment-body`, at that joint's point).
-    if request.segments && let Some(hit) = prepared.segment(world, &picking::SegmentPickOptions { uid: body.map(|hit| hit.uid), scale: request.key.view.zoom, ..Default::default() }).map_err(|_| ())? {
+    if request.segments && let Some(hit) = prepared.segment(world, &picking::SegmentPickOptions { uid: body.map(|hit| hit.uid), scale: request.key.view.zoom, padding: request.kind.segment_reach() }).map_err(|_| ())? {
         let handle = &handles.handles[hit.handle];
         return Ok(Some(Hit { kind: HitKind::Body, ..handle_hit(handle) }));
     }
@@ -876,7 +881,7 @@ mod tests {
             let view = View::default();
             let request = Request { press: Press {
                 serial: 1, key: Key { document: DocumentId::preview(1), lineage: generation.lineage, revision: generation.revision, tick: 0., view, focus_version: 0 },
-                cancel: Cancel::new(), focus: focus.map(|id| vec![id.to_owned()].into()), point: view.document_to_stage([480., 280.], [960, 540], None), selected: None, joint: -1, modifiers: Modifiers::NONE, job: Job::Press, handles: true, segments: true, handle_edit: false,
+                cancel: Cancel::new(), focus: focus.map(|id| vec![id.to_owned()].into()), point: view.document_to_stage([480., 280.], [960, 540], None), selected: None, joint: -1, modifiers: Modifiers::NONE, job: Job::Press, handles: true, segments: true, handle_edit: false, kind: crate::stage::input::PointerKind::Mouse,
             }, records, source: source.clone() };
             assert_eq!(query(&request).unwrap().map(Hit::pair), expected, "saved={saved}, focus={focus:?}");
         }
@@ -909,7 +914,7 @@ mod tests {
             let cancel = Cancel::new();
             let key = Key { document: DocumentId::preview(1), lineage: generation.lineage, revision: generation.revision, tick: 0., view: View::default(), focus_version: 0 };
             tools.current = Some((key, cancel.clone()));
-            let request = Request { press: Press { serial: 1, key, cancel: cancel.clone(), focus: None, point: [0., 0.], selected: None, joint: -1, modifiers: Modifiers::NONE, job: Job::Press, handles: true, segments: true, handle_edit: false }, source: Arc::new(Source { generation, dropped }), records: Value::Null };
+            let request = Request { press: Press { serial: 1, key, cancel: cancel.clone(), focus: None, point: [0., 0.], selected: None, joint: -1, modifiers: Modifiers::NONE, job: Job::Press, handles: true, segments: true, handle_edit: false, kind: crate::stage::input::PointerKind::Mouse }, source: Arc::new(Source { generation, dropped }), records: Value::Null };
             assert!(tools.lane.as_ref().unwrap().submit(request).is_ok());
             entered_rx.recv_timeout(Duration::from_secs(20)).unwrap();
             if teardown { drop(tools); } else { tools.cancel(); drop(tools); }

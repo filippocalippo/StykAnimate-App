@@ -1356,6 +1356,12 @@ impl Core {
                             self.build_outcome(Ok(outcome), &mut effects);
                         }
                         if let Some(tools) = &mut self.tools { tools.cancel_gesture(pointer, &mut self.documents, &stage, &mut self.session); }
+                        // An effect handle's drag ends as every other drag does.
+                        if let Some(id) = self.vfx_drag.filter(|id| pointer.is_none_or(|lost| lost == *id)) {
+                            let lost = crate::stage::input::Pointer { id, phase: crate::stage::input::PointerPhase::Cancel, point: [0.0; 2], button: crate::stage::input::Button::Left,
+                                modifiers: styk_services::input::Modifiers::NONE, kind: crate::stage::input::PointerKind::Mouse, time: 0 };
+                            self.vfx_gizmo_pointer(lost, &mut effects);
+                        }
                         continue;
                     }
                     _ => continue,
@@ -1478,7 +1484,7 @@ impl Core {
         let uid = self.builder.bound_uid();
         let joints = stage.marks().into_iter().filter(|mark| Some(mark.uid) == uid)
             .map(|mark| crate::builder::Joint { joint: mark.joint, at: to_document([f64::from(mark.at[0]), f64::from(mark.at[1])]) }).collect();
-        let shown = crate::builder::Shown { uid, joints, zoom: view.zoom };
+        let shown = crate::builder::Shown { uid, joints, zoom: view.zoom, reach: pointer.kind.reach() };
         let phase = match pointer.phase {
             PointerPhase::Down => crate::builder::Phase::Down,
             PointerPhase::Move => crate::builder::Phase::Move,
@@ -1606,7 +1612,7 @@ impl Core {
             PointerPhase::Down if pointer.button == Button::Left && self.tool() == crate::stage::Tool::Select => {
                 let near = self.vfx.model().gizmos.iter()
                     .map(|handle| (handle, (handle.point.x - at.x).powi(2) + (handle.point.y - at.y).powi(2)))
-                    .filter(|(_, distance)| *distance < crate::vfx::gizmo::HIT_DISTANCE_SQUARED)
+                    .filter(|(_, distance)| *distance < crate::vfx::gizmo::HIT_DISTANCE_SQUARED.max(pointer.kind.reach().powi(2)))
                     .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(handle, _)| (handle.row.clone(), handle.kind));
                 let Some((row, kind)) = near else { return false };
                 self.vfx_drag = Some(pointer.id);

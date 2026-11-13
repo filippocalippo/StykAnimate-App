@@ -197,6 +197,8 @@ pub struct Shown {
     pub uid: Option<u32>,
     pub joints: Vec<Joint>,
     pub zoom: f64,
+    /// How near a press must be to a joint to take it, in stage pixels (the pointer's: 8 for a mouse, 24 for a finger).
+    pub reach: f64,
 }
 
 impl Shown {
@@ -916,7 +918,7 @@ impl Builder {
             Tool::Rig => {
                 let Some(uid) = uid else { return Ok(()) };
                 // A joint under the press, else the part whose body is under it.
-                let hit = shown.nearest(at, shown.radius(8.0), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown));
+                let hit = shown.nearest(at, shown.radius(shown.reach), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown));
                 let Some(joint) = hit else { return Ok(()) };
                 self.selected_fill = None;
                 let toggle = modifiers.contains(Modifiers::SHIFT);
@@ -953,7 +955,7 @@ impl Builder {
                 }
             }
             Tool::Polygon => {
-                let hit = uid.and(shown.nearest(at, shown.radius(10.0), false));
+                let hit = uid.and(shown.nearest(at, shown.radius(shown.reach.max(10.0)), false));
                 let Some(hit) = hit else {
                     if self.polygon.is_none() { return Err(Msg::new("app.chooseAFigureJointToBeginAPolygon")); }
                     return Ok(());
@@ -976,7 +978,8 @@ impl Builder {
 
     /// The part whose drawn line passes within 6 screen pixels of `at` (its end joint is what a drag moves).
     fn part_at(&self, at: [f64; 2], shown: &Shown) -> Option<usize> {
-        let reach = shown.radius(6.0);
+        // A part's body: 6 pixels beside its line for a mouse, three quarters of the reach for a finger.
+        let reach = shown.radius((shown.reach * 0.75).max(6.0));
         let mut best = None;
         let mut distance = reach;
         for (index, parent) in self.parents.iter().enumerate() {
