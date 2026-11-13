@@ -243,7 +243,14 @@ pub mod fake {
     /// only when the test moves them, counted randomness, no sound and no video.
     pub fn services() -> (Services, Stores) {
         let stores = Stores { files: Arc::new(MemoryFiles::default()), settings: Arc::default(), palettes: Arc::default(), recovery: Arc::default(), clock: FixedClock::new() };
-        let services = Services {
+        (services_on(&stores), stores)
+    }
+
+    /// Services of fakes over `stores`: a second start on the same stores is the app started again on what the first
+    /// run left.
+    pub fn services_on(stores: &Stores) -> Services {
+        let stores = stores.clone();
+        Services {
             spawner: Arc::new(Threads),
             clock: Arc::new(stores.clock.clone()),
             wall_clock: Arc::new(FixedWall(1_700_000_000_000)),
@@ -260,7 +267,6 @@ pub mod fake {
             fonts: None,
             text_environment: None,
             memory: None,
-        };
-        (services, stores)
+        }
     }
 }

@@ -1,30 +1,36 @@
 //! The project list's lane: `projects.json` and the projects' pictures, read and written on a worker of their own.
 //!
 //! The interface thread holds the last snapshot the worker published and sends it changes; nothing here waits on a
-//! disk from the interface thread. The worker owns the list between snapshots, writes it atomically (staged, flushed,
-//! renamed) and answers each change with the whole list and what it knows of each file (missing, last change, size).
+//! disk from the interface thread. The worker owns the list between snapshots, writes it through the platform's
+//! `Files` (replaced atomically: staged, flushed, committed) and answers each change with the whole list and what it
+//! knows of each file (missing, last change, size), asked of the same `Files`. A listed file is a path or a provider's
+//! document: remembering a provider's document keeps the app's permission to it, and letting it go from the list
+//! releases the permission.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use styk_core::shell::library::{FileFacts, Library, Refusal, Stats};
+use styk_services::files::{EntryKind, FileTarget, Files};
+use styk_services::worker::run_future;
+use styk_services::{Cancel, Spawner};
 
 /// A change to the list, as Home or the document host asks for it.
 #[derive(Clone, Debug)]
 pub enum Change {
     /// Read the list again (Home shows).
     Refresh,
-    /// A project was opened or saved here.
-    Remember(PathBuf),
+    /// A project was opened or saved in this file.
+    Remember(FileTarget),
     Pin(String, bool),
     File(String, String),
     Remove(String),
     CreateFolder(String),
     RenameFolder(String, String),
     DeleteFolder(String),
-    /// The counts and picture (a PNG) of the project at this path.
-    Preview { path: PathBuf, stats: Option<Stats>, png: Option<Vec<u8>> },
+    /// The counts and picture (a PNG) of the project in this file.
+    Preview { target: FileTarget, stats: Option<Stats>, png: Option<Vec<u8>> },
 }
 
 /// What the worker last published.
@@ -45,34 +51,36 @@ pub struct Lane {
     send: SyncSender<Change>,
     receive: Receiver<Snapshot>,
     latest: Snapshot,
+    spawner: Arc<dyn Spawner>,
 }
 
 impl Lane {
-    /// Starts the worker over `directory` (`<user data>/project-library`). Nothing is read until the first change.
-    pub fn start(directory: PathBuf, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Lane, String> {
+    /// Starts the worker over `directory` (`<user data>/project-library`), reading and writing through `files`. Nothing
+    /// is read until the first change.
+    pub fn start(directory: PathBuf, files: Arc<dyn Files>, spawner: Arc<dyn Spawner>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Lane, String> {
         let (send, inbox) = sync_channel::<Change>(64);
         let (outbox, receive) = sync_channel::<Snapshot>(4);
-        std::thread::Builder::new()
-            .name("styk-project-library".into())
-            .spawn(move || {
-                let mut worker = Worker { directory, library: None, serial: 0, pictures: HashMap::new() };
-                while let Ok(first) = inbox.recv() {
-                    // A burst of changes is answered with one snapshot.
-                    let mut refusal = worker.apply(first);
-                    while let Ok(next) = inbox.try_recv() {
-                        refusal = worker.apply(next).or(refusal);
+        spawner
+            .spawn(
+                "styk-project-library",
+                Box::new(move || {
+                    let mut worker = Worker { directory, files, library: None, serial: 0, pictures: HashMap::new() };
+                    while let Ok(first) = inbox.recv() {
+                        // A burst of changes is answered with one snapshot.
+                        let mut refusal = worker.apply(first);
+                        while let Ok(next) = inbox.try_recv() {
+                            refusal = worker.apply(next).or(refusal);
+                        }
+                        let snapshot = worker.snapshot(refusal);
+                        if outbox.send(snapshot).is_err() {
+                            break;
+                        }
+                        wake();
                     }
-                    let snapshot = worker.snapshot(refusal);
-                    // A full outbox means the interface has not taken the last few: the newest replaces nothing, so drop the
-                    // oldest by draining on the reading side; here keep trying without blocking forever.
-                    if outbox.send(snapshot).is_err() {
-                        break;
-                    }
-                    wake();
-                }
-            })
+                }),
+            )
             .map_err(|error| error.to_string())?;
-        let lane = Lane { send, receive, latest: Snapshot::default() };
+        let lane = Lane { send, receive, latest: Snapshot::default(), spawner };
         lane.change(Change::Refresh);
         Ok(lane)
     }
@@ -82,8 +90,8 @@ impl Lane {
         if let Err(std::sync::mpsc::TrySendError::Full(change)) = self.send.try_send(change) {
             if !matches!(change, Change::Refresh) {
                 let send = self.send.clone();
-                // The queue is bounded at 64: a burst that fills it waits on a helper thread, not on the interface.
-                let _ = std::thread::Builder::new().name("styk-project-library-queue".into()).spawn(move || drop(send.send(change)));
+                // The queue is bounded at 64: a burst that fills it waits on a task of its own, not on the interface.
+                let _ = self.spawner.spawn("styk-project-library-queue", Box::new(move || drop(send.send(change))));
             }
         }
     }
@@ -110,32 +118,60 @@ impl Lane {
     pub fn take_refusal(&mut self) -> Option<Refusal> {
         self.latest.refusal.take()
     }
+
+    /// Makes the project's picture (the frame it opens on, 320 points wide) and counts on a task, then stores them.
+    pub fn preview(&self, document: styk_core::engine::Value, name: String, target: FileTarget) {
+        let send = self.send.clone();
+        let _ = self.spawner.spawn(
+            "styk-project-preview",
+            Box::new(move || {
+                if let Ok((png, stats)) = styk_core::export::jobs::preview(&document, &name, 0) {
+                    let _ = send.send(Change::Preview { target, stats: Some(stats), png: Some(png) });
+                }
+            }),
+        );
+    }
 }
 
 struct Worker {
     directory: PathBuf,
+    files: Arc<dyn Files>,
     library: Option<Library>,
     serial: u64,
     pictures: HashMap<String, Arc<[u8]>>,
 }
 
 const MAX_PICTURE_BYTES: u64 = 384 * 1024;
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 impl Worker {
-    fn file(&self) -> PathBuf {
-        self.directory.join("projects.json")
+    fn file(&self) -> FileTarget {
+        FileTarget::new(self.directory.join("projects.json"))
     }
 
-    fn picture_file(&self, id: &str) -> PathBuf {
-        self.directory.join("previews").join(format!("{id}.png"))
+    fn picture_file(&self, id: &str) -> FileTarget {
+        FileTarget::new(self.directory.join("previews").join(format!("{id}.png")))
+    }
+
+    /// A small file of the lane's own, when it is there and within `maximum`.
+    fn read_own(&self, target: &FileTarget, maximum: u64) -> Option<Arc<[u8]>> {
+        let entry = run_future(self.files.entry(target, &Cancel::new())).ok().flatten()?;
+        (entry.kind == EntryKind::File && entry.len <= maximum).then(|| run_future(self.files.read(target, maximum as usize, &Cancel::new())).ok()).flatten()
+    }
+
+    /// Writes a file of the lane's own, its folders made first (the list's, then the pictures'). A folder that cannot be
+    /// made is left to the write, which says why.
+    fn write_own(&self, target: &FileTarget, bytes: &[u8]) -> Result<(), styk_services::files::FileError> {
+        let parent = target.path().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
+        for folder in [Some(self.directory.clone()), parent].into_iter().flatten() {
+            let _ = run_future(self.files.create_dir_new(&FileTarget::new(folder), &Cancel::new()));
+        }
+        run_future(self.files.replace(target, bytes, &Cancel::new()))
     }
 
     fn library(&mut self) -> &mut Library {
         if self.library.is_none() {
-            let bytes = std::fs::metadata(self.file())
-                .ok()
-                .filter(|meta| meta.is_file() && meta.len() <= styk_core::shell::library::MAX_LIBRARY_BYTES as u64)
-                .and_then(|_| std::fs::read(self.file()).ok());
+            let bytes = self.read_own(&self.file(), styk_core::shell::library::MAX_LIBRARY_BYTES as u64);
             self.library = Some(bytes.map(|bytes| Library::parse(&bytes)).unwrap_or_default());
         }
         self.library.get_or_insert_with(Library::default)
@@ -153,12 +189,12 @@ impl Worker {
                 self.library();
                 return None;
             }
-            Change::Remember(path) => {
-                let path = std::fs::canonicalize(&path).map(strip_verbatim).unwrap_or(path);
-                if std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
-                    if let Some((_, gone)) = library.remember(&path.to_string_lossy(), now, entropy) {
-                        dropped = gone;
-                    }
+            Change::Remember(target) => {
+                let file = run_future(self.files.entry(&target, &Cancel::new())).ok().flatten().is_some_and(|entry| entry.kind == EntryKind::File);
+                if file && let Some((_, gone)) = library.remember(&target, now, entropy) {
+                    // The list names it now: a provider's permission is kept across restarts.
+                    let _ = run_future(self.files.keep(&target));
+                    dropped = gone;
                 }
                 Ok(())
             }
@@ -171,16 +207,13 @@ impl Worker {
                 library.delete_folder(&name);
                 Ok(())
             }
-            Change::Preview { path, stats, png } => {
-                let path = std::fs::canonicalize(&path).map(strip_verbatim).unwrap_or(path);
-                let picture = png.as_ref().is_some_and(|png| png.len() as u64 <= MAX_PICTURE_BYTES && png.starts_with(b"\x89PNG\r\n\x1a\n"));
-                if let Some(id) = library.set_preview(&path.to_string_lossy(), stats, picture)
+            Change::Preview { target, stats, png } => {
+                let picture = png.as_ref().is_some_and(|png| png.len() as u64 <= MAX_PICTURE_BYTES && png.starts_with(PNG));
+                if let Some(id) = library.set_preview(&target.key(), stats, picture)
                     && let Some(png) = png.filter(|_| picture)
+                    && self.write_own(&self.picture_file(&id), &png).is_ok()
                 {
-                    let file = self.picture_file(&id);
-                    if write_atomic(&file, &png).is_ok() {
-                        self.pictures.insert(id, png.into());
-                    }
+                    self.pictures.insert(id, png.into());
                 }
                 Ok(())
             }
@@ -192,9 +225,10 @@ impl Worker {
         if library != before {
             match library.encode() {
                 Ok(bytes) => {
-                    if write_atomic(&self.file(), &bytes).is_err() {
+                    if self.write_own(&self.file(), &bytes).is_err() {
                         // The list on disk is what the person has: go back to it.
                         self.library = Some(before);
+                        return None;
                     }
                 }
                 Err(refusal) => {
@@ -205,7 +239,11 @@ impl Worker {
         }
         for id in dropped {
             self.pictures.remove(&id);
-            let _ = std::fs::remove_file(self.picture_file(&id));
+            if let Some(project) = before.projects.iter().find(|project| project.id == id) {
+                // No list names it any more: a provider's permission goes too.
+                let _ = run_future(self.files.forget(&project.target()));
+            }
+            let _ = run_future(self.files.remove_own(&self.picture_file(&id)));
         }
         None
     }
@@ -214,21 +252,19 @@ impl Worker {
         let library = self.library().clone();
         let mut facts = HashMap::new();
         for project in &library.projects {
-            let meta = std::fs::metadata(&project.path).ok().filter(std::fs::Metadata::is_file);
+            // A file that is gone, or a provider's document whose permission was withdrawn, is missing alike.
+            let entry = run_future(self.files.entry(&project.target(), &Cancel::new())).ok().flatten().filter(|entry| entry.kind == EntryKind::File);
             facts.insert(
                 project.id.clone(),
                 FileFacts {
-                    missing: meta.is_none(),
-                    modified: meta.as_ref().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|since| since.as_millis() as f64),
-                    bytes: meta.as_ref().map(std::fs::Metadata::len),
+                    missing: entry.is_none(),
+                    modified: entry.as_ref().map(|entry| entry.modified).filter(|nanos| *nanos > 0).map(|nanos| (nanos / 1_000_000) as f64),
+                    bytes: entry.as_ref().map(|entry| entry.len),
                 },
             );
             if project.preview && !self.pictures.contains_key(&project.id) {
-                let file = self.picture_file(&project.id);
-                if let Some(bytes) = std::fs::metadata(&file).ok().filter(|meta| meta.is_file() && meta.len() <= MAX_PICTURE_BYTES).and_then(|_| std::fs::read(&file).ok()) {
-                    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                        self.pictures.insert(project.id.clone(), bytes.into());
-                    }
+                if let Some(bytes) = self.read_own(&self.picture_file(&project.id), MAX_PICTURE_BYTES).filter(|bytes| bytes.starts_with(PNG)) {
+                    self.pictures.insert(project.id.clone(), bytes);
                 }
             }
         }
@@ -250,39 +286,12 @@ fn entropy() -> u128 {
     bits
 }
 
-/// `canonicalize` on Windows answers `\\?\C:\…`; the list keeps the path people know.
-fn strip_verbatim(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
-        _ => path,
-    }
-}
-
-/// Staged, flushed and renamed: a failed write leaves the previous file whole.
-pub(crate) fn write_atomic(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let directory = file.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
-    std::fs::create_dir_all(directory)?;
-    let stage = directory.join(format!(".{}.{}.tmp", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), std::process::id()));
-    {
-        let mut out = std::fs::File::create(&stage)?;
-        out.write_all(bytes)?;
-        out.sync_all()?;
-    }
-    std::fs::rename(&stage, file).inspect_err(|_| drop(std::fs::remove_file(&stage)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("styk-host-library-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use std::path::Path;
+    use styk_services::files::fake::MemoryFiles;
+    use styk_services::services::fake::Threads;
 
     fn wait(lane: &mut Lane, serial: u64) {
         let start = std::time::Instant::now();
@@ -293,12 +302,17 @@ mod tests {
         }
     }
 
+    fn lane(files: &Arc<MemoryFiles>, directory: &Path) -> Lane {
+        Lane::start(directory.to_path_buf(), files.clone(), Arc::new(Threads), Arc::new(|| {})).unwrap()
+    }
+
     #[test]
     fn a_remembered_project_is_written_listed_and_read_back_by_a_new_lane() {
-        let dir = scratch("remember");
-        let project = dir.join("Chase.styk");
-        std::fs::write(&project, b"{}").unwrap();
-        let mut lane = Lane::start(dir.join("project-library"), Arc::new(|| {})).unwrap();
+        let files = Arc::new(MemoryFiles::default());
+        let dir = Path::new("/data");
+        let project = FileTarget::new(dir.join("Chase.styk"));
+        files.put(project.clone(), Arc::from(&b"{}"[..]));
+        let mut lane = lane(&files, &dir.join("project-library"));
         wait(&mut lane, 1);
         assert!(lane.latest().library.projects.is_empty());
         lane.change(Change::Remember(project.clone()));
@@ -312,39 +326,26 @@ mod tests {
         lane.change(Change::Pin(listed[0].id.clone(), true));
         wait(&mut lane, 3);
         drop(lane);
-        let mut again = Lane::start(dir.join("project-library"), Arc::new(|| {})).unwrap();
+        assert!(files.get(&FileTarget::new(dir.join("project-library").join("projects.json"))).is_some(), "the list was written through Files");
+        let mut again = self::lane(&files, &dir.join("project-library"));
         wait(&mut again, 1);
-        let project = &again.latest().library.projects[0];
-        assert!(project.pinned);
-        assert_eq!(project.folder, "Fights");
-        std::fs::remove_file(dir.join("Chase.styk")).unwrap();
+        let listed = &again.latest().library.projects[0];
+        assert!(listed.pinned);
+        assert_eq!(listed.folder, "Fights");
+        files.remove(&project);
         again.change(Change::Refresh);
         wait(&mut again, 2);
         assert!(again.latest().facts.values().all(|facts| facts.missing), "a moved file stays listed as missing");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_refused_change_leaves_the_file_and_reports_why() {
-        let dir = scratch("refuse");
-        let mut lane = Lane::start(dir.clone(), Arc::new(|| {})).unwrap();
+        let files = Arc::new(MemoryFiles::default());
+        let mut lane = lane(&files, Path::new("/data"));
         wait(&mut lane, 1);
         lane.change(Change::CreateFolder("   ".into()));
         wait(&mut lane, 2);
         assert_eq!(lane.take_refusal(), Some(Refusal::FolderNeedsName));
-        assert!(!dir.join("projects.json").exists());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-impl Lane {
-    /// Makes the project's picture (the frame it opens on, 320 points wide) and counts on a worker, then stores them.
-    pub fn preview(&self, document: styk_core::engine::Value, name: String, path: PathBuf) {
-        let send = self.send.clone();
-        let _ = std::thread::Builder::new().name("styk-project-preview".into()).spawn(move || {
-            if let Ok((png, stats)) = styk_core::export::jobs::preview(&document, &name, 0) {
-                let _ = send.send(Change::Preview { path, stats: Some(stats), png: Some(png) });
-            }
-        });
+        assert!(files.get(&FileTarget::new("/data/projects.json")).is_none());
     }
 }

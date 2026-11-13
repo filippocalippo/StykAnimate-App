@@ -242,7 +242,7 @@ fn gated_replacements_keep_old_handles_and_every_read_complete() {
         let next = format!("[{generation},{}]", "9,".repeat(400).trim_end_matches(',')).into_bytes();
         let proposed = next.clone();
         // Keep this read handle alive across the rename, forcing Windows' open-reader case.
-        let old = File::open(target.path()).unwrap();
+        let old = File::open(target.path().unwrap()).unwrap();
         let cancel = Cancel::new();
         let mut write = writer.update(NAME, 8192, Box::new(move |_| Ok(proposed)), &cancel);
         assert!(poll(&mut write).is_pending());

@@ -194,7 +194,7 @@ fn load(
     cancel: &Cancel,
 ) -> Result<Option<Arc<[u8]>>, FileError> {
     cancelled(cancel)?;
-    let opened = File::open(target.path());
+    let opened = File::open(crate::files::local(target)?);
     #[cfg(test)]
     let opened = tests::observe_open(opened);
     let file = match opened {

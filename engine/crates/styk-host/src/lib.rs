@@ -53,6 +53,11 @@ pub struct Options {
     /// The app's data folder: the project list (`project-library/`) and an Electron carry-over go under it. `None`:
     /// neither. (Settings, palettes and recovery copies are the services' own.)
     pub user_data: Option<PathBuf>,
+    /// Where projects live when the platform keeps them in the app's own storage (Android: a folder under
+    /// `Context.getFilesDir()`). A project's first save goes there without a picker, under its name, and every save or
+    /// export to a provider's document is written from a copy kept there first, so a content address is never the only
+    /// copy. `None` (the desktop): a first save asks where, and a provider's document cannot be saved to.
+    pub projects: Option<PathBuf>,
     /// An Electron data folder to carry over into `user_data` on the first start (`migrate`), and the Electron app's My
     /// library folder. Only ever a folder named explicitly (`STYK_ELECTRON_DIR`, `STYK_ELECTRON_LIBRARY_DIR`).
     pub electron: Option<PathBuf>,
@@ -65,7 +70,7 @@ pub struct Options {
 impl Options {
     /// The services alone: no library, no project list, no carry-over, no sound.
     pub fn new(services: Services) -> Options {
-        Options { services, library: None, user_data: None, electron: None, electron_library: None, audio: false }
+        Options { services, library: None, user_data: None, projects: None, electron: None, electron_library: None, audio: false }
     }
 
     /// The services with the folders named by `STYK_USER_DATA_DIR`, `STYK_LIBRARY_DIR`, `STYK_ELECTRON_DIR` and
@@ -92,6 +97,7 @@ impl styk_services::audio::AudioDecoder for NoDecoder {
 struct Kept {
     spawner: Arc<dyn styk_services::Spawner>,
     files: Arc<dyn styk_services::files::Files>,
+    projects: Option<FileTarget>,
     audio_decoder: Option<Arc<dyn styk_services::audio::AudioDecoder>>,
     video: Option<Arc<dyn styk_services::video::VideoService>>,
     fonts: Option<Arc<dyn styk_services::fonts::FontService>>,
@@ -140,7 +146,7 @@ impl Host {
     /// Starts the core on `options.services`: the document host and its worker, the frame scheduler, the timeline and
     /// the tools, then each store and lane a service is given for.
     pub fn start(options: Options) -> Result<Host, String> {
-        let Options { services, library: library_folder, user_data, electron, electron_library, audio } = options;
+        let Options { services, library: library_folder, user_data, projects, electron, electron_library, audio } = options;
         let Services { spawner, clock, wall_clock, random, files, images, reveal, settings, palettes, recovery, audio: output, audio_decoder, video, fonts, text_environment, memory } = services;
         let source = clock.clone();
         let engine_clock: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || source.now().as_secs_f64() * 1000.0);
@@ -159,6 +165,10 @@ impl Host {
                 notify: progress.wake(),
             })
             .map_err(|error| format!("the document host did not start: {error}"))?;
+        let projects = projects.map(FileTarget::new);
+        if let Some(folder) = &projects {
+            documents.set_projects(folder.clone()).map_err(|error| format!("the projects folder: {error}"))?;
+        }
         // An Electron user's data, carried over once before any store reads its folder (the stores read on their first
         // load, after this). A failure is said and changes nothing: the next start tries again.
         let carried = match (&electron, &user_data) {
@@ -196,15 +206,15 @@ impl Host {
                 styk_core::audio::AudioTransport::new_notifying(audio_spawner, device, output.clock, decoder, styk_core::audio::CACHE_BYTES, audio_wake).map_err(|error| error.to_string())
             }, progress.wake()).map_err(|error| error.to_string())?;
         }
-        let kept = Kept { spawner: spawner.clone(), files, audio_decoder, video, fonts, text_environment };
+        let kept = Kept { spawner: spawner.clone(), files: files.clone(), projects, audio_decoder, video, fonts, text_environment };
         let library = match &user_data {
-            Some(dir) => Some(library::Lane::start(dir.join("project-library"), progress.wake())?),
+            Some(dir) => Some(library::Lane::start(dir.join("project-library"), files.clone(), spawner.clone(), progress.wake())?),
             None => None,
         };
         // The Electron app's recent files join the project list, oldest first, so the newest leads it.
         if let (Some(lane), Ok(report)) = (&library, &carried) {
             for path in &report.recent {
-                lane.change(library::Change::Remember(path.clone()));
+                lane.change(library::Change::Remember(FileTarget::new(path)));
             }
         }
         let shell = Shell::new(Window { width: 1440.0, height: 900.0, ui_scale: 1.0, controls: !cfg!(target_os = "macos") }, Metrics::TODAY, LABELS);
@@ -344,6 +354,33 @@ impl Host {
     /// The project list, when the person's data folder is attached.
     pub fn library(&self) -> Option<&library::Lane> {
         self.library.as_ref()
+    }
+
+    /// Opens a project of the list by its id. One whose file is gone, or a provider's document the app may no longer
+    /// reach (its permission was withdrawn), is refused with today's message ("… was moved or deleted."), and stays
+    /// listed: the person removes it.
+    pub fn open_listed(&mut self, id: &str) {
+        let Some(lane) = &self.library else { return };
+        let snapshot = lane.latest();
+        let Some(project) = snapshot.library.projects.iter().find(|project| project.id == id) else {
+            let effects = self.core.show_notice(Notice { message: styk_core::i18n::Msg::new(styk_core::shell::library::Refusal::NoLongerListed.message_key()), severity: styk_core::commands::Severity::Error });
+            self.absorb(effects);
+            return;
+        };
+        if snapshot.facts.get(id).is_some_and(|facts| facts.missing) {
+            let name = project.file_name().to_string();
+            self.gone(&name);
+            return;
+        }
+        self.open(project.target());
+    }
+
+    /// Says that `name` was moved or deleted (or may no longer be reached), as today's project list does.
+    fn gone(&mut self, name: &str) {
+        let notice = Notice { message: styk_core::i18n::Msg::new("desktop.projectLibrary.errors.valueWasMovedOrDeleted").with("value", name.to_string()), severity: styk_core::commands::Severity::Error };
+        self.failures.push(self.core.presentation().text(&notice.message));
+        let effects = self.core.show_notice(notice);
+        self.absorb(effects);
     }
 
     /// A change to the project list (Home's pins, folders, removals). Ignored without a data folder.
@@ -497,7 +534,12 @@ impl Host {
                 }
                 Opened::Failed { error, .. } => {
                     self.busy = false;
-                    self.fail(error.to_string());
+                    let asked = self.opening.take();
+                    match (&error, asked) {
+                        // A file that is gone, or a provider's document the app may no longer reach: today's words.
+                        (HostError::File(styk_services::files::FileError::NotFound | styk_services::files::FileError::Denied), Some(target)) => self.gone(&target.name()),
+                        _ => self.fail(error.to_string()),
+                    }
                 }
                 Opened::Stale(_) | Opened::Cancelled(_) => self.busy = false,
                 _ => {}
@@ -551,13 +593,13 @@ impl Host {
 
     /// A project that opened or saved under a file of its own leads the project list.
     fn remember(&mut self, id: DocumentId, asked: Option<FileTarget>) {
-        let path = self.core.documents.get(id).and_then(|document| document.target()).cloned().or(asked).map(|target| target.path().to_path_buf());
-        if let (Some(lane), Some(path)) = (&self.library, path) {
-            lane.change(library::Change::Remember(path.clone()));
+        let target = self.core.documents.get(id).and_then(|document| document.target()).cloned().or(asked);
+        if let (Some(lane), Some(target)) = (&self.library, target) {
+            lane.change(library::Change::Remember(target.clone()));
             // Home's picture and counts of the project, drawn off the interface thread from the document as it is now.
             if let Some(tree) = self.core.documents.get(id).and_then(|document| document.records().ok().cloned()) {
                 let name = self.core.documents.get(id).map(|document| document.project_name().to_string()).unwrap_or_default();
-                lane.preview(tree, name, path.clone());
+                lane.preview(tree, name, target);
             }
         }
     }
@@ -620,7 +662,7 @@ impl Host {
     /// the one on show, taken as it is now.
     pub fn start_export(&mut self, kind: styk_core::export::jobs::Kind, destination: FileTarget) -> Result<(), String> {
         let (tree, name) = self.export_source()?;
-        let place = styk_core::export::jobs::Place { spawner: self.kept.spawner.clone(), files: self.kept.files.clone() };
+        let place = styk_core::export::jobs::Place { spawner: self.kept.spawner.clone(), files: self.kept.files.clone(), stage: self.kept.projects.clone() };
         self.export = Some(styk_core::export::jobs::Job::start(kind, tree, name, destination, place, self.progress.wake())?);
         Ok(())
     }
@@ -632,7 +674,9 @@ impl Host {
         let service = self.kept.video.clone().ok_or("video export is not available on this platform yet")?;
         let (tree, name) = self.export_source()?;
         let decoder = self.kept.audio_decoder.clone();
-        self.export = Some(styk_core::export::jobs::Job::start_video(video, tree, name, destination.path().to_path_buf(), service, decoder, self.kept.spawner.as_ref(), self.progress.wake())?);
+        // The encoder stages beside a path it writes; a provider's document would need a copy step the video service has not got yet.
+        let path = destination.path().ok_or("a video is exported to a file on this device for now")?.to_path_buf();
+        self.export = Some(styk_core::export::jobs::Job::start_video(video, tree, name, path, service, decoder, self.kept.spawner.as_ref(), self.progress.wake())?);
         Ok(())
     }
 

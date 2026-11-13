@@ -85,7 +85,7 @@ pub enum Edit {
     Open(bool),
     /// Choose a recording (a file picker when `path` is `None`) and add it on `track` (a new one when `None`) at `start`
     /// seconds (the playhead when `None`).
-    Import { path: Option<std::path::PathBuf>, track: Option<String>, start: Option<f64> },
+    Import { path: Option<styk_services::files::FileTarget>, track: Option<String>, start: Option<f64> },
     AddTrack,
     DeleteTrack { id: String },
     /// A track's name, volume (1 is 100 %), mute or solo; what is `None` stays.
