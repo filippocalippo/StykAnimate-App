@@ -3,6 +3,7 @@
 //! binary holds this one test.
 #![cfg(windows)]
 
+#[path = "support/mod.rs"]
 mod support;
 
 use std::sync::atomic::Ordering;

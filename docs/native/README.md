@@ -57,6 +57,7 @@ afterwards: the view model is the contract.
 ```sh
 cargo check --manifest-path engine/Cargo.toml -p styk-core                    # one crate
 cargo test --manifest-path engine/Cargo.toml -p styk-core                     # its tests (Node runs the JavaScript references)
+cargo test --manifest-path engine/Cargo.toml -p styk-core --test suite -- menus::   # one test file (tests/suite.rs lists them)
 cd engine && cargo xtask check                                                # generated catalogue, design data, effect metadata
 cargo check --manifest-path engine/Cargo.toml --target aarch64-linux-android -p styk-host   # Android (C code: the NDK's clang)
 npm run engine:test                                                           # the engine and the core together

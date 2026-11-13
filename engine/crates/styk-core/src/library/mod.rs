@@ -1,4 +1,4 @@
-//! The Library panel's My library (HO-049 to HO-073; the plan: `docs/native/plans/L1.md`).
+//! The Library panel's My library (HO-049 to HO-073; the plan: `docs/native/plans/L1.md` on the `native-next` branch).
 //!
 //! [`Panel`] owns what the panel shows and what it has asked for: the folder and its listing, search, the Show filter,
 //! the selection (an [`ItemId`]), the inline rename, the dialogs' drafts, the status line, the Preview background, the

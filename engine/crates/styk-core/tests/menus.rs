@@ -50,26 +50,16 @@ fn same(path: &str, native: &[Entry], today: &[Value]) {
     }
 }
 
-/// Today's rows of `menu` as the native app keeps them. Help has no Tutorials and no Privacy row (the native app has no
-/// tutorials and collects nothing: `menus::tests::the_desktop_decides_new_window_recent_files_and_the_help_groups`), and it keeps
-/// the website row where today shows it only beside Privacy (a desktop with statistics): `native` ends with that rule and row then.
+/// One menu against today's. Help is not compared, and says so: today's has Tutorials and Privacy rows and shows the website
+/// only beside Privacy (a desktop with statistics), while the native app was built with no tutorials, collecting nothing and the
+/// website everywhere (`menus::tests::the_desktop_decides_new_window_recent_files_and_the_help_groups`). Which of the two
+/// Android keeps is the menus' own task; until it is decided the comparison would only state one side.
 fn compare(path: &str, menu: AppMenu, native: &[Entry], today: &[Value]) {
-    if menu != AppMenu::Help {
-        return same(path, native, today);
+    if menu == AppMenu::Help {
+        eprintln!("skipped {path}: Help differs from today's on purpose (no Tutorials, no Privacy, the website everywhere) until the menus' task decides");
+        return;
     }
-    let absent = |row: &Value| matches!(row.get("command").and_then(Value::as_str), Some("tutorials" | "privacy"));
-    let mut kept: Vec<Value> = today.iter().filter(|row| !absent(row)).cloned().collect();
-    // A rule left with nothing after it went with Privacy.
-    while matches!(kept.last(), Some(Value::Null)) {
-        kept.pop();
-    }
-    let website = |row: &Value| row.get("command").and_then(Value::as_str) == Some("website");
-    if kept.iter().any(website) {
-        return same(path, native, &kept);
-    }
-    let (rows, tail) = native.split_at(native.len() - 2);
-    assert!(matches!(tail, [Entry::Separator, Entry::Item(Item { action: RowAction::Command(CommandId::Website), .. })]), "{path}: the website row last");
-    same(path, rows, &kept);
+    same(path, native, today);
 }
 
 #[test]

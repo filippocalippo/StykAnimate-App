@@ -42,7 +42,7 @@ Run what your change can affect, and say in your report what you ran and what it
 
 - `npm run check`: syntax, stylesheets, language files, the engine inventory and the size limit of `src/app.mjs`. `npm run lint`: mistakes such as an undefined name (no style rules). Both after any JavaScript change.
 - `npm test`: the unit tests, about three minutes. One file: `node --import ./tests/support/register-engine.mjs --test tests/<name>.test.mjs`.
-- `npm run engine:test`: the Rust tests. One crate: `cargo test --manifest-path engine/Cargo.toml -p styk-eval`. One test file of `styk-edit` or `styk-eval`: add `--test suite -- <file>::`.
+- `npm run engine:test`: the Rust tests. One crate: `cargo test --manifest-path engine/Cargo.toml -p styk-eval`. One test file of `styk-edit`, `styk-eval` or `styk-core`: add `--test suite -- <file>::`.
 - `npm run engine:build`: the engine into `src/engine/pkg/`. Needed before the app or the JavaScript tests can run, and again after any change under `engine/`.
 - `npm run test:browser -- <words>`: the browser tests whose file names contain a word, against a server it starts. Without words it runs all of them (about fifteen minutes).
 - `scripts/smoke-*.mjs`: the desktop app in a real window, for a change to saving, files, windows or exports.
@@ -50,7 +50,7 @@ Run what your change can affect, and say in your report what you ran and what it
 - `npm run perf -- run`: the app's speed, scenario by scenario, with where each one's time went (about four minutes; `--scenario`, `--workload` and `--env` narrow it to seconds). `npm run perf -- compare <before>` says what a change made better or worse beyond noise, and `npm run perf -- engine` measures the engine alone. `docs/PERFORMANCE.md`.
 - `npm run stats`: what real people experience with a release, from the app's anonymous statistics: the four promises (work is safe, the editor stays responsive, old files open, no crashes), what needs attention with a brief for an agent, and responsiveness by scene size and machine (`docs/STATISTICS.md`). It needs the read-only key in `STYK_STATS_KEY`, which is never written into the repository. Read it before choosing what to fix or optimise, and after a release to confirm that a fix reached people.
 
-The Tests workflow runs the checks and unit tests on Linux and Windows for every pull request, the Rust tests on Linux when `engine/` or `tests/fixtures/` changed, and builds the browser version and a packaged Linux app. It is meant to finish in about five minutes for a change outside the engine and under ten for one inside it: a job that makes it slower needs a reason. It does not run the full browser suite or the desktop smoke scripts, which need a real GPU and a real window that the runners lack: run the ones your change affects on your own machine, and all of `npm run test:browser` before a release. Parity runs weekly and after an engine change reaches `main`.
+The Tests workflow runs the checks and unit tests on Linux and Windows for every pull request, the Rust tests on Linux when `engine/` or `tests/fixtures/` changed (the application core's in a job of their own, also when `src/` changed, since they hold the core to today's interface), and builds the browser version and a packaged Linux app. It is meant to finish in about five minutes for a change outside the engine and under ten for one inside it: a job that makes it slower needs a reason. It does not run the full browser suite or the desktop smoke scripts, which need a real GPU and a real window that the runners lack: run the ones your change affects on your own machine, and all of `npm run test:browser` before a release. Parity runs weekly and after an engine change reaches `main`.
 
 ## What the code will not tell you
 
@@ -62,7 +62,7 @@ The Tests workflow runs the checks and unit tests on Linux and Windows for every
 - **`src/app.mjs` wires the app together and is already too large.** A feature goes in its own module that `app.mjs` calls; `npm run check` fails when the file grows.
 - **Moving lines in a file that holds interface text makes the message index stale.** `npm run check` says so; `npm run locales:build` regenerates it.
 - **A new source module needs a row in `engine/inventory.tsv`** (`node scripts/engine-inventory.mjs --render` rewrites the document from it).
-- **A new Rust test file in `styk-edit` or `styk-eval` is added to `tests/suite.rs`.** A test there fails for a file that is listed nowhere.
+- **A new Rust test file in `styk-edit`, `styk-eval` or `styk-core` is added to `tests/suite.rs`.** A test there fails for a file that is listed nowhere.
 - **Launching the app from a script.** Set `STYK_BACKGROUND_WINDOW=1` so the window opens off-screen without focus, and set `STYK_USER_DATA_DIR` and `STYK_LIBRARY_DIR` to new scratch folders, as the smoke scripts do. A packaged app otherwise opens the settings, library and recovery files of whoever is at the computer.
 - **Windows and Linux both ship.** A change is done when it works on both. Use the locked dependencies (`npm ci`) and the versions the workflows pin (`rust-toolchain.toml`, Node and Python in `.github/workflows/`); upgrading one is its own change.
 

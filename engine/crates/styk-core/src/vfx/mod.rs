@@ -1,4 +1,4 @@
-//! VFX panel owner and its plain view messages. See `docs/native/vfx.md` for the view contract.
+//! VFX panel owner and its plain view messages. The effects themselves: `docs/engine/vfx.md`.
 #[cfg(feature = "engine")]
 mod contexts;
 #[cfg(feature = "engine")]

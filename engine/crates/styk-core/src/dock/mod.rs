@@ -1,4 +1,4 @@
-//! The docked main window: what the views draw and what they send (`docs/native/docking-views.md`).
+//! The docked main window: what the views draw and what they send (`docs/native/docking-views.md` on the `native-next` branch).
 //!
 //! `styk_core::layout` owns placement: the arrangement, the operations, the solver, the drop zones and the history. This
 //! module holds what a window adds to it and no view may decide: which workspace's arrangement shows, the solution for the

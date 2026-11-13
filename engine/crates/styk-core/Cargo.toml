@@ -5,6 +5,8 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
+# The integration tests are the binaries named below (tests/suite.rs holds all but those that need a process to themselves).
+autotests = false
 
 [[example]]
 name = "release_dev_route"
@@ -53,6 +55,45 @@ styk-export = { path = "../styk-export" }
 sha2 = "0.10"
 styk-formats = { path = "../styk-formats" }
 zstd = "0.13"
+# A compressed Pivot generated in a test (native_admission) and the Pivot codec a text figure is exported through (text_figure_saves).
+miniz_oxide = { version = "0.9", default-features = false }
+styk-piv = { path = "../styk-piv" }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[[test]]
+name = "allocator_drag_counted"
+path = "tests/allocator_drag_counted.rs"
+
+[[test]]
+name = "allocator_drag_system"
+path = "tests/allocator_drag_system.rs"
+
+[[test]]
+name = "audio_alloc"
+path = "tests/audio_alloc.rs"
+
+[[test]]
+name = "audio_teardown"
+path = "tests/audio_teardown.rs"
+
+[[test]]
+name = "documents_host"
+path = "tests/documents_host.rs"
+
+[[test]]
+name = "documents_memory"
+path = "tests/documents_memory.rs"
+
+[[test]]
+name = "library"
+path = "tests/library.rs"
+
+[[test]]
+name = "native_admission"
+path = "tests/native_admission.rs"

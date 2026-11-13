@@ -10,6 +10,7 @@
 //! The capture's `oldVersusOld` lists the fields that differed between two runs of today's app on the same events; only
 //! those may differ here.
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::{Pose, hashes, save_and_reopen_document, settle};

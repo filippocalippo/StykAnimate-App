@@ -1050,6 +1050,38 @@ mod close_wiring_regression {
             assert!(core.recovery().closing().is_some(), "a failed or cancelled save must allow a fresh quit");
         }
     }
+    /// A save of a document opening would refuse, where nothing mends what it refuses, fails with the engine's reason and
+    /// writes nothing: the file on disk stays as it was (the engine refuses such a save; it never writes it with a warning).
+    #[test]
+    fn a_save_opening_would_refuse_fails_and_leaves_the_file() {
+        // The engine's own case (`styk-engine/tests/save_openable.rs`): a movieclip whose retained scene has a layer timeline
+        // with a broken counter.
+        fn at<'a>(value: &'a mut Value, key: &str) -> &'a mut Value { value.make_obj().unwrap().get_mut(key).unwrap() }
+        let document = styk_doc::json::parse(include_bytes!("../../../../tests/edit/sheet-movieclip.document.json")).unwrap();
+        let state = r#"{"layerTimeline":true,"propertyChannels":true,"tick":0,"frameIndex":0,"selectedUid":null,"selectedUids":[],"selectedJoint":-1,"activeLayerId":"layer-1","nextFrameIdentity":100,"nextUid":60}"#;
+        let mut session = styk_edit::session::Session::start(document, state).unwrap();
+        let view = r#"{"tick":0,"frameIndex":0,"selectedUid":1,"selectedUids":[1],"selectedJoint":-1,"activeLayerId":"layer-1","draws":[],"drawPool":false}"#;
+        let answer = styk_doc::json::parse(session.call("createMovieclip", r#"[{"start":0,"end":3}]"#, view).as_bytes()).unwrap();
+        assert_eq!(answer.get("status").and_then(Value::as_str), Some("ok"), "{answer:?}");
+        let mut tree = session.report().clone();
+        let figures = at(&mut tree, "figure_types").make_arr().unwrap();
+        let clip = figures.iter_mut().filter(|figure| figure.path(&["_styk", "movieclip"]).is_some()).last().unwrap();
+        let source = at(at(at(at(at(at(clip, "_styk"), "movieclip"), "document"), "_styk"), "movieclipSource"), "document");
+        at(at(source, "_styk"), "layerSheet").make_obj().unwrap().set("nextId", Value::Num(0.0));
+
+        let files = Arc::new(MemoryFiles::default());
+        let target = FileTarget::new("Project.styk");
+        files.put(target.clone(), Arc::from(b"previous complete file".as_slice()));
+        let options = HostOptions {
+            engine: Engine::new(|| 0.0, styk_engine::Budgets::for_device(None)), spawner: Arc::new(ManualSpawner::default()), files: files.clone(),
+            startup: styk_doc::json::parse(include_bytes!("../../../../tests/edit/startup.document.json")).unwrap(), clock: Arc::new(|| 0.0), notify: Arc::new(|| {}),
+        };
+        let work = Work { id: JobId(1), cancel: Cancel::new(), input: Input::Save { snapshot: Box::new(move || tree), name: "Project".into(), original_first: false, target: target.clone() } };
+        let reply = execute(&options, work);
+        assert!(matches!(&reply.result, Err(HostError::Save(error)) if matches!(&**error, SaveError::Refused(key) if key.starts_with("errors.layerSheet."))), "{:?}", reply.result.as_ref().err());
+        assert_eq!(&*files.get(&target).unwrap(), b"previous complete file", "nothing replaced the file");
+    }
+
     #[test]
     fn stale_response_retires_the_invalid_prompt_and_allows_a_fresh_quit() {
         let mut core = saving_core(Arc::new(MemoryFiles::default()), Arc::new(|| {}));

@@ -1,7 +1,7 @@
 //! How the operating system smooths text: whether, with ClearType (subpixel) or grayscale, in which order the
 //! display's subpixels run, and the contrast and gamma the person configured.
 //!
-//! The text stack draws text as the browser does (`docs/native/typography.md`, section 6), and the precedence is
+//! The text stack draws text as the browser does (`docs/native/typography.md` on the `native-next` branch, section 6), and the precedence is
 //! Chromium's (`ui/gfx/font_render_params_win.cc`, `font_util_win.cc`):
 //!
 //! - font smoothing off (`SPI_GETFONTSMOOTHING`): text is drawn **aliased**, without antialiasing;

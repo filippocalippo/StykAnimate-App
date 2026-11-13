@@ -1,6 +1,6 @@
 //! Carrying an Electron user's data over to the native app, once, on its first start with a data folder.
 //!
-//! The native stores read the Electron app's own formats where they keep them (`docs/native/storage-replacement.md`):
+//! The native stores read the Electron app's own formats where they keep them (`docs/native/storage-replacement.md` on the `native-next` branch):
 //! settings import `editor-settings.json`, the effect presets are `vfx-presets.json`, the project list is
 //! `project-library/projects.json` with its pictures, recovery copies are `recovery.styk` and `recovery.json` (and
 //! `recovery-<id>.*` for a named slot). So carrying over is placing those files where the native stores look, never

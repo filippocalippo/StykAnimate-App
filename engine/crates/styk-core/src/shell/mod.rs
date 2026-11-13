@@ -1,4 +1,4 @@
-//! The shell's logic: the top band and what it does (`docs/native/shell-band.md`).
+//! The shell's logic: the top band and what it does (`docs/native/shell-band.md` on the `native-next` branch).
 //!
 //! The band shows the open projects as tabs, the workspace switch, history, Save and Export, and a session's buttons.
 //! Everything it decides is here, tested without a window: the rules for changing workspace ([`workspace`]), what the

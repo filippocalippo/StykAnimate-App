@@ -2,6 +2,7 @@
 //! stays the longest, with the cache's decode lock and everything else it owns), and every call the interface makes still returns
 //! at once: prepare (a newer request replacing the one running), poll, stop, scrub, play, reading, the counters, and closing.
 
+#[path = "support/mod.rs"]
 mod support;
 
 use std::time::{Duration, Instant};

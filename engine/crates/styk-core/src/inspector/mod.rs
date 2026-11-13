@@ -1,4 +1,4 @@
-//! The Properties panel's logic (the reference slice of `docs/native/patterns.md`).
+//! The Properties panel's logic (the reference slice of `docs/native/patterns.md` on the `native-next` branch).
 //!
 //! - [`model`]: the view model, one descriptor per context, plain data the interface draws with a generic kit.
 //! - [`contexts`]: builds it from the session's cheap typed reads, the view state and ready facts (a port of

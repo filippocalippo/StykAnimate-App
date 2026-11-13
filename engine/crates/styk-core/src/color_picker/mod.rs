@@ -1,6 +1,6 @@
 //! The colour picker's logic (`src/color-picker.mjs`, `src/color-palette.mjs`; inventory IN-058 to IN-069).
 //!
-//! The work is split with the Properties panel, which owns the paint (`docs/native/plans/B1-inspector-rest.md`):
+//! The work is split with the Properties panel, which owns the paint (`docs/native/plans/B1-inspector-rest.md` on the `native-next` branch):
 //! - [`crate::inspector::paint`] (B1): the paint model and the gradient draft ([`Draft`]); `inspector::Panel::picker`
 //!   is the open request (its id, target, starting paint, `gradients`, `alpha`, the last commit's refusal), and
 //!   `inspector::PaintEvent::Commit`/`Close` apply a chosen paint as one session command (one history entry, with

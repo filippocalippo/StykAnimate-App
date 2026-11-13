@@ -15,6 +15,7 @@ use styk_services::audio::{AudioDecoder, AudioError, HostClock};
 use styk_services::Cancel;
 
 
+#[path = "support/mod.rs"]
 mod support;
 use support::audio::*;
 

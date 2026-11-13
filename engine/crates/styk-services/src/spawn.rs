@@ -1,7 +1,7 @@
 //! Starting named background tasks, as a service.
 //!
 //! Portable code never calls `std::thread::spawn`: a browser build has no such call, and its workers start asynchronously and can
-//! fail (`docs/native/web.md`, constraint 2). It asks a [`Spawner`] for a named task that runs a closure. The platform implements
+//! fail (`docs/native/web.md` on the `native-next` branch, constraint 2). It asks a [`Spawner`] for a named task that runs a closure. The platform implements
 //! it with a thread (`styk-platform`); a test uses [`ManualSpawner`], which holds the jobs until the test runs them. The drawing
 //! worker starts through it, and so will the frame worker pool.
 

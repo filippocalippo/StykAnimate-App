@@ -1,4 +1,4 @@
-//! What the Library panel's views show: plain data, no engine type, no finished text (`docs/native/plans/L1.md`).
+//! What the Library panel's views show: plain data, no engine type, no finished text (`docs/native/plans/L1.md` on the `native-next` branch).
 //!
 //! The core builds a [`Model`] from the panel's state; `styk-ui` draws it and sends [`super::Event`]s and registry
 //! commands. Every rule a view would otherwise apply (which cards show, the tab stop, the hint under a card, which

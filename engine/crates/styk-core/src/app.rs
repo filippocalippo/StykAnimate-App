@@ -79,7 +79,7 @@ pub struct Core {
     vfx_drag: Option<u32>,
     settings_mode_pending: bool,
     recovery: crate::recovery::Panel,
-    /// The docked window's arrangement, gestures and saves (`docs/native/docking-views.md`).
+    /// The docked window's arrangement, gestures and saves (`docs/native/docking-views.md` on the `native-next` branch).
     dock: crate::dock::Dock,
     /// The colour picker's popover and the palettes every picker shares (`styk_core::color_picker`).
     color_picker: crate::color_picker::Picker,
@@ -94,7 +94,7 @@ pub struct Core {
     /// The eyedropper's sample on its way: the picker's request and the worker's answer.
     eyedrop: Option<(u64, std::sync::mpsc::Receiver<Result<[u8; 3], String>>)>,
     palette_saved: u64,
-    /// The Library panel's My library (`docs/native/plans/L1.md`).
+    /// The Library panel's My library (`docs/native/plans/L1.md` on the `native-next` branch).
     library: crate::library::Panel,
     /// `QuitReady` waits for the Library's write in flight (`docs/native/recovery.md`).
     library_quit_held: bool,

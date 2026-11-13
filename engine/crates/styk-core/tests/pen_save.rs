@@ -4,6 +4,7 @@
 //! on the layer it was drawn on.
 //! (The comparison with today's app on the same events is `pen_parity.rs`; this one needs no capture.)
 
+#[path = "common/mod.rs"]
 mod common;
 
 use common::{Pose, hashes, save_and_reopen_document, settle};
