@@ -1,0 +1,1260 @@
+{
+ "recordedFrom": "6ae56bdb03cfd2a981b36877a77bf11fa457f7a1",
+ "recorder": "node v24.11.0, zlib 1.3.1-470d3a2",
+ "cases": [
+  {
+   "name": "rig",
+   "filename": "rig.nodes",
+   "input": {
+    "file": "inputs/rig.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "rig.nodes",
+    "documentBytes": 220,
+    "document": "documents/rig.json"
+   }
+  },
+  {
+   "name": "broken-figure",
+   "filename": "broken.nodes",
+   "input": {
+    "file": "inputs/broken-figure.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "TRUNCATED",
+    "message": "Servono 4 byte; ne restano 1.",
+    "offset": 29,
+    "path": ""
+   }
+  },
+  {
+   "name": "synthetic-project",
+   "filename": "synthetic.stknds",
+   "input": {
+    "file": "inputs/synthetic-project.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "synthetic.stknds",
+    "documentBytes": 7054,
+    "document": "documents/synthetic-project.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "legacy-project",
+   "filename": "legacy.stknds",
+   "input": {
+    "file": "inputs/legacy-project.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "legacy.stknds",
+    "documentBytes": 3928,
+    "document": "documents/legacy-project.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "known-figure",
+   "filename": "known.nodes",
+   "input": {
+    "file": "inputs/known-figure.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "known.nodes",
+    "documentBytes": 560,
+    "document": "documents/known-figure.json"
+   }
+  },
+  {
+   "name": "future-figure-500-200",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-500-200.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "future.nodes",
+    "documentBytes": 560,
+    "document": "documents/future-figure-500-200.json"
+   }
+  },
+  {
+   "name": "future-figure-500-200-gzip",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-500-200-gzip.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "future.nodes",
+    "documentBytes": 560,
+    "document": "documents/future-figure-500-200-gzip.json"
+   }
+  },
+  {
+   "name": "future-figure-434-120",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-434-120.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "future.nodes",
+    "documentBytes": 560,
+    "document": "documents/future-figure-434-120.json"
+   }
+  },
+  {
+   "name": "future-figure-434-120-gzip",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-434-120-gzip.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "future.nodes",
+    "documentBytes": 560,
+    "document": "documents/future-figure-434-120-gzip.json"
+   }
+  },
+  {
+   "name": "future-figure-431-118",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-431-118.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "future.nodes",
+    "documentBytes": 560,
+    "document": "documents/future-figure-431-118.json"
+   }
+  },
+  {
+   "name": "future-figure-431-118-gzip",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-431-118-gzip.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "future.nodes",
+    "documentBytes": 560,
+    "document": "documents/future-figure-431-118-gzip.json"
+   }
+  },
+  {
+   "name": "future-figure-2147483647-2147483647",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-2147483647-2147483647.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "future.nodes",
+    "documentBytes": 560,
+    "document": "documents/future-figure-2147483647-2147483647.json"
+   }
+  },
+  {
+   "name": "future-figure-2147483647-2147483647-gzip",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-2147483647-2147483647-gzip.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "future.nodes",
+    "documentBytes": 560,
+    "document": "documents/future-figure-2147483647-2147483647-gzip.json"
+   }
+  },
+  {
+   "name": "latest-project",
+   "filename": "future.stknds",
+   "input": {
+    "file": "inputs/latest-project.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "future.stknds",
+    "documentBytes": 8702,
+    "document": "documents/latest-project.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "future-project-gzip",
+   "filename": "future.stknds",
+   "input": {
+    "file": "inputs/future-project-gzip.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "future.stknds",
+    "documentBytes": 8702,
+    "document": "documents/future-project-gzip.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "future-project",
+   "filename": "future.stknds",
+   "input": {
+    "file": "inputs/future-project.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "future.stknds",
+    "documentBytes": 8702,
+    "document": "documents/future-project.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "clip",
+   "filename": "future.nodemc",
+   "input": {
+    "file": "inputs/clip.bin"
+   },
+   "result": {
+    "kind": "stykmov",
+    "filename": "future.nodemc",
+    "documentBytes": 778,
+    "document": "documents/clip.json"
+   }
+  },
+  {
+   "name": "future-clip-gzip",
+   "filename": "future.nodemc",
+   "input": {
+    "file": "inputs/future-clip-gzip.bin"
+   },
+   "result": {
+    "kind": "stykmov",
+    "filename": "future.nodemc",
+    "documentBytes": 778,
+    "document": "documents/future-clip-gzip.json"
+   }
+  },
+  {
+   "name": "future-clip",
+   "filename": "future.nodemc",
+   "input": {
+    "file": "inputs/future-clip.bin"
+   },
+   "result": {
+    "kind": "stykmov",
+    "filename": "future.nodemc",
+    "documentBytes": 778,
+    "document": "documents/future-clip.json"
+   }
+  },
+  {
+   "name": "mixed-project",
+   "filename": "mixed.stknds",
+   "input": {
+    "file": "inputs/mixed-project.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "mixed.stknds",
+    "documentBytes": 8702,
+    "document": "documents/mixed-project.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "future-project-truncated",
+   "filename": "future.stknds",
+   "input": {
+    "file": "inputs/future-project-truncated.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "TRUNCATED",
+    "message": "Need 4 bytes at 4347; 3 remain.",
+    "offset": 4347,
+    "path": ""
+   }
+  },
+  {
+   "name": "future-project-trailing",
+   "filename": "future.stknds",
+   "input": {
+    "file": "inputs/future-project-trailing.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "TRAILING_PROJECT_BYTES",
+    "message": "1 bytes remain after the version-conditioned trailer. Refusing a potentially misaligned parse.",
+    "offset": 4351,
+    "path": "trailer"
+   }
+  },
+  {
+   "name": "future-project-bad-count",
+   "filename": "future.stknds",
+   "input": {
+    "file": "inputs/future-project-bad-count.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "COUNT_LIMIT",
+    "message": "figureLibrary: 2147483647 outside 0..20000.",
+    "offset": 177,
+    "path": "figureLibrary"
+   }
+  },
+  {
+   "name": "future-project-bad-reference",
+   "filename": "future.stknds",
+   "input": {
+    "file": "inputs/future-project-bad-reference.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "BAD_ASSET_REFERENCE",
+    "message": "Type 0 asset 999999 does not exist.",
+    "offset": 3044,
+    "path": "instance"
+   }
+  },
+  {
+   "name": "future-figure-bad-node",
+   "filename": "future.nodes",
+   "input": {
+    "file": "inputs/future-figure-bad-node.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "UNKNOWN_NODE_TYPE",
+    "message": "Tipo nodo sconosciuto: 99.",
+    "offset": 16,
+    "path": ""
+   }
+  },
+  {
+   "name": "future-clip-trailing",
+   "filename": "future.nodemc",
+   "input": {
+    "file": "inputs/future-clip-trailing.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "TRAILING_MOVIECLIP_BYTES",
+    "message": "1 unexplained bytes after the movie clip.",
+    "offset": 389,
+    "path": ""
+   }
+  },
+  {
+   "name": "legacy-figure-le",
+   "filename": "legacy.nodes",
+   "input": {
+    "file": "inputs/legacy-figure-le.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "legacy.nodes",
+    "documentBytes": 220,
+    "document": "documents/legacy-figure-le.json"
+   }
+  },
+  {
+   "name": "legacy-figure-zlib-prefix",
+   "filename": "legacy.nodes",
+   "input": {
+    "file": "inputs/legacy-figure-zlib-prefix.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "legacy.nodes",
+    "documentBytes": 220,
+    "document": "documents/legacy-figure-zlib-prefix.json"
+   }
+  },
+  {
+   "name": "figure-zlib",
+   "filename": "zlib.nodes",
+   "input": {
+    "file": "inputs/figure-zlib.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "zlib.nodes",
+    "documentBytes": 560,
+    "document": "documents/figure-zlib.json"
+   }
+  },
+  {
+   "name": "figure-gzip-trailing",
+   "filename": "trailing.nodes",
+   "input": {
+    "file": "inputs/figure-gzip-trailing.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "UNKNOWN_NODE_TYPE",
+    "message": "Tipo nodo sconosciuto: -64.",
+    "offset": 16,
+    "path": ""
+   }
+  },
+  {
+   "name": "figure-trailing-bytes",
+   "filename": "trailing.nodes",
+   "input": {
+    "file": "inputs/figure-trailing-bytes.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "TRAILING_FIGURE_BYTES",
+    "message": "Standalone figure has unexplained trailing bytes.",
+    "offset": 280,
+    "path": ""
+   }
+  },
+  {
+   "name": "figure-as-project",
+   "filename": "figure.stknds",
+   "input": {
+    "file": "inputs/figure-as-project.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "COUNT_LIMIT",
+    "message": "project.name.byteLength: 1065353216 outside 0..1048576.",
+    "offset": 8,
+    "path": "project.name.byteLength"
+   }
+  },
+  {
+   "name": "project-as-figure",
+   "filename": "project.nodes",
+   "input": {
+    "file": "inputs/project-as-figure.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "UNKNOWN_NODE_TYPE",
+    "message": "Tipo nodo sconosciuto: 101.",
+    "offset": 16,
+    "path": ""
+   }
+  },
+  {
+   "name": "figure-chain-1024",
+   "filename": "deep.nodes",
+   "input": {
+    "file": "inputs/figure-chain-1024.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "DEPTH_LIMIT",
+    "message": "Gerarchia troppo profonda.",
+    "offset": 50237,
+    "path": ""
+   }
+  },
+  {
+   "name": "figure-chain-1000",
+   "filename": "chain.nodes",
+   "input": {
+    "file": "inputs/figure-chain-1000.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "chain.nodes",
+    "documentBytes": 98024,
+    "document": "documents/figure-chain-1000.json"
+   }
+  },
+  {
+   "name": "empty-figure",
+   "filename": "empty.nodes",
+   "input": {
+    "file": "inputs/empty-figure.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "TRUNCATED",
+    "message": "Servono 4 byte; ne restano 0.",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "empty-project",
+   "filename": "empty.stknds",
+   "input": {
+    "file": "inputs/empty-project.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "TRUNCATED",
+    "message": "Need 4 bytes at 0; 0 remain.",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "empty-clip",
+   "filename": "empty.nodemc",
+   "input": {
+    "file": "inputs/empty-clip.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "TRUNCATED",
+    "message": "Need 4 bytes at 0; 0 remain.",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "figure-child-count-huge",
+   "filename": "huge.nodes",
+   "input": {
+    "file": "inputs/figure-child-count-huge.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "COUNT_LIMIT",
+    "message": "Conteggio 2147483647 fuori intervallo 0–10000.",
+    "offset": 57,
+    "path": ""
+   }
+  },
+  {
+   "name": "project-prefix-gzip",
+   "filename": "prefixed.stknds",
+   "input": {
+    "file": "inputs/project-prefix-gzip.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "prefixed.stknds",
+    "documentBytes": 7054,
+    "document": "documents/project-prefix-gzip.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "project-prefix-not-gzip",
+   "filename": "prefixed.stknds",
+   "input": {
+    "file": "inputs/project-prefix-not-gzip.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "BAD_CONTAINER",
+    "message": "The 9-byte project prefix must be followed by gzip.",
+    "offset": 9,
+    "path": ""
+   }
+  },
+  {
+   "name": "project-gzip-corrupt",
+   "filename": "corrupt.stknds",
+   "input": {
+    "file": "inputs/project-gzip-corrupt.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "DECOMPRESSION_FAILED",
+    "message": "incorrect data check",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "project-gzip-truncated",
+   "filename": "truncated.stknds",
+   "input": {
+    "file": "inputs/project-gzip-truncated.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "DECOMPRESSION_FAILED",
+    "message": "unexpected end of file",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "project-gzip-garbage",
+   "filename": "garbage.stknds",
+   "input": {
+    "file": "inputs/project-gzip-garbage.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "DECOMPRESSION_FAILED",
+    "message": "incorrect header check",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "project-gzip-two-members",
+   "filename": "members.stknds",
+   "input": {
+    "file": "inputs/project-gzip-two-members.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "members.stknds",
+    "documentBytes": 7054,
+    "document": "documents/project-gzip-two-members.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "project-sprite-pixel-limit",
+   "filename": "pixels.stknds",
+   "input": {
+    "file": "inputs/project-sprite-pixel-limit.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "PIXEL_LIMIT",
+    "message": "Sprite exceeds pixel limit.",
+    "offset": 518,
+    "path": ""
+   }
+  },
+  {
+   "name": "project-frame-count-limit",
+   "filename": "frames.stknds",
+   "input": {
+    "file": "inputs/project-frame-count-limit.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "COUNT_LIMIT",
+    "message": "mainTimeline.frames: 100001 outside 0..100000.",
+    "offset": 2342,
+    "path": "mainTimeline.frames"
+   }
+  },
+  {
+   "name": "clip-thumbnail-limit",
+   "filename": "thumbs.nodemc",
+   "input": {
+    "file": "inputs/clip-thumbnail-limit.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "THUMBNAIL_LIMIT",
+    "message": "Movie-clip thumbnails exceed the byte budget.",
+    "offset": 54,
+    "path": ""
+   }
+  },
+  {
+   "name": "figure-gzip-bomb",
+   "filename": "bomb.nodes",
+   "input": {
+    "file": "inputs/figure-gzip-bomb.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "BAD_NODE_ID",
+    "message": "Indice nodo non valido.",
+    "offset": 17,
+    "path": ""
+   }
+  },
+  {
+   "name": "figure-input-limit",
+   "filename": "big.nodes",
+   "input": {
+    "zeros": 33554433
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "INPUT_LIMIT",
+    "message": "Figure exceeds the input budget.",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "project-input-limit",
+   "filename": "big.stknds",
+   "input": {
+    "zeros": 268435457
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "INPUT_LIMIT",
+    "message": "Input exceeds the 268435456-byte limit.",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "zip-input-limit",
+   "filename": "big.zip",
+   "input": {
+    "zeros": 33554433
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_SIZE",
+    "message": "Archivio oltre 32 MiB.",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-listing",
+   "filename": "assets.zip",
+   "input": {
+    "file": "inputs/archive-listing.bin"
+   },
+   "result": {
+    "kind": "sticknodes-archive",
+    "filename": "assets.zip",
+    "entries": [
+     {
+      "index": 0,
+      "name": "figures/rig.nodes",
+      "bytes": 110
+     },
+     {
+      "index": 1,
+      "name": "clips/walk.NODEMC",
+      "bytes": 389
+     },
+     {
+      "index": 2,
+      "name": "Synthetic Project.stknds",
+      "bytes": 3527
+     },
+     {
+      "index": 3,
+      "name": "legacy.stknds",
+      "bytes": 1964
+     }
+    ]
+   }
+  },
+  {
+   "name": "archive-entry-0",
+   "filename": "assets.zip",
+   "entryIndex": 0,
+   "input": {
+    "file": "inputs/archive-entry-0.bin"
+   },
+   "result": {
+    "kind": "stkz",
+    "filename": "figures/rig.nodes",
+    "documentBytes": 220,
+    "document": "documents/archive-entry-0.json"
+   }
+  },
+  {
+   "name": "archive-entry-1",
+   "filename": "assets.zip",
+   "entryIndex": 1,
+   "input": {
+    "file": "inputs/archive-entry-1.bin"
+   },
+   "result": {
+    "kind": "stykmov",
+    "filename": "clips/walk.NODEMC",
+    "documentBytes": 778,
+    "document": "documents/archive-entry-1.json"
+   }
+  },
+  {
+   "name": "archive-entry-2",
+   "filename": "assets.zip",
+   "entryIndex": 2,
+   "input": {
+    "file": "inputs/archive-entry-2.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "Synthetic Project.stknds",
+    "documentBytes": 7054,
+    "document": "documents/archive-entry-2.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "archive-entry-3",
+   "filename": "assets.zip",
+   "entryIndex": 3,
+   "input": {
+    "file": "inputs/archive-entry-3.bin"
+   },
+   "result": {
+    "kind": "styk",
+    "filename": "legacy.stknds",
+    "documentBytes": 3928,
+    "document": "documents/archive-entry-3.json"
+   },
+   "glyphs": {
+    "32": true,
+    "38": true,
+    "60": true,
+    "62": true,
+    "67": true,
+    "97": true,
+    "99": true,
+    "101": true,
+    "104": true,
+    "105": true,
+    "112": true,
+    "114": true,
+    "115": true,
+    "116": true,
+    "233": true,
+    "12371": false,
+    "12385": false,
+    "12395": false,
+    "12399": false,
+    "12435": false
+   }
+  },
+  {
+   "name": "archive-entry-out-of-range",
+   "filename": "assets.zip",
+   "entryIndex": 4,
+   "input": {
+    "file": "inputs/archive-entry-out-of-range.bin"
+   },
+   "refusal": {
+    "name": "Error",
+    "message": "Choose a valid ZIP asset.",
+    "messageKey": "errors.adapter.chooseAValidZipAsset",
+    "messageParams": {}
+   }
+  },
+  {
+   "name": "archive-by-signature",
+   "filename": "assets.bin",
+   "input": {
+    "file": "inputs/archive-by-signature.bin"
+   },
+   "result": {
+    "kind": "sticknodes-archive",
+    "filename": "assets.bin",
+    "entries": [
+     {
+      "index": 0,
+      "name": "figures/rig.nodes",
+      "bytes": 110
+     },
+     {
+      "index": 1,
+      "name": "clips/walk.NODEMC",
+      "bytes": 389
+     },
+     {
+      "index": 2,
+      "name": "Synthetic Project.stknds",
+      "bytes": 3527
+     },
+     {
+      "index": 3,
+      "name": "legacy.stknds",
+      "bytes": 1964
+     }
+    ]
+   }
+  },
+  {
+   "name": "archive-empty",
+   "filename": "nothing.zip",
+   "input": {
+    "file": "inputs/archive-empty.bin"
+   },
+   "refusal": {
+    "name": "Error",
+    "message": "The ZIP contains no Stick Nodes figures, movie clips or projects.",
+    "messageKey": "errors.adapter.theZipContainsNoStickNodesFiguresMovie",
+    "messageParams": {}
+   }
+  },
+  {
+   "name": "archive-nested",
+   "filename": "outer.zip",
+   "entryIndex": 0,
+   "input": {
+    "file": "inputs/archive-nested.bin"
+   },
+   "result": {
+    "kind": "sticknodes-archive",
+    "filename": "inner.nodes",
+    "entries": [
+     {
+      "index": 0,
+      "name": "deep.nodes",
+      "bytes": 110
+     }
+    ]
+   }
+  },
+  {
+   "name": "archive-bad-crc",
+   "filename": "crc.zip",
+   "input": {
+    "file": "inputs/archive-bad-crc.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_INTEGRITY",
+    "message": "Controllo CRC/dimensione fallito: rig.nodes",
+    "offset": 39,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-bad-size",
+   "filename": "size.zip",
+   "input": {
+    "file": "inputs/archive-bad-size.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "DECOMPRESSION_FAILED",
+    "message": "Cannot create a Buffer larger than 10 bytes",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-unsafe-path",
+   "filename": "unsafe.zip",
+   "input": {
+    "file": "inputs/archive-unsafe-path.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_UNSAFE_PATH",
+    "message": "Percorso ZIP non sicuro.",
+    "offset": 87,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-backslash-path",
+   "filename": "unsafe.zip",
+   "input": {
+    "file": "inputs/archive-backslash-path.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_UNSAFE_PATH",
+    "message": "Percorso ZIP non sicuro.",
+    "offset": 86,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-drive-path",
+   "filename": "unsafe.zip",
+   "input": {
+    "file": "inputs/archive-drive-path.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_UNSAFE_PATH",
+    "message": "Percorso ZIP non sicuro.",
+    "offset": 86,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-duplicate",
+   "filename": "duplicate.zip",
+   "input": {
+    "file": "inputs/archive-duplicate.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_DUPLICATE",
+    "message": "Nome duplicato nello ZIP.",
+    "offset": 223,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-encrypted",
+   "filename": "encrypted.zip",
+   "input": {
+    "file": "inputs/archive-encrypted.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_ENCRYPTED",
+    "message": "Archivio cifrato non supportato.",
+    "offset": 84,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-method",
+   "filename": "method.zip",
+   "input": {
+    "file": "inputs/archive-method.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_METHOD",
+    "message": "Metodo ZIP 12 non supportato.",
+    "offset": 149,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-not-zip",
+   "filename": "project.zip",
+   "input": {
+    "file": "inputs/archive-not-zip.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_DIRECTORY",
+    "message": "Directory ZIP non trovata.",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-truncated",
+   "filename": "truncated.zip",
+   "input": {
+    "file": "inputs/archive-truncated.bin"
+   },
+   "refusal": {
+    "name": "DecodeError",
+    "code": "ZIP_DIRECTORY",
+    "message": "Directory ZIP non trovata.",
+    "offset": 0,
+    "path": ""
+   }
+  },
+  {
+   "name": "archive-utf8-names",
+   "filename": "names.zip",
+   "input": {
+    "file": "inputs/archive-utf8-names.bin"
+   },
+   "result": {
+    "kind": "sticknodes-archive",
+    "filename": "names.zip",
+    "entries": [
+     {
+      "index": 0,
+      "name": "ﬁgure é.nodes",
+      "bytes": 110
+     },
+     {
+      "index": 1,
+      "name": "bad-ÿ.nodes",
+      "bytes": 110
+     }
+    ]
+   }
+  }
+ ]
+}

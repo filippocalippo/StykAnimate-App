@@ -488,17 +488,17 @@ src/stats/problems.mjs	app	-	stays	statistics
 src/stats/schema.mjs	app	-	stays	statistics
 src/stats/session.mjs	app	-	stays	statistics
 src/stats/stack.mjs	app	-	stays	statistics
-src/sticknodes/adapter.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/archive.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/binary.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/decoder.mjs	engine	styk-formats::sticknodes	js	
+src/sticknodes/adapter.mjs	engine	styk-sticknodes	ported	Rust: styk-sticknodes (adapter.rs), equal to it on the recorded fixtures; the app still calls the JavaScript
+src/sticknodes/decoder/archive.mjs	engine	styk-sticknodes	ported	Rust: styk-sticknodes (archive.rs); crc32 is also used by drawing-png.mjs
+src/sticknodes/decoder/binary.mjs	engine	styk-sticknodes	ported	Rust: styk-sticknodes (binary.rs)
+src/sticknodes/decoder/decoder.mjs	engine	styk-sticknodes	ported	Rust: styk-sticknodes (nodes.rs, container.rs, inflate.rs over styk-zlib)
 src/sticknodes/decoder/geometry.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/png-browser.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/project-layout.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/project.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/renderer.mjs	engine	styk-formats::sticknodes	js	
+src/sticknodes/decoder/png-browser.mjs	engine	styk-sticknodes	ported	Rust: styk-sticknodes (png.rs, styk_zlib::compress_chromium: the same bytes); also used by drawing-png.mjs
+src/sticknodes/decoder/project-layout.mjs	engine	styk-sticknodes	ported	Rust: styk-sticknodes (layout.rs)
+src/sticknodes/decoder/project.mjs	engine	styk-sticknodes	ported	Rust: styk-sticknodes (project.rs)
+src/sticknodes/decoder/renderer.mjs	engine	styk-sticknodes	partial	Rust: layoutFigure (styk-sticknodes geometry.rs); renderSVG, the lab's preview, is not ported and nothing in the app calls it
 src/sticknodes/geometry.mjs	engine	styk-formats::sticknodes	partial	Rust: curved segments, shaped drawables, sprites (sticknodesSpriteAsset, sticknodes.rs); import still JS
-src/sticknodes/validation.mjs	engine	styk-formats::sticknodes	js	
+src/sticknodes/validation.mjs	engine	styk-edit::load	ported	Rust: validateSticknodesShape and validateSticknodesObject (styk-edit load/object.rs); pivot/model.mjs still calls the JavaScript
 src/structural-equality.mjs	engine	styk-eval	removed	deleted: the retained-geometry and tween caches that compared poses with it are gone (the session sends the groups that changed)
 src/studio-shell.mjs	ui	-	stays	
 src/support-center.mjs	app	-	stays	support, updates

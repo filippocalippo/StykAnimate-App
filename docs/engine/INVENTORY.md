@@ -12,14 +12,15 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | Rust owner | Modules | Source at start | js | partial | ported | verified | removed | Covered by Rust | Partly covered | Deleted |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `styk-doc` | 2 | 20 KiB | 1 | 1 | 0 | 0 | 0 | 0 % | 14 % | 0 % |
-| `styk-drawing` | 36 | 164 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
-| `styk-edit` | 93 | 600 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
+| `styk-drawing` | 36 | 165 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
+| `styk-edit` | 94 | 602 KiB | 22 | 11 | 2 | 4 | 55 | 68 % | 9 % | 63 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
 | `styk-eval` | 80 | 312 KiB | 10 | 32 | 2 | 2 | 34 | 31 % | 56 % | 18 % |
 | `styk-export` | 14 | 58 KiB | 8 | 2 | 0 | 0 | 4 | 0 % | 9 % | 0 % |
-| `styk-formats` | 55 | 711 KiB | 20 | 7 | 1 | 22 | 5 | 68 % | 8 % | 7 % |
+| `styk-formats` | 46 | 594 KiB | 11 | 7 | 1 | 22 | 5 | 81 % | 9 % | 8 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 355 | 1973 KiB | 80 | 61 | 12 | 28 | 174 | 54 % | 18 % | 27 % |
+| `styk-sticknodes` | 8 | 115 KiB | 0 | 1 | 7 | 0 | 0 | 88 % | 12 % | 0 % |
+| **Total** | 355 | 1973 KiB | 71 | 62 | 20 | 28 | 174 | 59 % | 19 % | 27 % |
 
 ## Engine modules
 
@@ -158,6 +159,7 @@ Engine logic: ported to Rust.
 | `src/text-authoring.mjs` | `styk-edit` | js |  |
 | `src/text-font-compat.mjs` | `styk-edit` | js |  |
 | `src/topology-history.mjs` | `styk-edit` | removed | Deleted with the editor command bodies: the session records topology entries (styk-edit/src/topology.rs) |
+| `src/sticknodes/validation.mjs` | `styk-edit::load` | ported | Rust: validateSticknodesShape and validateSticknodesObject (styk-edit load/object.rs); pivot/model.mjs still calls the JavaScript |
 | `src/playback-bitmap-pool.mjs` | `styk-engine::playback` | removed | deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame |
 | `src/playback-budget.mjs` | `styk-engine::playback` | js | scheduling, budgets |
 | `src/playback-cadence.mjs` | `styk-engine::playback` | js | scheduling, budgets |
@@ -320,17 +322,8 @@ Engine logic: ported to Rust.
 | `src/document-transport.mjs` | `styk-formats::service` | js | import/export transport |
 | `src/import-client.mjs` | `styk-formats::service` | partial | Rust: project files (.piv, .styk, JSON) open on the engine (src/engine/engine-open.mjs, styk_engine::document); figure files and the library still import to the document they hold, through the worker |
 | `src/import-worker.mjs` | `styk-formats::service` | partial | Rust: native containers open in styk-formats::files (src/native-file-codec.mjs); Pivot originals are kept by the codec for saving (keep); Stick Nodes files and the transport of figure imports are still JS |
-| `src/sticknodes/adapter.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/archive.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/binary.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/decoder.mjs` | `styk-formats::sticknodes` | js |  |
 | `src/sticknodes/decoder/geometry.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/png-browser.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/project-layout.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/project.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/renderer.mjs` | `styk-formats::sticknodes` | js |  |
 | `src/sticknodes/geometry.mjs` | `styk-formats::sticknodes` | partial | Rust: curved segments, shaped drawables, sprites (sticknodesSpriteAsset, sticknodes.rs); import still JS |
-| `src/sticknodes/validation.mjs` | `styk-formats::sticknodes` | js |  |
 | `src/canvas-artwork-pick.mjs` | `styk-render` | removed | Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine. |
 | `src/canvas-color-sample.mjs` | `styk-render` | js |  |
 | `src/canvas-raster-refinement.mjs` | `styk-render` | removed | deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame |
@@ -382,6 +375,14 @@ Engine logic: ported to Rust.
 | `src/vfx-surface.mjs` | `styk-render::vfx` | removed | Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine. |
 | `src/vfx-viewport.mjs` | `styk-render::vfx` | removed | deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame |
 | `src/vfx-webgpu.mjs` | `styk-render::vfx` | removed | Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine. |
+| `src/sticknodes/adapter.mjs` | `styk-sticknodes` | ported | Rust: styk-sticknodes (adapter.rs), equal to it on the recorded fixtures; the app still calls the JavaScript |
+| `src/sticknodes/decoder/archive.mjs` | `styk-sticknodes` | ported | Rust: styk-sticknodes (archive.rs); crc32 is also used by drawing-png.mjs |
+| `src/sticknodes/decoder/binary.mjs` | `styk-sticknodes` | ported | Rust: styk-sticknodes (binary.rs) |
+| `src/sticknodes/decoder/decoder.mjs` | `styk-sticknodes` | ported | Rust: styk-sticknodes (nodes.rs, container.rs, inflate.rs over styk-zlib) |
+| `src/sticknodes/decoder/png-browser.mjs` | `styk-sticknodes` | ported | Rust: styk-sticknodes (png.rs, styk_zlib::compress_chromium: the same bytes); also used by drawing-png.mjs |
+| `src/sticknodes/decoder/project-layout.mjs` | `styk-sticknodes` | ported | Rust: styk-sticknodes (layout.rs) |
+| `src/sticknodes/decoder/project.mjs` | `styk-sticknodes` | ported | Rust: styk-sticknodes (project.rs) |
+| `src/sticknodes/decoder/renderer.mjs` | `styk-sticknodes` | partial | Rust: layoutFigure (styk-sticknodes geometry.rs); renderSVG, the lab's preview, is not ported and nothing in the app calls it |
 
 ## Platform services
 
@@ -411,8 +412,8 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `desktop/rename-retry.cjs` |  | stays | Electron shell and services |
 | `desktop/samples.cjs` |  | stays | the desktop sample list and sample bytes, under the Python codec service's samples/open rules |
 | `desktop/shared-clipboard.cjs` |  | stays | Electron shell and services |
+| `desktop/stats.cjs` |  | stays | Electron shell and services |
 | `desktop/support.cjs` |  | stays | Electron shell and services |
-| `desktop/telemetry.cjs` |  | stays | Electron shell and services |
 | `desktop/updates.cjs` |  | stays | Electron shell and services |
 | `desktop/vfw-export-service.cjs` |  | stays | Electron shell and services |
 | `desktop/video-export-service.cjs` |  | stays | Electron shell and services |
@@ -665,24 +666,25 @@ Telemetry, support, updates: stays in JS.
 
 | Module | Rust owner | Status | Notes |
 | --- | --- | --- | --- |
-| `src/feedback-ui.mjs` |  | stays | telemetry, support, updates |
-| `src/privacy-ui.mjs` |  | stays | telemetry, support, updates |
-| `src/release-notes.mjs` |  | stays | telemetry, support, updates |
-| `src/support-center.mjs` |  | stays | telemetry, support, updates |
-| `src/support-contract.mjs` |  | stays | telemetry, support, updates |
-| `src/support-desktop-ui.mjs` |  | stays | telemetry, support, updates |
-| `src/support-live-client.mjs` |  | stays | telemetry, support, updates |
-| `src/support-localization.mjs` |  | stays | telemetry, support, updates |
-| `src/support-media.mjs` |  | stays | telemetry, support, updates |
-| `src/support-ui.mjs` |  | stays | telemetry, support, updates |
-| `src/telemetry-core.mjs` |  | stays | telemetry, support, updates |
-| `src/telemetry-measurements.mjs` |  | stays | telemetry, support, updates |
-| `src/telemetry-performance-schema.mjs` |  | stays | telemetry, support, updates |
-| `src/telemetry-performance.mjs` |  | stays | telemetry, support, updates |
-| `src/telemetry-schema.mjs` |  | stays | telemetry, support, updates |
-| `src/telemetry-workload.mjs` |  | stays | telemetry, support, updates |
+| `src/feedback-ui.mjs` |  | stays | support, updates |
+| `src/privacy-settings.mjs` |  | stays | statistics |
+| `src/release-notes.mjs` |  | stays | support, updates |
+| `src/stats/collector.mjs` |  | stays | statistics |
+| `src/stats/files.mjs` |  | stays | statistics |
+| `src/stats/frames.mjs` |  | stays | statistics |
+| `src/stats/problems.mjs` |  | stays | statistics |
+| `src/stats/schema.mjs` |  | stays | statistics |
+| `src/stats/session.mjs` |  | stays | statistics |
+| `src/stats/stack.mjs` |  | stays | statistics |
+| `src/support-center.mjs` |  | stays | support, updates |
+| `src/support-contract.mjs` |  | stays | support, updates |
+| `src/support-desktop-ui.mjs` |  | stays | support, updates |
+| `src/support-live-client.mjs` |  | stays | support, updates |
+| `src/support-localization.mjs` |  | stays | support, updates |
+| `src/support-media.mjs` |  | stays | support, updates |
+| `src/support-ui.mjs` |  | stays | support, updates |
 | `src/trace.mjs` |  | stays | the instrumentation layer: spans, counters and live parameters (docs/DEVTOOLS.md) |
-| `src/update-ui.mjs` |  | stays | telemetry, support, updates |
+| `src/update-ui.mjs` |  | stays | support, updates |
 
 ## Tools of removed subsystems
 

@@ -1112,6 +1112,7 @@ dependencies = [
  "styk-piv",
  "styk-raster",
  "styk-render",
+ "styk-sticknodes",
 ]
 
 [[package]]
@@ -1275,6 +1276,16 @@ dependencies = [
  "styk-draw",
  "styk-eval",
  "wgpu",
+]
+
+[[package]]
+name = "styk-sticknodes"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "styk-doc",
+ "styk-math",
+ "styk-zlib",
 ]
 
 [[package]]

@@ -11,7 +11,7 @@ StykAnimate is licensed under the GNU GPL, version 3 or later (see [LICENSE](LIC
 | [Noto Sans](https://fonts.google.com/noto) | Default text font | SIL OFL 1.1 | [vendor/text/OFL.txt](vendor/text/OFL.txt) |
 | [Zstandard](https://github.com/facebook/zstd) (compiled into the engine's WebAssembly modules through the [zstd](https://github.com/gyscos/zstd-rs) crate, MIT) | Compressed project sections | BSD-3-Clause | [engine/licenses/zstd.LICENSE](engine/licenses/zstd.LICENSE) |
 | [Inter and Inter Tight](https://rsms.me/inter/) | Interface fonts and the logo wordmark | SIL OFL 1.1 | [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt), [assets/fonts/OFL-InterTight.txt](assets/fonts/OFL-InterTight.txt), [assets/brand/Inter-LICENSE.txt](assets/brand/Inter-LICENSE.txt) |
-| [sticknodes-rs](https://github.com/vinceTheProgrammer/sticknodes-rs) | Adapted Stick Nodes format-reading logic | MIT | [src/sticknodes/decoder/THIRD_PARTY_NOTICES.md](src/sticknodes/decoder/THIRD_PARTY_NOTICES.md) |
+| [sticknodes-rs](https://github.com/vinceTheProgrammer/sticknodes-rs) | Adapted Stick Nodes format-reading logic (the engine's Stick Nodes importer, and the JavaScript one it replaces) | MIT | [engine/crates/styk-sticknodes/THIRD_PARTY_NOTICES.md](engine/crates/styk-sticknodes/THIRD_PARTY_NOTICES.md), [src/sticknodes/decoder/THIRD_PARTY_NOTICES.md](src/sticknodes/decoder/THIRD_PARTY_NOTICES.md) |
 
 ## Bundled in desktop releases
 

@@ -163,3 +163,68 @@ The private corpus audit and browser harnesses remain in the separate
 sources and downloaded creative assets are not shipped in this integration.
 The decoder's upstream MIT notices are in
 `src/sticknodes/decoder/THIRD_PARTY_NOTICES.md`.
+
+## The Rust decoder
+
+The same import exists in the engine as the crate `engine/crates/styk-sticknodes`,
+so that a build without JavaScript (the Android app) opens these files too. It
+gives, for every file, what the JavaScript gives: the same document JSON byte for
+byte, the same warnings, and the same refusals with the same messages (the figure
+and archive readers keep their Italian messages, the project reader its English
+ones).
+
+- **Entry point.** `styk_sticknodes::import(bytes, filename, Options { entry,
+  text, cancelled, progress })` returns `Imported::Document { kind, filename,
+  document, warnings, document_bytes }` (`kind` is `stkz`, `stykmov` or `styk`,
+  as above), `Imported::Archive { filename, entries }` for a ZIP without an
+  `entry`, or a `Refusal` (`Decode` with code, message, offset and path; a
+  catalogue `Message`; another JavaScript `Error`; or `Cancelled`). It is bytes in,
+  a result out: no files, threads or clocks. `cancelled` is asked between steps.
+- **Modules.** They follow the JavaScript's: `nodes` (`parseNodes`), `container`
+  (`unwrapContainer`, `decodeFile`), `archive`, `binary` and `layout`
+  (`project-layout.mjs`), `project` (`project.mjs`), `geometry` (`layoutFigure`),
+  `png` and `adapter` (with the picture and movie-clip definitions of
+  `media-authoring.mjs` and `movieclips.mjs`). What only the SVG preview used
+  (`renderSVG`, curve sample points) is not ported.
+- **Exact numbers.** Geometry uses `styk-math` for `Math.cos`, `sin`, `atan2` and
+  `hypot`, in the JavaScript's operation order; numbers and key order are written by
+  `styk_doc::json`.
+- **Pictures.** Sprite pixels and legacy backgrounds become PNGs compressed as
+  `CompressionStream('deflate')` compresses them in Node, Chrome and Electron. Their
+  zlib is Chromium's fork, which hashes four bytes with a multiply where canonical
+  zlib rolls a hash of three, so it writes different bytes for most pictures;
+  `styk_zlib::compress_chromium` reproduces it. Inflating (containers, ZIP entries)
+  reports zlib's own messages and Node's `unexpected end of file` and `Cannot create
+  a Buffer larger than N bytes`, at the points Node reports them.
+- **Text.** Texts become figures of vector outlines compiled from the bundled Noto
+  Sans. The crate holds no font and no compiler: the caller passes a `TextFigures`
+  (`has_glyph`, and the figure `createTextFigure` makes), which on Android is the
+  application core's port of `src/text-authoring.mjs`. `PlaceholderText` stands in
+  for tools. A text whose fiftieth UTF-16 unit is the first half of a surrogate pair
+  gets U+FFFD in its name, because the document tree cannot hold half a pair (the
+  engine reads the JavaScript's JSON the same way).
+- **Limits.** The JavaScript's: 32 MiB figures and archives, 256 MiB projects,
+  64 MiB expanded figures and archives, 512 MiB expanded projects, 20,000 assets,
+  100,000 frames, one million instances, five million poses, 64 million pixels per
+  picture. Counts and sizes are checked before memory is spent on them, and
+  inflating never holds more than the limit and one 16 KiB chunk.
+
+`styk sticknodes <file> [--entry N] [--out <document.json>]` (the engine's `styk`
+tool) imports a file as the app does and prints the document, for checking a file
+someone reports; texts are placeholders there.
+
+### Fixtures
+
+`engine/crates/styk-sticknodes/tests/fixtures/` holds what `main`'s JavaScript
+importer returned (commit 6ae56bdb, Node v24.11.0) for every input the JavaScript
+tests use, with their relabellings, wrappings and damage, plus archives, byte
+orders, wrappers and hostile files: 72 files, recorded once by a script kept
+outside the repository and frozen since. `cargo test -p styk-sticknodes` decodes
+each and compares the document, the archive listing or the refusal byte for byte.
+It also compares the inflate wrapper with 879 recorded Node answers for damaged,
+cut, padded and multi-member streams, checks that hostile files are refused before
+memory is spent on them (with a counting allocator), and, when
+`STYK_STICKNODES_CORPUS` names a folder of real files (the private
+`sticknodes-project-lab` corpus), that each of them imports; without it that test
+says so and skips. The recorded text figures stand in for the text compiler,
+whose own tests are the core's.
