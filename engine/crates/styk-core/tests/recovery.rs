@@ -362,7 +362,8 @@ mod through_the_core {
     use super::*;
     use styk_core::app::Core;
     use styk_core::commands::{Command, Effect as Out};
-    use styk_core::lifecycle::{Checkpoint, Event as Life};
+    use styk_core::commands::CommandId;
+    use styk_core::lifecycle::Checkpoint;
     use styk_core::settings::{Event as Setting, SettingId};
     use styk_core::stage::Progress;
     use styk_core::stage::input::{Button, Pointer, PointerPhase};
@@ -472,14 +473,14 @@ mod through_the_core {
         let mut live = Live::new(); live.autosave(0.0); live.edit(30.0);
         live.pointer(PointerPhase::Down, [488.0, 282.0]); live.until(|core| !core.tools_pending());
         live.pointer(PointerPhase::Move, [520.0, 320.0]);
-        live.send(Command::Lifecycle(Life::Background { budget: Duration::from_secs(5) }));
+        live.send(Command::Run(CommandId::AppBackground));
         assert!(live.core.recovery().in_background());
         live.until(|core| matches!(core.recovery().background_checkpoint(), Some(Some(_))));
         assert_eq!(live.core.recovery().background_checkpoint(), Some(Some(Checkpoint { written: 1, failed: 0, complete: true })));
         assert_eq!(live.store.writes(), 1);
         assert!(!live.effects.contains(&Out::QuitReady), "nothing quits");
         assert!(live.core.documents.active().unwrap().dirty() && !live.core.documents.edits_locked());
-        live.send(Command::Lifecycle(Life::Foreground)); assert!(!live.core.recovery().in_background());
+        live.send(Command::Run(CommandId::AppForeground)); assert!(!live.core.recovery().in_background());
         live.edit(31.0); assert!(live.core.documents.active().unwrap().dirty(), "editing goes on");
     }
 

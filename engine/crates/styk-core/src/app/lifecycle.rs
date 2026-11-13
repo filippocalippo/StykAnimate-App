@@ -2,34 +2,44 @@
 //! person is doing on every frame ([`Core::drive_recovery`]).
 
 use super::Core;
-use crate::commands::{Command, Effect};
-use crate::lifecycle::{Event, Pressure};
+use crate::commands::{Command, CommandId, Effect};
+use crate::lifecycle::{BACKGROUND_BUDGET, Pressure};
+
+/// The routing table's row for [`crate::commands::Owner::Lifecycle`]: it answers before the panels settle (the system may
+/// end the app while they would wait).
+pub(super) fn route(core: &mut Core, id: CommandId) -> Option<Vec<Effect>> {
+    Some(match id {
+        CommandId::AppBackground => core.background(),
+        CommandId::AppForeground => {
+            core.recovery.foregrounded();
+            if let Some(stage) = core.stage() { stage.progress().notify(); }
+            vec![Effect::RequestFrame, Effect::PollDocuments]
+        }
+        CommandId::MemoryModerate => core.trim_memory(Pressure::Moderate),
+        CommandId::MemoryLow => core.trim_memory(Pressure::Low),
+        CommandId::MemoryCritical => core.trim_memory(Pressure::Critical),
+        // The device is going: nothing may touch it after this returns.
+        CommandId::SurfaceLost => {
+            for (_, stage) in core.stages.values() { stage.release_painter(); }
+            Vec::new()
+        }
+        CommandId::SurfaceReady => {
+            if let Some(stage) = core.stage() { stage.progress().notify(); }
+            vec![Effect::RequestFrame]
+        }
+        _ => return None,
+    })
+}
+
+/// What still runs once a quit was accepted and input is fenced: the device's surface and memory are the system's, not the
+/// person's, so they are honoured whatever the core is doing.
+pub(super) fn fenced(id: CommandId) -> bool {
+    matches!(id, CommandId::SurfaceLost | CommandId::MemoryModerate | CommandId::MemoryLow | CommandId::MemoryCritical)
+}
 
 impl Core {
-    /// One moment of the app's life on the device (`Command::Lifecycle`).
-    pub(super) fn lifecycle(&mut self, event: Event) -> Vec<Effect> {
-        match event {
-            Event::Background { budget } => self.background(budget),
-            Event::Foreground => {
-                self.recovery.foregrounded();
-                if let Some(stage) = self.stage() { stage.progress().notify(); }
-                vec![Effect::RequestFrame, Effect::PollDocuments]
-            }
-            Event::TrimMemory(pressure) => self.trim_memory(pressure),
-            // The device is going: nothing may touch it after this returns.
-            Event::SurfaceLost => {
-                for (_, stage) in self.stages.values() { stage.release_painter(); }
-                Vec::new()
-            }
-            Event::SurfaceReady => {
-                if let Some(stage) = self.stage() { stage.progress().notify(); }
-                vec![Effect::RequestFrame]
-            }
-        }
-    }
-
     /// Going to the background. A quit or a session end already under way has its own checkpoint: nothing more is asked.
-    fn background(&mut self, budget: std::time::Duration) -> Vec<Effect> {
+    fn background(&mut self) -> Vec<Effect> {
         if self.session_end_requested() || self.documents.edits_locked() { return Vec::new(); }
         // What the person was doing ends as when the window loses focus: a stroke keeps its ink and is committed, a drag
         // lets go, held keys are released.
@@ -42,7 +52,7 @@ impl Core {
         // The preferences are written now, not at their next quiet moment.
         effects.extend(self.settings_event(crate::settings::Event::Flush { now: self.now }));
         self.drive_recovery(false);
-        let owed = self.documents.checkpoint_all(budget);
+        let owed = self.documents.checkpoint_all(BACKGROUND_BUDGET);
         self.recovery.backgrounded(owed);
         effects.push(Effect::PollDocuments);
         effects
@@ -62,7 +72,7 @@ impl Core {
     /// Recovery in step with the person, called once per frame before the documents are polled (`styk_host::Host::frame`):
     /// the autosave interval setting, and whether anything is being played, scrubbed, dragged, drawn, saved or exported
     /// (`exporting`: the host's export job is running). A copy waits for a quiet moment; a copy being written is
-    /// interrupted when one ends ([`crate::documents::recovery`]).
+    /// interrupted when one begins ([`crate::documents::recovery`]).
     pub fn drive_recovery(&mut self, exporting: bool) {
         use crate::documents::recovery::Activity;
         if let Some(seconds) = self.settings.value(crate::settings::SettingId::AutosaveSeconds).as_f64()

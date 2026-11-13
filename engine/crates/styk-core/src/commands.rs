@@ -60,8 +60,6 @@ pub enum Command {
     /// The Build workspace: entering and leaving, its tools, Structure's rows, the drafts (`styk_core::builder`).
     #[cfg(feature = "engine")]
     Build(crate::builder::Event),
-    /// The app's life on the device: the background, memory running short, the drawing surface (`styk_core::lifecycle`).
-    Lifecycle(crate::lifecycle::Event),
 }
 
 /// How a refusal or a failure reaches the person (the error policy: a message key and scalar parameters).

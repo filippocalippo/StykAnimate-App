@@ -368,7 +368,7 @@ fn the_render_path_orders_its_calls_never_waits_and_keeps_the_last_picture_while
 /// the painter the same way, and the context of the surface that returns draws.
 #[test]
 fn memory_running_short_at_the_highest_level_releases_the_caches_and_the_next_frame_is_drawn() {
-    use styk_core::lifecycle::{Event as Life, Pressure};
+    use styk_core::commands::CommandId;
     let Some(gpu) = gpu() else { return };
     let mut core = core_with(Arc::new(platform_spawn::ThreadSpawner), Arc::new(FixedClock::new()));
     let surface = core.stage().expect("a stage");
@@ -376,7 +376,7 @@ fn memory_running_short_at_the_highest_level_releases_the_caches_and_the_next_fr
     let target = target(&gpu, size);
     settle(&gpu, &surface, 1, &target, size);
     assert!(surface.frame_stats().is_some_and(|stats| stats.cached_bytes > 0), "the stage keeps the frames it built");
-    core.dispatch(Command::Lifecycle(Life::TrimMemory(Pressure::Critical)));
+    core.dispatch(Command::Run(styk_core::lifecycle::Pressure::Critical.command()));
     assert_eq!(surface.status(), PaintStatus::Pending, "the picture on the device is gone");
     assert!(surface.shown_key().is_none());
     let clock = SystemClock::new();
@@ -390,9 +390,9 @@ fn memory_running_short_at_the_highest_level_releases_the_caches_and_the_next_fr
     assert!(surface.take_calls().contains(&Call::Attach), "a painter is made again on the same context");
     assert!(frame(&gpu, &surface, 1, &target, size), "the next frame is drawn");
     // The surface is destroyed and comes back with a new context.
-    core.dispatch(Command::Lifecycle(Life::SurfaceLost));
+    core.dispatch(Command::Run(CommandId::SurfaceLost));
     assert!(surface.shown_key().is_none() && !frame_would_touch(&surface));
-    core.dispatch(Command::Lifecycle(Life::SurfaceReady));
+    core.dispatch(Command::Run(CommandId::SurfaceReady));
     settle(&gpu, &surface, 2, &target, size);
     assert!(frame(&gpu, &surface, 2, &target, size), "the returned surface draws");
     surface.close();
