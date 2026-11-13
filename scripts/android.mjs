@@ -259,7 +259,8 @@ async function startEmulator(gpu) {
   if (!existsSync(emulator)) fail('the Android emulator is not installed: sdkmanager "emulator" (or give a device with --serial).');
   const accel = output(emulator, ['-accel-check']);
   if (!accel || accel.status !== 0) {
-    const reason = (accel?.stdout ?? '').split(/\r?\n/).filter(line => line && line !== 'accel:' && !/^\d+$/.test(line)).join(' ');
+    // Its output brackets the reason with "accel:", a status number and "accel".
+    const reason = (accel?.stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(line => line && !/^accel:?$/.test(line) && !/^\d+$/.test(line)).join(' ');
     fail(`this computer cannot run the Android emulator (${reason || 'no hardware acceleration'}): an x86-64 image needs hardware virtualization, which must be on in the firmware. Connect a device and pass --serial, or run the tests on a computer that has it (docs/ANDROID.md, "Running the tests").`);
   }
   ensureAvd();
