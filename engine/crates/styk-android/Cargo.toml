@@ -22,6 +22,10 @@ styk-engine = { path = "../styk-engine" }
 styk-eval = { path = "../styk-eval" }
 styk-render = { path = "../styk-render" }
 styk-raster = { path = "../styk-raster" }
+# The application core and the host a front end drives (docs/native/architecture.md).
+styk-core = { path = "../styk-core" }
+styk-host = { path = "../styk-host" }
+styk-services = { path = "../styk-services" }
 pollster = "0.4"
 jni = { version = "=0.21.1", default-features = false, optional = true }
 

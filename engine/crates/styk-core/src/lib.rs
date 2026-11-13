@@ -23,6 +23,8 @@ pub mod clipboard;
 pub mod command_queue;
 pub mod error_policy;
 pub mod commands;
+#[cfg(feature = "engine")]
+pub mod command_states;
 pub mod controls;
 #[cfg(feature = "devtools")]
 pub mod dev_extension;

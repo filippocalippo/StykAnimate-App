@@ -497,6 +497,23 @@ impl Surface {
         self.status() == PaintStatus::Ready
     }
 
+    /// The graphics context is gone: the device was lost, or a front end that owns its device released it while the stage
+    /// is not shown (Android's background). The painter made on it is closed now, so its pictures and GPU caches go with
+    /// the device instead of waiting for the next context; the fault it kept is cleared; the next [`Surface::prepare`],
+    /// whatever its context's id, makes a new painter. The frame scheduler and its cache stay. The one recovery entry
+    /// point a front end with a device of its own needs (`docs/ANDROID.md`).
+    pub fn lose_gpu(&self) {
+        self.with(|inner| {
+            if let Some(mut painter) = inner.painter.take() {
+                painter.close();
+            }
+            inner.gpu = None;
+            inner.fault = None;
+            inner.status = PaintStatus::Pending;
+            inner.dirty = true;
+        });
+    }
+
     /// Closes the painter and the host. Neither joins a worker (`docs/native/stage.md`).
     pub fn close(&self) {
         self.with(Inner::close);

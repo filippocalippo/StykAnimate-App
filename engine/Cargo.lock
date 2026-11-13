@@ -1494,10 +1494,13 @@ dependencies = [
  "log",
  "ndk-sys",
  "pollster",
+ "styk-core",
  "styk-engine",
  "styk-eval",
+ "styk-host",
  "styk-raster",
  "styk-render",
+ "styk-services",
 ]
 
 [[package]]

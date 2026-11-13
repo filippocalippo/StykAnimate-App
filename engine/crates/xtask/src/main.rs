@@ -8,10 +8,13 @@
 //! | `locales check` | Fails if that catalogue differs from `src/locales`. |
 //! | `vfx generate` | Writes styk-eval's effect presentation metadata (`vfx/ui.json`) from `src/vfx-*.mjs` (needs Node). |
 //! | `vfx check` | Fails if that file differs from `src/vfx-*.mjs`. |
-//! | `check` | All three checks. |
+//! | `android generate` | Writes the Kotlin side of what crosses into the Android library (`android/styk/.../generated/Wire.kt`) from `styk-android/src/schema.rs`. |
+//! | `android check` | Fails if that file is stale. |
+//! | `check` | All four checks. |
 //!
 //! It depends on `std` alone, so it builds in seconds.
 
+mod android;
 mod css;
 mod design;
 mod expr;
@@ -22,7 +25,7 @@ mod vfx;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask <design generate | design check | locales generate | locales check | vfx generate | vfx check | check>";
+const USAGE: &str = "usage: cargo xtask <design generate | design check | locales generate | locales check | vfx generate | vfx check | android generate | android check | check>";
 
 fn root() -> PathBuf {
     // engine/crates/xtask -> the repository root.
@@ -43,7 +46,9 @@ fn run(args: &[String]) -> Result<(), String> {
         ["locales", "check"] => locales::check(&root),
         ["vfx", "generate"] => vfx::generate(&root),
         ["vfx", "check"] => vfx::check(&root),
-        ["check"] => design::check(&root).and_then(|()| locales::check(&root)).and_then(|()| vfx::check(&root)),
+        ["android", "generate"] => android::generate(&root),
+        ["android", "check"] => android::check(&root),
+        ["check"] => design::check(&root).and_then(|()| locales::check(&root)).and_then(|()| vfx::check(&root)).and_then(|()| android::check(&root)),
         _ => Err(USAGE.to_string()),
     }
 }
