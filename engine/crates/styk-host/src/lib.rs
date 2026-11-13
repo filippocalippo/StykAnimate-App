@@ -295,6 +295,24 @@ impl Host {
         self.quit
     }
 
+    /// The app's life on the device (`styk_core::lifecycle`): each returns at once. After [`Host::background`], keep calling
+    /// [`Host::frame`] on the progress wakes until `core.recovery().background_checkpoint()` has its answer.
+    pub fn background(&mut self) {
+        self.send(Command::Run(CommandId::AppBackground));
+    }
+    pub fn foreground(&mut self) {
+        self.send(Command::Run(CommandId::AppForeground));
+    }
+    pub fn trim_memory(&mut self, pressure: styk_core::lifecycle::Pressure) {
+        self.send(Command::Run(pressure.command()));
+    }
+    pub fn surface_lost(&mut self) {
+        self.send(Command::Run(CommandId::SurfaceLost));
+    }
+    pub fn surface_ready(&mut self) {
+        self.send(Command::Run(CommandId::SurfaceReady));
+    }
+
     /// The person asked to close the window: every project is answered for first (save, discard or cancel). The window
     /// closes when [`Host::quit`] says so.
     pub fn request_quit(&mut self) {
@@ -474,6 +492,9 @@ impl Host {
     /// One turn of the loop: finished document work is taken, the next open starts, and every owner gets its wake.
     /// Never blocks.
     pub fn frame(&mut self) {
+        // Recovery in step with the person: the autosave interval, and what is being played, dragged, saved or exported.
+        let exporting = self.export.as_ref().is_some_and(|job| job.outcome().is_none());
+        self.core.drive_recovery(exporting);
         if let Some(effect) = self.core.poll_document() {
             if !matches!(effect, Opened::None) {
                 // A transition can queue the next stage without a worker of its own: give it one more poll.
