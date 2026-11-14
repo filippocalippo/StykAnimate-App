@@ -822,7 +822,8 @@ on the interface thread, so that time was the frame's: a cel painted over the ca
 The stage's renderer keeps each frame (`Renderer::set_keep_frames`: the frame pass stores its multisampled picture instead of discarding it
 after the resolve), and the stage says where the next edit frame differs from it (`Renderer::redraw_within`): around the drawing tiles whose
 slot or parent's slot was written since the frame on show and the primitives the list differs in, before and after (`styk_engine::LiveWrites`,
-filled by `Stage::flush_live`; `None`, the whole frame, when a changed primitive is anything but a drawing tile of the root). The renderer
+filled by `Stage::flush_live`; `None`, the whole frame, when a changed primitive is anything but a drawing tile of the root; a chunk of
+blocks counts as changed when the chunk or palette rows behind it did, though its record's bytes did not: [blocks.md](blocks.md#drawn)). The renderer
 draws that part alone where it can: over a frame it kept, of the same view, size, sample count, orientation, painter, shading and background,
 with no picture uploaded or table replaced since (each of those forgets the kept frame), for a list with no isolation groups, effects, faces,
 added light or glyphs, cleared to transparency. Then the frame pass loads the kept samples, draws a triangle over the target that writes

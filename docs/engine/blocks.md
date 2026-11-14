@@ -383,8 +383,10 @@ world it names:
 - **Encoded every frame.** What a carrier draws depends on its world, on a draft in its place and on the palette's
   animation, none of which its object's build says: the encoder's memory never keeps a carrier (`EncodeMemory`), and an onion
   skin that draws a world is not kept between frames. A carrier costs a record a chunk to encode (a world holds at most 1,024).
-  A list encoded over the one before it is the list encoded whole (`tests/blocks.rs`), and its unchanged records are not
-  reported as changed (`ListChanges` compares them).
+  A list encoded over the one before it is the list encoded whole (`tests/blocks.rs`). What it reports as changed
+  (`ListChanges`, which the stage redraws a part of the frame by) counts a record whose bytes are the ones before but whose chunk
+  (a draft's step puts another chunk behind the same index) or palette rows (an animated block's next frame) are not
+  (`blocks::changed`); an unchanged record is not reported.
 - **Measured as its cells.** `app_bounds` measured against the document (`ImageSizes::carrier_bounds`) gives a carrier the
   rectangle of its world's filled cells, placed, where it gave its transparent pixel: what alignment, centring and a camera
   fitted to a selection read. A click on artwork never picks a carrier (`styk_export::pick`): a world would cover everything.
