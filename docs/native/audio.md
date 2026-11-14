@@ -26,8 +26,10 @@ decoder), `styk-core::audio` (model, mixer, sources, transport, clock), `styk-cl
 `WavSource` is a RIFF file in memory plus its parsed format: `inspect_wave` is `inspectWave` (format codes 1 and 3, also in
 a `WAVE_FORMAT_EXTENSIBLE` header, 8/16/24/32 bits, 1 or 2 channels, 8 kHz to 192 kHz, at most 4096 chunks, a `data` chunk
 that is a whole number of frames, 1 sample to 3600 s). `decode_source` is today's `decode`: try `inspect_wave` on the
-original bytes; on any error run FFmpeg to a WAV in a private temporary folder and `inspect_wave` that. A plain WAV is
-mixed at its own rate with linear interpolation; everything else is 48 kHz stereo `s16` from FFmpeg.
+original bytes; on any error run the platform's `AudioDecoder` (FFmpeg to a WAV in a private temporary folder on the desktop,
+the media codec and `styk-platform`'s resampler on Android, `docs/ANDROID.md`) and `inspect_wave` that. A plain WAV is
+mixed at its own rate with linear interpolation; everything else is 48 kHz stereo `s16` from the decoder. Import audio reads
+a recording that is not a plain WAV through the same decoder for its length and waveform, and embeds the original bytes.
 
 ### A decode whose length is not the stored one
 
