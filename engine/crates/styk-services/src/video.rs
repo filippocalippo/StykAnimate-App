@@ -226,6 +226,22 @@ pub fn aligned_dimensions(width: u32, height: u32, align: (u32, u32)) -> (u32, u
     (w, h, edge)
 }
 
+/// The bitrate an encoder that needs a target is given when the person typed none: today's browser export's
+/// (`videoQualityOptions` for WebCodecs, `src/export-video-quality.mjs`): `max(1 Mbit/s, width × height × fps × 0.18)`
+/// scaled by the quality preset (Smaller file 0.55 gives 0.5, Recommended 0.8 gives 1, Higher quality 0.95 gives 1.6),
+/// rounded and bounded to 0.1–80 Mbit/s. A phone's encoders take a bitrate, not FFmpeg's quality scale.
+pub fn rate_target(width: u32, height: u32, fps: f64, quality: f64) -> u64 {
+    let scale = if quality >= 0.95 {
+        1.6
+    } else if quality <= 0.55 {
+        0.5
+    } else {
+        1.0
+    };
+    let baseline = (width as f64 * height as f64 * fps * 0.18).max(1e6);
+    js_round((baseline * scale).clamp(100_000.0, 80e6)) as u64
+}
+
 /// What the encoder is asked for: a quality in 0..=1 kept beside an optional bitrate (VP9 with a bitrate still gets
 /// its CRF from the quality).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -950,6 +966,16 @@ mod tests {
         let mut neutral = VideoRequest::from(vfw_request());
         neutral.rate.bitrate = Some(799_999.5);
         assert_eq!(VfwRequest::from_request(&neutral).unwrap().bitrate, 800_000);
+    }
+
+    #[test]
+    fn the_rate_target_is_the_browsers() {
+        // videoQualityOptions({width: 1280, height: 720, fps: 30, provider: 'WebCodecs'}) and its presets.
+        assert_eq!(rate_target(1280, 720, 30.0, 0.8), 4_976_640);
+        assert_eq!(rate_target(1280, 720, 30.0, 0.55), 2_488_320);
+        assert_eq!(rate_target(1280, 720, 30.0, 0.95), 7_962_624);
+        assert_eq!(rate_target(64, 36, 24.0, 0.55), 500_000, "the 1 Mbit/s floor, halved");
+        assert_eq!(rate_target(7680, 4320, 120.0, 0.95), 80_000_000, "the 80 Mbit/s ceiling");
     }
 
     #[test]

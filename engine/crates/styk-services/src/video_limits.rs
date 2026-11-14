@@ -22,6 +22,27 @@ pub struct RawVideoConfig {
     pub audio: bool,
 }
 
+impl RawVideoConfig {
+    /// The request as the checks read it: what a service checks again before it starts its encoder.
+    pub fn from_request(request: &VideoRequest) -> RawVideoConfig {
+        RawVideoConfig {
+            format: match request.container {
+                Container::Asf => "wmv".into(),
+                other => other.muxer().into(),
+            },
+            codec: Some(request.codec.id().into()),
+            width: request.width as f64,
+            height: request.height as f64,
+            fps: request.fps,
+            total_frames: request.total_frames as f64,
+            quality: Some(request.rate.quality),
+            max_bytes: Some(request.max_bytes as f64),
+            bitrate: request.rate.bitrate,
+            audio: request.audio,
+        }
+    }
+}
+
 /// Which check refused a request: the one `encodeNativeVideo` runs in the page, or the service's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Check {

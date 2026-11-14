@@ -10,7 +10,7 @@ use styk_services::video::{
 };
 use styk_services::Cancel;
 
-use super::ffmpeg::commit_kept;
+use super::staging::commit_kept;
 use super::json::{json_bool, json_number, json_text};
 use super::pixels::bgr24_stride;
 use super::probe;
