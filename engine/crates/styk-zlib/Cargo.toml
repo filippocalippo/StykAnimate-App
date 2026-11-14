@@ -1,0 +1,9 @@
+[package]
+name = "styk-zlib"
+description = "zlib 1.3.1 streams bit for bit: its level-6 deflate, and an inflater (zlib, raw and gzip) that fails where and how zlib fails."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

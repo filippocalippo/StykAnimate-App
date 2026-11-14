@@ -9,7 +9,7 @@
 //!
 //! Names follow zlib's so the two can be read side by side.
 
-use super::checksum::adler32;
+use crate::checksum::adler32;
 
 const MIN_MATCH: usize = 3;
 const MAX_MATCH: usize = 258;
@@ -24,6 +24,17 @@ const HASH_SHIFT: u32 = HASH_BITS.div_ceil(MIN_MATCH) as u32;
 const MIN_LOOKAHEAD: usize = MAX_MATCH + MIN_MATCH + 1;
 const MAX_DIST: usize = W_SIZE - MIN_LOOKAHEAD;
 const WIN_INIT: usize = MAX_MATCH;
+/// Bytes Chromium allocates past the window (`WINDOW_PADDING`), which its four-byte hash may read.
+const WINDOW_PADDING: usize = 8;
+
+/// How strings are hashed into the match chains.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hasher {
+    /// zlib's rolling hash of three bytes (`UPDATE_HASH`).
+    RabinKarp,
+    /// Chromium's multiplicative hash of four bytes.
+    Chromium,
+}
 /// Matches of length 3 are discarded if their distance exceeds this.
 const TOO_FAR: usize = 4096;
 /// A block ends after this many literals and matches (`lit_bufsize - 1`).
@@ -169,6 +180,7 @@ enum Tree {
 
 struct Deflater<'a> {
     input: &'a [u8],
+    hasher: Hasher,
     next_in: usize,
     out: Vec<u8>,
     bi_buf: u64,
@@ -207,14 +219,16 @@ struct Deflater<'a> {
 }
 
 impl<'a> Deflater<'a> {
-    fn new(input: &'a [u8]) -> Deflater<'a> {
+    fn new(input: &'a [u8], hasher: Hasher) -> Deflater<'a> {
         let mut deflater = Deflater {
             input,
+            hasher,
             next_in: 0,
             out: Vec::with_capacity(input.len() / 2 + 64),
             bi_buf: 0,
             bi_valid: 0,
-            window: vec![0; WINDOW_SIZE],
+            // Chromium pads the window by eight bytes for its four-byte hash reads (and zeroes it all, as this does).
+            window: vec![0; WINDOW_SIZE + WINDOW_PADDING],
             prev: vec![0; W_SIZE],
             head: vec![0; HASH_SIZE],
             ins_h: 0,
@@ -277,7 +291,14 @@ impl<'a> Deflater<'a> {
 
     #[inline(always)]
     fn insert_string(&mut self, at: usize) -> usize {
-        self.update_hash(self.window[at + MIN_MATCH - 1]);
+        match self.hasher {
+            Hasher::RabinKarp => self.update_hash(self.window[at + MIN_MATCH - 1]),
+            // Chromium's `insert_string` (contrib/optimizations/insert_string.h): four bytes, little-endian, multiplied.
+            Hasher::Chromium => {
+                let value = u32::from_le_bytes([self.window[at], self.window[at + 1], self.window[at + 2], self.window[at + 3]]);
+                self.ins_h = (value.wrapping_mul(66521).wrapping_add(66521) >> 16) & HASH_MASK;
+            }
+        }
         let hash = self.ins_h as usize;
         let hash_head = self.head[hash];
         self.prev[at & W_MASK] = hash_head;
@@ -317,7 +338,20 @@ impl<'a> Deflater<'a> {
             }
             let n = self.read_buf(self.strstart + self.lookahead, more);
             self.lookahead += n;
-            if self.lookahead + self.insert >= MIN_MATCH {
+            if self.hasher == Hasher::Chromium {
+                // Chromium's hash reads four bytes, so it starts with one more byte of data and stops one sooner.
+                if self.lookahead + self.insert > MIN_MATCH {
+                    let mut at = self.strstart - self.insert;
+                    while self.insert != 0 {
+                        self.insert_string(at);
+                        at += 1;
+                        self.insert -= 1;
+                        if self.lookahead + self.insert <= MIN_MATCH {
+                            break;
+                        }
+                    }
+                }
+            } else if self.lookahead + self.insert >= MIN_MATCH {
                 let mut at = self.strstart - self.insert;
                 self.ins_h = self.window[at] as u32;
                 self.update_hash(self.window[at + 1]);
@@ -867,9 +901,20 @@ impl<'a> Deflater<'a> {
     }
 }
 
-/// The bytes of `zlib.compress(data)`.
-pub(crate) fn compress(data: &[u8]) -> Vec<u8> {
-    let mut deflater = Deflater::new(data);
+/// The bytes of `zlib.compress(data)`: zlib 1.3.1 at level 6, as CPython and most systems build it.
+pub fn compress(data: &[u8]) -> Vec<u8> {
+    deflate(data, Hasher::RabinKarp)
+}
+
+/// The bytes of a level-6 zlib stream as Chromium's fork of zlib writes it, which is the zlib inside Node, Chrome and Electron
+/// (`zlib.deflateSync(data)`, `new CompressionStream('deflate')`). Its only difference from [`compress`] is how strings are
+/// hashed into the match chains: four bytes multiplied instead of zlib's rolling hash of three, so it finds other matches.
+pub fn compress_chromium(data: &[u8]) -> Vec<u8> {
+    deflate(data, Hasher::Chromium)
+}
+
+fn deflate(data: &[u8], hasher: Hasher) -> Vec<u8> {
+    let mut deflater = Deflater::new(data, hasher);
     // Header: deflate, 32K window, default level, no dictionary.
     deflater.out.extend_from_slice(&[0x78, 0x9c]);
     deflater.run();
@@ -880,7 +925,7 @@ pub(crate) fn compress(data: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::inflate::{StreamEnd, inflate};
+    use crate::inflate::{StreamEnd, inflate};
     use super::*;
 
     #[test]

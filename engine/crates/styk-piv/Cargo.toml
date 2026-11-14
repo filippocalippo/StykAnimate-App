@@ -22,6 +22,7 @@ containers = ["dep:styk-formats"]
 
 [dependencies]
 styk-doc = { path = "../styk-doc" }
+styk-zlib = { path = "../styk-zlib" }
 styk-formats = { path = "../styk-formats", optional = true }
 sha2 = "0.10"
 ryu-js = "1"
