@@ -169,7 +169,8 @@ test('a smoke imports from the page only modules that are the same on a bundled 
   // modules inside), so a smoke that changes or reads the application's state through one fails on a packaged app: use window.styk.
   // These keep no state of the application's (pure functions, or classes made new for the script):
   const separateCopyIsFine = new Set(['src/codec-job.mjs', 'src/codec-request.mjs', 'src/native-files.mjs', 'src/import-client.mjs', 'src/library-files.mjs', 'src/demo.mjs',
-    'src/theme.mjs' /* sets the document's attributes, which is what the smoke looks at */]);
+    'src/theme.mjs' /* sets the document's attributes, which is what the smoke looks at */,
+    'src/game-art/service.mjs', 'src/game-art/platforms.mjs' /* a game art service made new for the script; the store is the main process's */]);
   const {page} = await appEntries(root);
   const entries = new Set(Object.values(page));
   let imports = 0;

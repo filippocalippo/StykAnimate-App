@@ -150,8 +150,9 @@ try {
 
   // One whole connection through the service, as the interface will make it: download, unpack, store.
   const connected = await page.evaluate(async () => {
-    const { gameArtService } = await import('/src/game-art/service.mjs');
-    const service = gameArtService(), phases = new Set();
+    // A service made for the script over the bridge: what it connects is kept by the main process, not by the page.
+    const [{ createGameArtService }, { desktopPlatform }] = await Promise.all([import('/src/game-art/service.mjs'), import('/src/game-art/platforms.mjs')]);
+    const service = createGameArtService({ platform: desktopPlatform(window.stykDesktop) }), phases = new Set();
     const pack = await service.connect({ type: 'download', what: 'client' }, { onProgress: ({ phase }) => phases.add(phase) });
     const status = await service.status(), view = await service.catalogue(), stone = view.get('block/glimmer_stone');
     const bitmap = await service.picture(stone, { as: 'bitmap' }), canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
