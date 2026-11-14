@@ -134,13 +134,11 @@ impl VfwVideoService {
 impl VideoService for VfwVideoService {
     fn capabilities(&self) -> Capabilities {
         let available = cfg!(windows) && (self.x64.is_file() || self.x86.is_file());
-        Capabilities { available, reason: (!available).then(|| "Installed Video for Windows codecs require the Windows desktop app.".into()), version: String::new(), codecs: Vec::new() }
+        Capabilities { available, reason: (!available).then(|| "Installed Video for Windows codecs require the Windows desktop app.".into()), version: String::new(), codecs: Vec::new(), sound: Vec::new() }
     }
 
     fn begin(&self, destination: &Path, request: &VideoRequest, cancel: &Cancel) -> Result<Box<dyn VideoSession>, VideoError> {
-        let VideoRequest::Vfw(request) = request else {
-            return Err(VideoError::Unavailable("This service encodes with an installed Windows codec.".into()));
-        };
+        let request = &VfwRequest::from_request(request)?;
         let invalid = |message: &str| VideoError::Invalid { key: "desktop.vfwExportService.errors.labelMustBeAnIntegerFromMinToMax".into(), message: message.into() };
         if request.width < 1 || request.height < 1 || request.width > MAX_SIDE || request.height > MAX_SIDE {
             return Err(invalid("Video width and height must be integers from 1 to 16384."));

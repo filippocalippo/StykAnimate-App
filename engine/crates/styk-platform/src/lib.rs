@@ -1,7 +1,7 @@
 //! The operating-system side of the native app.
 //!
-//! One module per concern, each with an implementation per target (Windows today; macOS, Linux and the browser as the
-//! platforms land). Code here may call the OS and use OS crates; it is the only place that may. It implements the
+//! One module per concern, each with an implementation per target: Windows, and Linux and Android on POSIX calls
+//! (`posix`) for files, settings storage, recovery copies and the machine's memory. Code here may call the OS and use OS crates; it is the only place that may. It implements the
 //! traits of `styk-services` and holds the few window-level helpers that are not services (showing a window without
 //! activating it, capturing its pixels for a screenshot) and the choice of how an unattended run stays off the desktop
 //! ([`unattended`]).
@@ -22,6 +22,9 @@ pub mod unattended;
 pub mod window;
 pub mod fonts;
 pub mod diagnostics;
+// Android's services through the NDK; its plain-Rust parts are also built into the desktop's unit tests.
+#[cfg(any(target_os = "android", test))]
+pub mod android;
 
 pub mod screenshot;
 
@@ -54,16 +57,19 @@ pub use control_windows::LocalControl;
 mod control_unavailable;
 #[cfg(all(not(windows), feature = "dev-control"))]
 pub use control_unavailable::LocalControl;
-#[cfg(windows)]
+// Files, settings storage and recovery copies: one implementation, on Windows calls or on POSIX ones (`posix`: Linux and
+// Android). Elsewhere the same names answer that they are not available (`unavailable`).
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
 pub mod files;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
 pub mod storage;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "android"))]
 pub mod recovery;
-// Elsewhere the same names answer that they are not available yet (`unavailable`), until each target has its own.
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub mod posix;
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 mod unavailable;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 pub use unavailable::{files, recovery, storage};
 pub mod memory;
 pub mod images;
@@ -91,6 +97,9 @@ use std::sync::Arc;
 /// This platform's services for the host (`styk_host::Options::services`): one constructor per target, so a front end
 /// never names a platform's service. The settings (`settings/`), the palettes (`palettes/`) and the recovery copies are
 /// kept under `user_data`; without it none of them is attached and what they would keep lives for the run.
+///
+/// On Android `files` also reaches the documents a person chooses (`content://` addresses), through the provider the
+/// binding registers with `android::content::register` before it starts a host. Elsewhere `files` reaches paths only.
 pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, String> {
     let spawner: Arc<dyn styk_services::Spawner> = Arc::new(spawn::ThreadSpawner);
     let store = |folder: &str| match user_data {
@@ -124,6 +133,13 @@ pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, Str
         memory: memory::machine_memory(),
     };
     media(&mut services);
+    #[cfg(target_os = "android")]
+    android::install(&mut services);
+    // The documents a person chooses (content:// addresses) go to the provider the binding registered.
+    #[cfg(target_os = "android")]
+    {
+        services.files = Arc::new(styk_services::files::Routed::new(services.files.clone(), Arc::new(android::content::Registered)));
+    }
     Ok(services)
 }
 

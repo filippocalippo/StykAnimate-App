@@ -1,4 +1,5 @@
-#![cfg(windows)]
+// The same behaviour on Windows and on the POSIX services (Linux and Android).
+#![cfg(any(windows, target_os = "linux", target_os = "android"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use styk_platform::files::LocalFiles;
 use styk_services::Cancel;

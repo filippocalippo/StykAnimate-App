@@ -238,14 +238,11 @@ fn run_video(video: &Video, document: &Value, name: &str, destination: &Path, se
     let mut context = crate::export::JobContext::new(ticks as f64, fps, name);
     context.audio_clips = clips;
     let job = crate::export::plan_video(&fields, &context).map_err(|error| format!("{error}"))?;
-    let request = styk_services::video::VideoRequest::Ffmpeg(job.encode.clone());
+    let request = job.encode.clone();
     let settings = styk_export::Settings::new(width, height, styk_export::Smoothing::parse("edges").unwrap_or_else(|| styk_export::Smoothing::parse("none").expect("a smoothing")), styk_export::settings::MAX_PIXELS)?;
     let mut renderer = styk_export::FrameRenderer::Cpu(styk_export::CpuExport::new(settings, styk_export::TILE_SIDE));
     renderer.load_images(&engine, &frames)?;
-    let count = match &request {
-        styk_services::video::VideoRequest::Ffmpeg(encode) => encode.total_frames,
-        styk_services::video::VideoRequest::Vfw(encode) => encode.total_frames,
-    };
+    let count = request.total_frames;
     let mut producer = Producer { engine: engine.clone(), frames, renderer, first: 0, count, progress: progress.clone(), wake: wake.clone(), cancel: cancel.clone(), last_percent: 0 };
     // The sound: the same mixer as playback, over the exported frames.
     let mut mixer = match (job.include_audio, &audio_state, decoder) {

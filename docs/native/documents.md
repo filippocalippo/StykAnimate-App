@@ -227,6 +227,30 @@ Pickers that filter by type get `Filter::mime_types` beside the extensions; the 
 type and are offered as `application/octet-stream`, so an opened file whose name lacks a known extension is told by its
 content (`file_actions::openable_name`: the containers' magic, or JSON text).
 
+### What Android's Kotlin half provides
+
+On Android, `styk_platform::services` routes every content address to the provider the binding registers once, before
+it starts a host (`styk_platform::android::content::register`); until then a content address answers `Unsupported`.
+The provider implements `styk_services::files::ContentProvider` over `ContentResolver` and `DocumentsContract`, each
+call on a core worker (never the main thread), blocking:
+
+| Call | Android | Answers |
+| --- | --- | --- |
+| `reader(address)` | `openFileDescriptor(uri, "r")`, the descriptor detached and read by Rust | the bytes from the start |
+| `writer(address)` | `openFileDescriptor(uri, "wt")`; `finish` is `fsync` and close | `Ok` from `finish` only when the provider has it all |
+| `describe(address)` | a query of `DISPLAY_NAME`, `SIZE`, `COLUMN_LAST_MODIFIED` (milliseconds, given as nanoseconds), `getType` | `None` when the document is gone |
+| `keep(address)` | `takePersistableUriPermission(uri, READ \| WRITE)` | the permission lasts across restarts |
+| `forget(address)` | `releasePersistableUriPermission` | nothing; never fails |
+
+A `SecurityException` (no permission, or one withdrawn) answers `FileError::Denied`; `FileNotFoundException` answers
+`NotFound`. The pickers ask with `FLAG_GRANT_READ_URI_PERMISSION | FLAG_GRANT_WRITE_URI_PERMISSION |
+FLAG_GRANT_PERSISTABLE_URI_PERMISSION` so `keep` can succeed; the core calls `keep` when the project list names a
+document and `forget` when it no longer does. A picker's answer is `FileTarget::content(uri, DISPLAY_NAME)` with
+`with_mime(type)`, queried after `ACTION_CREATE_DOCUMENT` too, since the provider may have renamed the file. A
+withdrawn permission is not an error the person loses work to: the entry stays listed as missing, opening it says
+"… was moved or deleted.", and a save to it fails with the project still unsaved, its copy in app storage and its
+recovery copy kept.
+
 ## The band's use of it (K-shell)
 
 The top band (`styk_core::shell`; its iced view, `shell-band.md`, on the `native-next` branch) reads tab order and recency from this owner

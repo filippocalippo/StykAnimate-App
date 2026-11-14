@@ -13,9 +13,11 @@ this page first, then [architecture.md](architecture.md).
   `styk-services` (the platform service traits), `styk-platform` (their implementations), `styk-host` (the loop a front
   end drives), `styk-design` (tokens, icons and fonts as data), `styk-trace` (instrumentation) and `xtask` (generators
   and checks) were brought from the paused native line onto `main`'s engine, which they run on unchanged.
-- **The first front end is Android**: a Kotlin interface over `styk-host` through a JNI binding. Its platform services
-  are the next work; until they land, `styk-platform` answers "unavailable" for files, settings storage and recovery
-  copies outside Windows (`styk-platform/src/unavailable.rs`), and every crate here builds for Linux and Android.
+- **The first front end is Android**: a Kotlin interface over `styk-host` through a JNI binding. The host takes every
+  service it runs on from the front end (`styk_host::Options::services`; `styk_platform::services` builds a target's).
+  Files, settings storage, recovery copies, randomness and the machine's memory exist for Windows and, on POSIX calls,
+  for Linux and Android (`styk-platform/src/posix/`); a provider's documents (Android's `content://`) come through the
+  `ContentProvider` trait the Kotlin half implements. Sound, video and Android's fonts are the next services.
 - **The Windows desktop front end and the toolkit trials are paused** on the local branch `native-next` (egui, Rune and
   Slint shells in `engine/trials/`, the developer tools' workers in `styk-devtools-engine`), with the history of the
   discarded iced interface (plans, reports, screens, the widget and pattern pages).
