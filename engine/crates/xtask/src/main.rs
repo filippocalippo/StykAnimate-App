@@ -8,8 +8,8 @@
 //! | `locales check` | Fails if that catalogue differs from `src/locales`. |
 //! | `vfx generate` | Writes styk-eval's effect presentation metadata (`vfx/ui.json`) from `src/vfx-*.mjs` (needs Node). |
 //! | `vfx check` | Fails if that file differs from `src/vfx-*.mjs`. |
-//! | `android generate` | Writes the Kotlin side of what crosses into the Android library (`android/styk/.../generated/Wire.kt`) from `styk-android/src/schema.rs`. |
-//! | `android check` | Fails if that file is stale. |
+//! | `android generate` | Writes the Kotlin side of what crosses into the Android library (`android/styk/.../generated/`, one file per part) from `styk-android/src/schema/`. |
+//! | `android check` | Fails if one of those files is stale, missing or left over. |
 //! | `check` | All four checks. |
 //!
 //! It depends on `std` alone, so it builds in seconds.

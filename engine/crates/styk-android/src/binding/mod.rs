@@ -2,6 +2,7 @@
 //! (`exports`, registered by `JNI_OnLoad`). The Android library is this binding; on the desktop it makes the library the
 //! Kotlin JVM tests load, so that the boundary is tested on every build without a device (docs/ANDROID.md, "Tests").
 
+mod app;
 mod exports;
 mod glue;
 

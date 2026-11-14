@@ -1498,6 +1498,7 @@ dependencies = [
  "styk-engine",
  "styk-eval",
  "styk-host",
+ "styk-platform",
  "styk-raster",
  "styk-render",
  "styk-services",

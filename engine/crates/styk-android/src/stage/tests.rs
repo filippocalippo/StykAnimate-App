@@ -255,6 +255,12 @@ fn the_gpu_draws_what_the_cpu_draws_and_a_lost_device_is_replaced() {
         }
         assert!(failures.is_empty(), "{backend:?}: {failures:#?}");
 
+        // Back to a small surface: three losses must fit in the ten seconds that give a backend up, and making a device
+        // again for a phone-sized surface takes GLES more than a second.
+        let small = [512, 288];
+        stage.resize(small).unwrap();
+        presented = stage.wait(WAIT, |status| status.presented > presented && shown.lock().unwrap().as_ref().is_some_and(|s| s.size == small)).presented;
+
         // A lost device: reported, replaced, and the frame drawn again with its pictures on the new one.
         let devices = live().devices;
         stage.lose_device().unwrap();
@@ -264,7 +270,7 @@ fn the_gpu_draws_what_the_cpu_draws_and_a_lost_device_is_replaced() {
         check_picture(&posted, &shown);
         assert_eq!(live().devices, devices, "the lost device was dropped");
 
-        // Lost three times within ten seconds: that backend is given up.
+        // Lost three times within the window (ten seconds; longer in the tests): that backend is given up.
         stage.lose_device().unwrap();
         stage.wait(WAIT, |status| status.device_losses == 2 && status.backend.is_some());
         stage.lose_device().unwrap();

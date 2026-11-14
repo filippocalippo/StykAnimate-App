@@ -25,7 +25,10 @@ styk-raster = { path = "../styk-raster" }
 # The application core and the host a front end drives (docs/native/architecture.md).
 styk-core = { path = "../styk-core" }
 styk-host = { path = "../styk-host" }
-styk-services = { path = "../styk-services" }
+# Its fakes are a test core's stores (`Platform.TEST`: files and settings in memory, a clock a test moves).
+styk-services = { path = "../styk-services", features = ["test-fakes"] }
+# The platform's services a core on the device starts on (styk_platform::services).
+styk-platform = { path = "../styk-platform" }
 pollster = "0.4"
 jni = { version = "=0.21.1", default-features = false, optional = true }
 

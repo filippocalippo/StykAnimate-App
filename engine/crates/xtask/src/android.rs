@@ -1,39 +1,86 @@
 //! `android generate | check`: the Kotlin side of what crosses between the application core and Kotlin, generated from the
-//! one schema (`engine/crates/styk-android/src/schema.rs`, included here as source, as the engine shares
-//! `shared/native_gpu_policy.rs`): a reader class per record (fields read in place from a direct buffer, nothing allocated
-//! but the strings a caller reads), a writer per message, the motion samples' writer, the sections' numbers and the
-//! schema's hash, which the library compares when it loads.
+//! one schema (`engine/crates/styk-android/src/schema/`, included here as source, as the engine shares
+//! `shared/native_gpu_policy.rs`), into `android/styk/src/main/kotlin/com/stykanimate/engine/generated/`:
+//!
+//! - `Wire.kt`: the schema's hash (the library compares it when it loads), the base of the readers and of the message
+//!   batch, and `Facts`, every section as typed values, with the `FactsDecoder` that decodes only what changed;
+//! - one `<Part>Wire.kt` per part of the schema: for each record a reader that reads in place (`…View`: nothing allocated
+//!   but the strings a caller reads) and an immutable value (a data class with the same fields); for each message a writer
+//!   (an extension of `WireMessages`); for a record of samples a batch writer; the part's numbers.
+//!
+//! `check` fails when a file is stale, missing, or left over from a part that no longer exists.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 #[allow(dead_code)]
-#[path = "../../styk-android/src/schema.rs"]
+#[path = "../../styk-android/src/schema/mod.rs"]
 mod schema;
 
-use schema::{Kind, Record};
+use schema::{Kind, Part, Record};
 
-const OUTPUT: &str = "android/styk/src/main/kotlin/com/stykanimate/engine/generated/Wire.kt";
+const FOLDER: &str = "android/styk/src/main/kotlin/com/stykanimate/engine/generated";
 
-fn output(root: &Path) -> PathBuf {
-    root.join(OUTPUT)
+fn folder(root: &Path) -> PathBuf {
+    root.join(FOLDER)
 }
 
 pub fn generate(root: &Path) -> Result<(), String> {
-    let path = output(root);
-    std::fs::create_dir_all(path.parent().expect("a folder")).map_err(|e| format!("{}: {e}", path.display()))?;
-    std::fs::write(&path, kotlin()).map_err(|e| format!("{}: {e}", path.display()))?;
-    println!("wrote {OUTPUT}");
+    let folder = folder(root);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let files = files();
+    for (name, text) in &files {
+        let path = folder.join(name);
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    for stale in leftovers(&folder, &files) {
+        std::fs::remove_file(folder.join(&stale)).map_err(|e| format!("{stale}: {e}"))?;
+        println!("removed {FOLDER}/{stale}");
+    }
+    println!("wrote {} files into {FOLDER}", files.len());
     Ok(())
 }
 
 pub fn check(root: &Path) -> Result<(), String> {
-    let path = output(root);
-    let found = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
-    if found != kotlin() {
-        return Err(format!("{OUTPUT} is stale: run `cargo xtask android generate` (from engine/) and commit it"));
+    let folder = folder(root);
+    let files = files();
+    let mut problems = Vec::new();
+    for (name, text) in &files {
+        let found = std::fs::read_to_string(folder.join(name)).map(|found| found.replace("\r\n", "\n"));
+        match found {
+            Ok(found) if found == *text => {}
+            Ok(_) => problems.push(format!("{name} is stale")),
+            Err(_) => problems.push(format!("{name} is missing")),
+        }
     }
-    Ok(())
+    for stale in leftovers(&folder, &files) {
+        problems.push(format!("{stale} belongs to no part of the schema"));
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{FOLDER}: {}: run `cargo xtask android generate` (from engine/) and commit the result", problems.join(", ")))
+    }
+}
+
+/// Kotlin files in the folder that the schema no longer makes.
+fn leftovers(folder: &Path, files: &[(String, String)]) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut out: Vec<String> = entries
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".kt") && !files.iter().any(|(made, _)| made == name))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Every generated file: its name in the folder and its text.
+pub fn files() -> Vec<(String, String)> {
+    let mut out = vec![("Wire.kt".to_string(), wire())];
+    for part in schema::PARTS {
+        out.push((format!("{}Wire.kt", pascal(part.name)), part_file(part)));
+    }
+    out
 }
 
 fn camel(name: &str) -> String {
@@ -52,6 +99,15 @@ fn camel(name: &str) -> String {
     out
 }
 
+fn pascal(name: &str) -> String {
+    let camel = camel(name);
+    let mut chars = camel.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 fn lower_first(name: &str) -> String {
     let mut chars = name.chars();
     match chars.next() {
@@ -60,15 +116,47 @@ fn lower_first(name: &str) -> String {
     }
 }
 
-fn kotlin_type(kind: Kind) -> &'static str {
+fn screaming(name: &str) -> String {
+    let mut out = String::new();
+    for (index, c) in name.chars().enumerate() {
+        if c.is_uppercase() && index > 0 {
+            out.push('_');
+        }
+        out.extend(c.to_uppercase());
+    }
+    out
+}
+
+/// Kotlin keywords a field could be named after.
+fn ident(name: &str) -> String {
+    let name = camel(name);
+    match name.as_str() {
+        "in" | "is" | "as" | "fun" | "val" | "var" | "when" | "object" | "class" | "interface" | "package" | "return" | "this" | "super" | "typeof" | "typealias" => format!("`{name}`"),
+        _ => name,
+    }
+}
+
+fn kotlin_type(kind: Kind) -> String {
     match kind {
-        Kind::Bool => "Boolean",
-        Kind::U8 | Kind::U16 | Kind::U32 | Kind::I32 => "Int",
-        Kind::U64 => "Long",
-        Kind::F32 => "Float",
-        Kind::F64 => "Double",
-        Kind::Str => "String",
-        Kind::List(_) => unreachable!("a list is read through its accessors"),
+        Kind::Bool => "Boolean".into(),
+        Kind::U8 | Kind::U16 | Kind::U32 | Kind::I32 => "Int".into(),
+        Kind::U64 => "Long".into(),
+        Kind::F32 => "Float".into(),
+        Kind::F64 => "Double".into(),
+        Kind::Str => "String".into(),
+        Kind::List(of) => format!("List<{of}>"),
+    }
+}
+
+fn empty_value(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Bool => "false",
+        Kind::U8 | Kind::U16 | Kind::U32 | Kind::I32 => "0",
+        Kind::U64 => "0L",
+        Kind::F32 => "0f",
+        Kind::F64 => "0.0",
+        Kind::Str => "\"\"",
+        Kind::List(_) => "emptyList()",
     }
 }
 
@@ -82,7 +170,7 @@ fn getter(kind: Kind, offset: usize) -> String {
         Kind::F32 => format!("f32({offset})"),
         Kind::F64 => format!("f64({offset})"),
         Kind::Str => format!("str({offset})"),
-        Kind::List(_) => unreachable!(),
+        Kind::List(_) => unreachable!("a list is read through its accessors"),
     }
 }
 
@@ -106,19 +194,42 @@ fn doc(out: &mut String, indent: &str, text: &str) {
     }
 }
 
-fn reader(out: &mut String, record: &Record) {
-    doc(out, "", record.doc);
-    let _ = writeln!(out, "class {} : Record() {{", record.name);
+/// The records reachable from a section's root, in any part: those are read.
+fn read_records() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = schema::PARTS.iter().filter_map(|part| part.section).collect();
+    let mut index = 0;
+    while index < out.len() {
+        let record = schema::record(out[index]).expect("a record");
+        for field in record.fields {
+            if let Kind::List(of) = field.kind
+                && !out.contains(&of)
+            {
+                out.push(of);
+            }
+        }
+        index += 1;
+    }
+    out
+}
+
+fn is_message(name: &str) -> bool {
+    schema::PARTS.iter().any(|part| part.messages.contains(&name))
+}
+
+/// The in-place reader of a record.
+fn view(out: &mut String, record: &Record) {
+    doc(out, "", &format!("{} Read in place: [moveTo] points it at a record, nothing is allocated but the strings read.", record.doc));
+    let _ = writeln!(out, "class {}View : WireView() {{", record.name);
     for (index, field) in record.fields.iter().enumerate() {
         let offset = record.offset(index);
-        let name = camel(field.name);
+        let name = ident(field.name);
         match field.kind {
             Kind::List(of) => {
                 doc(out, "    ", field.doc);
-                let _ = writeln!(out, "    val {name}Count: Int get() = count({offset})");
-                let _ = writeln!(out, "    /** Moves [into] to the record at [index] of `{name}` and returns it: nothing is allocated. */");
-                let _ = writeln!(out, "    fun {name}(index: Int, into: {of}): {of} {{");
-                let _ = writeln!(out, "        into.moveTo(buffer, first({offset}) + index * {of}.SIZE)");
+                let _ = writeln!(out, "    val {}Count: Int get() = count({offset})", camel(field.name));
+                let _ = writeln!(out, "    /** Moves [into] to the record at [index] of `{}` and returns it: nothing is allocated. */", camel(field.name));
+                let _ = writeln!(out, "    fun {name}(index: Int, into: {of}View): {of}View {{");
+                let _ = writeln!(out, "        into.moveTo(buffer, first({offset}) + index * {of}View.SIZE)");
                 let _ = writeln!(out, "        return into");
                 let _ = writeln!(out, "    }}");
             }
@@ -131,75 +242,189 @@ fn reader(out: &mut String, record: &Record) {
     let _ = writeln!(out, "\n    companion object {{\n        const val SIZE = {}\n    }}\n}}\n", record.size());
 }
 
-fn message_writer(out: &mut String, code: u16, record: &Record) {
-    doc(out, "    ", record.doc);
-    let params: Vec<String> = record.fields.iter().map(|field| format!("{}: {}", camel(field.name), kotlin_type(field.kind))).collect();
-    let _ = writeln!(out, "    fun {}({}) {{", lower_first(record.name), params.join(", "));
-    let _ = writeln!(out, "        val start = begin({code}, {})", record.size());
-    for (index, field) in record.fields.iter().enumerate() {
-        let at = format!("start + {}", record.offset(index));
-        let _ = writeln!(out, "        {}", putter(field.kind, &at, &camel(field.name)));
+/// The immutable value of a record, made from its reader.
+fn value(out: &mut String, record: &Record, root: bool) {
+    doc(out, "", record.doc);
+    let _ = writeln!(out, "data class {}(", record.name);
+    for field in record.fields {
+        doc(out, "    ", field.doc);
+        let _ = writeln!(out, "    val {}: {},", ident(field.name), kotlin_type(field.kind));
     }
-    let _ = writeln!(out, "        end(start)\n    }}\n");
+    let _ = writeln!(out, ") {{");
+    let _ = writeln!(out, "    companion object {{");
+    let empties: Vec<String> = record.fields.iter().map(|field| empty_value(field.kind).to_string()).collect();
+    let _ = writeln!(out, "        /** What the core published before it had anything to say. */");
+    let _ = writeln!(out, "        @JvmField\n        val EMPTY = {}({})\n", record.name, empties.join(", "));
+    let _ = writeln!(out, "        /** The value of the record [view] points at. */");
+    let _ = writeln!(out, "        fun of(view: {}View): {} {{", record.name, record.name);
+    for field in record.fields {
+        if let Kind::List(of) = field.kind {
+            let name = camel(field.name);
+            let _ = writeln!(out, "            val {name}Item = {of}View()");
+            let _ = writeln!(out, "            val {name} = List(view.{name}Count) {{ index -> {of}.of(view.{}(index, {name}Item)) }}", ident(field.name));
+        }
+    }
+    let args: Vec<String> = record
+        .fields
+        .iter()
+        .map(|field| match field.kind {
+            Kind::List(_) => camel(field.name),
+            _ => format!("view.{}", ident(field.name)),
+        })
+        .collect();
+    let _ = writeln!(out, "            return {}({})", record.name, args.join(", "));
+    let _ = writeln!(out, "        }}");
+    if root {
+        let _ = writeln!(out, "\n        /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */");
+        let _ = writeln!(out, "        fun decode(buffer: ByteBuffer): {} {{", record.name);
+        let _ = writeln!(out, "            if (buffer.limit() < {}View.SIZE) return EMPTY", record.name);
+        let _ = writeln!(out, "            val view = {}View()", record.name);
+        let _ = writeln!(out, "            view.moveTo(buffer, 0)");
+        let _ = writeln!(out, "            return of(view)");
+        let _ = writeln!(out, "        }}");
+    }
+    let _ = writeln!(out, "    }}\n}}\n");
 }
 
-pub fn kotlin() -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "// Generated by `cargo xtask android generate` from engine/crates/styk-android/src/schema.rs: do not edit.");
-    let _ = writeln!(out, "// `cargo xtask android check` fails when this file is stale; the library refuses to load with another schema's hash.");
-    let _ = writeln!(out, "package com.stykanimate.engine.generated\n");
-    let _ = writeln!(out, "import java.nio.ByteBuffer");
-    let _ = writeln!(out, "import java.nio.ByteOrder\n");
-    let _ = writeln!(out, "/** The schema this file was generated from. */");
-    let _ = writeln!(out, "object Wire {{");
-    let _ = writeln!(out, "    /** The schema's hash: `JNI_OnLoad` refuses a Kotlin side generated from another schema. */");
-    let _ = writeln!(out, "    const val SCHEMA_HASH: Long = {}L", schema::hash() as i64);
-    let _ = writeln!(out, "    const val MESSAGE_HEADER = {}", schema::MESSAGE_HEADER);
-    let _ = writeln!(out, "    const val SECTIONS = {}", schema::SECTIONS.len());
-    for section in schema::SECTIONS {
-        doc(&mut out, "    ", section.doc);
-        let _ = writeln!(out, "    const val {} = {}", section.name.to_uppercase(), section.index);
+fn message_writer(out: &mut String, part: &Part, record: &Record) {
+    let code = part.code(record.name).expect("a message of its part");
+    doc(out, "", record.doc);
+    let params: Vec<String> = record.fields.iter().map(|field| format!("{}: {}", ident(field.name), kotlin_type(field.kind))).collect();
+    let _ = writeln!(out, "fun WireMessages.{}({}) {{", lower_first(record.name), params.join(", "));
+    let _ = writeln!(out, "    val start = begin({code}, {})", record.size());
+    for (index, field) in record.fields.iter().enumerate() {
+        let at = format!("start + {}", record.offset(index));
+        let _ = writeln!(out, "    {}", putter(field.kind, &at, &ident(field.name)));
     }
-    let _ = writeln!(out, "}}\n");
-    out.push_str(RECORD_BASE);
-    for record in schema::RECORDS {
-        if schema::MESSAGES.iter().any(|message| message.record == record.name) || record.name == "MotionSample" {
-            continue;
-        }
-        reader(&mut out, record);
-    }
-    out.push_str(MESSAGE_BASE);
-    let _ = writeln!(out, "/** Every message, written into the batch. */");
-    let _ = writeln!(out, "class Messages(capacity: Int = 64 * 1024) : MessageBuffer(capacity) {{");
-    for message in schema::MESSAGES {
-        let record = schema::RECORDS.iter().find(|record| record.name == message.record).expect("a record");
-        message_writer(&mut out, message.code, record);
-    }
-    let _ = writeln!(out, "}}\n");
-    let sample = schema::RECORDS.iter().find(|record| record.name == "MotionSample").expect("MotionSample");
-    doc(&mut out, "", sample.doc);
-    let _ = writeln!(out, "class MotionSamples(val capacity: Int = 512) {{");
+    let _ = writeln!(out, "    end(start)\n}}\n");
+}
+
+fn batch_writer(out: &mut String, record: &Record) {
+    doc(out, "", &format!("{} Written into one direct buffer, sent with one call.", record.doc));
+    let _ = writeln!(out, "class {}Batch(val capacity: Int = 512) {{", record.name);
     let _ = writeln!(out, "    val buffer: ByteBuffer = ByteBuffer.allocateDirect(capacity * SIZE).order(ByteOrder.LITTLE_ENDIAN)");
     let _ = writeln!(out, "    var count = 0\n        private set\n");
     let _ = writeln!(out, "    fun clear() {{\n        count = 0\n    }}\n");
-    let params: Vec<String> = sample.fields.iter().map(|field| format!("{}: {}", camel(field.name), kotlin_type(field.kind))).collect();
-    let _ = writeln!(out, "    /** Adds a sample; false when the buffer is full. */");
+    let params: Vec<String> = record.fields.iter().map(|field| format!("{}: {}", ident(field.name), kotlin_type(field.kind))).collect();
+    let _ = writeln!(out, "    /** Adds one; false when the batch is full. */");
     let _ = writeln!(out, "    fun add({}): Boolean {{", params.join(", "));
     let _ = writeln!(out, "        if (count == capacity) return false");
     let _ = writeln!(out, "        val start = count * SIZE");
-    for (index, field) in sample.fields.iter().enumerate() {
-        let at = format!("start + {}", sample.offset(index));
-        let _ = writeln!(out, "        {}", putter(field.kind, &at, &camel(field.name)));
+    for (index, field) in record.fields.iter().enumerate() {
+        let at = format!("start + {}", record.offset(index));
+        let _ = writeln!(out, "        {}", putter(field.kind, &at, &ident(field.name)));
     }
     let _ = writeln!(out, "        count++\n        return true\n    }}\n");
-    let _ = writeln!(out, "    companion object {{\n        const val SIZE = {}\n    }}\n}}", sample.size());
+    let _ = writeln!(out, "    companion object {{\n        const val SIZE = {}\n    }}\n}}\n", record.size());
+}
+
+const HEADER: &str = "// Generated by `cargo xtask android generate` from engine/crates/styk-android/src/schema/: do not edit.\n// `cargo xtask android check` fails when this file is stale; the library refuses to load with another schema's hash.\n";
+
+fn part_file(part: &Part) -> String {
+    let read = read_records();
+    let mut out = String::new();
+    let _ = writeln!(out, "{HEADER}// The part `{}` (block {}).\npackage com.stykanimate.engine.generated\n", part.name, part.block);
+    let _ = writeln!(out, "import java.nio.ByteBuffer");
+    let _ = writeln!(out, "import java.nio.ByteOrder\n");
+    doc(&mut out, "", part.doc);
+    let _ = writeln!(out, "object {}Part {{", pascal(part.name));
+    let _ = writeln!(out, "    const val BLOCK = {}", part.block);
+    if part.section.is_some() {
+        let _ = writeln!(out, "    /** Its section's index in a snapshot. */");
+        let _ = writeln!(out, "    const val SECTION = {}", part.block);
+    }
+    for message in part.messages {
+        let _ = writeln!(out, "    const val {} = {}", screaming(message), part.code(message).expect("its message"));
+    }
+    let _ = writeln!(out, "}}\n");
+    for record in part.records {
+        if read.contains(&record.name) {
+            view(&mut out, record);
+            value(&mut out, record, part.section == Some(record.name));
+        } else if is_message(record.name) {
+            message_writer(&mut out, part, record);
+        } else {
+            batch_writer(&mut out, record);
+        }
+    }
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
     out
 }
 
-const RECORD_BASE: &str = r#"/** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
-abstract class Record {
+fn wire() -> String {
+    let sections: Vec<(&Part, &str)> = schema::PARTS.iter().filter_map(|part| part.section.map(|root| (*part, root))).collect();
+    let mut out = String::new();
+    let _ = writeln!(out, "{HEADER}package com.stykanimate.engine.generated\n");
+    let _ = writeln!(out, "import java.nio.ByteBuffer");
+    let _ = writeln!(out, "import java.nio.ByteOrder\n");
+    let _ = writeln!(out, "/** The schema this folder was generated from. */");
+    let _ = writeln!(out, "object Wire {{");
+    let _ = writeln!(out, "    /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */");
+    let _ = writeln!(out, "    const val SCHEMA_HASH: Long = {}L", schema::hash() as i64);
+    let _ = writeln!(out, "    const val MESSAGE_HEADER = {}", schema::MESSAGE_HEADER);
+    let _ = writeln!(out, "    /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */");
+    let _ = writeln!(out, "    const val SECTION_COUNT = {}", schema::section_count());
+    let _ = writeln!(out, "}}\n");
+    out.push_str(VIEW_BASE);
+    out.push_str(MESSAGE_BASE);
+    // Facts: every section as a value.
+    let _ = writeln!(out, "/**");
+    let _ = writeln!(out, " * The core's facts at one moment, every section as an immutable value. A section that did not change since the previous");
+    let _ = writeln!(out, " * `Facts` is the very same object, so a screen compares by reference (`===`) and skips what did not change.");
+    let _ = writeln!(out, " */");
+    let _ = writeln!(out, "class Facts internal constructor(");
+    let _ = writeln!(out, "    /** Grows by one with every snapshot the core publishes. */");
+    let _ = writeln!(out, "    val serial: Long,");
+    let _ = writeln!(out, "    private val revisions: LongArray,");
+    let _ = writeln!(out, "    private val buffers: Array<ByteBuffer>,");
+    for (part, root) in &sections {
+        doc(&mut out, "    ", part.doc);
+        let _ = writeln!(out, "    val {}: {root},", camel(part.name));
+    }
+    let _ = writeln!(out, ") {{");
+    let _ = writeln!(out, "    /** The revision of section [index] (`<Part>Part.SECTION`): it changes when the section's bytes do. */");
+    let _ = writeln!(out, "    fun revision(index: Int): Long = revisions[index]\n");
+    let _ = writeln!(out, "    /** Section [index]'s bytes, for the in-place readers (`…View.moveTo(buffer, 0)`): read-only, little-endian. */");
+    let _ = writeln!(out, "    fun buffer(index: Int): ByteBuffer = buffers[index].duplicate().order(ByteOrder.LITTLE_ENDIAN)\n");
+    let _ = writeln!(out, "    companion object {{");
+    let _ = writeln!(out, "        /** Before the core published anything. */");
+    let empties: Vec<String> = sections.iter().map(|(_, root)| format!("{root}.EMPTY")).collect();
+    let _ = writeln!(out, "        @JvmField\n        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) {{ WireView.EMPTY }}, {})", empties.join(", "));
+    let _ = writeln!(out, "    }}\n}}\n");
+    let _ = writeln!(out, "/** Turns snapshots into [Facts], decoding only the sections whose revision changed. Not thread-safe: one owner. */");
+    let _ = writeln!(out, "class FactsDecoder {{");
+    let _ = writeln!(out, "    var facts: Facts = Facts.EMPTY\n        private set\n");
+    let _ = writeln!(out, "    /**");
+    let _ = writeln!(out, "     * A new snapshot: [revisions] holds every section's revision, [changed] the bytes of each section that changed since");
+    let _ = writeln!(out, "     * the last call and null for the others. The returned facts keep the previous values of the sections that did not change.");
+    let _ = writeln!(out, "     */");
+    let _ = writeln!(out, "    fun update(serial: Long, revisions: LongArray, changed: Array<ByteArray?>): Facts {{");
+    let _ = writeln!(out, "        val old = facts");
+    let _ = writeln!(out, "        val buffers = Array(Wire.SECTION_COUNT) {{ index -> changed.getOrNull(index)?.let {{ ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN) }} ?: old.buffer(index) }}");
+    let args: Vec<String> = sections
+        .iter()
+        .map(|(part, root)| format!("            if (changed.getOrNull({}) != null) {root}.decode(buffers[{}]) else old.{},", part.block, part.block, camel(part.name)))
+        .collect();
+    let _ = writeln!(out, "        facts = Facts(");
+    let _ = writeln!(out, "            serial,");
+    let _ = writeln!(out, "            revisions.copyOf(),");
+    let _ = writeln!(out, "            buffers,");
+    for arg in args {
+        let _ = writeln!(out, "{arg}");
+    }
+    let _ = writeln!(out, "        )");
+    let _ = writeln!(out, "        return facts");
+    let _ = writeln!(out, "    }}\n}}");
+    out
+}
+
+const VIEW_BASE: &str = r#"/** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
+abstract class WireView {
     @JvmField
     internal var buffer: ByteBuffer = EMPTY
+
     @JvmField
     internal var at: Int = 0
 
@@ -231,41 +456,60 @@ abstract class Record {
 
     companion object {
         @JvmField
-        internal val EMPTY: ByteBuffer = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN)
+        val EMPTY: ByteBuffer = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN)
     }
 }
 
 "#;
 
 const MESSAGE_BASE: &str = r#"/**
- * A batch of messages written into one direct buffer and sent with one call (`StykCore.send`): each message its code,
- * two unused bytes and its length, then its record, then its strings.
+ * A batch of messages written into one direct buffer and sent with one call (`StykCore.send`): each message its code, two
+ * unused bytes and its length, then its record, then its strings. The writers are extension functions, one file per part.
+ * Not thread-safe: `StykCore.send` holds its batch under a lock.
  */
-open class MessageBuffer(capacity: Int) {
-    val buffer: ByteBuffer = ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN)
+open class WireMessages(capacity: Int = 16 * 1024) {
+    var buffer: ByteBuffer = ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN)
+        private set
 
     /** Bytes written so far. */
     val size: Int get() = buffer.position()
 
+    /** Messages written so far. */
+    var count: Int = 0
+        private set
+
     fun clear() {
         buffer.clear()
+        count = 0
     }
 
-    protected fun begin(code: Int, size: Int): Int {
-        val header = buffer.position()
+    private fun ensure(bytes: Int) {
+        if (buffer.remaining() >= bytes) return
+        val grown = ByteBuffer.allocateDirect(maxOf(buffer.capacity() * 2, buffer.position() + bytes)).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.flip()
+        grown.put(buffer)
+        buffer = grown
+    }
+
+    /** Starts a message (the generated writers' call): its header, then [size] zero bytes for its record. */
+    fun begin(code: Int, size: Int): Int {
+        ensure(Wire.MESSAGE_HEADER + size)
         buffer.putShort(code.toShort()).putShort(0).putInt(0)
         val start = buffer.position()
         for (i in 0 until size) buffer.put(0)
-        buffer.putInt(header + 4, 0)
         return start
     }
 
-    protected fun end(start: Int) {
+    /** Ends the message started at [start]: its length. */
+    fun end(start: Int) {
         buffer.putInt(start - 4, buffer.position() - start)
+        count++
     }
 
-    protected fun putStr(field: Int, start: Int, value: String) {
+    /** A string field of the message started at [start]: its bytes after the record, its offset and length in the field. */
+    fun putStr(field: Int, start: Int, value: String) {
         val bytes = value.toByteArray(Charsets.UTF_8)
+        ensure(bytes.size)
         buffer.putInt(field, buffer.position() - start)
         buffer.putInt(field + 4, bytes.size)
         buffer.put(bytes)

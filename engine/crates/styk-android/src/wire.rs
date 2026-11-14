@@ -225,7 +225,7 @@ pub fn messages(batch: &[u8]) -> impl Iterator<Item = Result<(u16, &[u8]), Strin
 
 /// The record a message code carries.
 pub fn message_record(code: u16) -> Option<&'static Record> {
-    schema::MESSAGES.iter().find(|message| message.code == code).and_then(|message| schema::record(message.record))
+    schema::message(code).map(|(_, record)| record)
 }
 
 #[cfg(test)]
@@ -237,22 +237,32 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_whole_and_every_list_names_a_record() {
-        for record in schema::RECORDS {
+    fn the_schema_is_whole_every_list_names_a_record_and_every_number_is_its_parts() {
+        let records: Vec<&schema::Record> = schema::PARTS.iter().flat_map(|part| part.records.iter()).collect();
+        for record in &records {
             for field in record.fields {
                 if let Kind::List(of) = field.kind {
                     assert!(schema::record(of).is_some(), "{}.{} lists {of}, which is not a record", record.name, field.name);
                 }
             }
-            assert_eq!(schema::RECORDS.iter().filter(|other| other.name == record.name).count(), 1, "{} is named once", record.name);
+            assert_eq!(records.iter().filter(|other| other.name == record.name).count(), 1, "{} is named once across the parts", record.name);
         }
-        for section in schema::SECTIONS {
-            assert!(schema::record(section.root).is_some(), "section {} has no record {}", section.name, section.root);
+        for (index, part) in schema::PARTS.iter().enumerate() {
+            assert_eq!(schema::PARTS.iter().filter(|other| other.block == part.block || other.name == part.name).count(), 1, "block {} ({}) is one part's", part.block, part.name);
+            assert!(index == 0 || schema::PARTS[index - 1].block < part.block, "the parts are listed by block");
+            assert!(part.messages.len() < 100, "{} has room for 99 messages", part.name);
+            if let Some(root) = part.section {
+                assert!(part.records.iter().any(|record| record.name == root), "{}'s section {root} is one of its own records", part.name);
+                assert_eq!(schema::section(usize::from(part.block)).map(|found| found.name), Some(part.name));
+            }
+            for (position, message) in part.messages.iter().enumerate() {
+                assert!(part.records.iter().any(|record| record.name == *message), "{}'s message {message} is one of its own records", part.name);
+                let code = part.code(message).unwrap();
+                assert_eq!(code, part.block * 100 + position as u16 + 1);
+                assert_eq!(schema::message(code).map(|(owner, record)| (owner.name, record.name)), Some((part.name, *message)));
+            }
         }
-        for message in schema::MESSAGES {
-            assert!(schema::record(message.record).is_some(), "message {} has no record", message.code);
-            assert_eq!(schema::MESSAGES.iter().filter(|other| other.code == message.code).count(), 1);
-        }
+        assert!(schema::section_count() > 0);
         assert_ne!(schema::hash(), 0);
     }
 
@@ -285,16 +295,19 @@ mod tests {
 
     #[test]
     fn messages_are_read_by_the_schema_and_a_cut_message_is_an_error() {
-        // What Kotlin's generated writer makes of `Run("undo")` then `Seek(12.5)`.
+        // What Kotlin's generated writer makes of `run("undo")` then `seek(12.5)`.
         let mut batch = Vec::new();
         let run = schema::record("Run").unwrap();
-        batch.extend_from_slice(&1u16.to_le_bytes());
+        batch.extend_from_slice(&schema::registry::PART.code("Run").unwrap().to_le_bytes());
         batch.extend_from_slice(&[0, 0]);
         batch.extend_from_slice(&((run.size() + 4) as u32).to_le_bytes());
         batch.extend_from_slice(&(run.size() as u32).to_le_bytes());
         batch.extend_from_slice(&4u32.to_le_bytes());
+        batch.extend_from_slice(&f64::NAN.to_le_bytes());
+        batch.extend_from_slice(&(run.size() as u32).to_le_bytes());
+        batch.extend_from_slice(&0u32.to_le_bytes());
         batch.extend_from_slice(b"undo");
-        batch.extend_from_slice(&2u16.to_le_bytes());
+        batch.extend_from_slice(&schema::playhead::PART.code("Seek").unwrap().to_le_bytes());
         batch.extend_from_slice(&[0, 0]);
         batch.extend_from_slice(&8u32.to_le_bytes());
         batch.extend_from_slice(&12.5f64.to_le_bytes());
@@ -303,6 +316,8 @@ mod tests {
         let (code, body) = read[0];
         let mut message = Read::new(body, message_record(code).unwrap()).unwrap();
         assert_eq!(message.str("command").unwrap(), "undo");
+        assert!(message.f64("number").unwrap().is_nan());
+        assert_eq!(message.str("text").unwrap(), "");
         let (code, body) = read[1];
         assert_eq!(Read::new(body, message_record(code).unwrap()).unwrap().f64("tick").unwrap(), 12.5);
         assert!(messages(&batch[..batch.len() - 3]).any(|m| m.is_err()), "a message cut short is refused");

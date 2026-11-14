@@ -30,6 +30,7 @@
     "android:engine": "node scripts/android.mjs engine",
     "android:build": "node scripts/android.mjs build",
     "android:test": "node scripts/android.mjs test",
+    "android:jvm": "node scripts/android.mjs jvm",
     "locales:build": "node scripts/build-locales.mjs",
     "locales:check": "node scripts/build-locales.mjs --check",
     "locales:validate": "node scripts/build-locales.mjs --validate-only",

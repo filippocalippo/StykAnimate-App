@@ -1,0 +1,218 @@
+//! The application core's native methods (`StykCore`, docs/ANDROID.md, "The Kotlin API"), and the catalogue's texts.
+//!
+//! Every function runs on the Kotlin thread that called it and only copies and posts to the core's thread, except
+//! `coreStart` (waits for the core to start: Kotlin refuses the main thread for it), `coreClose` (waits for the core's thread
+//! to end, a few seconds at most) and `coreTestPaint` (draws on the CPU: Kotlin refuses the main thread). `coreFacts` takes
+//! the published snapshot with one `try_lock` and copies the sections that changed.
+
+use std::cell::RefCell;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use jni::objects::{JByteBuffer, JClass, JIntArray, JLongArray, JObject, JObjectArray, JString};
+use jni::sys::{jint, jintArray, jlong, jobjectArray, jstring};
+use jni::JNIEnv;
+
+use super::exports::{id, string, StageObject, STAGES};
+use super::glue::{call, jni_error, Listener};
+use crate::app::{Core, Platform};
+use crate::failure::Failure;
+use crate::registry::Registry;
+use crate::schema;
+use crate::stage::Backend;
+
+pub static CORES: LazyLock<Registry<Core>> = LazyLock::new(|| Registry::new("core"));
+
+/// How long closing a core waits for its thread at most.
+const CLOSE_WAIT: Duration = Duration::from_secs(10);
+
+fn backends(env: &mut JNIEnv, codes: &JIntArray) -> Result<Vec<Backend>, Failure> {
+    let length = env.get_array_length(codes).map_err(jni_error("the backends"))?;
+    let mut values = vec![0; length.max(0) as usize];
+    env.get_int_array_region(codes, 0, &mut values).map_err(jni_error("the backends"))?;
+    if values.is_empty() {
+        return Ok(Backend::AUTO.to_vec());
+    }
+    values.into_iter().map(Backend::from_code).collect()
+}
+
+/// The bytes of a direct buffer Kotlin wrote, copied.
+fn direct_bytes(env: &mut JNIEnv, buffer: &JByteBuffer, length: usize) -> Result<Vec<u8>, Failure> {
+    let address = env.get_direct_buffer_address(buffer).map_err(jni_error("a direct buffer"))?;
+    let capacity = env.get_direct_buffer_capacity(buffer).map_err(jni_error("a direct buffer"))?;
+    if length > capacity {
+        return Err(Failure::Error(format!("{length} bytes asked of a buffer of {capacity}")));
+    }
+    // SAFETY: a direct buffer of `capacity` bytes Kotlin keeps alive for the call; it is copied before the call returns.
+    Ok(unsafe { std::slice::from_raw_parts(address, length) }.to_vec())
+}
+
+extern "system" fn core_start<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, data: JString<'local>, platform: jint, codes: JIntArray<'local>, language: JString<'local>, listener: JObject<'local>) -> jlong {
+    call(&mut env, 0, |env| {
+        let data = std::path::PathBuf::from(string(env, &data)?);
+        let platform = Platform::from_code(platform)?;
+        let backends = backends(env, &codes)?;
+        let language = string(env, &language)?;
+        let listener = if listener.is_null() { None } else { Some(Arc::new(Listener::new(env, &listener)?)) };
+        let notify = listener.clone().map(|listener| Arc::new(move |serial: u64| listener.facts(serial)) as crate::app::painter::Notify);
+        let core = Core::start(platform, data, language, &backends, notify)?;
+        if let Some(listener) = listener {
+            core.stage.set_listener(Some(Arc::new(move |event| listener.send(event))));
+        }
+        Ok(CORES.insert(core) as jlong)
+    })
+}
+
+/// The core's stage as a stage handle (`StykStage`): attached, resized, detached and trimmed as any stage.
+extern "system" fn core_stage<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong) -> jlong {
+    call(&mut env, 0, |_| {
+        let core = CORES.get(id(handle)?)?;
+        Ok(STAGES.insert(StageObject::Core(core)) as jlong)
+    })
+}
+
+extern "system" fn core_send<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, batch: JByteBuffer<'local>, length: jint) {
+    call(&mut env, (), |env| {
+        let core = CORES.get(id(handle)?)?;
+        let bytes = direct_bytes(env, &batch, length.max(0) as usize)?;
+        core.send(bytes)
+    })
+}
+
+extern "system" fn core_motion<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, samples: JByteBuffer<'local>, count: jint) {
+    call(&mut env, (), |env| {
+        let core = CORES.get(id(handle)?)?;
+        let count = count.max(0) as usize;
+        let size = schema::record("MotionSample").expect("in the schema").size();
+        let bytes = direct_bytes(env, &samples, count * size)?;
+        core.motion(bytes, count)
+    })
+}
+
+/// `known` is the serial and every section's revision Kotlin holds. When the core published since, it is overwritten with
+/// the new ones and the bytes of each section that changed come back (null for the others); null when nothing changed
+/// (or in the instant the core's thread exchanges its snapshot).
+extern "system" fn core_facts<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, known: JLongArray<'local>) -> jobjectArray {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let core = CORES.get(id(handle)?)?;
+        let Some(snapshot) = core.facts() else { return Ok(std::ptr::null_mut()) };
+        let count = snapshot.sections.len();
+        let mut held = vec![0i64; count + 1];
+        let length = env.get_array_length(&known).map_err(jni_error("the revisions"))? as usize;
+        if length != count + 1 {
+            return Err(Failure::Error(format!("the revisions hold {length} numbers, the snapshot {}", count + 1)));
+        }
+        env.get_long_array_region(&known, 0, &mut held).map_err(jni_error("the revisions"))?;
+        if held[0] as u64 == snapshot.serial {
+            return Ok(std::ptr::null_mut());
+        }
+        let array = env.new_object_array(count as i32, "[B", JObject::null()).map_err(jni_error("an array"))?;
+        for (index, section) in snapshot.sections.iter().enumerate() {
+            if held[index + 1] as u64 != section.revision {
+                let bytes = env.byte_array_from_slice(&section.bytes).map_err(jni_error("a section"))?;
+                env.set_object_array_element(&array, index as i32, &bytes).map_err(jni_error("an array"))?;
+                env.delete_local_ref(bytes).map_err(jni_error("a section"))?;
+            }
+            held[index + 1] = section.revision as i64;
+        }
+        held[0] = snapshot.serial as i64;
+        env.set_long_array_region(&known, 0, &held).map_err(jni_error("the revisions"))?;
+        Ok(array.into_raw())
+    })
+}
+
+/// The stage's picture on the CPU, for tests on a computer (`StykCore.Testing.paint`).
+extern "system" fn core_test_paint<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, width: jint, height: jint) -> jintArray {
+    call(&mut env, std::ptr::null_mut(), |_| {
+        let _ = (CORES.get(id(handle)?)?, width, height);
+        Err(Failure::error("not wired yet: the core's stage on the CPU (StykCore.Testing.paint)"))
+    })
+}
+
+/// Stops the core: its thread ends (waits up to ten seconds), with the device, the surface and the documents it held.
+extern "system" fn core_close<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong) {
+    call(&mut env, (), |_| {
+        if let Some(core) = CORES.remove(id(handle)?)
+            && !core.stage.stop(CLOSE_WAIT)
+        {
+            return Err(Failure::Error(format!("the core's thread did not end within {} s", CLOSE_WAIT.as_secs())));
+        }
+        Ok(())
+    })
+}
+
+/// The schema's hash, as the library was built with (Kotlin's `Wire.SCHEMA_HASH` is compared with it when it loads).
+extern "system" fn schema_hash<'local>(_: JNIEnv<'local>, _: JClass<'local>) -> jlong {
+    schema::hash() as i64
+}
+
+thread_local! {
+    /// The catalogue's presentation for the last locale asked on this thread (formatting needs the locale's plural rules).
+    static PRESENTATION: RefCell<Option<(String, styk_core::i18n::Presentation)>> = const { RefCell::new(None) };
+}
+
+/// A text of the core's catalogue in `locale` (empty: English), with its `{name}` arguments: numbers parse as numbers.
+extern "system" fn text_get<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, locale: JString<'local>, key: JString<'local>, names: JObjectArray<'local>, values: JObjectArray<'local>) -> jstring {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let locale = string(env, &locale)?;
+        let key = string(env, &key)?;
+        let mut message = styk_core::i18n::Msg::owned(key);
+        if !names.is_null() {
+            let count = env.get_array_length(&names).map_err(jni_error("the arguments"))?;
+            for index in 0..count {
+                let name = JString::from(env.get_object_array_element(&names, index).map_err(jni_error("an argument"))?);
+                let value = JString::from(env.get_object_array_element(&values, index).map_err(jni_error("an argument"))?);
+                let (name, value) = (string(env, &name)?, string(env, &value)?);
+                message = match value.parse::<f64>() {
+                    Ok(number) => message.with(name, number),
+                    Err(_) => message.with(name, value),
+                };
+            }
+        }
+        let locale = if locale.is_empty() { "en".to_string() } else { locale };
+        let text = PRESENTATION.with(|cached| {
+            let mut cached = cached.borrow_mut();
+            if cached.as_ref().is_none_or(|(id, _)| *id != locale) {
+                let presentation = styk_core::i18n::Presentation::new(&locale).ok_or_else(|| Failure::Error(format!("there is no language {locale} in the catalogue")))?;
+                *cached = Some((locale.clone(), presentation));
+            }
+            Ok::<_, Failure>(cached.as_ref().expect("set").1.text(&message))
+        })?;
+        Ok(env.new_string(text).map_err(jni_error("a string"))?.into_raw())
+    })
+}
+
+/// Name, signature and function of every native method of this file, in `NativeBridge.kt`'s order.
+pub const METHODS: [(&str, &str); 10] = [
+    ("coreStart", "(Ljava/lang/String;I[ILjava/lang/String;Lcom/stykanimate/engine/NativeCoreListener;)J"),
+    ("coreStage", "(J)J"),
+    ("coreSend", "(JLjava/nio/ByteBuffer;I)V"),
+    ("coreMotion", "(JLjava/nio/ByteBuffer;I)V"),
+    ("coreFacts", "(J[J)[[B"),
+    ("coreTestPaint", "(JII)[I"),
+    ("coreClose", "(J)V"),
+    ("schemaHash", "()J"),
+    ("textGet", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;"),
+    ("coreLive", "()J"),
+];
+
+/// Cores Kotlin holds open (the tests of closing).
+extern "system" fn core_live<'local>(_: JNIEnv<'local>, _: JClass<'local>) -> jlong {
+    CORES.len() as i64
+}
+
+pub fn function(name: &str) -> Option<*mut std::ffi::c_void> {
+    Some(match name {
+        "coreStart" => core_start as *mut std::ffi::c_void,
+        "coreStage" => core_stage as *mut std::ffi::c_void,
+        "coreSend" => core_send as *mut std::ffi::c_void,
+        "coreMotion" => core_motion as *mut std::ffi::c_void,
+        "coreFacts" => core_facts as *mut std::ffi::c_void,
+        "coreTestPaint" => core_test_paint as *mut std::ffi::c_void,
+        "coreClose" => core_close as *mut std::ffi::c_void,
+        "schemaHash" => schema_hash as *mut std::ffi::c_void,
+        "textGet" => text_get as *mut std::ffi::c_void,
+        "coreLive" => core_live as *mut std::ffi::c_void,
+        _ => return None,
+    })
+}

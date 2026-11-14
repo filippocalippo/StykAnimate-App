@@ -16,15 +16,17 @@ import android.view.SurfaceHolder
  * @param backends tried in order: Vulkan, then GLES, then the CPU, unless the host chooses.
  * @param listener told on the render thread what happens (a backend opened or refused, a lost device, the stage stopping).
  */
-class StykStage @JvmOverloads constructor(
-    backends: List<Backend> = Backend.AUTO,
-    listener: ((StageEvent) -> Unit)? = null,
+class StykStage internal constructor(
+    /** The library's stage: one of its own, or the application core's (`StykCore.stage`). */
+    @Volatile private var handle: Long,
 ) : AutoCloseable, SurfaceHolder.Callback {
 
-    @Volatile
-    private var handle: Long = NativeBridge.stageCreate(
-        backends.map { it.code }.toIntArray(),
-        listener?.let { receive -> StageListener { kind, message -> receive(StageEvent.fromNative(kind, message)) } },
+    @JvmOverloads
+    constructor(backends: List<Backend> = Backend.AUTO, listener: ((StageEvent) -> Unit)? = null) : this(
+        NativeBridge.stageCreate(
+            backends.map { it.code }.toIntArray(),
+            listener?.let { receive -> StageListener { kind, message -> receive(StageEvent.fromNative(kind, message)) } },
+        ),
     )
 
     @Volatile
@@ -67,7 +69,7 @@ class StykStage @JvmOverloads constructor(
 
     // --- What it shows -----------------------------------------------------------------------------------------------------
 
-    /** Shows the frame of `tick` of `document`, or the empty card for none. The proof's; replaced with the core's view. */
+    /** Shows the frame of `tick` of `document`, or the empty card for none. The proof's stage only: the core's shows what the core shows. */
     fun show(document: StykDocument?, tick: Int) = NativeBridge.stageShow(handle(), document?.handle() ?: 0L, tick)
 
     val status: StageStatus get() = StageStatus.fromNative(NativeBridge.stageStatus(handle()))

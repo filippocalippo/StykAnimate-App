@@ -1,20 +1,20 @@
 # Android
 
-StykAnimate's Android app will be a Kotlin interface over the same Rust engine the desktop and browser app run. This page is
-the contract for what exists of it so far: the Rust library Kotlin loads (`libstyk_android.so`), the engine's stage drawing a
-document's frame on an Android `Surface` through every lifecycle event, a Gradle project with a Kotlin library module and a
-test host, their tests and their CI job. The application core (`styk-core`, `styk-host`) is bound to Kotlin by a later task;
-the [last section](#what-a-later-task-replaces) says what that task replaces and what it keeps.
+StykAnimate's Android app (application id `com.stykanimate.app`) is a Kotlin interface over the same Rust engine and
+application core the desktop and browser app run. This page is the contract for what exists of it so far: the Rust library
+Kotlin loads (`libstyk_android.so`), the application core (`styk-core` on `styk-host`) running on a thread of its own with
+the stage it draws on an Android `Surface`, the Kotlin API an interface is written against ([The Kotlin API](#the-kotlin-api)),
+a Gradle project with the library module and a test host, their tests and their CI job.
 
-Nothing here changes the desktop or browser app: `styk-android` is a crate of its own, and no existing crate changed.
+Nothing here changes the desktop or browser app: `styk-android` is a crate of its own.
 
 ## Layout
 
 | Where | What |
 | --- | --- |
-| `engine/crates/styk-android/` | The library. `failure.rs` (errors and panics), `registry.rs` (objects Kotlin holds), `stage.rs` (the render thread and the surface lifecycle), `binding/` (the `jni` feature: `glue.rs` the JNI plumbing, `exports.rs` the functions Kotlin calls) and `android/` (Android only: `window.rs` the `ANativeWindow`, `log.rs` logcat) are kept; `document.rs`, `painter.rs` and `parity.rs` are the proof, replaced later. Without the `jni` feature only the plain-Rust parts compile (what `npm run engine:test` builds); with it on the desktop, the binding is the library the Kotlin JVM tests load. |
+| `engine/crates/styk-android/` | The library. `app/` (the application core on its thread: `painter.rs` the host as the stage's painter, `facts/` one encoder per section, `incoming/` one handler per part, `state.rs`), `schema/` (what crosses, one file per part) and `wire.rs` (its writer and reader), `failure.rs` (errors and panics), `registry.rs` (objects Kotlin holds), `stage.rs` (the render thread and the surface lifecycle), `binding/` (the `jni` feature: `glue.rs` the JNI plumbing, `exports.rs` the library's and the stages' functions, `app.rs` the core's) and `android/` (Android only: `window.rs` the `ANativeWindow`, `log.rs` logcat). `document.rs`, `painter.rs` and `parity.rs` are [the proof](#the-proof), kept for the stage's tests. Without the `jni` feature only the plain-Rust parts compile (what `npm run engine:test` builds); with it on the desktop, the binding is the library the Kotlin JVM tests load. |
 | `android/` | The Gradle project (Kotlin DSL, `gradle/libs.versions.toml`, the wrapper). |
-| `android/styk/` | The library module `com.stykanimate.engine`: `NativeBridge.kt` (the native methods), `StykStage.kt` (the stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`. No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`. |
+| `android/styk/` | The library module `com.stykanimate.engine`: `StykCore.kt` (the application core), `generated/` (what crosses, written by `cargo xtask android generate`: never edited by hand), `Motion.kt` (a `MotionEvent` as samples), `StykText.kt` (the catalogue's texts, the icons), `NativeBridge.kt` (the native methods), `StykStage.kt` (a stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`. No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`. |
 | `android/shell/` | The test host `com.stykanimate.shell`: one activity with a `SurfaceView`. **Not the product's interface** ([README](../android/shell/README.md)). Instrumented tests in `src/androidTest/`. |
 | `scripts/android.mjs` | Builds the library, runs Gradle, runs the instrumented tests on a device. |
 | `.github/workflows/android.yml` | The CI job. |
@@ -30,6 +30,8 @@ on where these are on a machine, and each says what to install when something is
 | `npm run android:engine` | `libstyk_android.so` for `arm64-v8a` and `x86_64` (`-- --abi x86_64` for one): `cargo rustc --crate-type cdylib` of `styk-android` with the `android` profile, linked by the NDK's clang for API 26 with 16 KB pages, then checked: the script reads every LOAD segment's alignment and fails below 16 KB. Adds the Rust targets to the pinned toolchain when they are missing. Output: `engine/target/android/jniLibs/<abi>/` (stripped, what Gradle packages) and `engine/target/android/symbols/<abi>/` (with debug information, for symbolizing a crash). |
 | `npm run android:build` | The library, the binding built for this computer (`cargo rustc --crate-type cdylib --features jni`, the dev profile, into `engine/target/debug/`), then Gradle: the debug library (`styk-debug.aar`), the test host (`shell-debug.apk`), the instrumented tests' package, and the JVM tests, which load that binding. `-- --skip-engine` reuses the Android libraries. |
 | `npm run android:test` | The instrumented tests on a device (below). `-- --repeat 3`, `--serial <id>`, `--keep`, `--gpu host`, `--skip-build`. |
+| `npm run android:jvm` | The binding for this computer, then every module's JVM tests: the application core runs in them, no device (`-- --tests '*CoreTest*'` for some). |
+| `cargo xtask android generate` (from `engine/`) | The Kotlin side of the schema (`android/styk/.../generated/`); `check` fails when it is stale. |
 | `node scripts/android.mjs gradle <tasks>` | The project's Gradle wrapper with the SDK set. |
 | `cargo test --manifest-path engine/Cargo.toml -p styk-android` | The library's Rust tests (also part of `npm run engine:test`). |
 
@@ -111,10 +113,134 @@ process; the hook has logged a panic's message first.
 | `styk-release` | Frees a closed document or stage, so that a large document's memory is never given back on the thread that closed it. |
 | The caller's | Decoding a file (`StykDocument.open`), the tests' waits and CPU comparisons. |
 
+A core's `styk-render` thread is the core's thread: it runs the host (`styk_host::Host`) and its painter, encodes and publishes
+the facts, and calls the core's listener there. The core's own workers (frames, pictures, recovery, exports) are the host's.
+
+## The Kotlin API
+
+The interface is written against `com.stykanimate.engine.StykCore` (the application core) and the classes generated beside
+it (`com.stykanimate.engine.generated`). A screen never holds a document or edits one: it **reads facts** and **sends
+messages**, and the core on its own thread does the rest, as the desktop's core does.
+
+### Starting, and the threads
+
+```kotlin
+// In a ViewModel or the Application, on a background thread (it blocks until the core has started, tens of milliseconds):
+val core = StykCore.start(StykCore.Config(dataDir = context.filesDir.resolve("styk")), object : StykCore.Listener {
+    override fun onFacts(serial: Long) { mainHandler.post(::render) }   // on the core's thread: post, never wait
+})
+surfaceView.holder.addCallback(core.surfaceCallback)                     // the stage: handed over, resized, lost
+core.setDensity(resources.displayMetrics.density)
+core.device(coarse = true, width = widthDp, height = heightDp)            // at start and on every resize or rotation
+```
+
+| Call | Thread | Cost |
+| --- | --- | --- |
+| `StykCore.start` | a background thread (refused on the main thread) | blocks until the core has started |
+| `facts()` | any | never waits; copies and decodes only the sections that changed (none: the same object back) |
+| `send { … }` and every message call (`run`, `seek`, `open`, `pointer`, `motion`, `background`, …) | any | never waits: copies its bytes and posts them, microseconds |
+| `surfaceCallback.surfaceDestroyed` | the main thread (Android's) | waits until the core's thread has let go of the surface: one frame at most, two seconds at the very most |
+| `close()` | not the main thread, unless the activity is finishing | waits for the core's thread to end, a few seconds at most |
+| `testing.awaitFacts`, `testing.paint` | a test's thread (refused on the main thread) | blocks |
+
+The core's thread owns the core, the stage's device and its surface; nothing it does waits for the main thread, and the main
+thread never waits for it: a slow command delays the next facts, never a frame of the interface (`CoreTest`,
+`aSlowCommandNeverMakesTheCallerWait`). **Never on the main thread:** `start`, `close` (outside `onDestroy` of a finishing
+activity), the `testing` waits, and any loop that polls `facts()` waiting for a change: render when `onFacts` says so.
+
+### Reading facts
+
+`facts()` returns a `Facts`: every section of the core as an immutable Kotlin value (data classes, generated), each section a
+property (`registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`). A section that
+did not change since the previous `Facts` is **the same object**, so a screen compares by reference and skips its work:
+
+```kotlin
+fun render() {
+    val facts = core.facts()
+    if (facts.playhead !== shown.playhead) timeline.scrubTo(facts.playhead.tick)
+    if (facts.registry !== shown.registry) toolbar.show(facts.registry.commands.filter { !it.hidden })
+    shown = facts
+}
+```
+
+What crosses is bounded by what a screen shows, never by the document: the timeline crosses as the window of rows and frames
+the screen asked for (`setTimelineWindow(firstRow, rows, firstFrame, frames)`), the Properties panel as the selection's
+sections. During a scrub only the `playhead` section changes, so only it is copied and decoded. A screen that draws many
+cells itself can skip the values and read a section in place, allocating nothing (`TimelineRowView` and the other `…View`
+readers over `facts.buffer(TimelinePart.SECTION)`).
+
+Labels in the facts are already in the interface's language (`setLanguage("it")`); each command also carries its catalogue
+key (`CommandState.labelKey`), its enabled state and why not (`reason`: its feature not there yet, another workspace, the
+selection), whether it is hidden in this workspace, whether it is a toggle and checked, whether it destroys work, and its
+icon. Undo and Redo are enabled whenever the workspace allows them, as on the desktop: the core does not tell whether there is
+anything to undo.
+
+### Sending a command
+
+A button runs a registry command by its id: `core.run("undo")`; one that takes a number, `core.run("timeline-seek", 12.0)`.
+Everything else a screen does is a message of its part, written by the generated writers into one batch:
+
+```kotlin
+core.send { seek(12.0); timelineWindow(0, 12, 0, 48) }
+```
+
+A message the core cannot run (an unknown command, a property edit not wired yet) becomes a notice for the person in the
+`notices` facts, never a crash. Work that takes time shows in the `jobs` facts (an opening, a save, an export with its
+progress; `cancelJob`). A file picker the core asks for shows in `dialogs` with its MIME types: show the system's picker and
+answer with `answerDialog(id, address, name)` (or a `File` in the app's storage, or `null` when the person dismissed it).
+
+### Following a drag
+
+Hand every `MotionEvent` of the stage's view to `core.motion(event)`, from `onTouchEvent` (and `onGenericMotionEvent` for a
+pen's hover). One call per event carries its whole history: every sample's position, pressure, tilt, orientation, tool
+(finger, pen, eraser, mouse), the pen's buttons and its time; a pointer the system cancels (a rejected palm) is marked so,
+and its gesture leaves nothing. The core decides what the event means (a tap on a joint selects it, a drag past the slop
+moves it, two fingers lifted together undo, a long press opens the menu: `docs/native/stage.md`, "Touch"), Draw's strokes
+read the samples with their pressure, and the stage draws the result on its own thread. A screen that recognises a gesture
+itself (a pinch on the stage) sends the result instead: `zoom(factor, x, y)`, `pan(dx, dy)`, in logical pixels; the modifier
+dock's buttons send `modifier(DockModifier.ADD, Press.DOWN, time)`. Nothing waits: the main thread spends a copy of the
+event's samples, nothing else.
+
+### The lifecycle
+
+`onStart` → `core.foreground()`, `onStop` → `core.background()` (unsaved work gets its recovery copy now), `onTrimMemory(level)`
+→ `core.trimMemory(level)`. The surface needs nothing more than `core.surfaceCallback`: handed over, the stage draws on it and
+the core hears the surface is ready; destroyed, the stage lets go of it before `surfaceDestroyed` returns and the core hears
+it is lost. A lost graphics device is made again by the stage, and the core's stage paints again on the new one.
+
+### Texts and icons
+
+`StykText.get(key, locale, args)` gives a text of the core's catalogue (the desktop's keys and translations, its plural rules
+and number formatting), from any thread, in microseconds. A text the interface needs that the catalogue lacks is added to the
+catalogue (`docs/LOCALIZATION.md`), never written in Kotlin. `StykIcons.drawable(name)` gives the design system's glyph by the
+name a command's `icon` carries, as an Android vector drawable generated from `styk-design`'s icon table.
+
+### Tests on a computer
+
+`npm run android:jvm` (`node scripts/android.mjs jvm [--tests PATTERN]`) builds the binding for this computer and runs every
+module's JVM tests, with no device and no emulator. In them the core runs for real: `StykCore.start(Config(folder,
+Platform.TEST, listOf(Backend.CPU)))` starts it on in-memory files, settings, palettes and recovery, without sound, with a
+clock that moves only when a test says so (`testing.advanceClock(ms)`), so the same messages give the same facts on every run.
+A test opens a repository fixture by its path (read from disk into the core's memory; nothing is written to disk), sends
+messages and touch input, waits with `testing.awaitFacts { … }`, and reads the stage's picture as ARGB words with
+`testing.paint(width, height)` for a screenshot test. Closing a core ends its thread, so Gradle's test worker exits.
+`android/styk/src/test/kotlin/com/stykanimate/engine/CoreTest.kt` is the pattern.
+
+### Adding to the API
+
+Facts and messages are written once, in `engine/crates/styk-android/src/schema/`, one file per *part*: the facts of one area
+(at most one section), the records they are made of, and the messages a screen sends about it. A part owns a *block* number
+given once in the table in `schema/mod.rs` (its section's index, and its messages' codes `block × 100 + 1`, `+ 2`, … in file
+order), so agents adding parts at the same time never pick the same number. Adding an area is adding `schema/<part>.rs`, its
+encoder `app/facts/<part>.rs` and its handler `app/incoming/<part>.rs`, one line in each of the three lists, and running
+`cargo xtask android generate` (from `engine/`), which writes `generated/<Part>Wire.kt` and regenerates `Wire.kt`'s `Facts`.
+`cargo xtask android check` (part of `cargo xtask check`) fails when a generated file is stale, and the library refuses to
+load with a Kotlin side generated from another schema (it compares the schema's hash in `JNI_OnLoad`).
+
 ## The stage
 
 `stage::Stage` (Kotlin: `StykStage`) owns a render thread that owns everything drawn. A host adds it to its `SurfaceView`'s
-holder; what is drawn is a `stage::Painter`'s (the proof's `DocumentPainter`).
+holder; what is drawn is a `stage::Painter`'s: the application core's (`app::painter::CorePainter`, which prepares and presents the core's own stage, `styk_core::stage::Surface`, on the device the stage hands it) or the proof's `DocumentPainter`.
 
 **Backends**, in the order the host gives (by default all three): **Vulkan**, then **GLES**, both through wgpu with the limits
 the browser's stage asks for (`Limits::downlevel_webgl2_defaults` at the adapter's sizes), then **the CPU**: the painter draws
@@ -145,6 +271,11 @@ devices alive, for the tests.
 
 ## The proof
 
+Before the core was bound, a proof drew one document's frame on the stage (`document.rs`, `painter.rs`, the `document*`,
+`stageShow` and `stageCompare` functions, `StykDocument`, `StykStage.show`, `Parity`). It stays for the stage's own tests:
+the surface against the CPU rasterizer on every backend, the lifecycle rounds, the lost device and the measurement exercise the
+render thread with a document the test controls. An interface never uses it: it uses `StykCore`.
+
 `document::Document` opens a project from its bytes with `styk-engine` (`.styk`, `.piv`, `.stk`, `.stkz`, `.json`), reports
 width, height, frames, frame rate, figures and pictures, and prepares frames on its engine threads: the frames exports and
 frame thumbnails draw (`ExportFrames`, the revision pinned when it opens), never evaluated on the render thread, never handed
@@ -157,7 +288,7 @@ first, as the browser's stage does, 8 MiB at a time) or `styk-raster` on the CPU
 | Layer | What it states | Where |
 | --- | --- | --- |
 | Rust, desktop | Errors and panics as failures with their place; the registry; the D13 comparison; the eight fixtures' size, frame count and last frame; a refused file; a panicking engine thread failing its document; the stage on the CPU (the card, a document's frame byte for byte, resizes, twenty attach and detach rounds with no window left, a panic stopping it, a failed document, a refused backend and the next one drawing, nothing able to draw); on the GPU, Vulkan and GLES, seven documents against the CPU by D13, a lost device replaced and the frame right again, three losses giving the backend up, a detached stage keeping its device until trimmed. | `cargo test -p styk-android` |
-| JVM | The records the library returns, the backends' numbers, the events, the main-thread guard (`RecordsTest`); and **the binding itself**, built for the desktop (`BindingTest`): loading registers all 21 methods and Kotlin declares no other, a panic in a call and on an engine thread arrive as `StykPanicException`, a refused file as `StykException`, a document reports its size and frames, closed handles answer "closed" on both sides, and a stage's render thread calls its listener as a JVM thread named `styk-render` and reports its panic. It skips, saying so, when the desktop binding is not built. | `android/styk/src/test` |
+| JVM | The records the library returns, the backends' numbers, the events, the main-thread guard (`RecordsTest`); **the application core through its Kotlin API** (`CoreTest`): it starts at Home with every command labelled and tells its listener; a project opens by its path, a command changes it and Undo restores it; the timeline crosses as the window asked for and the selection with its Properties sections; a slow command never makes the caller wait; an unknown command is a notice; closing ends the core's thread; and **the binding itself**, built for the desktop (`BindingTest`): loading registers all 31 methods and Kotlin declares no other, a panic in a call and on an engine thread arrive as `StykPanicException`, a refused file as `StykException`, a document reports its size and frames, closed handles answer "closed" on both sides, and a stage's render thread calls its listener as a JVM thread named `styk-render` and reports its panic. It skips, saying so, when the desktop binding is not built. | `android/styk/src/test` |
 | Instrumented | The library loads and every declared method is registered; a panic in a call, a refused file and a panicking engine thread arrive as exceptions; opening on the main thread is refused; eight repository projects open with their size and frame count; a closed document's threads end; **the surface against the CPU** on Vulkan, GLES and the CPU backend, eight documents each (a backend the device cannot open is reported and skipped); a lost device; a panic on the render thread; **the lifecycle**: twenty rounds of a rotation, the background and back, and the view hidden and shown, the picture right after every step, one window, surface and device at the end, native heap growth under 16 MiB and PSS growth under 24 MiB (less than one leaked phone-sized surface); the measurement. | `android/shell/src/androidTest` |
 
 **The comparison with the CPU** reads the surface back as the system has it (`PixelCopy` reads the buffer last queued to the
@@ -200,34 +331,6 @@ Compiled Rust dependencies and Gradle's are cached (pull requests read what `mai
 **It does not run the instrumented tests**: they need a device or an emulator with graphics, which the runners do not offer, as
 `AGENTS.md` says of the browser suite. Run `npm run android:test` before merging a change to the stage, the binding or the
 Gradle project.
-
-## What a later task replaces
-
-Binding the application core (`styk_host::Host`) replaces what the library **exposes**, not how it is built, loaded, drawn or
-tested.
-
-- **Replaced:** `document.rs` and `painter.rs` (the host owns documents and frames; its painter draws the core's stage view with
-  `styk_core::stage::Painter` on the device the stage hands it, implementing `stage::Painter`), the `document*`, `stageShow` and
-  `stageCompare` functions of `binding/exports.rs` and their Kotlin side (`StykDocument`, `DocumentInfo`, `StykStage.show`, `Parity`).
-  The parity test then compares the core's own CPU picture.
-- **Kept:** `failure.rs`, `registry.rs`, `stage.rs` (render thread, lifecycle, backends, device loss), `binding/glue.rs`,
-  `android/window.rs`, `android/log.rs`, the registration table and its two tests, the desktop build of the binding and
-  `BindingTest`'s pattern, `NativeBridge`'s pattern, `StykStage`'s surface handling, `StageStatus` and `StageEvent`,
-  `Threads`, the scripts, the Gradle project, the CI job and the lifecycle tests.
-
-How the core's commands and view models should cross (a recommendation; the later task decides):
-
-- **One schema, generated on both sides.** The Rust types of `styk-core`'s commands and view models are the source; a
-  generator (an `xtask` beside the core's existing generators) writes the Kotlin side and a hash of the layout that
-  `JNI_OnLoad` checks against the one Kotlin was generated with, as the method table is checked now. Hand-written JNI for
-  dozens of types is how the two sides drift.
-- **View models: a flat binary layout read in place.** `frame()` writes the frame's view models into a buffer the library
-  owns and reuses; Kotlin reads it through one direct `ByteBuffer` (`NewDirectByteBuffer`, no copy) with generated accessors
-  that read fields at offsets: no object per timeline cell, no garbage per frame, one JNI call per frame. A timeline of
-  thousands of cells costs its bytes, not thousands of allocations. Typed records made by JNI calls per field, or a general
-  serialization (UniFFI's records, JSON), allocate per cell per frame on Android's collector.
-- **Commands: small typed messages** encoded with the same generated codec into a byte array, one `send` call per input;
-  they are few and small, so their cost does not matter, their types do.
 
 ## What is left
 

@@ -41,7 +41,9 @@ const POLL: Duration = Duration::from_millis(4);
 const DEVICE_POLL: Duration = Duration::from_secs(1);
 /// A device lost this many times within [`LOSS_WINDOW`] is not made again on that backend.
 const LOSSES: usize = 3;
-const LOSS_WINDOW: Duration = Duration::from_secs(10);
+// The tests count the losses, not the seconds: on a busy computer making a GLES device again takes seconds, and three losses
+// in a row could fall outside ten.
+const LOSS_WINDOW: Duration = if cfg!(test) { Duration::from_secs(120) } else { Duration::from_secs(10) };
 
 /// A way to draw frames, in the order a host lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -111,6 +113,9 @@ pub trait Painter: 'static {
     fn started(&mut self, _wake: Wake) {}
     /// The painter's own work, run on the render thread after the commands of each turn of its loop (and when a wake
     /// came): true when a frame is to be drawn.
+    /// A surface was handed over (`true`) or taken back (`false`): the app's lifecycle hears of it (the core's
+    /// `surface_ready` and `surface_lost`).
+    fn surface(&mut self, _attached: bool) {}
     fn turn(&mut self) -> bool {
         false
     }
@@ -363,6 +368,11 @@ impl<P: Painter> Stage<P> {
     /// Stops the render thread and waits up to `timeout` until it has released everything it held; true when it had. For
     /// tests and tools: a host's main thread drops the stage instead, which does not wait.
     pub fn close(self, timeout: Duration) -> bool {
+        self.stop(timeout)
+    }
+
+    /// [`Stage::close`] for a stage others share (the application core's): the stage stays, stopped.
+    pub fn stop(&self, timeout: Duration) -> bool {
         let _ = self.commands.send(Command::Stop);
         self.wait(timeout, |status| status.stopped).stopped
     }
@@ -710,6 +720,7 @@ impl<P: Painter> RenderThread<P> {
                 self.waiting = false;
                 let size = self.size;
                 self.shared.update(|status| (status.attached, status.size) = (true, size), None);
+                self.painter.surface(true);
             }
             Command::Resize(size) => {
                 self.size = [size[0].max(1), size[1].max(1)];
@@ -724,7 +735,9 @@ impl<P: Painter> RenderThread<P> {
             Command::Detach(done) => {
                 self.let_go_of_window();
                 self.shared.update(|status| status.attached = false, None);
+                // Android's surfaceDestroyed waits for this answer: the painter hears of it after.
                 let _ = done.send(());
+                self.painter.surface(false);
             }
             Command::Update(change) => {
                 change(&mut self.painter);

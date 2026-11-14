@@ -9,6 +9,9 @@
  *                                                               the instrumented tests on a device (npm run android:test): the library
  *                                                               built and packaged for the device's ABI only; --skip-engine packages the
  *                                                               library already built; --tests runs one class (or class#method)
+ *   node scripts/android.mjs jvm [--tests PATTERN]              the binding for this computer's JVM, then every module's JVM tests: the
+ *                                                               application core runs in them for real (StykCore.Platform.TEST), no device
+ *                                                               (npm run android:jvm)
  *   node scripts/android.mjs gradle TASK…                       the project's Gradle wrapper, with the SDK set
  *
  * Needs the Android SDK (ANDROID_HOME or ANDROID_SDK_ROOT) with the NDK this file reads from android/gradle/libs.versions.toml
@@ -453,9 +456,13 @@ if (command === 'engine') {
   }
 } else if (command === 'test') {
   await testOnDevice();
+} else if (command === 'jvm') {
+  buildJvmLibrary();
+  const tests = option('--tests');
+  gradle(['--console=plain', 'testDebugUnitTest', ...(tests ? ['--tests', tests] : [])]);
 } else if (command === 'gradle') {
   gradle(process.argv.slice(3));
 } else {
-  fail('usage: node scripts/android.mjs engine | build | test | gradle TASK… (docs/ANDROID.md)');
+  fail('usage: node scripts/android.mjs engine | build | test | jvm | gradle TASK… (docs/ANDROID.md)');
 }
 }

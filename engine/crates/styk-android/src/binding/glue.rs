@@ -4,7 +4,9 @@
 //!   the logger, and registers every native method of `com.stykanimate.engine.NativeBridge` by name and signature
 //!   (`exports::METHODS`). A method Kotlin declares differently fails the load itself with the JVM's `NoSuchMethodError`,
 //!   not a call later; the tests check the other direction (every `external` Kotlin declares is registered), on the desktop
-//!   JVM (`BindingTest`) and on a device (`LibraryTest`).
+//!   JVM (`BindingTest`) and on a device (`LibraryTest`). The load also compares the schema's hash with the one the Kotlin
+//!   side was generated with (`generated/Wire.kt`'s `SCHEMA_HASH`): a Kotlin side generated from another schema fails to
+//!   load instead of misreading the facts.
 //! * **Errors and panics.** Every export runs its body in [`call`]: a [`Failure`] becomes a Kotlin exception and the export
 //!   returns a neutral value, which Kotlin never sees because the exception is pending.
 //! * **Threads.** Kotlin's threads arrive attached. A thread of the library that calls into Kotlin (the render thread, for a
@@ -28,6 +30,7 @@ static VM: OnceLock<JavaVM> = OnceLock::new();
 pub const BRIDGE: &str = "com/stykanimate/engine/NativeBridge";
 const ERROR_CLASS: &str = "com/stykanimate/engine/StykException";
 const PANIC_CLASS: &str = "com/stykanimate/engine/StykPanicException";
+const WIRE_CLASS: &str = "com/stykanimate/engine/generated/Wire";
 
 /// Runs when Kotlin loads the library.
 ///
@@ -41,6 +44,16 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: JavaVM, _reserved: *mut c_void) -> 
         let mut env = vm.get_env().map_err(|e| Failure::Error(format!("no JNI environment: {e}")))?;
         let methods = super::exports::methods();
         env.register_native_methods(BRIDGE, &methods).map_err(|e| Failure::Error(format!("the native methods of {BRIDGE} could not be registered: {e}")))?;
+        let kotlin = env
+            .get_static_field(WIRE_CLASS, "SCHEMA_HASH", "J")
+            .and_then(|value| value.j())
+            .map_err(|e| Failure::Error(format!("{WIRE_CLASS}.SCHEMA_HASH could not be read: {e}")))?;
+        let library = crate::schema::hash() as i64;
+        if kotlin != library {
+            let message = format!("the Kotlin side was generated from another schema ({kotlin:#x}, the library's is {library:#x}): run `cargo xtask android generate` and build both again");
+            let _ = env.throw_new("java/lang/UnsatisfiedLinkError", &message);
+            return Err(Failure::Error(message));
+        }
         Ok(())
     });
     match registered {
@@ -129,7 +142,8 @@ pub fn attached_env() -> Option<JNIEnv<'static>> {
     unsafe { JNIEnv::from_raw(env.cast()) }.ok()
 }
 
-/// A stage's listener in Kotlin (`StageListener.onStageEvent(int kind, String message)`), called on the render thread.
+/// A stage's or a core's listener in Kotlin (`StageListener.onStageEvent(int kind, String message)`, and a core's
+/// `NativeCoreListener.onFacts(long serial)`), called on the render thread, which is the core's thread.
 pub struct Listener(GlobalRef);
 
 impl Listener {
@@ -150,5 +164,16 @@ impl Listener {
             log::warn("a stage listener threw an exception");
         }
         let _ = env.delete_local_ref(text);
+    }
+
+    /// Tells a core's listener that facts were published.
+    pub fn facts(&self, serial: u64) {
+        let Some(mut env) = attached_env() else { return };
+        let called = env.call_method(self.0.as_obj(), "onFacts", "(J)V", &[JValue::Long(serial as i64)]);
+        if called.is_err() || env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+            log::warn("a core's listener threw an exception");
+        }
     }
 }
