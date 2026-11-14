@@ -710,8 +710,10 @@ impl Core {
         self.library.refresh(&cx, selection, seeking);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
         self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
-        // Build follows the document: a replaced one ends the session, a create session adopts its first figure.
+        // Build follows the document: a replaced one ends the session, a create session adopts its first figure. Its aids
+        // that are settings follow Settings.
         drop(self.builder.sync(&self.documents));
+        self.builder.set_saved(self.build_saved());
         self.builder.refresh(&self.documents);
         self.inspector.set_branch_scope(self.builder.branch());
         if let Some(stage) = self.stage() { stage.set_build(self.builder.active().then(|| self.builder.aids().static_handles)); }
@@ -1559,6 +1561,41 @@ impl Core {
         effects
     }
 
+    /// Build's aids as Settings holds them (`builderSmartSnapping`, `builderShowStaticHandles`, `builderHighlightSegment`,
+    /// `useBuilderCanvasColor` and `builderCanvasColor`).
+    fn build_saved(&self) -> crate::builder::Saved {
+        use crate::settings::SettingId as S;
+        let on = |id: S| self.settings.value(id).as_bool().unwrap_or(false);
+        let color = self.settings.value(S::BuilderCanvasColor).as_str().and_then(|hex| {
+            let hex = hex.strip_prefix('#').filter(|hex| hex.len() == 6)?;
+            let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+            Some([byte(0)?, byte(2)?, byte(4)?])
+        });
+        crate::builder::Saved { snap: on(S::BuilderSmartSnapping), static_handles: on(S::BuilderShowStaticHandles), highlight: on(S::BuilderHighlightSegment), construction: on(S::UseBuilderCanvasColor), color }
+    }
+
+    /// The setting a Build aid is saved as: switching the aid switches the setting, and the aid follows it.
+    fn build_setting(id: CommandId) -> Option<crate::settings::SettingId> {
+        use crate::settings::SettingId as S;
+        Some(match id {
+            CommandId::ToggleBuilderSnap => S::BuilderSmartSnapping,
+            CommandId::BuilderStaticHandles => S::BuilderShowStaticHandles,
+            CommandId::BuilderHighlight => S::BuilderHighlightSegment,
+            CommandId::BuilderCanvasColor => S::UseBuilderCanvasColor,
+            _ => return None,
+        })
+    }
+
+    /// Switches a Build aid's setting (the aid follows on the next refresh).
+    fn build_toggle_setting(&mut self, setting: crate::settings::SettingId) -> Vec<Effect> {
+        let value = crate::engine::Value::Bool(!self.settings.value(setting).as_bool().unwrap_or(false));
+        let now = self.now;
+        let mut effects = self.settings_event(crate::settings::Event::Set { id: setting, value, now });
+        self.builder.set_saved(self.build_saved());
+        effects.push(Effect::RequestFrame);
+        effects
+    }
+
     /// A rig command (`rig-*`, the rig route's): Build's, while Build is active.
     pub(crate) fn build_rig(&mut self, id: CommandId) -> Option<Vec<Effect>> {
         if !self.builder.active() { return None; }
@@ -1637,6 +1674,7 @@ impl Core {
         };
         if let Some(tool) = tool { return Some(self.build_event(B::Tool(tool))); }
         if id == CommandId::ZoomSelection { return Some(self.build_fit()); }
+        if let Some(setting) = Self::build_setting(id) { return Some(self.build_toggle_setting(setting)); }
         // Escape closes the Test rig, then steps out of a draft or a rig pick before it reaches anything else.
         if id == CommandId::Cancel && self.builder.testing() { return Some(self.build_event(B::Test(crate::builder::rig_test::Event::Close))); }
         if id == CommandId::Cancel && (self.builder.drafting() || self.builder.picking().is_some()) { return Some(self.build_event(B::Cancel)); }
@@ -1651,7 +1689,11 @@ impl Core {
 
     /// A Build event: entering and leaving, its tools, Structure's rows, the drafts.
     fn build_event(&mut self, event: crate::builder::Event) -> Vec<Effect> {
-        use crate::builder::Event as B;
+        use crate::builder::{Aid, Event as B};
+        // The aids that are settings switch their setting (Structure's Snap, the header's switches).
+        let saved = match event { B::Toggle(Aid::Snap) => Some(CommandId::ToggleBuilderSnap), B::Toggle(Aid::StaticHandles) => Some(CommandId::BuilderStaticHandles),
+            B::Toggle(Aid::Highlight) => Some(CommandId::BuilderHighlight), B::Toggle(Aid::Construction) => Some(CommandId::BuilderCanvasColor), _ => None };
+        if let Some(setting) = saved.and_then(Self::build_setting) { return self.build_toggle_setting(setting); }
         let mut effects = Vec::new();
         // What only shows something answers at once; an edit waits for the panels to finish theirs.
         let edits = !matches!(event, B::Tool(_) | B::RigMode(_) | B::Toggle(_) | B::Fold(_) | B::Cancel | B::Back | B::Answer(crate::builder::Exit::KeepEditing));

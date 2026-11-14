@@ -448,3 +448,27 @@ fn a_discard_puts_the_definition_back_when_the_history_lost_the_session_s_first_
     assert_eq!(segments(&documents), 10, "the definition the session found is back");
     assert_eq!(undo_depth(&documents), depth + 1, "as one entry of its own");
 }
+
+#[test]
+fn build_s_aids_are_settings_and_the_construction_background_starts_off() {
+    use crate::commands::Command;
+    use crate::settings::SettingId;
+    let mut core = crate::app::Core::new(documents());
+    let id = core.documents.active().unwrap().id();
+    answers::call(&mut core.documents, id, "select", &[Value::Num(1.0), Value::Num(-1.0), Value::object(Obj::new())], &mut answers::Session::default()).unwrap();
+    core.dispatch(Command::Build(Event::Enter));
+    core.refresh();
+    let aids = core.builder.aids();
+    assert!(aids.snap && aids.static_handles && !aids.highlight && !aids.construction, "today's defaults: {aids:?}");
+    assert_eq!(core.builder.model().construction_color, None);
+    core.dispatch(Command::Run(CommandId::ToggleBuilderSnap));
+    core.dispatch(Command::Build(Event::Toggle(Aid::Highlight)));
+    core.dispatch(Command::Run(CommandId::BuilderCanvasColor));
+    core.refresh();
+    assert_eq!(core.settings.value(SettingId::BuilderSmartSnapping), Value::Bool(false), "saved");
+    assert_eq!(core.settings.value(SettingId::BuilderHighlightSegment), Value::Bool(true));
+    assert_eq!(core.settings.value(SettingId::UseBuilderCanvasColor), Value::Bool(true));
+    let aids = core.builder.aids();
+    assert!(!aids.snap && aids.highlight && aids.construction, "{aids:?}");
+    assert_eq!(core.builder.model().construction_color, Some([255, 255, 255]), "Settings' colour, white by default");
+}

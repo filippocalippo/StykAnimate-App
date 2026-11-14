@@ -147,8 +147,20 @@ pub struct Aids {
 impl Default for Aids {
     fn default() -> Aids {
         // Today's defaults: snapping and static handles on, highlight and the construction colour off, the timeline hidden.
-        Aids { snap: true, branch: false, static_handles: true, highlight: false, construction: true, timeline: false }
+        Aids { snap: true, branch: false, static_handles: true, highlight: false, construction: false, timeline: false }
     }
+}
+
+/// The aids that are settings, as Settings holds them (`builderSmartSnapping`, `builderShowStaticHandles`,
+/// `builderHighlightSegment`, `useBuilderCanvasColor`), and the construction background's colour (`builderCanvasColor`).
+/// The core hands them over on every refresh; switching one switches its setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Saved {
+    pub snap: bool,
+    pub static_handles: bool,
+    pub highlight: bool,
+    pub construction: bool,
+    pub color: Option<[u8; 3]>,
 }
 
 /// A press, a move or a release on the stage, in document units.
@@ -398,6 +410,8 @@ pub struct Model {
     pub guides: rig::Guides,
     /// The open Test rig.
     pub test: Option<Arc<rig_test::Model>>,
+    /// The construction background the stage shows while building (`builderBackgroundColor`): the colour, when the aid is on.
+    pub construction_color: Option<[u8; 3]>,
 }
 
 /// Everything the model was built from: when none of it changed, it is not built again.
@@ -431,6 +445,8 @@ pub struct Builder {
     pick: Option<rig::Picking>,
     /// The open Test rig.
     test: Option<rig_test::RigTest>,
+    /// The construction background's colour (Settings').
+    color: Option<[u8; 3]>,
     /// The figure as the last model saw it: its name, tree and the bound instance's scale.
     tree: Tree,
     /// The parts selected together, by their place in the definition.
@@ -648,6 +664,13 @@ impl Builder {
         }
         self.dirty();
         Ok(outcome)
+    }
+
+    /// The aids that are settings, as Settings holds them now.
+    pub fn set_saved(&mut self, saved: Saved) {
+        let aids = &mut self.aids;
+        (aids.snap, aids.static_handles, aids.highlight, aids.construction) = (saved.snap, saved.static_handles, saved.highlight, saved.construction);
+        self.color = saved.color;
     }
 
     fn toggle(&mut self, aid: Aid) {
@@ -1378,6 +1401,7 @@ impl Builder {
             rig: self.rig.clone(),
             guides: self.guides.clone(),
             test: self.test.as_ref().map(|test| test.model().clone()),
+            construction_color: self.color.filter(|_| self.aids.construction),
         }
     }
 
