@@ -25,7 +25,8 @@ makes after the person's consent), or a pack the person chooses. The reading use
 `models/` (geometry; `models/mobs.json` holds the oldest shapes), `entity/` (client entity files: a mob's
 pictures, shapes, animations and render controllers), `render_controllers/`, `animations/` and
 `animation_controllers/`. The files may hold comments and trailing commas; the caller parses them leniently
-(the catalogue's loose JSON reader) and hands the objects over.
+(`parseLooseJSON` in `catalog.mjs`) and hands the objects over. Layered pictures are composed with the
+catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pictures decoded by its `tga.mjs`.
 
 ### Geometry to box model
 
@@ -106,8 +107,8 @@ pictures, shapes, animations and render controllers), `render_controllers/`, `an
 
 `readMobShapes({entities, renderControllers, animations, animationControllers, geometries})` lists the mobs of a
 pack. A mob is listed once under `mob/<id>` (the id without its namespace), from the entity file with the newest
-`min_engine_version`; an id ending in `_v2` replaces the id without it. Its `name` is made from the id ("Zombie
-villager"); its `kind` is `mob` when the game gives it a spawn egg and `other` for the rest (projectiles,
+`min_engine_version`; an id ending in `_v2` replaces the id without it. Its `name` is made from the id as the catalogue
+names blocks and items ("Zombie Villager"); its `kind` is `mob` when the game gives it a spawn egg and `other` for the rest (projectiles,
 vehicles, the armour stand). The entity file names the mob's pictures and shapes; its **render controllers** say
 which it draws, through the game's expressions:
 

@@ -9,6 +9,8 @@
 
 import {evaluate, truthy, isReference, namesIn, MolangError} from './shapes-molang.mjs';
 import {resolveGeometry, geometryToBoxModel, ShapeError} from './shapes.mjs';
+import {displayName as catalogName} from './catalog.mjs';
+import {over, scaleNearest} from './pictures.mjs';
 
 const MAX_CONTROLLER_DEPTH = 4, MAX_OPTIONS = 64;
 
@@ -27,11 +29,10 @@ function sections(files, key) {
 const versionKey = version => (typeof version === 'string' ? version : '').split('.').map(part => Number.parseInt(part, 10) || 0);
 const newer = (a, b) => { const x = versionKey(a), y = versionKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false; };
 
-/** Words of a game id, the first capitalised: "zombie_villager" → "Zombie villager", "base2" → "Base 2". */
+/** A game id named as the catalogue names blocks and items (catalog.mjs): "zombie_villager" → "Zombie Villager",
+ * camel case and digits split first ("base2" → "Base 2"). */
 export function displayName(id) {
-  const text = String(id).replace(/^[a-z0-9_.-]+:/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2')
-    .split(/[\s_.]+/).filter(Boolean).join(' ').toLowerCase();
-  return text ? text[0].toUpperCase() + text.slice(1) : '';
+  return catalogName(String(id).replace(/^[a-z0-9_.-]+:/, '').replace(/([a-z])([A-Z])/g, '$1_$2').replace(/([A-Za-z])(\d)/g, '$1_$2').replace(/[.\s]+/g, '_').toLowerCase());
 }
 
 /** Reads the mobs of a pack. `entities`, `renderControllers`, `animations` and `animationControllers` are parsed
@@ -256,11 +257,10 @@ export function composeLook(look, decoded) {
   const out = new Uint8ClampedArray(width * height * 4);
   for (const {region, picture} of regions) {
     if (!picture) continue;
-    const x0 = Math.round(region.at.u * density), y0 = Math.round(region.at.v * density), w = Math.round(region.size.w * density), h = Math.round(region.size.h * density);
-    for (let y = 0; y < h && y0 + y < height; y++) for (let x = 0; x < w && x0 + x < width; x++) {
-      const s = (Math.floor(y * picture.height / h) * picture.width + Math.floor(x * picture.width / w)) * 4, o = ((y0 + y) * width + x0 + x) * 4;
-      out[o] = picture.data[s]; out[o + 1] = picture.data[s + 1]; out[o + 2] = picture.data[s + 2]; out[o + 3] = picture.data[s + 3];
-    }
+    const x0 = Math.round(region.at.u * density), y0 = Math.round(region.at.v * density);
+    const scaled = scaleNearest(picture, Math.round(region.size.w * density), Math.round(region.size.h * density));
+    const row = Math.min(scaled.width, width - x0) * 4;
+    for (let y = 0; y < scaled.height && y0 + y < height; y++) out.set(scaled.data.subarray(y * scaled.width * 4, y * scaled.width * 4 + row), ((y0 + y) * width + x0) * 4);
   }
   return {width, height, data: out};
 }
@@ -425,25 +425,15 @@ function firstFrame(channel) {
 /** Layered pictures as one: each drawn over the ones before it ("over" with straight alpha), every layer brought to
  * the size of the largest by nearest texel. A picture is `{width, height, data}`, straight RGBA. */
 export function composeLayers(pictures) {
-  const layers = pictures.filter(Boolean);
+  const layers = pictures.filter(Boolean).map(layer => alphaIsMask(layer) ? opaqueWhereInked(layer) : layer);
   if (!layers.length) return null;
   const width = Math.max(...layers.map(p => p.width)), height = Math.max(...layers.map(p => p.height));
-  const out = new Uint8ClampedArray(width * height * 4);
-  for (const layer of layers) {
-    const mask = alphaIsMask(layer);
-    for (let y = 0; y < height; y++) {
-      const sy = Math.floor(y * layer.height / height);
-      for (let x = 0; x < width; x++) {
-        const s = (sy * layer.width + Math.floor(x * layer.width / width)) * 4, o = (y * width + x) * 4;
-        const a = mask ? (layer.data[s + 3] ? 1 : 0) : layer.data[s + 3] / 255;
-        if (!a) continue;
-        const below = out[o + 3] / 255, alpha = a + below * (1 - a);
-        for (let c = 0; c < 3; c++) out[o + c] = Math.round((layer.data[s + c] * a + out[o + c] * below * (1 - a)) / alpha);
-        out[o + 3] = Math.round(alpha * 255);
-      }
-    }
-  }
-  return {width, height, data: out};
+  return layers.reduce(over, {width, height, data: new Uint8ClampedArray(width * height * 4)});
+}
+function opaqueWhereInked(picture) {
+  const data = new Uint8ClampedArray(picture.data);
+  for (let i = 3; i < data.length; i += 4) if (data[i]) data[i] = 255;
+  return {...picture, data};
 }
 /** Some of the game's pictures keep a tint mask in their alpha, which their material reads instead of
  * transparency: a sheep's wool is 255 (dyed) and its skin 1 to 16 (left alone), a tamed cat's collar 255 and the

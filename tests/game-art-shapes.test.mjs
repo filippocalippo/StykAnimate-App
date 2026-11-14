@@ -6,6 +6,7 @@ import {collectGeometries, resolveGeometry, convertGeometry, geometryToBoxModel,
 import {composeRotation, decomposeRotation, boxFaceRects} from '../src/game-art/shapes-space.mjs';
 import {evaluate, namesIn, isReference} from '../src/game-art/shapes-molang.mjs';
 import {readMobShapes, mobLook, resolveLook, composeLayers, composeLook, alphaIsMask, visible} from '../src/game-art/shapes-catalogue.mjs';
+import {parseLooseJSON} from '../src/game-art/catalog.mjs';
 
 // Every shape here is made up for the tests; nothing comes from the game.
 const modern = (identifier, bones, size = [64, 64]) => ({format_version: '1.12.0', 'minecraft:geometry': [{description: {identifier, texture_width: size[0], texture_height: size[1]}, bones}]});
@@ -338,8 +339,8 @@ const SAMPLES = process.env.STYK_GAME_ART_SAMPLES;
 test('the game\'s sample pack converts (STYK_GAME_ART_SAMPLES)', {skip: SAMPLES ? false : 'STYK_GAME_ART_SAMPLES is not set: the path of an unpacked Mojang/bedrock-samples release'}, () => {
   const pack = path.join(SAMPLES, 'resource_pack');
   assert.ok(existsSync(pack), `${pack} exists`);
-  const strip = text => text.replace(/^\uFEFF/, '').replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, s) => s ?? '').replace(/,(\s*[}\]])/g, '$1');
-  const read = dir => readdirSync(path.join(pack, dir)).filter(f => f.endsWith('.json')).sort().map(f => ({name: `${dir}/${f}`, json: JSON.parse(strip(readFileSync(path.join(pack, dir, f), 'utf8')))}));
+  const read = dir => readdirSync(path.join(pack, dir)).filter(f => f.endsWith('.json')).sort()
+    .map(f => ({name: `${dir}/${f}`, json: parseLooseJSON(readFileSync(path.join(pack, dir, f), 'utf8').replace(/^﻿/, ''))}));
   const {geometries} = collectGeometries([...read('models').filter(f => f.name.endsWith('mobs.json')), ...read('models/entity')]);
   assert.ok(geometries.size > 100);
   let converted = 0;
