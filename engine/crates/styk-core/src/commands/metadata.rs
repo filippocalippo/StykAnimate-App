@@ -3,9 +3,61 @@
 use crate::shortcuts::{Platform, Scope, Shortcut};
 
 /// The feature module whose handler owns a command; unported features fail explicitly.
+///
+/// Each owner has exactly one route in `routes.rs` (the order `Core::run` asks the features in). An owner whose feature
+/// has not landed is listed there without a route, and its commands answer `Effect::NotAvailable`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Owner { History, Selection, Camera, ViewState, Files, Timeline, Vfx, Dock, Focus, Library, Menu, /// A page, dialog or window action of the shell around the editor: the front end carries it out (`Effect::ShellCommand`).
-    Shell, NotYet, #[cfg(feature = "devtools")] Developer }
+pub enum Owner {
+    History,
+    Selection,
+    Camera,
+    ViewState,
+    Files,
+    Timeline,
+    Vfx,
+    Dock,
+    Focus,
+    Library,
+    Menu,
+    /// A page, dialog or window action of the shell around the editor: the front end carries it out (`Effect::ShellCommand`).
+    Shell,
+    /// The application going to the background, coming back, the system asking for memory back.
+    Lifecycle,
+    /// Add text and Edit text: the text dialog and its compiled figure.
+    Text,
+    /// Every export: the dialog's choices, the formats and their jobs.
+    Export,
+    /// Pictures, backgrounds and other applications' projects brought into a document.
+    Import,
+    /// Sharing with other applications: copy out, share, save to the gallery.
+    Share,
+    /// Join, unjoin, attach, detach, combine, disconnect, the segment values and Locate.
+    Figures,
+    /// Motion paths: showing and editing a figure's path through its frames.
+    MotionPaths,
+    /// Rigs: connectors, drivers, bindings, Test rig and the rig examples.
+    Rig,
+    /// Draw's pixel selection and the pixel clipboard.
+    DrawSelection,
+    /// Home and the project list.
+    Home,
+    /// The Settings page, custom shortcuts and languages.
+    Settings,
+    NotYet,
+    #[cfg(feature = "devtools")]
+    Developer,
+}
+
+impl Owner {
+    /// Every owner, in declaration order (`routes.rs` lists each exactly once).
+    pub const ALL: &'static [Self] = &[
+        Self::History, Self::Selection, Self::Camera, Self::ViewState, Self::Files, Self::Timeline, Self::Vfx, Self::Dock,
+        Self::Focus, Self::Library, Self::Menu, Self::Shell, Self::Lifecycle, Self::Text, Self::Export, Self::Import,
+        Self::Share, Self::Figures, Self::MotionPaths, Self::Rig, Self::DrawSelection, Self::Home, Self::Settings, Self::NotYet,
+        #[cfg(feature = "devtools")]
+        Self::Developer,
+    ];
+}
 
 // Each row declares its identity, serialisation spelling and metadata once.
 macro_rules! commands {

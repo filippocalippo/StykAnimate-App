@@ -353,4 +353,12 @@ commands! {
     TimelineSelectCell => "timeline-select-cell", Info { owner: Owner::Timeline, palette: false, modes: &[Mode::Animate], ..Info::new(CommandId::TimelineSelectCell, "commands.nextFrame", "animation", History::None) };
     TimelineSelectCard => "timeline-select-card", Info { owner: Owner::Timeline, palette: false, modes: &[Mode::Animate], ..Info::new(CommandId::TimelineSelectCard, "commands.nextExposure", "animation", History::None) };
     TimelineScrub => "timeline-scrub", Info { owner: Owner::Timeline, palette: false, modes: &[Mode::Animate], ..Info::new(CommandId::TimelineScrub, "commands.nextFrame", "animation", History::None) };
+    // The app's life on the device, as a front end reports it (`styk_core::lifecycle`): never in a menu or the palette.
+    AppBackground => "app-background", Info { owner: Owner::Lifecycle, palette: false, stays_on_home: true, ..Info::new(CommandId::AppBackground, "native.lifecycle.background", "app", History::None) };
+    AppForeground => "app-foreground", Info { owner: Owner::Lifecycle, palette: false, stays_on_home: true, ..Info::new(CommandId::AppForeground, "native.lifecycle.foreground", "app", History::None) };
+    MemoryModerate => "memory-moderate", Info { owner: Owner::Lifecycle, palette: false, stays_on_home: true, ..Info::new(CommandId::MemoryModerate, "native.lifecycle.memory", "app", History::None) };
+    MemoryLow => "memory-low", Info { owner: Owner::Lifecycle, palette: false, stays_on_home: true, ..Info::new(CommandId::MemoryLow, "native.lifecycle.memory", "app", History::None) };
+    MemoryCritical => "memory-critical", Info { owner: Owner::Lifecycle, palette: false, stays_on_home: true, ..Info::new(CommandId::MemoryCritical, "native.lifecycle.memory", "app", History::None) };
+    SurfaceLost => "surface-lost", Info { owner: Owner::Lifecycle, palette: false, stays_on_home: true, ..Info::new(CommandId::SurfaceLost, "native.lifecycle.surfaceLost", "app", History::None) };
+    SurfaceReady => "surface-ready", Info { owner: Owner::Lifecycle, palette: false, stays_on_home: true, ..Info::new(CommandId::SurfaceReady, "native.lifecycle.surfaceReady", "app", History::None) };
 }

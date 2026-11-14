@@ -51,6 +51,7 @@ pub mod inspector;
 pub mod launch;
 pub mod layout;
 pub mod library;
+pub mod lifecycle;
 pub mod limits;
 pub mod menus;
 pub mod number;
