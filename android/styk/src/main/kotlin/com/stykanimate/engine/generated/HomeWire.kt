@@ -6,156 +6,152 @@ package com.stykanimate.engine.generated
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Home: whether it shows, the project list as the person arranged it (search, folder, sort, pins), the canvases a new animation starts on, and the unsaved work an earlier run left to restore. */
+/** Home: the project list as Home shows it (scopes with counts, search, order, each project's card) and arranging it (pins, folders, removing from the list). */
 object HomePart {
     const val BLOCK = 15
     /** Its section's index in a snapshot. */
     const val SECTION = 15
-    const val HOME_ARRANGE = 1501
-    const val HOME_ARRANGE_KINDS = "str,str,bool,u8"
-    const val HOME_OPEN = 1502
-    const val HOME_OPEN_KINDS = "str"
-    const val HOME_PIN = 1503
-    const val HOME_PIN_KINDS = "str,bool"
-    const val HOME_FILE = 1504
-    const val HOME_FILE_KINDS = "str,str"
-    const val HOME_REMOVE = 1505
-    const val HOME_REMOVE_KINDS = "str"
-    const val HOME_CREATE_FOLDER = 1506
-    const val HOME_CREATE_FOLDER_KINDS = "str"
-    const val HOME_RENAME_FOLDER = 1507
-    const val HOME_RENAME_FOLDER_KINDS = "str,str"
-    const val HOME_DELETE_FOLDER = 1508
-    const val HOME_DELETE_FOLDER_KINDS = "str"
-    const val HOME_NEW = 1509
+    const val HOME_VIEW = 1501
+    const val HOME_VIEW_KINDS = "u8,str,str"
+    const val HOME_WINDOW = 1502
+    const val HOME_WINDOW_KINDS = "u32,u32"
+    const val OPEN_PROJECT = 1503
+    const val OPEN_PROJECT_KINDS = "str"
+    const val PIN_PROJECT = 1504
+    const val PIN_PROJECT_KINDS = "str,bool"
+    const val FILE_PROJECT = 1505
+    const val FILE_PROJECT_KINDS = "str,str"
+    const val REMOVE_PROJECT = 1506
+    const val REMOVE_PROJECT_KINDS = "str"
+    const val CREATE_FOLDER = 1507
+    const val CREATE_FOLDER_KINDS = "str"
+    const val RENAME_FOLDER = 1508
+    const val RENAME_FOLDER_KINDS = "str,str"
+    const val DELETE_FOLDER = 1509
+    const val DELETE_FOLDER_KINDS = "str"
+    const val REFRESH_HOME = 1510
+    const val REFRESH_HOME_KINDS = ""
+    const val ASK_FOLDER = 1511
+    const val ASK_FOLDER_KINDS = "u8,str"
+    const val ANSWER_ASK = 1512
+    const val ANSWER_ASK_KINDS = "u64,str,bool,bool"
+    const val HOME_NEW = 1513
     const val HOME_NEW_KINDS = "str"
-    const val HOME_REFRESH = 1510
-    const val HOME_REFRESH_KINDS = ""
-    const val HOME_RECOVERY = 1511
-    const val HOME_RECOVERY_KINDS = "u8,str"
-    const val HOME_SHOW = 1512
+    const val HOME_SHOW = 1514
     const val HOME_SHOW_KINDS = "bool"
-    const val HOME_ZONE = 1513
+    const val HOME_ZONE = 1515
     const val HOME_ZONE_KINDS = "i32"
 }
 
-/** Home as it is now. The lists are filled only while Home shows: in the editor they are empty, so editing never pays for them. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+/** Home's list. Filled while Home is in front (no project open, or Home shown over them); it changes when the list, a file's facts, the scope, the search or the window does, and once a minute as times move on. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
 class HomeView : WireView() {
-    /** Home shows: the person went Home, or no project is open. */
+    /** Home is in front. */
     val shown: Boolean get() = bool(0)
-    /** This device keeps a project list (it has a data folder). Without one Home lists nothing and says so. */
+    /** There is a project list (the core has a data folder); without one Home offers only Start and Open. */
     val available: Boolean get() = bool(1)
-    /** The list was read at least once: until then Home shows its placeholder, not "No projects yet". */
-    val loaded: Boolean get() = bool(2)
-    /** The search, as `HomeArrange` set it. */
-    val query: String get() = str(3)
-    /** The folder shown, or empty for every project. */
-    val folder: String get() = str(11)
-    /** Only pinned projects are shown. */
-    val pinnedOnly: Boolean get() = bool(19)
-    /** 0 last opened, 1 name, 2 last changed: pinned projects lead in every order. */
-    val sort: Int get() = u8(20)
-    /** How many projects the list holds in all, whatever is shown. */
-    val listed: Int get() = i32(21)
-    /** How many of them are pinned (Home offers the Pinned scope only when some are). */
-    val pinned: Int get() = i32(25)
-    /** The projects shown, in order: those that match the search and the scope, at most 200. */
-    val projectsCount: Int get() = count(29)
+    /** What is browsed: 0 every project, 1 the pinned ones, 2 a folder (`folder`). */
+    val scope: Int get() = u8(2)
+    val folder: String get() = str(3)
+    /** The search (`HomeView`). */
+    val query: String get() = str(11)
+    /** The order, the `homeSort` setting: `recent`, `name`, `modified` (change it with `SetSetting`). */
+    val sort: String get() = str(19)
+    /** The `homeLayout` setting: `grid` or `list`. */
+    val layout: String get() = str(27)
+    /** The scopes above the list: every project, the pinned ones (when any), each folder. */
+    val scopesCount: Int get() = count(35)
+    /** Moves [into] to the record at [index] of `scopes` and returns it: nothing is allocated. */
+    fun scopes(index: Int, into: HomeScopeView): HomeScopeView {
+        into.moveTo(buffer, first(35) + index * HomeScopeView.SIZE)
+        return into
+    }
+    /** How many projects the scope and search show. */
+    val total: Int get() = i32(43)
+    /** The first of them `projects` holds (`HomeWindow`). */
+    val first: Int get() = i32(47)
+    /** The window of the list the screen asked for, in order: pinned first. */
+    val projectsCount: Int get() = count(51)
     /** Moves [into] to the record at [index] of `projects` and returns it: nothing is allocated. */
-    fun projects(index: Int, into: HomeProjectView): HomeProjectView {
-        into.moveTo(buffer, first(29) + index * HomeProjectView.SIZE)
+    fun projects(index: Int, into: HomeCardView): HomeCardView {
+        into.moveTo(buffer, first(51) + index * HomeCardView.SIZE)
         return into
     }
-    /** Every folder, in the list's order, with how many projects it holds. */
-    val foldersCount: Int get() = count(37)
-    /** Moves [into] to the record at [index] of `folders` and returns it: nothing is allocated. */
-    fun folders(index: Int, into: HomeFolderView): HomeFolderView {
-        into.moveTo(buffer, first(37) + index * HomeFolderView.SIZE)
-        return into
-    }
-    /** The shapes a new animation starts on, in Start's order. */
-    val canvasesCount: Int get() = count(45)
+    /** What an empty list says (no projects yet, an empty folder, nothing matches); empty when there are projects. */
+    val emptyTitle: String get() = str(59)
+    val emptyText: String get() = str(67)
+    /** Home shows when the app starts (Settings › Show Home on startup). Off, the interface opens a new animation at start (`NewDocument`), as today's app opens the editor. */
+    val startsHere: Boolean get() = bool(75)
+    /** Start's canvases (Landscape, Vertical, Square): a tap sends `HomeNew(id)`. */
+    val canvasesCount: Int get() = count(76)
     /** Moves [into] to the record at [index] of `canvases` and returns it: nothing is allocated. */
     fun canvases(index: Int, into: HomeCanvasView): HomeCanvasView {
-        into.moveTo(buffer, first(45) + index * HomeCanvasView.SIZE)
+        into.moveTo(buffer, first(76) + index * HomeCanvasView.SIZE)
         return into
     }
-    /** The recovery offer's title ("Restore unsaved work"), or empty when nothing is offered. */
-    val recoveryTitle: String get() = str(53)
-    /** Its line: the project and the time, or how many copies there are. */
-    val recoveryText: String get() = str(61)
-    /** A restore or a discard is running: the copies' buttons wait. */
-    val recoveryBusy: Boolean get() = bool(69)
-    /** What the last restore or discard reported, or empty. */
-    val recoveryError: String get() = str(70)
-    /** The recovery copies, newest first (`HomeRecovery` restores or discards one). */
-    val recoveryCount: Int get() = count(78)
-    /** Moves [into] to the record at [index] of `recovery` and returns it: nothing is allocated. */
-    fun recovery(index: Int, into: HomeCopyView): HomeCopyView {
-        into.moveTo(buffer, first(78) + index * HomeCopyView.SIZE)
+    /** The sheet Home asks with (a folder's name to type, a deletion to confirm), one or none: show it, answer with `AnswerAsk`; a refused answer comes back with its `error` and the sheet stays. */
+    val askCount: Int get() = count(84)
+    /** Moves [into] to the record at [index] of `ask` and returns it: nothing is allocated. */
+    fun ask(index: Int, into: HomeAskView): HomeAskView {
+        into.moveTo(buffer, first(84) + index * HomeAskView.SIZE)
         return into
     }
 
     companion object {
-        const val SIZE = 86
+        const val SIZE = 92
     }
 }
 
-/** Home as it is now. The lists are filled only while Home shows: in the editor they are empty, so editing never pays for them. */
+/** Home's list. Filled while Home is in front (no project open, or Home shown over them); it changes when the list, a file's facts, the scope, the search or the window does, and once a minute as times move on. */
 data class Home(
-    /** Home shows: the person went Home, or no project is open. */
+    /** Home is in front. */
     val shown: Boolean,
-    /** This device keeps a project list (it has a data folder). Without one Home lists nothing and says so. */
+    /** There is a project list (the core has a data folder); without one Home offers only Start and Open. */
     val available: Boolean,
-    /** The list was read at least once: until then Home shows its placeholder, not "No projects yet". */
-    val loaded: Boolean,
-    /** The search, as `HomeArrange` set it. */
-    val query: String,
-    /** The folder shown, or empty for every project. */
+    /** What is browsed: 0 every project, 1 the pinned ones, 2 a folder (`folder`). */
+    val scope: Int,
     val folder: String,
-    /** Only pinned projects are shown. */
-    val pinnedOnly: Boolean,
-    /** 0 last opened, 1 name, 2 last changed: pinned projects lead in every order. */
-    val sort: Int,
-    /** How many projects the list holds in all, whatever is shown. */
-    val listed: Int,
-    /** How many of them are pinned (Home offers the Pinned scope only when some are). */
-    val pinned: Int,
-    /** The projects shown, in order: those that match the search and the scope, at most 200. */
-    val projects: List<HomeProject>,
-    /** Every folder, in the list's order, with how many projects it holds. */
-    val folders: List<HomeFolder>,
-    /** The shapes a new animation starts on, in Start's order. */
+    /** The search (`HomeView`). */
+    val query: String,
+    /** The order, the `homeSort` setting: `recent`, `name`, `modified` (change it with `SetSetting`). */
+    val sort: String,
+    /** The `homeLayout` setting: `grid` or `list`. */
+    val layout: String,
+    /** The scopes above the list: every project, the pinned ones (when any), each folder. */
+    val scopes: List<HomeScope>,
+    /** How many projects the scope and search show. */
+    val total: Int,
+    /** The first of them `projects` holds (`HomeWindow`). */
+    val first: Int,
+    /** The window of the list the screen asked for, in order: pinned first. */
+    val projects: List<HomeCard>,
+    /** What an empty list says (no projects yet, an empty folder, nothing matches); empty when there are projects. */
+    val emptyTitle: String,
+    val emptyText: String,
+    /** Home shows when the app starts (Settings › Show Home on startup). Off, the interface opens a new animation at start (`NewDocument`), as today's app opens the editor. */
+    val startsHere: Boolean,
+    /** Start's canvases (Landscape, Vertical, Square): a tap sends `HomeNew(id)`. */
     val canvases: List<HomeCanvas>,
-    /** The recovery offer's title ("Restore unsaved work"), or empty when nothing is offered. */
-    val recoveryTitle: String,
-    /** Its line: the project and the time, or how many copies there are. */
-    val recoveryText: String,
-    /** A restore or a discard is running: the copies' buttons wait. */
-    val recoveryBusy: Boolean,
-    /** What the last restore or discard reported, or empty. */
-    val recoveryError: String,
-    /** The recovery copies, newest first (`HomeRecovery` restores or discards one). */
-    val recovery: List<HomeCopy>,
+    /** The sheet Home asks with (a folder's name to type, a deletion to confirm), one or none: show it, answer with `AnswerAsk`; a refused answer comes back with its `error` and the sheet stays. */
+    val ask: List<HomeAsk>,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "bool,bool,bool,str,str,bool,u8,u32,u32,list,list,list,str,str,bool,str,list"
+        const val KINDS = "bool,bool,u8,str,str,str,str,list,u32,u32,list,str,str,bool,list,list"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Home(false, false, false, "", "", false, 0, 0, 0, emptyList(), emptyList(), emptyList(), "", "", false, "", emptyList())
+        val EMPTY = Home(false, false, 0, "", "", "", "", emptyList(), 0, 0, emptyList(), "", "", false, emptyList(), emptyList())
 
         /** The value of the record [view] points at. */
         fun of(view: HomeView): Home {
-            val projectsItem = HomeProjectView()
-            val projects = List(view.projectsCount) { index -> HomeProject.of(view.projects(index, projectsItem)) }
-            val foldersItem = HomeFolderView()
-            val folders = List(view.foldersCount) { index -> HomeFolder.of(view.folders(index, foldersItem)) }
+            val scopesItem = HomeScopeView()
+            val scopes = List(view.scopesCount) { index -> HomeScope.of(view.scopes(index, scopesItem)) }
+            val projectsItem = HomeCardView()
+            val projects = List(view.projectsCount) { index -> HomeCard.of(view.projects(index, projectsItem)) }
             val canvasesItem = HomeCanvasView()
             val canvases = List(view.canvasesCount) { index -> HomeCanvas.of(view.canvases(index, canvasesItem)) }
-            val recoveryItem = HomeCopyView()
-            val recovery = List(view.recoveryCount) { index -> HomeCopy.of(view.recovery(index, recoveryItem)) }
-            return Home(view.shown, view.available, view.loaded, view.query, view.folder, view.pinnedOnly, view.sort, view.listed, view.pinned, projects, folders, canvases, view.recoveryTitle, view.recoveryText, view.recoveryBusy, view.recoveryError, recovery)
+            val askItem = HomeAskView()
+            val ask = List(view.askCount) { index -> HomeAsk.of(view.ask(index, askItem)) }
+            return Home(view.shown, view.available, view.scope, view.folder, view.query, view.sort, view.layout, scopes, view.total, view.first, projects, view.emptyTitle, view.emptyText, view.startsHere, canvases, ask)
         }
 
         /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */
@@ -168,127 +164,10 @@ data class Home(
     }
 }
 
-/** One listed project: its card. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
-class HomeProjectView : WireView() {
-    /** What `HomeOpen`, `HomePin`, `HomeFile` and `HomeRemove` send. */
-    val id: String get() = str(0)
-    /** The file's name without its extension: the card's title. */
-    val name: String get() = str(8)
-    /** The file's name as the person knows it (a provider's display name). */
-    val file: String get() = str(16)
-    /** The folder it is filed under, or empty. */
-    val folder: String get() = str(24)
-    val pinned: Boolean get() = bool(32)
-    /** Its file is gone, or the app may no longer reach it: it stays listed so it can be removed. */
-    val missing: Boolean get() = bool(33)
-    /** The open project it is (what `Activate` sends), or 0. */
-    val open: Long get() = i64(34)
-    /** 0 a StykAnimate project, 1 a Pivot file, 2 a Stick Nodes file. */
-    val origin: Int get() = u8(42)
-    /** The card's line in the interface's language: File not found, or Already open, the origin, the folder (unless one is shown) and when, joined by " · ". */
-    val meta: String get() = str(43)
-    /** Its frames, 0 when not known yet. */
-    val frames: Int get() = i32(51)
-    /** How long it plays, 0 when not known yet. */
-    val seconds: Float get() = f32(55)
-    /** Its canvas, 0 when not known yet. */
-    val width: Int get() = i32(59)
-    val height: Int get() = i32(63)
-    /** The file's size, 0 when not known. */
-    val bytes: Long get() = i64(67)
-    /** Where its picture is (a PNG of the frame it opens on, 320 points wide), on this device's own storage; empty when it has none. */
-    val picture: String get() = str(75)
-    /** Changes when the picture does: read it again then. */
-    val pictureStamp: Long get() = i64(83)
-
-    companion object {
-        const val SIZE = 91
-    }
-}
-
-/** One listed project: its card. */
-data class HomeProject(
-    /** What `HomeOpen`, `HomePin`, `HomeFile` and `HomeRemove` send. */
-    val id: String,
-    /** The file's name without its extension: the card's title. */
-    val name: String,
-    /** The file's name as the person knows it (a provider's display name). */
-    val file: String,
-    /** The folder it is filed under, or empty. */
-    val folder: String,
-    val pinned: Boolean,
-    /** Its file is gone, or the app may no longer reach it: it stays listed so it can be removed. */
-    val missing: Boolean,
-    /** The open project it is (what `Activate` sends), or 0. */
-    val open: Long,
-    /** 0 a StykAnimate project, 1 a Pivot file, 2 a Stick Nodes file. */
-    val origin: Int,
-    /** The card's line in the interface's language: File not found, or Already open, the origin, the folder (unless one is shown) and when, joined by " · ". */
-    val meta: String,
-    /** Its frames, 0 when not known yet. */
-    val frames: Int,
-    /** How long it plays, 0 when not known yet. */
-    val seconds: Float,
-    /** Its canvas, 0 when not known yet. */
-    val width: Int,
-    val height: Int,
-    /** The file's size, 0 when not known. */
-    val bytes: Long,
-    /** Where its picture is (a PNG of the frame it opens on, 320 points wide), on this device's own storage; empty when it has none. */
-    val picture: String,
-    /** Changes when the picture does: read it again then. */
-    val pictureStamp: Long,
-) {
-    companion object {
-        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "str,str,str,str,bool,bool,u64,u8,str,u32,f32,u32,u32,u64,str,u64"
-        /** What the core published before it had anything to say. */
-        @JvmField
-        val EMPTY = HomeProject("", "", "", "", false, false, 0L, 0, "", 0, 0f, 0, 0, 0L, "", 0L)
-
-        /** The value of the record [view] points at. */
-        fun of(view: HomeProjectView): HomeProject {
-            return HomeProject(view.id, view.name, view.file, view.folder, view.pinned, view.missing, view.open, view.origin, view.meta, view.frames, view.seconds, view.width, view.height, view.bytes, view.picture, view.pictureStamp)
-        }
-    }
-}
-
-/** One folder of the list (a label: nothing on disk moves). Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
-class HomeFolderView : WireView() {
-    val name: String get() = str(0)
-    /** How many projects are filed under it. */
-    val count: Int get() = i32(8)
-
-    companion object {
-        const val SIZE = 12
-    }
-}
-
-/** One folder of the list (a label: nothing on disk moves). */
-data class HomeFolder(
-    val name: String,
-    /** How many projects are filed under it. */
-    val count: Int,
-) {
-    companion object {
-        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "str,u32"
-        /** What the core published before it had anything to say. */
-        @JvmField
-        val EMPTY = HomeFolder("", 0)
-
-        /** The value of the record [view] points at. */
-        fun of(view: HomeFolderView): HomeFolder {
-            return HomeFolder(view.name, view.count)
-        }
-    }
-}
-
-/** A shape a new animation starts on. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+/** A canvas Start offers. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
 class HomeCanvasView : WireView() {
-    /** What `HomeNew` sends. */
+    /** `landscape`, `portrait`, `square`. */
     val id: String get() = str(0)
-    /** Its name in the interface's language (Landscape, Vertical, Square). */
     val label: String get() = str(8)
     val width: Int get() = i32(16)
     val height: Int get() = i32(20)
@@ -298,11 +177,10 @@ class HomeCanvasView : WireView() {
     }
 }
 
-/** A shape a new animation starts on. */
+/** A canvas Start offers. */
 data class HomeCanvas(
-    /** What `HomeNew` sends. */
+    /** `landscape`, `portrait`, `square`. */
     val id: String,
-    /** Its name in the interface's language (Landscape, Vertical, Square). */
     val label: String,
     val width: Int,
     val height: Int,
@@ -321,144 +199,287 @@ data class HomeCanvas(
     }
 }
 
-/** A recovery copy: unsaved work an earlier run kept. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
-class HomeCopyView : WireView() {
-    /** What `HomeRecovery` sends. */
-    val slot: String get() = str(0)
-    /** The project's name, or Untitled. */
-    val name: String get() = str(8)
-    /** When it was kept, in the person's time zone ("11/8/26, 2:03 PM"). */
-    val time: String get() = str(16)
-    /** Its size in bytes. */
-    val size: Long get() = i64(24)
-    /** It may be discarded (a copy another process could still own may only be restored). */
-    val discardable: Boolean get() = bool(32)
+/** A sheet that asks (the core's generic prompt, confirm and choose model), its words in the interface's language. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class HomeAskView : WireView() {
+    /** Answer with this id. */
+    val id: Long get() = i64(0)
+    /** 0 a name to type, 1 a confirmation. */
+    val kind: Int get() = u8(8)
+    val title: String get() = str(9)
+    /** The field's label, or the confirmation's sentence. */
+    val text: String get() = str(17)
+    /** The text the field starts with. */
+    val value: String get() = str(25)
+    /** The most characters the field takes. */
+    val max: Int get() = i32(33)
+    /** The button that accepts. */
+    val confirm: String get() = str(37)
+    val cancel: String get() = str(45)
+    /** Accepting removes something: draw the button red. */
+    val danger: Boolean get() = bool(53)
+    /** Why the last answer was refused, under the field; empty until one was. */
+    val error: String get() = str(54)
 
     companion object {
-        const val SIZE = 33
+        const val SIZE = 62
     }
 }
 
-/** A recovery copy: unsaved work an earlier run kept. */
-data class HomeCopy(
-    /** What `HomeRecovery` sends. */
-    val slot: String,
-    /** The project's name, or Untitled. */
-    val name: String,
-    /** When it was kept, in the person's time zone ("11/8/26, 2:03 PM"). */
-    val time: String,
-    /** Its size in bytes. */
-    val size: Long,
-    /** It may be discarded (a copy another process could still own may only be restored). */
-    val discardable: Boolean,
+/** A sheet that asks (the core's generic prompt, confirm and choose model), its words in the interface's language. */
+data class HomeAsk(
+    /** Answer with this id. */
+    val id: Long,
+    /** 0 a name to type, 1 a confirmation. */
+    val kind: Int,
+    val title: String,
+    /** The field's label, or the confirmation's sentence. */
+    val text: String,
+    /** The text the field starts with. */
+    val value: String,
+    /** The most characters the field takes. */
+    val max: Int,
+    /** The button that accepts. */
+    val confirm: String,
+    val cancel: String,
+    /** Accepting removes something: draw the button red. */
+    val danger: Boolean,
+    /** Why the last answer was refused, under the field; empty until one was. */
+    val error: String,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "str,str,str,u64,bool"
+        const val KINDS = "u64,u8,str,str,str,u32,str,str,bool,str"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = HomeCopy("", "", "", 0L, false)
+        val EMPTY = HomeAsk(0L, 0, "", "", "", 0, "", "", false, "")
 
         /** The value of the record [view] points at. */
-        fun of(view: HomeCopyView): HomeCopy {
-            return HomeCopy(view.slot, view.name, view.time, view.size, view.discardable)
+        fun of(view: HomeAskView): HomeAsk {
+            return HomeAsk(view.id, view.kind, view.title, view.text, view.value, view.max, view.confirm, view.cancel, view.danger, view.error)
         }
     }
 }
 
-/** How Home shows the list: the search, the scope (a folder, or the pinned ones) and the order. */
-fun WireMessages.homeArrange(query: String, folder: String, pinnedOnly: Boolean, sort: Int) {
-    val start = begin(1501, 18)
-    putStr(start + 0, start, query)
-    putStr(start + 8, start, folder)
-    buffer.put(start + 16, if (pinnedOnly) 1 else 0)
-    buffer.put(start + 17, sort.toByte())
+/** A scope above the list. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class HomeScopeView : WireView() {
+    /** 0 every project, 1 pinned, 2 a folder. */
+    val scope: Int get() = u8(0)
+    val folder: String get() = str(1)
+    val title: String get() = str(9)
+    val count: Int get() = i32(17)
+
+    companion object {
+        const val SIZE = 21
+    }
+}
+
+/** A scope above the list. */
+data class HomeScope(
+    /** 0 every project, 1 pinned, 2 a folder. */
+    val scope: Int,
+    val folder: String,
+    val title: String,
+    val count: Int,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u8,str,str,u32"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = HomeScope(0, "", "", 0)
+
+        /** The value of the record [view] points at. */
+        fun of(view: HomeScopeView): HomeScope {
+            return HomeScope(view.scope, view.folder, view.title, view.count)
+        }
+    }
+}
+
+/** A project's card. A tap sends `OpenProject(id)`: an open project comes to the front, a missing one says it was moved or deleted. A long press shows its menu: open, pin or unpin (`PinProject`), move to a folder (`FileProject`), remove from the list (`RemoveProject`). Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class HomeCardView : WireView() {
+    val id: String get() = str(0)
+    val name: String get() = str(8)
+    /** Its folder on Home, or empty. */
+    val folder: String get() = str(16)
+    val pinned: Boolean get() = bool(24)
+    /** Its file was moved or deleted, or may no longer be reached. */
+    val missing: Boolean get() = bool(25)
+    /** The open project it is (its tab), or 0 when it is not open: a tap brings that tab to the front. */
+    val open: Long get() = i64(26)
+    /** `styk`, `pivot` or `sticknodes`. */
+    val origin: String get() = str(34)
+    /** Pivot, Stick Nodes; empty for the app's own. */
+    val originLabel: String get() = str(42)
+    /** When it was last opened: 5 minutes ago. */
+    val opened: String get() = str(50)
+    /** When its file last changed, or empty. */
+    val changed: String get() = str(58)
+    /** How long it plays (2.5 s), or empty. */
+    val length: String get() = str(66)
+    /** The file's size (12 kB), or empty. */
+    val size: String get() = str(74)
+    /** A PNG of it in the app's storage, to decode off the main thread; empty when none was made yet. */
+    val picture: String get() = str(82)
+    /** Changes when the picture does: read it again then. */
+    val pictureStamp: Long get() = i64(90)
+
+    companion object {
+        const val SIZE = 98
+    }
+}
+
+/** A project's card. A tap sends `OpenProject(id)`: an open project comes to the front, a missing one says it was moved or deleted. A long press shows its menu: open, pin or unpin (`PinProject`), move to a folder (`FileProject`), remove from the list (`RemoveProject`). */
+data class HomeCard(
+    val id: String,
+    val name: String,
+    /** Its folder on Home, or empty. */
+    val folder: String,
+    val pinned: Boolean,
+    /** Its file was moved or deleted, or may no longer be reached. */
+    val missing: Boolean,
+    /** The open project it is (its tab), or 0 when it is not open: a tap brings that tab to the front. */
+    val open: Long,
+    /** `styk`, `pivot` or `sticknodes`. */
+    val origin: String,
+    /** Pivot, Stick Nodes; empty for the app's own. */
+    val originLabel: String,
+    /** When it was last opened: 5 minutes ago. */
+    val opened: String,
+    /** When its file last changed, or empty. */
+    val changed: String,
+    /** How long it plays (2.5 s), or empty. */
+    val length: String,
+    /** The file's size (12 kB), or empty. */
+    val size: String,
+    /** A PNG of it in the app's storage, to decode off the main thread; empty when none was made yet. */
+    val picture: String,
+    /** Changes when the picture does: read it again then. */
+    val pictureStamp: Long,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,str,bool,bool,u64,str,str,str,str,str,str,str,u64"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = HomeCard("", "", "", false, false, 0L, "", "", "", "", "", "", "", 0L)
+
+        /** The value of the record [view] points at. */
+        fun of(view: HomeCardView): HomeCard {
+            return HomeCard(view.id, view.name, view.folder, view.pinned, view.missing, view.open, view.origin, view.originLabel, view.opened, view.changed, view.length, view.size, view.picture, view.pictureStamp)
+        }
+    }
+}
+
+/** What Home browses: a scope (0 every project, 1 pinned, 2 the folder `folder`) and a search. */
+fun WireMessages.homeView(scope: Int, folder: String, query: String) {
+    val start = begin(1501, 17)
+    buffer.put(start + 0, scope.toByte())
+    putStr(start + 1, start, folder)
+    putStr(start + 9, start, query)
     end(start)
 }
 
-/** Opens a listed project: one already open comes to front; a missing one is refused with today's message and stays listed. */
-fun WireMessages.homeOpen(id: String) {
+/** The projects the screen shows: from `first`, `count` of them. */
+fun WireMessages.homeWindow(first: Int, count: Int) {
     val start = begin(1502, 8)
+    buffer.putInt(start + 0, first)
+    buffer.putInt(start + 4, count)
+    end(start)
+}
+
+/** Opens a listed project. */
+fun WireMessages.openProject(id: String) {
+    val start = begin(1503, 8)
     putStr(start + 0, start, id)
     end(start)
 }
 
-/** Pins a listed project to the top, or unpins it. */
-fun WireMessages.homePin(id: String, pinned: Boolean) {
-    val start = begin(1503, 9)
+/** Pins or unpins a project: pinned ones lead every order. */
+fun WireMessages.pinProject(id: String, pinned: Boolean) {
+    val start = begin(1504, 9)
     putStr(start + 0, start, id)
     buffer.put(start + 8, if (pinned) 1 else 0)
     end(start)
 }
 
-/** Files a listed project under a folder (empty: no folder). */
-fun WireMessages.homeFile(id: String, folder: String) {
-    val start = begin(1504, 16)
+/** Files a project under a folder (empty: none). The file does not move. */
+fun WireMessages.fileProject(id: String, folder: String) {
+    val start = begin(1505, 16)
     putStr(start + 0, start, id)
     putStr(start + 8, start, folder)
     end(start)
 }
 
-/** Takes a project off the list; its file is untouched. */
-fun WireMessages.homeRemove(id: String) {
-    val start = begin(1505, 8)
+/** Takes a project off the list; its file stays. */
+fun WireMessages.removeProject(id: String) {
+    val start = begin(1506, 8)
     putStr(start + 0, start, id)
     end(start)
 }
 
-/** Makes a folder (refused, with its message, when the name is empty, taken, or there are too many). */
-fun WireMessages.homeCreateFolder(name: String) {
-    val start = begin(1506, 8)
+/** A new folder on Home. A refused name is said as a notice (it needs a name, one exists, too many). */
+fun WireMessages.createFolder(name: String) {
+    val start = begin(1507, 8)
     putStr(start + 0, start, name)
     end(start)
 }
 
-/** Renames a folder; its projects follow. */
-fun WireMessages.homeRenameFolder(from: String, to: String) {
-    val start = begin(1507, 16)
+/** Renames a folder. */
+fun WireMessages.renameFolder(from: String, to: String) {
+    val start = begin(1508, 16)
     putStr(start + 0, start, from)
     putStr(start + 8, start, to)
     end(start)
 }
 
-/** Deletes a folder; its projects stay listed with no folder. */
-fun WireMessages.homeDeleteFolder(name: String) {
-    val start = begin(1508, 8)
+/** Deletes a folder: its projects stay, in no folder. */
+fun WireMessages.deleteFolder(name: String) {
+    val start = begin(1509, 8)
     putStr(start + 0, start, name)
     end(start)
 }
 
-/** Opens a new animation on one of `canvases` (the startup animation, its figure kept in its place). */
-fun WireMessages.homeNew(canvas: String) {
-    val start = begin(1509, 8)
-    putStr(start + 0, start, canvas)
-    end(start)
-}
-
-/** Reads the list again (Home came back to front). */
-fun WireMessages.homeRefresh() {
+/** Reads the list and the files' facts again (Home came back to the front). */
+fun WireMessages.refreshHome() {
     val start = begin(1510, 0)
     end(start)
 }
 
-/** Answers the recovery offer: 0 not now (it is hidden until the next start), 1 restore (the one copy offered), 2 restore the copy `slot`, 3 discard the copy `slot`. */
-fun WireMessages.homeRecovery(act: Int, slot: String) {
+/** Opens Home's sheet for a folder: 0 a new one, 1 renaming `name`, 2 deleting `name`. */
+fun WireMessages.askFolder(kind: Int, name: String) {
     val start = begin(1511, 9)
-    buffer.put(start + 0, act.toByte())
-    putStr(start + 1, start, slot)
+    buffer.put(start + 0, kind.toByte())
+    putStr(start + 1, start, name)
     end(start)
 }
 
-/** The person's time zone, as minutes from UTC (sent at start and when it changes): recovery copies are listed in local time. */
-fun WireMessages.homeZone(minutes: Int) {
-    val start = begin(1513, 4)
-    buffer.putInt(start + 0, minutes)
+/** Answers the sheet `id`: the text typed, or `confirmed`; `cancelled` closes it. An accepted answer closes it and acts (the folder is made, renamed or deleted). */
+fun WireMessages.answerAsk(id: Long, text: String, confirmed: Boolean, cancelled: Boolean) {
+    val start = begin(1512, 18)
+    buffer.putLong(start + 0, id)
+    putStr(start + 8, start, text)
+    buffer.put(start + 16, if (confirmed) 1 else 0)
+    buffer.put(start + 17, if (cancelled) 1 else 0)
     end(start)
 }
 
-/** Shows Home over the open projects, or goes back to the one in front (nothing happens when that is already so). */
+/** Starts a new animation on one of Start's canvases (`HomeCanvas.id`). */
+fun WireMessages.homeNew(canvas: String) {
+    val start = begin(1513, 8)
+    putStr(start + 0, start, canvas)
+    end(start)
+}
+
+/** Shows Home over the open projects, or leaves it (Continue): nothing changes when no project is open, as Home is then the page. */
 fun WireMessages.homeShow(shown: Boolean) {
-    val start = begin(1512, 1)
+    val start = begin(1514, 1)
     buffer.put(start + 0, if (shown) 1 else 0)
+    end(start)
+}
+
+/** The person's offset from UTC in minutes (east positive), so times the core writes are local (`TimeZone.getOffset`). */
+fun WireMessages.homeZone(minutes: Int) {
+    val start = begin(1515, 4)
+    buffer.putInt(start + 0, minutes)
     end(start)
 }

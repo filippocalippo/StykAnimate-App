@@ -278,49 +278,24 @@ fn a_project_opened_after_another_at_the_same_tick_draws_its_own_pictures() {
     assert!(core.close(WAIT));
 }
 
-/// Home's messages reach the project list and the shell: a project opened is listed, pinned and filed under a folder made
-/// for it, a new animation starts on the canvas asked for, and Home shows over the open projects and goes again.
+/// The recovery offer on a first run: nothing left by an earlier run is offered, "not now" changes nothing, and an
+/// answer naming no copy is refused rather than guessed.
 #[test]
-fn home_lists_files_and_pins_projects_and_starts_new_ones_on_their_canvas() {
+fn recovery_offers_nothing_on_a_first_run_and_refuses_a_copy_it_does_not_know() {
     let core = start(&[Backend::Cpu]);
     open(&core, "engine/tests/containers/project-images.styk", 1);
-    until(&core, "the opened project is listed", |host| host.library().is_some_and(|lane| lane.latest().library.projects.len() == 1));
-    let id = ask(&core, |painter| painter.host().unwrap().library().unwrap().latest().library.projects[0].id.clone());
-    let mut batch = message("HomeCreateFolder", |rec| {
-        rec.str("name", "Fights");
-    });
-    let file_id = id.clone();
-    batch.extend(message("HomeFile", move |rec| {
-        rec.str("id", &file_id).str("folder", "Fights");
-    }));
-    let pin_id = id.clone();
-    batch.extend(message("HomePin", move |rec| {
-        rec.str("id", &pin_id).bool("pinned", true);
-    }));
-    core.send(batch).unwrap();
-    until(&core, "pinned and filed", |host| {
-        let latest = host.library().unwrap().latest();
-        latest.library.folders == ["Fights"] && latest.library.projects.first().is_some_and(|project| project.pinned && project.folder == "Fights")
-    });
-
-    core.send(message("HomeShow", |rec| {
-        rec.bool("shown", true);
+    core.send(message("RecoveryAnswer", |rec| {
+        rec.u8("act", 0).str("slot", "");
     }))
     .unwrap();
-    until(&core, "Home shows over the project", |host| host.shell().home());
-    core.send(message("HomeNew", |rec| {
-        rec.str("canvas", "square");
+    until(&core, "no copy is offered", |host| host.core.documents.recovery_view().is_none_or(|view| view.copies.is_empty()));
+    // The batch is posted; its refusal is the core's, said to the person, and nothing is restored or removed.
+    core.send(message("RecoveryAnswer", |rec| {
+        rec.u8("act", 2).str("slot", "not-a-slot");
     }))
     .unwrap();
-    until(&core, "a square animation in front, Home gone", |host| {
-        host.core.documents.tabs().len() == 2 && !host.shell().home() && host.core.documents.active().is_some_and(|document| document.records().ok().and_then(|tree| tree.get("canvas_width").and_then(styk_core::engine::Value::as_f64)) == Some(720.0))
-    });
-
-    core.send(message("HomeRemove", move |rec| {
-        rec.str("id", &id);
-    }))
-    .unwrap();
-    until(&core, "off the list", |host| host.library().unwrap().latest().library.projects.is_empty());
+    until(&core, "the refusal is said", |host| !host.take_failures().is_empty());
+    until(&core, "the project is still the one open", |host| host.core.documents.tabs().len() == 1);
     assert!(core.close(WAIT));
 }
 

@@ -674,6 +674,14 @@ fn two_fingers_undo_and_three_redo_but_never_during_a_stroke() {
     assert_eq!(drawn, drawing + 1, "the stroke is one entry");
     multi_tap(&mut core, &progress, 2, 5000);
     assert_eq!(undo_depth(&core), drawn - 1, "after the stroke two fingers undo it");
+    // Settings › Gestures turns the taps off (a front-end preference the core acts on): two fingers then do nothing.
+    let gesture = |on| Command::Settings(styk_core::settings::Event::Set { id: styk_core::settings::SettingId::GestureMultiTap, value: Value::Bool(on), now: 0 });
+    send(&mut core, gesture(false));
+    multi_tap(&mut core, &progress, 2, 6000);
+    assert_eq!(undo_depth(&core), drawn - 1, "the taps are off");
+    send(&mut core, gesture(true));
+    multi_tap(&mut core, &progress, 2, 7000);
+    assert_eq!(undo_depth(&core), drawn - 2, "and on again");
 }
 
 #[test]

@@ -393,6 +393,18 @@ impl Host {
     /// reach (its permission was withdrawn), is refused with today's message ("… was moved or deleted."), and stays
     /// listed: the person removes it.
     pub fn open_listed(&mut self, id: &str) {
+        // One that is open already: its tab comes to the front, it is not opened a second time.
+        let open = self.library.as_ref().and_then(|lane| lane.latest().library.projects.iter().find(|project| project.id == id)).and_then(|project| {
+            self.core.documents.tabs().iter().find(|document| document.target().is_some_and(|target| styk_core::shell::library::same_path(&target.key(), &project.path))).map(|document| document.id())
+        });
+        if let Some(open) = open {
+            self.send(Command::Activate(open));
+            // A project coming to front ends Home (today's Home), also the one that was in front behind it.
+            if self.shell.home() {
+                self.shell_event(shell::Event::Home);
+            }
+            return;
+        }
         let Some(lane) = &self.library else { return };
         let snapshot = lane.latest();
         let Some(project) = snapshot.library.projects.iter().find(|project| project.id == id) else {
@@ -429,6 +441,15 @@ impl Host {
             Some(document) if !self.shell.home() => document.title(),
             _ => "StykAnimate".to_string(),
         }
+    }
+
+    /// Runs a command from All tools or the palette (it is remembered among the recent commands) and brings the views in
+    /// line, as [`Host::send`] does.
+    pub fn run_tool(&mut self, id: CommandId) {
+        let mut effects = self.core.run_tool(id);
+        effects.extend(self.core.refresh());
+        self.absorb(effects);
+        self.follow_build();
     }
 
     /// Runs one command and brings the views in line.

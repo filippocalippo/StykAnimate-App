@@ -31,20 +31,8 @@ pub struct TestHooks {
     pub clock: FixedClock,
 }
 
-/// How Home shows the project list, as `HomeArrange` set it, and the person's time zone (`HomeZone`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct HomeView {
-    pub query: String,
-    pub folder: String,
-    pub pinned_only: bool,
-    pub sort: styk_core::shell::library::Sort,
-    /// Minutes from UTC.
-    pub zone: i32,
-}
-
 pub struct State {
     pub window: Window,
-    pub home: HomeView,
     /// When the export Share started began (`ShareExport`): its elapsed time and time left are measured from it.
     pub share_started: Option<std::time::Instant>,
     pub dialogs: Vec<(u64, DialogRequest)>,
@@ -55,10 +43,12 @@ pub struct State {
     /// The pen queue Draw's strokes read (`Core::set_pen_queue`).
     pub input: InputQueue,
     pub test: Option<TestHooks>,
+    /// Settings, All tools and Home: what each shows (`app/screens.rs`).
+    pub screens: super::screens::Screens,
 }
 
 impl State {
     pub fn new(test: Option<TestHooks>) -> State {
-        State { window: Window::default(), home: HomeView::default(), share_started: None, dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test }
+        State { window: Window::default(), share_started: None, dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test, screens: Default::default() }
     }
 }

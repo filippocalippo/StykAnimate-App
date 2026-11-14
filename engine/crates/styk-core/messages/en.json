@@ -3,6 +3,7 @@
   "native.operationFailed": "Operation failed. Please try again.",
   "native.home.ledeFirst": "Start a new animation, or open one you already have.",
   "native.home.lede": "Pick up a project or start something new.",
+  "native.home.deleteFolderText": "Delete {name}? Its projects stay in All projects.",
   "native.export.running": "Exporting {name}…",
   "native.export.done": "Exported {name}",
   "native.export.failed": "The export failed: {message}",
@@ -12,6 +13,76 @@
   "native.lifecycle.memory": "Give memory back",
   "native.lifecycle.surfaceLost": "Drawing surface lost",
   "native.lifecycle.surfaceReady": "Drawing surface ready",
+  "native.settings.gestures": "Gestures",
+  "native.settings.gesture.multiTap": "Tap with two fingers to undo, three to redo",
+  "native.settings.gesture.doubleTapFit": "Double tap empty space to fit the stage, a figure to zoom to it",
+  "native.settings.gesture.tapCycle": "Tap again in the same place for the joint underneath",
+  "native.settings.gesture.fourFingerTap": "Tap with four fingers to see only the animation",
+  "native.settings.gesture.flick": "Flick a frame up to duplicate it, down to delete it",
+  "native.settings.device": "This device",
+  "native.settings.hand": "Hand",
+  "native.settings.handRight": "Right hand",
+  "native.settings.handLeft": "Left hand",
+  "native.settings.handNote": "With the left hand every rail and row mirrors; time still reads forward.",
+  "native.settings.timelineRows": "Timeline when a project opens",
+  "native.settings.timelineRowsFit": "Every layer that fits",
+  "native.settings.timelineRowsOne": "The frames only",
+  "native.settings.haptics": "Haptics",
+  "native.settings.hapticsNote": "A light tick when a drag snaps or a gesture commits.",
+  "native.settings.teach": "Teaching hints",
+  "native.settings.teachNote": "Each gesture is shown once, when it would have helped.",
+  "native.settings.dimAtNight": "Dim at night",
+  "native.tools.absent": "Not on a phone",
+  "native.tools.absent.window": "The system manages windows on a phone",
+  "native.tools.absent.store": "The app store keeps the app up to date",
+  "native.tools.absent.home": "Home lists your recent projects",
+  "native.tools.absent.later": "Not on this device yet",
+  "native.tools.absent.keyboard": "Needs a keyboard",
+  "native.tools.absent.panels": "Panels open as sheets on a phone",
+  "native.tools.recent": "Recent",
+  "native.tools.goToFrame": "Go to frame {frame}",
+  "native.tools.how.undo": "Undo in the bar, or tap with two fingers",
+  "native.tools.how.redo": "Redo in the bar, or tap with three fingers",
+  "native.tools.how.bar": "In the bar",
+  "native.tools.how.play": "Play in the bar",
+  "native.tools.how.step": "Previous and next in the bar; hold to repeat",
+  "native.tools.how.addFrame": "Add frame in the bar; drag up out of it to duplicate the frame",
+  "native.tools.how.onion": "The onion button; drag out of it for more frames",
+  "native.tools.how.layers": "The Layers button, or drag the ruler",
+  "native.tools.how.zoomSelection": "Double tap a figure",
+  "native.tools.how.fit": "Double tap empty space",
+  "native.tools.how.pinch": "Pinch the stage",
+  "native.tools.how.pill": "In the selection's pill",
+  "native.tools.how.holdEmpty": "Hold empty space",
+  "native.tools.how.holdJoint": "Hold a joint",
+  "native.tools.how.selectMore": "Hold a figure or a joint, then Select more",
+  "native.tools.how.allTools": "The ≡ button",
+  "native.time.minutesAgo": {
+    "one": "{count} minute ago",
+    "other": "{count} minutes ago"
+  },
+  "native.time.hoursAgo": {
+    "one": "{count} hour ago",
+    "other": "{count} hours ago"
+  },
+  "native.time.daysAgo": {
+    "one": "{count} day ago",
+    "other": "{count} days ago"
+  },
+  "native.time.weeksAgo": {
+    "one": "{count} week ago",
+    "other": "{count} weeks ago"
+  },
+  "native.time.monthsAgo": {
+    "one": "{count} month ago",
+    "other": "{count} months ago"
+  },
+  "native.time.yearsAgo": {
+    "one": "{count} year ago",
+    "other": "{count} years ago"
+  },
+  "native.size.kilobytes": "{value} kB",
+  "native.size.megabytes": "{value} MB",
   "dock.savedWorkspaceUnreadable": "The saved {workspace} layout could not be read ({reason}); the default is shown.",
   "dock.savedLayoutNotImported": "The saved layout \"{name}\" was not imported ({reason}).",
   "dock.importRepaired": "Some panels of your earlier layout were put back at their usual places ({count}).",
@@ -106,26 +177,6 @@
   "native.phone.gesture.bend": "Bend {value}°",
   "native.phone.gesture.move": "Move",
   "native.phone.gesture.transform": "Turn and scale",
-  "native.home.time.minutes": {
-    "one": "{count} min ago",
-    "other": "{count} min ago"
-  },
-  "native.home.time.hours": {
-    "one": "{count} hour ago",
-    "other": "{count} hours ago"
-  },
-  "native.home.time.days": {
-    "one": "Yesterday",
-    "other": "{count} days ago"
-  },
-  "native.home.time.months": {
-    "one": "{count} month ago",
-    "other": "{count} months ago"
-  },
-  "native.home.time.years": {
-    "one": "{count} year ago",
-    "other": "{count} years ago"
-  },
   "native.home.continue": "Continue",
   "native.home.continueName": "Continue {name}",
   "native.home.frames": {
@@ -135,7 +186,6 @@
   "native.home.atFrame": "frame {frame}",
   "native.home.saved": "saved",
   "native.home.unsaved": "not saved yet",
-  "native.home.reading": "Reading your projects…",
   "native.home.dropOnFolder": "Drop on a folder",
   "native.home.fileUnder": "Into {name}"
 }

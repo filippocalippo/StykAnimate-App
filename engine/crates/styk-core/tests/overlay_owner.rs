@@ -61,3 +61,22 @@ fn a_pick_menu_choice_reaches_the_part_that_opened_it() {
     assert!(effects.contains(&Effect::OverlayChoice { invoker: FocusId(9), index: 1 }), "{effects:?}");
     assert!(core.overlays().menus().is_empty());
 }
+
+#[test]
+fn a_commands_routine_failure_expires_after_eight_seconds_and_can_be_dismissed_as_today() {
+    use styk_core::commands::{Notice, Severity};
+    use styk_core::i18n::Msg;
+    let mut core = Core::default();
+    send(&mut core, Event::Tick, 0);
+    core.show_notice(Notice { message: Msg::new("native.operationFailed"), severity: Severity::Error });
+    let shown = core.overlays().messages().current().cloned().expect("the failure shows");
+    assert_eq!((shown.timeout, shown.dismissible, shown.tone), (8000, true, Tone::Error));
+    send(&mut core, Event::Tick, 7_000);
+    assert!(core.overlays().messages().current().is_some(), "still showing at 7 s");
+    send(&mut core, Event::Tick, 8_100);
+    assert!(core.overlays().messages().current().is_none(), "gone after 8 s");
+    // A warning (the person's own mistake) goes after 6 s and is not dismissed by hand.
+    core.show_notice(Notice { message: Msg::new("native.operationFailed"), severity: Severity::Warning });
+    let warning = core.overlays().messages().current().cloned().expect("the warning shows");
+    assert_eq!((warning.timeout, warning.dismissible), (6000, false));
+}

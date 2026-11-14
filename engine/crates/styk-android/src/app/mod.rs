@@ -9,6 +9,7 @@
 pub mod facts;
 pub mod incoming;
 pub mod painter;
+pub mod screens;
 pub mod state;
 pub mod testing;
 #[cfg(test)]

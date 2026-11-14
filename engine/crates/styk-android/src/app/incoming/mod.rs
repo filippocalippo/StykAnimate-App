@@ -12,9 +12,12 @@ mod notices;
 mod playhead;
 mod registry;
 mod selection;
+mod recovery;
+mod settings;
 mod share;
 pub mod stage;
 mod timeline;
+mod tools;
 
 use styk_host::Host;
 
@@ -44,7 +47,10 @@ const HANDLERS: &[(&str, Handle)] = &[
     ("stage", stage::handle),
     ("lifecycle", lifecycle::handle),
     ("home", home::handle),
+    ("settings", settings::handle),
+    ("tools", tools::handle),
     ("share", share::handle),
+    ("recovery", recovery::handle),
 ];
 
 /// Runs the messages of a batch in order. One that cannot be read or run ends the batch with its reason (the messages

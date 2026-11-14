@@ -69,6 +69,11 @@ impl Panel {
         self.offset = minutes;
     }
 
+    /// The UTC offset the copies' times are written in, in minutes.
+    pub fn utc_offset(&self) -> i32 {
+        self.offset
+    }
+
     /// The overlay the chooser dialog is, while it is open.
     pub fn chooser_overlay(&self) -> Option<u64> {
         self.chooser.as_ref().map(|open| open.overlay)

@@ -25,8 +25,8 @@ export const NATIVE_FILE_CODEC_RETAINED_BYTES = 128 * 1024 * 1024;
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 
 let loading = null;
-/** This thread's instance of the module, loaded by the first call. */
-function module() {
+/** This thread's instance of the module, loaded by the first call. The Stick Nodes importer (sticknodes/adapter.mjs) shares it. */
+export function codecModule() {
   return loading ??= (async () => {
     const bindings = await import(MODULE.href);
     if (globalThis.process?.versions?.node && !globalThis.WorkerGlobalScope) {
@@ -53,7 +53,8 @@ function asError(bindings, failure) {
   return failure;
 }
 
-const trim = bindings => { if (bindings.memoryBytes() > NATIVE_FILE_CODEC_RETAINED_BYTES) bindings.__wbg_reset_state(); };
+/** Replaces the instance when a call left it holding more than {@link NATIVE_FILE_CODEC_RETAINED_BYTES}. */
+export const trimCodecModule = bindings => { if (bindings.memoryBytes() > NATIVE_FILE_CODEC_RETAINED_BYTES) bindings.__wbg_reset_state(); };
 
 export const nativeFileCodec = {
   /**
@@ -68,7 +69,7 @@ export const nativeFileCodec = {
    *   `version` is 0 for a plain JSON project, otherwise the container version.
    */
   async open(data, kind, {normalize = true, verifySource = normalize} = {}) {
-    const bindings = await module();
+    const bindings = await codecModule();
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     let opened;
     try { opened = bindings.openNativeFile(bytes, kind, normalize, verifySource && normalize); }
@@ -80,7 +81,7 @@ export const nativeFileCodec = {
       for (let index = 0; index < opened.sectionCount; index++) sections.push({bytes: opened.takeSection(index)});
       version = opened.version; markers = opened.markers; materializedBytes = opened.materializedBytes;
     } finally { opened.free(); }
-    trim(bindings);
+    trimCodecModule(bindings);
     const parsed = JSON.parse(decoder.decode(skeleton));
     return {document: markers ? restoreLifted(parsed, sections) : parsed, version, materializedBytes};
   },
@@ -92,13 +93,13 @@ export const nativeFileCodec = {
    * @returns {Promise<Uint8Array>}
    */
   async save(document, kind) {
-    const bindings = await module();
+    const bindings = await codecModule();
     let saved;
     try { saved = bindings.saveNativeDocument(kind, encoder.encode(JSON.stringify(document))); }
     catch (failure) { throw asError(bindings, failure); }
     let file;
     try { file = saved.takeBytes(); } finally { saved.free(); }
-    trim(bindings);
+    trimCodecModule(bindings);
     return file;
   },
 };

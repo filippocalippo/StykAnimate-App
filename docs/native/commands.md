@@ -149,3 +149,13 @@ appends ten parameter/input actions (CMD-277..286). Physical window keys use `me
 then Core's existing Shortcuts/GestureQueue. Timeline input, settings changes/reverts and worker
 wakes all enter `Core::dispatch`; `ShellReady` is an accepted shared lifecycle handoff, not a second
 command implementation. See [timeline.md](timeline.md) for the view contract and wiring tests.
+
+## The palette and All tools (2026-11-14)
+
+`styk_core::palette` is the command palette's model, the phone's All tools page built from it: `fuzzy_match` and `rank`
+port today's `fuzzyMatch` and `list` (`src/ui/command-registry.mjs`, with its tests' cases), `Core::tools(query)` groups
+every listed command by the registry's category in today's order (`CATEGORIES`) after the recent commands, says for each
+how a phone does it (`how_on_phone`, following Settings › Gestures) and, for what a phone does not have, why
+(`absent_on_phone`: windows, updates, a keyboard's keys, docking, and the product decisions Tutorials, Privacy, feedback);
+a search also finds Settings rows (`settings::page::search`) and Go to frame. `Core::run_tool` runs a command and keeps it
+among the recent commands (the `recentCommands` setting, eight at most, as today).

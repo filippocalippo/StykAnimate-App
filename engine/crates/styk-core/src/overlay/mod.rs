@@ -1,4 +1,5 @@
 //! Overlay ownership, dismissal and focus. No toolkit, services or clock reads.
+pub mod dialog;
 pub mod host;
 pub mod menu;
 pub mod messages;

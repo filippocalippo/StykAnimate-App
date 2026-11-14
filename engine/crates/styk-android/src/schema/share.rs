@@ -1,4 +1,4 @@
-//! Block 26: Share on a phone: an export into the app's own storage, its progress, and the finished file the interface hands
+//! Block 40: Share on a phone: an export into the app's own storage, its progress, and the finished file the interface hands
 //! to another app or to the gallery. The export's whole model (types by what the phone encodes, presets, size, range,
 //! quality) is the export's own part (block 13, feature agent F7): this part starts what the core can export today and says
 //! how it ended.
@@ -8,7 +8,7 @@ use super::{f, Part, Record};
 
 pub const PART: Part = Part {
     name: "share",
-    block: 26,
+    block: 40,
     doc: "Share: an export of the project in front into the app's storage (video, GIF, Pivot), its progress and time left, and the file it made, to share or save.",
     section: Some("Share"),
     records: &[

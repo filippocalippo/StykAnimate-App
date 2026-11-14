@@ -19,7 +19,7 @@ object CorePart {
     const val WORKSPACE_KINDS = "u8"
 }
 
-/** The interface's language: a catalogue locale ("en", "it"), or empty for the system's. Labels in the facts follow it. */
+/** The interface's language: a catalogue locale ("en", "it"), or the system's tags (`LocaleList.getDefault().toLanguageTags()`, "pt-PT,fr-FR"): the first a pack serves, never across a region or a script (pt-PT is not pt-BR), else English. Labels in the facts follow it. */
 fun WireMessages.language(locale: String) {
     val start = begin(1, 8)
     putStr(start + 0, start, locale)

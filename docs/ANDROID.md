@@ -257,6 +257,62 @@ an Android vector drawable (`res/drawable/styk_icon_<name>.xml`, black on a 24-u
 maps names and aliases to them, so the phone draws the desktop's glyphs (Compose: `painterResource(StykIcons.drawable(id))`).
 A vector drawable has no dashes: the five dashed glyphs are drawn solid.
 
+`com.stykanimate.engine.generated.DesignTokens` is the design system's tokens, written by `cargo xtask design generate` from
+`src/styles/tokens.css` (`design check` fails when stale): both themes (`DesignTokens.LIGHT`, `DARK`: colours as
+`0xAARRGGBB` `Long`s, `Color(value)` in Compose), the palette's constants, and a phone's and a tablet's whole scale
+(`DesignTokens.PHONE`, `TABLET`: the CSS's touch rules, so targets of 44 and 40, type a step up), with the safe areas
+named as the platform's (`FROM_PLATFORM`). Where the phone's mockup keeps a value of its own, the interface keeps it on
+top of these (`docs/native/design-system.md`, "The Kotlin form").
+
+### Settings and the front-end preferences
+
+The `settings` facts list every front-end preference with its value (`docs/native/settings.md`, "Front-end
+preferences"): the hand, the bar, the quick tools per kind of selection, each gesture's switch, haptics, teaching and the
+hints seen, the timeline at start, dimming at night. Read one with its typed key and write it with the generated message
+writers, never with storage of the interface's own:
+
+```kotlin
+val left = Preferences.HAND.of(facts.settings) == "left"
+core.send { set(Preferences.QUICK_FIGURE, listOf("mirror", "copy")); addWord(Preferences.HINTS_SEEN, "pose") }
+```
+
+`setSetting(key, value)` sets any setting of Settings by its key in the text form a `SettingValue` carries; a value the
+setting cannot hold is refused with a notice. `resetSetting(key)` puts one back to its default. `SettingsTest` is the
+pattern.
+
+**The Settings page** is the core's one declarative table (`styk_core::settings::page`): `showSettings(section, query)`
+fills `facts.settings.sections` (Interface, Canvas, Animation and, in the touch interface, Gestures) and `rows` (a
+section's, or a search's best first), each row with its label, hint, control (switch, choice, slider, numbers, colour,
+language), value, options and whether it holds its default; `hideSettings()` stops them crossing. Rows only a mouse or a
+window has (the wheel's zoom, the touch interface's own switch) are not on a phone; the phone's own (the hand, haptics,
+teaching, the timeline at start, dimming) and Gestures are not on a desktop.
+
+### All tools, Home, and the menus a long press shows
+
+**All tools** (`facts.tools`, `showTools(query)`, `runTool(id)`) is the command palette of a phone
+(`styk_core::palette`): the recent commands first, then every command by the registry's category in today's order, each
+tile with its label, glyph, state, why it cannot run now, and how a phone does it besides the tile (a gesture, a place:
+it follows Settings › Gestures); the commands a phone does not have (windows, updates, a keyboard's keys, docking,
+Tutorials and Privacy, which are product decisions) are the last group, disabled, with the reason. A search ranks
+commands, Settings rows and Go to frame as today's palette ranks; a command run from the page is remembered (the
+`recentCommands` setting).
+
+**Home** (`facts.home`, filled while Home is in front) is the project list as Home shows it (`styk_core::home`): the
+scopes with their counts, the search and the order (`homeView`, the `homeSort` setting), the window of cards the screen
+asked for (`homeWindow`), each card with its origin, when it was opened and changed, how long it plays, its size, whether
+its file is gone and whether it is open already, and the path of its picture (a PNG in the app's storage: decode it off
+the main thread). `openProject`, `pinProject`, `fileProject` and `removeProject` arrange it. A folder's name is asked
+through the core's generic ask (`askFolder`, `facts.home.ask`, `answerAsk`): a refused name comes back with today's
+message under the field. `starts_here` says whether Home shows at start; `canvases` are Start's (a tap sends
+`homeNew(id)`); `homeShow(shown)` shows Home over the open projects or leaves it; `homeZone(minutes)` gives the core the
+person's UTC offset. A card's `open` is the tab it is open in (0 when not), and opening it brings that tab to the front;
+`picture_stamp` changes when its picture does.
+
+**Menus.** A long press on the selection's name or its pill's more button shows the selection's menu, and one on a
+project in the switcher its tab menu: `styk_core::menus::object` and `menus::tab` (today's `objectMenuItems` and
+`projectMenuItems`); the stage's own long press is `actions.rs` ("what applies here"). `ShellTest` drives Settings, All
+tools and Home as an interface does.
+
 ### Tests on a computer
 
 `npm run android:jvm` (`node scripts/android.mjs jvm [--tests PATTERN]`) builds the binding for this computer and runs every

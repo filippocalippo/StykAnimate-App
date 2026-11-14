@@ -4,6 +4,8 @@
 //!
 //! - `Wire.kt`: the schema's hash (the library compares it when it loads), the base of the readers and of the message
 //!   batch, and `Facts`, every section as typed values, with the `FactsDecoder` that decodes only what changed;
+//! - `Preferences.kt`: the front-end preferences' typed keys, from `styk-core/src/settings/frontend.rs`
+//!   ([`crate::android_preferences`]);
 //! - one `<Part>Wire.kt` per part of the schema: for each record a reader that reads in place (`…View`: nothing allocated
 //!   but the strings a caller reads) and an immutable value (a data class with the same fields); for each message a writer
 //!   (an extension of `WireMessages`); for a record of samples a batch writer; the part's numbers.
@@ -86,12 +88,12 @@ pub fn check(root: &Path) -> Result<(), String> {
     }
 }
 
-/// Kotlin files in the folder that the schema no longer makes.
+/// Kotlin files in the folder that the schema no longer makes (the design tokens there are `design generate`'s).
 fn leftovers(folder: &Path, files: &[(String, String)]) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
     let mut out: Vec<String> = entries
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".kt") && !files.iter().any(|(made, _)| made == name))
+        .filter(|name| name.ends_with(".kt") && !files.iter().any(|(made, _)| made == name) && !crate::tokens::KOTLIN_FILE.ends_with(&format!("/{name}")))
         .collect();
     out.sort();
     out
@@ -99,7 +101,7 @@ fn leftovers(folder: &Path, files: &[(String, String)]) -> Vec<String> {
 
 /// Every generated file: its name in the folder and its text.
 pub fn files() -> Vec<(String, String)> {
-    let mut out = vec![("Wire.kt".to_string(), wire()), ("Icons.kt".to_string(), crate::android_icons::kotlin())];
+    let mut out = vec![("Wire.kt".to_string(), wire()), ("Icons.kt".to_string(), crate::android_icons::kotlin()), ("Preferences.kt".to_string(), crate::android_preferences::kotlin())];
     for part in schema::PARTS {
         out.push((format!("{}Wire.kt", pascal(part.name)), part_file(part)));
     }

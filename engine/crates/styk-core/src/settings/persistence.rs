@@ -86,11 +86,13 @@ const LEGACY_KEYS: &[&str] = &[
     "homeSort",
 ];
 pub const MAX_BYTES: usize = 1024 * 1024;
+/// The sections of the file whose fields a change patches one by one (the rest of the file is kept as it is).
+const SECTIONS: [&str; 5] = ["values", "view", "shortcuts", "extra", super::frontend::SECTION];
 
 fn blank() -> Value {
     let mut file = Value::object(Obj::new());
     put(&mut file, "schema", Value::Num(1.));
-    for key in ["values", "view", "shortcuts", "extra"] {
+    for key in SECTIONS {
         put(&mut file, key, Value::object(Obj::new()));
     }
     file
@@ -115,7 +117,7 @@ fn schema(value: &Value) -> Result<(), Error> {
 fn merge(into: &mut Value, patch: &Value) {
     if let Some(entries) = patch.as_obj() {
         for (key, value) in entries.iter() {
-            if ["values", "view", "shortcuts", "extra"].contains(&key.as_ref()) {
+            if SECTIONS.contains(&key.as_ref()) {
                 let mut section = into.get(key).cloned().unwrap_or_else(|| Value::object(Obj::new()));
                 if let Some(fields) = value.as_obj() {
                     for (name, value) in fields.iter() {
@@ -428,6 +430,28 @@ impl Drop for Persistence {
 #[cfg(test)]
 mod import_tests {
     use super::*;
+
+    #[test]
+    fn front_end_preferences_are_saved_in_their_own_section_beside_the_rest_and_load_back() {
+        use crate::settings::{SettingId, Settings};
+        let storage = Arc::new(styk_services::storage::fake::MemoryStorage::default());
+        storage.put(FILE, br#"{"schema":1,"values":{"theme":"dark"},"frontend":{"futureKey":7}}"#.to_vec());
+        let store = Store::new(storage.clone());
+        let mut settings = Settings::default();
+        let hand = settings.set(SettingId::Hand, Value::str("left")).unwrap();
+        let seen = settings.set(SettingId::HintsSeen, settings.with_word(SettingId::HintsSeen, "pose").unwrap()).unwrap();
+        let mut patch = change_patch(&hand);
+        merge(&mut patch, &change_patch(&seen));
+        run_future(store.save(patch, &Cancel::new())).unwrap();
+        let text = String::from_utf8(storage.get(FILE).unwrap()).unwrap();
+        assert!(text.contains(r#""frontend":{"futureKey":7,"hand":"left","hintsSeen":["pose"]}"#), "{text}");
+        assert!(text.contains(r#""values":{"theme":"dark"}"#), "{text}");
+        let mut reloaded = Settings::default();
+        reloaded.loaded(run_future(store.load()).unwrap().envelope);
+        assert_eq!(reloaded.value(SettingId::Hand).as_str(), Some("left"));
+        assert_eq!(crate::settings::text(&reloaded.value(SettingId::HintsSeen)), "pose");
+        assert_eq!(reloaded.value(SettingId::Haptics), Value::Bool(true), "a key never set keeps its default");
+    }
 
     #[test]
     fn an_older_settings_file_with_tutorials_and_telemetry_imports_without_them() {

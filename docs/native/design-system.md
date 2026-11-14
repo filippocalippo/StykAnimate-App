@@ -10,7 +10,7 @@ fails when any generated file is stale, missing or stray (it needs Node, which e
 
 | Input | Output | Notes |
 | --- | --- | --- |
-| `src/styles/tokens.css` | `src/tokens.rs` | Both themes. `tokens::primitives` (the palette and fixed colours), `tokens::scale` (type, space, radius, controls, motion) and `Palette` with `tokens::LIGHT` and `tokens::DARK`. |
+| `src/styles/tokens.css` | `src/tokens.rs`, and the Android library's `generated/DesignTokens.kt` | Both themes. `tokens::primitives` (the palette and fixed colours), `tokens::scale` (type, space, radius, controls, motion), `Palette` with `tokens::LIGHT` and `tokens::DARK`, and what a phone and a tablet change (`tokens::touch`, `tokens::tablet`). |
 | `src/icons.mjs` | `icons/*.svg`, `src/icon_table.rs` | Every shape and alias, looked up with `icons::svg(name)` by the names the JavaScript uses. |
 | `assets/fonts/` licences, Google Fonts files | `fonts/*.ttf` | Hand-placed, not generated; see `engine/crates/styk-design/fonts/README.md`. |
 
@@ -30,9 +30,30 @@ role and becomes a field of `Palette`; the rest are theme-independent. Every `va
 - **Length expressions** (`max()`, `min()`, `clamp()`, `calc()`) become functions of the run-time properties they read:
   `--topbar-h: max(52px, calc(44px / var(--ui-scale)))` is `scale::topbar_h(ui_scale)`. Only pixel lengths and numbers
   are understood.
-- **Nothing is skipped silently.** A declaration in a rule the generator follows that it cannot turn into a value (`env()`,
-  a unit that is not pixels, a new function) fails `design generate` and `design check` with the token's name. Whole
-  rules for touch input and compact chrome are not followed; the generated file lists them with their property counts.
+- **Nothing is skipped silently.** A declaration in a rule the generator follows that it cannot turn into a value (a unit
+  that is not pixels, a new function) fails `design generate` and `design check` with the token's name. The one rule not
+  followed, the desktop window's compact chrome, is listed in the generated file with its property count.
+- **Touch variants.** `:root[data-input="touch"]` (a phone) and `:root[data-input="touch"][data-form="tablet"]` after
+  it (a tablet) are computed as the browser computes them on the one root element: the base cascade, then those rules, so
+  a type role that reads `--text-13` follows the touch rule's `--text-13`. `tokens::touch` and `tokens::tablet` hold every
+  scale token whose value differs from `tokens::scale` there, and the tokens only those rules declare (`--touch-target`,
+  `--tabbar-h`, `--sheet-grip`, `--wing-w`, `--text-field`); every other token is `scale`'s. A constant expression is
+  folded (`--wing-w` is 108). What the platform gives at run time (`env(safe-area-inset-*)`: on Android the window's
+  insets) is listed in each module's `FROM_PLATFORM`, never made a constant; a touch rule that changes a colour fails.
+
+## The Kotlin form
+
+`design generate` also writes `android/styk/src/main/kotlin/com/stykanimate/engine/generated/DesignTokens.kt` from the
+same parse, and `design check` fails when it is stale (both run in `cargo xtask check`). It is plain Kotlin, no toolkit,
+so the library module carries it and any interface reads it: `DesignTokens.Primitives` (constants), `DesignTokens.LIGHT`
+and `DARK` (a `Palette` per theme), `DesignTokens.PHONE` and `TABLET` (a `Scale` each: the whole scale with the touch
+rules applied), `Shadow`, `TypeRole` (the bundled family, `Inter` or `Inter Tight`), `Easing`, and `FROM_PLATFORM`.
+Property names are the CSS names in camel case (`--surface-field` is `surfaceField`; a time ends in `Ms`, an em length in
+`Em`); colours are `0xAARRGGBB` `Long`s with the alpha rounded to a byte, lengths `Float`s in logical pixels (dp). The
+desktop scale is not emitted: its top bar depends on the UI scale, which a phone does not have, and a phone value that
+still read a run-time input would fail the generator. `DesignTokensTest` (the library's JVM tests) reads it as an
+interface does. The icons reach Android through `cargo xtask android generate` as vector drawables (`docs/ANDROID.md`,
+"Texts and icons").
 
 Each constant's doc comment names its CSS custom property. A port reads `--surface-field` in the CSS and finds
 `Palette::surface_field` (field names are the property names with `_` for `-`).

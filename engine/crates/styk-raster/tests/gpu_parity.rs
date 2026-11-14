@@ -2,9 +2,9 @@
 //! pixel-parity rule (D13, docs/engine/decisions/0013-app-parity-rule.md; never changed to
 //! pass): no pixel differing by more than 32 levels together with all eight neighbours,
 //! and a mean difference, not counting differences of two levels or less, of at most 0.25.
-//! Repository documents with text, 3D faces, filter and generated effects and drawing cels,
-//! framed as frame thumbnails are. Skipped where no GPU adapter exists; `styk raster-parity`
-//! runs the whole corpus.
+//! Repository documents with text, 3D faces, filter and generated effects, drawing cels and a
+//! background picture, framed as frame thumbnails are, one of them letterboxed in a phone's
+//! portrait screen. Skipped where no GPU adapter exists; `styk raster-parity` runs the whole corpus.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -19,13 +19,16 @@ struct Case {
     size: [u32; 2],
 }
 
-const CASES: [Case; 6] = [
+const CASES: [Case; 7] = [
     Case { file: "engine/crates/styk-eval/tests/fixtures/spatial/mesh-instances.json", tick: 1.0, size: [512, 288] },
     Case { file: "engine/crates/styk-eval/tests/fixtures/drawlist/outlined-text.json", tick: 0.0, size: [320, 160] },
     Case { file: "engine/crates/styk-eval/tests/fixtures/generators/smoke.json", tick: 12.0, size: [512, 288] },
     Case { file: "engine/crates/styk-eval/tests/fixtures/vfx/pose-native.json", tick: 6.0, size: [320, 192] },
     Case { file: "engine/crates/styk-eval/tests/fixtures/generators/explosions.json", tick: 6.0, size: [512, 288] },
     Case { file: "engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", tick: 0.0, size: [96, 54] },
+    // A background picture that covers the canvas and reaches past its bottom edge, the canvas letterboxed in a phone's
+    // portrait screen (1080 × 2340) with empty bands above and below it.
+    Case { file: "engine/tests/containers/project-images.styk", tick: 0.0, size: [1080, 2340] },
 ];
 
 /// The frame of `case` and the view a frame thumbnail card shows it with (the canvas fitted

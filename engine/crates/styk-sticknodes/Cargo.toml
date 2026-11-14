@@ -1,0 +1,15 @@
+[package]
+name = "styk-sticknodes"
+description = "Stick Nodes import: .nodes, .nodemc, .stknds and ZIP archives of them, decoded into the document the app opens, equal to the JavaScript importer byte for byte."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+styk-doc = { path = "../styk-doc" }
+styk-math = { path = "../styk-math" }
+styk-zlib = { path = "../styk-zlib" }
+sha2 = "0.10"
+
+[dev-dependencies]
