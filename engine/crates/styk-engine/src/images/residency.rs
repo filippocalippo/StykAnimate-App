@@ -429,6 +429,9 @@ mod tests {
         };
         let list = DrawList { prims: vec![prim(K_IMAGE, 3), prim(K_IMAGE, 3), prim(K_BG_IMAGE, 2), prim(K_IMAGE | F_DRAWING, 0), prim(K_IMAGE, 1), prim(0, 0), prim(K_IMAGE, 3)], ..Default::default() };
         assert_eq!(pictures_of(&list, &index), vec![1, 2, 3]);
+        // A face (styk-draw `F_FACE`) names its whole picture in `c`, as any image does: that picture is drawn.
+        let faces = DrawList { prims: vec![prim(K_IMAGE | styk_draw::F_FACE, 0), prim(K_IMAGE | styk_draw::F_FACE | styk_draw::F_TINT, 0), prim(K_IMAGE, 1)], ..Default::default() };
+        assert_eq!(pictures_of(&faces, &index), vec![0, 1]);
     }
 
     #[test]
