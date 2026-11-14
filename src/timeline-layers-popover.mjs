@@ -9,7 +9,7 @@ import {t as interfaceText, messageText as sayTimeline} from './localization.mjs
  * colour dot, its name (a drawing layer adds a brush glyph), and its eye and
  * lock at rest (quiet glyphs, full contrast while hidden or locked). Clicking a
  * row makes that layer the one Simple edits (its figures are selected, as a row
- * click in Advanced does); the foot adds a layer or a drawing layer.
+ * click in Advanced does); the foot adds a layer, a drawing layer or a block layer (a block layer adds a block glyph).
  *
  * The rows are rebuilt only while the popover is open, from editor changes that
  * touch layers; nothing here runs during playback.
@@ -17,6 +17,7 @@ import {t as interfaceText, messageText as sayTimeline} from './localization.mjs
 import {createPopover} from './ui/ui-popover.mjs';
 import {icon} from './icons.mjs';
 import {LAYER_COLORS} from './layers.mjs';
+import {newBlockLayer} from './blocks/block-layers.mjs';
 import {layerFolderRows} from './layer-folders.mjs';
 import {TimelineLayerView} from './timeline-layer-view.mjs';
 import {createLayerFilter} from './timeline-layer-filter.mjs';
@@ -66,6 +67,7 @@ export function createLayersPopover({anchor, editor, run, view, overlays = null,
   };
   footButton('plus', "layers.newLayer", () => editor.selectSheetLayer(editor.createLayer().id, {contents: false}), {word: true});
   footButton('brush', "layers.drawingLayer", () => editor.selectSheetLayer(editor.createDrawingLayer().id, {contents: false}));
+  footButton('block', 'blocksWorld.newBlockLayer', () => newBlockLayer({editor}));
   footButton('folder', 'layerFolders.newFolder', () => {
     const folder = editor.createLayerFolder(interfaceText('layerFolders.newFolder')); renameFolderId = folder.id; render(); return folder;
   });
@@ -140,6 +142,7 @@ export function createLayersPopover({anchor, editor, run, view, overlays = null,
       dot.style.setProperty('--dot', LAYER_COLORS[layer.color] ?? 'var(--sheet-layer)');
       element('span', pick, 'ui-list-row-label', layer.name);
       if (layer.drawing) pick.insertAdjacentHTML('beforeend', icon('brush', 'tl-layers-kind'));
+      else if (layer.blocks) pick.insertAdjacentHTML('beforeend', icon('block', 'tl-layers-kind'));
       pick.addEventListener('click', event => run(() => {
         const ids = projected.filter(row => row.kind === 'layer').map(row => row.id);
         if (event.shiftKey) {

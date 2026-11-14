@@ -97,7 +97,14 @@ src/audio-worker.mjs	platform	styk-export::audio	js	Web Audio preview
 src/background-dialog.mjs	ui	-	stays	
 src/base64.mjs	engine	styk-formats::container	ported	Rust: styk-doc JSON base64
 src/blocks/app-context.mjs	ui	-	stays	Blocks interface: what it reaches of the app (docs/BLOCKS.md)
+src/blocks/block-catalogue.mjs	ui	-	stays	Blocks interface: the blocks a person paints with, from game art or made by the app (docs/BLOCKS.md)
+src/blocks/block-hotbar.mjs	ui	-	stays	Blocks interface: the current block and the hotbar in the stage header (docs/BLOCKS.md)
+src/blocks/block-layer-settings.mjs	ui	-	stays	Blocks interface: a block layer in Properties, its palette or its settings (docs/BLOCKS.md)
+src/blocks/block-layers.mjs	ui	-	stays	Blocks interface: making a block layer and opening Draw on it (docs/BLOCKS.md)
+src/blocks/block-palette.mjs	ui	-	stays	Blocks interface: the block palette, one canvas grid (docs/BLOCKS.md)
+src/blocks/block-tools.mjs	ui	-	stays	Blocks interface: the block tools in Draw, their gestures through the engine session (docs/BLOCKS.md)
 src/blocks/blocks-settings.mjs	ui	-	stays	Blocks interface: Settings › Blocks (docs/BLOCKS.md)
+src/blocks/build-dialog.mjs	ui	-	stays	Blocks interface: the dialog that brings in a build (docs/BLOCKS.md)
 src/blocks/builds-job.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
 src/blocks/builds-worker.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
 src/blocks/builds.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)

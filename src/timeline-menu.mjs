@@ -40,6 +40,7 @@ export function timelineLayerMenuGroups(host) {
     [{label: interfaceText('timelineMenu.newLayer'), labelKey: 'timelineMenu.newLayer', symbol: 'plus', submenu: [[
       command('layerTimeline.newLayer', 'plus', () => host.newLayer()),
       command('layerTimeline.newDrawingLayer', 'brush', () => host.newLayer('drawing')),
+      command('blocksWorld.newBlockLayer', 'block', () => host.newLayer('blocks')),
     ]]}],
     [own && !selected.locked && editor.report._styk.layers.order.length > 1 && command('layerTimeline.deleteLayer', 'trash', () => host.deleteLayer(), {danger: true})],
   ];

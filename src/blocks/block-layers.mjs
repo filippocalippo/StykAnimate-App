@@ -1,0 +1,55 @@
+/**
+ * Making a block layer (docs/BLOCKS.md "In the interface"), the one helper behind every place a drawing layer is made
+ * today: Draw's + corner list, the timeline's New layer split and its menu, and the Layers popover. The new layer is
+ * named "Blocks 1", "Blocks 2"…, selected, and ready to paint: Draw opens with the block tools when it was not open.
+ */
+import {t as interfaceText} from '../localization.mjs';
+
+const usable = layer => Boolean(layer?.blocks) && layer.visible !== false && !layer.locked;
+
+/** The next free "Blocks n" name. */
+export function nextBlockLayerName(editor) {
+  const names = new Set((editor.layers ?? []).map(layer => layer.name));
+  for (let n = 1; ; n++) {
+    const name = interfaceText('blocksWorld.layerName', {n});
+    if (!names.has(name)) return name;
+  }
+}
+
+/**
+ * Makes a block layer and selects it, as one history step (the engine's `createBlockLayer`). The block tools' current block joins
+ * the palette in the same step when the palette lacks it, so the first stroke on the new layer is drawn as it goes and is one step
+ * of its own. `tools` are the block tools (src/blocks/block-tools.mjs), the app's by default.
+ */
+export function createBlockLayer(editor, {tools = globalThis.window?.styk?.drawing?.blocks} = {}) {
+  const name = nextBlockLayerName(editor), record = tools?.readyRecord?.() ?? null;
+  let layer = null;
+  if (record) editor.movieclipBatch(interfaceText('blocksWorld.newBlockLayer'), () => { layer = editor.createBlockLayer(name); editor.addBlockDefinitions([record]); });
+  else layer = editor.createBlockLayer(name);
+  editor.selectSheetLayer(layer.id);
+  return layer;
+}
+
+/** Opens Draw on the block layer (a no-op when it is open). `app` is the app's `window.styk`. */
+export async function openDraw(app) {
+  if (app?.drawing?.active) return;
+  await app?.studio?.changeMode?.('draw');
+}
+
+/** New block layer, wherever it is offered: made, selected, and Draw opened on it. */
+export async function newBlockLayer({editor, app = globalThis.window?.styk, timeline = app?.timeline} = {}) {
+  const layer = createBlockLayer(editor);
+  timeline?.selectTrack?.(layer.id);
+  await openDraw(app);
+  return layer;
+}
+
+/** A block layer to paint on: the selected one, else the block layer above the others, else a new one; Draw opened on it. */
+export async function openBlockLayer({editor, app = globalThis.window?.styk}) {
+  const active = editor.getLayer?.(editor.activeLayerId);
+  let layer = usable(active) ? active : [...(editor.layers ?? [])].reverse().find(usable) ?? null;
+  if (layer && layer !== active) { editor.selectSheetLayer(layer.id); app?.timeline?.selectTrack?.(layer.id); }
+  if (!layer) layer = createBlockLayer(editor);
+  await openDraw(app);
+  return layer;
+}

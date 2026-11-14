@@ -103,7 +103,17 @@ export const DEFAULT_EDITOR_SETTINGS = Object.freeze({
   tutorialsDone: Object.freeze([]),
   // Blocks (docs/BLOCKS.md): the views a new block character or part turns through, 8 (45°) or 16 (22.5°).
   blocksTurnSteps: 8,
+  // Blocks in Draw (src/blocks/block-tools.mjs): the hotbar's nine slots and the blocks used last, by block id.
+  blocksHotbar: Object.freeze([]),
+  blocksRecent: Object.freeze([]),
 });
+/** Block ids (a palette id: 1 to 200 characters), at most `max` of them; the hotbar keeps empty slots as null, in place. */
+export function normalizeBlockIds(value, max, {slots = false} = {}) {
+  if (!Array.isArray(value)) return Object.freeze([]);
+  const valid = id => typeof id === "string" && id.length >= 1 && id.length <= 200;
+  const ids = slots ? value.slice(0, max).map(id => (valid(id) ? id : null)) : [...new Set(value.filter(valid))].slice(0, max);
+  return Object.freeze(ids);
+}
 const TUTORIAL_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** The finished tutorials as a short list of well-formed ids, each once. */
 export function normalizeTutorialsDone(value) {
@@ -199,6 +209,8 @@ export function normalizeEditorSettings(value = {}) {
   if (['recent', 'name', 'modified'].includes(value?.homeSort)) result.homeSort = value.homeSort;
   result.tutorialsDone = normalizeTutorialsDone(value?.tutorialsDone);
   result.blocksTurnSteps = normalizeTurnSteps(value?.blocksTurnSteps);
+  result.blocksHotbar = normalizeBlockIds(value?.blocksHotbar, 9, {slots: true});
+  result.blocksRecent = normalizeBlockIds(value?.blocksRecent, 24);
   return result;
 }
 const escape = (value) =>

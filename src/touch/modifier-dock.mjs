@@ -37,6 +37,8 @@ const MODIFIERS = Object.freeze({
   pick: {alt: true, label: interfaceText("modifierDock.pick"), labelKey: "modifierDock.pick", icon: 'eyedropper', hint: interfaceText("modifierDock.pickAColourFromTheCanvasAlt")},
   size: {ctrl: true, label: interfaceText("modifierDock.size"), labelKey: "modifierDock.size", icon: 'maximize', hint: interfaceText("modifierDock.dragToResizeTheBrushCtrl")},
   subtract: {alt: true, label: interfaceText("modifierDock.subtract"), labelKey: "modifierDock.subtract", icon: 'minus', hint: interfaceText("modifierDock.removeFromTheSelectionAlt")},
+  pickBlock: {alt: true, label: interfaceText("modifierDock.pick"), labelKey: "modifierDock.pick", icon: 'eyedropper', hint: interfaceText("modifierDock.pickTheBlockUnderYourFinger")},
+  copyMove: {alt: true, label: interfaceText("modifierDock.copy"), labelKey: "modifierDock.copy", icon: 'duplicate', hint: interfaceText("modifierDock.dragTheSelectionAndLeaveACopy")},
   snap: {shift: true, label: interfaceText("modifierDock.snap"), labelKey: "modifierDock.snap", icon: 'magnet', hint: interfaceText("modifierDock.snapAnglesTo15Shift")},
 });
 
@@ -50,7 +52,9 @@ export const MODIFIER_SETS = Object.freeze({
   rig: {select: ['bend', 'stretch', 'add'], rig: ['bend', 'stretch', 'add'], line: ['bend', 'add'], chain: ['bend', 'add'],
     circle: ['bend', 'add'], polygon: ['add']},
   draw: {'drawing-brush': ['line', 'pick', 'size'], 'drawing-eraser': ['line', 'size'], 'drawing-fill': ['pick'],
-    'drawing-lasso': ['add', 'subtract'], 'drawing-shape': ['snap'], 'drawing-transform': ['add']},
+    'drawing-lasso': ['add', 'subtract'], 'drawing-shape': ['snap'], 'drawing-transform': ['add'],
+    // A block layer (src/blocks/block-tools.mjs): Line continues the last stroke, Pick takes the block under the finger.
+    'blocks-place': ['line', 'pickBlock'], 'blocks-break': ['line'], 'blocks-fill': ['pickBlock'], 'blocks-box': ['pickBlock'], 'blocks-select': ['copyMove']},
 });
 
 /**

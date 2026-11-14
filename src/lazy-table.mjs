@@ -39,7 +39,8 @@ export function frameSummary(frames, index) {
 
 /** The row of a figure type (see `ROW`). */
 export function figureRow(figure) {
-  const kind = figure?._styk?.movieclip ? 'Movieclip' : figure?.text_assets?.length ? 'Text' : figure?.image_assets?.length ? 'Image' : 'Figure';
+  // A block layer's carrier (`_styk.blocks`) is kind Blocks: no figure a person lists (styk_edit::figure_row says the same).
+  const kind = figure?._styk?.movieclip ? 'Movieclip' : figure?._styk?.blocks ? 'Blocks' : figure?.text_assets?.length ? 'Text' : figure?.image_assets?.length ? 'Image' : 'Figure';
   const imageSegment = figure?.segments?.some?.(segment => segment.segment_type === 'image' || segment.segment_kind === 'image' || segment.primitive_code === 2);
   return {id: figure?.figure_type_id ?? null, name: figure?.name ?? null, cel: figure?._styk?.drawing?.celId ?? null, kind,
     segments: figure?.segment_count ?? figure?.segments?.length ?? null, pictures: Boolean(figure?.image_assets?.length || imageSegment)};

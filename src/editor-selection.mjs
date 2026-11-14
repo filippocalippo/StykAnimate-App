@@ -10,7 +10,7 @@ const validIds = (uids, existing) => new Set([...uids].filter(uid => existing.ha
 
 /** Selection is UI state: it must not invalidate scene caches or command history. */
 function applySelection(editor, ids, preferred = editor.selectedUid) {
-  ids = new Set([...ids].filter(uid => !figureFocusLocked(editor.report, uid)));
+  ids = new Set([...ids].filter(uid => !figureFocusLocked(editor.report, uid) && !editor.isBlockCarrier(uid)));
   editor._branchSelection = null;
   const active = editor.selectedUid;
   const nextActive = ids.has(preferred) ? preferred : [...ids].at(-1) ?? null;
@@ -24,6 +24,12 @@ function applySelection(editor, ids, preferred = editor.selectedUid) {
 }
 
 export const editorSelectionMethods = {
+  /**
+   * Whether uid is a block layer's carrier: the object a key of a block layer shows its world through (docs/BLOCKS.md).
+   * It is never a figure a person selects, by a click, a box, Select all, a row or the keys.
+   */
+  isBlockCarrier(uid) { return uid != null && Boolean(this.getLayer?.(this.layerForUid(uid))?.blocks); },
+
   /** Joins address slots; handles address IDs, never segment array offsets. */
   selectConnected(uid = this.selectedUid, {add = false, candidates} = {}) {
     const objects = this.selectionFrame.objects, start = objects.findIndex(o => o.unique_id === uid);

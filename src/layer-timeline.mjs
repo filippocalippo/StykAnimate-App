@@ -22,6 +22,7 @@ import {attachTimelineHotkeys} from './timeline-hotkeys.mjs';
 import {pasteSheetClipboard} from './shared-clipboard.mjs';
 import {sheetKeyAt} from './layer-sheet.mjs';
 import {drawingMetadata} from './drawing-model.mjs';
+import {createBlockLayer, openDraw} from './blocks/block-layers.mjs';
 import {icon} from './icons.mjs';
 import {showTimelineMenu, timelineLayerMenuGroups} from './timeline-menu.mjs';
 import {AudioTimeline} from './audio-timeline.mjs';
@@ -75,7 +76,7 @@ export class Timeline{
       const row=(labelKey,glyph,action)=>({label:interfaceText(labelKey),labelKey,labelParams:{},icon:glyph,run:()=>this._run(action)});
       const grouped=this.ids.some(id=>this.editor.getLayer(id)?.kind==='layer');
       openMenu({anchor:this.newLayerMore,overlays:this.overlays??null,icon:name=>icon(name),label:sayTimeline(null,'timeline.moreLayerTypes'), labelKey: 'timeline.moreLayerTypes', labelParams: {},
-        items:[row('timeline.newLayer','plus',()=>this.newLayer('layer')),row('timeline.newDrawingLayer','brush',()=>this.newLayer('drawing')),null,
+        items:[row('timeline.newLayer','plus',()=>this.newLayer('layer')),row('timeline.newDrawingLayer','brush',()=>this.newLayer('drawing')),row('blocksWorld.newBlockLayer','block',()=>this.newLayer('blocks')),null,
           row('layerFolders.newFolder','folder',()=>this.newLayerFolder()),...(grouped?[row('layerFolders.group','folder-plus',()=>this.newLayerFolder(true))]:[])]});});
     this.filterButton=this._headButton(head,'filter',interfaceText('layerFilter.title'),()=>{
       this.layerFilterPopover??=createLayerFilter({anchor:this.filterButton,editor,view:this.layerView,overlays:this.overlays??null,selectedIds:()=>this.ids});
@@ -346,7 +347,7 @@ export class Timeline{
     if(x+width<-4||x>this.width+4)return;
     const {top,height}=this._cellBox(y,size),radius=Math.min(6,width/2,height/2);
     ctx.fillStyle=c['cell-selected'];ctx.beginPath();ctx.roundRect(x+1,top,Math.max(2,width-2),height,radius);
-    if(layer.drawing)ctx.globalAlpha=.6;ctx.fill();ctx.globalAlpha=1;
+    if(layer.drawing||layer.blocks)ctx.globalAlpha=.6;ctx.fill();ctx.globalAlpha=1;
     ctx.strokeStyle=c['accent-line'];ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(x,top-2,Math.max(2,width),height+4,Math.min(7,width/2));ctx.stroke();
     if(this._touch()&&layer.id===this.selectedTrackId&&(this.touchRange||this.end>this.start))this._paintTouchHandles(ctx,y,size,sx);
   }
@@ -366,7 +367,8 @@ export class Timeline{
     if(track){
       const from=Math.max(0,sheetKeyAt(track,first).index),blankOf=key=>key.empty??(key.value?.frameId===null);
       const {top,height}=this._cellBox(y,size);
-      if(!layer.drawing){
+      // A drawing or block layer reads by its keys: a neutral cel over each exposure (layer.blocks: a key wherever the world changes).
+      if(!layer.drawing&&!layer.blocks){
         // One path per fill; bars are clipped a little past the view, so a long hold stays one cheap shape.
         const held=new Path2D(),tweened=new Path2D(),blank=new Path2D(),seams=new Path2D(),lo=-8,hi=w+8;
         for(let i=from;i<track.keys.length;i++){
@@ -401,11 +403,11 @@ export class Timeline{
       const filled=new Path2D(),hollow=new Path2D();
       for(let i=from;i<track.keys.length;i++){
         const key=track.keys[i];if(key.tick>last)break;if(key.tick<first)continue;const x=(key.tick+.5)*step-sx;
-        if(layer.drawing||blankOf(key)){hollow.moveTo(x+dot*.85,cy);hollow.arc(x,cy,dot*.85,0,Math.PI*2);}
+        if(layer.drawing||layer.blocks||blankOf(key)){hollow.moveTo(x+dot*.85,cy);hollow.arc(x,cy,dot*.85,0,Math.PI*2);}
         else{filled.moveTo(x+dot,cy);filled.arc(x,cy,dot,0,Math.PI*2);}
       }
       ctx.fillStyle=color;ctx.fill(filled);
-      ctx.lineWidth=1.5;ctx.fillStyle=c.surface;ctx.fill(hollow);ctx.strokeStyle=layer.drawing?c['draw-line']:color;ctx.stroke(hollow);
+      ctx.lineWidth=1.5;ctx.fillStyle=c.surface;ctx.fill(hollow);ctx.strokeStyle=layer.drawing||layer.blocks?c['draw-line']:color;ctx.stroke(hollow);
       // The hovered frame: an outline, so the frame a click lands on is plain (not over the selection, which has its own).
       const hover=this.hover;
       if(hover?.row===index&&!this.gesture&&hover.tick>=0&&hover.tick<this.editor.totalTicks&&!picked(hover.tick)){ctx.strokeStyle=c.muted;ctx.lineWidth=1.5;ctx.beginPath();ctx.roundRect(hover.tick*step-sx+.75,top-1.25,step-1.5,height+2.5,Math.min(6,step/2));ctx.stroke();}
@@ -506,8 +508,8 @@ export class Timeline{
       setStyle(node,'--layer-color',LAYER_COLORS[layer.color]??'transparent');setAttr(node,'data-color',layer.color??'');setAttr(node,'data-kind',layer.kind);setAttr(node,'data-drawing',String(Boolean(layer.drawing)));setAttr(node,'data-hidden',String(layer.visible===false));setAttr(node,'data-locked',String(Boolean(layer.locked)));setAttr(node,'aria-selected',node.dataset.selected);
       // One marker per row: Camera's and Scene's type glyph, a motion or effect lane's glyph, a layer's colour dot (a
       // drawing layer adds a muted brush after its name).
-      const visualKind=layer.drawing?'drawing':layer.kind;if(node._kind!==visualKind){const lead=layer.kind==='vfx'?vfxIcon('effects'):['camera','scene','motion','folder'].includes(layer.kind)?icon(layer.kind==='motion'?'activity':layer.kind):'<span class="ui-dot sheet-layer-dot" aria-hidden="true"></span>';
-        localizedMarkup(node._name, `${lead}<span class="sheet-layer-text"></span>${layer.drawing?icon('brush','sheet-layer-kind'):''}`);node._text=node._name.querySelector('.sheet-layer-text');node._dot=node._name.querySelector('.sheet-layer-dot');node._kind=visualKind;node._dotColor=null;}
+      const visualKind=layer.drawing?'drawing':layer.blocks?'blocks':layer.kind;if(node._kind!==visualKind){const lead=layer.kind==='vfx'?vfxIcon('effects'):['camera','scene','motion','folder'].includes(layer.kind)?icon(layer.kind==='motion'?'activity':layer.kind):'<span class="ui-dot sheet-layer-dot" aria-hidden="true"></span>';
+        localizedMarkup(node._name, `${lead}<span class="sheet-layer-text"></span>${layer.drawing?icon('brush','sheet-layer-kind'):layer.blocks?icon('block','sheet-layer-kind'):''}`);node._text=node._name.querySelector('.sheet-layer-text');node._dot=node._name.querySelector('.sheet-layer-dot');node._kind=visualKind;node._dotColor=null;}
       const dotColor=LAYER_COLORS[layer.color]??'var(--sheet-layer)';if(node._dot&&node._dotColor!==dotColor){node._dotColor=dotColor;node._dot.style.setProperty('--dot',dotColor);}
       setStyle(node,'--folder-indent',layer.folderId?'16px':'0px');setHidden(node._lock,layer.kind==='motion'||layer.kind.startsWith('vfx')||layer.kind==='folder');setHidden(node._eye,layer.kind.startsWith('vfx')||layer.kind==='folder');setProp(node._lock,'disabled',Boolean(layer.focusLocked));
       const clip=layer.kind==='vfx'&&layer.clips.find(c=>c.id===this.editor._selectedVfxClip);setHidden(node._channels,!clip||!Object.values(clip.keys).some(keys=>keys.length));if(clip){const label=vfxChannelLabel(this.editor,clip);const caption=vfxChannelMessage(this.editor,clip);localizedText(node._channels.lastChild,caption.messageKey,caption.messageParams);localizedAttribute(node._channels, "title", "layerTimeline.visibleEffectKeys2", {label: caption});}
@@ -518,7 +520,7 @@ export class Timeline{
         : layer.kind === 'motion' && layer.motions.length > 1 ? {messageKey: 'layerTimeline.motionCount', messageParams: {count: layer.motions.length}}
         : layer.parallax?.enabled ? {messageKey: 'layerTimeline.parallaxPercent', messageParams: {percent: Math.round(layer.parallax.x * 100)}} : '';
       localizedText(node._text, 'layerTimeline.rowName', {name, suffix});
-      localizedAttribute(node._name, 'title', 'layerTimeline.nameTitle', {name, suffix: layer.drawing ? {messageKey: 'layerTimeline.drawingLayer'} : ''});
+      localizedAttribute(node._name, 'title', 'layerTimeline.nameTitle', {name, suffix: layer.drawing ? {messageKey: 'layerTimeline.drawingLayer'} : layer.blocks ? {messageKey: 'blocksWorld.blockLayerSuffix'} : ''});
       localizedAttribute(node._name, 'aria-label', 'layerTimeline.selectLayer', {name});
       // Eye and lock at rest on every row: quiet, and at full contrast while hidden or locked.
       if(node._eye.dataset.on!==String(!layer.visible)){node._eye.dataset.on=String(!layer.visible);localizedMarkup(node._eye, icon(layer.visible?'eye':'eye-off'));}
@@ -732,7 +734,7 @@ export class Timeline{
   _clipboard(action,operation){return this._run(()=>this.sharedClipboard?this.sharedClipboard[action]('sheet',operation):operation());}
   selectAll(){this.selectedLayers=new Set(this.tracks.filter(t=>this.editor.getLayer(t.id)).map(t=>t.id));this.start=0;this.end=this.editor.totalTicks-1;this.update();}
   /** New layer (or a drawing layer): its row opens its name for typing once it is painted. */
-  newLayer(kind='layer'){return this._run(()=>{const layer=kind==='drawing'?this.editor.createDrawingLayer():this.editor.createLayer(),focus=this.editor.getLayerFocus();this.setLayerFilter('',focus?.ids??null,{lock:Boolean(focus?.lock)});this._selectLayer(layer.id);this.renameRow(layer.id);return layer;});}
+  newLayer(kind='layer'){if(kind==='blocks')return this._run(()=>{const layer=createBlockLayer(this.editor);this._selectLayer(layer.id);openDraw(globalThis.window?.styk);return layer;});return this._run(()=>{const layer=kind==='drawing'?this.editor.createDrawingLayer():this.editor.createLayer(),focus=this.editor.getLayerFocus();this.setLayerFilter('',focus?.ids??null,{lock:Boolean(focus?.lock)});this._selectLayer(layer.id);this.renameRow(layer.id);return layer;});}
   /** Find layers: the field takes the title's place and the focus. */
   openLayerSearch(){this.searchField.hidden=false;this.labelTitle.hidden=true;this.layerSearch.focus();this.layerSearch.select();this._syncOrganization();}
   deleteLayer(){return this._run(()=>this.onDeleteLayer?this.onDeleteLayer(this.selectedTrackId):this.editor.deleteLayerAsync(this.selectedTrackId));}

@@ -1251,6 +1251,7 @@ export default Object.freeze({
   "errors.overlayManager.aPromptNeedsAnOpenFunction": "A prompt needs an open() function",
   "errors.toolOptions.toolOptionIsNotADescriptor": "Tool option {where} is not a descriptor.",
   "errors.toolOptions.toolOptionNeedsAnId": "Tool option {where} needs an id.",
+  "errors.toolOptions.toolOptionNeedsAnElement": "Tool option {id} needs the element it shows.",
   "errors.toolOptions.toolOptionHasAnUnsupportedKind": "Tool option {id} has an unsupported kind: {kind}",
   "errors.toolOptions.duplicateToolOptionId": "Duplicate tool option id: {id}",
   "errors.toolOptions.toolOptionHasAnInvalidElementId": "Tool option {id} has an invalid element id.",
