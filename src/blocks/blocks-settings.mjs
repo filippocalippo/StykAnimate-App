@@ -22,7 +22,8 @@ const MB = 1024 * 1024;
 /** The turn steps a person can choose: 8 views (45°) or 16 (22.5°); BLOCKS.md stores the same `steps`. */
 export const TURN_STEPS = Object.freeze([8, 16]);
 export const normalizeTurnSteps = value => Number(value) === 16 ? 16 : 8;
-const megabytes = bytes => ({format: 'number', value: bytes / MB, options: {maximumFractionDigits: bytes < 10 * MB ? 1 : 0}});
+// Sizes in MB, with a decimal under 10 MB; a pack of a few kilobytes reads 0.1 MB, never 0.
+const megabytes = bytes => ({format: 'number', value: bytes > 0 ? Math.max(0.1, bytes / MB) : 0, options: {maximumFractionDigits: bytes < 10 * MB ? 1 : 0}});
 
 /** `order` with `id` moved `step` places (−1 up, +1 down), kept within the list; the same order when it cannot move. */
 export function moveInOrder(order, id, step) {

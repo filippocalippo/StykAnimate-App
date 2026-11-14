@@ -16,6 +16,7 @@
 import {icon} from '../icons.mjs';
 import {localizedAttribute, localizedMarkup, localizedText, messageHTML} from '../localization-bindings.mjs';
 import {interfaceLocalization, t as interfaceText} from '../localization.mjs';
+import {setAttr, setFlag, setHidden, setText} from '../ui/dom-write.mjs';
 import {openMenu} from '../ui/ui-menu.mjs';
 import {rowsWindow, scrollToShow} from '../ui/virtual-window.mjs';
 import {gameArt, openBlocksSettings} from './app-context.mjs';
@@ -61,12 +62,22 @@ export class BlocksLibrarySource {
 
     this.active = false; this.service = null; this.status = null; this.catalogue = null; this.loading = null; this.stale = true; this.failure = null;
     this.entries = []; this.byKey = new Map(); this.index = null; this.indexLocale = null; this.filtered = []; this.layout = null;
-    this.kind = 'all'; this.otherKind = 'all'; this.otherOptions = null; this.selected = null; this.ids = new Map(); this.painted = '';
-    this.width = 0; this.card = 0; this.frame = 0; this.atlases = new Map(); this.sprites = new Map(); this.revision = 0;
+    this.kind = 'all'; this.otherKind = 'all'; this.otherOptions = null; this.selected = null; this.ids = new Map();
+    this.cards = []; this.labels = []; this.span = '';
+    // The grid's width, the view's height and the grid's top in the scrolled content, kept by a ResizeObserver so a
+    // keystroke or a scroll never makes the page lay out before it is drawn.
+    this.geometry = {width: 0, viewHeight: 0, offset: 0};
+    this.card = 0; this.frame = 0; this.atlases = new Map(); this.sprites = new Map(); this.revision = 0;
     this.timings = {};
 
     library.content.addEventListener('scroll', () => this.schedule(), {passive: true});
-    new ResizeObserver(() => { if (this.active && this.grid.clientWidth !== this.width) this.render(); }).observe(this.grid);
+    const sizes = new ResizeObserver(() => {
+      const width = this.geometry.width;
+      this.measure();
+      if (!this.active) return;
+      if (this.geometry.width !== width) this.render(); else this.schedule();
+    });
+    sizes.observe(this.grid); sizes.observe(library.content);
     this.grid.addEventListener('click', event => this.click(event));
     this.grid.addEventListener('dblclick', event => { const entry = this.entryAt(event.target); if (entry && !event.target.closest('button')) void this.activate(entry); });
     this.grid.addEventListener('keydown', event => this.key(event));
@@ -158,21 +169,22 @@ export class BlocksLibrarySource {
   // ---- Showing ----
   /** One of the states that are not cards: 'loading', 'empty' (nothing connected), 'failed', 'none' (no matches), or 'cards'. */
   show(state) {
-    this.view.hidden = false;
-    this.library.container.dataset.blocksState = state;
-    this.stateBox.hidden = state === 'cards' || state === 'loading';
+    // Written only when they change: typing in Search shows 'cards' again and again.
+    setHidden(this.view, false);
+    setAttr(this.library.container, 'data-blocks-state', state);
+    setHidden(this.stateBox, state === 'cards' || state === 'loading');
     if (state === 'loading') {
-      this.grid.hidden = false; this.grid.setAttribute('aria-busy', 'true'); this.painted = ''; this.layout = null;
+      setHidden(this.grid, false); this.grid.setAttribute('aria-busy', 'true'); this.forget(); this.layout = null;
       const skeleton = '<div class="library-card is-skeleton" aria-hidden="true"><div class="library-thumbnail"></div><div class="library-card-info"><span class="library-name"></span></div></div>';
       this.rows.style.blockSize = ''; this.rows.className = 'blocks-rows blocks-skeletons';
       this.rows.innerHTML = skeleton.repeat(SKELETONS);
       this.library.renderLocation(0);
       return;
     }
-    this.grid.removeAttribute('aria-busy'); this.rows.className = 'blocks-rows';
-    this.grid.hidden = state !== 'cards';
+    setAttr(this.grid, 'aria-busy', null); setAttr(this.rows, 'class', 'blocks-rows');
+    setHidden(this.grid, state !== 'cards');
     if (state === 'cards') return;
-    this.rows.replaceChildren(); this.painted = '';
+    this.forget();
     const button = (key, data, variant = 'outline') => `<button type="button" class="ui-button" data-variant="${variant}" data-size="sm" ${data}>${messageHTML(key)}</button>`;
     if (state === 'empty') {
       const skin = cardKind('character').registered ? button('blocks.empty.skin', 'data-blocks-skin', 'ghost') : '';
@@ -191,7 +203,9 @@ export class BlocksLibrarySource {
     this.renderOrigin();
     if (this.failure) { this.library.renderLocation(0); return this.show('failed'); }
     if (!this.status.packs.length) { this.library.renderLocation(0); return this.show('empty'); }
-    const started = performance.now(), locale = interfaceLocalization.locale;
+    // Everything this reads of the page is read before anything is written: no layout is forced.
+    const started = performance.now(), locale = interfaceLocalization.locale, scrollTop = this.library.content.scrollTop;
+    if (!this.geometry.width) this.measure();
     if (!this.index || this.indexLocale !== locale) {
       this.index = searchIndex(this.entries, {words: entry => `${entryName(entry)} ${groupLabel(groupOf(entry))}`, locale});
       this.indexLocale = locale;
@@ -200,111 +214,185 @@ export class BlocksLibrarySource {
     this.library.renderLocation(this.filtered.length);
     if (!this.filtered.length) return this.show(this.entries.length ? 'none' : 'empty');
     this.show('cards');
-    this.measure();
     // A panel that is not laid out yet (another tab is in front) is drawn when it is: the grid's size changes then.
-    if (this.width < MIN_CARD * 2) { this.layout = null; this.rows.replaceChildren(); this.painted = ''; return; }
-    const columns = Math.max(2, Math.floor((this.width + GAP_X) / (MIN_CARD + GAP_X)));
-    this.card = Math.floor((this.width - GAP_X * (columns - 1)) / columns);
+    const width = this.geometry.width;
+    if (width < MIN_CARD * 2) { this.layout = null; this.forget(); return; }
+    const columns = Math.max(2, Math.floor((width + GAP_X) / (MIN_CARD + GAP_X)));
+    this.card = Math.floor((width - GAP_X * (columns - 1)) / columns);
     this.layout = layoutRows(this.filtered, {columns, cardHeight: this.card + NAME, labelHeight: LABEL, rowGap: GAP_Y, groupGap: GROUP_GAP});
     this.rows.style.blockSize = `${this.layout.height}px`;
-    this.painted = ''; this.revision++;
-    this.paint();
+    this.rows.style.setProperty('--blocks-card', `${this.card}px`);
+    this.rtl = this.library.container.ownerDocument.documentElement.dir === 'rtl';
+    this.revision++;
+    this.paint(scrollTop);
     this.timings.render = Math.round((performance.now() - started) * 10) / 10;
   }
-  measure() { this.width = this.grid.clientWidth || this.library.content.clientWidth; }
+  /** Reads the sizes; in the ResizeObserver's callback the page is laid out already, so this costs nothing there. */
+  measure() {
+    const content = this.library.content;
+    this.geometry.width = this.grid.clientWidth;
+    this.geometry.viewHeight = content.clientHeight;
+    this.geometry.offset = this.grid.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop;
+  }
+  /** Drops every drawn card: the next paint makes them again (after the loading state, which uses the same box). */
+  forget() { this.rows.replaceChildren(); this.cards = []; this.labels = []; this.span = ''; }
   renderOrigin() {
     const packs = this.status?.packs ?? [];
-    this.origin.hidden = !packs.length;
+    setHidden(this.origin, !packs.length);
     if (!packs.length) return;
     const label = this.origin.querySelector('span');
-    if (packs.length > 1) localizedText(label, 'blocks.origin.more', {label: packs[0].label, count: packs.length - 1}); else label.textContent = packs[0].label;
+    if (packs.length > 1) localizedText(label, 'blocks.origin.more', {label: packs[0].label, count: packs.length - 1}); else setText(label, packs[0].label);
   }
   schedule() {
     if (!this.active || !this.layout || this.frame) return;
-    this.frame = requestAnimationFrame(() => { this.frame = 0; this.paint(); });
+    this.frame = requestAnimationFrame(() => { this.frame = 0; this.paint(this.library.content.scrollTop); });
   }
-  /** Draws the rows in sight (and a margin), and nothing when they are the ones already drawn. */
-  paint() {
+  /**
+   * Draws the rows in sight and a margin around them, into a pool of cards and labels that only grows: a card that
+   * scrolls out is given the entry that scrolls in, by rewriting its attributes, its text and its picture. Scrolling
+   * and typing therefore insert no element. (An insertion makes the browser re-check every :has() rule of the app's
+   * stylesheets and restyle much of the window, a few milliseconds a time; see docs/BLOCKS.md.) Each option says its
+   * place in the whole list (aria-posinset), since the pool's order is not the reading order.
+   * `scrollTop` is read by the caller before it wrote anything.
+   */
+  paint(scrollTop = this.library.content.scrollTop) {
     if (!this.layout) return;
-    const content = this.library.content, offset = this.grid.offsetTop;
-    const {start, end} = rowsWindow({...this.layout, scrollTop: content.scrollTop - offset, viewHeight: content.clientHeight, overscan: OVERSCAN});
-    const signature = `${this.revision}:${start}:${end}`;
-    if (signature === this.painted) return;
-    this.painted = signature;
-    const started = performance.now(), html = [];
+    const {start, end} = rowsWindow({...this.layout, scrollTop: scrollTop - this.geometry.offset, viewHeight: this.geometry.viewHeight || 600, overscan: OVERSCAN});
+    const span = `${this.revision}:${start}:${end}`;
+    if (span === this.span) return;
+    this.span = span;
+    const started = performance.now();
+    // A card keeps its entry while the entry stays in the window, so a scroll step rewrites only the row that came in.
+    const wanted = new Set();
+    for (let i = start; i < end; i++) if (this.layout.rows[i].type === 'cards') for (const entry of this.layout.rows[i].entries) wanted.add(entry.key);
+    const held = new Map(), free = [];
+    for (const card of this.cards) {
+      const key = card.dataset.blocksKey;
+      if (key && wanted.has(key) && card.dataset.revision === String(this.revision) && !held.has(key)) held.set(key, card); else free.push(card);
+    }
+    let labels = 0;
     for (let i = start; i < end; i++) {
       const row = this.layout.rows[i];
-      if (row.type === 'label') html.push(`<div class="blocks-label" style="top:${row.top}px" role="presentation"><span>${esc(groupLabel(row.group))}</span><span class="blocks-label-count">${row.count.toLocaleString(interfaceLocalization.locale)}</span></div>`);
-      else html.push(`<div class="blocks-row" role="presentation" style="top:${row.top}px;grid-template-columns:repeat(${this.layout.columns},${this.card}px)">${row.entries.map(entry => this.cardHTML(entry)).join('')}</div>`);
+      if (row.type === 'label') this.placeLabel(this.labels[labels] ?? this.make('label'), labels++, row);
+      else row.entries.forEach((entry, column) => this.placeCard(held.get(entry.key) ?? free.pop() ?? this.make('card'), entry, row.top, column));
     }
-    this.rows.innerHTML = html.join('');
-    for (const picture of this.rows.querySelectorAll('[data-blocks-sprite]')) void this.sprite(picture);
+    for (const card of free) this.park(card);
+    for (let i = labels; i < this.labels.length; i++) this.park(this.labels[i]);
     this.markSelection();
     this.timings.paint = Math.round((performance.now() - started) * 10) / 10;
   }
-  idOf(key) { if (!this.ids.has(key)) this.ids.set(key, `blocks-card-${this.ids.size + 1}`); return this.ids.get(key); }
-  cardHTML(entry) {
-    const name = entryName(entry), group = groupLabel(groupOf(entry)), selected = entry.key === this.selected;
-    const label = interfaceText('blocks.cardLabel', {name, group});
-    const more = cardMenu(entry, this.context()).length
-      ? `<button type="button" class="library-more" tabindex="-1" aria-label="${esc(interfaceText('userLibrary.actionsFor', {name}))}" aria-haspopup="menu">${icon('more')}</button>` : '';
-    return `<div class="library-card blocks-card${selected ? ' selected' : ''}${canActivate(entry) || typeof cardKind(entry.kind).drag === 'function' ? ' is-live' : ''}" role="option" id="${this.idOf(entry.key)}" data-blocks-key="${esc(entry.key)}" aria-selected="${selected}" aria-label="${esc(label)}" title="${esc(entry.card ? name : `${name} · ${group}`)}"><div class="library-thumbnail blocks-thumbnail" style="block-size:${this.card}px">${this.pictureHTML(entry)}</div><div class="library-card-info"><span class="library-name">${esc(name)}</span></div>${more}</div>`;
+  /** A new card or label for the pool, in the shape every one keeps. */
+  make(kind) {
+    const doc = this.rows.ownerDocument, element = doc.createElement('div');
+    if (kind === 'label') {
+      element.className = 'blocks-label'; element.setAttribute('role', 'presentation');
+      element.innerHTML = '<span> </span><span class="blocks-label-count"> </span>';
+      this.labels.push(element);
+    } else {
+      element.className = 'library-card blocks-card'; element.setAttribute('role', 'option');
+      element.innerHTML = `<div class="library-thumbnail blocks-thumbnail"><span class="blocks-picture"></span><span class="blocks-glyph"></span></div><div class="library-card-info"><span class="library-name"> </span></div><button type="button" class="library-more" tabindex="-1" aria-haspopup="menu">${icon('more')}</button>`;
+      this.cards.push(element);
+    }
+    this.rows.append(element);
+    return element;
   }
-  /** The card's picture: its atlas cell at a whole number of device pixels per texel; a sprite fetched on its own; else a glyph. */
-  pictureHTML(entry) {
+  park(element) { if (element.style.display !== 'none') element.style.display = 'none'; if (element.dataset.blocksKey) delete element.dataset.blocksKey; }
+  place(element, x, y) {
+    // Right-to-left languages read the grid from the right: the cards start at the inline start and move toward the end.
+    const translate = `${this.rtl ? -x : x}px ${y}px`;
+    if (element.style.translate !== translate) element.style.translate = translate;
+    if (element.style.display) element.style.display = '';
+  }
+  placeLabel(element, n, row) {
+    this.place(element, 0, row.top);
+    setText(element.firstChild, groupLabel(row.group));
+    setText(element.lastChild, row.count.toLocaleString(interfaceLocalization.locale));
+  }
+  idOf(key) { if (!this.ids.has(key)) this.ids.set(key, `blocks-card-${this.ids.size + 1}`); return this.ids.get(key); }
+  /** Gives a pooled card `entry`: its place, words and picture; what it already shows is not written again. */
+  placeCard(card, entry, top, column) {
+    this.place(card, column * (this.card + GAP_X), top);
+    if (card.dataset.blocksKey === entry.key && card.dataset.revision === String(this.revision)) return;
+    const name = entryName(entry), group = groupLabel(groupOf(entry)), at = this.layout.place.get(entry.key);
+    setAttr(card, 'data-blocks-key', entry.key);
+    card.dataset.revision = String(this.revision);
+    setAttr(card, 'id', this.idOf(entry.key));
+    setAttr(card, 'aria-label', interfaceText('blocks.cardLabel', {name, group}));
+    setAttr(card, 'aria-posinset', String(at.index + 1));
+    setAttr(card, 'aria-setsize', String(this.layout.order.length));
+    setAttr(card, 'title', entry.card ? name : `${name} · ${group}`);
+    setFlag(card, 'is-live', canActivate(entry) || typeof cardKind(entry.kind).drag === 'function');
+    setText(card.querySelector('.library-name'), name);
+    const more = card.querySelector('.library-more'), offers = cardMenu(entry, this.context()).length > 0;
+    more.style.display = offers ? '' : 'none';
+    if (offers) setAttr(more, 'aria-label', interfaceText('userLibrary.actionsFor', {name}));
+    this.picture(card, entry);
+  }
+  /** The card's picture: its atlas cell at a whole number of device pixels per texel; a sprite read on its own; else a glyph. */
+  picture(card, entry) {
+    const picture = card.querySelector('.blocks-picture'), glyph = card.querySelector('.blocks-glyph');
     const ratio = globalThis.devicePixelRatio || 1, room = this.card * 0.7;
     const atlas = entry.atlas !== undefined ? this.atlasOf(entry.pack) : null;
+    const show = (element, visible) => { const display = visible ? '' : 'none'; if (element.style.display !== display) element.style.display = display; };
+    picture.removeAttribute('data-smooth');
     if (atlas) {
       const {cell, columns, width, height} = atlas.description;
       const texel = Math.max(1, Math.floor(room * ratio / cell)) / ratio, size = cell * texel;
       const x = (entry.atlas % columns) * cell * texel, y = Math.floor(entry.atlas / columns) * cell * texel;
-      return `<span class="blocks-picture" style="inline-size:${size}px;block-size:${size}px;background-image:url(${atlas.url});background-size:${width * texel}px ${height * texel}px;background-position:${-x}px ${-y}px"></span>`;
-    }
-    if (entry.picture && entry.width && entry.height) {
+      Object.assign(picture.style, {inlineSize: `${size}px`, blockSize: `${size}px`, backgroundImage: `url(${atlas.url})`, backgroundSize: `${width * texel}px ${height * texel}px`, backgroundPosition: `${-x}px ${-y}px`});
+      show(picture, true); show(glyph, false);
+    } else if (entry.picture && entry.width && entry.height) {
       const fit = Math.min(room / entry.width, room / entry.height) * ratio, texel = (fit >= 1 ? Math.floor(fit) : fit) / ratio;
-      return `<span class="blocks-picture" data-blocks-sprite="${esc(entry.key)}"${fit >= 1 ? '' : ' data-smooth'} style="inline-size:${entry.width * texel}px;block-size:${entry.height * texel}px"></span>`;
+      if (fit < 1) picture.setAttribute('data-smooth', '');
+      Object.assign(picture.style, {inlineSize: `${entry.width * texel}px`, blockSize: `${entry.height * texel}px`, backgroundImage: '', backgroundSize: '100% 100%', backgroundPosition: '0 0'});
+      show(picture, true); show(glyph, false);
+      void this.sprite(card, entry);
+    } else {
+      const name = entry.glyph ?? (entry.kind === 'mob' ? 'person' : 'tiles');
+      if (glyph.dataset.glyph !== name) { glyph.dataset.glyph = name; glyph.innerHTML = icon(name); }
+      show(picture, false); show(glyph, true);
     }
-    return `<span class="blocks-glyph">${icon(entry.glyph ?? (entry.kind === 'mob' ? 'person' : 'tiles'))}</span>`;
   }
   /** A picture that is not in an atlas (the interface's): read once, kept for the 64 seen last. */
-  async sprite(picture) {
-    const key = picture.dataset.blocksSprite, entry = this.byKey.get(key);
-    if (!entry || !this.service) return;
+  async sprite(card, entry) {
+    const key = entry.key;
     let sprite = this.sprites.get(key);
     if (!sprite) {
+      if (!this.service) return;
       try { sprite = {url: URL.createObjectURL(new Blob([await this.service.picture(entry)], {type: 'image/png'}))}; } catch { return; }
       if (this.sprites.has(key)) URL.revokeObjectURL(sprite.url); else this.sprites.set(key, sprite);
       sprite = this.sprites.get(key);
       while (this.sprites.size > SPRITES) { const [oldest, old] = this.sprites.entries().next().value; URL.revokeObjectURL(old.url); this.sprites.delete(oldest); }
     }
-    if (picture.isConnected) picture.style.backgroundImage = `url(${sprite.url})`;
+    // The card may show another entry by now.
+    if (card.dataset.blocksKey === key) card.querySelector('.blocks-picture').style.backgroundImage = `url(${sprite.url})`;
   }
 
   // ---- Choosing ----
   context() { return {service: this.service, library: this.library}; }
   entryAt(target) { const card = target?.closest?.('[data-blocks-key]'); return card && this.grid.contains(card) ? this.byKey.get(card.dataset.blocksKey) ?? null : null; }
-  cardFor(key) { return key ? this.rows.querySelector(`[data-blocks-key="${CSS.escape(key)}"]`) : null; }
+  cardFor(key) { return key ? this.cards.find(card => card.dataset.blocksKey === key && card.style.display !== 'none') ?? null : null; }
   select(key, {reveal = false} = {}) {
     this.selected = key;
     if (reveal) this.reveal(key);
     this.markSelection();
   }
   markSelection() {
-    for (const card of this.rows.querySelectorAll('.blocks-card.selected')) if (card.dataset.blocksKey !== this.selected) { card.classList.remove('selected'); card.setAttribute('aria-selected', 'false'); }
+    for (const other of this.cards) { const on = other.dataset.blocksKey === this.selected && other.style.display !== 'none'; setFlag(other, 'selected', on); setAttr(other, 'aria-selected', String(on)); }
     const card = this.cardFor(this.selected);
-    if (card) { card.classList.add('selected'); card.setAttribute('aria-selected', 'true'); this.grid.setAttribute('aria-activedescendant', card.id); }
+    if (card) setAttr(this.grid, 'aria-activedescendant', card.id);
     else this.grid.removeAttribute('aria-activedescendant');
   }
   /** Scrolls the row of `key` into view, then draws it. */
   reveal(key) {
     const at = this.layout?.place.get(key);
     if (!at) return;
-    const row = this.layout.rows[at.row], content = this.library.content, offset = this.grid.offsetTop;
+    const row = this.layout.rows[at.row], content = this.library.content, offset = this.geometry.offset;
     // A card at the top of its group brings its label along.
     const top = at.row > 0 && this.layout.rows[at.row - 1].type === 'label' ? this.layout.rows[at.row - 1].top : row.top;
-    const next = scrollToShow({top: top + offset, height: row.top + row.height - top, scrollTop: content.scrollTop, viewHeight: content.clientHeight, margin: 4});
+    const next = scrollToShow({top: top + offset, height: row.top + row.height - top, scrollTop: content.scrollTop, viewHeight: this.geometry.viewHeight, margin: 4});
     if (next !== null) content.scrollTop = next;
-    this.paint();
+    this.paint(next ?? content.scrollTop);
   }
   click(event) {
     const entry = this.entryAt(event.target);
@@ -318,7 +406,7 @@ export class BlocksLibrarySource {
     const moves = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
     if (moves.includes(event.key) && this.layout) {
       event.preventDefault();
-      const page = Math.max(1, Math.floor(this.library.content.clientHeight / (this.card + NAME + GAP_Y)) - 1);
+      const page = Math.max(1, Math.floor(this.geometry.viewHeight / (this.card + NAME + GAP_Y)) - 1);
       const next = neighbourKey(this.layout, this.selected, event.key, {page});
       if (next) this.select(next, {reveal: true});
       return;

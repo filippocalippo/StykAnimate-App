@@ -97,7 +97,7 @@ test('the layout puts a label over each group and rows of cards under it, and th
     ['label Stone 7', 'abc', 'def', 'g', 'label Wood 3', 'hij']);
   assert.deepEqual(layout.tops, [0, 30, 140, 250, 354, 384]);
   assert.equal(layout.height, 484);
-  assert.deepEqual(layout.place.get('block/e_stone'), {row: 2, column: 1});
+  assert.deepEqual(layout.place.get('block/e_stone'), {row: 2, column: 1, index: 4});
   assert.deepEqual(groupOf(blocks[0]), {kind: 'block', category: 'Stone'});
 
   const go = (from, move, options) => neighbourKey(layout, `block/${from}`, move, options)?.split('/')[1][0];

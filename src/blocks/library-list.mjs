@@ -72,12 +72,13 @@ const groupId = entry => { const group = groupOf(entry); return `${group.kind}:$
 /**
  * Where everything sits: a label row over each group, then rows of `columns` cards. Rows are `{type: 'label', top,
  * height, group, count}` or `{type: 'cards', top, height, entries}`; `tops` are their tops in order and `height` the
- * whole list's. `place` maps an entry's key to its row and column, for the arrow keys; `order` is `entries`.
+ * whole list's. `place` maps an entry's key to its row, column and index, for the arrow keys and the options' places;
+ * `order` is `entries`.
  */
 export function layoutRows(entries, {columns, cardHeight, labelHeight, rowGap = 0, groupGap = 0}) {
   const rows = [], place = new Map();
   let y = 0, current = null, label = null, cards = null;
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     const id = groupId(entry);
     if (id !== current) {
       if (rows.length) y += groupGap;
@@ -90,7 +91,7 @@ export function layoutRows(entries, {columns, cardHeight, labelHeight, rowGap = 
       cards = {type: 'cards', top: y, height: cardHeight, entries: []};
       rows.push(cards); y += cardHeight;
     }
-    place.set(entry.key, {row: rows.length - 1, column: cards.entries.length});
+    place.set(entry.key, {row: rows.length - 1, column: cards.entries.length, index});
     cards.entries.push(entry);
     label.count++;
   }

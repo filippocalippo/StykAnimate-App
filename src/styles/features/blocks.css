@@ -23,7 +23,9 @@
   .library-foot > .blocks-notice { margin: 0; font: var(--type-micro); font-weight: var(--weight-medium); color: var(--text-3); text-wrap: pretty; }
   /* Nothing connected, or the art could not be read: the card alone, without a search or a count that mean nothing yet. */
   :where(#user-library[data-source="blocks"]:is([data-blocks-state="empty"], [data-blocks-state="failed"])) :is(.library-tools, .library-location) { display: none; }
-  :where(#user-library[data-source="blocks"][data-blocks-state="empty"]) .library-foot:not(:has(.library-message:not(:empty))) { display: none; }
+  /* No hairline and no padding over nothing: the foot shows only a status line, when there is one. */
+  :where(#user-library[data-source="blocks"][data-blocks-state="empty"]) .library-foot { padding-block: 0; box-shadow: none; }
+  :where(#user-library[data-source="blocks"][data-blocks-state="empty"]) .library-foot > .library-message { padding-block: var(--space-2-5) var(--space-3); }
 
   /* ---- Cards: one listbox, rows placed at their offsets ---- */
   .blocks-grid { position: relative; outline: none; }
@@ -33,15 +35,18 @@
   .blocks-rows:where(.blocks-skeletons) { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: var(--space-3) var(--space-2); padding-block-start: var(--space-8); }
   .blocks-rows:where(.blocks-skeletons) .library-thumbnail { aspect-ratio: 1; }
   .blocks-label {
-    position: absolute; inset-inline: 0; display: flex; align-items: center; gap: var(--space-1-5);
+    position: absolute; inset-block-start: 0; inset-inline: 0; display: flex; align-items: center; gap: var(--space-1-5);
     block-size: 32px; padding-block-start: var(--space-1); padding-inline: var(--space-0-5);
     font: var(--type-small-strong); color: var(--text-1);
   }
   .blocks-label-count { font: var(--type-small); color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .blocks-row { position: absolute; inset-inline-start: 0; display: grid; column-gap: var(--space-2); }
-  .library-card.blocks-card { gap: var(--space-1); cursor: default; content-visibility: visible; contain-intrinsic-size: none; touch-action: auto; }
+  /* Pooled cards, placed by the view with a translation and sized by one variable (library-source.mjs). */
+  .library-card.blocks-card {
+    position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: var(--blocks-card, 80px);
+    gap: var(--space-1); cursor: default; content-visibility: visible; contain-intrinsic-size: none; touch-action: auto;
+  }
   .library-card.blocks-card:where(.is-live) { touch-action: none; }
-  .library-card .blocks-thumbnail { aspect-ratio: auto; }
+  .library-card .blocks-thumbnail { aspect-ratio: auto; block-size: var(--blocks-card, 80px); }
   /* The focused listbox rings its active card, as a focused card of the other sources is ringed. */
   .blocks-grid:where(:focus-visible) .blocks-card:where([aria-selected="true"]) .library-thumbnail::after { box-shadow: inset 0 0 0 2px var(--focus-ring), 0 0 0 3px var(--focus-halo); }
   /* Names of two lines at most, under the picture: most block and item names are whole. */
@@ -85,7 +90,9 @@
   .blocks-connect-source-text { display: grid; gap: 2px; flex: 1; min-inline-size: 0; }
   .blocks-connect-source-text > b { font: var(--type-ui-strong); color: var(--text-1); }
   .blocks-connect-source-text > small { font: var(--type-small); color: var(--text-2); text-wrap: pretty; }
-  .blocks-connect-version { justify-self: start; inline-size: max-content; min-inline-size: 128px; }
+  /* Several installed versions: a compact select under the choice's name, as wide as a version needs. */
+  .blocks-connect-version { justify-self: start; inline-size: 168px; max-inline-size: 100%; margin-block-start: 2px; }
+  .blocks-connect-version > select { block-size: var(--control-md); font: var(--type-small); }
   .blocks-connect-consent { align-items: flex-start; gap: var(--space-2-5); padding-inline: var(--space-1); }
   .blocks-connect-consent > input { margin-block-start: 2px; }
   .blocks-connect-consent > span { overflow: visible; white-space: normal; text-wrap: pretty; }
@@ -98,7 +105,8 @@
   /* ---- Settings › Blocks ---- */
   .blocks-packs { position: relative; }
   .blocks-packs > .blocks-pack + .blocks-pack { border-block-start: 1px solid var(--line-1); }
-  .blocks-pack { gap: var(--space-3); background: var(--surface-raised); }
+  /* Settings' rows (settings.css, which loads after this sheet) are qualified to keep these. */
+  .styk-settings-row.blocks-pack { gap: var(--space-3); background: var(--surface-raised); }
   .blocks-pack:where(.is-dragging) { position: relative; z-index: 1; border-radius: var(--radius-md); box-shadow: var(--elevation-2); }
   .blocks-pack-grip {
     display: grid; place-items: center; flex: none; inline-size: 24px; block-size: 32px; margin-inline-start: calc(-1 * var(--space-2)); padding: 0;
@@ -109,11 +117,11 @@
   .blocks-pack-grip > svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
   .blocks-pack-drop { position: absolute; inset-inline: 0; block-size: 2px; border-radius: 1px; background: var(--accent-line); pointer-events: none; }
   .blocks-pack-drop[hidden] { display: none; }
-  .blocks-pack-actions { justify-content: flex-start; flex-wrap: wrap; gap: var(--space-1-5); min-block-size: 52px; border-block-start: 1px solid var(--line-1); }
+  .styk-settings-row.blocks-pack-actions { justify-content: flex-start; flex-wrap: wrap; gap: var(--space-1-5); min-block-size: 52px; border-block-start: 1px solid var(--line-1); }
   .blocks-progress { border-block-start: 1px solid var(--line-1); }
   .blocks-progress .ui-progress { max-inline-size: 320px; }
-  .blocks-storage { min-block-size: 0; border-block-start: 1px solid var(--line-1); }
-  .blocks-packs-loading { justify-content: center; color: var(--text-3); }
+  .styk-settings-row.blocks-storage { min-block-size: 0; border-block-start: 1px solid var(--line-1); }
+  .styk-settings-row.blocks-packs-loading { justify-content: center; color: var(--text-3); }
   .blocks-settings-fineprint { max-inline-size: 60ch; margin: var(--space-6) var(--space-1) 0; }
   @container settings-content (max-width: 420px) {
     .blocks-pack-actions > .ui-button { flex: 1 1 auto; }
