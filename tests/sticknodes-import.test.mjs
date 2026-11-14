@@ -11,6 +11,7 @@ import {synchronizeExistingDerived} from '../src/document-normalize.mjs';
 import {documentChunks,applyDocumentChunk} from '../src/document-transport.mjs';
 import {ImportClient} from '../src/import-client.mjs';
 import {gzipSync} from 'node:zlib';
+import {Worker} from 'node:worker_threads';
 /** What an open of the document gives: the engine validates and normalizes it, and the editor's read view of it comes back. */
 const prepareEditorLoad=document=>prepareLoadNow(structuredClone(document),{}).report;
 
@@ -153,4 +154,34 @@ test('a decode running in the codec module stops at the shared flag the page set
  const cancel=new Int32Array(new SharedArrayBuffer(4)),bytes=await fixtureBytes('base64');
  await assert.rejects(importStickNodes(bytes,{filename:'synthetic.stknds',cancel,onProgress:()=>Atomics.store(cancel,0,1)}),{name:'AbortError'});
  Atomics.store(cancel,0,0);assert.equal((await importStickNodes(bytes,{filename:'synthetic.stknds',cancel})).kind,'styk');
+});
+
+// The 3000-frame project of docs/sticknodes-import.md's timing: the synthetic project's one main frame (bytes 2986-4274
+// of latestBase64, after its frame count at 2982) repeated, then its trailer.
+async function repeatedProject(times){
+ const b=await fixtureBytes('latestBase64'),count=Buffer.alloc(4);assert.equal(b.readInt32BE(2982),1,'the main timeline holds one frame');count.writeInt32BE(times);
+ return Buffer.concat([b.subarray(0,2982),count,...Array(times).fill(b.subarray(2986,4274)),b.subarray(4274)]);
+}
+/** Imports `bytes` on a thread of its own; `cancelAfter` frame-conversion reports, this thread sets the shared flag. */
+function threadImport(bytes,cancelAfter=Infinity){
+ return new Promise((resolve,reject)=>{
+  const cancel=new Int32Array(new SharedArrayBuffer(4)),worker=new Worker(new URL('./support/sticknodes-import-thread.mjs',import.meta.url),{workerData:{bytes,filename:'repeated.stknds',cancel}});
+  let reports=0,cancelledAt=null;
+  worker.on('message',message=>{
+   if(message.phase==='Converting stored animation frames'&&++reports===cancelAfter){cancelledAt=performance.now();Atomics.store(cancel,0,1);}
+   if(message.done||message.error){worker.terminate();resolve({...message,reports,afterCancel:cancelledAt===null?null:performance.now()-cancelledAt});}
+  });
+  worker.on('error',reject);
+ });
+}
+test('an import cancelled halfway stops at once and gives no document',async t=>{
+ // Slower than most unit tests (two decodes of 3000 frames, about 2 s): it is the size where cancelling matters.
+ const bytes=await repeatedProject(3000),whole=await threadImport(bytes);
+ assert.equal(whole.done,true);assert.ok(whole.keyframes>=3000,`${whole.keyframes} keyframes`);
+ // A report comes every 16 converted frames: halfway is the 94th of about 188.
+ const cancelled=await threadImport(bytes,Math.round(whole.reports/2));
+ t.diagnostic(`whole import ${whole.ms.toFixed(0)} ms (${whole.reports} reports); cancelled at report ${cancelled.reports}, stopped ${cancelled.afterCancel?.toFixed(1)} ms after the flag`);
+ assert.equal(cancelled.error,'AbortError','a cancelled import gives no document');
+ assert.ok(cancelled.reports<whole.reports,`it stopped before the end (${cancelled.reports} of ${whole.reports} reports)`);
+ assert.ok(cancelled.afterCancel<Math.max(100,whole.ms/4),`it stopped ${cancelled.afterCancel.toFixed(1)} ms after the flag (a whole import takes ${whole.ms.toFixed(0)} ms)`);
 });
