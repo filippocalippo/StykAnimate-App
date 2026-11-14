@@ -242,3 +242,265 @@ fn highlight_guides_the_selected_part_or_with_whole_branch_everything_under_it()
     assert_eq!(builder.highlight(2), [(2, 0), (3, 2)]);
     assert!(builder.highlight(-1).is_empty());
 }
+
+/// The bound figure's origin in the frame on show (document units).
+fn origin(documents: &mut Documents) -> [f64; 2] {
+    let id = documents.active().unwrap().id();
+    let shown = documents.shown_scene(id).unwrap();
+    shown.scene.objects.iter().find(|object| object.uid == 1).unwrap().root
+}
+
+fn fills(documents: &Documents) -> Vec<Value> {
+    documents.active().unwrap().records().unwrap().path(&["figure_types"]).unwrap().item(0).unwrap().get("polyfills").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default()
+}
+
+/// A square drawn from the origin that comes back to it: the figure's only closed outline (its other parts end in the open).
+fn square(documents: &mut Documents) {
+    call(documents, "select", "[1,-1,{}]");
+    let pi = std::f64::consts::PI;
+    let specs = format!(r#"[[{{"type":"line","length":100,"angle":0,"parentId":0}},{{"type":"line","length":100,"angle":{}}},{{"type":"line","length":100,"angle":{}}},{{"type":"line","length":100,"angle":{}}}]]"#, pi / 2.0, pi, -pi / 2.0);
+    call(documents, "addSegments", &specs);
+}
+
+#[test]
+fn the_paint_bucket_fills_the_closed_region_under_a_press_and_a_press_on_a_fill_picks_it() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    square(&mut documents);
+    builder.refresh(&documents);
+    builder.event(Event::Tool(Tool::Polygon), &mut documents, &mut session).unwrap();
+    let o = origin(&mut documents);
+    let inside = [o[0] + 50.0, o[1] + 50.0];
+    let none = Shown { uid: Some(1), joints: Vec::new(), zoom: 1.0, reach: 8.0 };
+    let depth = undo_depth(&documents);
+    let outcome = builder.pointer(Phase::Down, inside, Modifiers::SHIFT, &none, &mut documents, &mut session).unwrap();
+    assert_eq!(outcome.notice, Some(Msg::new("app.fillAdded")));
+    assert_eq!(undo_depth(&documents), depth + 1, "a fill is one history entry");
+    let made = fills(&documents);
+    assert_eq!(made.len(), 1);
+    let mut ids = made[0].get("segment_ids").and_then(Value::numbers).unwrap();
+    ids.sort_by(f64::total_cmp);
+    assert_eq!(ids, [0.0, 11.0, 12.0, 13.0, 14.0], "the square's joints, the origin among them");
+    builder.refresh(&documents);
+    assert!(builder.model().tree.fills.first().is_some_and(|fill| fill.selected), "the new fill is selected");
+
+    // A press on the fill picks it and adds nothing; outside every outline it says so.
+    builder.event(Event::Cancel, &mut documents, &mut session).unwrap();
+    builder.pointer(Phase::Down, inside, Modifiers::NONE, &none, &mut documents, &mut session).unwrap();
+    assert_eq!((fills(&documents).len(), undo_depth(&documents)), (1, depth + 1));
+    let missed = builder.pointer(Phase::Down, [o[0] - 400.0, o[1] - 400.0], Modifiers::SHIFT, &none, &mut documents, &mut session).unwrap_err();
+    assert_eq!(missed.key, "app.noClosedRegionHereCloseTheOutlineAt");
+
+    // Delete with the fill selected deletes the fill.
+    builder.event(Event::SelectFill(0), &mut documents, &mut session).unwrap();
+    builder.run(CommandId::DeleteSingleSegment, false, &mut documents, &mut session).unwrap();
+    assert_eq!((fills(&documents).len(), undo_depth(&documents)), (0, depth + 2));
+}
+
+#[test]
+fn on_a_phone_a_tap_inside_a_closed_outline_with_the_polygon_tool_fills_it() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    square(&mut documents);
+    builder.refresh(&documents);
+    builder.event(Event::Tool(Tool::Polygon), &mut documents, &mut session).unwrap();
+    let o = origin(&mut documents);
+    let none = Shown { uid: Some(1), joints: Vec::new(), zoom: 1.0, reach: 24.0 };
+    builder.pointer(Phase::Down, [o[0] + 30.0, o[1] + 60.0], Modifiers::NONE, &none, &mut documents, &mut session).unwrap();
+    assert_eq!(fills(&documents).len(), 1, "no Shift needed where no joint is under the finger");
+    let refused = builder.pointer(Phase::Down, [o[0] - 400.0, o[1]], Modifiers::NONE, &none, &mut documents, &mut session).unwrap_err();
+    assert_eq!(refused.key, "app.chooseAFigureJointToBeginAPolygon", "outside every outline it is today's message");
+}
+
+#[test]
+fn several_parts_selected_together_are_deleted_together() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    builder.event(Event::Select { index: 1, toggle: false }, &mut documents, &mut session).unwrap();
+    builder.event(Event::Select { index: 9, toggle: true }, &mut documents, &mut session).unwrap();
+    builder.refresh(&documents);
+    assert_eq!(builder.model().selected_parts.len(), 2);
+    assert!(builder.branch(), "Properties' style edits reach every part selected");
+    let depth = undo_depth(&documents);
+    builder.run(CommandId::DeleteSingleSegment, false, &mut documents, &mut session).unwrap();
+    assert_eq!((segments(&documents), undo_depth(&documents)), (8, depth + 1), "both parts, one entry");
+}
+
+#[test]
+fn a_long_press_in_build_selects_what_is_under_it_and_names_it_for_the_menu() {
+    use crate::actions::Pressed;
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    let shown = shown(10);
+    assert_eq!(builder.menu_target([480.0 + 120.0, 281.0], &shown, &mut documents, &mut session).unwrap(), Pressed::Joint { uid: 1, joint: 2 });
+    assert_eq!(documents.active().unwrap().selection().unwrap().joint, 2, "the joint pressed is selected");
+    assert!(matches!(builder.menu_target([480.0 + 140.0, 280.0], &shown, &mut documents, &mut session).unwrap(), Pressed::Part { uid: 1, .. }), "between two joints: a part");
+    builder.event(Event::Select { index: 5, toggle: true }, &mut documents, &mut session).unwrap();
+    assert_eq!(builder.menu_target([480.0 + 240.0, 281.0], &shown, &mut documents, &mut session).unwrap(), Pressed::Several, "a part of several selected keeps them");
+    assert_eq!(builder.menu_target([480.0, 900.0], &shown, &mut documents, &mut session).unwrap(), Pressed::Empty);
+}
+
+#[test]
+fn build_s_menus_follow_today_s_rows_and_the_whole_branch() {
+    use crate::actions::Pressed;
+    use crate::commands::Command;
+    let mut core = crate::app::Core::new(documents());
+    let id = core.documents.active().unwrap().id();
+    answers::call(&mut core.documents, id, "select", &[Value::Num(1.0), Value::Num(2.0), Value::object(Obj::new())], &mut answers::Session::default()).unwrap();
+    core.dispatch(Command::Build(Event::Enter));
+    core.refresh();
+    let part = core.actions_for(Pressed::Joint { uid: 1, joint: 2 });
+    let ids: Vec<CommandId> = part.iter().map(|action| action.id).collect();
+    assert_eq!(ids.first(), Some(&CommandId::SplitSegment));
+    assert_eq!(ids.last(), Some(&CommandId::DeleteSingleSegment), "what removes something is last");
+    assert!(ids.contains(&CommandId::RigConnect) && ids.contains(&CommandId::RigTest) && ids.contains(&CommandId::OriginSegment));
+    assert_eq!(part.iter().find(|a| a.id == CommandId::SplitSegment).unwrap().label, "builderContextMenu.split");
+    assert!(!part.iter().find(|a| a.id == CommandId::PasteBuilderAppearance).unwrap().enabled, "nothing copied yet");
+    assert!(part.iter().find(|a| a.id == CommandId::DeleteSingleSegment).unwrap().enabled);
+    core.dispatch(Command::Run(CommandId::ToggleBuilderBranch));
+    core.refresh();
+    let branch = core.actions_for(Pressed::Joint { uid: 1, joint: 2 });
+    assert_eq!(branch.iter().find(|a| a.id == CommandId::SplitSegment).unwrap().label, "builderContextMenu.splitBranchParts");
+    assert!(!branch.iter().any(|a| a.id == CommandId::DuplicateSegment) && branch.iter().filter(|a| a.id == CommandId::DuplicateBranch).count() == 1, "the branch's rows, once each");
+    let fill: Vec<(CommandId, &str, bool)> = core.actions_for(Pressed::Fill { uid: 1, index: 0 }).iter().map(|a| (a.id, a.label, a.enabled)).collect();
+    assert_eq!(fill, [(CommandId::SegmentOrderFront, "builderContextMenu.bringFillToFront", true), (CommandId::SegmentOrderBack, "builderContextMenu.sendFillToBack", true), (CommandId::DeleteSingleSegment, "builderContextMenu.deleteFill", true)]);
+    let canvas: Vec<CommandId> = core.actions_for(Pressed::Empty).iter().map(|a| a.id).collect();
+    assert_eq!(canvas[..4], [CommandId::ToolLine, CommandId::ToolCircle, CommandId::ToolPolygon, CommandId::ToolRig]);
+}
+
+#[test]
+fn a_right_drag_with_edit_joints_bends_the_joint_in_one_entry() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    let shown = shown(10);
+    let bend = |documents: &Documents| documents.active().unwrap().frame_records().unwrap().get("objects").unwrap().item(0).unwrap().get("bends").and_then(|b| b.item(2)).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let (depth, before) = (undo_depth(&documents), bend(&documents));
+    builder.press_bend([480.0 + 120.0, 280.0], &shown, &mut documents, &mut session).unwrap();
+    assert!(builder.dragging());
+    let still = builder.pointer(Phase::Move, [480.0 + 121.0, 281.0], Modifiers::NONE, &shown, &mut documents, &mut session).unwrap();
+    assert_eq!(still.picture, Picture::Keep, "nothing bends before the pointer travels 4 points");
+    let moved = builder.pointer(Phase::Move, [480.0 + 110.0, 320.0], Modifiers::NONE, &shown, &mut documents, &mut session).unwrap();
+    assert_eq!(moved.picture, Picture::Session);
+    let released = builder.pointer(Phase::Up, [480.0 + 110.0, 320.0], Modifiers::NONE, &shown, &mut documents, &mut session).unwrap();
+    assert_eq!(released.picture, Picture::Release);
+    assert_eq!(undo_depth(&documents), depth + 1, "the bend is one history entry");
+    assert_ne!(bend(&documents), before, "the upper arm bent");
+}
+
+fn figure_count(documents: &Documents) -> usize {
+    documents.active().unwrap().records().unwrap().get("figure_types").and_then(Value::array_len).unwrap()
+}
+
+/// Edit joints' line from the fourth part's end: one new part.
+fn add_line(builder: &mut Builder, documents: &mut Documents, session: &mut answers::Session) {
+    builder.event(Event::Tool(Tool::Line), documents, session).unwrap();
+    let shown = shown(10);
+    builder.pointer(Phase::Down, [480.0 + 160.0 + 3.0, 282.0], Modifiers::NONE, &shown, documents, session).unwrap();
+    builder.pointer(Phase::Move, [640.0, 380.0], Modifiers::ALT, &shown, documents, session).unwrap();
+    builder.pointer(Phase::Up, [640.0, 380.0], Modifiers::ALT, &shown, documents, session).unwrap();
+}
+
+#[test]
+fn import_as_new_figure_keeps_the_original_and_adds_the_edited_one_beside_it() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    add_line(&mut builder, &mut documents, &mut session);
+    assert_eq!(segments(&documents), 11);
+    let figures = figure_count(&documents);
+    builder.event(Event::RequestExit, &mut documents, &mut session).unwrap();
+    builder.refresh(&documents);
+    assert_eq!(builder.model().question.as_ref().map(|question| question.mode), Some(Mode::Edit), "an edit session offers Import as new figure");
+    let outcome = builder.event(Event::Answer(Exit::ImportNew), &mut documents, &mut session).unwrap();
+    assert!(outcome.left && !builder.active());
+    assert_eq!(outcome.notice, Some(Msg::new("builderMode.importedAsANewFigure")));
+    assert_eq!(segments(&documents), 10, "the original definition is as it was");
+    assert_eq!(figure_count(&documents), figures);
+    // The edited figure is imported on the document's worker, beside the original.
+    let (method, args) = outcome.call.expect("the import runs as a background command");
+    assert_eq!(method, "importFigure");
+    let edited = args[0].get("figure_types").and_then(|types| types.item(0)).expect("a figure document");
+    assert_eq!(edited.get("segments").and_then(Value::array_len), Some(11), "with the part drawn in Build");
+    let position = args[1].get("position").unwrap();
+    assert!(position.get("x").and_then(Value::as_f64).is_some_and(f64::is_finite) && position.get("y").and_then(Value::as_f64).is_some_and(f64::is_finite));
+}
+
+#[test]
+fn keep_says_the_figure_was_updated_in_both_modes() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    add_line(&mut builder, &mut documents, &mut session);
+    builder.event(Event::RequestExit, &mut documents, &mut session).unwrap();
+    let outcome = builder.event(Event::Answer(Exit::Keep), &mut documents, &mut session).unwrap();
+    assert_eq!(outcome.notice, Some(Msg::new("builderMode.figureUpdated")));
+    assert_eq!(segments(&documents), 11);
+}
+
+#[test]
+fn a_discard_puts_the_definition_back_when_the_history_lost_the_session_s_first_entries() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    add_line(&mut builder, &mut documents, &mut session);
+    // As when a full history dropped the session's entries: none of what is left to undo is the session's.
+    builder.bound.as_mut().unwrap().newest = documents.active().unwrap().view().unwrap().history.newest;
+    let depth = undo_depth(&documents);
+    builder.event(Event::RequestExit, &mut documents, &mut session).unwrap();
+    builder.event(Event::Answer(Exit::Discard), &mut documents, &mut session).unwrap();
+    assert_eq!(segments(&documents), 10, "the definition the session found is back");
+    assert_eq!(undo_depth(&documents), depth + 1, "as one entry of its own");
+}
+
+#[test]
+fn build_s_aids_are_settings_and_the_construction_background_starts_off() {
+    use crate::commands::Command;
+    use crate::settings::SettingId;
+    let mut core = crate::app::Core::new(documents());
+    let id = core.documents.active().unwrap().id();
+    answers::call(&mut core.documents, id, "select", &[Value::Num(1.0), Value::Num(-1.0), Value::object(Obj::new())], &mut answers::Session::default()).unwrap();
+    core.dispatch(Command::Build(Event::Enter));
+    core.refresh();
+    let aids = core.builder.aids();
+    assert!(aids.snap && aids.static_handles && !aids.highlight && !aids.construction, "today's defaults: {aids:?}");
+    assert_eq!(core.builder.model().construction_color, None);
+    core.dispatch(Command::Run(CommandId::ToggleBuilderSnap));
+    core.dispatch(Command::Build(Event::Toggle(Aid::Highlight)));
+    core.dispatch(Command::Run(CommandId::BuilderCanvasColor));
+    core.refresh();
+    assert_eq!(core.settings.value(SettingId::BuilderSmartSnapping), Value::Bool(false), "saved");
+    assert_eq!(core.settings.value(SettingId::BuilderHighlightSegment), Value::Bool(true));
+    assert_eq!(core.settings.value(SettingId::UseBuilderCanvasColor), Value::Bool(true));
+    let aids = core.builder.aids();
+    assert!(!aids.snap && aids.highlight && aids.construction, "{aids:?}");
+    assert_eq!(core.builder.model().construction_color, Some([255, 255, 255]), "Settings' colour, white by default");
+}
+
+#[test]
+fn a_duplicate_waits_for_the_joint_it_hangs_from() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    builder.event(Event::Select { index: 3, toggle: false }, &mut documents, &mut session).unwrap();
+    let depth = undo_depth(&documents);
+    let outcome = builder.run(CommandId::DuplicateSegment, false, &mut documents, &mut session).unwrap();
+    assert!(!outcome.edited, "nothing is copied before its place is chosen");
+    builder.refresh(&documents);
+    assert_eq!(builder.model().placing, Some(false));
+    assert_eq!(builder.model().hint.as_ref().map(|hint| (hint.title.key.as_ref(), hint.cancel)), Some(("app.chooseAParentJoint", true)));
+    let shown = shown(10);
+    let missed = builder.pointer(Phase::Down, [480.0, 900.0], Modifiers::NONE, &shown, &mut documents, &mut session).unwrap_err();
+    assert_eq!(missed.key, "app.chooseAJointOnTheSourceFigure");
+    // Hung from the right hand (index 5).
+    let outcome = builder.pointer(Phase::Down, [480.0 + 240.0, 281.0], Modifiers::NONE, &shown, &mut documents, &mut session).unwrap();
+    assert_eq!(outcome.notice, Some(Msg::new("app.segmentDuplicated")));
+    assert_eq!((segments(&documents), undo_depth(&documents)), (11, depth + 1));
+    let copy = documents.active().unwrap().records().unwrap().path(&["figure_types"]).unwrap().item(0).unwrap().get("segments").unwrap().item(10).unwrap();
+    assert_eq!(copy.get("parent_id").and_then(Value::as_f64), Some(6.0), "the copy hangs from the joint pressed");
+    assert_eq!(documents.active().unwrap().selection().unwrap().joint, 10, "and is selected");
+    builder.refresh(&documents);
+    assert_eq!(builder.model().placing, None);
+
+    // Asked again while it waits, or Escape: no copy.
+    builder.run(CommandId::DuplicateBranch, false, &mut documents, &mut session).unwrap();
+    builder.event(Event::Cancel, &mut documents, &mut session).unwrap();
+    builder.refresh(&documents);
+    assert_eq!(builder.model().placing, None);
+    assert_eq!(segments(&documents), 11);
+}

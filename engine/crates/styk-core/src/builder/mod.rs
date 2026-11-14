@@ -11,10 +11,15 @@
 //! The stage hands it the joints on show of the bound instance ([`Shown`], from the picture's handles, in document
 //! units), so a press is answered on the frame it happens with no pick worker in between.
 
+pub mod fill;
+pub mod rig;
+pub mod rig_test;
 pub mod snap;
 pub mod structure;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod rig_tests;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -110,6 +115,8 @@ pub enum Mode {
 pub enum Exit {
     /// Keep the edits (edit: "Update figure"; create: "Import into scene").
     Keep,
+    /// Edit mode only: keep the figure as it was and add the edited one beside it ("Import as new figure").
+    ImportNew,
     /// Undo everything done in the builder.
     Discard,
     /// Close the question and stay.
@@ -140,8 +147,20 @@ pub struct Aids {
 impl Default for Aids {
     fn default() -> Aids {
         // Today's defaults: snapping and static handles on, highlight and the construction colour off, the timeline hidden.
-        Aids { snap: true, branch: false, static_handles: true, highlight: false, construction: true, timeline: false }
+        Aids { snap: true, branch: false, static_handles: true, highlight: false, construction: false, timeline: false }
     }
+}
+
+/// The aids that are settings, as Settings holds them (`builderSmartSnapping`, `builderShowStaticHandles`,
+/// `builderHighlightSegment`, `useBuilderCanvasColor`), and the construction background's colour (`builderCanvasColor`).
+/// The core hands them over on every refresh; switching one switches its setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Saved {
+    pub snap: bool,
+    pub static_handles: bool,
+    pub highlight: bool,
+    pub construction: bool,
+    pub color: Option<[u8; 3]>,
 }
 
 /// A press, a move or a release on the stage, in document units.
@@ -177,10 +196,14 @@ pub enum Event {
     Rename(String),
     /// A Structure row dropped on another.
     Reparent { dragged: usize, target: usize, zone: Zone },
-    /// The chain or polygon draft: finish, cancel, remove the last point.
+    /// The chain or polygon draft: finish, cancel, remove the last point. Cancel also ends a rig pick.
     Finish,
     Cancel,
     Back,
+    /// A control of the Rig section changed (its id, as [`rig::Panel`] names it, and the new value).
+    Rig { id: Arc<str>, change: rig::Change },
+    /// Something done in the open Test rig.
+    Test(rig_test::Event),
 }
 
 /// A joint of the bound instance, as the picture on show draws it, in document units. `joint` is its place in the
@@ -229,6 +252,8 @@ pub enum Picture {
     Session,
     Release,
     Drop,
+    /// Draw the open Test rig's copy (it opened or changed).
+    Test,
 }
 
 /// What a builder event came to, for the core.
@@ -244,6 +269,11 @@ pub struct Outcome {
     pub stage_tool: Option<crate::stage::Tool>,
     /// The document changed: its frame and panels refresh.
     pub edited: bool,
+    /// Frame this extent (document units) on the stage: the Test rig's Fit.
+    pub fit: Option<([f64; 2], [f64; 2])>,
+    /// A session command that runs on the document's worker (Import as new figure's `importFigure`): the method and its
+    /// arguments.
+    pub call: Option<(String, Vec<Value>)>,
 }
 
 /// The bound session (`BuilderSession`).
@@ -259,6 +289,9 @@ struct Bound {
     newest: Option<u64>,
     /// The figure definitions that existed when a create session began: the first new one is adopted.
     known: Vec<u32>,
+    /// The definition as an edit session found it: what a discard puts back when the history no longer holds every entry
+    /// of the session (`baselineFigure`).
+    baseline: Option<Value>,
 }
 
 /// A press being dragged.
@@ -268,6 +301,8 @@ enum Gesture {
     Stroke { circle: bool, start: [f64; 2], current: [f64; 2], snapped: Option<snap::Snapped>, index: snap::Index },
     /// Edit joints: the joint follows the pointer through `editRigJoint`; `begun` once it moved.
     Rig { joint: usize, begun: bool, start: [f64; 2], origin: [f64; 2], index: snap::Index },
+    /// Edit joints with the right button: the selected joint bends through `bendJoint`; `begun` once it travelled 4 points.
+    Bend { begun: bool, start: [f64; 2] },
 }
 
 /// The chain pen's points.
@@ -284,6 +319,15 @@ struct Chain {
 struct PolygonDraft {
     handles: Vec<f64>,
     points: Vec<[f64; 2]>,
+}
+
+/// A duplicate waiting for the joint it hangs from (`state.duplicatePlacement`): the part (or branch) copied, by its handle.
+#[derive(Clone, Debug, PartialEq)]
+struct Placing {
+    uid: u32,
+    handle: f64,
+    branch: bool,
+    lineage: u64,
 }
 
 /// A copied appearance (`state.builderAppearance`): colour and thickness.
@@ -319,12 +363,46 @@ pub struct Preview {
     pub closed: bool,
 }
 
+/// What Build draws over the stage's picture, in stage points (the stage's logical pixels), for a front end to draw on
+/// top of it: the construction preview, Highlight part's guides, the rig guides, the parts selected together and the Test
+/// rig's handles. Made by [`crate::app::Core::build_overlay`] from the model and the stage's view.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    /// The chain's or polygon's points so far, joined; `closed` joins the last to the first (a polygon of three or more).
+    pub path: Vec<[f64; 2]>,
+    pub closed: bool,
+    /// The rubber band from the last point (or a line's start) to the pointer.
+    pub band: Option<[[f64; 2]; 2]>,
+    /// A circle being drawn: its centre and radius.
+    pub circle: Option<([f64; 2], f64)>,
+    /// A dot at each point of a chain or polygon.
+    pub markers: Vec<[f64; 2]>,
+    /// The new part's colour and width (stage points; 0 draws a hairline, dashed).
+    pub stroke: Option<([u8; 3], f64)>,
+    /// Where the pointer snapped and to what (`Joint`, `Midpoint`, `Align`, `Length`, today's words).
+    pub snapped: Option<([f64; 2], &'static str)>,
+    /// Highlight part (F12): a guide over the selected part or its branch, each from its parent's joint to its own.
+    pub highlight: Vec<[[f64; 2]; 2]>,
+    /// The selected connector's anchor A, its sliding joint and its anchor B (dashed, A and B labelled).
+    pub connector: Option<[[f64; 2]; 3]>,
+    /// Rings on the joints a legacy follow is driven by.
+    pub rings: Vec<[f64; 2]>,
+    /// The parts the selected part's Smart Stretch drives (a translucent line each).
+    pub driven: Vec<[[f64; 2]; 2]>,
+    /// The joints of every part selected together, beyond the one the stage marks.
+    pub selected: Vec<[f64; 2]>,
+    /// The Test rig's handles, the selected one marked.
+    pub test: Vec<([f64; 2], bool)>,
+}
+
 /// The stage header's message while a tool or draft is active (`modeMessage`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hint {
     pub icon: &'static str,
     pub title: Msg,
     pub message: Msg,
+    /// The mode has a Cancel beside its message (a rig pick, a placement): it sends [`Event::Cancel`].
+    pub cancel: bool,
 }
 
 /// The chain or polygon draft's controls in the stage header: a count, Finish and Cancel.
@@ -365,6 +443,18 @@ pub struct Model {
     /// The selected part, if one.
     pub selected: Option<usize>,
     pub can_paste: bool,
+    /// The rig pick that is open: the next press on a joint answers it.
+    pub pick: Option<rig::Pick>,
+    /// The selected part's rig, for the Rig section of Build's Properties.
+    pub rig: Option<Arc<rig::Panel>>,
+    /// The selected part's connector and Smart Stretch guides, as joints of the definition.
+    pub guides: rig::Guides,
+    /// The open Test rig.
+    pub test: Option<Arc<rig_test::Model>>,
+    /// A duplicate waits for the joint it hangs from: `Some(true)` for a whole branch.
+    pub placing: Option<bool>,
+    /// The construction background the stage shows while building (`builderBackgroundColor`): the colour, when the aid is on.
+    pub construction_color: Option<[u8; 3]>,
 }
 
 /// Everything the model was built from: when none of it changed, it is not built again.
@@ -394,6 +484,14 @@ pub struct Builder {
     chain: Option<Chain>,
     polygon: Option<PolygonDraft>,
     question: Option<Mode>,
+    /// The rig pick that is open (`state.rigAnchorPick`).
+    pick: Option<rig::Picking>,
+    /// The open Test rig.
+    test: Option<rig_test::RigTest>,
+    /// A duplicate waiting for its parent joint.
+    placing: Option<Placing>,
+    /// The construction background's colour (Settings').
+    color: Option<[u8; 3]>,
     /// The figure as the last model saw it: its name, tree and the bound instance's scale.
     tree: Tree,
     /// The parts selected together, by their place in the definition.
@@ -401,6 +499,9 @@ pub struct Builder {
     name: String,
     scale: f64,
     parents: Vec<Option<usize>>,
+    /// The selected part's rig section and guides, as the last model saw them.
+    rig: Option<Arc<rig::Panel>>,
+    guides: rig::Guides,
     key: Key,
     model: Arc<Model>,
     version: u64,
@@ -468,9 +569,10 @@ impl Builder {
     pub fn aids(&self) -> Aids {
         self.aids
     }
-    /// The whole-branch scope Properties' style edits follow.
+    /// The scope Properties' style edits follow: the whole branch, or every part selected together (`usesBuilderBranch() ||
+    /// editor.selectedSegmentIds.size > 1`).
     pub fn branch(&self) -> bool {
-        self.bound.is_some() && self.aids.branch
+        self.bound.is_some() && (self.aids.branch || self.parts.len() > 1)
     }
     pub fn model(&self) -> &Arc<Model> {
         &self.model
@@ -509,9 +611,13 @@ impl Builder {
         }
         parts.into_iter().map(|part| (part as i32, self.parents[part].map_or(-1, |parent| parent as i32))).collect()
     }
-    /// Whether a press on the stage is the builder's (a construction tool, or a draft open).
+    /// Whether a press on the stage is the builder's (a construction tool, a draft or a rig pick open).
     pub fn takes_pointer(&self) -> bool {
-        self.bound.is_some() && (self.tool.constructs() || self.chain.is_some() || self.polygon.is_some())
+        self.bound.is_some() && (self.tool.constructs() || self.chain.is_some() || self.polygon.is_some() || self.pick.is_some() || self.placing.is_some())
+    }
+    /// A rig pick or a duplicate placement waits for a press: Escape and the hint's Cancel end it.
+    pub fn waiting(&self) -> bool {
+        self.pick.is_some() || self.placing.is_some()
     }
     /// Whether a drag is under way (the stage's tool switches wait for it).
     pub fn dragging(&self) -> bool {
@@ -553,11 +659,7 @@ impl Builder {
                 self.selected_fill = None;
                 self.call(documents, "selectBranch", &[Value::Num(f64::from(uid)), Value::Num(index as f64)], session)?;
             }
-            Event::SelectFill(index) => {
-                let uid = self.instance(documents)?;
-                self.call(documents, "selectPolygon", &[Value::Num(f64::from(uid)), Value::Num(index as f64)], session)?;
-                self.selected_fill = Some(index);
-            }
+            Event::SelectFill(index) => self.choose_fill(index as u32, documents, session)?,
             Event::Fold(index) => {
                 if let Some(row) = self.tree.rows.iter().find(|row| row.index == index) {
                     let id = row.id.to_bits();
@@ -587,7 +689,18 @@ impl Builder {
                 if self.chain.is_some() { self.finish_chain(documents, session, &mut outcome)?; }
                 else if self.polygon.is_some() { self.finish_polygon(documents, session, &mut outcome)?; }
             }
-            Event::Cancel => self.cancel_drafts(),
+            Event::Cancel => { self.cancel_drafts(); self.pick = None; self.placing = None; }
+            Event::Rig { id, change } => {
+                if self.rig_change(&id, change, documents, session)? { outcome.edited = true; }
+            }
+            Event::Test(event) => {
+                let Some(test) = &mut self.test else { return Ok(outcome) };
+                match event {
+                    rig_test::Event::Close => { self.test = None; outcome.picture = Picture::Drop; }
+                    rig_test::Event::Fit => outcome.fit = test.extent(),
+                    other => if test.event(other)? { outcome.picture = Picture::Test; },
+                }
+            }
             Event::Back => {
                 if let Some(chain) = &mut self.chain {
                     if chain.points.len() > 1 { chain.points.pop(); } else { self.chain = None; }
@@ -600,6 +713,13 @@ impl Builder {
         }
         self.dirty();
         Ok(outcome)
+    }
+
+    /// The aids that are settings, as Settings holds them now.
+    pub fn set_saved(&mut self, saved: Saved) {
+        let aids = &mut self.aids;
+        (aids.snap, aids.static_handles, aids.highlight, aids.construction) = (saved.snap, saved.static_handles, saved.highlight, saved.construction);
+        self.color = saved.color;
     }
 
     fn toggle(&mut self, aid: Aid) {
@@ -651,9 +771,10 @@ impl Builder {
             let plain = figure.get("movieclip").is_none_or(|clip| !clip.truthy()) && figure.path(&["_styk", "drawing"]).is_none();
             plain.then_some((*uid, type_id))
         });
+        let baseline = editable.and_then(|(_, type_id)| definition(records, type_id));
         self.bound = Some(match editable {
-            Some((uid, type_id)) => Bound { document: id, lineage, mode: Mode::Edit, type_id: Some(type_id), uid: Some(uid), undo, newest, known },
-            None => Bound { document: id, lineage, mode: Mode::Create, type_id: None, uid: None, undo, newest, known },
+            Some((uid, type_id)) => Bound { document: id, lineage, mode: Mode::Edit, type_id: Some(type_id), uid: Some(uid), undo, newest, known, baseline },
+            None => Bound { document: id, lineage, mode: Mode::Create, type_id: None, uid: None, undo, newest, known, baseline: None },
         });
         let edit = editable.is_some();
         if !edit && selected.is_some() {
@@ -700,21 +821,18 @@ impl Builder {
         let Some(bound) = self.bound.clone() else { return Ok(()) };
         match answer {
             Exit::KeepEditing => return Ok(()),
-            Exit::Keep => {
-                outcome.notice = Some(Msg::new(if bound.mode == Mode::Edit { "builderMode.figureUpdated" } else { "builderMode.addTheFigureToTheCurrentFrame" }));
-                if bound.mode == Mode::Create { outcome.notice = None; }
+            // Today's status for both "Update figure" and "Import into scene".
+            Exit::Keep => outcome.notice = Some(Msg::new("builderMode.figureUpdated")),
+            Exit::ImportNew if bound.mode == Mode::Edit => {
+                // The import runs on the document's worker (`importFigure` is a background command); it selects what it adds.
+                outcome.call = Some(self.import_new(&bound, documents, session)?);
+                outcome.edited = true;
+                outcome.notice = Some(Msg::new("builderMode.importedAsANewFigure"));
             }
+            Exit::ImportNew => return Ok(()),
             Exit::Discard => {
-                // Undo every entry recorded since the session began; they move to the redo stack, so a discard can be
-                // taken back. The history has a ceiling: at most as many steps as it held more than at the start.
-                let steps = documents.get(bound.document).and_then(|document| document.view().ok()).map_or(0, |view| view.history.undo.saturating_sub(bound.undo));
-                for _ in 0..steps {
-                    match documents.undo(bound.document) {
-                        Ok(answer) => { session.take(answer)?; }
-                        Err(error) => return Err(Msg::owned(error.message_key().to_owned())),
-                    }
-                }
-                outcome.edited = steps > 0;
+                outcome.edited = self.undo_session(&bound, documents, session)? > 0;
+                outcome.edited |= self.repair_discard(&bound, documents, session)?;
                 outcome.notice = Some(Msg::new("builderMode.builderChangesDiscarded"));
             }
         }
@@ -722,11 +840,80 @@ impl Builder {
         Ok(())
     }
 
+    /// `undoSession`: undoes every entry recorded since the session began (the newest entry's revision says whether it is
+    /// the session's: a full history drops its oldest entries, so its depth does not). They move to the redo stack, so a
+    /// discard can be taken back. Answers how many were undone.
+    fn undo_session(&self, bound: &Bound, documents: &mut Documents, session: &mut answers::Session) -> Result<usize, Msg> {
+        let start = bound.newest.unwrap_or(0);
+        let mut steps = 0;
+        loop {
+            let marks = documents.get(bound.document).and_then(|document| document.view().ok()).map(|view| (view.history.undo, view.history.newest));
+            let Some((depth, Some(newest))) = marks else { break };
+            if depth == 0 || newest <= start { break; }
+            match documents.undo(bound.document) {
+                Ok(answer) => { session.take(answer)?; }
+                Err(error) => return Err(Msg::owned(error.message_key().to_owned())),
+            }
+            steps += 1;
+            // A history that stops moving ends the walk.
+            let after = documents.get(bound.document).and_then(|document| document.view().ok()).map(|view| (view.history.undo, view.history.newest));
+            if after == Some((depth, Some(newest))) { break; }
+        }
+        Ok(steps)
+    }
+
+    /// `_repairDiscard`: when the history dropped early entries of the session, what undoing left is put back as one entry of
+    /// the engine: the definition as the session found it (edit), or the figure the session created removed (create).
+    fn repair_discard(&self, bound: &Bound, documents: &mut Documents, session: &mut answers::Session) -> Result<bool, Msg> {
+        let Some(type_id) = bound.type_id else { return Ok(false) };
+        let current = documents.get(bound.document).and_then(|document| document.records().ok()).and_then(|records| definition(records, type_id));
+        let label = |key: &'static str| object(&[("label", Value::str(&crate::i18n::english(&Msg::new(key)))), ("labelKey", Value::str(key))]);
+        match bound.mode {
+            Mode::Edit => {
+                let Some(baseline) = &bound.baseline else { return Ok(false) };
+                if current.as_ref().is_none_or(|current| current.same_data(baseline)) { return Ok(false); }
+                answers::call(documents, bound.document, "replaceFigureDefinition", &[Value::Num(f64::from(type_id)), baseline.clone(), label("builderSession.discardFigureEdits")], session)?;
+            }
+            Mode::Create => {
+                if current.is_none() { return Ok(false); }
+                answers::call(documents, bound.document, "discardNewFigure", &[Value::Num(f64::from(type_id)), label("builderSession.discardNewFigure")], session)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// `_resolveImportNew`: the edited figure as its instance shows it (pose, paint, rig) is captured and the session undone;
+    /// answers the `importFigure` call that adds the capture beside the original (24 units down and right of it, else at the
+    /// canvas's middle).
+    fn import_new(&self, bound: &Bound, documents: &mut Documents, session: &mut answers::Session) -> Result<(String, Vec<Value>), Msg> {
+        let gone = || Msg::new("errors.builderSession.theEditedFigureNoLongerExists");
+        let type_id = bound.type_id.ok_or_else(gone)?;
+        let segments = documents.get(bound.document).and_then(|document| document.records().ok()).and_then(|records| definition(records, type_id))
+            .and_then(|figure| figure.get("segments").and_then(Value::array_len)).unwrap_or(0);
+        let uid = bound.uid.ok_or_else(gone)?;
+        if segments == 0 { return Err(gone()); }
+        let edited = documents.figure_document(bound.document, uid).map_err(|_| gone())?;
+        self.undo_session(bound, documents, session)?;
+        let document = documents.get(bound.document).ok_or_else(gone)?;
+        let frame = document.frame_records().ok();
+        let source = frame.as_ref().and_then(|frame| object_of(frame, uid).or_else(|| frame.get("objects").and_then(Value::elements)?.iter()
+            .find(|object| number(object.get("figure_type_id")) == Some(f64::from(type_id)))));
+        let records = document.records().map_err(|_| gone())?;
+        let position = match source.and_then(|object| Some((number(object.get("root_x"))?, number(object.get("root_y"))?))) {
+            Some((x, y)) => point([x + 24.0, y + 24.0]),
+            None => point([number(records.get("canvas_width")).unwrap_or(0.0) / 2.0, number(records.get("canvas_height")).unwrap_or(0.0) / 2.0]),
+        };
+        Ok(("importFigure".to_string(), vec![edited, object(&[("position", position)])]))
+    }
+
     /// `leave`: the drafts end, the tool returns, the workspace goes back to Animate.
     fn leave(&mut self, outcome: &mut Outcome) {
         self.bound = None;
         self.gesture = None;
         self.cancel_drafts();
+        self.pick = None;
+        self.placing = None;
+        if self.test.take().is_some() { outcome.picture = Picture::Drop; }
         self.question = None;
         self.selected_fill = None;
         self.aids.branch = false;
@@ -779,6 +966,7 @@ impl Builder {
         let mut outcome = Outcome::default();
         let branch = self.aids.branch || shift;
         let joint = documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
+        let selected_ids = documents.active().map(|document| document.selected_segment_ids()).unwrap_or_default();
         let need_joint = || if joint < 0 { Err(Msg::new("app.selectASegmentOrBranchToDelete")) } else { Ok(()) };
         let edit = |builder: &Self, documents: &mut Documents, session: &mut answers::Session, method: &str, args: &[Value]| -> Result<(), Msg> {
             builder.instance(documents)?;
@@ -797,9 +985,21 @@ impl Builder {
             C::FinishPolygon => return self.event(Event::Finish, documents, session),
             C::SplitSegment => { need_joint()?; edit(self, documents, session, "splitBuilderSegments", &[object(&[("branch", Value::Bool(branch)), ("fraction", Value::Num(0.5))])])?; }
             C::UnsplitSegment => { need_joint()?; edit(self, documents, session, "unsplitSegment", &[])?; }
+            // Delete with a fill selected deletes the fill (`delete` in Build).
+            C::DeleteSingleSegment | C::DeleteSegment if self.selected_fill.is_some() => {
+                let index = self.selected_fill.unwrap_or_default();
+                edit(self, documents, session, "removePolygon", &[Value::Num(index as f64)])?;
+            }
             C::DeleteSingleSegment if branch => return self.run(C::DeleteSegment, false, documents, session),
+            // Several parts selected together go together (`delete-single-segment` with more than one selected).
+            C::DeleteSingleSegment if selected_ids.len() > 1 => { need_joint()?; edit(self, documents, session, "deleteSegment", &[object(&[("handleIds", Value::array(selected_ids.clone())), ("branch", Value::Bool(false))])])?; }
             C::DeleteSingleSegment => { need_joint()?; edit(self, documents, session, "deleteSingleSegment", &[])?; }
-            C::DeleteSegment => { need_joint()?; edit(self, documents, session, "deleteSegment", &[object(&[("branch", Value::Bool(true))])])?; }
+            C::DeleteSegment => {
+                need_joint()?;
+                let mut options = vec![("branch", Value::Bool(true))];
+                if !selected_ids.is_empty() { options.push(("handleIds", Value::array(selected_ids.clone()))); }
+                edit(self, documents, session, "deleteSegment", &[object(&options)])?;
+            }
             C::MirrorSegment | C::MirrorSegmentVertical | C::MirrorBranch | C::MirrorBranchVertical => {
                 need_joint()?;
                 let axis = Value::str(if matches!(id, C::MirrorSegmentVertical | C::MirrorBranchVertical) { "vertical" } else { "horizontal" });
@@ -808,11 +1008,20 @@ impl Builder {
             }
             C::OriginSegment => { need_joint()?; edit(self, documents, session, "setOrigin", &[])?; }
             C::DuplicateSegment | C::DuplicateBranch => {
-                // Today's placement step (a copy following the pointer to a parent joint) is not built: the copy hangs
-                // from the source's own parent, as `duplicateSegment` places it by default.
+                // `beginDuplicatePlacement`: the copy waits for the joint it hangs from (the next press on the figure); asked
+                // again while it waits, it is cancelled.
+                if self.placing.take().is_some() { self.dirty(); return Ok(outcome); }
                 need_joint()?;
-                let method = if branch || id == C::DuplicateBranch { "duplicateSegmentBranch" } else { "duplicateSegment" };
-                edit(self, documents, session, method, &[object(&[])])?;
+                let uid = self.instance(documents)?;
+                let handle = self.segment_id(documents, joint as usize);
+                let lineage = documents.active().map_or(0, |document| document.lineage());
+                self.cancel_drafts();
+                self.pick = None;
+                self.tool = Tool::Rig;
+                outcome.stage_tool = Some(crate::stage::Tool::Select);
+                self.placing = Some(Placing { uid, handle, branch: branch || id == C::DuplicateBranch, lineage });
+                self.dirty();
+                return Ok(outcome);
             }
             C::SegmentOrderFront | C::SegmentOrderUp | C::SegmentOrderDown | C::SegmentOrderBack => {
                 let direction = match id { C::SegmentOrderFront => "front", C::SegmentOrderUp => "up", C::SegmentOrderDown => "down", _ => "back" };
@@ -882,6 +1091,20 @@ impl Builder {
                         if let Some(Gesture::Rig { .. }) = &self.gesture { self.preview_snap(snap); }
                         outcome.picture = Picture::Session;
                     }
+                    Some(Gesture::Bend { begun, start }) => {
+                        let travelled = ((at[0] - start[0]).powi(2) + (at[1] - start[1]).powi(2)).sqrt() >= shown.radius(4.0);
+                        if !*begun && travelled {
+                            self.call(documents, "beginDrag", &[Value::str("Pose joint")], session)?;
+                            if let Some(Gesture::Bend { begun, .. }) = &mut self.gesture { *begun = true; }
+                        }
+                        if matches!(self.gesture, Some(Gesture::Bend { begun: true, .. })) {
+                            let zoom = if shown.zoom > 0.0 { shown.zoom } else { 1.0 };
+                            let stretch = modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
+                            let options = object(&[("stretch", Value::Bool(stretch)), ("isolate", Value::Bool(false)), ("snapTolerance", Value::Num(6.0 / zoom)), ("pixel", Value::Num(1.0 / zoom))]);
+                            self.call(documents, "bendJoint", &[Value::Num(at[0]), Value::Num(at[1]), options], session)?;
+                            outcome.picture = Picture::Session;
+                        }
+                    }
                     None => {
                         if let Some(chain) = &mut self.chain {
                             let last = *chain.points.last().expect("a chain has its start");
@@ -919,14 +1142,20 @@ impl Builder {
     }
 
     fn press(&mut self, at: [f64; 2], modifiers: Modifiers, shown: &Shown, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        // A rig pick or a placement answers the press before any tool.
+        if self.pick.is_some() { return self.pick_press(at, shown, documents, session, outcome); }
+        if self.placing.is_some() { return self.place(at, modifiers, shown, documents, session, outcome); }
         let selected = documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
         let uid = shown.uid.filter(|uid| Some(*uid) == self.bound_uid());
         match self.tool {
             Tool::Rig => {
                 let Some(uid) = uid else { return Ok(()) };
-                // A joint under the press, else the part whose body is under it.
+                // A joint under the press, else the part whose body is under it, else the fill under it.
                 let hit = shown.nearest(at, shown.radius(shown.reach), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown));
-                let Some(joint) = hit else { return Ok(()) };
+                let Some(joint) = hit else {
+                    if let Some(fill) = self.fill_at(documents, at) { self.choose_fill(fill, documents, session)?; }
+                    return Ok(());
+                };
                 self.selected_fill = None;
                 let toggle = modifiers.contains(Modifiers::SHIFT);
                 if toggle {
@@ -962,9 +1191,14 @@ impl Builder {
                 }
             }
             Tool::Polygon => {
+                // Shift (the dock's Add on a phone): the paint bucket.
+                if modifiers.contains(Modifiers::SHIFT) && uid.is_some() { return self.bucket(at, documents, session, outcome); }
                 let hit = uid.and(shown.nearest(at, shown.radius(shown.reach.max(10.0)), false));
                 let Some(hit) = hit else {
-                    if self.polygon.is_none() { return Err(Msg::new("app.chooseAFigureJointToBeginAPolygon")); }
+                    if self.polygon.is_none() {
+                        if uid.is_some() { return self.polygon_miss(at, documents, session, outcome); }
+                        return Err(Msg::new("app.chooseAFigureJointToBeginAPolygon"));
+                    }
                     return Ok(());
                 };
                 let id = if hit.joint < 0 { 0.0 } else { self.segment_id(documents, hit.joint as usize) };
@@ -980,6 +1214,66 @@ impl Builder {
             }
             Tool::Select | Tool::Hand => {}
         }
+        Ok(())
+    }
+
+    /// What a long press (or a right press) in Build landed on, selected as Build's menu selects it (`showContextMenu`): a
+    /// joint or a part is selected (one of several parts selected together keeps them), a fill under it is selected, else
+    /// it is the canvas. Joints first, then parts, then fills, as a press picks.
+    pub fn menu_target(&mut self, at: [f64; 2], shown: &Shown, documents: &mut Documents, session: &mut answers::Session) -> Result<crate::actions::Pressed, Msg> {
+        use crate::actions::Pressed;
+        self.dirty();
+        let Some(uid) = shown.uid.filter(|uid| Some(*uid) == self.bound_uid()) else { return Ok(Pressed::Empty) };
+        let joint = shown.nearest(at, shown.radius(shown.reach), true).map(|joint| (joint.joint as usize, true)).or_else(|| self.part_at(at, shown).map(|part| (part, false)));
+        if let Some((joint, on_joint)) = joint {
+            let ids: Vec<f64> = documents.active().map(|document| document.selected_segment_ids().iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+            if ids.len() > 1 && ids.contains(&self.segment_id(documents, joint)) { return Ok(Pressed::Several); }
+            self.selected_fill = None;
+            self.call(documents, "select", &[Value::Num(f64::from(uid)), Value::Num(joint as f64), object(&[])], session)?;
+            let joint = joint as i32;
+            return Ok(if on_joint { Pressed::Joint { uid, joint } } else { Pressed::Part { uid, joint } });
+        }
+        if let Some(index) = self.fill_at(documents, at) {
+            self.choose_fill(index, documents, session)?;
+            return Ok(Pressed::Fill { uid, index });
+        }
+        Ok(Pressed::Empty)
+    }
+
+    /// A right press (the dock's Bend on a phone) with Edit joints: the joint or part under it bends once the pointer travels
+    /// 4 points (`maybe-bend`, `bendJoint`), one history entry for the drag.
+    pub fn press_bend(&mut self, at: [f64; 2], shown: &Shown, documents: &mut Documents, session: &mut answers::Session) -> Result<Outcome, Msg> {
+        let outcome = Outcome::default();
+        if self.bound.is_none() || self.tool != Tool::Rig || self.gesture.is_some() || self.pick.is_some() || !at.iter().all(|v| v.is_finite()) { return Ok(outcome); }
+        let Some(uid) = shown.uid.filter(|uid| Some(*uid) == self.bound_uid()) else { return Ok(outcome) };
+        let Some(joint) = shown.nearest(at, shown.radius(shown.reach), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown)) else { return Ok(outcome) };
+        self.selected_fill = None;
+        self.call(documents, "select", &[Value::Num(f64::from(uid)), Value::Num(joint as f64), object(&[])], session)?;
+        self.gesture = Some(Gesture::Bend { begun: false, start: at });
+        self.dirty();
+        Ok(outcome)
+    }
+
+    /// A press while a duplicate waits: the joint of the source figure under it is the copy's parent (`duplicateSegment` with
+    /// `parentId`, the branch's parts with it; Ctrl, the dock's stretch on a phone, mirrors the copy), one history entry; the
+    /// copy is selected. A press beside every joint says so and keeps waiting.
+    fn place(&mut self, at: [f64; 2], modifiers: Modifiers, shown: &Shown, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        let Some(placing) = self.placing.clone() else { return Ok(()) };
+        if documents.active().map(|document| document.lineage()) != Some(placing.lineage) { self.placing = None; return Ok(()); }
+        let target = shown.uid.filter(|uid| *uid == placing.uid).and(shown.nearest(at, shown.radius(shown.reach.max(8.0)), false));
+        let Some(target) = target else { return Err(Msg::new("app.chooseAJointOnTheSourceFigure")) };
+        self.placing = None;
+        let segments = self.segments(documents);
+        let Some(source) = segments.iter().position(|segment| number(segment.get("segment_id")) == Some(placing.handle)) else { return Ok(()) };
+        let parent = if target.joint < 0 { 0.0 } else { self.segment_id(documents, target.joint as usize) };
+        self.call(documents, "select", &[Value::Num(f64::from(placing.uid)), Value::Num(source as f64), object(&[])], session)?;
+        let flip = modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
+        let added = self.call(documents, "duplicateSegment", &[object(&[("parentId", Value::Num(parent)), ("branch", Value::Bool(placing.branch)), ("flip", Value::Bool(flip))])], session)?;
+        if let Some(handle) = number(added.get("selectedHandleId")) && let Some(index) = self.segments(documents).iter().position(|segment| number(segment.get("segment_id")) == Some(handle)) {
+            self.call(documents, "select", &[Value::Num(f64::from(placing.uid)), Value::Num(index as f64), object(&[])], session)?;
+        }
+        outcome.edited = true;
+        outcome.notice = Some(Msg::new(if placing.branch { "app.branchDuplicated" } else { "app.segmentDuplicated" }));
         Ok(())
     }
 
@@ -1035,7 +1329,7 @@ impl Builder {
                     outcome.edited = true;
                 }
             }
-            Some(Gesture::Rig { begun, .. }) => {
+            Some(Gesture::Rig { begun, .. } | Gesture::Bend { begun, .. }) => {
                 if begun {
                     outcome.picture = Picture::Release;
                     self.call(documents, "commitDrag", &[], session)?;
@@ -1049,7 +1343,7 @@ impl Builder {
 
     /// The press ended without a release, or a call failed: the drag is undone.
     pub fn abort(&mut self, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) {
-        if let Some(Gesture::Rig { begun: true, .. }) = self.gesture.take() {
+        if let Some(Gesture::Rig { begun: true, .. } | Gesture::Bend { begun: true, .. }) = self.gesture.take() {
             let _ = self.call(documents, "cancelDrag", &[], session);
             outcome.picture = Picture::Drop;
         }
@@ -1104,12 +1398,19 @@ impl Builder {
                     self.name = figure.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
                     let segments: Vec<Value> = figure.get("segments").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
                     self.parents = structure::parents(&segments);
+                    // The rig plan's stretch sources, from the typed definition the session holds (never converted here).
+                    let type_id = self.bound.as_ref().and_then(|bound| bound.type_id);
+                    let inputs = type_id.and_then(|id| document.and_then(|document| document.figure_ready(id))).map(|typed| rig::inputs(&typed)).unwrap_or_else(|| vec![None; segments.len()]);
+                    self.rig = selected.and_then(|joint| rig::panel(&segments, joint, &inputs, false)).map(Arc::new);
+                    self.guides = selected.map(|joint| rig::guides(&segments, &self.parents, joint, &inputs)).unwrap_or_default();
                 }
                 None => {
                     self.tree = Tree::default();
                     self.parts.clear();
                     self.name.clear();
                     self.parents.clear();
+                    self.rig = None;
+                    self.guides = rig::Guides::default();
                 }
             }
             self.scale = self.bound_uid().and_then(|uid| document.and_then(|document| document.frame_records_ready()).and_then(|frame| object_of(&frame, uid)))
@@ -1125,12 +1426,15 @@ impl Builder {
     fn preview_changed(&self) -> bool {
         // The gesture's and drafts' preview is rebuilt every refresh while one is open: they move with the pointer.
         self.gesture.is_some() || self.chain.is_some() || self.polygon.is_some() || self.question.is_some() != self.model.question.is_some()
+            || self.pick.as_ref().map(|pick| pick.pick) != self.model.pick || self.placing.as_ref().map(|placing| placing.branch) != self.model.placing
+            || self.test.as_ref().map(|test| Arc::as_ptr(test.model())) != self.model.test.as_ref().map(Arc::as_ptr)
             || self.tool != self.model.tool || self.aids != self.model.aids || self.rig_mode != self.model.rig_mode || self.appearance.is_some() != self.model.can_paste
     }
 
     fn build(&self, selected: Option<usize>, documents: &Documents) -> Model {
         let Some(bound) = &self.bound else {
-            return Model { tool: self.tool, rig_mode: self.rig_mode, aids: self.aids, ..Model::default() };
+            // Test rig opens outside Build too (the figure's ⋯ menu).
+            return Model { tool: self.tool, rig_mode: self.rig_mode, aids: self.aids, test: self.test.as_ref().map(|test| test.model().clone()), ..Model::default() };
         };
         let started = bound.type_id.is_some();
         let empty = if !started {
@@ -1138,19 +1442,26 @@ impl Builder {
         } else if bound.uid.is_none() {
             Some(Msg::new("builderOutliner.noInstanceInThisFrame"))
         } else { None };
-        let hint = match self.tool {
+        // `modeMessage`: an open pick first, then the tool's.
+        let hint = if let Some(pick) = &self.pick {
+            let (title, message) = pick.pick.hint();
+            Some(Hint { icon: "link", title, message, cancel: true })
+        } else if self.placing.is_some() {
+            Some(Hint { icon: "duplicate", title: Msg::new("app.chooseAParentJoint"), message: Msg::new("app.forTheCopy"), cancel: true })
+        } else { match self.tool {
             Tool::Line | Tool::Circle => {
                 let circle = self.tool == Tool::Circle;
                 Some(Hint {
                     icon: if circle { "circle" } else { "line" },
                     title: Msg::new(if started { "app.dragFromAJoint" } else { "app.dragOnTheCanvas" }),
                     message: Msg::new(match (started, circle) { (true, false) => "app.toAddALine", (true, true) => "app.toAddACircle", (false, false) => "app.toDrawTheFigureSFirstLine", (false, true) => "app.toDrawTheFigureSFirstCircle" }),
+                    cancel: false,
                 })
             }
-            Tool::Chain => Some(Hint { icon: "builder-chain", title: Msg::new("app.clickToAddPoints"), message: Msg::new("app.enterFinishesBackspaceRemovesTheLast") }),
-            Tool::Polygon => Some(Hint { icon: "polygon", title: Msg::new("app.clickJointsToTrace"), message: Msg::new("app.shiftClickAnAreaToFillEnterFinishes") }),
+            Tool::Chain => Some(Hint { icon: "builder-chain", title: Msg::new("app.clickToAddPoints"), message: Msg::new("app.enterFinishesBackspaceRemovesTheLast"), cancel: false }),
+            Tool::Polygon => Some(Hint { icon: "polygon", title: Msg::new("app.clickJointsToTrace"), message: Msg::new("app.shiftClickAnAreaToFillEnterFinishes"), cancel: false }),
             _ => None,
-        };
+        } };
         let draft = if let Some(chain) = &self.chain {
             Some(Draft { polygon: false, count: Msg::new("builderConstruction.links").with("value", chain.points.len().saturating_sub(1)), can_finish: chain.points.len() >= 2 })
         } else {
@@ -1172,6 +1483,12 @@ impl Builder {
             selected_parts: self.parts.clone(),
             selected,
             can_paste: self.appearance.is_some(),
+            pick: self.pick.as_ref().map(|pick| pick.pick),
+            rig: self.rig.clone(),
+            guides: self.guides.clone(),
+            test: self.test.as_ref().map(|test| test.model().clone()),
+            construction_color: self.color.filter(|_| self.aids.construction),
+            placing: self.placing.as_ref().map(|placing| placing.branch),
         }
     }
 
@@ -1198,7 +1515,7 @@ impl Builder {
                 preview.stroke = Some(self.stroke(documents));
                 preview.snapped = *snapped;
             }
-            Some(Gesture::Rig { .. }) | None => {}
+            Some(Gesture::Rig { .. } | Gesture::Bend { .. }) | None => {}
         }
         if let Some(chain) = &self.chain {
             preview.path = chain.points.clone();

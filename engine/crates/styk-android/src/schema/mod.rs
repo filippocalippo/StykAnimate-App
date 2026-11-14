@@ -30,6 +30,7 @@
 //! | 9     | `stage`      | `stage`    | the stage's view; pointers, touch, pinch, the modifier dock  |
 //! | 10    | `lifecycle`  | —          | the app in the background, memory pressure                   |
 //! | 11–19 | reserved     |            | Draw 11, Build 12, Export 13, Import 14, Home 15, Settings 16, Text 17, Sound 18, Effects 19 |
+//! | 12    | `build`      | `build`    | Build: Structure, tools, aids, the overlay, the rig, the menu, Test rig |
 //! | 15    | `home`       | `home`     | Home's project list: scopes, search, cards; arranging it     |
 //! | 16    | `settings`   | `settings` | the front-end preferences; setting any setting               |
 //! | 20    | `editor`     | `editor`   | the editor's chrome: Undo and Redo, the gesture label, the frame box |
@@ -41,6 +42,7 @@
 //! in the record. A section is one buffer whose root record starts at offset 0; the core publishes each section anew only
 //! when its bytes changed. A message is one record Kotlin sends, preceded by its code and length ([`MESSAGE_HEADER`]).
 
+pub mod build;
 pub mod core;
 pub mod dialogs;
 pub mod documents;
@@ -71,6 +73,7 @@ pub const PARTS: &[&Part] = &[
     &jobs::PART,
     &stage::PART,
     &lifecycle::PART,
+    &build::PART,
     &home::PART,
     &settings::PART,
     &editor::PART,

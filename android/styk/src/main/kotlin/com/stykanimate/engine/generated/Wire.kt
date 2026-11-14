@@ -8,7 +8,7 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = -5824289313644988735L
+    const val SCHEMA_HASH: Long = 1302640690268023803L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
     const val SECTION_COUNT = 26
@@ -137,6 +137,8 @@ class Facts internal constructor(
     val jobs: Jobs,
     /** The stage's view; what fingers, pens and the mouse do on it. */
     val stage: Stage,
+    /** Build: making and changing a figure's parts, its rig and its fills. The workspace switch (the core part's `Workspace` 2) opens it on the selected figure (edit) or on the next figure drawn (create); switching away, or Done, leaves at once when nothing changed, else `question` asks. Everything a Build screen shows is here; its commands (split, delete, the rig's Connect, Test rig, the aids) run by id through the registry part's `Run`. */
+    val build: Build,
     /** Home: the project list as Home shows it (scopes with counts, search, order, each project's card) and arranging it (pins, folders, removing from the list). */
     val home: Home,
     /** Settings: the page (its sections and a section's rows, or a search's), the front-end preferences an interface keeps through the core (the hand, the bar, quick tools, gestures, haptics, hints), and setting any setting. */
@@ -157,7 +159,7 @@ class Facts internal constructor(
     companion object {
         /** Before the core published anything. */
         @JvmField
-        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Home.EMPTY, Settings.EMPTY, Editor.EMPTY, Strip.EMPTY, Tools.EMPTY)
+        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Build.EMPTY, Home.EMPTY, Settings.EMPTY, Editor.EMPTY, Strip.EMPTY, Tools.EMPTY)
     }
 }
 
@@ -186,6 +188,7 @@ class FactsDecoder {
             if (changed.getOrNull(7) != null) Dialogs.decode(buffers[7]) else old.dialogs,
             if (changed.getOrNull(8) != null) Jobs.decode(buffers[8]) else old.jobs,
             if (changed.getOrNull(9) != null) Stage.decode(buffers[9]) else old.stage,
+            if (changed.getOrNull(12) != null) Build.decode(buffers[12]) else old.build,
             if (changed.getOrNull(15) != null) Home.decode(buffers[15]) else old.home,
             if (changed.getOrNull(16) != null) Settings.decode(buffers[16]) else old.settings,
             if (changed.getOrNull(20) != null) Editor.decode(buffers[20]) else old.editor,
