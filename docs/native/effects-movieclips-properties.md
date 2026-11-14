@@ -81,6 +81,6 @@ Three parts of the binding (`engine/crates/styk-android/src/schema/`), their doc
 | --- | --- | --- | --- |
 | `selection` | 4 | the Properties panel: every row with its options, buttons, unit and limits; the header's rename; the scope line; the Background dialog | `EditProperty` (numbers, switches, choices, texts), `PressButton`, `ToggleSection`, `SwitchSection`, `RenameTarget`, the `Background…` messages |
 | `effects` | 19 | the lanes under the rows of the timeline's window, cut to its frames; the Effects tab's groups; the chosen effect's values; the Add sheet's catalogue | `EffectPress`, `EffectDrag`, `EffectRelease`, `EffectCancel`, `EffectChoose`, `EffectRun`, `EffectEdit`, `EffectCatalogue`, `EffectAdd`… |
-| `movieclips` | 20 | the movieclip dialog and the scope path | the dialog's fields, `MovieclipCreate`, `MovieclipDialogCancel` (it opens with the registry's `movieclip-*` commands) |
+| `movieclips` | 22 | the movieclip dialog and the scope path | the dialog's fields, `MovieclipCreate`, `MovieclipDialogCancel` (it opens with the registry's `movieclip-*` commands) |
 
 `android/styk/src/test/kotlin/com/stykanimate/engine/EffectsTest.kt` drives each of them on this computer's JVM.

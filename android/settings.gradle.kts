@@ -1,4 +1,5 @@
-// The Android project of StykAnimate (docs/ANDROID.md): the library Kotlin code uses (:styk) and a test host (:shell).
+// The Android project of StykAnimate (docs/ANDROID.md): the library Kotlin code uses (:styk), a test host (:shell) and the app
+// (:app, its interface: docs/ANDROID-INTERFACE.md).
 pluginManagement {
     repositories {
         google {
@@ -22,4 +23,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "StykAnimate"
-include(":styk", ":shell")
+include(":styk", ":shell", ":app")

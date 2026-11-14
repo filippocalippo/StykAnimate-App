@@ -1,11 +1,11 @@
-//! Block 20: movieclips. The dialog that makes one, and the movieclips the stage is inside while one is edited.
+//! Block 22: movieclips. The dialog that makes one, and the movieclips the stage is inside while one is edited.
 
 use super::Kind::*;
 use super::{f, Part, Record};
 
 pub const PART: Part = Part {
     name: "movieclips",
-    block: 20,
+    block: 22,
     doc: "Movieclips: the dialog that makes one (opened by `movieclip-new`, `movieclip-create`, `movieclip-range`), and the scope path while one is edited (left by `movieclip-done` and `movieclip-cancel`).",
     section: Some("Movieclips"),
     records: &[

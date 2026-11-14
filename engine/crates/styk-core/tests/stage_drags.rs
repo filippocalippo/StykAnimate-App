@@ -1088,3 +1088,52 @@ fn what_applies_lists_each_kind_of_target_in_the_registrys_order_with_its_enable
     assert!(ids(&several).contains(&CommandId::EditInBuildMode) && !enabled(&several, CommandId::EditInBuildMode));
     assert!(enabled(&several, CommandId::Delete) && enabled(&several, CommandId::Copy));
 }
+
+/// The value of the selected joint's Properties row `key` (the number the panel shows).
+fn joint_row(core: &Core, key: styk_core::inspector::property::PropertyKey) -> f64 {
+    use styk_core::inspector::model::Row;
+    fn find(rows: &[Row], key: styk_core::inspector::property::PropertyKey) -> Option<f64> {
+        rows.iter().find_map(|row| match row {
+            Row::Number(number) if number.key == key => Some(number.value),
+            Row::Grid { rows, .. } | Row::Group { rows, .. } => find(rows, key),
+            _ => None,
+        })
+    }
+    let model = core.inspector().model().expect("the panel has a model");
+    model.sections.iter().find_map(|section| find(&section.rows, key)).expect("the joint's row")
+}
+
+#[test]
+fn a_joint_drag_names_its_turn_beside_the_finger_with_the_angle_its_properties_show() {
+    use styk_core::inspector::property::PropertyKey;
+    use styk_core::tools::DragReadout;
+    // The phone's gesture label (docs/ANDROID-INTERFACE.md): what the drag under way does and by how much, where the finger is.
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let handle = reference.joint(1, 3);
+    press(&mut core, &progress, handle, Modifiers::NONE);
+    assert_eq!(core.readout(), None, "a press that has not left its slop names nothing");
+    let mut last = [0.0; 2];
+    for to in line(handle, [6.0, 4.0], 8) {
+        pointer(&mut core, PointerPhase::Move, to, Modifiers::NONE);
+        last = to;
+    }
+    settle(&mut core, &progress);
+    let readout = core.readout().expect("a joint being dragged names its turn");
+    assert_eq!(readout.kind, DragReadout::Rotate);
+    let angle = joint_row(&core, PropertyKey::JointAngle);
+    assert!((readout.value.unwrap() - angle).abs() < 1e-9, "the label's angle {:?} is the Angle row's {angle}", readout.value);
+    let stage = core.stage().unwrap();
+    let finger = stage.view().unwrap().document_to_stage(last, stage.canvas().unwrap(), None);
+    assert!((readout.at[0] - finger[0]).abs() < 1e-6 && (readout.at[1] - finger[1]).abs() < 1e-6, "the label stands at the finger: {:?} != {finger:?}", readout.at);
+    // Ctrl held stretches: the label names the joint's length, as its Length row does.
+    pointer(&mut core, PointerPhase::Move, [last[0] + 3.0, last[1] + 2.0], Modifiers::CTRL);
+    settle(&mut core, &progress);
+    let stretch = core.readout().expect("still dragging");
+    assert_eq!(stretch.kind, DragReadout::Stretch);
+    assert!((stretch.value.unwrap() - joint_row(&core, PropertyKey::JointLength)).abs() < 1e-9);
+    pointer(&mut core, PointerPhase::Up, [last[0] + 3.0, last[1] + 2.0], Modifiers::CTRL);
+    settle(&mut core, &progress);
+    assert_eq!(core.readout(), None, "a released drag names nothing");
+}

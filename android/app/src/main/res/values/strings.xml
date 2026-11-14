@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the app's name lives here: every text of the interface comes from the core's catalogue (docs/LOCALIZATION.md). -->
+<resources>
+    <string name="app_name" translatable="false">StykAnimate</string>
+</resources>

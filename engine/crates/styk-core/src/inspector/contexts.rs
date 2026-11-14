@@ -1051,11 +1051,7 @@ fn joint_context(document: &Document, records: &Value, figure: &Figure, object: 
     let secondary = two_tone && segment.secondary.is_some();
     let fixed = matches!(segment.prim, Prim::Image | Prim::Text);
     let lock = segment.rig.as_ref().is_some_and(|rig| rig.lock.is_some());
-    let len_flag = num(object.get("len_flag")).unwrap_or(0.0) != 0.0;
-    let bend_flag = num(object.get("bend_flag")).unwrap_or(0.0) != 0.0;
-    let position = if len_flag { item_f64(object.get("lengths"), joint).unwrap_or(segment.length) } else { segment.length };
-    let angle = item_f64(object.get("angles"), joint).unwrap_or(segment.angle);
-    let bend = if bend_flag { item_f64(object.get("bends"), joint).unwrap_or(0.0) } else { segment.bend };
+    let facts::JointValues { angle, length: position, bend } = facts::joint_values(object, segment, joint);
     let title = segment.name.as_deref().filter(|name| !name.is_empty()).map_or_else(|| Label::Msg(Msg::new("builderSurfaceUi.jointNumber").with("id", f64::from(segment.id))), Label::plain);
     let static_switch = SwitchRow { toggle: Toggle::StaticJoint, label: msg("inspectorView.static"), checked: segment.is_static, disabled: false, tip: Some(msg("inspectorView.doesNotTurnWithItsParent")), span: false };
     let shown = displayed_segment_paint(version, figure, object, segment);
@@ -1105,12 +1101,12 @@ fn joint_context(document: &Document, records: &Value, figure: &Figure, object: 
     let order = super::order::position(&drawables, super::order::DrawKind::Segment, joint).unwrap_or(1) as f64;
     let mut joint_rows = Vec::new();
     if !connector {
-        let mut angle_row = number(PropertyKey::JointAngle, msg("inspectorView.angle"), degrees(angle), "°");
+        let mut angle_row = number(PropertyKey::JointAngle, msg("inspectorView.angle"), angle, "°");
         angle_row.disabled = lock;
         joint_rows.push(Row::Number(angle_row));
         joint_rows.push(Row::Number(number(PropertyKey::JointLength, msg("inspectorView.length"), position, "px").range(0.0, f64::INFINITY)));
     }
-    joint_rows.push(Row::Number(number(PropertyKey::JointBend, msg("inspectorView.bend"), degrees(bend), "°")));
+    joint_rows.push(Row::Number(number(PropertyKey::JointBend, msg("inspectorView.bend"), bend, "°")));
     if !connector {
         joint_rows.push(Row::Switch(static_switch.clone()));
     }

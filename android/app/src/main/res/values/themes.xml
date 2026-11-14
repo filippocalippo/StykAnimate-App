@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window behind Compose until the first frame: the field colour of the light theme, no action bar, edge to edge. -->
+<resources>
+    <style name="Theme.Styk" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/styk_field</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="styk_field">#ECEFF4</color>
+</resources>

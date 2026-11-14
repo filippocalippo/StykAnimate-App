@@ -10,6 +10,7 @@
 mod dialogs;
 mod documents;
 pub(crate) mod effects;
+mod editor;
 mod jobs;
 mod movieclips;
 mod notices;
@@ -17,6 +18,7 @@ mod playhead;
 mod registry;
 pub(crate) mod selection;
 mod stage;
+mod strip;
 mod timeline;
 
 pub use jobs::EXPORT as EXPORT_JOB;
@@ -50,6 +52,8 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("stage", stage::encode),
     ("effects", effects::encode),
     ("movieclips", movieclips::encode),
+    ("editor", editor::encode),
+    ("strip", strip::encode),
 ];
 
 /// One section as published: its revision (it changes when its bytes do) and its bytes.
