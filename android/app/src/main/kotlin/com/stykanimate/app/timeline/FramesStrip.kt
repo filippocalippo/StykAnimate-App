@@ -49,17 +49,13 @@ import com.stykanimate.app.design.StykType
 import com.stykanimate.app.shell.LocalWindowLayout
 import com.stykanimate.app.shell.Split
 import com.stykanimate.app.shell.boundaryDrag
-import com.stykanimate.engine.generated.Exposure
-import com.stykanimate.engine.generated.TimelineRow
+import com.stykanimate.engine.generated.StripCard
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.ceil
 import kotlin.math.floor
 
 /** The frames strip's test tag: the instrumented tests scroll it. */
 const val STRIP_TAG = "frames-strip"
-
-/** Kind of the scene's row in the timeline facts (`TimelineRow.kind`): its exposures are the Simple timeline's frames. */
-private const val SCENE_ROW = 2
 
 /**
  * The strip's horizontal view: pixels per frame and how far it is scrolled. Presentation state only; the frames it shows
@@ -91,7 +87,6 @@ fun FramesStrip(split: Split, height: Dp) {
     val core = LocalCore.current
     val layout = LocalWindowLayout.current
     val colors = StykTheme.colors
-    val timeline = core.timeline.value
     val total = core.playhead.value.total
     val view = remember { StripView() }
     val head = if (layout.tablet) StykSize.timelineHeadTablet else StykSize.timelineHead
@@ -113,16 +108,17 @@ fun FramesStrip(split: Split, height: Dp) {
                 view.scroll = (view.scroll - delta).coerceIn(0f, maxOf(0f, content - width))
                 before - view.scroll
             }
-            LaunchedEffect(core, total) {
+            LaunchedEffect(core, total, width) {
                 snapshotFlow { view.window(width, total) }.distinctUntilChanged().collect { frames ->
-                    core.setTimelineWindow(0, 64, frames.first, (frames.last - frames.first + 1).coerceAtLeast(0))
+                    // The rows are the layers' (the timeline task shows them); the frames are the strip's window.
+                    core.setTimelineWindow(0, 16, frames.first, (frames.last - frames.first + 1).coerceAtLeast(0))
                 }
             }
-            val row = timeline.window.firstOrNull { it.kind == SCENE_ROW } ?: timeline.window.firstOrNull()
+            val cards = core.strip.value.cards
             val measurer = rememberTextMeasurer()
             Column(Modifier.fillMaxSize()) {
                 Ruler(view, total, Modifier.fillMaxWidth().height(split.rulerHeight).boundaryDrag(split, height))
-                Cards(row, view, total, measurer, Modifier.fillMaxWidth().height(split.rowHeight).testTag(STRIP_TAG).scrollable(scrollState, Orientation.Horizontal))
+                Cards(cards, view, total, measurer, Modifier.fillMaxWidth().height(split.rowHeight).testTag(STRIP_TAG).scrollable(scrollState, Orientation.Horizontal))
             }
             Playhead(view, split.rulerHeight, Modifier.fillMaxSize())
         }
@@ -170,9 +166,9 @@ private fun Ruler(view: StripView, total: Int, modifier: Modifier) {
     }
 }
 
-/** The cards of the scene's frames in the window, drawn in one pass, and the dashed + card after the last. */
+/** The Simple timeline's cards in the window (the `strip` facts), drawn in one pass, and the dashed + card after the last. */
 @Composable
-private fun Cards(row: TimelineRow?, view: StripView, total: Int, measurer: TextMeasurer, modifier: Modifier) {
+private fun Cards(cards: List<StripCard>, view: StripView, total: Int, measurer: TextMeasurer, modifier: Modifier) {
     val core = LocalCore.current
     val colors = StykTheme.colors
     val number = StykType.number.copy(color = colors.onPrimary)
@@ -184,22 +180,21 @@ private fun Cards(row: TimelineRow?, view: StripView, total: Int, measurer: Text
         val height = size.height - 8.dp.toPx()
         val radius = CornerRadius(7.dp.toPx())
         val tick = playhead.value.tick
-        row?.cells?.forEachIndexed { index, cell: Exposure ->
+        for (cell in cards) {
             val left = cell.tick * ppf - view.scroll + 2.dp.toPx()
             val right = cell.end * ppf - view.scroll - 2.dp.toPx()
-            if (right < 0f || left > size.width) return@forEachIndexed
+            if (right < 0f || left > size.width) continue
             val current = tick >= cell.tick && tick < cell.end
             drawRoundRect(colors.card, Offset(left, top), Size(right - left, height), radius)
             drawRoundRect(if (current) colors.accentLine else colors.cardLine, Offset(left, top), Size(right - left, height), radius, style = Stroke(if (current) 2.dp.toPx() else 1.dp.toPx()))
-            // The card's number in its badge: its place among the scene's frames.
-            val label = measurer.measure(cellNumber(row, index).toString(), number)
+            // The card's number in its badge: its place among all the cards, as the core counts them.
+            val label = measurer.measure((cell.index + 1).toString(), number)
             val badge = maxOf(label.size.width + 10.dp.toPx(), 20.dp.toPx())
             // A card narrower than its number shows none (the frame box names the one on show).
             if (right - left >= badge + 8.dp.toPx()) {
                 drawRoundRect(if (current) colors.accent else colors.text3, Offset(left + 4.dp.toPx(), top + 4.dp.toPx()), Size(badge, 20.dp.toPx()), CornerRadius(10.dp.toPx()))
                 drawText(label, topLeft = Offset(left + 4.dp.toPx() + badge / 2 - label.size.width / 2, top + 4.dp.toPx() + 10.dp.toPx() - label.size.height / 2))
             }
-            if (!cell.empty) drawCircle(colors.accent, 4.dp.toPx(), Offset(left + 9.dp.toPx(), top + height - 9.dp.toPx()))
         }
         val end = total * ppf - view.scroll + 2.dp.toPx()
         if (end < size.width) {
@@ -212,12 +207,6 @@ private fun Cards(row: TimelineRow?, view: StripView, total: Int, measurer: Text
         }
     }
 }
-
-/**
- * A card's number: its place in the window plus the cards before the window. The window starts at a frame, not a card, so
- * until the core sends the cards' own numbers (a gap named in docs/ANDROID-INTERFACE.md) the strip asks from frame 0.
- */
-private fun cellNumber(row: TimelineRow, index: Int): Int = index + 1
 
 /** The playhead: a line over the strip and its frame number on the ruler, redrawn (not recomposed) as it moves. */
 @Composable

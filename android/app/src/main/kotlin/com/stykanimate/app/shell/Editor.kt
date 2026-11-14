@@ -184,9 +184,11 @@ fun ToolBar(vertical: Boolean) {
     val playing = core.playhead.value.playing
     val history = rememberHistory()
     val buttons: List<@Composable () -> Unit> = buildList {
-        add { CommandBarButton("undo", onLongClick = {}) }
+        // Holding Undo opens the history (the timeline task's; it has no long press until then).
+        add { CommandBarButton("undo") }
         if (history.redo) add { CommandBarButton("redo") }
         add { CommandBarButton("toggle-onion", icon = "onion") }
+        // Every layer's row: the timeline task wires it (the split's rows and its menu).
         add { BarButton("layers", text("timeline.layers"), onClick = {}) }
         add { CommandBarButton("previous-frame", icon = "previous") }
         add { CommandBarButton("play", style = BarButtonStyle.PLAY, icon = if (playing) "pause" else "play") }

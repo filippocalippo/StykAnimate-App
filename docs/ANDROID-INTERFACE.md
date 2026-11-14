@@ -52,7 +52,7 @@ until the Home task brings the real list.
 
 | What | How |
 | --- | --- |
-| A section of facts | `core.registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `editor` (Undo and Redo, the gesture label, the frame box): each a `Section<T>`, Compose state holding the generated value |
+| A section of facts | `core.registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `editor` (Undo and Redo, the gesture label, the frame box), `strip` (the Simple timeline's cards in the window of frames): each a `Section<T>`, Compose state holding the generated value |
 | A command's state | `val undo by rememberCommand("undo")`: its label, icon, enabled, why not (`reason`), toggle and checked; recomposes only when that command changes |
 | Running a command | `core.run("add-frame")`, `core.run(id, number)`, `core.run(id, text)` |
 | Any message | `core.send { seek(12.0); timelineWindow(0, 12, 0, 48) }` (the generated writers) |

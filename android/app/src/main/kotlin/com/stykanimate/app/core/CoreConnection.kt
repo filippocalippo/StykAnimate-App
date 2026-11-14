@@ -25,6 +25,7 @@ import com.stykanimate.engine.generated.Playhead
 import com.stykanimate.engine.generated.Registry
 import com.stykanimate.engine.generated.Selection
 import com.stykanimate.engine.generated.Stage
+import com.stykanimate.engine.generated.Strip
 import com.stykanimate.engine.generated.Timeline
 import com.stykanimate.engine.generated.WireMessages
 import java.io.File
@@ -77,6 +78,9 @@ class CoreConnection private constructor() : AutoCloseable {
     /** The editor's chrome: whether Undo and Redo have something to do, the gesture label, the frame box. */
     val editor = Section(Editor.EMPTY)
 
+    /** The frames strip: the Simple timeline's cards in the timeline window's frames. */
+    val strip = Section(Strip.EMPTY)
+
     private val stageEventState = mutableStateOf<StageEvent?>(null, structuralEqualityPolicy())
 
     /** The last thing that happened to the stage's graphics (a backend opened or refused, a device lost, a failure). */
@@ -127,6 +131,7 @@ class CoreConnection private constructor() : AutoCloseable {
                 jobs.publish(facts.jobs)
                 stage.publish(facts.stage)
                 editor.publish(facts.editor)
+                strip.publish(facts.strip)
             }
         }
     }

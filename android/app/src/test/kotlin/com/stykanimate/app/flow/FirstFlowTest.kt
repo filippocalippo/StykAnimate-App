@@ -32,8 +32,17 @@ class FirstFlowTest {
             assertEquals("no gesture: no label", "", facts.editor.gesture)
             // The strip asks for its window of frames and the timeline crosses as that window.
             core.setTimelineWindow(0, 64, 0, facts.playhead.total)
-            val window = core.testing.await { it.timeline.frames == facts.playhead.total }.timeline
-            assertTrue("the timeline has rows", window.window.isNotEmpty())
+            val windowed = core.testing.await { it.timeline.frames == facts.playhead.total && it.strip.cards.isNotEmpty() }
+            assertTrue("the timeline has rows", windowed.timeline.window.isNotEmpty())
+            // The strip draws the core's own cards: with the whole animation in the window, the frame box's cards, in order.
+            assertEquals(windowed.editor.frames, windowed.strip.count)
+            assertEquals((0 until windowed.strip.count).toList(), windowed.strip.cards.map { it.index })
+            assertEquals(0, windowed.strip.cards.first().tick)
+            assertEquals(facts.playhead.total, windowed.strip.cards.last().end)
+            // Half the frames: only the cards that reach into them cross.
+            core.setTimelineWindow(0, 16, 0, facts.playhead.total / 2)
+            val half = core.testing.await { it.timeline.frames == facts.playhead.total / 2 }.strip
+            assertTrue("fewer cards cross for half the frames", half.cards.size < windowed.strip.cards.size && half.cards.all { it.tick < facts.playhead.total / 2 })
         }
     }
 
@@ -79,9 +88,9 @@ class FirstFlowTest {
             core.release(finger)
             val posed = core.testing.await { it.editor.gesture.isEmpty() && it.editor.undo }
             assertTrue(posed.editor.undo)
+            // Two fingers tapped together undo the pose (the tap that selected the figure stays in the history): Redo is offered.
             core.multiTap(2)
-            core.testing.await { !it.editor.undo }
+            core.testing.await { it.editor.redo }
         }
     }
-
 }
