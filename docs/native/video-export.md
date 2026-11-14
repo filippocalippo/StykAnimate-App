@@ -31,7 +31,8 @@ is made.
 What a service can make is its `Capabilities`: every format and codec it knows, offered or not with the reason shown beside it,
 in the order it prefers them, each with the encoder's limits where it has them (sizes, alignment, most pixels, frame rates,
 bitrates, bitrate modes, the colour formats it takes), and whether each container's sound track can be encoded.
-`plan_video` reads them when `JobContext::offer` holds them: a container without a codec named gets its first offered codec,
+The export job asks the service for them and hands them to `plan_video` (`JobContext::offer`; an offer that lists no codec, such as a
+service that could not be asked, leaves the plan as it was): a container without a codec named gets its first offered codec,
 and `check_offered` refuses what the encoder lacks with today's sentences and keys (the format: its reason; a size, frame rate
 or bitrate beyond the encoder's: `nameMustBeAnIntegerBetweenMinAndMax` and `nameMustBeBetweenMinAndMax` with the encoder's
 numbers; too many pixels: `nativeVideoSupportsUpToMillionPixelsPer`; sound: "This encoder does not support {codec} audio.").
