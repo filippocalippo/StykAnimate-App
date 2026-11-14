@@ -124,6 +124,11 @@ impl SourceStore {
         &self.budget
     }
 
+    /// The platform's decoder of recordings that are not plain WAV (Import audio reads with it too).
+    pub fn decoder(&self) -> &Arc<dyn AudioDecoder> {
+        &self.decoder
+    }
+
     /// Recordings the cache holds (pinned or not).
     pub fn cached(&self) -> usize {
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).0.len()

@@ -134,6 +134,8 @@ pub(super) struct ImportJob {
     pub path: styk_services::files::FileTarget,
     pub files: Arc<dyn styk_services::files::Files>,
     pub id: String,
+    /// The platform's decoder (the sound transport's), for a recording that is not a plain WAV; without one only WAV is read.
+    pub decoder: Option<Arc<dyn styk_services::audio::AudioDecoder>>,
 }
 #[derive(Default)]
 struct Display {
