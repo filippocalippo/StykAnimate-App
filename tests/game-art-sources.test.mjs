@@ -205,9 +205,11 @@ test('a skin is looked up by player name only, with the arm width the profile st
   assert.ok(Buffer.from(skin.bytes).equals(services.skin));
   assert.deepEqual(services.requests.map(request => `${request.host}${request.route}`), [
     'api.mojang.com/users/profiles/minecraft/BlockBuilder', `sessionserver.mojang.com/session/minecraft/profile/${'0123456789abcdef'.repeat(2)}`, `textures.minecraft.net/texture/${'a'.repeat(64)}`]);
-  const before = Date.now();
+  // Spacing is between the starts of two lookups: measured from the end of the first, a slow first lookup on a busy
+  // machine has already used the gap up.
+  const first = source.lastLookup;
   assert.equal((await source.skinByName('SlimOne')).slim, true);
-  assert.ok(Date.now() - before >= 140, 'lookups are spaced out');
+  assert.ok(source.lastLookup - first >= 145, 'lookups are spaced out');
   services.requests.length = 0;
   assert.equal((await source.skinByName('blockbuilder')).name, 'BlockBuilder');
   assert.equal(services.requests.length, 0, 'a name looked up a moment ago is answered without asking again');
