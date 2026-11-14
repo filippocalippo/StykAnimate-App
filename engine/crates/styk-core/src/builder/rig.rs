@@ -489,16 +489,23 @@ impl Builder {
     }
 
     /// Test rig (`openRigTest`): a copy of the bound figure at the playhead, in a session of its own.
+    /// Test rig (`openRigTest`): a copy of the figure at the playhead, in a session of its own: in Build the bound figure,
+    /// outside it the selected one (the figure's ⋯ menu).
     pub(super) fn open_test(&mut self, documents: &mut Documents, _session: &mut answers::Session) -> Result<Outcome, Msg> {
         let mut outcome = Outcome::default();
-        let uid = self.instance(documents)?;
-        if self.bound.as_ref().and_then(|bound| bound.type_id).is_none() { return Err(Msg::new("app.selectAFigureFirst")); }
-        let selected = self.selected_segment(documents).and_then(|(_, segment)| num(segment.get("segment_id")));
+        let building = self.bound.is_some();
+        let (uid, selected) = if building {
+            let uid = self.instance(documents)?;
+            if self.bound.as_ref().and_then(|bound| bound.type_id).is_none() { return Err(Msg::new("app.selectAFigureFirst")); }
+            (uid, self.selected_segment(documents).and_then(|(_, segment)| num(segment.get("segment_id"))))
+        } else {
+            selected_figure(documents).ok_or_else(|| Msg::new("app.selectAFigureFirst"))?
+        };
         let document = documents.active().map(|document| document.id()).ok_or_else(|| Msg::new("app.selectAFigureFirst"))?;
         let copy = documents.figure_document(document, uid).map_err(|_| Msg::new("native.operationFailed"))?;
         self.cancel_drafts();
         self.pick = None;
-        let test = super::rig_test::RigTest::open(copy, selected, true)?;
+        let test = super::rig_test::RigTest::open(copy, selected, building)?;
         outcome.fit = test.extent();
         self.test = Some(test);
         outcome.picture = super::Picture::Test;
@@ -628,6 +635,20 @@ impl Builder {
         self.dirty();
         Ok(true)
     }
+}
+
+/// The selected figure (a plain one, not a movieclip) and the segment id of its selected joint, from the frame on show.
+fn selected_figure(documents: &Documents) -> Option<(u32, Option<f64>)> {
+    let document = documents.active()?;
+    let selection = document.view().ok()?.selection.clone();
+    let uid = selection.uid?;
+    let frame = document.frame_records().ok()?;
+    let object = super::object_of(&frame, uid)?;
+    let figure = super::definition(document.records().ok()?, num(object.get("figure_type_id"))? as u32)?;
+    if figure.get("movieclip").is_some_and(Value::truthy) { return None; }
+    let joint = usize::try_from(selection.joint).ok();
+    let segment = joint.and_then(|joint| figure.get("segments")?.item(joint)).and_then(|segment| num(segment.get("segment_id")));
+    Some((uid, segment))
 }
 
 /// A weighted joint's origin, anchor count, anchor joint or weight set to `value` (`rigControlChange`'s `rig-weighted-…`).

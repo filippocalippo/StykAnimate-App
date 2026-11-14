@@ -274,3 +274,23 @@ fn build_s_properties_carry_the_rig_slot_for_a_part() {
     assert_eq!(section.rows, [Row::Slot(Slot::Rig)], "Build's facts fill it");
     assert!(core.builder.model().rig.is_some());
 }
+
+#[test]
+fn outside_build_test_rig_opens_on_the_selected_figure_and_the_other_rig_commands_open_build() {
+    use crate::commands::{Command, CommandId as C};
+    let mut core = crate::app::Core::new(documents());
+    let id = core.documents.active().unwrap().id();
+    answers::call(&mut core.documents, id, "select", &[Value::Num(1.0), Value::Num(2.0), Value::object(crate::engine::Obj::new())], &mut answers::Session::default()).unwrap();
+    core.dispatch(Command::Run(C::RigTest));
+    core.refresh();
+    assert!(!core.builder.active(), "Test rig needs no Build (the figure's menu)");
+    let test = core.builder.model().test.clone().expect("Test rig is open");
+    assert_eq!((test.selected, test.close.key.as_ref()), (3.0, "rigTestUi.close"));
+    core.dispatch(Command::Run(C::Cancel));
+    core.refresh();
+    assert!(core.builder.model().test.is_none(), "Escape closes it");
+    core.dispatch(Command::Run(C::RigConnect));
+    core.refresh();
+    assert!(core.builder.active(), "Connect opens Build on the figure");
+    assert_eq!(core.builder.picking(), Some(rig::Pick::Connect), "and its pick waits");
+}

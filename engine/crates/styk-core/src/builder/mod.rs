@@ -1433,7 +1433,8 @@ impl Builder {
 
     fn build(&self, selected: Option<usize>, documents: &Documents) -> Model {
         let Some(bound) = &self.bound else {
-            return Model { tool: self.tool, rig_mode: self.rig_mode, aids: self.aids, ..Model::default() };
+            // Test rig opens outside Build too (the figure's ⋯ menu).
+            return Model { tool: self.tool, rig_mode: self.rig_mode, aids: self.aids, test: self.test.as_ref().map(|test| test.model().clone()), ..Model::default() };
         };
         let started = bound.type_id.is_some();
         let empty = if !started {

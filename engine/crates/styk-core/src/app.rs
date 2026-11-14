@@ -1599,9 +1599,14 @@ impl Core {
 
     /// A rig command (`rig-*`, the rig route's): Build's, while Build is active.
     pub(crate) fn build_rig(&mut self, id: CommandId) -> Option<Vec<Effect>> {
-        if !self.builder.active() { return None; }
         let mut effects = Vec::new();
         if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Run(id))); return Some(effects); }
+        // Outside Build: Test rig opens on the selected figure (the figure's ⋯ menu today); the other rig commands open Build on
+        // it first, as Edit in Build does, then act there.
+        if !self.builder.active() && id != CommandId::RigTest {
+            effects.extend(self.build_event(crate::builder::Event::Enter));
+            if !self.builder.active() { return Some(effects); }
+        }
         let result = self.builder.rig_command(id, &mut self.documents, &mut self.session);
         self.build_outcome(result, &mut effects);
         Some(effects)
@@ -1642,11 +1647,15 @@ impl Core {
     /// What Build draws over the stage now, in stage points (`crate::builder::Overlay`): empty outside Build or with no stage.
     pub fn build_overlay(&self) -> crate::builder::Overlay {
         let mut overlay = crate::builder::Overlay::default();
-        if !self.builder.active() { return overlay; }
         let Some(stage) = self.stage() else { return overlay };
         let (Some(view), Some(canvas)) = (stage.view(), stage.canvas()) else { return overlay };
         let to_stage = |p: [f64; 2]| view.document_to_stage(p, canvas, None);
         let model = self.builder.model();
+        // Test rig's handles show in Build and out of it.
+        if let Some(test) = &model.test {
+            overlay.test = test.handles.iter().map(|handle| (to_stage(handle.at), handle.selected)).collect();
+        }
+        if !self.builder.active() { return overlay; }
         let preview = &model.preview;
         overlay.path = preview.path.iter().copied().map(to_stage).collect();
         overlay.closed = preview.closed;
@@ -1664,9 +1673,6 @@ impl Core {
         overlay.driven = guides.driven.iter().filter_map(|[from, to]| Some([at(*from)?, at(*to)?])).collect();
         if model.selected_parts.len() > 1 {
             overlay.selected = model.selected_parts.iter().filter(|part| Some(**part) != model.selected).filter_map(|part| at(*part as i32)).collect();
-        }
-        if let Some(test) = &model.test {
-            overlay.test = test.handles.iter().map(|handle| (to_stage(handle.at), handle.selected)).collect();
         }
         overlay
     }
@@ -1693,6 +1699,8 @@ impl Core {
     /// A registry command Build answers: `None` when it is not Build's.
     fn build_run(&mut self, id: CommandId) -> Option<Vec<Effect>> {
         use crate::builder::{Event as B, Tool};
+        // Escape closes Test rig, in Build or out of it.
+        if id == CommandId::Cancel && self.builder.testing() { return Some(self.build_event(B::Test(crate::builder::rig_test::Event::Close))); }
         if !self.builder.active() {
             if id == CommandId::EditInBuildMode {
                 return Some(vec![Effect::ShellReady(crate::shell::Event::Workspace(crate::shell::workspace::Workspace::Build))]);
@@ -1708,8 +1716,7 @@ impl Core {
         if let Some(tool) = tool { return Some(self.build_event(B::Tool(tool))); }
         if id == CommandId::ZoomSelection { return Some(self.build_fit()); }
         if let Some(setting) = Self::build_setting(id) { return Some(self.build_toggle_setting(setting)); }
-        // Escape closes the Test rig, then steps out of a draft or a rig pick before it reaches anything else.
-        if id == CommandId::Cancel && self.builder.testing() { return Some(self.build_event(B::Test(crate::builder::rig_test::Event::Close))); }
+        // Escape steps out of a draft, a rig pick or a placement before it reaches anything else.
         if id == CommandId::Cancel && (self.builder.drafting() || self.builder.waiting()) { return Some(self.build_event(B::Cancel)); }
         if !crate::builder::handles(id) { return None; }
         let mut effects = Vec::new();
