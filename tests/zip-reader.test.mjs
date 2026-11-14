@@ -42,7 +42,10 @@ test('lists the directory and inflates only the entries asked for, from bytes or
   const blob = new CountingBlob([bytes]), archive = await openZip(blob);
   blob.slices.length = 0;
   await archive.read('a/one.txt');
-  assert.ok(Math.max(...blob.slices) < 1024, `reading one small entry reads a small slice (${blob.slices})`);
+  assert.ok(blob.slices.length === 1 && blob.slices[0] <= 64 * 1024, `reading one small entry reads one window, not the archive (${blob.slices})`);
+  await archive.read('a/two.json');
+  assert.equal(blob.slices.length, 1, 'its neighbour comes from the same window');
+  assert.equal(text(await archive.read('a/two.json')), '{"n":2}');
 });
 
 test('reads are bounded by the budgets the caller gives', async () => {

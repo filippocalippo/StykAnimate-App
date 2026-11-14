@@ -69,9 +69,23 @@ export function isZip(input) {
 /** Names are keys, never paths to write; a name that would be unsafe as a path is still refused (or skipped). */
 export const unsafeZipName = name => name.includes('\0') || name.startsWith('/') || /^[a-z]:/i.test(name) || name.includes('\\') || name.split('/').includes('..');
 
+// A Blob is read through a few windows of compressed bytes, the least recently used replaced: entries next to each
+// other in the archive (a folder of small files) come from one read instead of one each, which is most of the cost
+// of reading thousands of them. A job reads from several folders in turn, hence several windows.
+const READ_WINDOW = 64 * 1024, READ_WINDOWS = 8;
 function sourceOf(input) {
-  if (typeof Blob !== 'undefined' && input instanceof Blob)
-    return {size: input.size, range: async (start, end) => new Uint8Array(await input.slice(start, end).arrayBuffer())};
+  if (typeof Blob !== 'undefined' && input instanceof Blob) {
+    const windows = [];
+    const slice = async (start, end) => new Uint8Array(await input.slice(start, end).arrayBuffer());
+    return {size: input.size, range: async (start, end) => {
+      const at = windows.findIndex(w => start >= w.start && end <= w.start + w.bytes.length);
+      if (at >= 0) { const [hit] = windows.splice(at, 1); windows.unshift(hit); return hit.bytes.subarray(start - hit.start, end - hit.start); }
+      if (end - start > READ_WINDOW / 2) return slice(start, end);
+      const bytes = await slice(start, Math.min(input.size, start + READ_WINDOW));
+      windows.unshift({start, bytes}); if (windows.length > READ_WINDOWS) windows.pop();
+      return bytes.subarray(0, end - start);
+    }};
+  }
   const bytes = asBytes(input);
   return {size: bytes.length, range: async (start, end) => bytes.subarray(start, end)};
 }

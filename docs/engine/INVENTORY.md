@@ -426,6 +426,18 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/community-library.mjs` |  | stays | file, storage and network services |
 | `src/document-save.mjs` |  | stays | file, storage and network services |
 | `src/frame-clipboard-storage.mjs` |  | removed | deleted with the native frame clipboard (its persistence between runs) (3299 bytes) |
+| `src/game-art/atlas.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/bedrock-pack.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/build.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/catalog.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/extract-client.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/extract-worker.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/extract.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/java-assets.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/pictures.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/sources.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/sprites.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/tga.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/library-files.mjs` |  | stays | file, storage and network services |
 | `src/native-files.mjs` |  | stays | file, storage and network services |
 | `src/svg-export.mjs` |  | removed | removed; styk_export::svg writes the frame's draw list as vector SVG (a picture of the frame where it has no vector form) |
