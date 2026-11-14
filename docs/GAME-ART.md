@@ -158,7 +158,6 @@ category rule. 87 blocks are approximate (heads, chests, beds, banners, shulker 
   overlay by key, removing a pack.
 - Finding the installed game, downloading it from the game's servers after consent, picking a pack.
 - The Library's Blocks source, the settings, the consent text.
-- Mob shapes from Bedrock geometry and player skins (a separate part, `src/game-art/shapes*`, `skins*`).
 - The SHA-256 of a whole source archive (the store will need it to recognise a source it has read).
 - Item tints (leather armour, potions) are not read: those items show their grey picture.
 - No real Bedrock pack was available to check against: the Bedrock reader is checked on packs the tests build,
