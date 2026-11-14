@@ -7,6 +7,8 @@
  * made here the way the game makes it, so a skin is always read in the current layout. */
 
 import {messageError} from '../localized-error.mjs';
+import {playerShape} from './player-shapes.mjs';
+import {boxFaceRects} from './shapes-space.mjs';
 
 export const SKIN_MAX_WIDTH = 1024;
 
@@ -65,4 +67,37 @@ function copyMirrored(picture, scale, fx, fy, tx, ty, w, h) {
     const to = ((ty * scale + row) * width + tx * scale + (w * scale - 1 - column)) * 4;
     data.copyWithin(to, from, from + 4);
   }
+}
+
+/** The app's own plain skin, for a player character when a person has no skin of their own: made here, pixel by
+ * pixel, as a 64 × 64 picture in the current layout with classic arms and an empty second layer. A neutral figure:
+ * short dark hair, two eyes, a muted shirt, trousers and shoes. */
+const PLAIN = Object.freeze({skin: [198, 156, 124], hair: [74, 52, 38], white: [236, 236, 236], eye: [61, 79, 122], mouth: [160, 112, 92],
+  shirt: [79, 127, 143], trousers: [63, 74, 102], shoes: [52, 52, 58]});
+function plainColour(part, face, x, y) {
+  if (part === 'head') {
+    if (face === 'top' || face === 'back') return PLAIN.hair;
+    if (face === 'bottom') return PLAIN.skin;
+    if (face !== 'front') return y < 3 ? PLAIN.hair : PLAIN.skin;
+    if (y === 0 || (y === 1 && (x === 0 || x === 7))) return PLAIN.hair;
+    if (y === 4 && (x === 1 || x === 6)) return PLAIN.white;
+    if (y === 4 && (x === 2 || x === 5)) return PLAIN.eye;
+    return y === 6 && (x === 3 || x === 4) ? PLAIN.mouth : PLAIN.skin;
+  }
+  if (part === 'body') return PLAIN.shirt;
+  if (/Arm$/.test(part)) return face === 'top' || (face !== 'bottom' && y < 4) ? PLAIN.shirt : PLAIN.skin;
+  return face === 'bottom' || (face !== 'top' && y >= 10) ? PLAIN.shoes : PLAIN.trousers;
+}
+export function defaultSkin() {
+  const width = 64, data = new Uint8ClampedArray(width * width * 4);
+  for (const part of playerShape('classic').parts) for (const cube of part.cubes) {
+    if (cube.layer) continue;
+    for (const [face, [u, v, w, h]] of Object.entries(boxFaceRects(cube.uv, cube.size))) {
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const at = ((v + y) * width + u + x) * 4;
+        data.set([...plainColour(part.id, face, x, y), 255], at);
+      }
+    }
+  }
+  return {width, height: width, data};
 }

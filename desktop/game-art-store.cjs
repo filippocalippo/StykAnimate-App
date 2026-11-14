@@ -18,7 +18,8 @@ const { renameWithRetry } = require('./rename-retry.cjs');
 //   staging/<token>/               a pack being written; renamed into packs/ only when complete
 //   trash/                         a replaced or removed pack on its way out
 const MiB = 1024 * 1024;
-const LIMITS = Object.freeze({ total: 512 * MiB, pack: 200 * MiB, entries: 50000, picture: 4 * MiB, shape: 4 * MiB, catalog: 32 * MiB, packs: 32, writes: 2 });
+const LIMITS = Object.freeze({ total: 512 * MiB, pack: 200 * MiB, entries: 50000, picture: 4 * MiB, shape: 4 * MiB, catalog: 32 * MiB, packs: 32, writes: 2,
+  batchEntries: 256, batchBytes: 16 * MiB });
 const KINDS = new Set(['game', 'shapes', 'pack']);
 const ORIGINS = new Set(['installed', 'download', 'file']);
 const PACK_ID = /^[a-f0-9]{16}$/;
@@ -218,6 +219,25 @@ class GameArtStore {
       throw diskError(error);
     } finally { job.inflight.delete(write); }
     return { written: true, bytes: job.bytes.total };
+  }
+
+  /** Adds several files in one call, each checked exactly as `writePackEntry` checks one: `entries` is
+   * `[{name, bytes}]`, at most 256 files and 16 MiB a call. The first refusal is the call's answer; files of the
+   * batch written before it stay in the write, which the page then cancels as a whole. */
+  async writePackEntries(token, entries) {
+    this.job(token);
+    if (!Array.isArray(entries) || !entries.length || entries.length > this.limits.batchEntries) throw fail('aBatchOfEntriesIsNotValid', { count: this.limits.batchEntries });
+    let total = 0;
+    for (const entry of entries) {
+      const bytes = binary(entry?.bytes);
+      if (!entry || typeof entry !== 'object' || !bytes) throw fail('aBatchOfEntriesIsNotValid', { count: this.limits.batchEntries });
+      total += bytes.length;
+    }
+    if (total > this.limits.batchBytes) throw fail('aBatchOfEntriesIsTooLarge', { size: mib(this.limits.batchBytes) });
+    const results = await Promise.allSettled(entries.map(entry => this.writePackEntry(token, entry.name, entry.bytes)));
+    const refused = results.find(result => result.status === 'rejected');
+    if (refused) throw refused.reason;
+    return { written: results.filter(result => result.value.written).length, bytes: this.writes.get(token)?.bytes.total ?? 0 };
   }
 
   async settle(job) { while (job.inflight.size) await Promise.allSettled([...job.inflight]); }

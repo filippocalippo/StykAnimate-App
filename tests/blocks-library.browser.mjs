@@ -1,0 +1,217 @@
+/**
+ * The Library's Blocks source, Connect game art and Settings › Blocks in the browser build (docs/BLOCKS.md, "In the
+ * Library"): the empty state, the dialog (the tick it needs, a failure with its way forward, a made-up game's file
+ * connected), the cards (one listbox, the arrow keys, Show, Search, what a registered kind adds), a list of 2,000
+ * entries that keeps only the rows in sight, and in Settings a pack added, reordered with the keys and by dragging,
+ * the turn step, and a pack removed after its confirmation. The archives are made by the tests
+ * (tests/support/game-art-fixture.mjs): nothing of the game is used.
+ *
+ *   npm run test:blocks-library            (starts its own server)
+ *   npm run test:browser -- blocks-library
+ */
+import {chromium} from './support/playwright.mjs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import backendService from '../desktop/web-host.cjs';
+import {javaGame, javaPack} from './support/game-art-fixture.mjs';
+import {buildZip} from './support/zip-fixture.mjs';
+
+const root = path.resolve(import.meta.dirname, '..');
+const backend = process.env.STYK_URL ? null : await backendService.startDesktopHost({appRoot: root});
+const origin = process.env.STYK_URL ?? backend.origin;
+let browser;
+const checks = [];
+const check = (name, value) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
+try {
+  browser = await chromium.launch({channel: 'chrome', headless: true});
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  const errors = []; page.on('pageerror', error => errors.push(error.stack));
+  await page.goto(origin);
+  await page.waitForFunction(() => window.styk?.ready);
+  await page.keyboard.press('Escape');
+  await page.locator('#library-tab').click();
+  const library = page.locator('#user-library');
+
+  // ---- Nothing connected ----
+  await page.getByRole('button', {name: 'Blocks', exact: true}).click();
+  await page.getByText('Characters, mobs, items and blocks from the game you own.').waitFor();
+  check('nothing connected: one calm card says what Blocks is, with Connect game art… and the not-official line',
+    await page.getByRole('button', {name: 'Connect game art…'}).isVisible() && await library.locator('.blocks-state').getByText('Not an official Minecraft product.', {exact: false}).isVisible() && await library.locator('.blocks-notice').isHidden());
+  check('nothing connected: no search, no count and no Use your skin… while nothing makes a character',
+    !(await page.getByLabel('Search library').isVisible()) && !(await page.locator('.library-count').isVisible()) && await page.getByRole('button', {name: 'Use your skin…'}).count() === 0);
+
+  // Once the characters register their kind, the card offers Use your skin…, which asks them.
+  await page.evaluate(async () => {
+    const {registerCardKind} = await import('/src/blocks/card-kinds.mjs');
+    window.__skin = []; window.__unregisterSkin = registerCardKind('character', {activate: entry => window.__skin.push(entry.id)});
+  });
+  await page.getByRole('button', {name: 'Use your skin…'}).click();
+  check('Use your skin… shows once the characters register, and asks them for the skin', JSON.stringify(await page.evaluate(() => window.__skin)) === '["skin"]');
+  await page.evaluate(() => window.__unregisterSkin());
+  check('and leaves with their registration', await page.getByRole('button', {name: 'Use your skin…'}).count() === 0);
+
+  // ---- Connect game art ----
+  await page.getByRole('button', {name: 'Connect game art…'}).click();
+  const dialog = page.locator('#blocks-connect');
+  await dialog.waitFor();
+  const connect = dialog.locator('#blocks-connect-go');
+  check('the dialog offers the three sources, the browser\'s first as the game\'s own file', await dialog.getByRole('radio').count() === 3
+    && await dialog.getByText('Choose the version\'s .jar file in the launcher\'s versions folder.').isVisible());
+  check('Connect waits for the tick', await connect.isDisabled());
+  await dialog.getByText('The game on this computer').click();
+  await dialog.getByLabel('I own Minecraft and want StykAnimate to use its art on this computer.').check();
+  check('the tick enables Connect, beside the not-official line', await connect.isEnabled() && await dialog.getByText('Not approved by or associated with Mojang or Microsoft.', {exact: false}).isVisible());
+  let chooser = page.waitForEvent('filechooser');
+  await connect.click();
+  await (await chooser).setFiles({name: 'notes.jar', mimeType: 'application/java-archive', buffer: Buffer.from(buildZip([{name: 'readme.txt', data: 'not a game'}]))});
+  await dialog.locator('.ui-dialog-error:not([hidden])').waitFor();
+  check('a file that is not the game says why, and Connect becomes the way forward',
+    /not a copy of the game/.test(await dialog.locator('.ui-dialog-error').textContent()) && (await connect.textContent()).trim() === 'Choose another file…');
+  chooser = page.waitForEvent('filechooser');
+  await connect.click();
+  await (await chooser).setFiles({name: 'test-1.jar', mimeType: 'application/java-archive', buffer: Buffer.from(javaGame())});
+  await dialog.waitFor({state: 'detached'});
+  await page.locator('.blocks-card').first().waitFor();
+  check('connected: the dialog closes and the message slot says so', await page.locator('#toast').getByText('test-1 is connected').waitFor({timeout: 5000}).then(() => true, () => false));
+
+  // ---- Browsing ----
+  const expected = await page.evaluate(async () => {
+    const {gameArt} = await import('/src/blocks/app-context.mjs');
+    const view = await (await gameArt()).catalogue();
+    return {listed: view.entries.filter(entry => entry.kind !== 'effect').length, items: view.entries.filter(entry => entry.kind === 'item').length,
+      amber: view.entries.filter(entry => /amber/.test(entry.key)).length, packs: view.packs.length};
+  });
+  const count = () => page.locator('.library-count').textContent();
+  // The cards drawn now: only the rows in sight (and a margin) exist, the rest of the pool waits out of sight.
+  const drawn = () => page.evaluate(() => [...document.querySelectorAll('.blocks-card')].filter(card => card.style.display !== 'none').map(card => card.dataset.blocksKey));
+  check('the not-official line ends the list', await library.locator('.blocks-view > .blocks-notice').isVisible());
+  check('every block, item and interface picture is listed, with the count and the pack in use',
+    await count() === `${expected.listed} items` && (await drawn()).length > 0 && await library.locator('.blocks-origin').textContent() === 'test-1');
+  check('the cards are one listbox with one tab stop', await page.locator('.blocks-grid[role="listbox"][tabindex="0"]').count() === 1
+    && await page.locator('.blocks-card[tabindex="0"]').count() === 0);
+  check('each card draws its picture from its pack\'s atlas, never smoothed', await page.evaluate(() => {
+    const picture = document.querySelector('.blocks-card .blocks-picture');
+    return /^url\("?blob:/.test(picture.style.backgroundImage) && getComputedStyle(picture).imageRendering === 'pixelated';
+  }));
+  const options = await page.getByLabel('Show', {exact: true}).locator('option').allTextContents();
+  check('Show offers All and the kinds that exist', JSON.stringify(options) === JSON.stringify(['All', 'Items', 'Blocks', 'Interface']));
+  await page.getByLabel('Show', {exact: true}).selectOption('item');
+  check('Show: Items keeps the items', await count() === `${expected.items} items` && (await drawn()).length === expected.items && (await drawn()).every(key => key.startsWith('item/')));
+  await page.getByLabel('Show', {exact: true}).selectOption('all');
+  await page.getByLabel('Search library').fill('amber');
+  check('Search keeps what holds its words', await count() === `${expected.amber === 1 ? '1 item' : `${expected.amber} items`}` && (await drawn()).every(key => /amber/.test(key)));
+  await page.getByLabel('Search library').fill('zzzz');
+  check('a search without matches says so, with Clear search', await page.getByText('No matches').isVisible());
+  await page.getByRole('button', {name: 'Clear search', exact: true}).click();
+  check('Clear search shows everything again', await count() === `${expected.listed} items`);
+
+  const first = page.locator('.blocks-card:visible').first();
+  await first.scrollIntoViewIfNeeded();
+  await first.click();
+  const selected = () => page.evaluate(() => styk.library.blocks.selected);
+  const before = await selected();
+  await page.keyboard.press('ArrowRight');
+  const active = await page.locator('.blocks-grid').getAttribute('aria-activedescendant');
+  check('a click selects a card, and the arrow keys move the selection the listbox names', before && await selected() !== before
+    && await page.locator(`#${active}`).getAttribute('data-blocks-key') === await selected() && await page.locator(`#${active}`).getAttribute('aria-selected') === 'true');
+  await page.keyboard.press('Enter');
+  check('a kind nobody registered is quiet: no ⋯, and Enter does nothing', await page.locator('.blocks-card.selected .library-more').isHidden() && errors.length === 0);
+
+  // What a kind registers is what its cards do.
+  await page.evaluate(async () => {
+    const {registerCardKind} = await import('/src/blocks/card-kinds.mjs');
+    window.__blocksCalls = [];
+    window.__unregister = registerCardKind('item', {activate: entry => window.__blocksCalls.push(['activate', entry.key]),
+      menu: entry => [{label: 'Hold it', run: () => window.__blocksCalls.push(['menu', entry.key])}]});
+    styk.library.render();
+  });
+  await page.getByLabel('Show', {exact: true}).selectOption('item');
+  const item = page.locator('.blocks-card:visible').first();
+  await item.dblclick();
+  await item.locator('.library-more').click();
+  await page.getByRole('menuitem', {name: 'Hold it'}).click();
+  const calls = await page.evaluate(() => { window.__unregister(); return window.__blocksCalls; });
+  check('a registered kind activates on a double-click and fills the card\'s menu', calls.length === 2 && calls[0][0] === 'activate' && calls[1][0] === 'menu' && calls[0][1] === calls[1][1]);
+  await page.getByLabel('Show', {exact: true}).selectOption('all');
+
+  // ---- 2,000 entries: only the rows in sight exist ----
+  const large = await page.evaluate(async () => {
+    const blocks = styk.library.blocks, real = blocks.catalogue;
+    const entries = Array.from({length: 2000}, (_, i) => ({key: `block/made_${i}`, kind: 'block', id: `made_${i}`, name: `Made ${String(i).padStart(4, '0')}`, category: ['Building', 'Natural', 'Stone'][i % 3], pack: real.packs[0].id, atlas: i % 4}));
+    blocks.catalogue = {...real, entries}; blocks.rebuild();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const content = document.querySelector('#user-library .library-content'), cards = () => document.querySelectorAll('.blocks-card').length;
+    const atTop = cards();
+    content.scrollTop = content.scrollHeight;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const keys = [...document.querySelectorAll('.blocks-card')].filter(card => card.style.display !== 'none').map(card => card.dataset.blocksKey);
+    const ids = [...document.querySelectorAll('.blocks-card[id]')].map(card => card.id);
+    const result = {atTop, atEnd: cards(), last: keys.includes('block/made_1999'), unique: new Set(ids).size === ids.length && ids.length === keys.length, count: document.querySelector('.library-count').textContent};
+    blocks.catalogue = real; blocks.rebuild(); content.scrollTop = 0;
+    return result;
+  });
+  check('2,000 entries keep a few dozen cards, and the last is reached by scrolling', large.count === '2,000 items' && large.atTop < 80 && large.atEnd < 80 && large.last);
+  check('only the cards on show carry an id, each its own', large.unique);
+
+  // ---- Settings › Blocks ----
+  await page.getByRole('button', {name: 'Library options', exact: true}).click();
+  await page.getByRole('menuitem', {name: 'Game art…'}).click();
+  const settings = page.locator('.styk-settings');
+  await settings.locator('.blocks-pack').first().waitFor();
+  check('Game art… opens Settings › Blocks with the pack, its source and size, and the storage used',
+    await settings.locator('#styk-settings-tab-blocks').getAttribute('aria-selected') === 'true' && await settings.locator('.blocks-pack').count() === 1
+    && /Game · from a file · [\d.]+ MB/.test(await settings.locator('.blocks-pack').textContent()) && /MB of 512 MB used/.test(await settings.locator('.blocks-storage').textContent()));
+  await settings.getByRole('button', {name: 'Add pack…', exact: true}).click();
+  await dialog.waitFor();
+  check('Add pack… opens the dialog on a resource pack', await dialog.locator('input[value="file"]').isChecked());
+  await dialog.getByLabel('I own Minecraft and want StykAnimate to use its art on this computer.').check();
+  chooser = page.waitForEvent('filechooser');
+  await connect.click();
+  await (await chooser).setFiles({name: 'Bright Pack.zip', mimeType: 'application/zip', buffer: Buffer.from(javaPack())});
+  await dialog.waitFor({state: 'detached'});
+  await settings.locator('.blocks-pack').nth(1).waitFor();
+  const order = () => settings.locator('.blocks-pack .styk-settings-label').allTextContents();
+  check('the new pack goes to the top of the order, each row with its handle', JSON.stringify(await order()) === JSON.stringify(['Bright Pack', 'test-1'])
+    && await settings.locator('.blocks-pack-grip').count() === 2);
+  await settings.getByRole('button', {name: 'Move Bright Pack', exact: true}).focus();
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(() => document.querySelector('.styk-settings .blocks-pack .styk-settings-label')?.textContent === 'test-1');
+  check('Down on a handle moves its pack a place and keeps the handle focused', JSON.stringify(await order()) === JSON.stringify(['test-1', 'Bright Pack'])
+    && await page.evaluate(() => document.activeElement?.getAttribute('aria-label')) === 'Move Bright Pack');
+  const servicesOrder = async () => page.evaluate(async () => { const {gameArt} = await import('/src/blocks/app-context.mjs'); return (await (await gameArt()).status()).packs.map(pack => pack.label); });
+  check('the order is the store\'s', JSON.stringify(await servicesOrder()) === JSON.stringify(['test-1', 'Bright Pack']));
+  const grip = settings.getByRole('button', {name: 'Move Bright Pack', exact: true}), target = settings.locator('.blocks-pack').first();
+  const from = await grip.boundingBox(), to = await target.boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, to.y + 6, {steps: 8});
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector('.styk-settings .blocks-pack .styk-settings-label')?.textContent === 'Bright Pack');
+  check('dragging a handle reorders the packs', JSON.stringify(await servicesOrder()) === JSON.stringify(['Bright Pack', 'test-1']));
+  await settings.locator('[data-setting="blocksTurnSteps"]').selectOption('16');
+  check('the turn step is an editor setting', await page.evaluate(() => styk.settingsUI.value.blocksTurnSteps) === 16);
+  await settings.getByRole('button', {name: 'Remove Bright Pack', exact: true}).click();
+  const confirmation = page.getByRole('dialog', {name: 'Remove Bright Pack?'});
+  await confirmation.waitFor();
+  await confirmation.getByRole('button', {name: 'Remove', exact: true}).click();
+  await page.waitForFunction(() => document.querySelectorAll('.styk-settings .blocks-pack').length === 1);
+  check('Remove asks first, then the pack goes', JSON.stringify(await servicesOrder()) === JSON.stringify(['test-1']) && await settings.locator('.blocks-pack-grip').count() === 0);
+  check('the browser says once that it may clear what it keeps', await settings.getByText('This browser may clear what it keeps.', {exact: false}).isVisible());
+  await settings.locator('.styk-settings-close').click();
+
+  // ---- Reloaded with the art connected: it is still there, and the loading cards leave once it is shown ----
+  await page.reload();
+  await page.waitForFunction(() => window.styk?.ready);
+  await page.keyboard.press('Escape');
+  await page.locator('#library-tab').click();
+  await page.getByRole('button', {name: 'Blocks', exact: true}).click();
+  await page.locator('.blocks-card:visible').first().waitFor();
+  check('after a reload the art is still connected, and no loading card is left among the cards',
+    await count() === `${expected.listed} items` && await page.locator('.blocks-rows .is-skeleton').count() === 0);
+
+  assert.deepEqual(errors, []);
+  console.log(`blocks library: ${checks.length} checks`);
+} finally {
+  await browser?.close();
+  await backend?.stop();
+}

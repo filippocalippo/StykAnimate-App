@@ -15,11 +15,11 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | `styk-drawing` | 36 | 168 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
 | `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 314 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
+| `styk-eval` | 80 | 316 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
 | `styk-formats` | 56 | 722 KiB | 21 | 7 | 1 | 22 | 5 | 67 % | 8 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 358 | 2013 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
+| **Total** | 358 | 2015 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
 
 ## Engine modules
 
@@ -424,6 +424,15 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `desktop/web-host.cjs` |  | stays | Electron shell and services |
 | `desktop/workspace-instance.cjs` |  | stays | Electron shell and services |
 | `native/vfw-bridge.cpp` |  | stays | Windows VFW encoder bridge (stays native) |
+| `src/blocks/builds-job.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/builds-worker.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/builds.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/nbt.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-blocks.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-pictures.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-readers.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-slice.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-world.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
 | `src/browser-recovery.mjs` |  | stays | file, storage and network services |
 | `src/community-library.mjs` |  | stays | file, storage and network services |
 | `src/document-save.mjs` |  | stays | file, storage and network services |
@@ -436,6 +445,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/extract-worker.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/extract.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/java-assets.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/mobs.mjs` |  | stays | mobs of a shapes archive read in a job, and a mob's look made from the store (docs/GAME-ART.md, Characters) |
 | `src/game-art/pictures.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/platforms.mjs` |  | stays | where game art comes from and is kept, on the desktop (the bridge) and in the browser, behind one shape (docs/GAME-ART.md) |
 | `src/game-art/player-shapes.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
@@ -443,6 +453,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/sha256.mjs` |  | stays | SHA-256 of a large game-art source read in slices in the worker (docs/GAME-ART.md) |
 | `src/game-art/shapes-catalogue.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/game-art/shapes-molang.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes-poses.mjs` |  | stays | mob shapes the game assembles in its code, put together by hand (docs/GAME-ART.md, Shapes) |
 | `src/game-art/shapes-space.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/game-art/shapes.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/game-art/skins.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
@@ -451,6 +462,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/tga.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/web-download-worker.mjs` |  | stays | the browser's download of the game, verified, in a worker (docs/GAME-ART.md) |
 | `src/game-art/web-download.mjs` |  | stays | the browser's download of the game, verified, in a worker (docs/GAME-ART.md) |
+| `src/game-art/web-shapes.mjs` |  | stays | the browser's read of the mob shapes from GitHub's tree of a release, verified by git hashes, in a worker (docs/GAME-ART.md) |
 | `src/game-art/web-store.mjs` |  | stays | the browser's game-art store on IndexedDB, the desktop store's contract (docs/GAME-ART.md) |
 | `src/library-files.mjs` |  | stays | file, storage and network services |
 | `src/native-files.mjs` |  | stays | file, storage and network services |
@@ -486,6 +498,13 @@ Interface: stays in JS.
 | `src/asset-library.mjs` |  | stays |  |
 | `src/audio-timeline.mjs` |  | stays |  |
 | `src/background-dialog.mjs` |  | stays |  |
+| `src/blocks/app-context.mjs` |  | stays | Blocks interface: what it reaches of the app (docs/BLOCKS.md) |
+| `src/blocks/blocks-settings.mjs` |  | stays | Blocks interface: Settings › Blocks (docs/BLOCKS.md) |
+| `src/blocks/card-kinds.mjs` |  | stays | Blocks interface: what a Library card does, by kind (docs/BLOCKS.md) |
+| `src/blocks/connection.mjs` |  | stays | Blocks interface: one game-art connection and its words (docs/BLOCKS.md) |
+| `src/blocks/game-art-dialog.mjs` |  | stays | Blocks interface: the Connect game art dialog (docs/BLOCKS.md) |
+| `src/blocks/library-list.mjs` |  | stays | Blocks interface: the Library source as data (docs/BLOCKS.md) |
+| `src/blocks/library-source.mjs` |  | stays | Blocks interface: the Library's Blocks source (docs/BLOCKS.md) |
 | `src/builder-aids.mjs` |  | stays |  |
 | `src/builder-context-menu.mjs` |  | stays |  |
 | `src/builder-duplicate-preview.mjs` |  | stays |  |
@@ -673,6 +692,7 @@ Interface: stays in JS.
 | `src/ui/ui-strings.mjs` |  | stays |  |
 | `src/ui/ui-toast.mjs` |  | stays |  |
 | `src/ui/ui-tooltip.mjs` |  | stays |  |
+| `src/ui/virtual-window.mjs` |  | stays | the rows of a long list that exist in the page |
 | `src/user-action-error.mjs` |  | stays |  |
 | `src/user-library.mjs` |  | stays |  |
 | `src/validation-labels.mjs` |  | stays |  |

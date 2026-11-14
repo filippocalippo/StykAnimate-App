@@ -17,7 +17,8 @@ import {gameArtError} from './catalog.mjs';
  * left behind is deleted the next time the store opens, ten minutes after its last call. Files are ArrayBuffers,
  * as My library keeps them (WebKit cannot keep a Blob in IndexedDB reliably). */
 const MiB = 1024 * 1024;
-export const LIMITS = Object.freeze({total: 512 * MiB, pack: 200 * MiB, entries: 50000, picture: 4 * MiB, shape: 4 * MiB, catalog: 32 * MiB, packs: 32, writes: 2});
+export const LIMITS = Object.freeze({total: 512 * MiB, pack: 200 * MiB, entries: 50000, picture: 4 * MiB, shape: 4 * MiB, catalog: 32 * MiB, packs: 32, writes: 2,
+  batchEntries: 256, batchBytes: 16 * MiB});
 const KINDS = new Set(['game', 'shapes', 'pack']);
 const ORIGINS = new Set(['installed', 'download', 'file']);
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -272,6 +273,23 @@ export class WebGameArtStore {
     job.batch.push([fileKey(job.id, entry.file), bytes]); job.batchBytes += bytes.byteLength;
     if (job.batch.length >= BATCH.entries || job.batchBytes >= BATCH.bytes) await this.flush(job);
     return {written: true, bytes: job.bytes.total};
+  }
+
+  /** Several files in one call, each checked as `writePackEntry` checks one, under the desktop store's limits for a
+   * batch (256 files, 16 MiB). */
+  async writePackEntries(token, entries) {
+    this.job(token);
+    if (!Array.isArray(entries) || !entries.length || entries.length > this.limits.batchEntries) throw fail('aBatchOfEntriesIsNotValid', {count: this.limits.batchEntries});
+    let total = 0;
+    for (const entry of entries) {
+      const value = entry && typeof entry === 'object' ? entry.bytes : null;
+      if (!(value instanceof ArrayBuffer) && !(ArrayBuffer.isView(value) && !(value instanceof DataView))) throw fail('aBatchOfEntriesIsNotValid', {count: this.limits.batchEntries});
+      total += value.byteLength;
+    }
+    if (total > this.limits.batchBytes) throw fail('aBatchOfEntriesIsTooLarge', {size: mib(this.limits.batchBytes)});
+    let written = 0;
+    for (const entry of entries) if ((await this.writePackEntry(token, entry.name, entry.bytes)).written) written++;
+    return {written, bytes: this.writes.get(token)?.bytes.total ?? 0};
   }
 
   /** Writes the queued files of a job in one transaction; a failure stays with the job and ends it. */

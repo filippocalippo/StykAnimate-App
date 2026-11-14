@@ -11,6 +11,7 @@ import {t as interfaceText} from './localization.mjs';
  * figures stay cheap.
  */
 import {icon} from './icons.mjs';
+import {fixedWindow} from './ui/virtual-window.mjs';
 
 const ROW_HEIGHT = 30;
 const STYLE = `
@@ -296,11 +297,10 @@ export class FigureOutliner {
       localizedMarkup(this.spacer, ''); this._rendered = ''; this.spacer.style.height = '0px';
       this.tree.removeAttribute('aria-activedescendant'); return;
     }
-    const view = this.tree.clientHeight || 1, start = Math.max(0, Math.floor(this.tree.scrollTop / ROW_HEIGHT) - 4);
-    const count = Math.min(this.rows.length - start, Math.ceil(view / ROW_HEIGHT) + 8);
+    const {start, end, height} = fixedWindow({scrollTop: this.tree.scrollTop, viewHeight: this.tree.clientHeight, rowHeight: ROW_HEIGHT, count: this.rows.length});
     const rows = [];
-    for (let i = start; i < start + count; i++) rows.push(this.rowHtml(this.rows[i], i));
-    this.spacer.style.height = `${this.rows.length * ROW_HEIGHT}px`;
+    for (let i = start; i < end; i++) rows.push(this.rowHtml(this.rows[i], i));
+    this.spacer.style.height = `${height}px`;
     const html = rows.join('');
     if (this._rendered !== html) { localizedMarkup(this.spacer, html); this._rendered = html; }
     const selected = this.spacer.querySelector('[aria-selected=true]');

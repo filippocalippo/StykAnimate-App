@@ -96,6 +96,22 @@ src/audio-timeline.mjs	ui	-	stays
 src/audio-worker.mjs	platform	styk-export::audio	js	Web Audio preview
 src/background-dialog.mjs	ui	-	stays	
 src/base64.mjs	engine	styk-formats::container	ported	Rust: styk-doc JSON base64
+src/blocks/app-context.mjs	ui	-	stays	Blocks interface: what it reaches of the app (docs/BLOCKS.md)
+src/blocks/blocks-settings.mjs	ui	-	stays	Blocks interface: Settings › Blocks (docs/BLOCKS.md)
+src/blocks/builds-job.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
+src/blocks/builds-worker.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
+src/blocks/builds.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
+src/blocks/card-kinds.mjs	ui	-	stays	Blocks interface: what a Library card does, by kind (docs/BLOCKS.md)
+src/blocks/connection.mjs	ui	-	stays	Blocks interface: one game-art connection and its words (docs/BLOCKS.md)
+src/blocks/game-art-dialog.mjs	ui	-	stays	Blocks interface: the Connect game art dialog (docs/BLOCKS.md)
+src/blocks/library-list.mjs	ui	-	stays	Blocks interface: the Library source as data (docs/BLOCKS.md)
+src/blocks/library-source.mjs	ui	-	stays	Blocks interface: the Library's Blocks source (docs/BLOCKS.md)
+src/blocks/nbt.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
+src/blocks/structure-blocks.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
+src/blocks/structure-pictures.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
+src/blocks/structure-readers.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
+src/blocks/structure-slice.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
+src/blocks/structure-world.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
 src/browser-recovery.mjs	platform	-	stays	file, storage and network services
 src/builder-aids.mjs	ui	-	stays	
 src/builder-appearance.mjs	engine	styk-edit	partial	Rust: pasting runs updateBuilderSegmentStyle (styk-edit/src/builder.rs); copying reads the figure on show (a view)
@@ -289,6 +305,7 @@ src/game-art/extract-client.mjs	platform	-	stays	game art read on the person's m
 src/game-art/extract-worker.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/extract.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/java-assets.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/mobs.mjs	platform	-	stays	mobs of a shapes archive read in a job, and a mob's look made from the store (docs/GAME-ART.md, Characters)
 src/game-art/pictures.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/platforms.mjs	platform	-	stays	where game art comes from and is kept, on the desktop (the bridge) and in the browser, behind one shape (docs/GAME-ART.md)
 src/game-art/player-shapes.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
@@ -296,6 +313,7 @@ src/game-art/service.mjs	platform	-	stays	the interface's one door to game art: 
 src/game-art/sha256.mjs	platform	-	stays	SHA-256 of a large game-art source read in slices in the worker (docs/GAME-ART.md)
 src/game-art/shapes-catalogue.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
 src/game-art/shapes-molang.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
+src/game-art/shapes-poses.mjs	platform	-	stays	mob shapes the game assembles in its code, put together by hand (docs/GAME-ART.md, Shapes)
 src/game-art/shapes-space.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
 src/game-art/shapes.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
 src/game-art/skins.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
@@ -304,6 +322,7 @@ src/game-art/sprites.mjs	platform	-	stays	game art read on the person's machine 
 src/game-art/tga.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/web-download-worker.mjs	platform	-	stays	the browser's download of the game, verified, in a worker (docs/GAME-ART.md)
 src/game-art/web-download.mjs	platform	-	stays	the browser's download of the game, verified, in a worker (docs/GAME-ART.md)
+src/game-art/web-shapes.mjs	platform	-	stays	the browser's read of the mob shapes from GitHub's tree of a release, verified by git hashes, in a worker (docs/GAME-ART.md)
 src/game-art/web-store.mjs	platform	-	stays	the browser's game-art store on IndexedDB, the desktop store's contract (docs/GAME-ART.md)
 src/gif-options.mjs	engine	styk-export	js	
 src/gif-encode-worker.mjs	engine	styk-export	js	
@@ -597,6 +616,7 @@ src/ui/ui-popover.mjs	ui	-	stays
 src/ui/ui-strings.mjs	ui	-	stays	
 src/ui/ui-toast.mjs	ui	-	stays	
 src/ui/ui-tooltip.mjs	ui	-	stays	
+src/ui/virtual-window.mjs	ui	-	stays	the rows of a long list that exist in the page
 src/update-ui.mjs	app	-	stays	support, updates
 src/user-action-error.mjs	ui	-	stays	
 src/user-library.mjs	ui	-	stays	

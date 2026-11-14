@@ -1,7 +1,13 @@
 import {messageError} from '../localized-error.mjs';
+import {encodeRGBAPNG} from '../drawing-png.mjs';
 import {gameArtError, sortEntries} from './catalog.mjs';
 import {readsShapes, runGameArtJob} from './extract-client.mjs';
 import {desktopPlatform, webPlatform} from './platforms.mjs';
+import {browserPictureDecoder} from './pictures.mjs';
+import {sha256Hex} from './sha256.mjs';
+import {MOBS_READER, makeLook, normalLook} from './mobs.mjs';
+import {playerShape, PLAYER_ARMS} from './player-shapes.mjs';
+import {defaultSkin, readSkin, SKIN_MAX_WIDTH} from './skins.mjs';
 
 /**
  * The interface's one door to game art (docs/GAME-ART.md, "The service"), the same on the desktop and in the
@@ -10,16 +16,28 @@ import {desktopPlatform, webPlatform} from './platforms.mjs';
  * shapes to whoever shows or places them. Where the bytes come from and where they are kept is the platform's
  * (platforms.mjs); this module has no branch on it.
  *
- * Events (`on(type, listener)`, which returns a function that stops listening): `progress` {phase, done, total},
- * `connected` {pack}, `removed` {id}, `order` {order}, and `changed` after any of those or when another tab
- * changed the store.
+ * It also **makes characters**: a mob in any of its looks, or a player from a skin, as a box model and one picture
+ * (docs/GAME-ART.md, "Characters").
+ *
+ * Events (`on(type, listener)`, which returns a function that stops listening): `progress` {phase, done, total,
+ * part, fraction}, `connected` {pack}, `removed` {id}, `order` {order}, and `changed` after any of those or when
+ * another tab changed the store.
  */
 
 const PICTURE_CACHE = Object.freeze({bytes: 8 * 1024 * 1024, count: 512});
+/** Characters made for a look other than the default, and the parsed files they are made from. */
+const CHARACTER_CACHE = Object.freeze({bytes: 4 * 1024 * 1024, count: 16, looks: 16});
 const WRITES_IN_FLIGHT = 4;
+/** Files go to the store in batches (one call each on the desktop's bridge). */
+const WRITE_BATCH = Object.freeze({files: 64, bytes: 4 * 1024 * 1024});
 const encode = value => new TextEncoder().encode(JSON.stringify(value));
 const storeError = (key, params) => messageError(new Error(''), `desktop.gameArtStore.errors.${key}`, params);
 const mib = bytes => Math.ceil(bytes / (1024 * 1024));
+
+/** How far one part of a connection is, by its phase: the source read or downloaded, unpacked, stored. */
+const PHASES = Object.freeze({source: [0, 0.5], base: [0.5, 0.05], reading: [0.55, 0.05], blocks: [0.6, 0.15], items: [0.75, 0.05],
+  interface: [0.8, 0.02], atlas: [0.82, 0.03], shapes: [0.6, 0.25], storing: [0.85, 0.15], done: [1, 0]});
+const partFraction = ({phase, done, total}) => { const [start, width] = PHASES[phase] ?? [0, 0]; return start + width * (total > 0 ? Math.min(1, done / total) : 0); };
 
 /** What the status says of a pack: no more than the interface needs to show and order it. */
 const packView = pack => ({id: pack.id, kind: pack.kind, origin: pack.origin, label: pack.label, version: pack.version ?? null,
@@ -27,11 +45,14 @@ const packView = pack => ({id: pack.id, kind: pack.kind, origin: pack.origin, la
 
 /**
  * @param {{platform: object, runJob?: Function, pictureCache?: {bytes: number, count: number},
- *   decodeBitmap?: (bytes: Uint8Array) => Promise<ImageBitmap>}} options `runJob` is `runGameArtJob` (a worker);
- *   tests give one that runs the job in place.
+ *   decodeBitmap?: (bytes: Uint8Array) => Promise<ImageBitmap>,
+ *   decodePicture?: (bytes: Uint8Array, name: string) => Promise<{width, height, data}>}} options `runJob` is
+ *   `runGameArtJob` (a worker); tests give one that runs the job in place. `decodePicture` gives a PNG's straight
+ *   RGBA pixels (the browser's decoder by default), for characters.
  */
 export function createGameArtService({platform, runJob = runGameArtJob, pictureCache = PICTURE_CACHE,
-  decodeBitmap = bytes => createImageBitmap(new Blob([bytes], {type: 'image/png'}), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'})} = {}) {
+  decodeBitmap = bytes => createImageBitmap(new Blob([bytes], {type: 'image/png'}), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'}),
+  decodePicture = null} = {}) {
   const store = platform.store;
   const listeners = new Map();
   let job = null;           // the one connection running
@@ -41,6 +62,11 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   const pictures = new Map();   // `${pack}/${sha256}` -> bytes, least recently used first
   let pictureBytes = 0;
   const atlases = new Map();    // pack id -> promise of its atlas bitmap
+  const lookFiles = new Map();  // `${pack}/${looks id}` -> promise of a mob's parsed looks file, least recently used first
+  const characters = new Map(); // `${pack}/${key}/${look}` -> promise of a made character, least recently used first
+  let characterBytes = 0;
+  let decoder = decodePicture;
+  const decode = (bytes, name) => (decoder ??= browserPictureDecoder({maxPixels: SKIN_MAX_WIDTH * SKIN_MAX_WIDTH}))(bytes, name);
 
   function emit(type, detail) {
     for (const listener of listeners.get(type) ?? []) {
@@ -61,8 +87,11 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   }
   /** Only the packs in the store keep their catalogues, atlases and pictures. */
   function prune(packIds) {
+    const gone = key => !packIds.has(key.slice(0, key.indexOf('/')));
     for (const cache of [catalogues, atlases]) for (const id of [...cache.keys()]) if (!packIds.has(id)) cache.delete(id);
-    for (const [key, bytes] of [...pictures]) if (!packIds.has(key.slice(0, key.indexOf('/')))) { pictures.delete(key); pictureBytes -= bytes.byteLength; }
+    for (const [key, bytes] of [...pictures]) if (gone(key)) { pictures.delete(key); pictureBytes -= bytes.byteLength; }
+    for (const key of [...lookFiles.keys()]) if (gone(key)) lookFiles.delete(key);
+    for (const key of [...characters.keys()]) if (gone(key)) dropCharacter(key);
   }
   store.subscribe?.(() => { invalidate(); emit('changed', {}); });
 
@@ -73,9 +102,19 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
       packs: current.packs.map(packView),
       bytes: current.bytes,
       limits: current.limits,
-      can: {installed: platform.can.installed, download: {...platform.can.download}, skinByName: platform.can.skinByName, reveal: platform.can.reveal, shapes: readsShapes},
+      can: {installed: platform.can.installed, download: {...platform.can.download}, skinByName: platform.can.skinByName, reveal: platform.can.reveal, shapes: readsShapes && platform.can.download.shapes},
+      mobs: await mobsStatus(current.packs),
       busy: Boolean(job),
     };
+  }
+
+  /** Whether mobs are connected: the first shapes pack in the order, how many mobs it has, and whether this
+   * version of the app read it (`current`; an older reading is read again with the next connection of the game). */
+  async function mobsStatus(packs) {
+    const pack = packs.find(other => other.kind === 'shapes');
+    if (!pack) return {connected: false, pack: null, version: null, count: 0, current: false};
+    const own = await packCatalogue(pack.id).catch(() => null);
+    return {connected: true, pack: pack.id, version: pack.version ?? null, count: own?.counts?.mob ?? 0, current: own?.source?.reader === MOBS_READER};
   }
 
   /** What a person can choose now: installed versions, the downloads, a file. */
@@ -105,7 +144,8 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
     return opened?.sha256 === game.sourceHash ? opened.data : null;
   }
 
-  /** Writes a finished job into a new pack: pictures, shapes, then the catalogue, and finishes it; nothing on failure. */
+  /** Writes a finished job into a new pack: pictures, shapes, then the catalogue, and finishes it; nothing on failure.
+   * Files go in batches (one bridge call each on the desktop), several batches at a time. */
   async function writePack(result, description, {signal, progress}) {
     const catalogue = encode(result.catalogue);
     const files = [...result.pictures.map(picture => [`t/${picture.sha256}.png`, picture.bytes]), ...shapeFiles(result.shapes)];
@@ -121,15 +161,23 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
       let done = 0, next = 0;
       const count = files.length + 1;
       progress({phase: 'storing', done, total: count});
-      const write = async (name, bytes) => {
+      const batches = [];
+      for (let at = 0; at < files.length;) {
+        const batch = [];
+        let bytes = 0;
+        while (at < files.length && batch.length < WRITE_BATCH.files && (!batch.length || bytes + files[at][1].byteLength <= WRITE_BATCH.bytes)) { bytes += files[at][1].byteLength; batch.push(files[at++]); }
+        batches.push(batch);
+      }
+      const write = async batch => {
         if (signal?.aborted) throw gameArtError('cancelled');
-        await store.writePackEntry(token, name, bytes);
-        progress({phase: 'storing', done: ++done, total: count});
+        if (store.writePackEntries) await store.writePackEntries(token, batch.map(([name, bytes]) => ({name, bytes})));
+        else for (const [name, bytes] of batch) await store.writePackEntry(token, name, bytes);
+        progress({phase: 'storing', done: done += batch.length, total: count});
       };
-      const lane = async () => { while (next < files.length) await write(...files[next++]); };
-      await Promise.all(Array.from({length: Math.min(WRITES_IN_FLIGHT, files.length)}, lane));
+      const lane = async () => { while (next < batches.length) await write(batches[next++]); };
+      await Promise.all(Array.from({length: Math.min(WRITES_IN_FLIGHT, batches.length)}, lane));
       // The catalogue goes last, once everything it names is in.
-      await write('catalog.json', catalogue);
+      await write([['catalog.json', catalogue]]);
       signal?.throwIfAborted();
       return await store.finishPackWrite(token);
     } catch (error) {
@@ -139,47 +187,99 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   }
 
   /**
-   * The seam where a job's mob shapes are written (docs/GAME-ART.md, "The service"): each becomes `geo/<id>.json`
-   * in the pack, and the catalogue lists their ids (`catalogue.shapes`), which `shapes()` merges. The shapes reader
-   * joins in extract.mjs (`READ_SHAPES`); nothing here changes when it does.
+   * The seam where a job's mob shapes are written (docs/GAME-ART.md, "Characters"): each becomes `geo/<id>.json` in
+   * the pack: the box models the catalogue lists in `catalogue.shapes`, which `shapes()` merges, and each mob's looks
+   * file.
    */
   function shapeFiles(shapes = []) {
     return shapes.map(({id, model}) => [`geo/${id}.json`, encode(model)]);
   }
 
+  /** One source read, unpacked and stored as one pack: its view, null when the person closed the file dialog, or
+   * `{skipped: true}` when the platform says the source is the release `have` names (nothing new to read). */
+  async function addPack(source, {signal, progress, base, have = null}) {
+    const opened = await platform.open(source, {signal, have, onProgress: ({phase, done, total}) => progress({phase: 'source', download: phase === 'downloading', done, total})});
+    if (!opened) return null;
+    if (opened.skipped) return {skipped: true};
+    signal.throwIfAborted();
+    const result = await runJob({source: opened.data, expect: opened.expect}, {signal,
+      onProgress: event => { if (event.phase !== 'done') progress(event); }, base: base ? () => gameBase({signal, progress}) : null});
+    signal.throwIfAborted();
+    const catalogue = result.catalogue, sourceHash = catalogue.source.sha256;
+    // The platform hashed the bytes it handed over; the worker hashed what it read. They are the same bytes or the job is void.
+    if (opened.sha256 && opened.sha256 !== sourceHash) throw gameArtError('source-changed');
+    const kind = opened.expect === 'shapes' ? 'shapes' : catalogue.source.kind === 'game' ? 'game' : 'pack';
+    const version = opened.version ?? catalogue.source.version ?? null;
+    const label = kind === 'pack' ? catalogue.source.name ?? opened.label ?? 'Resource pack' : version ?? opened.label ?? kind;
+    const pack = await writePack(result, {kind, origin: opened.origin, label, version, sourceHash}, {signal, progress});
+    invalidate(new Set((await store.status()).packs.map(other => other.id)));
+    return packView(pack);
+  }
+
   /**
-   * One job from a person's choice to a finished pack. Resolves to the new pack, or null when the person closed the
-   * file dialog. Only one runs at a time: a second call is refused (code `busy`). Aborting `signal` stops it wherever
-   * it is and leaves no part of a pack and no download running.
+   * The mobs that come with the game (docs/GAME-ART.md, "One consent"): the shapes download read and stored as a
+   * pack of its own, unless the store already has that release read by this version of the app. Never throws: a
+   * failure, a cancellation included, is answered as `{connected, pack, added: false, error}`, and the game stays.
    */
-  async function connect(source, {onProgress = () => {}, signal, base = true} = {}) {
+  async function addMobs({signal, progress}) {
+    const current = (await store.status()).packs.find(pack => pack.kind === 'shapes') ?? null;
+    const own = current && await packCatalogue(current.id).catch(() => null);
+    const have = current && own?.source?.reader === MOBS_READER ? current.version : null;
+    try {
+      const added = await addPack({type: 'download', what: 'shapes'}, {signal, progress, base: false, have});
+      return added?.skipped ? {connected: true, pack: packView(current), added: false} : {connected: true, pack: added, added: true};
+    } catch (error) {
+      const cause = signal.aborted ? gameArtError('cancelled') : error;
+      const failure = gameArtError('mobs-missing', {cause: {messageKey: cause.messageKey ?? 'errors.gameArt.theGameArtStoppedUnexpectedly', messageParams: cause.messageParams ?? {}, diagnosticValue: cause.message}});
+      return {connected: Boolean(current), pack: current ? packView(current) : null, added: false,
+        error: {code: failure.code, cause: typeof cause.code === 'string' ? cause.code : 'failed', message: failure.message, messageKey: failure.messageKey, messageParams: failure.messageParams}};
+    }
+  }
+
+  /** Whether a connection of `source` brings the mobs too: the game (installed, downloaded or a picked version
+   * archive), on a platform that can get them. */
+  const bringsMobs = source => readsShapes && Boolean(platform.can.download.shapes)
+    && (source?.type === 'installed' || source?.type === 'file' || (source?.type === 'download' && source.what === 'client'));
+
+  /**
+   * One job from a person's choice to a finished pack, and on a platform that can get them, the mobs with the game
+   * (`{mobs: false}` leaves them out). Resolves to the new pack (with `mobs`: `{connected, pack, added, error?}` when
+   * they came with it), or null when the person closed the file dialog. Only one runs at a time: a second call is
+   * refused (code `busy`). Aborting `signal` stops it wherever it is and leaves no part of a pack and no download
+   * running; once the game is stored, a stop while the mobs are added keeps the game and answers `mobs.error` with
+   * the cause `cancelled`. Progress events carry `part` ('game' or 'mobs') and `fraction`, the whole connection's
+   * progress from 0 to 1, so a person sees one progress.
+   */
+  async function connect(source, {onProgress = () => {}, signal, base = true, mobs = true} = {}) {
     if (job) throw gameArtError('busy');
     const controller = new AbortController(), stop = () => controller.abort();
     if (signal?.aborted) throw gameArtError('cancelled');
     signal?.addEventListener('abort', stop, {once: true});
     job = {controller};
-    const progress = event => { emit('progress', event); try { onProgress(event); } catch { /* a listener's failure is not the job's */ } };
+    const withMobs = mobs !== false && bringsMobs(source);
+    // The share of the bar each part has: downloading the mobs takes far longer than reading an installed game.
+    const share = {game: withMobs ? (source.type === 'download' ? 0.4 : 0.15) : 1};
+    share.mobs = 1 - share.game;
+    const progress = part => event => {
+      const detail = {...event, part, fraction: Math.min(1, (part === 'mobs' ? share.game : 0) + share[part] * partFraction(event))};
+      emit('progress', detail);
+      try { onProgress(detail); } catch { /* a listener's failure is not the job's */ }
+    };
+    const own = controller.signal;
+    let pack = null;
     try {
-      const own = controller.signal;
-      const opened = await platform.open(source, {signal: own, onProgress: ({phase, done, total}) => progress({phase: 'source', download: phase === 'downloading', done, total})});
-      if (!opened) return null;
-      own.throwIfAborted();
-      const result = await runJob({source: opened.data, expect: opened.expect}, {signal: own,
-        onProgress: event => { if (event.phase !== 'done') progress(event); }, base: base ? () => gameBase({signal: own, progress}) : null});
-      own.throwIfAborted();
-      const catalogue = result.catalogue, sourceHash = catalogue.source.sha256;
-      // The platform hashed the bytes it handed over; the worker hashed what it read. They are the same bytes or the job is void.
-      if (opened.sha256 && opened.sha256 !== sourceHash) throw gameArtError('source-changed');
-      const kind = opened.expect === 'shapes' ? 'shapes' : catalogue.source.kind === 'game' ? 'game' : 'pack';
-      const version = opened.version ?? catalogue.source.version ?? null;
-      const label = kind === 'pack' ? catalogue.source.name ?? opened.label ?? 'Resource pack' : version ?? opened.label ?? kind;
-      const pack = await writePack(result, {kind, origin: opened.origin, label, version, sourceHash}, {signal: own, progress});
-      invalidate(new Set((await store.status()).packs.map(other => other.id)));
-      const view = packView(pack);
-      progress({phase: 'done', done: 1, total: 1});
-      emit('connected', {pack: view});
+      pack = await addPack(source, {signal: own, progress: progress('game'), base});
+      if (!pack) return null;
+      const result = {...pack};
+      if (withMobs && pack.kind === 'game') {
+        result.mobs = await addMobs({signal: own, progress: progress('mobs')});
+        if (!result.mobs.added) invalidate(new Set((await store.status()).packs.map(other => other.id)));
+      }
+      progress(result.mobs ? 'mobs' : 'game')({phase: 'done', done: 1, total: 1});
+      emit('connected', {pack});
+      if (result.mobs?.added) emit('connected', {pack: result.mobs.pack});
       emit('changed', {});
-      return view;
+      return result;
     } catch (error) {
       if (controller.signal.aborted) throw gameArtError('cancelled');
       throw error;
@@ -264,6 +364,98 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   async function shapes() { return (await catalogue()).shapes; }
   async function shape(entry) { return JSON.parse(new TextDecoder().decode(await store.readGameArt(entry.pack, `geo/${entry.id}.json`))); }
 
+  // ---- characters (docs/GAME-ART.md, "Characters")
+
+  const mobEntry = entry => {
+    if (entry?.kind !== 'mob' || typeof entry.pack !== 'string' || typeof entry.shape !== 'string') throw gameArtError('not-a-character');
+    return entry;
+  };
+  /** A mob's choices of look, for an interface to show: `[{id, name, kind: 'toggle'|'list'|'colour', default,
+   * options: [{value, name?, color?}], requires?}]`, read from the catalogue entry without opening a file. */
+  function looks(entry) {
+    return structuredClone(mobEntry(entry).choices ?? []);
+  }
+
+  /** A mob's looks file, parsed once and kept while it is among the last few used. */
+  function looksFile(entry) {
+    const key = `${entry.pack}/${entry.looks}`;
+    let reading = lookFiles.get(key);
+    if (reading) { lookFiles.delete(key); lookFiles.set(key, reading); return reading; }
+    reading = store.readGameArt(entry.pack, `geo/${entry.looks}.json`).then(bytes => JSON.parse(new TextDecoder().decode(bytes)));
+    lookFiles.set(key, reading);
+    reading.catch(() => { if (lookFiles.get(key) === reading) lookFiles.delete(key); });
+    for (const old of lookFiles.keys()) { if (lookFiles.size <= CHARACTER_CACHE.looks) break; lookFiles.delete(old); }
+    return reading;
+  }
+
+  function dropCharacter(key) {
+    const known = characters.get(key);
+    if (!known) return;
+    characters.delete(key); characterBytes -= known.bytes;
+  }
+
+  /** The default look is read as the store keeps it; any other is made from the mob's looks file and pictures. */
+  async function makeCharacter(entry, selection) {
+    if (!Object.keys(selection).length) {
+      const [model, bytes] = await Promise.all([shape({id: entry.shape, pack: entry.pack}), picture(entry)]);
+      return {model, picture: {bytes, sha256: entry.picture, width: entry.width, height: entry.height}};
+    }
+    const data = await looksFile(entry);
+    const made = await makeLook(data, selection, async sha256 => decode(await picture({pack: entry.pack, picture: sha256}), 'layer.png'));
+    const bytes = encodeRGBAPNG(made.picture.data, made.picture.width, made.picture.height);
+    return {model: made.model, picture: {bytes, sha256: await sha256Hex(bytes), width: made.picture.width, height: made.picture.height}};
+  }
+
+  /**
+   * A mob as a character: `{model, picture: {bytes, sha256, width, height}, name, source}`. `entry` is a merged
+   * catalogue entry of kind `mob`; `look` its choices (`{"query.is_baby": 1, "tint.wool": 14}`; absent ones take
+   * their defaults). `source` is what a figure records: `{pack, key, look, sha256}`, `look` holding only what differs
+   * from the defaults. The model is the caller's; the picture's bytes are shared and must not be changed.
+   */
+  async function character(entry, look = {}) {
+    mobEntry(entry);
+    const selection = normalLook(entry.choices, look);
+    const key = `${entry.pack}/${entry.key}/${JSON.stringify(selection)}`;
+    let known = characters.get(key);
+    if (known) { characters.delete(key); characters.set(key, known); }
+    else {
+      known = {made: makeCharacter(entry, selection), bytes: 0};
+      characters.set(key, known);
+      known.made.then(made => {
+        if (characters.get(key) !== known) return;
+        known.bytes = made.picture.bytes.byteLength; characterBytes += known.bytes;
+        for (const old of characters.keys()) { if (characterBytes <= CHARACTER_CACHE.bytes && characters.size <= CHARACTER_CACHE.count) break; if (old !== key) dropCharacter(old); }
+      }, () => { if (characters.get(key) === known) characters.delete(key); });
+    }
+    const made = await known.made;
+    return {model: structuredClone(made.model), picture: {...made.picture}, name: entry.name,
+      source: {pack: entry.pack, key: entry.key, look: {...selection}, sha256: made.picture.sha256}};
+  }
+
+  /**
+   * A player as a character, with no game art needed: `skin` is a skin file's bytes (a PNG) or `'default'`, the
+   * app's own plain skin. `{arms}` ('classic' or 'slim') overrides what the skin shows. Answers as `character`, with
+   * `source` `{kind: 'own-skin', sha256}` (`default: true` for the app's skin). A picture that is not a skin is
+   * refused with the skin reader's message.
+   */
+  async function playerCharacter(skin = 'default', {arms = null} = {}) {
+    if (arms !== null && !PLAYER_ARMS.includes(arms)) throw new RangeError(`Unknown arms ${arms}`);
+    const own = skin !== 'default';
+    let decoded;
+    if (!own) decoded = defaultSkin();
+    else {
+      const bytes = skin instanceof ArrayBuffer ? new Uint8Array(skin) : ArrayBuffer.isView(skin) ? new Uint8Array(skin.buffer, skin.byteOffset, skin.byteLength) : null;
+      if (!bytes?.byteLength) throw messageError(new Error('Not a picture'), 'errors.skins.notAPicture');
+      try { decoded = await decode(bytes, 'skin.png'); }
+      catch (error) { throw error?.messageKey === 'errors.gameArt.aPictureIsLargerThanAllowed' ? error : messageError(new Error('Not a picture'), 'errors.skins.notAPicture'); }
+    }
+    const read = readSkin(decoded);
+    const bytes = encodeRGBAPNG(read.picture.data, read.picture.width, read.picture.height), sha256 = await sha256Hex(bytes);
+    const model = playerShape(arms ?? read.arms);
+    return {model, picture: {bytes, sha256, width: read.picture.width, height: read.picture.height}, name: model.name,
+      source: own ? {kind: 'own-skin', sha256} : {kind: 'own-skin', sha256, default: true}};
+  }
+
   async function setOrder(order) {
     const next = await store.setPackOrder(order);
     invalidate();
@@ -288,7 +480,7 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
 
   function cancel() { job?.controller.abort(); }
 
-  return {status, sources, connect, cancel, catalogue, picture, atlas, shapes, shape, setOrder, remove, skinByName,
+  return {status, sources, connect, cancel, catalogue, picture, atlas, shapes, shape, looks, character, playerCharacter, setOrder, remove, skinByName,
     reveal: () => platform.reveal(), on, get busy() { return Boolean(job); }};
 }
 

@@ -3,7 +3,7 @@
  * .ui-crumb, .ui-empty, .ui-button; menus are ui-menu.mjs); this sheet lays
  * them out in the panel and draws what is the Library's own:
  *
- *   the head       My library │ Public library, then the search with the kind
+ *   the head       My library │ Community │ Blocks, then the search with the kind
  *                  and the library's ⋯, then where you are: the folder path
  *                  with the count and New folder (the website in Public)
  *   a card         the preview on a matte chosen from the artwork's colours,
@@ -24,6 +24,8 @@
   /* ---- The head: source, search and where you are ---- */
   .library-head { display: grid; gap: var(--space-2); padding: var(--space-3) var(--island-pad) var(--space-1); }
   .library-source > .ui-segmented-item > svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
+  /* Three sources (My library, Community, Blocks): each as wide as its word, sharing what is left. */
+  .library-source > .ui-segmented-item { flex: 1 1 auto; }
   .library-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1-5); }
   .library-search { --_h: var(--control-md); padding-inline: var(--space-2-5) var(--space-2); color: var(--text-3); }
   .library-search > svg { flex: none; inline-size: var(--icon-sm); block-size: var(--icon-sm); }

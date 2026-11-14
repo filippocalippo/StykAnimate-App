@@ -34,7 +34,7 @@ Several agents and people work in this repository at the same time. Run `git sta
 | Anything for speed, or how speed is measured | `docs/PERFORMANCE.md` |
 | The developer tools inside the app | `docs/DEVTOOLS.md` |
 | Statistics: what is sent, the numbers | `docs/STATISTICS.md` |
-| Blocks: box figures, items, block layers, game art | `docs/BLOCKS.md`, then the page it names |
+| Blocks: box figures, items, block layers, game art, builds | `docs/BLOCKS.md`, then the page it names (`docs/engine/boxes.md`, `docs/engine/blocks.md`, `docs/GAME-ART.md`, `docs/BUILDS.md`) |
 
 ## Checking your work
 

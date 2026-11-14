@@ -299,6 +299,9 @@ Every edit, a gesture's or a single call's, lands one way (`Editor::land`):
 
 ### A world from JavaScript
 
+A build brought in from a schematic, structure or Litematica file is read and packed on its own worker
+([BUILDS.md](../BUILDS.md)), which hands this call the packed world and the build's palette as `blocks`.
+
 A build is made on a worker (the grid's `Builder`, or any writer of the packed form) and handed over as bytes, never as a
 number per cell in text. The packed form ([The grid](#operations)) of a million cells is two megabytes; a worker hands its
 buffer over by transfer, without a copy, and the call copies it once into the module's memory.
@@ -448,5 +451,5 @@ frame's), and place it through the carrier as the encoder does.
 
 ## Not built yet
 
-Reading a build from a schematic or structure file into the packed form on a worker; the interface; breaking, placing and
-drops. Each is written into this page by the change that builds it.
+The interface (the Draw tools that make these calls); breaking, placing and drops. Each is written into this page by the
+change that builds it.

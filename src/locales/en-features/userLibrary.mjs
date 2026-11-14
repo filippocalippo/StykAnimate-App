@@ -4,6 +4,7 @@ export default Object.freeze({
   "userLibrary.librarySource": "Library source",
   "userLibrary.myLibrary": "My library",
   "userLibrary.communityLibrary": "Community library",
+  "userLibrary.community": "Community",
   "userLibrary.searchLibrary": "Search library",
   "userLibrary.show": "Show",
   "userLibrary.all": "All",
