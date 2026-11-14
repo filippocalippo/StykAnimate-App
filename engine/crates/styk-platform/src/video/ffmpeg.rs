@@ -104,21 +104,7 @@ impl FfmpegVideoService {
 }
 
 fn raw_config(request: &FfmpegRequest) -> RawVideoConfig {
-    RawVideoConfig {
-        format: match request.container {
-            Container::Asf => "wmv".into(),
-            other => other.muxer().into(),
-        },
-        codec: Some(request.codec.id().into()),
-        width: request.width as f64,
-        height: request.height as f64,
-        fps: request.fps,
-        total_frames: request.total_frames as f64,
-        quality: Some(request.rate.quality),
-        max_bytes: Some(request.max_bytes as f64),
-        bitrate: request.rate.bitrate,
-        audio: request.audio,
-    }
+    RawVideoConfig::from_request(&VideoRequest::from(request.clone()))
 }
 
 impl VideoService for FfmpegVideoService {
@@ -154,19 +140,6 @@ impl VideoService for FfmpegVideoService {
     }
 
     fn retry_commit(&self, artifact: &Path, destination: &Path) -> Result<Committed, VideoError> {
-        commit_kept(artifact, destination)
+        staging::commit_kept(artifact, destination)
     }
-}
-
-/// Moves a finished video kept by a failed commit over `destination` and removes its stage. The retry claims the stage
-/// first (its marker names this process and is touched), so another instance's sweep leaves it alone while it flushes.
-pub(crate) fn commit_kept(artifact: &Path, destination: &Path) -> Result<Committed, VideoError> {
-    if let Some(stage) = artifact.parent() {
-        staging::claim(stage).map_err(|e| VideoError::Io(format!("The kept video could not be claimed for another try: {e}")))?;
-    }
-    let bytes = staging::commit(artifact, destination).map_err(|e| VideoError::CommitFailed { artifact: artifact.to_path_buf(), destination: destination.to_path_buf(), message: e.to_string() })?;
-    if let Some(stage) = artifact.parent() {
-        let _ = std::fs::remove_dir_all(stage);
-    }
-    Ok(Committed { path: destination.to_path_buf(), bytes, frames: 0 })
 }

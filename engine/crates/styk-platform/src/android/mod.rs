@@ -47,4 +47,9 @@ pub fn install(services: &mut styk_services::Services) {
     services.audio_decoder = Some(Arc::new(audio::MediaDecoder::new()));
     services.fonts = Some(Arc::new(fonts::AndroidFonts::new()));
     services.text_environment = Some(environment::AndroidTextEnvironment::shared());
+    services.video = Some(Arc::new(video::MediaCodecVideoService::new()));
 }
+
+/// Video export through the NDK's media codecs and muxer (MP4 with H.264 and AAC, WebM with VP9 or VP8).
+#[cfg(target_os = "android")]
+pub mod video;

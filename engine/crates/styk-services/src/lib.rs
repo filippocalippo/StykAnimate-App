@@ -18,6 +18,8 @@ pub mod spawn;
 pub mod updates;
 pub mod video;
 pub mod video_limits;
+pub mod clipboard;
+pub mod share;
 
 pub use cancel::Cancel;
 pub use clock::{Clock, FixedClock};

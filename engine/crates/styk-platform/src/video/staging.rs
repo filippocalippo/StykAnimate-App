@@ -25,10 +25,18 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, SystemTime};
 
-use styk_services::video::VideoError;
+use styk_services::video::{Committed, VideoError};
 use styk_services::Cancel;
 
+#[cfg(windows)]
 use super::process::process_exists;
+
+/// Whether a process with this id is running. `/proc` lists the processes this one may see; on Android those are its
+/// own app's, which is every process that can make a stage in its storage.
+#[cfg(not(windows))]
+fn process_exists(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -302,6 +310,19 @@ pub fn commit(artifact: &Path, destination: &Path) -> std::io::Result<u64> {
         Err(CommitError::Io(error)) => Err(error),
         Err(CommitError::Cancelled) => unreachable!("a new Cancel is never cancelled"),
     }
+}
+
+/// Moves a finished video kept by a failed commit over `destination` and removes its stage. The retry claims the stage
+/// first (its marker names this process and is touched), so another instance's sweep leaves it alone while it flushes.
+pub fn commit_kept(artifact: &Path, destination: &Path) -> Result<Committed, VideoError> {
+    if let Some(stage) = artifact.parent() {
+        claim(stage).map_err(|e| VideoError::Io(format!("The kept video could not be claimed for another try: {e}")))?;
+    }
+    let bytes = commit(artifact, destination).map_err(|e| VideoError::CommitFailed { artifact: artifact.to_path_buf(), destination: destination.to_path_buf(), message: e.to_string() })?;
+    if let Some(stage) = artifact.parent() {
+        let _ = std::fs::remove_dir_all(stage);
+    }
+    Ok(Committed { path: destination.to_path_buf(), bytes, frames: 0 })
 }
 
 #[cfg(test)]
