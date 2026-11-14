@@ -15,11 +15,11 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | `styk-drawing` | 36 | 168 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
 | `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 314 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
+| `styk-eval` | 80 | 316 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
 | `styk-formats` | 56 | 722 KiB | 21 | 7 | 1 | 22 | 5 | 67 % | 8 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 358 | 2013 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
+| **Total** | 358 | 2015 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
 
 ## Engine modules
 
@@ -424,6 +424,15 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `desktop/web-host.cjs` |  | stays | Electron shell and services |
 | `desktop/workspace-instance.cjs` |  | stays | Electron shell and services |
 | `native/vfw-bridge.cpp` |  | stays | Windows VFW encoder bridge (stays native) |
+| `src/blocks/builds-job.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/builds-worker.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/builds.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/nbt.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-blocks.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-pictures.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-readers.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-slice.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-world.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
 | `src/browser-recovery.mjs` |  | stays | file, storage and network services |
 | `src/community-library.mjs` |  | stays | file, storage and network services |
 | `src/document-save.mjs` |  | stays | file, storage and network services |

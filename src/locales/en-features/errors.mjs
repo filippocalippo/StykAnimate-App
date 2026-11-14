@@ -1481,5 +1481,19 @@ export default Object.freeze({
   "errors.blocks.theAreaToFillIsTooLarge": "The area to fill is larger than {cells} blocks. Fill a closed area, or draw a box.",
   "errors.blocks.chooseABlockToPlace": "Choose a block to place.",
   "errors.blocks.chooseABlockToReplace": "Choose a block to replace. Empty cells cannot be replaced.",
-  "errors.blocks.invalidBlockEdit": "This block edit is not valid."
+  "errors.blocks.invalidBlockEdit": "This block edit is not valid.",
+  "errors.builds.thisFileIsNotABuild": "This file is not a build. Choose a .schem, .nbt or .litematic file.",
+  "errors.builds.thisIsAnOldSchematic": "This is an old schematic that stores blocks by number. Save it again as a .schem file in a current tool, then bring that in.",
+  "errors.builds.theFileIsDamaged": "The build file is damaged.",
+  "errors.builds.theFileIsLargerThanAllowed": "The build file is larger than the {value}-byte limit.",
+  "errors.builds.theBuildUnpacksToMoreThanAllowed": "The build unpacks to more than the {value}-byte limit.",
+  "errors.builds.theBuildHasMoreDataThanAllowed": "The build holds more than {value} entries, more than the app reads.",
+  "errors.builds.aSideOfTheBuildIsLongerThanAllowed": "A side of the build is longer than {value} blocks.",
+  "errors.builds.theBuildHasMoreCellsThanAllowed": "The build is larger than {value} blocks in all.",
+  "errors.builds.theBuildHasMoreKindsOfBlockThanAllowed": "The build uses more than {value} kinds of block.",
+  "errors.builds.thisVersionOfTheFormatIsNotKnown": "This build was saved in version {value} of its format, which the app does not know.",
+  "errors.builds.theSliceReachesBeyondTheWorld": "The slice would reach beyond the edge of the block world. Place it nearer the middle.",
+  "errors.builds.theSliceIsLargerThanAWorldHolds": "The slice is larger than one block layer holds. Choose a smaller build or another view.",
+  "errors.builds.theBuildCouldNotBeRead": "The build could not be read.",
+  "errors.builds.readingTheBuildWasCancelled": "Bringing in the build was cancelled."
 });
