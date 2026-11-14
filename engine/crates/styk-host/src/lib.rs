@@ -139,6 +139,8 @@ pub struct Host {
     /// The file the open running now was asked for (an imported Pivot file keeps no file of its own).
     opening: Option<FileTarget>,
     export: Option<styk_core::export::jobs::Job>,
+    /// The export that ended last, kept after its job is let go: a phone hands the finished file on from there.
+    ended: Option<EndedExport>,
     /// The camera monitor's worker, while the camera's Preview section shows.
     monitor: Option<styk_core::inspector::monitor::Monitor>,
     kept: Kept,
@@ -240,6 +242,7 @@ impl Host {
             failure_serial: 0,
             opening: None,
             export: None,
+            ended: None,
             monitor: None,
             kept,
         };
@@ -689,6 +692,17 @@ impl Host {
     }
 }
 
+/// An export that ended: what it made and how it ended. [`EndedExport::serial`] grows by one with each, so a front end acts
+/// on each ending once (a phone offers the finished file to share or to save to the gallery).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EndedExport {
+    pub serial: u64,
+    pub kind: styk_core::export::jobs::Kind,
+    /// The project's name as the export took it.
+    pub name: String,
+    pub outcome: styk_core::export::jobs::Outcome,
+}
+
 /// Exports: one at a time, each a job on its own worker (`styk_core::export::jobs`).
 impl Host {
     /// Starts exporting the project in front to `destination`, written through the platform's files. The document is
@@ -727,12 +741,19 @@ impl Host {
         self.export.as_ref()
     }
 
+    /// The export that ended last (done, cancelled or failed), after its message was shown and its job let go.
+    pub fn ended_export(&self) -> Option<&EndedExport> {
+        self.ended.as_ref()
+    }
+
     /// An export that ended says so in the message slot, once.
     fn export_ended(&mut self) {
         use styk_core::export::jobs::Outcome;
         use styk_core::overlay::messages::{Message, Tone};
         let Some(outcome) = self.export.as_ref().and_then(|job| job.outcome()) else { return };
         let Some(job) = self.export.take() else { return };
+        let serial = self.ended.as_ref().map_or(0, |ended| ended.serial) + 1;
+        self.ended = Some(EndedExport { serial, kind: job.kind, name: job.name.clone(), outcome: outcome.clone() });
         let (tone, msg) = match outcome {
             Outcome::Done(_) => (Tone::Success, styk_core::i18n::Msg::new("native.export.done").with("name", job.name.clone())),
             Outcome::Cancelled => (Tone::Info, styk_core::i18n::Msg::new("native.export.cancelled")),
