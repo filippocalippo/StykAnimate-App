@@ -69,7 +69,7 @@ impl Gated {
 }
 impl Files for Gated {
     fn read<'a>(&'a self, target: &'a FileTarget, maximum: usize, cancel: &'a Cancel) -> FileFuture<'a, Arc<[u8]>> {
-        let asset = target.path().extension().is_some_and(|e| e == "stkz" || e == "stykmov");
+        let asset = target.has_extension("stkz") || target.has_extension("stykmov");
         Box::pin(async move { if asset { self.wait(false); } self.files.read(target, maximum, cancel).await })
     }
     fn replace<'a>(&'a self, target: &'a FileTarget, bytes: &'a [u8], cancel: &'a Cancel) -> FileFuture<'a, ()> { self.files.replace(target, bytes, cancel) }

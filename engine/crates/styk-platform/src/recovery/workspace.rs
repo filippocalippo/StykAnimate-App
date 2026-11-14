@@ -47,7 +47,7 @@ impl Workspaces for LocalWorkspaces {
 
 /// The shell calls this before the interface exists; asynchronous core callers use `Workspaces`.
 pub(crate) fn at_startup(profile: &std::path::Path) -> Result<PathBuf, RecoveryError> {
-    LocalWorkspaces::new(profile).adopt_with(&process_alive, &Cancel::new()).map(|target| target.path().to_path_buf())
+    LocalWorkspaces::new(profile).adopt_with(&process_alive, &Cancel::new()).and_then(|target| target.path().map(std::path::Path::to_path_buf).ok_or(RecoveryError::Invalid))
 }
 
 #[cfg(test)]
@@ -63,8 +63,8 @@ mod tests {
         fs::write(folders.join("102/recovery.styk"), b"live").unwrap();
         let service = LocalWorkspaces { profile: root.clone(), pid: 103 };
         let adopted = service.adopt_with(&|pid| pid == 102, &Cancel::new()).unwrap();
-        assert_eq!(adopted.path(), folders.join("103"));
-        assert_eq!(fs::read(adopted.path().join("recovery.styk")).unwrap(), b"legacy");
+        assert_eq!(adopted.path(), Some(folders.join("103").as_path()));
+        assert_eq!(fs::read(adopted.path().unwrap().join("recovery.styk")).unwrap(), b"legacy");
         assert_eq!(fs::read(folders.join("102/recovery.styk")).unwrap(), b"live");
         assert!(!folders.join("101").exists());
         for pid in [102, 103] { fs::remove_file(folders.join(format!("{pid}/recovery.styk"))).unwrap(); fs::remove_dir(folders.join(pid.to_string())).unwrap(); }

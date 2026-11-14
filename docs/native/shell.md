@@ -257,9 +257,12 @@ snap zone narrower than the 1000 px minimum.
 
 ## The shell on Rune (2026-11-10, branch `port/shell`)
 
-- **Host** (`styk-host`): `Options::from_env` attaches settings (`<STYK_USER_DATA_DIR>/settings`), recovery (the folder
-  itself) and the project list (`project-library/projects.json`, today's format, with `previews/<id>.png`), and nothing
-  when the variable is not set. It also opens the audio output on its worker (`Options::audio`; off for runs kept off the
+- **Host** (`styk-host`): every service comes in `Options::services` (`styk_platform::services(user_data)` builds a
+  platform's: settings in `<user data>/settings`, palettes in `palettes/`, recovery in the folder itself);
+  `Options::from_env` adds the folders a run names, and the project list (`project-library/projects.json`, today's
+  format, with `previews/<id>.png`, read and written through `Files`; an entry is a path or a content address with its
+  display name) when `STYK_USER_DATA_DIR` is set. `Host::open_listed` opens an entry, and refuses one whose file is gone
+  or whose provider permission was withdrawn with today's "… was moved or deleted.". It also opens the audio output on its worker (`Options::audio`; off for runs kept off the
   desktop unless `STYK_AUDIO` is set). The host owns `styk_core::shell::Shell` (the band and its tabs), queues the
   file pickers the core asks for (`take_dialogs` / `answer_dialog`), routes `Effect::ShellCommand` to the front end
   (`take_asks`), shows notices and failures in the core's message slot, and runs exports (`start_export`).

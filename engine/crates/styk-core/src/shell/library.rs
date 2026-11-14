@@ -1,7 +1,8 @@
 //! The projects Home lists, and how the person arranged them: pins and folders (`desktop/project-library.cjs`).
 //!
-//! A project is an animation that was opened or saved (`.styk`, `.piv`, `.json`, `.stknds`). The list remembers its
-//! path, when it was last opened, its counts and whether it has a picture. A folder is a label on Home: nothing here
+//! A project is an animation that was opened or saved (`.styk`, `.piv`, `.json`, `.stknds`). The list remembers where
+//! it is (an absolute path, or a provider's content address with the name the provider gave it), when it was last opened,
+//! its counts and whether it has a picture. A folder is a label on Home: nothing here
 //! moves, renames or deletes a file, and removing a project from the list leaves its file alone. Unpinned projects
 //! beyond [`MAX_PROJECTS`] leave oldest first; a pinned project stays until it is unpinned or removed.
 //!
@@ -9,6 +10,7 @@
 //! worker and asks the file system what is missing; nothing here touches a disk.
 
 use styk_doc::{Obj, Value, json};
+use styk_services::files::FileTarget;
 
 /// The most projects the list keeps.
 pub const MAX_PROJECTS: usize = 200;
@@ -35,8 +37,10 @@ pub struct Stats {
 pub struct Project {
     /// An opaque id (a version 4 UUID, as today's).
     pub id: String,
-    /// The absolute path of the file.
+    /// Where the file is: its absolute path, or a provider's content address (`content://…`).
     pub path: String,
+    /// The display name of a provider's document (an address has no file name of its own); `None` for a path.
+    pub name: Option<String>,
     pub pinned: bool,
     /// The folder it is filed under, or empty.
     pub folder: String,
@@ -56,13 +60,24 @@ impl Project {
 
     /// The file's name.
     pub fn file_name(&self) -> &str {
-        self.path.rsplit(['/', '\\']).next().unwrap_or(&self.path)
+        match &self.name {
+            Some(name) => name,
+            None => self.path.rsplit(['/', '\\']).next().unwrap_or(&self.path),
+        }
     }
 
-    /// The folder the file is in.
+    /// The folder the file is in (none for a provider's document).
     pub fn directory(&self) -> &str {
+        if self.name.is_some() {
+            return "";
+        }
         let file = self.file_name().len();
         self.path[..self.path.len() - file].trim_end_matches(['/', '\\'])
+    }
+
+    /// The file, as the platform opens it.
+    pub fn target(&self) -> FileTarget {
+        FileTarget::from_key(&self.path, self.name.as_deref())
     }
 
     /// The extension, lower case, without its dot.
@@ -110,8 +125,22 @@ pub fn project_path(path: &str) -> bool {
     absolute && !path.contains('\0') && path.len() <= 32767 && extension.is_some_and(|extension| EXTENSIONS.contains(&extension.as_str()))
 }
 
-/// Two paths name the same file: Windows compares without case and with either slash.
+/// Whether `key` names a file that can be listed: an absolute path with one of [`EXTENSIONS`], or a content address
+/// whose display name `name` has one of them (the app's files have no registered type, so the name says what it is).
+pub fn listable(key: &str, name: Option<&str>) -> bool {
+    if !FileTarget::is_address(key) {
+        return project_path(key);
+    }
+    let name = FileTarget::from_key(key, name).name();
+    let extension = name.rfind('.').map(|dot| name[dot + 1..].to_ascii_lowercase());
+    !key.contains('\0') && key.len() <= 32767 && extension.is_some_and(|extension| EXTENSIONS.contains(&extension.as_str()))
+}
+
+/// Two entries name the same file: Windows compares paths without case and with either slash; an address is itself.
 pub fn same_path(a: &str, b: &str) -> bool {
+    if FileTarget::is_address(a) || FileTarget::is_address(b) {
+        return a == b;
+    }
     key(a) == key(b)
 }
 
@@ -178,7 +207,8 @@ impl Library {
         }
         for item in value.get("projects").and_then(Value::as_arr).unwrap_or(&[]) {
             let (Some(id), Some(path)) = (item.get("id").and_then(Value::as_str), item.get("path").and_then(Value::as_str)) else { continue };
-            if !uuid_shape(id) || !project_path(path) || library.projects.iter().any(|p| p.id == id || same_path(&p.path, path)) {
+            let name = item.get("name").and_then(Value::as_str).filter(|_| FileTarget::is_address(path)).map(str::to_string);
+            if !uuid_shape(id) || !listable(path, name.as_deref()) || library.projects.iter().any(|p| p.id == id || same_path(&p.path, path)) {
                 continue;
             }
             let folder = clean_folder(item.get("folder").and_then(Value::as_str).unwrap_or(""));
@@ -186,6 +216,7 @@ impl Library {
             library.projects.push(Project {
                 id: id.to_string(),
                 path: path.to_string(),
+                name,
                 pinned: item.get("pinned").and_then(Value::as_bool) == Some(true),
                 folder,
                 opened_at: item.get("openedAt").and_then(Value::as_f64).filter(|t| t.is_finite()).unwrap_or(0.0),
@@ -206,6 +237,9 @@ impl Library {
                 let mut item = Obj::new();
                 item.set("id", Value::str(&project.id));
                 item.set("path", Value::str(&project.path));
+                if let Some(name) = &project.name {
+                    item.set("name", Value::str(name));
+                }
                 item.set("pinned", Value::Bool(project.pinned));
                 item.set("folder", Value::str(&project.folder));
                 item.set("openedAt", Value::Num(project.opened_at));
@@ -255,16 +289,19 @@ impl Library {
         dropped
     }
 
-    /// A project was opened or saved at `path` (already resolved by the caller) at `now`: it leads the list. Returns the
-    /// project and the ids that left, or `None` for a file that is not a project.
-    pub fn remember(&mut self, path: &str, now: f64, entropy: u128) -> Option<(Project, Vec<String>)> {
-        if !project_path(path) {
+    /// A project was opened or saved in `target` at `now`: it leads the list. Returns the project and the ids that left,
+    /// or `None` for a file that is not a project.
+    pub fn remember(&mut self, target: &FileTarget, now: f64, entropy: u128) -> Option<(Project, Vec<String>)> {
+        let (key, name) = (target.key(), target.address().map(|_| target.name()));
+        let path = key.as_str();
+        if !listable(path, name.as_deref()) {
             return None;
         }
         let previous = self.projects.iter().position(|p| same_path(&p.path, path)).map(|index| self.projects.remove(index));
         let project = Project {
             id: previous.as_ref().map_or_else(|| new_id(entropy), |p| p.id.clone()),
             path: path.to_string(),
+            name,
             pinned: previous.as_ref().is_some_and(|p| p.pinned),
             folder: previous.as_ref().map(|p| p.folder.clone()).unwrap_or_default(),
             opened_at: now,
@@ -433,6 +470,10 @@ mod tests {
         if cfg!(windows) { format!("C:\\work\\{name}") } else { format!("/work/{name}") }
     }
 
+    fn at(name: &str) -> FileTarget {
+        FileTarget::new(path(name))
+    }
+
     #[test]
     fn only_animations_with_absolute_paths_are_projects() {
         assert!(project_path(&path("a.styk")) && project_path(&path("b.PIV")) && project_path(&path("c.stknds")));
@@ -442,12 +483,12 @@ mod tests {
     #[test]
     fn remember_leads_the_list_keeps_pins_and_folders_and_reuses_the_id() {
         let mut library = Library::default();
-        let (first, _) = library.remember(&path("a.styk"), 1.0, 1).unwrap();
-        library.remember(&path("b.styk"), 2.0, 2).unwrap();
+        let (first, _) = library.remember(&at("a.styk"), 1.0, 1).unwrap();
+        library.remember(&at("b.styk"), 2.0, 2).unwrap();
         library.create_folder("Fights").unwrap();
         library.file(&first.id, "fights").unwrap();
         library.pin(&first.id, true).unwrap();
-        let (again, _) = library.remember(&path("A.styk").replace("A.styk", "a.styk"), 3.0, 3).unwrap();
+        let (again, _) = library.remember(&FileTarget::new(path("A.styk").replace("A.styk", "a.styk")), 3.0, 3).unwrap();
         assert_eq!(again.id, first.id);
         assert!(again.pinned);
         assert_eq!(again.folder, "Fights");
@@ -458,11 +499,11 @@ mod tests {
     #[test]
     fn unpinned_projects_beyond_the_limit_leave_oldest_first_and_pinned_ones_stay() {
         let mut library = Library::default();
-        let (old, _) = library.remember(&path("pinned.styk"), 0.0, 7).unwrap();
+        let (old, _) = library.remember(&at("pinned.styk"), 0.0, 7).unwrap();
         library.pin(&old.id, true).unwrap();
         let mut dropped = Vec::new();
         for index in 0..MAX_PROJECTS + 3 {
-            dropped.extend(library.remember(&path(&format!("p{index}.styk")), 10.0 + index as f64, 100 + index as u128).unwrap().1);
+            dropped.extend(library.remember(&at(&format!("p{index}.styk")), 10.0 + index as f64, 100 + index as u128).unwrap().1);
         }
         assert_eq!(library.projects.len(), MAX_PROJECTS);
         assert!(library.projects.iter().any(|p| p.id == old.id));
@@ -474,7 +515,7 @@ mod tests {
     fn the_file_round_trips_and_a_damaged_entry_is_dropped_alone() {
         let mut library = Library::default();
         library.create_folder("  Two\tWords  ").unwrap();
-        let (project, _) = library.remember(&path("a.styk"), 5.0, 9).unwrap();
+        let (project, _) = library.remember(&at("a.styk"), 5.0, 9).unwrap();
         library.file(&project.id, "two words").unwrap();
         library.set_preview(&path("a.styk"), Some(Stats { frames: 12, fps: 24.0, width: 960, height: 540 }), true);
         let bytes = library.encode().unwrap();
@@ -489,7 +530,7 @@ mod tests {
     #[test]
     fn folders_are_labels_renaming_follows_and_deleting_keeps_the_projects() {
         let mut library = Library::default();
-        let (project, _) = library.remember(&path("a.styk"), 1.0, 1).unwrap();
+        let (project, _) = library.remember(&at("a.styk"), 1.0, 1).unwrap();
         assert_eq!(library.create_folder(""), Err(Refusal::FolderNeedsName));
         library.create_folder("Old").unwrap();
         library.create_folder("Other").unwrap();
@@ -507,15 +548,34 @@ mod tests {
     #[test]
     fn search_ignores_case_and_accents_and_pinned_projects_lead_every_order() {
         let mut library = Library::default();
-        library.remember(&path("Café fight.styk"), 1.0, 1).unwrap();
-        let (b, _) = library.remember(&path("zebra.styk"), 2.0, 2).unwrap();
-        library.remember(&path("apple.piv"), 3.0, 3).unwrap();
+        library.remember(&at("Café fight.styk"), 1.0, 1).unwrap();
+        let (b, _) = library.remember(&at("zebra.styk"), 2.0, 2).unwrap();
+        library.remember(&at("apple.piv"), 3.0, 3).unwrap();
         library.pin(&b.id, true).unwrap();
         let none = |_: &Project| FileFacts::default();
         let names = |shown: Vec<&Project>| shown.iter().map(|p| p.name().to_string()).collect::<Vec<_>>();
         assert_eq!(names(arrange(&library, &none, "", None, Sort::Name)), ["zebra", "apple", "Café fight"]);
         assert_eq!(names(arrange(&library, &none, "", None, Sort::Opened)), ["zebra", "apple", "Café fight"]);
         assert_eq!(names(arrange(&library, &none, "CAFE fig", None, Sort::Opened)), ["Café fight"]);
+    }
+
+    #[test]
+    fn a_providers_document_is_listed_by_its_address_under_its_name_and_round_trips() {
+        let mut library = Library::default();
+        let walk = FileTarget::content("content://provider/document/7", "Walk (1).styk");
+        let (project, _) = library.remember(&walk, 1.0, 1).unwrap();
+        assert_eq!((project.name(), project.file_name(), project.directory(), project.extension().as_str()), ("Walk (1)", "Walk (1).styk", "", "styk"));
+        assert_eq!(project.target(), walk);
+        assert_eq!(project.target().name(), "Walk (1).styk");
+        // Opened again under the same address (a new name from the provider): the same entry.
+        let (again, _) = library.remember(&walk.named("Walk.styk"), 2.0, 2).unwrap();
+        assert_eq!((again.id.as_str(), library.projects.len(), again.file_name()), (project.id.as_str(), 1, "Walk.styk"));
+        let bytes = library.encode().unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("\"name\":\"Walk.styk\""));
+        assert_eq!(Library::parse(&bytes), library);
+        // A provider's document that is not a project is not listed, as a path's is not.
+        assert!(library.remember(&FileTarget::content("content://provider/document/8", "photo.png"), 3.0, 3).is_none());
+        assert!(listable("content://provider/document/9", Some("Old.piv")) && !listable("content://provider/document/9", None));
     }
 
     #[test]
@@ -528,7 +588,7 @@ mod tests {
 
     #[test]
     fn names_directories_and_extensions_come_from_the_path() {
-        let project = Project { id: new_id(1), path: path("Rooftop fight.STYK"), pinned: false, folder: String::new(), opened_at: 0.0, stats: None, preview: false };
+        let project = Project { id: new_id(1), path: path("Rooftop fight.STYK"), name: None, pinned: false, folder: String::new(), opened_at: 0.0, stats: None, preview: false };
         assert_eq!(project.name(), "Rooftop fight");
         assert_eq!(project.extension(), "styk");
         assert!(project.directory().ends_with("work"));

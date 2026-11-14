@@ -84,3 +84,70 @@ macro_rules! shell_window_settings { ($settings:expr) => {}; }
 pub mod dialogs;
 #[cfg(all(windows, feature = "devtools"))]
 pub mod automation_input;
+
+use std::path::Path;
+use std::sync::Arc;
+
+/// This platform's services for the host (`styk_host::Options::services`): one constructor per target, so a front end
+/// never names a platform's service. The settings (`settings/`), the palettes (`palettes/`) and the recovery copies are
+/// kept under `user_data`; without it none of them is attached and what they would keep lives for the run.
+pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, String> {
+    let spawner: Arc<dyn styk_services::Spawner> = Arc::new(spawn::ThreadSpawner);
+    let store = |folder: &str| match user_data {
+        Some(dir) => match storage::LocalStorage::new(dir.join(folder), spawner.as_ref()) {
+            Ok(storage) => Ok(Some(Arc::new(storage) as Arc<dyn styk_services::storage::Storage>)),
+            // A target without a preference store yet: kept for the run, as without a data folder.
+            Err(styk_services::files::FileError::Unsupported) => Ok(None),
+            Err(error) => Err(format!("{folder} storage: {error}")),
+        },
+        None => Ok(None),
+    };
+    let (settings, palettes) = (store("settings")?, store("palettes")?);
+    let recovery = user_data.map(|dir| Arc::new(recovery::LocalRecovery::new(dir)) as Arc<dyn styk_services::recovery::Recovery>);
+    let mut services = styk_services::Services {
+        spawner: spawner.clone(),
+        clock: Arc::new(clock::SystemClock::new()),
+        wall_clock: Arc::new(clock::SystemWallClock::default()),
+        random: Arc::new(random::PlatformRandom),
+        files: Arc::new(files::LocalFiles),
+        images: Arc::new(images::LocalImages),
+        reveal: Arc::new(shell::LocalReveal),
+        settings,
+        palettes,
+        recovery,
+        audio: None,
+        audio_decoder: None,
+        video: None,
+        // The installed fonts of the desktop's folders (scanned on first use); Android's system fonts are not read yet.
+        fonts: (!cfg!(target_os = "android")).then(|| Arc::new(fonts::SystemFonts::new()) as Arc<dyn styk_services::fonts::FontService>),
+        text_environment: Some(Arc::new(font_smoothing::NativeTextEnvironment)),
+        memory: memory::machine_memory(),
+    };
+    media(&mut services);
+    Ok(services)
+}
+
+/// Sound and video through the bundled FFmpeg and the Windows device (decision N8).
+#[cfg(windows)]
+fn media(services: &mut styk_services::Services) {
+    services.audio = Some(styk_services::services::AudioServices {
+        open: Box::new(|| audio::WasapiOutput::new().map(|output| Box::new(output) as Box<dyn styk_services::audio::AudioOutput>).map_err(|error| error.to_string())),
+        clock: Arc::new(audio::QpcClock::new()),
+    });
+    services.audio_decoder = Some(Arc::new(audio::FfmpegAudioDecoder::native()));
+    services.video = Some(Arc::new(video::FfmpegVideoService::new(encoder())));
+}
+
+/// Elsewhere there is no sound output, decoder or video encoder yet: playback is silent and video export says so.
+#[cfg(not(windows))]
+fn media(_: &mut styk_services::Services) {}
+
+/// The bundled encoder: `STYK_FFMPEG`, else beside the program or in a development checkout's `build/video-encoder`,
+/// else `ffmpeg` on the path. No install or copy.
+#[cfg(windows)]
+fn encoder() -> std::path::PathBuf {
+    std::env::var_os("STYK_FFMPEG").map(std::path::PathBuf::from).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        exe.ancestors().skip(1).flat_map(|dir| [dir.join("ffmpeg.exe"), dir.join("video-encoder/ffmpeg.exe"), dir.join("build/video-encoder/ffmpeg.exe")]).find(|path| path.is_file())
+    }).unwrap_or_else(|| std::path::PathBuf::from("ffmpeg.exe"))
+}
