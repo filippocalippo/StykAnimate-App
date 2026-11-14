@@ -438,8 +438,14 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/java-assets.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/pictures.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/platforms.mjs` |  | stays | where game art comes from and is kept, on the desktop (the bridge) and in the browser, behind one shape (docs/GAME-ART.md) |
+| `src/game-art/player-shapes.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/game-art/service.mjs` |  | stays | the interface's one door to game art: connect, list, merged catalogue, pictures (docs/GAME-ART.md) |
 | `src/game-art/sha256.mjs` |  | stays | SHA-256 of a large game-art source read in slices in the worker (docs/GAME-ART.md) |
+| `src/game-art/shapes-catalogue.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes-molang.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes-space.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/skins.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/game-art/sources.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/sprites.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/tga.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |

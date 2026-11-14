@@ -16517,6 +16517,30 @@
     ],
     "context": "if (typeof inbetweens !== 'function' && !valid(inbetweens)) throw messageError(new Error(''), \"errors.sheetFilmstrip.inbetweensMustBe065534\", {});"
   },
+  "errors.skins.emptySkin": {
+    "locations": [
+      "src/game-art/skins.mjs:37"
+    ],
+    "context": "if (!FIRST_LAYER.slice(0, 2).some(rect => hasInk(out, rect, scale))) throw messageError(new Error('Empty skin'), 'errors.skins.emptySkin');"
+  },
+  "errors.skins.notAPicture": {
+    "locations": [
+      "src/game-art/skins.mjs:31"
+    ],
+    "context": "if (!Number.isInteger(width) || !Number.isInteger(height) || !data || data.length !== width * height * 4) throw messageError(new Error('Not a picture'), 'errors"
+  },
+  "errors.skins.notASkinSize": {
+    "locations": [
+      "src/game-art/skins.mjs:33"
+    ],
+    "context": "if (width < 64 || !Number.isInteger(scale) || (height !== width && !legacy)) throw messageError(new Error(`Not a skin: ${width}x${height}`), 'errors.skins.notAS"
+  },
+  "errors.skins.skinTooLarge": {
+    "locations": [
+      "src/game-art/skins.mjs:34"
+    ],
+    "context": "if (width > SKIN_MAX_WIDTH) throw messageError(new Error(`Skin too large: ${width}`), 'errors.skins.skinTooLarge', {width, max: SKIN_MAX_WIDTH});"
+  },
   "errors.spatialMesh.a3dMeshCanHaveUpToTriangles": {
     "locations": [
       "src/spatial-mesh.mjs:38"
