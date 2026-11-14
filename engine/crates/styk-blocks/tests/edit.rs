@@ -140,7 +140,7 @@ fn a_moved_rectangle_leaves_its_place_and_lands_across_a_border() {
     // An L of three blocks in a 2 by 2 rectangle, moved right across the chunk border and up across zero.
     let world = world_of(&[(60, 1, 1), (60, 2, 2), (61, 2, 3), (300, 300, 9)]);
     let from = CellRect { x0: 60, y0: 1, x1: 61, y1: 2 };
-    let motion = Move { from, dx: 5, dy: -3, copy: false, overlay: Overlay::Blocks };
+    let motion = Move { from, dx: 5, dy: -3, copy: false, overlay: Overlay::Blocks, flip: Flip::default() };
     let (moved, _) = edited(&world, |w| w.move_rect(motion));
     assert_eq!(moved.read_rect(CellRect { x0: 65, y0: -2, x1: 66, y1: -1 }).unwrap(), vec![1, 0, 2, 3]);
     assert_eq!(moved.read_rect(from).unwrap(), vec![0; 4]);
@@ -157,7 +157,7 @@ fn a_moved_rectangle_leaves_its_place_and_lands_across_a_border() {
 fn a_moved_rectangle_keeps_or_clears_what_is_under_its_empty_cells() {
     let world = world_of(&[(0, 0, 1), (10, 1, 5)]);
     let from = CellRect { x0: 0, y0: 0, x1: 1, y1: 1 };
-    let motion = Move { from, dx: 10, dy: 0, copy: false, overlay: Overlay::Blocks };
+    let motion = Move { from, dx: 10, dy: 0, copy: false, overlay: Overlay::Blocks, flip: Flip::default() };
     let (kept, _) = edited(&world, |w| w.move_rect(motion));
     assert_eq!(kept.read_rect(CellRect { x0: 10, y0: 0, x1: 11, y1: 1 }).unwrap(), vec![1, 0, 5, 0]);
     let (whole, _) = edited(&world, |w| w.move_rect(Move { overlay: Overlay::Whole, ..motion }));
@@ -168,7 +168,7 @@ fn a_moved_rectangle_keeps_or_clears_what_is_under_its_empty_cells() {
 fn a_move_off_the_world_is_refused() {
     let world = world_of(&[(CELL_MAX, 0, 1)]);
     let motion =
-        Move { from: CellRect::single(cell(CELL_MAX, 0)), dx: 1, dy: 0, copy: false, overlay: Overlay::Blocks };
+        Move { from: CellRect::single(cell(CELL_MAX, 0)), dx: 1, dy: 0, copy: false, overlay: Overlay::Blocks, flip: Flip::default() };
     assert!(matches!(world.clone().move_rect(motion), Err(Error::CellOutOfRange { .. })));
     assert_refused(&world, Error::CellOutOfRange { x: CELL_MAX as i64 + 1, y: 0 }, |w| w.move_rect(motion));
 }
@@ -184,4 +184,55 @@ fn replacing_a_value_copies_only_the_chunks_that_hold_it() {
     assert_eq!(removed.chunk_count(), 2, "the chunk that held only the removed block is dropped");
     assert_refused(&world, Error::ReplaceEmpty, |w| w.replace_value(0, 1));
     assert!(edited(&world, |w| w.replace_value(7, 1)).1.is_empty());
+}
+
+#[test]
+fn a_moved_rectangle_lands_mirrored_as_its_flip_says() {
+    // A 3 by 2 rectangle: 1 2 3 over 4 0 6.
+    let world = world_of(&[(0, 0, 1), (1, 0, 2), (2, 0, 3), (0, 1, 4), (2, 1, 6)]);
+    let from = CellRect { x0: 0, y0: 0, x1: 2, y1: 1 };
+    let motion = Move { from, dx: 0, dy: 0, copy: false, overlay: Overlay::Whole, flip: Flip { x: true, y: false } };
+    let (across, _) = edited(&world, |w| w.move_rect(motion));
+    assert_eq!(across.read_rect(from).unwrap(), vec![3, 2, 1, 6, 0, 4], "flipped left to right in place");
+    let (down, _) = edited(&world, |w| w.move_rect(Move { flip: Flip { x: false, y: true }, ..motion }));
+    assert_eq!(down.read_rect(from).unwrap(), vec![4, 0, 6, 1, 2, 3], "flipped top to bottom in place");
+    let (both, _) = edited(&world, |w| w.move_rect(Move { dx: 70, dy: 0, copy: true, flip: Flip { x: true, y: true }, ..motion }));
+    assert_eq!(both.read_rect(CellRect { x0: 70, y0: 0, x1: 72, y1: 1 }).unwrap(), vec![6, 0, 4, 3, 2, 1], "a copy across a border, turned half round");
+    assert_eq!(both.read_rect(from).unwrap(), vec![1, 2, 3, 4, 0, 6], "the copy left its source");
+}
+
+#[test]
+fn a_pasted_world_lands_its_blocks_and_shares_the_chunks_it_brings() {
+    let world = world_of(&[(0, 0, 1), (1, 0, 1), (200, 0, 2)]);
+    // The build: a block over (1, 0), an empty cell over (0, 0), and a chunk the world does not have.
+    let build = world_of(&[(1, 0, 5), (2, 0, 5), (-10, -10, 6)]);
+    let (pasted, edit) = edited(&world, |w| w.paste(&build));
+    assert_eq!(pasted.read_rect(CellRect { x0: 0, y0: 0, x1: 2, y1: 0 }).unwrap(), vec![1, 5, 5], "its empty cells leave what is under them");
+    assert_eq!(pasted.get(cell(-10, -10)), 6);
+    assert_eq!(pasted.get(cell(200, 0)), 2);
+    assert_eq!(edit.changes.len(), 2);
+    let brought = build.chunk(ChunkKey::new(-1, -1)).unwrap();
+    assert!(Arc::ptr_eq(brought, pasted.chunk(ChunkKey::new(-1, -1)).unwrap()), "a chunk the world lacked is the build's own");
+    assert!(edited(&pasted, |w| w.paste(&build)).1.is_empty(), "pasting it again changes nothing");
+    // A build that would take the world past its chunks is refused whole.
+    let mut full = World::new();
+    for i in 0..MAX_CHUNKS as i32 {
+        full.set_cell(cell((i % 32) * 64, (i / 32) * 64), 1).unwrap();
+    }
+    assert_refused(&full, Error::TooManyChunks { limit: MAX_CHUNKS }, |w| w.paste(&world_of(&[(-64, -64, 1)])));
+}
+
+#[test]
+fn a_worlds_values_are_read_through_a_table() {
+    let world = world_of(&[(0, 0, 1), (1, 0, 2), (100, 100, 3)]);
+    let mapped = world.map_values(&[7, 0, 9]).unwrap();
+    assert_eq!(mapped.get(cell(0, 0)), 7);
+    assert_eq!(mapped.get(cell(1, 0)), 0, "a value the table empties");
+    assert_eq!(mapped.get(cell(100, 100)), 9);
+    let same = world.map_values(&[1, 2, 3, 4]).unwrap();
+    for ((_, a), (_, b)) in world.chunks().zip(same.chunks()) {
+        assert!(Arc::ptr_eq(a, b), "a table that changes nothing shares every chunk");
+    }
+    assert_eq!(world.map_values(&[1, 2]).unwrap_err(), Error::ValueOutOfRange { value: 3, max: 2 });
+    assert_eq!(world.map_values(&[1, 2, MAX_VALUE + 1]).unwrap_err(), Error::ValueOutOfRange { value: MAX_VALUE as u32 + 1, max: MAX_VALUE });
 }

@@ -17,7 +17,7 @@ const FIELDS: [&str; 9] = ["id", "name", "data_url", "frames", "frametime", "ord
 const PICTURE_FIELDS: [&str; 6] = ["data_url", "frames", "frametime", "order", "mean", "source"];
 
 /// A block as the palette stores it, from what the interface gives: the known fields, `frames` and `frametime` 1 when not given.
-fn stored_block(given: &Value) -> Result<Value, EditError> {
+pub(super) fn stored_block(given: &Value) -> Result<Value, EditError> {
     let given = given.as_obj().ok_or_else(|| invalid("errors.blocks.invalidBlock"))?;
     let mut block = Obj::new();
     for key in FIELDS {

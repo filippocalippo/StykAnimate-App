@@ -38,7 +38,7 @@ pub use self::js::{CANCELLED, TYPE_ERROR, WORKER_LOST};
 pub(crate) use self::object::{object_pose as validate_object_pose, spatial_pose};
 pub(crate) use self::layer_state::Sources as PoseSources;
 pub(crate) use self::drawings::keeps_its_image as drawing_keeps_its_image;
-pub(crate) use self::blocks::{valid_palette_entry as valid_block, MAX_ORIGIN as MAX_BLOCK_ORIGIN, MAX_PALETTE as MAX_BLOCK_PALETTE};
+pub(crate) use self::blocks::{valid_palette_entry as valid_block, MAX_DOCUMENT_CHUNKS as MAX_BLOCK_CHUNKS, MAX_ORIGIN as MAX_BLOCK_ORIGIN, MAX_PALETTE as MAX_BLOCK_PALETTE};
 pub(crate) use self::scene::projected_drawing;
 pub(crate) use self::sheet::initialize as initialize_layer_sheet;
 

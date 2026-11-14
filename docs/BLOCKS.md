@@ -95,7 +95,8 @@ is inserted, and Join works as for any figure. The interface figures (hotbar, he
 ## Block layers
 
 A block layer holds a grid of cells, each empty or one block. It can be far larger than the stage. What a document
-stores, its limits and the structure commands below are built; drawing, painting and the interface are planned.
+stores, its limits, the structure commands and the editing of its cells below are built; drawing and the interface are
+planned.
 
 **Stored.** The layer: `_styk.layers.byId[id].blocks = {version: 1, cell, origin: {x, y}, shade: {darken, tint}}`
 (never together with `drawing`; `tint` `#rrggbb` or `null`). The document's palette: `_styk.blockPalette = [{id,
@@ -125,12 +126,17 @@ tint multiply the result. The CPU rasterizer does the same arithmetic. (The reco
 **Edited.** Built: `createBlockLayer` (with its first key showing an empty world), `setBlockLayer`,
 `addBlockDefinitions` and `replaceBlockPictures` (by id), a blank or copied key through the timeline's own key
 commands, and `deleteLayer` taking the layer's worlds, each one history step; a block layer refuses figures, keys
-that do not hold, and for now effects on its blocks. Planned: a paint gesture (`beginBlockPaint`, `updateBlockPaint`,
-`commitBlockPaint`, `cancelBlockPaint`) keeps a draft in the session that the stage draws; nothing is published until it ends, and it is one history step.
-`fillBlocks`, `clearBlocks`, a move gesture for a selected region, and `importBlockWorld` for a world built on a
-worker. `blockAt` answers what is at a point. With Auto key on, an edit away from a key makes a key at the
-playhead; off, it edits the state on show for its whole hold. An edit carries forward into later keys wherever
-they still held the cell's old value.
+that do not hold, and for now effects on its blocks. Also built, each one history step with undo and redo
+([engine/blocks.md](engine/blocks.md#editing)): a paint gesture for Place, Break and Box (`beginBlockPaint`,
+`updateBlockPaint`, `commitBlockPaint`, `cancelBlockPaint`) and a move gesture for a selected rectangle that moves, copies
+and flips it (`beginBlockMove` and the rest) keep a draft in the session for the stage to draw, and nothing is stored,
+published or patched until they end; `fillBlocks` (the joined cells of one value, or air only, up to 65,536 cells),
+`clearBlocks` (a rectangle or the whole key), `replaceBlocks` (one block by another in a key or the whole layer) and
+`importBlockWorld` for a world built on a worker, which crosses as bytes with its own palette. A block the palette lacks is
+added by the edit that places it, in the same step. With Auto key on, an edit away from a key makes a key at the
+playhead whose world starts as a share of the one on show; off, it edits the state on show for its whole hold. Either way
+an edit carries forward into later keys wherever they still held the cell's old value; a blank key is an empty world.
+Planned: the stage drawing the draft (it comes with the encoding), and `blockAt`, which answers what is at a point.
 
 **In the interface** (Planned). A block layer is made wherever a drawing layer is. While one is selected in Draw, the
 rail shows Place (B), Break (E), Fill (G), Box (U), Select (L), Pick (I) and Pan (H), and the stage header the current
