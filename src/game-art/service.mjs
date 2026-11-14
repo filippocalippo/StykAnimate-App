@@ -57,8 +57,12 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   function invalidate(packIds = null) {
     revision++;
     merged = null;
-    if (packIds) for (const cache of [catalogues, atlases]) for (const id of [...cache.keys()]) if (!packIds.has(id)) cache.delete(id);
-    if (packIds) for (const [key, bytes] of [...pictures]) if (!packIds.has(key.slice(0, key.indexOf('/')))) { pictures.delete(key); pictureBytes -= bytes.byteLength; }
+    if (packIds) prune(packIds);
+  }
+  /** Only the packs in the store keep their catalogues, atlases and pictures. */
+  function prune(packIds) {
+    for (const cache of [catalogues, atlases]) for (const id of [...cache.keys()]) if (!packIds.has(id)) cache.delete(id);
+    for (const [key, bytes] of [...pictures]) if (!packIds.has(key.slice(0, key.indexOf('/')))) { pictures.delete(key); pictureBytes -= bytes.byteLength; }
   }
   store.subscribe?.(() => { invalidate(); emit('changed', {}); });
 
@@ -205,6 +209,8 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
     const at = revision;
     const view = (async () => {
       const current = await store.status();
+      // A pack another tab removed lets go of its caches here.
+      prune(new Set(current.packs.map(pack => pack.id)));
       const packs = [], byKey = new Map(), shapes = new Map();
       for (const pack of current.packs) {
         const own = await packCatalogue(pack.id);

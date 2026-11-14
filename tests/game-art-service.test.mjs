@@ -354,3 +354,19 @@ test('the browser downloads the game from fixed hosts, verified, bounded and can
     await failsWith(pending, 'cancelled');
   } finally { await services.close(); }
 });
+
+test('a change another tab makes reaches this tab\'s view', async () => {
+  const backend = new MemoryBackend();
+  const here = new WebGameArtStore({backend, storage: null, channel: new BroadcastChannel('game-art-test')});
+  const there = new WebGameArtStore({backend, storage: null, channel: new BroadcastChannel('game-art-test')});
+  try {
+    const service = createGameArtService({platform: testPlatform({store: here}).platform, runJob: inPlace()});
+    const pack = await service.connect({type: 'download', what: 'client'});
+    assert.equal((await service.catalogue()).get('block/glimmer_stone').pack, pack.id);
+    const changed = new Promise(resolve => service.on('changed', resolve));
+    await there.removePack(pack.id);
+    await changed;
+    const view = await service.catalogue();
+    assert.deepEqual([view.packs.length, view.get('block/glimmer_stone')], [0, null]);
+  } finally { await here.dispose(); await there.dispose(); }
+});
