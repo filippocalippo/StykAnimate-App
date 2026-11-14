@@ -6,6 +6,10 @@ What's new in each version of StykAnimate.
 
 ## [Unreleased]
 
+### Performance
+
+- Stick Nodes projects import about three times faster.
+
 ## [1.3.0]
 
 Project tabs, a new Home and a much faster StykAnimate

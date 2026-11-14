@@ -42,7 +42,9 @@ movieclip file (`styk-engine`'s library previews) open these, not the local asse
 
 The import and library-preview workers open native files through `styk_formats::files`, bound in the codec module
 (`engine/crates/styk-codec-wasm/src/native.rs`, `src/native-file-codec.mjs`). Each worker loads the module itself, so a library
-preview never waits for a Pivot import in the codec worker. What crosses is the *lifted form*: a JSON skeleton and the byte
+preview never waits for a Pivot import in the codec worker. The import worker's instance also decodes Stick Nodes files
+(`styk-sticknodes`, bound in `engine/crates/styk-codec-wasm/src/sticknodes.rs`, called by `src/sticknodes/adapter.mjs`; [sticknodes-import.md](../sticknodes-import.md)).
+ What crosses is the *lifted form*: a JSON skeleton and the byte
 sections its markers name (`src/document-lift.mjs` restores it into the editor's objects). The app **writes** its files from the
 engine's document, not through this module: `styk_engine::save` lifts the tree an edit session holds and `files::save` frames it
 (a project, on the document export worker: [document.md](document.md#saving-a-project)); the codec module's `saveNativeDocument`

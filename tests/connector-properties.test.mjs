@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rigExampleDocument} from '../src/rig-examples.mjs';
+import {rigExampleDocument} from '../src/engine/engine-build.mjs';
 import {inspectorView} from '../src/inspector-view.mjs';
 import {getPivotHandles} from '../src/canvas-interactions.mjs';
 import {drawConnectorGuides} from '../src/rig-controls.mjs';

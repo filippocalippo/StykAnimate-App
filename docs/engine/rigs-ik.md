@@ -34,6 +34,16 @@ The JavaScript keeps only what a document stores of a controller: `src/ik.mjs` (
 
 `parity.rs` (crate root) compares a document with a reference dump; `styk compare` and the tests share it.
 
+## The rig examples
+
+`styk_edit::rig_examples` builds the documents of Build's example gallery (sixteen examples: mechanisms, solids,
+connector constructions) and of the six constraint rigs the tests and benchmarks open: `gallery()` lists the examples,
+`document(id)` builds one as a whole one-figure project. They are ordinary segments, fills and rig constraints written
+with a small construction kit (`kit.rs`); nothing in the evaluator knows them. Their documents equal byte for byte the
+ones the JavaScript builders made (`styk-edit/tests/rig_examples.rs` against fixtures recorded once from `main`),
+so their arithmetic goes through `styk-math` and their keys keep the builders' order. The app calls them through
+`src/engine/engine-build.mjs` (`rigExamples`, `rigExampleDocument`).
+
 ## Where IK meets rig constraints
 
 `rig.rs` (crate root) evaluates rig relationships; IK uses it through three additions: `RigPlan::dependencies` (which joints a joint reads), `State::space` (the local space a joint's rig derives) and the public `spatial_quaternion`.

@@ -9,7 +9,7 @@ use crate::zlib::{deflate, inflate};
 
 static CRC_TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
 
-/// CRC-32 (IEEE), as `crc32` in sticknodes/decoder/archive.mjs.
+/// CRC-32 (IEEE), as `crc32` in src/png-portable.mjs.
 pub fn crc32(bytes: &[u8]) -> u32 {
     let table = CRC_TABLE.get_or_init(|| {
         let mut table = [0u32; 256];

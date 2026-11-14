@@ -13,9 +13,9 @@ const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requ
 const openRig=async()=>{const toggle=page.locator('[data-section-toggle="rig-controls"]');if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();};
 try{
   await page.goto(process.env.STYK_URL??'http://127.0.0.1:47851');await page.waitForFunction(()=>window.styk?.ready);
-  const rigs=await page.evaluate(async()=>{const m=await import('/src/rig-examples.mjs');return m.RIG_EXAMPLES.map(r=>({id:r.id,control:r.control}));});
+  const rigs=await page.evaluate(async()=>{const m=await import('/src/engine/engine-build.mjs');return m.rigExamples().map(r=>({id:r.id,control:r.control}));});
   for(const r of rigs){
-    await page.evaluate(async r=>{const {rigExampleDocument}=await import('/src/rig-examples.mjs');styk.editor.load(rigExampleDocument(r.id));styk.editor.select(1,r.control-1);styk.builder.enter();styk.editor.select(1,r.control-1);},r);await settle();
+    await page.evaluate(async r=>{const {rigExampleDocument}=await import('/src/engine/engine-build.mjs');styk.editor.load(rigExampleDocument(r.id));styk.editor.select(1,r.control-1);styk.builder.enter();styk.editor.select(1,r.control-1);},r);await settle();
     await page.evaluate(()=>styk.actions['zoom-selection']());await settle();
     if(await page.locator('[data-connector-part="segment"]').count())await page.locator('[data-connector-part="segment"]').click();
     assert.ok(await page.locator('[data-section="rig-controls"] > .ui-section-body').count());
@@ -33,7 +33,7 @@ try{
     await page.locator('#builder-done').click();await settle();
   }
   // Exercise ordinary and Ctrl drags through the actual canvas event handlers.
-  await page.evaluate(async()=>{const {rigExampleDocument}=await import('/src/rig-examples.mjs');const e=styk.editor;e.load(rigExampleDocument('telescoping-panels'));e.select(1,0);e.setRigBehavior({stretch:null});styk.builder.enter();e.select(1,0);});await settle();
+  await page.evaluate(async()=>{const {rigExampleDocument}=await import('/src/engine/engine-build.mjs');const e=styk.editor;e.load(rigExampleDocument('telescoping-panels'));e.select(1,0);e.setRigBehavior({stretch:null});styk.builder.enter();e.select(1,0);});await settle();
   await openRig();await page.locator('#rig-stretch-enabled').check();await settle();
   assert.equal(await page.evaluate(()=>styk.editor.figure.segments.filter(s=>s._stykRig?.follow?.driver===1).length),6);
   await page.screenshot({path:`${output}/smart-stretch-setup.png`});
@@ -61,7 +61,7 @@ try{
   assert.equal(await page.evaluate(()=>styk.editor.figure._styk.rigExample.id),'glass-cube-3d');
   await page.keyboard.press('Control+z');await settle();assert.equal(await page.evaluate(()=>JSON.stringify(styk.editor.serialize())),beforeInsert);
   // Create via multi-selection and the real inspector action, then configure.
-  await page.evaluate(async()=>{const {rigExampleDocument}=await import('/src/rig-examples.mjs');styk.editor.load(rigExampleDocument('nested-curve-controls'));styk.editor.select(1,0);styk.builder.enter();styk.editor.select(1,0);});await settle();
+  await page.evaluate(async()=>{const {rigExampleDocument}=await import('/src/engine/engine-build.mjs');styk.editor.load(rigExampleDocument('nested-curve-controls'));styk.editor.select(1,0);styk.builder.enter();styk.editor.select(1,0);});await settle();
   await openRig();await page.locator('[data-section="rig-controls"] [data-action="rig-connect"]').click();
   await page.keyboard.press('Escape');
   await page.evaluate(()=>{styk.editor.select(1,0);styk.editor.toggleSegment(1,2);});await settle();

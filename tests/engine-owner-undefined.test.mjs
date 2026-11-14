@@ -3,7 +3,7 @@
 // member is absent; and no command ever stores the encoding.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rigExampleDocument} from '../src/rig-examples.mjs';
+import {rigExampleDocument} from '../src/engine/engine-build.mjs';
 import {SESSION_COMMANDS} from '../src/engine/engine-commands.mjs';
 import {engineBuilt} from './support/engine-node.mjs';
 import {ownedEditorSync} from './support/owned-editor.mjs';

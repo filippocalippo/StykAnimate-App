@@ -12,7 +12,7 @@ const value=async(id,v)=>{await page.locator(`#${id}`).fill(String(v));await pag
 try{
   await page.goto(process.env.STYK_URL??'http://127.0.0.1:47851');await page.waitForFunction(()=>window.styk?.ready);
   await page.evaluate(async()=>{
-    const {rigExampleDocument}=await import('/src/rig-examples.mjs'),e=styk.editor;
+    const {rigExampleDocument}=await import('/src/engine/engine-build.mjs'),e=styk.editor;
     e.load(rigExampleDocument('telescoping-panels'));e.select(1,0);e.setRigBehavior({stretch:null});styk.builder.enter();e.select(1,0);
   });await settle();
   await openRig();await page.locator('#rig-stretch-enabled').check();await settle();
