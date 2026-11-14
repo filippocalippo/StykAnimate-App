@@ -115,6 +115,8 @@ pub enum Mode {
 pub enum Exit {
     /// Keep the edits (edit: "Update figure"; create: "Import into scene").
     Keep,
+    /// Edit mode only: keep the figure as it was and add the edited one beside it ("Import as new figure").
+    ImportNew,
     /// Undo everything done in the builder.
     Discard,
     /// Close the question and stay.
@@ -257,6 +259,9 @@ pub struct Outcome {
     pub edited: bool,
     /// Frame this extent (document units) on the stage: the Test rig's Fit.
     pub fit: Option<([f64; 2], [f64; 2])>,
+    /// A session command that runs on the document's worker (Import as new figure's `importFigure`): the method and its
+    /// arguments.
+    pub call: Option<(String, Vec<Value>)>,
 }
 
 /// The bound session (`BuilderSession`).
@@ -272,6 +277,9 @@ struct Bound {
     newest: Option<u64>,
     /// The figure definitions that existed when a create session began: the first new one is adopted.
     known: Vec<u32>,
+    /// The definition as an edit session found it: what a discard puts back when the history no longer holds every entry
+    /// of the session (`baselineFigure`).
+    baseline: Option<Value>,
 }
 
 /// A press being dragged.
@@ -691,9 +699,10 @@ impl Builder {
             let plain = figure.get("movieclip").is_none_or(|clip| !clip.truthy()) && figure.path(&["_styk", "drawing"]).is_none();
             plain.then_some((*uid, type_id))
         });
+        let baseline = editable.and_then(|(_, type_id)| definition(records, type_id));
         self.bound = Some(match editable {
-            Some((uid, type_id)) => Bound { document: id, lineage, mode: Mode::Edit, type_id: Some(type_id), uid: Some(uid), undo, newest, known },
-            None => Bound { document: id, lineage, mode: Mode::Create, type_id: None, uid: None, undo, newest, known },
+            Some((uid, type_id)) => Bound { document: id, lineage, mode: Mode::Edit, type_id: Some(type_id), uid: Some(uid), undo, newest, known, baseline },
+            None => Bound { document: id, lineage, mode: Mode::Create, type_id: None, uid: None, undo, newest, known, baseline: None },
         });
         let edit = editable.is_some();
         if !edit && selected.is_some() {
@@ -740,26 +749,89 @@ impl Builder {
         let Some(bound) = self.bound.clone() else { return Ok(()) };
         match answer {
             Exit::KeepEditing => return Ok(()),
-            Exit::Keep => {
-                outcome.notice = Some(Msg::new(if bound.mode == Mode::Edit { "builderMode.figureUpdated" } else { "builderMode.addTheFigureToTheCurrentFrame" }));
-                if bound.mode == Mode::Create { outcome.notice = None; }
+            // Today's status for both "Update figure" and "Import into scene".
+            Exit::Keep => outcome.notice = Some(Msg::new("builderMode.figureUpdated")),
+            Exit::ImportNew if bound.mode == Mode::Edit => {
+                // The import runs on the document's worker (`importFigure` is a background command); it selects what it adds.
+                outcome.call = Some(self.import_new(&bound, documents, session)?);
+                outcome.edited = true;
+                outcome.notice = Some(Msg::new("builderMode.importedAsANewFigure"));
             }
+            Exit::ImportNew => return Ok(()),
             Exit::Discard => {
-                // Undo every entry recorded since the session began; they move to the redo stack, so a discard can be
-                // taken back. The history has a ceiling: at most as many steps as it held more than at the start.
-                let steps = documents.get(bound.document).and_then(|document| document.view().ok()).map_or(0, |view| view.history.undo.saturating_sub(bound.undo));
-                for _ in 0..steps {
-                    match documents.undo(bound.document) {
-                        Ok(answer) => { session.take(answer)?; }
-                        Err(error) => return Err(Msg::owned(error.message_key().to_owned())),
-                    }
-                }
-                outcome.edited = steps > 0;
+                outcome.edited = self.undo_session(&bound, documents, session)? > 0;
+                outcome.edited |= self.repair_discard(&bound, documents, session)?;
                 outcome.notice = Some(Msg::new("builderMode.builderChangesDiscarded"));
             }
         }
         self.leave(outcome);
         Ok(())
+    }
+
+    /// `undoSession`: undoes every entry recorded since the session began (the newest entry's revision says whether it is
+    /// the session's: a full history drops its oldest entries, so its depth does not). They move to the redo stack, so a
+    /// discard can be taken back. Answers how many were undone.
+    fn undo_session(&self, bound: &Bound, documents: &mut Documents, session: &mut answers::Session) -> Result<usize, Msg> {
+        let start = bound.newest.unwrap_or(0);
+        let mut steps = 0;
+        loop {
+            let marks = documents.get(bound.document).and_then(|document| document.view().ok()).map(|view| (view.history.undo, view.history.newest));
+            let Some((depth, Some(newest))) = marks else { break };
+            if depth == 0 || newest <= start { break; }
+            match documents.undo(bound.document) {
+                Ok(answer) => { session.take(answer)?; }
+                Err(error) => return Err(Msg::owned(error.message_key().to_owned())),
+            }
+            steps += 1;
+            // A history that stops moving ends the walk.
+            let after = documents.get(bound.document).and_then(|document| document.view().ok()).map(|view| (view.history.undo, view.history.newest));
+            if after == Some((depth, Some(newest))) { break; }
+        }
+        Ok(steps)
+    }
+
+    /// `_repairDiscard`: when the history dropped early entries of the session, what undoing left is put back as one entry of
+    /// the engine: the definition as the session found it (edit), or the figure the session created removed (create).
+    fn repair_discard(&self, bound: &Bound, documents: &mut Documents, session: &mut answers::Session) -> Result<bool, Msg> {
+        let Some(type_id) = bound.type_id else { return Ok(false) };
+        let current = documents.get(bound.document).and_then(|document| document.records().ok()).and_then(|records| definition(records, type_id));
+        let label = |key: &'static str| object(&[("label", Value::str(&crate::i18n::english(&Msg::new(key)))), ("labelKey", Value::str(key))]);
+        match bound.mode {
+            Mode::Edit => {
+                let Some(baseline) = &bound.baseline else { return Ok(false) };
+                if current.as_ref().is_none_or(|current| current.same_data(baseline)) { return Ok(false); }
+                answers::call(documents, bound.document, "replaceFigureDefinition", &[Value::Num(f64::from(type_id)), baseline.clone(), label("builderSession.discardFigureEdits")], session)?;
+            }
+            Mode::Create => {
+                if current.is_none() { return Ok(false); }
+                answers::call(documents, bound.document, "discardNewFigure", &[Value::Num(f64::from(type_id)), label("builderSession.discardNewFigure")], session)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// `_resolveImportNew`: the edited figure as its instance shows it (pose, paint, rig) is captured and the session undone;
+    /// answers the `importFigure` call that adds the capture beside the original (24 units down and right of it, else at the
+    /// canvas's middle).
+    fn import_new(&self, bound: &Bound, documents: &mut Documents, session: &mut answers::Session) -> Result<(String, Vec<Value>), Msg> {
+        let gone = || Msg::new("errors.builderSession.theEditedFigureNoLongerExists");
+        let type_id = bound.type_id.ok_or_else(gone)?;
+        let segments = documents.get(bound.document).and_then(|document| document.records().ok()).and_then(|records| definition(records, type_id))
+            .and_then(|figure| figure.get("segments").and_then(Value::array_len)).unwrap_or(0);
+        let uid = bound.uid.ok_or_else(gone)?;
+        if segments == 0 { return Err(gone()); }
+        let edited = documents.figure_document(bound.document, uid).map_err(|_| gone())?;
+        self.undo_session(bound, documents, session)?;
+        let document = documents.get(bound.document).ok_or_else(gone)?;
+        let frame = document.frame_records().ok();
+        let source = frame.as_ref().and_then(|frame| object_of(frame, uid).or_else(|| frame.get("objects").and_then(Value::elements)?.iter()
+            .find(|object| number(object.get("figure_type_id")) == Some(f64::from(type_id)))));
+        let records = document.records().map_err(|_| gone())?;
+        let position = match source.and_then(|object| Some((number(object.get("root_x"))?, number(object.get("root_y"))?))) {
+            Some((x, y)) => point([x + 24.0, y + 24.0]),
+            None => point([number(records.get("canvas_width")).unwrap_or(0.0) / 2.0, number(records.get("canvas_height")).unwrap_or(0.0) / 2.0]),
+        };
+        Ok(("importFigure".to_string(), vec![edited, object(&[("position", position)])]))
     }
 
     /// `leave`: the drafts end, the tool returns, the workspace goes back to Animate.

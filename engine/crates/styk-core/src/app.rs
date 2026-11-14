@@ -1695,6 +1695,10 @@ impl Core {
             effects.push(Effect::Notice(crate::commands::Notice { message, severity: crate::commands::Severity::Info }));
         }
         if let Some((low, high)) = outcome.fit { effects.extend(self.build_frame(low, high)); }
+        // A background command (Import as new figure's `importFigure`) runs on the document's worker.
+        if let Some((method, args)) = outcome.call && let Some(document) = self.documents.active().map(|document| document.id()) {
+            effects.extend(self.file_request(crate::documents::Request::Call { document, method, args, view: crate::engine::Value::Null }));
+        }
         if outcome.edited || outcome.picture == Picture::Test { effects.push(Effect::RequestFrame); }
     }
 

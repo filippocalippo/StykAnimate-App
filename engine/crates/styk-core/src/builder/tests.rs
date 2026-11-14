@@ -386,3 +386,65 @@ fn a_right_drag_with_edit_joints_bends_the_joint_in_one_entry() {
     assert_eq!(undo_depth(&documents), depth + 1, "the bend is one history entry");
     assert_ne!(bend(&documents), before, "the upper arm bent");
 }
+
+fn figure_count(documents: &Documents) -> usize {
+    documents.active().unwrap().records().unwrap().get("figure_types").and_then(Value::array_len).unwrap()
+}
+
+/// Edit joints' line from the fourth part's end: one new part.
+fn add_line(builder: &mut Builder, documents: &mut Documents, session: &mut answers::Session) {
+    builder.event(Event::Tool(Tool::Line), documents, session).unwrap();
+    let shown = shown(10);
+    builder.pointer(Phase::Down, [480.0 + 160.0 + 3.0, 282.0], Modifiers::NONE, &shown, documents, session).unwrap();
+    builder.pointer(Phase::Move, [640.0, 380.0], Modifiers::ALT, &shown, documents, session).unwrap();
+    builder.pointer(Phase::Up, [640.0, 380.0], Modifiers::ALT, &shown, documents, session).unwrap();
+}
+
+#[test]
+fn import_as_new_figure_keeps_the_original_and_adds_the_edited_one_beside_it() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    add_line(&mut builder, &mut documents, &mut session);
+    assert_eq!(segments(&documents), 11);
+    let figures = figure_count(&documents);
+    builder.event(Event::RequestExit, &mut documents, &mut session).unwrap();
+    builder.refresh(&documents);
+    assert_eq!(builder.model().question.as_ref().map(|question| question.mode), Some(Mode::Edit), "an edit session offers Import as new figure");
+    let outcome = builder.event(Event::Answer(Exit::ImportNew), &mut documents, &mut session).unwrap();
+    assert!(outcome.left && !builder.active());
+    assert_eq!(outcome.notice, Some(Msg::new("builderMode.importedAsANewFigure")));
+    assert_eq!(segments(&documents), 10, "the original definition is as it was");
+    assert_eq!(figure_count(&documents), figures);
+    // The edited figure is imported on the document's worker, beside the original.
+    let (method, args) = outcome.call.expect("the import runs as a background command");
+    assert_eq!(method, "importFigure");
+    let edited = args[0].get("figure_types").and_then(|types| types.item(0)).expect("a figure document");
+    assert_eq!(edited.get("segments").and_then(Value::array_len), Some(11), "with the part drawn in Build");
+    let position = args[1].get("position").unwrap();
+    assert!(position.get("x").and_then(Value::as_f64).is_some_and(f64::is_finite) && position.get("y").and_then(Value::as_f64).is_some_and(f64::is_finite));
+}
+
+#[test]
+fn keep_says_the_figure_was_updated_in_both_modes() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    add_line(&mut builder, &mut documents, &mut session);
+    builder.event(Event::RequestExit, &mut documents, &mut session).unwrap();
+    let outcome = builder.event(Event::Answer(Exit::Keep), &mut documents, &mut session).unwrap();
+    assert_eq!(outcome.notice, Some(Msg::new("builderMode.figureUpdated")));
+    assert_eq!(segments(&documents), 11);
+}
+
+#[test]
+fn a_discard_puts_the_definition_back_when_the_history_lost_the_session_s_first_entries() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    add_line(&mut builder, &mut documents, &mut session);
+    // As when a full history dropped the session's entries: none of what is left to undo is the session's.
+    builder.bound.as_mut().unwrap().newest = documents.active().unwrap().view().unwrap().history.newest;
+    let depth = undo_depth(&documents);
+    builder.event(Event::RequestExit, &mut documents, &mut session).unwrap();
+    builder.event(Event::Answer(Exit::Discard), &mut documents, &mut session).unwrap();
+    assert_eq!(segments(&documents), 10, "the definition the session found is back");
+    assert_eq!(undo_depth(&documents), depth + 1, "as one entry of its own");
+}
