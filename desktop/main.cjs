@@ -386,6 +386,8 @@ function registerIpc() {
   const gameArtRoot = process.env.STYK_GAME_ART_DIR || path.join(app.getPath('userData'), 'game-art');
   gameArt = new GameArtStore(gameArtRoot);
   gameArtSources = new GameArtSources({ downloads: path.join(gameArtRoot, 'downloads'), services: process.env.STYK_GAME_ART_SERVICES,
+    // The mob shapes are read by the page's own reader (src/game-art/web-shapes.mjs), loaded from where the page is.
+    webRoot: app.isPackaged ? path.join(process.resourcesPath, 'web') : APP_ROOT,
     gameDirs: defaultGameDirs({ appData: app.getPath('appData'), home: os.homedir(), override: process.env.STYK_GAME_INSTALL_DIR }) });
   for (const [channel, method] of [['status', 'gameArtStatus'], ['write-begin', 'beginPackWrite'], ['write', 'writePackEntry'], ['write-batch', 'writePackEntries'], ['write-finish', 'finishPackWrite'],
     ['write-cancel', 'cancelPackWrite'], ['read', 'readGameArt'], ['order', 'setPackOrder'], ['remove', 'removePack']])

@@ -106,7 +106,14 @@ default, options: [{value, name?, color?}], requires?}`).
   as the pack's `sourceHash`, and the service checks it against the hash the desktop's main process took.
 - `key` is stable across versions and packs: it is how a document records which picture it took (BLOCKS.md) and
   how one pack overlays another.
-- `name` is made from the id (`diamond_sword` → `Diamond Sword`). `category` comes from a rule table on the
+- `name` is made from the id (`diamond_sword` → `Diamond Sword`, `stone_slab2` → `Stone Slab 2`) by `displayName` in
+  `src/game-art/catalog.mjs`. Bedrock packs name many pictures noun first, and rules put them in the order a person says
+  them (`egg_zombie` → `Zombie Spawn Egg`, `sign_birch_hanging` → `Birch Hanging Sign`, `bundle_red_open_back` →
+  `Red Bundle (Open, Back)`, `potion_bottle_splash_heal` → `Splash Potion of Healing`, `record_cat` → `Music Disc
+  Cat`, `minecart_tnt` → `Minecart with TNT`, `map_mansion` → `Mansion Map`); a short table of the app's own wording
+  covers ids whose words run together or read wrong (`darkoak`, `tnt`, `npc`, `tropicalfish`, `jack_o_lantern`,
+  `evocation_illager`, `zombie_pigman`). Checked by eye on two hundred names of each edition. The merged view names
+  blocks and items from their ids again, so a pack stored by an older version reads as a new one. `category` comes from a rule table on the
   words of the id (`src/game-art/catalog.mjs`), written for this app: the game's files carry no categories.
   Blocks: Building, Natural, Wood, Stone, Ores, Plants, Coloured, Light, Redstone, Liquids. Items: Tools,
   Weapons, Food, Materials, Other (a block in the hand, a flower or a door, is Other). Mobs: Animals, Monsters,
@@ -152,7 +159,7 @@ worker that has not stopped two seconds after a cancel.
 **Failures** carry a code and a message key: `not-a-game-archive` (not a ZIP, no block or item pictures, or a pack
 where the game was expected), `not-a-resource-pack`, `not-a-shapes-archive`, `too-large` (a budget ran out),
 `cancelled`, and `failed` for anything unexpected. The service adds `busy`, `source-changed`, `no-room`,
-`not-in-this-build`, `unknown-source`, `not-a-character` and `mobs-missing` ([The service](#the-service)). A single damaged picture or file does not fail
+`not-in-this-build`, `unknown-source`, `not-a-character`, `not-an-item`, `not-a-sprite` and `mobs-missing` ([The service](#the-service)). A single damaged picture or file does not fail
 the job: it is skipped and listed in `problems`.
 
 **Mobs in a job.** A job expecting `shapes` reads the archive with `READ_SHAPES` in `src/game-art/extract.mjs`,
@@ -220,6 +227,8 @@ branch beyond that choice; `createGameArtService({platform, runJob, decodePictur
 | `looks(entry)` | a mob's choices of look, from its catalogue entry ([Characters](#characters)) |
 | `character(entry, look?)` | a mob as `{model, picture: {bytes, sha256, width, height}, name, source}` |
 | `playerCharacter(skin \| 'default', {arms?})` | a player from a skin file's bytes, or from the app's own plain skin, as `character` answers |
+| `item(entry)` | an item, or a block held as one, as a figure: `{model, picture, name, source}` ([Items and interface pictures as figures](#items-and-interface-pictures-as-figures)) |
+| `sprite(entry)` | an interface picture (hearts, hunger, the hotbar, its selection) as a flat figure, answered as `item` answers |
 | `setOrder(ids)`, `remove(id)` | the new order; the packs left |
 | `skinByName(name)` | desktop: `{name, slim, width, height, bytes}` ([A skin by player name](#a-skin-by-player-name)) |
 | `reveal()` | desktop: the store's folder in the file manager (`revealGameArt`) |
@@ -340,6 +349,30 @@ A masked layer keeps an alpha of 255 where the colour goes and 16 or less where 
 multiplied, then the layer is drawn opaque as before. This fixes the looks the trial found wrong for want of tints:
 the four tropical fish looks (almost white before), leather horse armour, collars and dyed wool.
 
+## Items and interface pictures as figures
+
+An item, a block held as an item and an interface picture are put on the stage as figures too, made by the service the
+way a character is: a box model and one picture.
+
+- `item(entry)`: `entry` is a merged catalogue entry of kind `item` or `block` (anything else fails with `not-an-item`,
+  "This is not an item or a block."). Its picture is read from its pack (an animated one at its first frame, a grey one
+  the game colours in its tint) and made a box model by `itemShape` (`src/game-art/item-shapes.mjs`, docs/engine/boxes.md,
+  Items): one part a texel deep that takes the orientation of the part it is joined to, its origin at the grip, a node at
+  its tip. How it is held is `heldKind`: a block at its middle, an item whose id names a tool (sword, pickaxe, axe,
+  shovel, hoe, spear, mace, trident, stick, rod, bone, brush; the game says so in item models a store does not keep) at
+  the lower end of its handle, any other item at its middle. Joined to a hand with no facing of its own, it lies as a
+  held tool does (the hand's rest, Shapes below).
+- `sprite(entry)`: `entry` is a merged entry of kind `ui` (else `not-a-sprite`, "This is not an interface picture.").
+  The model is `spriteShape`: one part, one box the size of the picture with no depth, its front the picture and its
+  back the picture's mirror, standing on the middle of its lower edge; it is not an item and takes no holder's
+  orientation. Its texture is the whole picture, margins kept, so a hotbar and its selection line up as the game draws
+  them.
+
+Both answer `{model, picture: {bytes, sha256, width, height}, name, source: {pack, key, sha256}}`: the model the caller's
+own copy, the picture's bytes shared and not to be changed. What they made is kept for the next ask, the last 64 or
+2 MB of pictures, least recently used first, and dropped with its pack; characters are kept the same way
+(`madeCache` in `service.mjs`, 16 and 4 MB).
+
 ## Browser
 
 The browser build runs the same service on its own store and sources (`webPlatform` in `src/game-art/platforms.mjs`).
@@ -443,7 +476,7 @@ no path crosses in either direction. A failure is an error whose message says th
 | `findInstalledGame()` | `[{id, type, size, released, modified, sha1}]`, newest release first (below) |
 | `beginGameRead(versionId)` | a read of that version's archive: `{token, size, maxChunkBytes, version, type, sha1}` |
 | `beginDownload({kind: 'client', version?})` | a read of the client archive (the latest release when no version is named): `{token, size, maxChunkBytes, resumedFrom, version, type, sha1}` |
-| `beginDownload({kind: 'shapes'})` | a read of the mob shapes archive: `{token, size, maxChunkBytes, resumedFrom, version, sha256}` (`version` is the release tag) |
+| `beginDownload({kind: 'shapes', have?})` | a read of the mob shapes, assembled in the main process: `{token, size, maxChunkBytes, resumedFrom, version, sha256}` (`version` is the release tag; `size` is 0 and `sha256` null until the archive is whole), or `{token: null, skipped: true, version}` when the latest release is `have`, the one the store already has |
 | `pickPack()` | a native dialog for a `.zip` or `.mcpack`; `null` when cancelled, else a read: `{token, size, maxChunkBytes, name}` |
 | `readSourceChunk(token)` | `{bytes, done, read, total, received}`; the last chunk also has `sha256`, the whole source's |
 | `cancelSourceRead(token)` | `{cancelled}`; ends a read, and stops a download |
@@ -463,9 +496,11 @@ reads (`readFileChunk`) cannot wait for a download that is still arriving: hence
 
 A read is acknowledged: the page asks for the next chunk (4 MiB at most) when it has handled the last. While a
 download is still arriving, the call waits for the bytes; `received` is how much has arrived, the progress to show.
-The last chunk is given only after the whole source matched its expected hash (the description's SHA-1 for the
-game's archive, installed or downloaded; GitHub's SHA-256 for the shapes), so a page that reaches `done` holds
-verified bytes. A read the page leaves alone for five minutes is closed.
+While the mob shapes are still being assembled, the call answers with the progress alone, at most every 100 ms: no
+bytes, `received` the files read and `total` the files known so far; then the archive in chunks as any download. The
+last chunk is given only after the whole source matched its expected hash (the description's SHA-1 for the game's
+archive, installed or downloaded; for the shapes, each file its git hash, or GitHub's SHA-256 for the release
+archive), so a page that reaches `done` holds verified bytes. A read the page leaves alone for five minutes is closed.
 
 ### Finding the installed game
 
@@ -489,21 +524,29 @@ hold a client of their own, skipped a modpack's byte-identical copy of 1.21.5 an
 | A version's description | the address the list gives, on `piston-meta.mojang.com` (at most 2 MiB) | the SHA-1 the list states |
 | The client archive | the address the description gives, on `piston-data.mojang.com` (at most 128 MiB) | the size and SHA-1 the description states |
 | Which shapes release is latest | `api.github.com/repos/Mojang/bedrock-samples/releases/latest` (at most 512 KiB) | |
-| The shapes archive | `github.com/Mojang/bedrock-samples/releases/download/<tag>/bedrock-samples-<tag>-min.zip`, which GitHub answers with one redirect to `release-assets.githubusercontent.com` (or `objects.githubusercontent.com`) (at most 64 MiB) | the size and SHA-256 GitHub states for the file |
+| The mob shapes, file by file | the release's tree on `api.github.com` and its files on `raw.githubusercontent.com`, as the browser reads them ([Browser](#browser)) | each listing its git tree hash, each file its size and git blob hash |
+| The shapes archive, when GitHub's API asks to wait | `github.com/Mojang/bedrock-samples/releases/download/<tag>/bedrock-samples-<tag>-full.zip`, which GitHub answers with one redirect to `release-assets.githubusercontent.com` (or `objects.githubusercontent.com`) (at most 192 MiB) | the size and SHA-256 recorded for the pinned release |
 
 Every request is a GET over HTTPS to one of these fixed hosts, with the user agent `StykAnimate` and nothing about
 the person or their projects. Redirects are refused, except GitHub's one redirect from a release download to its
 asset host. Answers are size-bounded before and while they are read. A host that does not answer within 20
 seconds, or stops sending for 30, is given up on with a message.
 
-The shapes come from the release's full archive (`bedrock-samples-<tag>-full.zip`, 169.6 MB for v1.26.60.5). The small
-one (`-min.zip`, 14.6 MB), which this page named until 2026-11-14, holds the shapes and entity files but none of the
-mobs' pictures: a mob could not be drawn from it. One verified request that continues where it broke off was kept
-over the file-by-file read the browser makes ([Browser](#browser)), which is about twice as fast here but has no
-progress through the bridge yet. GitHub's API allows 60 requests an hour without signing in; when it cannot say
-which release is latest, the app asks for the release pinned in `game-art-sources.cjs` (v1.26.60.5, 169,569,258
-bytes, its SHA-256 recorded there). The tag is given to the page as `version`, for the pack's description; when it
-is the release the store already has, the page ends the read at once ([One consent](#one-consent)).
+**The mob shapes** are read as the browser reads them: the main process runs the page's own reader
+(`src/game-art/web-shapes.mjs`, `latestShapesTag` then `assembleShapes`, loaded from the folder that holds the page)
+with a `Downloader` of its own (the fixed hosts, bounds and timeouts above, the user agent `StykAnimate`, the read's
+cancellation), lists the release's tree, reads only the files the mobs need, each checked against its git hash, and
+packs them into one archive in memory (4.0 MB for v1.26.60.5), which the page reads in chunks as any download. The tag
+is given to the page as `version` at once, for the pack's description; given `have`, the release the store already has,
+the call stops after that one request ([One consent](#one-consent)).
+
+The tree takes about ten requests of GitHub's API, which allows 60 an hour without signing in. When the API asks to
+wait (before the tree is listed, or partway through it for the pinned release), the read continues with the release's
+full archive instead (`bedrock-samples-<tag>-full.zip`, 169.6 MB for v1.26.60.5), which needs none: one verified
+request that continues where it broke off, checked against the size and SHA-256 recorded in `game-art-sources.cjs` for
+the pinned release (a newer release's archive has no hash the app knows, so it fails with the API's message). The
+small archive (`-min.zip`, 14.6 MB) holds no mob pictures. When the API cannot say which release is latest, the
+pinned release (v1.26.60.5) is read.
 
 A download is written to `<store>/downloads/<kind>.part` as it arrives (one per kind) and deleted once the page has
 read it to the end. A download that broke off or was cancelled keeps what arrived: the next attempt at the same
@@ -513,6 +556,11 @@ hash is deleted.
 Measured on 2026-11-14 against the real services: the 26.3 client (41,483,720 bytes) downloaded and was verified
 in 12.6 s; the small shapes archive in 17.9 s; reading the installed 1.21.5 archive (29 MB) through the bridge took
 49 ms. The full shapes archive arrived at about 2.3 MB/s from GitHub's asset host (a 50 s sample).
+
+A whole connection of the installed 1.21.5 and its 90 mobs, measured on 2026-11-15 through the service with the main
+process's sources and store in Node (unpacking with a JavaScript PNG decoder, the same in both): with the full
+archive 77.7 s (63 s downloading 170 MB, 13 s unpacking it); file by file 11.3, 14.9 and 19.0 s in three runs (8 to
+15 s reading 1,352 files, 1.7 MB stored either way).
 
 ### A skin by player name
 
@@ -572,20 +620,21 @@ one shapes archive (192 MiB) exist at a time.
 - `tests/game-art-sources.test.mjs`: against `tests/support/game-art-services.mjs`, a loopback stand-in for every
   host (`STYK_GAME_ART_SERVICES=http://127.0.0.1:<port>` serves `https://<host>/<path>` as `/<host>/<path>`, and
   only a loopback address is accepted): a verified download, a wrong hash, a redirect to another host, a stall,
-  continuing a broken download, cancelling, the installed game (made by the test), a chosen pack, and skin lookups.
+  continuing a broken download, cancelling, the mob shapes read from a made-up release tree (progress while assembled,
+  a changed file, `have`, a cancel, and the archive read instead when the API asks to wait, before or partway), the
+  installed game (made by the test), a chosen pack, and skin lookups.
 - `npm run test:game-art:desktop` (`scripts/smoke-game-art.mjs`): every call above in a real window against the
   stand-in, an installed game the script makes and a scratch store, and a check that the window itself still
   cannot reach the network; then one whole connection through the service: the stand-in serves a made-up client
-  archive and a made-up mob shapes archive, which are downloaded, unpacked, stored in batches and read back, and a
-  mob in a picked look and a player come out as characters.
+  archive and a made-up release tree of mob shapes (read file by file in the main process, with its progress, and
+  handed over as one archive), which are unpacked, stored in batches and read back, and a mob in a picked look and a
+  player come out as characters.
 
 No file of the game is in any of them: the archives are bytes the tests make, and the skin is a generated picture.
 
 ## Not built yet
 
 - Item tints (leather armour, potions) are not read: those items show their grey picture.
-- The desktop downloads the shapes' full release archive (170 MB) where the browser reads 4 MB of it file by file;
-  moving the desktop to the file-by-file read needs the bridge to report the progress of a download it assembles.
 - Mobs of a Bedrock resource pack a person picks are not read: only the shapes download brings mobs.
 
 ## Shapes
@@ -603,7 +652,8 @@ worker; nothing reads a file, decodes a picture or touches the network.
 | `src/game-art/shapes-space.mjs` | the box model's space: rotations (`composeRotation`, `decomposeRotation`), the box layout (`boxFaceRects`) |
 | `src/game-art/shapes-molang.mjs` | the part of the game's expression language its entity files use (`evaluate`, `namesIn`) |
 | `src/game-art/shapes-catalogue.mjs` | mobs: names, choices, looks, tints, standing pose, one picture per look, what a mob's looks are made from (`readMobShapes`, `mobLook`, `composeLook`, `mobLookData`, `mobFromLookData`) |
-| `src/game-art/shapes-poses.mjs` | shapes the game assembles in its code, put together by hand (`assembledShape`: the ender dragon) |
+| `src/game-art/shapes-poses.mjs` | shapes the game assembles in its code, put together by hand (`assembledShape`: the ender dragon), and bones it moves in its code (`movedShape`) |
+| `src/game-art/mob-blocks.mjs` | blocks the game draws on a mob in its code, added from a connected pack (`mobBlocks`, `addMobBlocks`) |
 | `src/game-art/mobs.mjs` | mobs of a shapes archive read in a job (`readMobArchive`), a look made from the store (`makeLook`), the selection a figure records (`normalLook`) |
 | `src/game-art/player-shapes.mjs` | the classic and slim player shapes (`playerShape`) |
 | `src/game-art/skins.mjs` | a skin picture checked, brought to the current layout and read for its arms (`readSkin`) |
@@ -656,7 +706,10 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
   (`faceOutsideTexture`), with the cube written face by face. A face that covers no texel (a plane's edge) is kept
   as it is.
 - **Nodes.** Bones that hold items (`rightItem`, `leftItem`, `held_item`, …) become nodes named `Right hand`,
-  `Left hand`, `Held item`, with ids `rightHand`, `leftHand`, `heldItem`. Locators that are places to join a
+  `Left hand`, `Held item`, with ids `rightHand`, `leftHand`, `heldItem`. A right or left hand gets the rest a hand holds
+  a tool with (`HAND_REST`, after its bone's own; docs/engine/boxes.md, Items), so an item joined there with no facing lies
+  in the plane the arm swings in, blade forward and up; a held item (in a mouth, in crossed arms) keeps its bone's rest.
+  Locators that are places to join a
   figure (hands, seats) become nodes; the game's other locators (leash points, particle emitters, camera roots)
   are left out.
 - **Hidden parts.** A look may hide bones (a saddle, a chest); their cubes and their children's are left out.
@@ -695,7 +748,7 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
 - **Warnings** come with every model, one object per finding: `textureMeshes` and `polyMesh` (what the model
   cannot hold, left out per bone: only the bow, crossbow and spear items use them), `badCube`, `cubeWithoutUV`,
   `faceOutsideTexture`, `unnamedBone`, `duplicateBone`, `missingParent`, `parentLoop`, `textureSizeAssumed`,
-  `rigged`, `laidDown`, `joined`; and from a look, `assembled` and `scrollingLeftOut`.
+  `rigged`, `laidDown`, `joined`; and from a look, `assembled`, `moved` and `scrollingLeftOut`.
 
 ### Mobs and their looks
 
@@ -765,10 +818,42 @@ the legs tucked back as in flight (front 70°, −30°, 40°; rear 55°, 30°, 4
 dragon reads as one creature at every turn; its standing animations do not apply. A geometry of that name that lacks
 any of these parts is drawn as its file has it.
 
+**Bones the game moves in its code** (`movedShape`, `MOVES` in `shapes-poses.mjs`; the look's warning `moved`). The
+animation files place a few bones by position, in two conventions no one rule reads (a wolf's measured down from the
+top of its space, a guardian's as the place itself), and the reader leaves positions out. Where that leaves a part
+apart, the app's own numbers move it, with what hangs from it; its rotations stay the animations'. The wolf's mane
+(`upperBody`) goes five texels forward, where it meets the body (the trial and the engine drew a gap beside it from
+the side). The guardian's (and elder guardian's) twelve spikes, which the file stacks in one place above the body, go
+to the middles of the body's twelve edges, where its setup turns them outward, and its eye to the front of the body.
+Every mob of release v1.26.60.5 was drawn through `styk boxsheet` from the side and turned, and parts that should touch
+compared: these two were the only ones apart. Reader version 2 (`MOBS_READER`) has them.
+
+### Blocks on a mob
+
+Two mobs wear blocks the game draws in its code, which no file of the mob describes. Their pictures are the blocks'
+own, which the shapes download does not carry, so the service adds them when it makes the character (`character`), from
+the first pack in the order that has them (`mobBlocks`, `addMobBlocks` in `src/game-art/mob-blocks.mjs`); without one the
+mob is drawn as its files have it. The block pictures go in a row of 16-texel cells below the mob's own picture, at its
+density, so the character is still one picture, and `source.blocks` lists the entries used (`[{pack, key, sha256}]`).
+The same look wearing another pack's blocks is another character in the cache.
+
+- **The snow golem's pumpkin**: `block/carved_pumpkin` (its picture the carved face, as a Java game gives it), its sides
+  `block/pumpkin` and its top the carved pumpkin's top, each falling back to the one before where a pack lacks it. A box
+  five eighths of a block a side, centred five and a half texels above the neck, as the game draws it. It is a cube of the
+  head part, not a part of its own: it encloses the head, and faces within a part are drawn by their own depths, so the
+  head inside never draws over it. A Bedrock pack gives the carved pumpkin its plain side picture (the reader's choice for
+  a block's side), so with one alone the pumpkin has no face.
+- **The mooshroom's mushrooms**: `block/red_mushroom`, or `block/brown_mushroom` for the brown variant; a baby wears none.
+  The game draws a mushroom as two flat pictures crossed at right angles, and that is what is made: two boxes without
+  depth (the picture in front, its mirror behind), crossed, in a part of their own, two on the back hanging from the body
+  and one on the head, where the game puts them and turned as it turns them. Seen edge-on a plane is a line, as in the
+  game. Being parts, a person can move or hide them like any other.
+
 ### Player shapes and skins
 
 `playerShape('classic' | 'slim')` is the player as a box model written here from the skin layout: Body (turning
-about the waist), Head and the two arms as its children, a hand node at the centre of each arm's lower face, the
+about the waist), Head and the two arms as its children, a hand node at the centre of each arm's lower face (with the
+hand's rest, `HAND_REST`, so a sword joined there lies as it is held), the
 two legs from the hips, and a second layer over every box (`layer: 1`). Slim arms are three texels wide and half a
 texel lower, as in the game.
 
@@ -805,14 +890,13 @@ the downloaded samples (nothing of the game is committed); `report.md` there hol
 ### What is not right yet
 
 Fixed since the trial (pictures in the review folder beside the trial): the ender dragon is assembled by hand (above);
+the wolf's mane meets its body and the guardian's spikes stand on its edges (above); mob names read as a person says them;
+the snow golem wears its pumpkin and the mooshroom its mushrooms where a connected pack has their pictures (above);
 the cat's and ocelot's tails are joined; the wolf's tail takes the game's resting angle; the tropical fish, dyed wool,
 collars and leather armour take their colours; the breeze's wind and the charged creeper's and the wither's glow are
 left out instead of drawn as still streaks.
 
-- **Blocks the game draws on a mob in code**: the snow golem's pumpkin, the mooshroom's mushrooms.
 - **Glowing pictures** are drawn as plain pictures (a spider's eyes, an enderman's).
-- **Names** come from ids, so a few read as the files spell them: "Tropicalfish", "Npc", "Evocation Illager",
-  "Zombie Pigman". Writing the game's own names into the app would be copying a name list.
 - Shapes made of a single textured quad (`texture_meshes`) are left out; the mobs do not use them.
 
 ### Not built yet

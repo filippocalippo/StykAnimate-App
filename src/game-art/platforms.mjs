@@ -53,7 +53,7 @@ export function desktopPlatform(bridge) {
   // A read can only start once the source is chosen; a cancel before then ends the read the call returns.
   const begin = async (start, signal) => {
     const read = await start();
-    if (read && signal?.aborted) { await bridge.cancelSourceRead(read.token).catch(() => {}); throw gameArtError('cancelled'); }
+    if (read && signal?.aborted) { if (read.token) await bridge.cancelSourceRead(read.token).catch(() => {}); throw gameArtError('cancelled'); }
     return read;
   };
   return {
@@ -80,9 +80,9 @@ export function desktopPlatform(bridge) {
       }
       if (source?.type === 'download' && (source.what === 'client' || (source.what === 'shapes' && readsShapes))) {
         onProgress({phase: 'downloading', done: 0, total: 0});
-        const read = await begin(() => bridge.beginDownload(source.what === 'client' ? {kind: 'client', version: source.version ?? undefined} : {kind: 'shapes'}), signal);
-        // The release the store already has is not downloaded again.
-        if (source.what === 'shapes' && have && read.version === have) { await bridge.cancelSourceRead(read.token).catch(() => {}); return {skipped: true, version: have}; }
+        const read = await begin(() => bridge.beginDownload(source.what === 'client' ? {kind: 'client', version: source.version ?? undefined} : {kind: 'shapes', ...(have ? {have} : {})}), signal);
+        // The release the store already has is not downloaded again: the main process stops after asking which is latest.
+        if (source.what === 'shapes' && have && read.version === have) { if (read.token) await bridge.cancelSourceRead(read.token).catch(() => {}); return {skipped: true, version: have}; }
         return {...await readAll(read, {signal, onProgress, phase: 'downloading'}), origin: 'download', expect: source.what === 'shapes' ? 'shapes' : 'game', version: read.version};
       }
       if (source?.type === 'file') {

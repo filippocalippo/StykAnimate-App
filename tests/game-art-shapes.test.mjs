@@ -137,7 +137,10 @@ test('holding points become nodes; the trunk takes the loose head and arms and b
   assert.deepEqual(part(model, 'body').end, [0, 24, 0]);
   assert.deepEqual(part(model, 'head').end, [0, 32, 0]);
   assert.deepEqual(part(model, 'rightArm').end, [-6, 12, 0]);
-  assert.deepEqual(part(model, 'rightHand'), {id: 'rightHand', name: 'Right hand', parent: 'rightArm', pivot: [-6, 15, -1], end: [-6, 15, -1], node: true, cubes: []});
+  // A hand holds what is joined to it as a held tool lies: a quarter turn within the hand (HAND_REST), so an item with no
+  // facing of its own lies in the plane the arm swings in.
+  assert.deepEqual(part(model, 'rightHand'), {id: 'rightHand', name: 'Right hand', parent: 'rightArm', pivot: [-6, 15, -1], end: [-6, 15, -1], rest: [0, -90, 0], node: true, cubes: []});
+  assert.deepEqual(part(model, 'leftHand').rest, [0, -90, 0], 'a hand from a locator too');
   assert.equal(part(model, 'leftHand').name, 'Left hand');
   assert.deepEqual(model.parts.map(p => p.name).slice(-2), ['Right leg', 'Left leg']);
   assert.ok(warnings.some(w => w.code === 'rigged' && w.trunk === 'body'));
@@ -433,6 +436,37 @@ test('the dragon, which the game assembles in its code, is put together by hand:
   assert.ok(!mobLook(readMobShapes({entities: [entity], renderControllers: [{render_controllers: {'controller.render.test_dragon': {geometry: 'Geometry.default', textures: ['Texture.default']}}}], geometries: partial}).mobs[0], {geometries: partial, renderControllers: context.renderControllers, animations: new Map(), animationControllers: new Map()}).warnings.some(w => w.code === 'assembled'));
 });
 
+test('bones the game moves in its code are moved by hand: a wolf\'s mane meets its body, a guardian\'s spikes stand on its edges', () => {
+  const box = (origin, size) => ({origin, size, uv: [0, 0]});
+  const lookOf = (identifier, bones) => {
+    const geometries = collectGeometries([modern(identifier, bones)]).geometries;
+    const entity = {'minecraft:client_entity': {description: {identifier: 'test:moved', spawn_egg: {}, textures: {default: 'pictures/moved'},
+      geometry: {default: identifier}, render_controllers: ['controller.render.test_moved']}}};
+    const {mobs, context} = readMobShapes({entities: [entity], renderControllers: [{render_controllers: {'controller.render.test_moved': {geometry: 'Geometry.default', textures: ['Texture.default']}}}], geometries});
+    return mobLook(mobs[0], context);
+  };
+  const centre = cube => cube.origin.map((n, i) => n + cube.size[i] / 2);
+  // A made-up body and mane, both hung at the same place as the file has them: the mane goes five texels forward.
+  const bones = [{name: 'body', pivot: [0, 10, 2], cubes: [box([-3, 3, -1], [6, 9, 6])]}, {name: 'upperBody', pivot: [-1, 10, 2], cubes: [box([-4, 7, -1], [8, 6, 7])]},
+    {name: 'leg0', pivot: [0, 6, 0], cubes: [box([-1, 0, -1], [2, 6, 2])]}];
+  const wolf = lookOf('geometry.wolf', bones), other = lookOf('geometry.test_other', bones);
+  const mane = model => model.parts.find(p => p.id === 'upperBody');
+  assert.deepEqual(wolf.warnings.find(w => w.code === 'moved')?.bones, ['upperBody']);
+  near(mane(wolf.model).pivot, add3(mane(other.model).pivot, [0, 0, 5]), 'the pivot moves forward (+Z is the front)');
+  near(centre(mane(wolf.model).cubes[0]), add3(centre(mane(other.model).cubes[0]), [0, 0, 5]), 'and its box with it');
+  assert.ok(!other.warnings.some(w => w.code === 'moved'), 'any other shape is as its file has it');
+  // Twelve made-up spikes stacked above a 16-texel body: each goes to the middle of one of the body's edges.
+  const spikes = Array.from({length: 12}, (_, i) => ({name: `spikepart${i}`, parent: 'head', pivot: [0, 24, 0], cubes: [box([-1, 19.5, -1], [2, 9, 2])]}));
+  const guardian = lookOf('geometry.guardian', [{name: 'head', pivot: [0, 24, 0], cubes: [box([-8, 0, -8], [16, 16, 16])]}, ...spikes]);
+  // Measured from the body's centre: spikes below the body lift the whole shape (its lowest point stands on Y = 0).
+  const body = centre(guardian.model.parts.find(p => p.id === 'head').cubes[0]);
+  const spike = i => add3(centre(guardian.model.parts.find(p => p.id === `spikepart${i}`).cubes[0]), body.map(n => -n));
+  near(spike(0), [0, 8, -8], 'top back edge (the game\'s +Z is the back)');
+  near(spike(5), [8, 0, 8], 'a front corner edge, half way up');
+  near(spike(11), [-8, -8, 0], 'bottom right edge');
+});
+const add3 = (a, b) => a.map((n, i) => n + b[i]);
+
 // The game's own sample pack, when a developer has it: every shape converts and every mob's default look builds.
 const SAMPLES = process.env.STYK_GAME_ART_SAMPLES;
 test('the game\'s sample pack converts (STYK_GAME_ART_SAMPLES)', {skip: SAMPLES ? false : 'STYK_GAME_ART_SAMPLES is not set: the path of an unpacked Mojang/bedrock-samples release'}, () => {
@@ -451,4 +485,33 @@ test('the game\'s sample pack converts (STYK_GAME_ART_SAMPLES)', {skip: SAMPLES 
   const {mobs, context} = readMobShapes({entities: read('entity'), renderControllers: read('render_controllers'), animations: read('animations'), animationControllers: read('animation_controllers'), geometries});
   const failed = mobs.filter(mob => mob.kind === 'mob').filter(mob => { try { mobLook(mob, context); return false; } catch { return true; } });
   assert.deepEqual(failed.map(mob => mob.key), []);
+});
+
+test('the mooshroom wears the mushrooms the game draws in code: crossed flat pictures on its back and head, none on a baby', async () => {
+  const {mobBlocks, addMobBlocks} = await import('../src/game-art/mob-blocks.mjs');
+  assert.deepEqual(mobBlocks('mooshroom', {}).blocks, [{key: 'block/red_mushroom'}]);
+  assert.deepEqual(mobBlocks('mooshroom', {'query.variant': 1}).blocks, [{key: 'block/brown_mushroom'}]);
+  assert.deepEqual(mobBlocks('mooshroom', {'query.is_baby': 1}), {pieces: [], blocks: []});
+  assert.deepEqual(mobBlocks('test_beast', {}), {pieces: [], blocks: []});
+  // A made-up body and head, a 64 × 32 texture at twice its density, and a made-up mushroom picture.
+  const model = {version: 1, name: 'Test', texture: {w: 64, h: 32}, steps: 8, parts: [
+    {id: 'body', name: 'Body', parent: null, pivot: [0, 12, 0], end: [0, 22, 0], cubes: [{origin: [-6, 12, -10], size: [12, 10, 18], uv: [0, 0]}]},
+    {id: 'head', name: 'Head', parent: null, pivot: [0, 20, 8], end: [0, 24, 14], cubes: [{origin: [-4, 16, 8], size: [8, 8, 6], uv: [0, 0]}]}]};
+  const picture = {width: 128, height: 64, data: new Uint8ClampedArray(128 * 64 * 4).fill(200)};
+  const mushroom = {width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4).fill(0)};
+  mushroom.data.set([220, 30, 30, 255], (12 * 16 + 8) * 4);
+  const worn = mobBlocks('mooshroom', {});
+  const dressed = addMobBlocks({model, picture}, {pieces: worn.pieces, pictures: [mushroom]});
+  const added = dressed.model.parts.slice(2);
+  assert.deepEqual(added.map(part => [part.id, part.parent, part.cubes.length]), [['mushroom1', 'body', 2], ['mushroom2', 'body', 2], ['mushroom3', 'head', 2]]);
+  for (const part of added) {
+    assert.deepEqual(part.cubes.map(cube => cube.size[2]), [0, 0], 'flat pictures');
+    assert.equal(Math.abs(part.cubes[0].rotation[1] - part.cubes[1].rotation[1]), 90, 'crossed at right angles');
+    assert.deepEqual(part.cubes[0].uv, {front: {uv: [0, 32], size: [16, 16]}, back: {uv: [16, 32], size: [-16, 16]}});
+  }
+  assert.ok(added[0].pivot[2] < 0 && added[2].pivot[2] > 8, 'on the back, and on the head in front');
+  assert.deepEqual([dressed.model.texture, dressed.picture.width, dressed.picture.height], [{w: 64, h: 48}, 128, 96], 'a row below, at the texture\'s density');
+  const at = (x, y) => [...dressed.picture.data.subarray((y * 128 + x) * 4, (y * 128 + x) * 4 + 4)];
+  assert.deepEqual(at(16, 64 + 24), [220, 30, 30, 255], 'the mushroom\'s picture, scaled by two');
+  assert.equal(addMobBlocks({model, picture}, {pieces: worn.pieces, pictures: [null]}).model, model, 'without its picture nothing is added');
 });

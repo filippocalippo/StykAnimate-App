@@ -455,6 +455,78 @@ test("a player character from a person's skin, or from the app's own plain skin,
   await assert.rejects(service.playerCharacter(new Uint8Array([1, 2, 3])), error => error.messageKey === 'errors.skins.notAPicture');
 });
 
+test('items, blocks held as items and interface pictures come out as figures, made once and kept', async () => {
+  const service = createGameArtService({platform: testPlatform().platform, runJob: inPlace(), decodePicture: decode});
+  const pack = await service.connect({type: 'download', what: 'client'}, {mobs: false});
+  const view = await service.catalogue();
+  // A sword: held as a tool, at the lower left end of its blade, the node at its tip; it takes its holder's orientation.
+  const sword = view.get('item/ruby_sword'), held = await service.item(sword);
+  assert.deepEqual(held.source, {pack: pack.id, key: 'item/ruby_sword', sha256: sha256(held.picture.bytes)});
+  assert.equal(held.name, sword.name);
+  assert.deepEqual([held.model.item, held.model.inherit, held.model.parts.map(part => part.id)], [true, true, ['item', 'tip']]);
+  const tip = held.model.parts[1].pivot;
+  assert.ok(Math.hypot(tip[0], tip[1]) > 20, `the tip at the far end of the blade (15 texels each way): ${tip}`);
+  assert.deepEqual([held.picture.width, held.picture.height], [16, 16], 'the picture cropped to its ink (the diagonal)');
+  assert.deepEqual(await pixel(held.picture.bytes, 0, 0), COLORS.sword);
+  const again = await service.item(sword);
+  assert.equal(again.picture.bytes, held.picture.bytes, 'made once, then kept');
+  assert.notEqual(again.model, held.model, 'each caller has a model of its own');
+  // A block held as an item: one box, gripped at its middle; an animated one shows its first frame.
+  const block = await service.item(view.get('block/glimmer_stone'));
+  assert.equal(block.model.parts[0].cubes.length, 1);
+  assert.deepEqual(block.model.parts[0].cubes[0].origin, [-8, -8, -0.5]);
+  const slime = await service.item(view.get('block/glow_slime'));
+  assert.deepEqual([slime.picture.width, slime.picture.height], [16, 16]);
+  assert.deepEqual(await pixel(slime.picture.bytes), COLORS.frames[0]);
+  // An interface picture: one flat box the size of the picture, standing on the middle of its lower edge; not an item.
+  const hotbar = view.entries.find(entry => entry.kind === 'ui' && /hotbar$/.test(entry.key)), flat = await service.sprite(hotbar);
+  assert.deepEqual(flat.model.parts.map(part => [part.id, part.cubes.map(cube => [cube.origin, cube.size])]), [['picture', [[[-91, 0, 0], [182, 22, 0]]]]]);
+  assert.equal(flat.model.item ?? flat.model.inherit ?? false, false);
+  assert.deepEqual([flat.picture.width, flat.picture.height, flat.source.key], [182, 22, hotbar.key]);
+  assert.deepEqual(await pixel(flat.picture.bytes, 90, 10), COLORS.hotbar);
+  await failsWith(service.item(hotbar), 'not-an-item');
+  await failsWith(service.sprite(sword), 'not-a-sprite');
+  await failsWith(service.item({kind: 'item', key: 'item/x'}), 'not-an-item');
+});
+
+/** Writes a pack of the test's own straight into a store: its catalogue, pictures and shapes. */
+async function storePack(store, description, entries, {pictures = [], shapes = []} = {}) {
+  const {token} = await store.beginPackWrite(description);
+  const files = [...pictures.map(bytes => ({name: `t/${sha256(bytes)}.png`, bytes})), ...shapes.map(([id, model]) => ({name: `geo/${id}.json`, bytes: new TextEncoder().encode(JSON.stringify(model))}))];
+  await store.writePackEntries(token, [...files, {name: 'catalog.json', bytes: new TextEncoder().encode(JSON.stringify({version: 1, source: {}, entries, shapes: shapes.map(([id]) => id)}))}]);
+  return store.finishPackWrite(token);
+}
+
+test('a block the game draws on a mob is added from a connected pack: the snow golem wears its pumpkin', async () => {
+  const {platform, store} = testPlatform();
+  const service = createGameArtService({platform, runJob: inPlace(), decodePicture: decode});
+  // A made-up mob under the snow golem's id: a body and a head, its own 64 × 64 picture.
+  const skin = rgbaPNG(64, 64, () => [240, 240, 250, 255]);
+  const model = {version: 1, name: 'Snow golem', texture: {w: 64, h: 64}, steps: 8, parts: [
+    {id: 'body', name: 'Body', parent: null, pivot: [0, 0, 0], end: [0, 12, 0], cubes: [{origin: [-5, 0, -5], size: [10, 12, 10], uv: [0, 0]}]},
+    {id: 'head', name: 'Head', parent: 'body', pivot: [0, 12, 0], end: [0, 20, 0], cubes: [{origin: [-4, 12, -4], size: [8, 8, 8], uv: [0, 24]}]}]};
+  const mob = {key: 'mob/snow_golem', kind: 'mob', id: 'snow_golem', name: 'Snow Golem', category: 'Other', picture: sha256(skin), width: 64, height: 64,
+    transparency: 'opaque', mean: '#f0f0fa', shape: 'snow_golem', looks: 'snow_golem.looks', choices: []};
+  const shapes = await storePack(store, {kind: 'shapes', origin: 'download', label: 'test', version: 'v-test', sourceHash: 'a'.repeat(64)}, [mob], {pictures: [skin], shapes: [['snow_golem', model]]});
+  const bare = await service.character((await service.catalogue()).get('mob/snow_golem'));
+  assert.deepEqual([bare.model.parts.find(part => part.id === 'head').cubes.length, bare.picture.height, bare.source.blocks], [1, 64, undefined], 'without the blocks\' pictures, as the files have it');
+  // The game's blocks: a carved face, a plain side and a top, each a colour of the test's own.
+  const face = rgbaPNG(16, 16, () => [250, 120, 0, 255]), side = rgbaPNG(16, 16, () => [200, 100, 0, 255]), top = rgbaPNG(16, 16, () => [90, 160, 40, 255]);
+  const block = (id, bytes, extra = {}) => ({key: `block/${id}`, kind: 'block', id, name: id, category: 'Natural', picture: sha256(bytes), width: 16, height: 16, transparency: 'opaque', mean: '#000000', ...extra});
+  const game = await storePack(store, {kind: 'game', origin: 'download', label: 'test-1', version: 'test-1', sourceHash: 'b'.repeat(64)},
+    [block('carved_pumpkin', face, {top: {picture: sha256(top), width: 16, height: 16}}), block('pumpkin', side)], {pictures: [face, side, top]});
+  await service.setOrder([game.id, shapes.id]);
+  const dressed = await service.character((await service.catalogue()).get('mob/snow_golem'));
+  const head = dressed.model.parts.find(part => part.id === 'head');
+  assert.equal(head.cubes.length, 2, 'the pumpkin is a cube of the head, so the head inside never draws over it');
+  assert.deepEqual([head.cubes[1].size, head.cubes[1].origin], [[10, 10, 10], [-5, 12.5, -5]], 'five eighths of a block, centred five and a half texels above the neck');
+  assert.deepEqual(dressed.model.texture, {w: 64, h: 80}, 'a row of block pictures below the mob\'s own');
+  assert.deepEqual([await pixel(dressed.picture.bytes, 8, 72), await pixel(dressed.picture.bytes, 24, 72), await pixel(dressed.picture.bytes, 40, 72)],
+    [[250, 120, 0, 255], [200, 100, 0, 255], [90, 160, 40, 255]], 'its carved face, its side and its top');
+  assert.deepEqual(head.cubes[1].uv.front, {uv: [0, 64], size: [16, 16]});
+  assert.deepEqual(dressed.source.blocks.map(entry => entry.key), ['block/carved_pumpkin', 'block/pumpkin'], 'the figure records which blocks it wears');
+});
+
 test('connecting the game brings its mobs in one connection; a failure there keeps the game and says what is missing', async () => {
   const {platform} = testPlatform({shapes: SHAPES});
   const service = createGameArtService({platform, runJob: inPlace(), decodePicture: decode});

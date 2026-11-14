@@ -97,6 +97,55 @@ function assembleDragon(resolved) {
 
 const ASSEMBLIES = Object.freeze({'geometry.dragon': assembleDragon});
 
+/** Bones the game moves into place in its code each frame, by the app's own numbers: how far each moves, in the
+ * game's units and space (front −Z), by geometry and bone name (lower case). The game's animation files write these
+ * moves in two conventions that cannot both be read by one rule (a wolf's measured down from the top of its space, a
+ * guardian's as the place itself), and the reader leaves animation positions out (docs/GAME-ART.md, "Poses written by
+ * hand"), so they are written here. Everything else of the shape, and the rotations its animations give, stay. */
+const GUARDIAN = Object.freeze({
+  // The eye on the front of the body; each spike at the middle of one of the body's twelve edges (its 16-texel
+  // cube centred on y 8), turned outward by the game's own setup.
+  eye: [0, 0, -8.25],
+  ...Object.fromEntries([[0, 16, 8], [0, 16, -8], [8, 16, 0], [-8, 16, 0], [-8, 8, -8], [8, 8, -8], [8, 8, 8], [-8, 8, 8],
+    [0, 0, 8], [0, 0, -8], [8, 0, 0], [-8, 0, 0]].map((at, i) => [`spikepart${i}`, sub(at, [0, 24, 0])])),
+});
+const MOVES = Object.freeze({
+  // The wolf's mane sits five texels ahead of its body's pivot, where the game puts it; the file leaves it level with
+  // the body, so the two draw apart from the side.
+  'geometry.wolf': {upperbody: [0, 0, -5]},
+  'geometry.guardian': GUARDIAN,
+  'geometry.guardian.v1.8': GUARDIAN,
+});
+
+/** A resolved geometry with the bones the game moves in its code moved as it moves them (`MOVES`), each with what
+ * hangs from it: `{resolved, moved}`, `moved` the names of the bones moved (empty, and the same geometry, for every
+ * other shape). */
+export function movedShape(resolved) {
+  const moves = MOVES[resolved?.identifier];
+  if (!moves) return {resolved, moved: []};
+  const bones = (resolved.bones ?? []).filter(bone => typeof bone?.name === 'string');
+  const parentOf = new Map(bones.map(bone => [bone.name.toLowerCase(), typeof bone.parent === 'string' ? bone.parent.toLowerCase() : null]));
+  // A bone moves by the sum of its own move and those of the bones above it.
+  const deltaOf = name => {
+    let delta = [0, 0, 0];
+    for (let at = name, depth = 0; at && depth < 256; at = parentOf.get(at), depth++) if (moves[at]) delta = add(delta, moves[at]);
+    return delta;
+  };
+  const moved = [];
+  const out = resolved.bones.map(bone => {
+    if (typeof bone?.name !== 'string') return bone;
+    const delta = deltaOf(bone.name.toLowerCase());
+    if (delta.every(n => n === 0)) return bone;
+    moved.push(bone.name);
+    const rotation = bone.rotation;
+    const placedBone = placed(bone, {parent: bone.parent ?? null, delta});
+    if (rotation) placedBone.rotation = rotation;
+    if (bone.parent === undefined) delete placedBone.parent;
+    return placedBone;
+  });
+  return {resolved: {...resolved, bones: out}, moved};
+}
+
 /** The shape the app assembles by hand for a geometry the game puts together in its code, or null for every other
  * geometry. Its rest pose is complete: the game's standing animations do not apply to it. */
 export function assembledShape(resolved) {

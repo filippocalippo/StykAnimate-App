@@ -41,14 +41,14 @@ function swordPicture() {
   return picture;
 }
 
-/** Two keys of a holder (the classic player shape, facing 0 then 90) and a sword beside it, not joined. */
+/** Two keys of a holder (the classic player shape, facing 0 then 90) and a sword beside it with no facing of its own, not joined. */
 function report() {
   const player = playerShape('classic'), sword = itemShape(swordPicture(), {name: 'Test sword', kind: 'tool'}).model;
   const holder = boxFigure(HOLDER, player, 4), item = boxFigure(SWORD, sword, 3);
   const object = (figure, uid, x, pose) => ({object_slot: 0, unique_id: uid, figure_type_id: figure.figure_type_id, root_x: x, root_y: 300,
     scale: 1, color_override_raw: 0, field28: 0, angles: figure.segments.map(s => s.angle_rad), len_flag: 0, lengths: [], bend_flag: 0,
     bends: [], join: null, _stykBox: pose});
-  const keys = [0, 90].map(facing => createFrame([object(holder, 1, 200, {facing, steps: 16}), object(item, 2, 400, {facing: 270})], 10));
+  const keys = [0, 90].map(facing => createFrame([object(holder, 1, 200, {facing, steps: 16}), object(item, 2, 400, {facing: 0})], 10));
   return {version: 5, canvas_width: 800, canvas_height: 600, fps: 24, auto_easing: false, backgrounds: [], figure_types: [holder, item], keyframes: keys};
 }
 
@@ -72,6 +72,13 @@ test('Join puts an item in a box figure\'s hand, where it turns with the hand, a
   }
   // The sword's own pose is the same at both keys: its tip moves about the grip only because the hand it inherits turned.
   assert.ok(Math.hypot(tips[0].x - tips[1].x, tips[0].y - tips[1].y) > 1, JSON.stringify(tips));
+  // With no facing of its own it lies as a held tool does (the hand's rest): in the plane the arm swings in. The tip is drawn
+  // along the stored angle at the length the blade shows: seen from the front only its height (edge-on), seen from the holder's
+  // side the whole blade, from the grip to the tip at the picture's own angle.
+  const [dx, dy] = itemShape(swordPicture(), {kind: 'tool'}).model.parts[1].pivot, unit = 3;
+  const length = tip => Math.hypot(tip.x, tip.y);
+  assert.ok(Math.abs(length(tips[0]) - unit * Math.abs(dy)) < 1e-3, `edge-on from the front: ${JSON.stringify(tips[0])}`);
+  assert.ok(Math.abs(length(tips[1]) - unit * Math.hypot(dx, dy)) < 1e-3, `the whole blade from the side: ${JSON.stringify(tips[1])}`);
   editor.undo();
   assert.ok(editor.report.keyframes.every(frame => !frame.objects[1].join));
   [0, 10].forEach((tick, at) => { editor.seek(tick); assert.ok(close(editor.geometry.objects.get(1).root, apart[at]), `tick ${tick}: back where it stood`); });

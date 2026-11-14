@@ -185,7 +185,13 @@ test('categories come from the shape of an id; names from its words', () => {
     ['Ores', 'Ores', 'Wood', 'Stone', 'Coloured', 'Plants', 'Natural', 'Light', 'Building', 'Liquids', 'Building?']);
   assert.deepEqual(['ruby_sword', 'ruby_pickaxe', 'apple_pie', 'ruby_ingot', 'squid_spawn_egg', 'birch_door', 'zorp'].map(id => placed('item', id)),
     ['Weapons', 'Tools', 'Food', 'Materials', 'Other', 'Other', 'Other?']);
-  assert.deepEqual(['diamond_sword', 'jack_o_lantern', 'block_of_the_day'].map(displayName), ['Diamond Sword', 'Jack o Lantern', 'Block of the Day']);
+  assert.deepEqual(['diamond_sword', 'jack_o_lantern', 'block_of_the_day', 'ruby_slab2'].map(displayName), ['Diamond Sword', "Jack o'Lantern", 'Block of the Day', 'Ruby Slab 2']);
+  // Bedrock packs name pictures noun first; the names say them in the order a person does.
+  assert.deepEqual(['egg_ruby_golem', 'spawn_egg_polarbear', 'sign_cobalt_hanging', 'sign_darkoak', 'cobalt_sign_item', 'bundle_lime_open_back', 'harness_light_blue',
+    'potion_bottle_splash_heal', 'potion_bottle_lingering', 'potion_bottle_glow', 'tipped_arrow_nightvision', 'record_tune', 'minecart_tnt', 'map_ruby_mine', 'cape_dyed'].map(displayName),
+  ['Ruby Golem Spawn Egg', 'Polar Bear Spawn Egg', 'Cobalt Hanging Sign', 'Dark Oak Sign', 'Cobalt Sign', 'Lime Bundle (Open, Back)', 'Light Blue Harness',
+    'Splash Potion of Healing', 'Lingering Potion', 'Potion of Glow', 'Arrow of Night Vision', 'Music Disc Tune', 'Minecart with TNT', 'Ruby Mine Map', 'Dyed Cape']);
+  assert.deepEqual(['tropicalfish', 'npc', 'evocation_illager', 'zombie_pigman'].map(displayName), ['Tropical Fish', 'NPC', 'Evoker', 'Zombified Piglin'], 'mob ids whose words run together or read wrong');
   assert.deepEqual(parseLooseJSON('{/* a */ "a": [1, 2,], // b\n "b": "//not a comment"}'), {a: [1, 2], b: '//not a comment'});
   assert.equal(normalizeAnimation({frametime: 2}, {width: 16, height: 16}), null, 'one frame is a still picture');
   assert.deepEqual(normalizeAnimation({frameWidth: 8}, {width: 16, height: 8}), {frameWidth: 8, frameHeight: 8, frames: 2, frametime: 1, interpolate: false});

@@ -17,6 +17,13 @@ export const SHAPE_LIMITS = Object.freeze({bones: 256, parts: 256, cubes: 1024, 
 /** Inflation up to this much over a cube of the same box is a second skin layer (a hat over a head, a jacket over a
  * body); anything larger is a bigger box of its own (a sheep's fleece). */
 const LAYER_INFLATE = 0.5;
+/** The rest a hand gives what it holds (docs/engine/boxes.md, Items), within the hand's own: a quarter turn about the
+ * upright axis, so an item joined with no facing of its own lies in the plane the arm swings in, its picture's right
+ * (a tool's blade, which runs from the handle at the lower left to the tip at the upper right) forward and up at the
+ * picture's own angle; out of a right hand its picture faces out, out of a left hand its mirror side does. */
+export const HAND_REST = Object.freeze([0, -90, 0]);
+/** A hand's rest: its bone's own, then what it holds turned within it as `HAND_REST` says. */
+export const handRest = (rest = [0, 0, 0]) => decomposeRotation(multiply(composeRotation(rest), composeRotation(HAND_REST)));
 /** The bones and locators that hold things: a figure joins an item to them. */
 const HAND_BONES = /^(?:right|left)_?item$|^held_?item$|^(?:right|left)_?hand$/i;
 /** Locators that are places to join a figure to (a hand, a seat). The game's other locators (leash points, particle
@@ -207,6 +214,8 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
     || part.bone.children.some(child => keeps(partOf.get(child))));
   const kept = parts.filter(keeps);
   for (const part of kept) part.node = part.hand && !part.cubes.length;
+  // A right or left hand holds a tool as a hand does; a held item (in a mouth, in crossed arms) keeps its bone's rest.
+  for (const part of kept) if (part.node && handSide(part)) part.rest = handRest(part.rest);
   const keptByName = new Map(kept.map(part => [part.name, part]));
   for (const part of kept) { // a parent left out hands its children to its own nearest kept ancestor
     let up = part.parent;
@@ -214,7 +223,7 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
     part.parent = up;
   }
   for (const part of [...kept]) for (const locator of part.locators) {
-    const node = {bone: null, name: locator.name, parent: part.name, pivot: locator.pivot, rest: [0, 0, 0], cubes: [], node: true, hand: true, locators: []};
+    const node = {bone: null, name: locator.name, parent: part.name, pivot: locator.pivot, rest: handSide(locator) ? handRest() : [0, 0, 0], cubes: [], node: true, hand: true, locators: []};
     kept.push(node);
   }
   if (!kept.some(part => part.cubes.length)) throw shapeError('nothingToDraw', {identifier: resolved.identifier});

@@ -36,8 +36,9 @@ function serviceUrl(value, host) {
 
 /** GET requests with the care described above, bounded and cancellable (`signal`); one per download. */
 export class Downloader {
-  constructor({fetcher = globalThis.fetch.bind(globalThis), services = null, signal, timeouts = {}, limits = {}, onProgress = () => {}} = {}) {
-    this.fetcher = fetcher; this.services = servicesFrom(services); this.signal = signal; this.onProgress = onProgress;
+  /** `headers` go with every request (the desktop's main process names itself; a page cannot). */
+  constructor({fetcher = globalThis.fetch.bind(globalThis), services = null, signal, timeouts = {}, limits = {}, headers = {}, onProgress = () => {}} = {}) {
+    this.fetcher = fetcher; this.services = servicesFrom(services); this.signal = signal; this.onProgress = onProgress; this.headers = headers;
     this.timeouts = {...TIMEOUTS, ...timeouts}; this.limits = {...WEB_DOWNLOAD_LIMITS, ...limits};
   }
   address(url) { return this.services ? `${this.services}/${url.hostname}${url.pathname}${url.search}` : url.href; }
@@ -54,7 +55,7 @@ export class Downloader {
       quiet(this.timeouts.answer);
       let response;
       // A redirect is refused: these hosts answer directly. No credentials and no referrer leave the page.
-      try { response = await this.fetcher(this.address(url), {redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal}); }
+      try { response = await this.fetcher(this.address(url), {redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal, ...(Object.keys(this.headers).length ? {headers: this.headers} : {})}); }
       catch { throw this.signal?.aborted ? gameArtError('cancelled') : stalled ? fail('theDownloadStoppedReceivingData') : fail('couldNotReach', {host}); }
       if (response.status !== 200) {
         await response.body?.cancel().catch(() => {});

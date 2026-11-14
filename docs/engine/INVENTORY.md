@@ -446,6 +446,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/extract.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/item-shapes.mjs` |  | stays | items and held blocks made into box models of one thin part (docs/engine/boxes.md, Items) |
 | `src/game-art/java-assets.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/mob-blocks.mjs` |  | stays | blocks the game draws on a mob in its code (a snow golem's pumpkin, a mooshroom's mushrooms), added from a connected pack |
 | `src/game-art/mobs.mjs` |  | stays | mobs of a shapes archive read in a job, and a mob's look made from the store (docs/GAME-ART.md, Characters) |
 | `src/game-art/pictures.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/platforms.mjs` |  | stays | where game art comes from and is kept, on the desktop (the bridge) and in the browser, behind one shape (docs/GAME-ART.md) |

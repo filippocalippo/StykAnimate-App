@@ -390,9 +390,14 @@ name})`): one part one texel deep, marked `item: true` and `inherit: true`, and 
 
 A picture without ink, of an unknown kind or more than 1,024 texels a side is refused. The model is read by
 `boxes::parse_model` and made a figure by `boxes::figure_from_model` as any box model; its `inherit` is written into the
-figure's `_styk.box`. The player shapes' hands have no rest, so an item at facing 0 in a hand shows its picture the way the
-character faces; one held as a sword is held, in the holder's side plane, is given facing 270 in a right hand and 90 in a
-left one when it is joined.
+figure's `_styk.box`. **A hand holds a tool by default.** The player shapes' hands, and every right or left hand the
+game-art reader makes, have a rest of a quarter turn about the upright axis within the hand (`HAND_REST`, `[0, -90, 0]`, in
+`src/game-art/shapes.mjs`; after the hand bone's own rest where the game gives one). So an item joined there with no facing
+of its own lies as a held tool does: in the plane the arm swings in, its picture's right (a tool's blade, from the handle at
+the lower left to the tip at the upper right) forward and up at the picture's own angle, edge-on seen from the front; out
+of a right hand its picture faces out, out of a left hand its mirror side does. A mob whose standing pose raises its arms
+(a zombie) holds the blade up along them. The item's own facing turns it from there. Checked with `styk boxsheet --hold` at
+sixteen views for the player, a zombie and a skeleton holding a sword and a pickaxe, and a block held at its centre.
 
 ## What the interface reads
 
@@ -505,7 +510,8 @@ definition replaced (`replaceFigureDefinition`, `replaceBoxModel`) is not a join
 
 ## Not built yet
 
-The interface, with the drop of an item from the library onto a joint (its facing when dropped on a hand: `setBoxFacing`).
+The interface, with the drop of an item from the library onto a joint (a hand's rest makes an item lie as a held tool with no facing
+of its own).
 
 ## Testing
 

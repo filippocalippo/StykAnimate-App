@@ -137,7 +137,7 @@ contextBridge.exposeInMainWorld('stykDesktop', Object.freeze({
   findInstalledGame: () => ipcRenderer.invoke('styk:game-art-installed'),
   beginGameRead: versionId => ipcRenderer.invoke('styk:game-art-game-read', versionId),
   pickPack: () => ipcRenderer.invoke('styk:game-art-pick-pack'),
-  beginDownload: options => ipcRenderer.invoke('styk:game-art-download', { kind: options?.kind, version: options?.version }),
+  beginDownload: options => ipcRenderer.invoke('styk:game-art-download', { kind: options?.kind, version: options?.version, have: options?.have }),
   readSourceChunk: token => ipcRenderer.invoke('styk:game-art-source-read', token),
   cancelSourceRead: token => ipcRenderer.invoke('styk:game-art-source-cancel', token),
   skinByName: name => ipcRenderer.invoke('styk:game-art-skin', name),

@@ -195,7 +195,8 @@ pictures, the store outside any project (desktop and browser), the sources (the 
 chosen pack), the service the interface calls to connect, list and read them, every mob of the game read with the
 game in one connection, characters (a box model and one picture) made by the service from a mob in any look or from
 a player's skin, with `source` `{pack, key, look, sha256}` or `{kind: 'own-skin', sha256}`
-([GAME-ART.md](GAME-ART.md#characters)), and the interface that connects, lists and manages them
+([GAME-ART.md](GAME-ART.md#characters)), items, blocks held as items and interface pictures made as figures the same
+way, with `source` `{pack, key, sha256}` ([GAME-ART.md](GAME-ART.md#items-and-interface-pictures-as-figures)), and the interface that connects, lists and manages them
 ([In the Library](#in-the-library)). The rest of this section is planned: placing a
 character, a mob, an item or a block copies the pictures it uses into the project and records `source = {pack,
 key, sha256}` so a person can change pack later.

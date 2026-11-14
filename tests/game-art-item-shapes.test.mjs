@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {itemShape, defaultGrip, guessKind, inkBounds, slabsOf, ITEM_MAX_SIDE, ITEM_MAX_SLABS} from '../src/game-art/item-shapes.mjs';
+import {itemShape, spriteShape, heldKind, defaultGrip, guessKind, inkBounds, slabsOf, ITEM_MAX_SIDE, ITEM_MAX_SLABS} from '../src/game-art/item-shapes.mjs';
 
 // Every picture here is drawn by the test: a made-up sword running from a handle at the lower left to a blade tip at
 // the upper right, a block that is ink all over, a checker and stripes.
@@ -109,4 +109,18 @@ test('a picture without ink, too large or of an unknown kind is refused', () => 
   assert.throws(() => itemShape(picture(ITEM_MAX_SIDE + 1, 1)), /at most/);
   assert.throws(() => itemShape(sword(), {kind: 'weapon'}), /Unknown item kind/);
   assert.throws(() => itemShape({width: 2, height: 2, data: new Uint8ClampedArray(3)}), /RGBA/);
+});
+
+test('an entry is held as a block, a tool when its id names one, or another item; a flat picture stands on its lower edge', () => {
+  assert.deepEqual([{kind: 'block', id: 'ruby_block'}, {kind: 'item', id: 'ruby_sword'}, {kind: 'item', id: 'ruby_pickaxe'}, {kind: 'item', id: 'carrot_on_a_stick'},
+    {kind: 'item', id: 'ruby_axe_head'}, {kind: 'item', id: 'bone_meal'}, {kind: 'item', id: 'apple'}].map(heldKind),
+  ['block', 'tool', 'tool', 'tool', 'item', 'item', 'item']);
+  const flat = picture(9, 5);
+  set(flat, 0, 0, BLADE);
+  const {model, texture} = spriteShape(flat, {name: 'Heart'});
+  assert.deepEqual(model.parts, [{id: 'picture', name: 'Heart', parent: null, pivot: [0, 0, 0], end: [0, 5, 0],
+    cubes: [{origin: [-4.5, 0, 0], size: [9, 5, 0], uv: {front: {uv: [0, 0], size: [9, 5]}, back: {uv: [9, 0], size: [-9, 5]}}}]}]);
+  assert.equal(model.item ?? model.inherit ?? false, false, 'not an item: it does not take a holder\'s orientation');
+  assert.deepEqual([texture.width, texture.height, at(texture, 0, 0)], [9, 5, BLADE], 'the whole picture, margins kept');
+  assert.throws(() => spriteShape(picture(ITEM_MAX_SIDE + 1, 1)), /at most/);
 });
