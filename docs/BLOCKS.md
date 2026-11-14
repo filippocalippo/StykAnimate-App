@@ -47,9 +47,11 @@ cubes: [{origin, size, uv, mirror?, rotation?, pivot?, layer?}]}` in texels, Y u
 (the box layout) or one rectangle per face; `layer: 1` marks a skin's second layer; a `node` has no box and is a
 place to join to (a hand). The segment's primitive stays the image segment and names the figure's texture, so a
 build that does not know boxes still opens, saves and draws the document (wrongly, as one picture per part).
-In a pose, on the object: `_stykBox = {facing, steps?, parts: {"<segment id>": {turn?, tilt?}}}`, angles in
-degrees, keys ascending, an absent value 0. Values are stored as given and rounded to the step when evaluated,
-so changing the step count never invalidates a key.
+In a pose, on the object: `_stykBox = {facing, roll?, steps?, parts: {"<segment id>": {turn?, tilt?}}}`, angles in
+degrees, keys ascending, an absent value 0. `roll` turns the whole figure in the picture plane about its origin,
+clockwise as the viewer sees it (a figure facing right, rolled −90, lies on its back). Values are stored as given;
+facing, turns and tilts are rounded to the step when evaluated, so changing the step count never invalidates a key,
+and the roll is not rounded. A build that does not know the roll keeps it.
 
 **Evaluated.** A part carries everything that hangs from it: its orientation is its parent's orientation, then its
 own rest (stated relative to its parent, as the game's shapes state it), its turn and its tilt, and the figure's
@@ -59,6 +61,10 @@ angle sweeps around its body. The part is then swung in the picture plane by its
 rest direction (the direction its bone is drawn in with no swing).
 A part starts where its pivot falls under its parent's orientation, which is how a shoulder moves when the body
 turns; the parts that hang from the root are placed by the model's origin, between the feet, at the figure's root.
+The roll turns all of it, last, about that origin: every part, pivot, face and handle, and each part's rest direction
+with them, so a part at rest stays at rest and a figure lying down is its standing picture turned. Which faces show,
+their order and their depths are not changed by it. Facing, turns and tilts hold between keys; the roll tweens as any
+angle does (the shorter way round), so a fall or a spin is keyed like any other turn.
 A part's handle is along its joint angle, at least four tenths of its bone's length from its start, so a bone seen
 end-on can still be grabbed. Faces pointing away are left out; the rest are drawn back to front within the part;
 parts are ordered by the depth of their centres, then by the figure's own order, and a stacking a pose sets for a
@@ -78,15 +84,22 @@ of its holder when the end of the part it is joined to is nearer the viewer than
 behind it when farther (level with it, a held box figure goes the way it points); this is worked out for each frame and
 never stored, and only while both have the same stacking order, so a person who gives the held figure another Order
 places it for good. A box figure that asks for it (`inherit`; an item does) takes the orientation of the part it is
-joined to, its rest, turn and tilt and all above it, and turns by its own facing within it, so a sword turns with the
-arm. A held stick figure follows the same order; a stick figure holds anything as it always did.
+joined to, its rest, turn and tilt and all above it and its holder's roll, and turns by its own facing within it, so a
+sword turns with the arm and stays in the hand of a figure that rolls. Between keys its swing tweens from what its hand
+gave it at each key, so it never sweeps when its holder turned or rolled between them. A held stick figure follows the
+same order; a stick figure holds anything as it always did.
 
 **Edited.** `insertBoxFigure` makes one from a box model and its picture (the picture handed over as bytes) on the
 active figure layer, as a library figure is inserted. `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are
 session commands, one history step each, part of an open gesture when there is one; a change of view keeps every
-part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. A flip turns a box figure to face the other way, its skin unmirrored,
-and cannot turn it upside down. `replaceBoxPicture` gives every instance a new skin and `replaceBoxModel` a new shape
-(classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface reads of a pose. Every other
+part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. Rotating a whole box
+figure (Rotate figure, the inspector's Angle, the canvas transform, a range of frames) turns its roll and every stored
+angle together, so it turns as one piece; scaling scales it about its origin; Reset pose stands it up at rest in its
+views. A flip turns a box figure to face the other way, its skin unmirrored and its roll mirrored (lying on its back,
+flipped, it still lies on its back); flipped upside down it is that turned a half turn more. A held item keeps its swing
+under what its hand gives it through all of these. `replaceBoxPicture` gives every instance a new skin and
+`replaceBoxModel` a new shape (classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface
+reads of a pose, its roll included. Every other
 command works on a box figure as on any figure, except those that would change its joints (Build, Set Origin,
 Disconnect, copying a branch of it) and Combine, which refuse it with a message.
 

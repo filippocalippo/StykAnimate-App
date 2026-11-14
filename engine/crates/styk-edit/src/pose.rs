@@ -337,15 +337,20 @@ impl Editor {
         }
         let figures: Vec<Value> = self.report.get("figure_types").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
         for (object_slot, segments) in by_object {
+            let Some(record) = self.frame_object_mut(object_slot) else { continue };
+            add_angles(record, &segments, delta);
+            // Turning a parent's branch turns each joined child's hidden angular dependencies once, in the editor's target order (a
+            // joined box figure's roll; what an item in a hand inherits is read from the frame for a box figure only).
+            if object_slot == slot {
+                continue;
+            }
+            let Some(figure) = figures.iter().find(|figure| num(figure, "figure_type_id") == record.get("figure_type_id").and_then(Value::as_f64)) else { continue };
+            let held = crate::box_pose::is_box_figure(figure) && {
+                let objects = self.frame_objects();
+                objects.get(object_slot).is_some_and(|object| crate::box_pose::inherits_holder(&figures, &objects, object))
+            };
             if let Some(record) = self.frame_object_mut(object_slot) {
-                add_angles(record, &segments, delta);
-                // Turning a parent's branch turns each joined child's hidden
-                // angular dependencies once, in the editor's target order.
-                if object_slot != slot {
-                    if let Some(figure) = figures.iter().find(|figure| num(figure, "figure_type_id") == record.get("figure_type_id").and_then(Value::as_f64)) {
-                        crate::origin::rotate_support(figure, record, delta);
-                    }
-                }
+                crate::transform::turn_with_angles(figure, record, delta, held);
             }
         }
         Ok(())

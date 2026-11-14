@@ -37,15 +37,15 @@ struct Placed {
     uid: u32,
     figure: u32,
     root: [f64; 2],
-    angles: &'static str,
+    angles: String,
     pose: String,
     /// The object it is joined to (its uid) and the handle.
     join: Option<(u32, u32)>,
     z: f64,
 }
 
-fn placed(uid: u32, figure: u32, angles: &'static str, pose: &str) -> Placed {
-    Placed { uid, figure, root: [100.0 * uid as f64, 200.0], angles, pose: pose.to_string(), join: None, z: 0.0 }
+fn placed(uid: u32, figure: u32, angles: &str, pose: &str) -> Placed {
+    Placed { uid, figure, root: [100.0 * uid as f64, 200.0], angles: angles.to_string(), pose: pose.to_string(), join: None, z: 0.0 }
 }
 
 impl Placed {
@@ -304,6 +304,97 @@ fn a_kept_build_follows_the_holders_view() {
     assert_ne!(after.objects[1].boxes[0].orientation, before.objects[1].boxes[0].orientation);
     // Built from scratch, the frame gives the same scene.
     assert_eq!(geometry::build(&prepared.doc, &turned).objects[1].boxes[0].orientation, after.objects[1].boxes[0].orientation);
+}
+
+/// `p` turned `degrees` clockwise as the viewer sees it about `about` (the scene's Y grows downward).
+fn turned(p: [f64; 2], about: [f64; 2], degrees: f64) -> [f64; 2] {
+    let (s, c) = degrees.to_radians().sin_cos();
+    let (x, y) = (p[0] - about[0], p[1] - about[1]);
+    [about[0] + x * c - y * s, about[1] + x * s + y * c]
+}
+
+/// The stored angles of the sword in the right hand of a holder posed `holder` (its box pose's JSON): at rest in the orientation
+/// the hand gives it, its blade swung `swing` more (the engine's own functions).
+fn sword_angles(holder: &str, swing: f64) -> String {
+    let keys = [vec![placed(1, support::FIGURE, HOLDER_ANGLES, holder), placed(2, SWORD_FIGURE, SWORD_ANGLES, SWORD_POSE).held_by(1, support::RIGHT_HAND)]];
+    let doc = load(&document(&keys, None));
+    let figure = doc.figure(support::FIGURE).unwrap();
+    let pose = boxes::parse_pose(&json(holder)).unwrap();
+    let hand = boxes::locate(figure, Some(&pose), None, index(&doc, support::FIGURE, support::RIGHT_HAND)).unwrap().orientation;
+    let sword = doc.figure(SWORD_FIGURE).unwrap();
+    let mut rest = vec![0.0; sword.segments.len()];
+    boxes::rest_angles_held(sword, Some(&boxes::parse_pose(&json(SWORD_POSE)).unwrap()), Some(&hand), 1.0, false, &mut rest);
+    rest[0] += swing;
+    styk_doc::json::to_string(&Value::nums(&rest))
+}
+
+/// A sword in a rolling figure's hand stays in the hand: whatever its holder's roll, it starts at the hand, it is seen in the
+/// hand's orientation (which carries the roll) turned by its own facing, and resting in the hand alike, the holder and the sword
+/// together are the upright picture turned about the holder's origin.
+#[test]
+fn a_sword_in_a_rolled_figures_hand_stays_in_the_hand() {
+    // The holder's parts keep their swings rolled: each stored angle turned by the roll, as rotating a figure turns them.
+    let build = |holder: &str, roll: f64| {
+        let angles: Vec<f64> = json(HOLDER_ANGLES).numbers().unwrap().iter().map(|a| a + roll.to_radians()).collect();
+        let keys = [vec![placed(1, support::FIGURE, &styk_doc::json::to_string(&Value::nums(&angles)), holder), placed(2, SWORD_FIGURE, &sword_angles(holder, 0.2), SWORD_POSE).held_by(1, support::RIGHT_HAND)]];
+        let prepared = styk_eval::prepare(load(&document(&keys, None)));
+        let frame = prepared.evaluate(0.0);
+        let scene = geometry::build(&prepared.doc, &frame);
+        (prepared, frame, scene)
+    };
+    let (_, _, upright) = build(r#"{"facing":90}"#, 0.0);
+    for roll in [90.0, -45.0, 180.0] {
+        let (prepared, frame, rolled) = build(&format!(r#"{{"facing":90,"roll":{roll}}}"#), roll);
+        let holder = prepared.doc.figure(support::FIGURE).unwrap();
+        assert_eq!(rolled.objects[1].root, rolled.objects[0].joint(holder, support::RIGHT_HAND).unwrap(), "roll {roll}: in the hand");
+        let hand = orientation(&prepared.doc, &frame, &rolled, 1, support::RIGHT_HAND);
+        assert_eq!(hand.roll, boxes::roll_trig(roll), "roll {roll}: the hand carries the roll");
+        assert_eq!(orientation(&prepared.doc, &frame, &rolled, 2, BLADE), hand.carry(&boxes::IDENTITY, View { turn: 6, tilt: 0, steps: 8 }), "roll {roll}");
+        let root = rolled.objects[0].root;
+        for object in [0, 1] {
+            for (at, (p, q)) in upright.objects[object].ends.iter().zip(&rolled.objects[object].ends).enumerate() {
+                let expected = turned(*p, root, roll);
+                assert!((q[0] - expected[0]).abs() < 1e-3 && (q[1] - expected[1]).abs() < 1e-3, "roll {roll}: figure {object}, handle {at} at {q:?}, not {expected:?}");
+            }
+        }
+        let sword = prepared.doc.figure(SWORD_FIGURE).unwrap();
+        let (a, b) = (upright.objects[1].boxes[0].picture, rolled.objects[1].boxes[0].picture);
+        for corner in sword.segments[0].box_part.as_ref().unwrap().cubes[0].corners {
+            let (p, q) = (turned(a.point(corner), root, roll), b.point(corner));
+            assert!((p[0] - q[0]).abs() < 1e-3 && (p[1] - q[1]).abs() < 1e-3, "roll {roll}: the blade's corner at {q:?}, not {p:?} (it starts at the hand's joint, rounded as joints are)");
+        }
+    }
+}
+
+/// A held item's swing tweens from the rest direction its hand gave it at each key to the one it gives it at the next, laid on the
+/// hand's orientation on show: between a key where its holder faces right and one where it faces the viewer (the holder's view held
+/// between them), and between a key where its holder stands and one where it lies on its back (the roll tweened), the sword swings
+/// from one key's swing to the other's and never sweeps through the difference of its rest directions.
+#[test]
+fn a_held_items_swing_tweens_against_what_its_hand_gives_it() {
+    for (first, second) in [(r#"{"facing":90}"#, r#"{"facing":0}"#), (r#"{"facing":90}"#, r#"{"facing":90,"roll":-90}"#), (r#"{"facing":45,"roll":30}"#, r#"{"facing":180,"roll":120}"#)] {
+        let keys = [
+            vec![placed(1, support::FIGURE, HOLDER_ANGLES, first), placed(2, SWORD_FIGURE, &sword_angles(first, 0.3), SWORD_POSE).held_by(1, support::RIGHT_HAND)],
+            vec![placed(1, support::FIGURE, HOLDER_ANGLES, second), placed(2, SWORD_FIGURE, &sword_angles(second, -0.3), SWORD_POSE).held_by(1, support::RIGHT_HAND)],
+        ];
+        let prepared = styk_eval::prepare(load(&document(&keys, None)));
+        let holder = prepared.doc.figure(support::FIGURE).unwrap();
+        let sword = prepared.doc.figure(SWORD_FIGURE).unwrap();
+        for tick in 1..10 {
+            let t = tick as f64 / 10.0;
+            let frame = prepared.evaluate(tick as f64);
+            // The hand on show: the holder's pose as the tween shows it.
+            let hand = boxes::locate(holder, frame.objects[0].box_pose.as_deref(), None, index(&prepared.doc, support::FIGURE, support::RIGHT_HAND)).unwrap().orientation;
+            let mut rest = vec![0.0; sword.segments.len()];
+            boxes::rest_angles_held(sword, frame.objects[1].box_pose.as_deref(), Some(&hand), 1.0, false, &mut rest);
+            let swing = frame.objects[1].angles[0] - rest[0];
+            let d = (swing - (0.3 - 0.6 * t)).rem_euclid(std::f64::consts::TAU);
+            assert!(d.min(std::f64::consts::TAU - d) < 1e-9, "{first} to {second}, tick {tick}: the sword swings {swing} from its rest in the hand");
+            // What the geometry draws it in is that hand's orientation.
+            let scene = geometry::build(&prepared.doc, &frame);
+            assert_eq!(orientation(&prepared.doc, &frame, &scene, 2, BLADE), hand.carry(&boxes::IDENTITY, View { turn: 6, tilt: 0, steps: 8 }), "tick {tick}");
+        }
+    }
 }
 
 /// A figure made from an item's model asks to inherit and keeps the model's mark of an item, which the engine does not read.

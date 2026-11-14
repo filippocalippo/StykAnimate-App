@@ -67,6 +67,7 @@ fn model_document(model: &str, texture: &str, keys: &[Key]) -> Value {
             }
             let parts: Vec<String> = key.pose.parts.iter().map(|(id, part)| format!(r#""{id}":{{"turn":{},"tilt":{}}}"#, part.turn, part.tilt)).collect();
             let steps = key.pose.steps.map_or(String::new(), |steps| format!(r#","steps":{steps}"#));
+            let steps = if key.pose.roll == 0.0 { steps } else { format!(r#","roll":{:?}{steps}"#, key.pose.roll) };
             let angles: Vec<String> = angles.iter().map(|a| format!("{a:?}")).collect();
             format!(
                 r#"{{"duration_raw":{},"background_id":0,"background_id_b":0,"background_mix":0,"camera":{{"is_default":true,"x":0,"y":0,"scale":1,"angle_rad":0}},"objects":[{{"object_slot":0,"unique_id":1,"figure_type_id":1,"root_x":{},"root_y":{},"scale":{},"color_override_raw":0,"field28":0,"image_text_flags":{},"angles":[{}],"len_flag":0,"lengths":[],"bend_flag":0,"bends":[],"join":null,"_stykBox":{{"facing":{}{steps},"parts":{{{}}}}}}}],"object_count":1,"object_draw_order":[0],"object_draw_order_unique_ids":[1],"_styk":{{"frameId":"key-{at}"}}}}"#,
@@ -302,6 +303,166 @@ fn a_turn_holds_and_the_swing_tweens() {
     let rest = model.rest_angles(Some(&Pose::default()), UNIT, false);
     let half = prepared.evaluate(5.0).objects[0].angles[2];
     assert!((half - rest[2]).abs() < 1e-9, "half way the arm is at {half}, at rest {}", rest[2]);
+}
+
+// ------------------------------------------------------------------ the roll
+
+/// A character standing on two legs that hang from the root, as a player stands (made here from the skin layout every player skin
+/// follows): a body carrying a head and two arms, a hand at the end of the right arm.
+const STANDING: &str = r#"{"version":1,"name":"Standing","texture":{"w":64,"h":64},"steps":8,"parts":[
+ {"id":"body","parent":null,"pivot":[0,12,0],"end":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}]},
+ {"id":"head","parent":"body","pivot":[0,24,0],"end":[0,32,0],"cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]},
+ {"id":"rightArm","parent":"body","pivot":[-5,22,0],"end":[-6,12,0],"cubes":[{"origin":[-8,12,-2],"size":[4,12,4],"uv":[40,16]}]},
+ {"id":"rightHand","parent":"rightArm","node":true,"pivot":[-6,12,0],"end":[-6,12,0],"cubes":[]},
+ {"id":"leftArm","parent":"body","pivot":[5,22,0],"end":[6,12,0],"cubes":[{"origin":[4,12,-2],"size":[4,12,4],"uv":[32,48]}]},
+ {"id":"rightLeg","parent":null,"pivot":[-2,12,0],"end":[-2,0,0],"cubes":[{"origin":[-4,0,-2],"size":[4,12,4],"uv":[0,16]}]},
+ {"id":"leftLeg","parent":null,"pivot":[2,12,0],"end":[2,0,0],"cubes":[{"origin":[0,0,-2],"size":[4,12,4],"uv":[16,48]}]}]}"#;
+
+/// `p` turned `degrees` clockwise as the viewer sees it about `about` (the scene's Y grows downward).
+fn turned(p: [f64; 2], about: [f64; 2], degrees: f64) -> [f64; 2] {
+    let (s, c) = degrees.to_radians().sin_cos();
+    let (x, y) = (p[0] - about[0], p[1] - about[1]);
+    [about[0] + x * c - y * s, about[1] + x * s + y * c]
+}
+
+/// A posed key of [`STANDING`]: the head turned, the right arm tilted, four parts swung, rolled `roll` degrees.
+fn standing(facing: f64, roll: f64, mirror: bool) -> Key {
+    let mut key = Key::new(facing);
+    key.mirror = mirror;
+    key.pose.roll = roll;
+    key.pose.parts.insert(2, boxes::PartPose { turn: 45.0, tilt: 0.0 });
+    key.pose.parts.insert(3, boxes::PartPose { turn: 0.0, tilt: -45.0 });
+    key.swings = vec![(1, 0.3), (2, -0.5), (5, 0.4), (6, -0.2)];
+    key
+}
+
+/// A figure rolled by a quarter turn (or any roll) is the upright figure's picture turned about its origin by as much, clockwise as
+/// the viewer sees it (counter-clockwise when the pose is mirrored, which mirrors the roll with the rest), at every facing: the
+/// parts that hang from the root (the body and both legs) stay together, every face is drawn turned, in the same order, and no depth
+/// changes by a bit. A part at rest is at rest in the rolled figure too: its rest direction turns with the roll.
+#[test]
+fn a_rolled_figure_is_its_upright_picture_turned_about_its_origin() {
+    let texture = opaque_texture();
+    let model = boxes::parse_model(&json(STANDING)).unwrap();
+    let root = [200.0, 300.0];
+    for facing in [0.0, 45.0, 90.0, 225.0] {
+        for mirror in [false, true] {
+            let build = |roll: f64| {
+                let prepared = styk_eval::prepare(load(&model_document(STANDING, &texture, &[standing(facing, roll, mirror)])));
+                let (scene, list) = draw_list(&prepared, 0.0, true);
+                (prepared, scene, list)
+            };
+            let (prepared, upright, upright_list) = build(0.0);
+            let upright_rests = model.rest_angles(Some(&standing(facing, 0.0, mirror).pose), UNIT, mirror);
+            for roll in [90.0, 180.0, -90.0, 30.0] {
+                let what = format!("facing {facing}, roll {roll}, mirrored {mirror}");
+                let shown = if mirror { -roll } else { roll };
+                let (_, rolled, rolled_list) = build(roll);
+                let (a, b) = (&upright.objects[0], &rolled.objects[0]);
+                assert_eq!(b.root, root, "{what}");
+                // Every handle, and so every part's start and the hand where an item is joined, turned about the origin.
+                for (at, (p, q)) in a.ends.iter().zip(&b.ends).enumerate() {
+                    let expected = turned(*p, root, shown);
+                    assert!((q[0] - expected[0]).abs() < 1e-3 && (q[1] - expected[1]).abs() < 1e-3, "{what}: handle {at} at {q:?}, the upright one turned is at {expected:?}");
+                }
+                for position in 0..a.boxes.len() {
+                    let (p, q) = (&a.boxes[position], &b.boxes[position]);
+                    assert_eq!((p.depth, p.end_depth, p.centre_depth), (q.depth, q.end_depth, q.centre_depth), "{what}: part {position}'s depths");
+                    assert_eq!((p.orientation.turn, p.orientation.before, p.view), (q.orientation.turn, q.orientation.before, q.view), "{what}: part {position} is seen from where it was");
+                }
+                // The same faces, in the same order, each turned.
+                let (p, q) = (faces(&upright_list), faces(&rolled_list));
+                assert_eq!(p.len(), q.len(), "{what}");
+                for (face, (p, q)) in p.iter().zip(&q).enumerate() {
+                    assert_eq!(row(&upright_list, p), row(&rolled_list, q), "{what}: face {face} shows the same picture");
+                    for (c, d) in corners(p).iter().zip(corners(q)) {
+                        let expected = turned([c[0] as f64, c[1] as f64], root, shown);
+                        assert!((d[0] as f64 - expected[0]).abs() < 2e-3 && (d[1] as f64 - expected[1]).abs() < 2e-3, "{what}: face {face}: {d:?} against {expected:?}");
+                    }
+                }
+                // At rest in the rolled view is the upright rest turned: the roll keeps every swing.
+                let rests = model.rest_angles(Some(&standing(facing, roll, mirror).pose), UNIT, mirror);
+                let turn = shown.to_radians();
+                for (part, (r, u)) in rests.iter().zip(&upright_rests).enumerate() {
+                    let d = (r - u - turn).rem_euclid(std::f64::consts::TAU);
+                    assert!(d.min(std::f64::consts::TAU - d) < 1e-9, "{what}: part {part} rests at {r}, upright at {u}");
+                }
+            }
+            drop(prepared);
+        }
+    }
+}
+
+/// The handles and the part picked under a point follow a rolled figure: lying on its back (a quarter turn), its head, body and
+/// legs are picked where they are drawn.
+#[test]
+fn a_rolled_figure_is_picked_where_it_is_drawn() {
+    let texture = opaque_texture();
+    let (x, y) = (200.0, 300.0);
+    for roll in [0.0, 90.0, -135.0] {
+        let mut key = Key::new(0.0);
+        key.pose.roll = roll;
+        let prepared = styk_eval::prepare(load(&model_document(STANDING, &texture, &[key])));
+        let frame = prepared.evaluate(0.0);
+        let scene = geometry::build(&prepared.doc, &frame);
+        let handles = picking::handles(&scene, &frame, &HandleOptions { selected_uid: Some(1), ..Default::default() }).unwrap();
+        let pick = |point: [f64; 2]| picking::pick_segment(&scene, &frame, &handles.handles, turned(point, [x, y], roll), &SegmentPickOptions { padding: 0.0, ..Default::default() }).unwrap().map(|hit| handles.handles[hit.handle].id);
+        assert_eq!(pick([x, y - 28.0 * UNIT]), Some(2), "roll {roll}: the head's face");
+        assert_eq!(pick([x, y - 18.0 * UNIT]), Some(1), "roll {roll}: the body's face");
+        assert_eq!(pick([x - 2.0 * UNIT, y - 6.0 * UNIT]), Some(6), "roll {roll}: the right leg");
+        assert_eq!(pick([x + 2.0 * UNIT, y - 6.0 * UNIT]), Some(7), "roll {roll}: the left leg");
+        assert_eq!(pick([x + 30.0 * UNIT, y - 18.0 * UNIT]), None, "roll {roll}");
+    }
+}
+
+/// A roll tweens as an angle does, the shorter way round, while the facing, the turns and the tilts hold: a figure falling from
+/// standing (facing right) onto its back is seen from the right all the way down, each part swinging from its rest in the view on
+/// show. The record tween writes the same roll into the held `_stykBox`, every other field kept.
+#[test]
+fn a_roll_tweens_while_the_facing_holds() {
+    let model = boxes::parse_model(&json(STANDING)).unwrap();
+    let (mut first, mut second) = (Key::new(90.0), Key::new(270.0));
+    second.pose.roll = -90.0;
+    first.swings = vec![(2, 0.6)];
+    second.swings = vec![(2, -0.6)];
+    let tree = model_document(STANDING, support::BLANK_PNG, &[first, second]);
+    let prepared = styk_eval::prepare(load(&tree));
+    for tick in 1..10 {
+        let t = tick as f64 / 10.0;
+        let frame = prepared.evaluate(tick as f64);
+        let pose = frame.objects[0].box_pose.as_deref().unwrap();
+        assert_eq!(pose.facing, 90.0, "tick {tick}: the facing holds");
+        assert!((pose.roll + 90.0 * t).abs() < 1e-9, "tick {tick}: the roll is {}", pose.roll);
+        let rest = model.rest_angles(Some(pose), UNIT, false);
+        for (part, (angle, rest)) in frame.objects[0].angles.iter().zip(&rest).enumerate() {
+            let expected = if part == 2 { 0.6 - 1.2 * t } else { 0.0 };
+            let d = (angle - rest - expected).rem_euclid(std::f64::consts::TAU);
+            assert!(d.min(std::f64::consts::TAU - d) < 1e-9, "tick {tick}: part {part} swings {} from its rest, not {expected}", angle - rest);
+        }
+    }
+    assert_eq!(prepared.evaluate(10.0).objects[0].box_pose.as_deref().unwrap().roll, -90.0, "the second key as keyed");
+
+    // The record tween: the held pose with the tweened roll, its other fields as the earlier key stores them.
+    let mut with_field = tree.clone();
+    let key = with_field.make_obj().unwrap().get_mut("keyframes").unwrap().make_arr().unwrap()[0].make_obj().unwrap();
+    let object = key.get_mut("objects").unwrap().make_arr().unwrap()[0].make_obj().unwrap();
+    object.get_mut("_stykBox").unwrap().make_obj().unwrap().set("later", json("[1,2]"));
+    let prepared = styk_eval::prepare(load(&with_field));
+    let records = styk_eval::records::Records::new(&with_field, &prepared).unwrap();
+    let half = records.native_interval(0, 0.5).unwrap();
+    let record = half.get("objects").unwrap().item(0).unwrap();
+    assert_eq!(styk_doc::json::to_string(record.get("_stykBox").unwrap()), r#"{"facing":90,"parts":{},"later":[1,2],"roll":-45}"#);
+
+    // From no roll to three quarters of a turn the shorter way is back a quarter; keys of the same roll keep it as stored.
+    let (start, mut end) = (Key::new(0.0), Key::new(0.0));
+    end.pose.roll = 270.0;
+    let prepared = styk_eval::prepare(load(&model_document(STANDING, support::BLANK_PNG, &[start, end])));
+    assert!((prepared.evaluate(5.0).objects[0].box_pose.as_deref().unwrap().roll + 45.0).abs() < 1e-9);
+    let (mut start, mut end) = (Key::new(0.0), Key::new(45.0));
+    start.pose.roll = 30.1;
+    end.pose.roll = 30.1;
+    let prepared = styk_eval::prepare(load(&model_document(STANDING, support::BLANK_PNG, &[start, end])));
+    assert_eq!(prepared.evaluate(5.0).objects[0].box_pose.as_deref().unwrap().roll, 30.1);
 }
 
 /// The handle of a part is along its stored angle at the length its bone is drawn, and at least `LEVER` of its full length: a bone

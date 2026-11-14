@@ -137,8 +137,9 @@ pub(crate) struct Context<'a> {
     pub bounds: &'a BoundsOf<'a>,
     /// The origin owner reflects retained support and local offsets in JS order.
     pub mirror_origin: &'a dyn Fn(&Value, &Value, &mut Obj, bool) -> Result<(), EditError>,
-    /// A box figure's flip (`Editor::box_mirror`): its angles and box pose, `None` for a figure flipped as a picture.
-    pub mirror_box: &'a dyn Fn(&Value, &Value, bool) -> Result<Option<(Value, Value)>, EditError>,
+    /// A box figure's flip (`Editor::box_mirror`: its definition, the frame before, its slot there and which slots the operation
+    /// flips): its angles and box pose, `None` for a figure flipped as a picture.
+    pub mirror_box: &'a dyn Fn(&Value, &[Value], usize, &dyn Fn(usize) -> bool, bool) -> Result<Option<(Value, Value)>, EditError>,
 }
 
 /// A planned frame (`{frame, changedUids, structural}`).
@@ -973,7 +974,7 @@ pub(crate) fn plan(context: &Context, frame: &Value, uids: &[u32], operation: &O
                             }
                         }
                         // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
-                        let boxed = match figure { Some(figure) => (context.mirror_box)(figure, object, horizontal)?, None => None };
+                        let boxed = match figure { Some(figure) => (context.mirror_box)(figure, &objects, slot, &|at| transformed.contains(&at), horizontal)?, None => None };
                         let pose = match boxed {
                             Some((angles, pose)) => {
                                 patch.push(("angles", angles));
@@ -997,11 +998,11 @@ pub(crate) fn plan(context: &Context, frame: &Value, uids: &[u32], operation: &O
                 if let Some(figure) = figure {
                     let mut record = changed.as_obj().cloned().unwrap_or_default();
                     match &operation.kind {
-                        Kind::Rotate(radians) => crate::origin::rotate_support(figure, &mut record, *radians),
+                        Kind::Rotate(radians) => crate::transform::turn_with_angles(figure, &mut record, *radians, crate::box_pose::inherits_holder(context.figures, &objects, object)),
                         Kind::Mirror { .. } => (context.mirror_origin)(figure, object, &mut record, horizontal)?,
                         _ => {}
                     }
-                    if changed.get("_stykAnimationOrigin") != record.get("_stykAnimationOrigin") { changes.replace(slot, record); }
+                    if ["_stykAnimationOrigin", "_stykBox"].iter().any(|key| changed.get(key) != record.get(key)) { changes.replace(slot, record); }
                 }
             }
         }

@@ -813,7 +813,9 @@ pub fn box_picture<'f>(scene: &Scene, fig: &'f Figure, it: &Item) -> Option<(&'f
     Some((part, item_picture(boxes, part, orient, it)))
 }
 
-/// The picture of a box item ([`ITEM_BOX`]) of a part oriented `orient`, where the item lies.
+/// The picture of a box item ([`ITEM_BOX`]) of a part oriented `orient`, where the item lies. A figure's roll needs nothing here:
+/// the item's stored angle carries it, and its swing measured from the unrolled rest direction is its swing from the rolled one with
+/// the roll added, which the picture places the same.
 fn item_picture(boxes: &crate::boxes::BoxFigure, part: &crate::boxes::Part, orient: crate::boxes::Matrix, it: &Item) -> crate::boxes::Picture {
     let k = boxes.unit * it.scale;
     let rest = crate::boxes::rest(part, &orient, k, it.image_text_flags);
@@ -978,9 +980,10 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             let offset = above.view(part.pivot);
             let placed = above.place(offset);
             start = [fround(placed[0]), fround(placed[1])];
-            let rest = crate::boxes::rest(part, &orient, box_k, obj.image_text_flags);
+            // Rolled, the part's rest direction turns with the figure and its points are placed turned; what it sees stays unrolled.
+            let rest = crate::boxes::rest(part, &orientation.seen(), box_k, obj.image_text_flags);
             let direction = [styk_math::cos(angle), styk_math::sin(angle)];
-            let picture = crate::boxes::Picture::new(part, orient, &rest, start, direction, box_k, obj.image_text_flags);
+            let picture = crate::boxes::Picture::new(part, orient, &rest, start, direction, box_k, obj.image_text_flags).rolled(orientation.roll);
             let depth = above_depth + offset[2];
             let centres = part.cubes.iter().filter(|cube| cube.layer == 0);
             let count = centres.clone().count();
