@@ -1567,6 +1567,7 @@ dependencies = [
  "styk-eval",
  "styk-formats",
  "styk-piv",
+ "styk-raster",
  "zstd",
 ]
 
