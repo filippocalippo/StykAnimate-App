@@ -19,6 +19,7 @@ is [`../RUST-ENGINE-PORT.md`](../RUST-ENGINE-PORT.md); decisions are in
 | [memory.md](memory.md) | the shared memory: what fills it, what is bounded, what is refused when it is full |
 | [editing.md](editing.md) | recorded commands, history and canonical worker publication (S5, adoption in progress) |
 | [drawing.md](drawing.md) | the drawing raster engine: brushes, strokes, fill, selections, transforms, tile and undo codecs (S6) |
+| [blocks.md](blocks.md) | block layers: the grid (`styk-blocks`): chunks shared copy-on-write, painting, fill, move, carry forward, building, the stored form |
 
 Commands: `npm run engine:build`, `npm run engine:test` (seconds once built),
 `npm run engine:parity` (`-- --corpus` adds the Pivot codec's recorded answers), and for speed

@@ -1095,6 +1095,10 @@ name = "styk-alloc"
 version = "0.1.0"
 
 [[package]]
+name = "styk-blocks"
+version = "0.1.0"
+
+[[package]]
 name = "styk-cli"
 version = "0.1.0"
 dependencies = [
