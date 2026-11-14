@@ -8,10 +8,10 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = 1302640690268023803L
+    const val SCHEMA_HASH: Long = -1525908858318145544L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
-    const val SECTION_COUNT = 26
+    const val SECTION_COUNT = 42
 }
 
 /** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
@@ -149,6 +149,10 @@ class Facts internal constructor(
     val strip: Strip,
     /** All tools: every command a person can run, grouped as the registry groups them, each with how it is done on a phone, what a phone does not have with the reason, and a search over the commands, Settings and Go to frame; and the menus a long press shows (the selection's, a project tab's). */
     val tools: Tools,
+    /** Share: an export of the project in front into the app's storage (video, GIF, Pivot), its progress and time left, and the file it made, to share or save. */
+    val share: Share,
+    /** Unsaved work an earlier run left: the recovery offer, its copies, restoring or discarding one. */
+    val recovery: Recovery,
 ) {
     /** The revision of section [index] (`<Part>Part.SECTION`): it changes when the section's bytes do. */
     fun revision(index: Int): Long = revisions[index]
@@ -159,7 +163,7 @@ class Facts internal constructor(
     companion object {
         /** Before the core published anything. */
         @JvmField
-        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Build.EMPTY, Home.EMPTY, Settings.EMPTY, Editor.EMPTY, Strip.EMPTY, Tools.EMPTY)
+        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Build.EMPTY, Home.EMPTY, Settings.EMPTY, Editor.EMPTY, Strip.EMPTY, Tools.EMPTY, Share.EMPTY, Recovery.EMPTY)
     }
 }
 
@@ -194,6 +198,8 @@ class FactsDecoder {
             if (changed.getOrNull(20) != null) Editor.decode(buffers[20]) else old.editor,
             if (changed.getOrNull(21) != null) Strip.decode(buffers[21]) else old.strip,
             if (changed.getOrNull(25) != null) Tools.decode(buffers[25]) else old.tools,
+            if (changed.getOrNull(40) != null) Share.decode(buffers[40]) else old.share,
+            if (changed.getOrNull(41) != null) Recovery.decode(buffers[41]) else old.recovery,
         )
         return facts
     }

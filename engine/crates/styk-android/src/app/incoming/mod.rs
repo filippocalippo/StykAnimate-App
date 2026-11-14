@@ -13,7 +13,9 @@ mod notices;
 mod playhead;
 mod registry;
 mod selection;
+mod recovery;
 mod settings;
+mod share;
 pub mod stage;
 mod timeline;
 mod tools;
@@ -49,6 +51,8 @@ const HANDLERS: &[(&str, Handle)] = &[
     ("home", home::handle),
     ("settings", settings::handle),
     ("tools", tools::handle),
+    ("share", share::handle),
+    ("recovery", recovery::handle),
 ];
 
 /// Runs the messages of a batch in order. One that cannot be read or run ends the batch with its reason (the messages

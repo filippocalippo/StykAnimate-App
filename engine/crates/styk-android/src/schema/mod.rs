@@ -36,6 +36,8 @@
 //! | 20    | `editor`     | `editor`   | the editor's chrome: Undo and Redo, the gesture label, the frame box |
 //! | 21    | `strip`      | `strip`    | the frames strip's cards in the timeline window's frames     |
 //! | 25    | `tools`      | `tools`    | All tools: the palette's groups, search and recent commands  |
+//! | 40    | `share`      | `share`    | Share: an export into the app's storage, its progress, the file it made (U5) |
+//! | 41    | `recovery`   | `recovery` | the unsaved work an earlier run left: the offer, its copies (U5, until S's block 33) |
 //!
 //! **Layout.** A record is its fields one after the other, little-endian, unaligned, with no padding; a string is its UTF-8
 //! bytes elsewhere in the same buffer, a list its records one after the other there, each a `u32` offset and a `u32` count
@@ -54,7 +56,9 @@ pub mod notices;
 pub mod playhead;
 pub mod registry;
 pub mod selection;
+pub mod recovery;
 pub mod settings;
+pub mod share;
 pub mod stage;
 pub mod strip;
 pub mod timeline;
@@ -79,6 +83,8 @@ pub const PARTS: &[&Part] = &[
     &editor::PART,
     &strip::PART,
     &tools::PART,
+    &share::PART,
+    &recovery::PART,
 ];
 
 /// A field's type.
