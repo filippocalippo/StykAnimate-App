@@ -22,4 +22,10 @@ In scope:
 - **Updates:** the update path and installers.
 - **The browser build:** its service worker.
 
+- **Game art in the desktop app:** reading the installed game, downloading from the hosts below, and the game art store under user data; any way the page could reach a path, a host or a file outside them.
+
 The website and community library service at stykanimate.com are maintained separately; report problems with them to the same address.
+
+## What the desktop app contacts for game art
+
+Only when a person connects game art for Blocks, and only from the app's main process (the window cannot reach the network itself): `piston-meta.mojang.com` and `piston-data.mojang.com` for the game's version list and client archive; `api.github.com`, `github.com` and its asset host `release-assets.githubusercontent.com` (or `objects.githubusercontent.com`) for Mojang's `bedrock-samples` release; and, for a skin looked up by player name, `api.mojang.com`, `sessionserver.mojang.com` and `textures.minecraft.net`, which receive the typed name and nothing else. No project or personal data is sent. [docs/GAME-ART-desktop.md](docs/GAME-ART-desktop.md) describes each request and its limits.

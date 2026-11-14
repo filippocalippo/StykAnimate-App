@@ -153,7 +153,6 @@ class GameArtStore {
   async beginPackWrite(options) {
     await this.init();
     const pack = description(options);
-    this.sweep();
     if (this.writes.size >= this.limits.writes) throw fail('anotherPackIsBeingWritten');
     const replaces = this.order.find(id => this.packs.get(id).kind === pack.kind && this.packs.get(id).sourceHash === pack.sourceHash) ?? null;
     if (!replaces && this.packs.size >= this.limits.packs) throw fail('tooManyPacks', { count: this.limits.packs });
@@ -161,21 +160,23 @@ class GameArtStore {
     await fs.mkdir(path.join(staging, 't'), { recursive: true });
     await fs.mkdir(path.join(staging, 'geo'));
     const job = { token, staging, pack, replaces, files: new Map(), bytes: { total: 0, pictures: 0, shapes: 0, catalog: 0 }, counts: { pictures: 0, shapes: 0 },
-      inflight: new Set(), cancelled: false, finishing: false, touched: Date.now() };
+      inflight: new Set(), cancelled: false, finishing: false, timer: null };
     this.writes.set(token, job);
+    this.touch(job);
     return { token, limits: { pack: this.limits.pack, available: Math.max(0, Math.min(this.limits.pack, this.limits.total - this.totalBytes(replaces))) } };
   }
 
-  /** Abandoned writes (the page went away mid-unpack) are cancelled after a while without a write. */
-  sweep() {
-    const now = Date.now();
-    for (const job of this.writes.values()) if (!job.finishing && now - job.touched > this.idleMs) void this.cancelPackWrite(job.token).catch(() => {});
+  /** An abandoned write (the page went away mid-unpack) is cancelled after a while without a call. */
+  touch(job) {
+    clearTimeout(job.timer);
+    job.timer = setTimeout(() => void this.cancelPackWrite(job.token).catch(() => {}), this.idleMs);
+    job.timer.unref?.();
   }
 
   job(token) {
     const job = typeof token === 'string' ? this.writes.get(token) : null;
     if (!job || job.cancelled || job.finishing) throw fail('thisPackWriteIsNoLongerActive');
-    job.touched = Date.now();
+    this.touch(job);
     return job;
   }
 
@@ -225,6 +226,7 @@ class GameArtStore {
   async finishPackWrite(token) {
     const job = this.job(token);
     job.finishing = true;
+    clearTimeout(job.timer);
     try {
       await this.settle(job);
       if (job.cancelled) throw fail('thisPackWriteIsNoLongerActive');
@@ -254,6 +256,7 @@ class GameArtStore {
     const job = typeof token === 'string' ? this.writes.get(token) : null;
     if (!job || job.finishing) return { cancelled: false };
     job.cancelled = true;
+    clearTimeout(job.timer);
     this.writes.delete(token);
     await this.settle(job);
     await fs.rm(job.staging, { recursive: true, force: true });

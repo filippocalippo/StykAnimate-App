@@ -223,7 +223,6 @@ class GameArtSources {
   }
 
   async beginFileRead(file, { sha1 = null, limit, missing = 'notAFile' }) {
-    this.sweep();
     if (this.reads.size >= MAX_READS) throw fail('tooManyReadsAreActive');
     let handle;
     try { handle = await fs.open(file, 'r'); }
@@ -240,22 +239,23 @@ class GameArtSources {
 
   register(job) {
     const token = randomUUID();
-    Object.assign(job, { token, position: 0, busy: false, failure: null, waiters: [], touched: this.now() });
+    Object.assign(job, { token, position: 0, busy: false, failure: null, waiters: [] });
     this.reads.set(token, job);
+    this.touch(job);
     return { token, size: job.size, maxChunkBytes: this.chunkBytes };
   }
 
-  /** Reads left without a request for a while (the page went away) are closed. */
-  sweep() {
-    const now = this.now();
-    for (const job of this.reads.values()) if (!job.busy && now - job.touched > this.ttlMs) void this.cancelSourceRead(job.token).catch(() => {});
+  /** A read left without a request for a while (the page went away) is closed; the timer waits while a chunk is read. */
+  touch(job) {
+    clearTimeout(job.timer);
+    job.timer = setTimeout(() => void this.cancelSourceRead(job.token).catch(() => {}), this.ttlMs);
+    job.timer.unref?.();
   }
 
   // ---- Downloads ----
 
   /** Starts a download: `{kind: 'client', version?}` (the latest release when no version is named) or `{kind: 'shapes'}`. */
   async beginDownload(options) {
-    this.sweep();
     if (options?.kind === 'client') return this.beginClientDownload(options.version);
     if (options?.kind === 'shapes') return this.beginShapesDownload();
     throw fail('unknownDownload');
@@ -413,6 +413,7 @@ class GameArtSources {
     if (!job || job.cancelled) throw fail('thisReadIsNoLongerActive');
     if (job.busy) throw fail('waitForThePreviousChunk');
     job.busy = true;
+    clearTimeout(job.timer);
     job.idle = new Promise(resolve => { job.resolveIdle = resolve; });
     try {
       const count = Math.min(this.chunkBytes, job.size - job.position);
@@ -444,7 +445,7 @@ class GameArtSources {
     } catch (error) {
       if (this.reads.get(token) === job && !job.cancelled) await this.close(job, { handedOver: false });
       throw error;
-    } finally { job.busy = false; job.touched = this.now(); job.resolveIdle(); }
+    } finally { job.busy = false; job.resolveIdle(); if (this.reads.get(token) === job) this.touch(job); }
   }
 
   /** Ends a read. A download in progress stops; what it received stays for the next attempt to continue. */
@@ -461,6 +462,7 @@ class GameArtSources {
 
   async close(job, { handedOver }) {
     this.reads.delete(job.token);
+    clearTimeout(job.timer);
     job.controller?.abort();
     await job.handle?.close().catch(() => {});
     job.handle = null;

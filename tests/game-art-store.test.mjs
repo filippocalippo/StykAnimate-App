@@ -176,3 +176,12 @@ test('a pack description is validated', async t => {
   const { token } = await store.beginPackWrite(pack('x', { version: null }));
   await store.cancelPackWrite(token);
 });
+
+test('a write the page abandons is cancelled after a while without a call, and leaves nothing', async t => {
+  const root = await scratch(t), store = new GameArtStore(root, { idleMs: 80 });
+  const { token } = await store.beginPackWrite(pack('idle'));
+  await store.writePackEntry(token, 'catalog.json', catalog());
+  await new Promise(resolve => setTimeout(resolve, 250));
+  await assert.rejects(store.finishPackWrite(token), error => key(error) === 'desktop.gameArtStore.errors.thisPackWriteIsNoLongerActive');
+  assert.deepEqual(await readdir(path.join(root, 'staging')), []);
+});

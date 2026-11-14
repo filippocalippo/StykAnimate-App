@@ -225,3 +225,14 @@ test('a skin is looked up by player name only, with the arm width the profile st
   await assert.rejects(source.skinByName('SomeoneElse'), errors('tooManyPlayerLookups'));
   assert.equal(services.requests.length, 1, 'nothing is sent while the service asked to wait');
 });
+
+test('a read the page abandons is closed after a while without a request', async t => {
+  const root = await scratch(t), file = path.join(root, 'pack.zip');
+  await writeFile(file, madeBytes(3 * CHUNK, 5));
+  const source = sources(root, { ttlMs: 80 });
+  const read = await source.beginPackRead(file);
+  await source.readSourceChunk(read.token);
+  await new Promise(resolve => setTimeout(resolve, 250));
+  await assert.rejects(source.readSourceChunk(read.token), errors('thisReadIsNoLongerActive'));
+  assert.equal(source.reads.size, 0);
+});
