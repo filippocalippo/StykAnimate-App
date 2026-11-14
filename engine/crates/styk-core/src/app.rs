@@ -915,7 +915,12 @@ impl Core {
                 self.dock_effects(effects)
             }
             Command::Library(event) => self.library_event(event),
+            // A Structure row chosen while the dock's Add (Shift for a finger) is on toggles the part, as Shift and a click do.
+            Command::Build(crate::builder::Event::Select { index, toggle: false }) if self.touch.dock().active().contains(&crate::stage::touch::Modifier::Add) => {
+                self.build_event(crate::builder::Event::Select { index, toggle: true })
+            }
             Command::Build(event) => self.build_event(event),
+            Command::Figures(event) => crate::figures::event(self, event),
         };
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         effects.extend(self.refresh());
@@ -960,6 +965,8 @@ impl Core {
         let mut effects = self.refresh();
         if let Some(answer) = self.audio_open.as_ref().and_then(|worker| worker.take()) { self.audio_open = None; self.set_audio(answer); }
         effects.extend(self.stage_event(crate::stage::Event::Progress));
+        // The frame on show became dense: once a stage, the person is told why other figures show their origin only.
+        if self.stage().is_some_and(|stage| stage.take_dense_notice()) { effects.push(Effect::Notice(Notice { message: Msg::new("app.denseFrameShowsOrigins"), severity: Severity::Info })); }
         let stage = self.stage();
         if let Some(tools) = &mut self.tools {
             match tools.progress(&mut self.documents, stage.as_deref(), &mut self.session, &self.view) {
@@ -967,8 +974,16 @@ impl Core {
                 Ok(false) => {}
                 Err(message) => effects.push(warn(message)),
             }
+            if let Some(message) = tools.take_notice() { effects.push(Effect::Notice(Notice { message, severity: Severity::Info })); }
         }
-        if let Some((window, hit)) = self.tools.as_mut().and_then(crate::tools::Tools::take_menu) { effects.extend(self.open_stage_menu(window, hit)); }
+        if let Some((window, hit)) = self.tools.as_mut().and_then(crate::tools::Tools::take_menu) {
+            // What applies where the press landed, for a front end that composes its own menu (`crate::actions`).
+            if let Some(pressed) = self.tools.as_mut().and_then(crate::tools::Tools::take_pressed) {
+                let actions = self.actions_for(pressed);
+                self.touch.actions = Some(crate::actions::Actions { at: window, pressed, actions });
+            }
+            effects.extend(self.open_stage_menu(window, hit));
+        }
         // A double click on a movieclip enters it (today's `movieclip-edit` on a double click).
         if let Some(Some((uid, _))) = self.tools.as_mut().and_then(crate::tools::Tools::take_twice)
             && self.movieclip_of(uid).is_some() && let Some(document) = self.documents.active().map(|d| d.id()) {
@@ -1359,6 +1374,12 @@ impl Core {
                             self.build_outcome(Ok(outcome), &mut effects);
                         }
                         if let Some(tools) = &mut self.tools { tools.cancel_gesture(pointer, &mut self.documents, &stage, &mut self.session); }
+                        // An effect handle's drag ends as every other drag does.
+                        if let Some(id) = self.vfx_drag.filter(|id| pointer.is_none_or(|lost| lost == *id)) {
+                            let lost = crate::stage::input::Pointer { id, phase: crate::stage::input::PointerPhase::Cancel, point: [0.0; 2], button: crate::stage::input::Button::Left,
+                                modifiers: styk_services::input::Modifiers::NONE, kind: crate::stage::input::PointerKind::Mouse, time: 0 };
+                            self.vfx_gizmo_pointer(lost, &mut effects);
+                        }
                         continue;
                     }
                     _ => continue,
@@ -1481,7 +1502,7 @@ impl Core {
         let uid = self.builder.bound_uid();
         let joints = stage.marks().into_iter().filter(|mark| Some(mark.uid) == uid)
             .map(|mark| crate::builder::Joint { joint: mark.joint, at: to_document([f64::from(mark.at[0]), f64::from(mark.at[1])]) }).collect();
-        let shown = crate::builder::Shown { uid, joints, zoom: view.zoom };
+        let shown = crate::builder::Shown { uid, joints, zoom: view.zoom, reach: pointer.kind.reach() };
         let phase = match pointer.phase {
             PointerPhase::Down => crate::builder::Phase::Down,
             PointerPhase::Move => crate::builder::Phase::Move,
@@ -1609,7 +1630,7 @@ impl Core {
             PointerPhase::Down if pointer.button == Button::Left && self.tool() == crate::stage::Tool::Select => {
                 let near = self.vfx.model().gizmos.iter()
                     .map(|handle| (handle, (handle.point.x - at.x).powi(2) + (handle.point.y - at.y).powi(2)))
-                    .filter(|(_, distance)| *distance < crate::vfx::gizmo::HIT_DISTANCE_SQUARED)
+                    .filter(|(_, distance)| *distance < crate::vfx::gizmo::HIT_DISTANCE_SQUARED.max(pointer.kind.reach().powi(2)))
                     .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(handle, _)| (handle.row.clone(), handle.kind));
                 let Some((row, kind)) = near else { return false };
                 self.vfx_drag = Some(pointer.id);
@@ -1734,6 +1755,19 @@ impl Core {
         let unique = self.settings.value(S::AltDragDuplicate).as_str() == Some("unique");
         if let Some(tools) = &mut self.tools { tools.set_marquee_bounds(bounds); tools.set_unique_duplicates(unique); }
         let Some(stage) = self.stage() else { return; };
+        // The joints follow Show unselected, Auto size and Handle radius; the wheel follows the zoom gesture and smooth zoom.
+        let look = crate::stage::HandleLook {
+            show_unselected: on(S::ShowUnselectedHandles),
+            auto_size: on(S::AutoSizeHandles),
+            size: self.settings.value(S::HandleSize).as_f64().map_or(5, |size| size.round().clamp(3.0, 10.0) as u16),
+        };
+        if stage.handle_look() != Some(look) { stage.set_handle_look(look); }
+        let gestures = crate::stage::Gestures {
+            scroll_zooms: self.settings.value(S::CanvasZoomGesture).as_str() == Some("scroll"),
+            smooth: self.settings.value(S::SmoothZoom).as_str() != Some("off"),
+            ..crate::stage::Gestures::default()
+        };
+        if stage.gestures() != Some(gestures) { stage.set_gestures(gestures); }
         // When the interface is not steering the playhead (no playback, scrub or seek on its way), the stage shows the
         // document's: an open, an undo or any edit that moved it is on show at once, not when the playhead next moves.
         if !self.timeline.steering() && let Some(tick) = self.documents.active().and_then(|doc| doc.view().ok()).map(|view| view.tick)

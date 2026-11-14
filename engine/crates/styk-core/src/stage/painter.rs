@@ -393,17 +393,24 @@ impl Painter {
         styk_trace::mark!("stage.present");
         true
     }
+    /// Whether the frame of the picture on show was dense (its unselected figures show their origin only).
+    pub fn shown_dense(&self) -> Option<bool> {
+        Some(self.shown.as_ref()?.picture.as_ref().ok()?.handles.as_ref()?.dense)
+    }
+
     /// The handles of the picture on show, placed at its view in logical stage pixels (radii scaled to its zoom as
-    /// today: `clamp(base × zoom, 2, 5)`), with the very matrix the picture was painted with.
+    /// today: `clamp(base × zoom, min, max)` with the request's diameters), with the very matrix the picture was painted with.
     pub fn marks(&self) -> Option<Vec<super::Mark>> {
         let picture = self.shown.as_ref()?.picture.as_ref().ok()?;
         let handles = picture.handles.as_ref()?;
         let density = picture.ticket.key().view.density;
         let [a, b, c, d, e, f] = picture.matrix;
         let zoom = a.hypot(b) / density;
+        // On screen a joint is its size at this zoom within the request's smallest and largest diameter (Handle radius).
+        let (low, high) = picture.ticket.key().prepared.inputs.scene.handles.as_ref().map_or((2.0, 5.0), |request| (f64::from(request.min_diameter) / 2.0, f64::from(request.max_diameter) / 2.0));
         Some(handles.handles.iter().map(|handle| super::Mark {
             at: [((a * handle.point[0] + c * handle.point[1] + e) / density) as f32, ((b * handle.point[0] + d * handle.point[1] + f) / density) as f32],
-            radius: (handle.screen_radius * zoom).clamp(2.0, 5.0) as f32,
+            radius: (handle.screen_radius * zoom).clamp(low, high.max(low)) as f32,
             color: handle.color,
             selected: handle.selected,
             connector: handle.connector,

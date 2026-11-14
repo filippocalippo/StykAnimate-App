@@ -192,6 +192,8 @@ impl Document {
     ///
     /// The frame on show (a gesture's draft or preview, the retained frame, or a cached evaluation at the playhead).
     pub fn frame_records_ready(&self) -> Option<Value> { self.prepared.session.get().ok()?.frame_records_ready() }
+    /// The parts of the selected figure selected together (Build's Shift on the canvas or in Structure): their segment ids.
+    pub fn selected_segment_ids(&self) -> Vec<Value> { self.prepared.session.get().map(|session| session.selected_segment_ids()).unwrap_or_default() }
     /// The typed document, when the session holds views of it as it is now.
     pub fn with_document_ready<T>(&self, read: impl FnOnce(&TypedDocument) -> T) -> Option<T> { self.prepared.session.get().ok()?.with_document_ready(read) }
     pub fn figure_ready(&self, id: u32) -> Option<std::sync::Arc<styk_eval::doc::Figure>> { self.prepared.session.get().ok()?.figure_ready(id) }

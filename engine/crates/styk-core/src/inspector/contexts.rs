@@ -267,7 +267,7 @@ fn figure_record(records: &Value, id: u32) -> Option<Value> {
 }
 
 /// A figure with a spatial origin (`segment._stykRig.spatial.origin`) shows its Placement and the spatial sections.
-fn spatial_origin(records: &Value, id: u32) -> bool {
+pub(crate) fn spatial_origin(records: &Value, id: u32) -> bool {
     figure_record(records, id)
         .and_then(|figure| figure.get("segments").and_then(Value::elements).map(|segments| segments.iter().any(|segment| segment.path(&["_stykRig", "spatial", "origin"]).is_some_and(Value::truthy))))
         .unwrap_or(false)

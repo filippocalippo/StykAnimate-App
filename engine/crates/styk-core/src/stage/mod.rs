@@ -18,7 +18,7 @@ mod view;
 use crate::engine::wgpu;
 #[cfg(feature = "engine")]
 pub use painter::{PaintError, PaintLimits, PaintStatus, Painter, warm};
-pub use event::{ids, Cursor, Error as SurfaceError, Event, Gestures, GpuId, LINE_PIXELS, Mark, Outcome, Switch, Switches, Tool, Wheel, WheelDelta};
+pub use event::{ids, Cursor, Error as SurfaceError, Event, Gestures, GpuId, HandleLook, LINE_PIXELS, Mark, Outcome, Switch, Switches, Tool, Wheel, WheelDelta};
 pub use progress::Progress;
 #[cfg(all(feature = "engine", feature = "testing"))]
 pub use surface::Call;

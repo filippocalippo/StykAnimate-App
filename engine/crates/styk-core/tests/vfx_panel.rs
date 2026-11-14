@@ -2604,3 +2604,51 @@ fn save_barrier_displays_a_failed_commit_and_completes_its_cleanup() {
         styk_core::documents::Effect::SaveDialog { .. }
     ));
 }
+
+#[test]
+fn a_lost_finger_or_a_second_finger_ends_an_effect_handle_drag() {
+    use styk_core::stage::{Event as Stage, Progress, input::{Button, Pointer, PointerKind, PointerPhase}};
+    /// With the stage's runtime started its wakes go to `progress`, the panel's to the harness: poll both until `ready`.
+    fn until(h: &mut Harness, progress: &Progress, ready: impl Fn(&Harness) -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let _ = progress.poll(std::task::Waker::noop());
+            while h.wake.try_recv().is_ok() {}
+            while h.core.poll_document().is_some() {}
+            h.dispatch(Command::Wake { now: 100 });
+            if ready(h) { return; }
+            assert!(std::time::Instant::now() < deadline, "the panel never reached the state the test waits for");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let mut h = Harness::new(SHEET, vec![uuid(1), uuid(2)]);
+    h.add("glow");
+    let id = h.core.documents.active().unwrap().id();
+    h.core.set_source(id, h.core.documents.frame_source(id).unwrap());
+    // The stage the fingers press on (the panel's other tests need none).
+    let progress = Progress::new();
+    h.core.start_runtime(Arc::new(Threads), Arc::new(styk_services::FixedClock::new()), progress.clone()).unwrap();
+    until(&mut h, &progress, |h| h.core.stage().is_some() && !h.core.vfx().model().gizmos.is_empty() && !h.core.vfx().pending() && h.core.vfx_idle());
+    let (before, depth) = (h.bytes(), h.depth());
+    let handle = h.core.vfx().model().gizmos[0].clone();
+    // The document's bytes when the session is home (it is out on its worker while a preview is made).
+    fn now(h: &Harness) -> Option<String> { h.core.documents.active()?.records().ok().map(json::to_string) }
+    let finger = |id: u32, phase, at: [f64; 2], time: u64| Command::Stage(Stage::Pointer(Pointer {
+        id, phase, point: at, button: Button::Left, modifiers: styk_services::input::Modifiers::NONE, kind: PointerKind::Finger, time,
+    }));
+    let at = [handle.point.x, handle.point.y];
+    for second_finger in [false, true] {
+        // A fingertip a little off the handle still takes it.
+        h.dispatch(finger(1, PointerPhase::Down, [at[0] + 6.0, at[1] - 9.0], 0));
+        h.dispatch(finger(1, PointerPhase::Move, [at[0] + 24.0, at[1] - 9.0], 40));
+        until(&mut h, &progress, |h| h.core.vfx().model().gizmos.first().is_some_and(|g| g.active) && now(h).is_some_and(|bytes| bytes != before));
+        if second_finger { h.dispatch(finger(2, PointerPhase::Down, [20.0, 20.0], 60)); }
+        else { h.dispatch(finger(1, PointerPhase::Cancel, [at[0] + 24.0, at[1] - 9.0], 60)); }
+        until(&mut h, &progress, |h| h.core.vfx().model().gizmos.first().is_some_and(|g| !g.active) && !h.core.vfx().pending() && h.core.vfx_idle() && now(h).is_some_and(|bytes| bytes == before));
+        assert_eq!(h.depth(), depth, "a cancelled drag leaves no history entry (second finger: {second_finger})");
+        if second_finger {
+            h.dispatch(finger(1, PointerPhase::Up, [at[0] + 24.0, at[1] - 9.0], 100));
+            h.dispatch(finger(2, PointerPhase::Up, [20.0, 20.0], 110));
+        }
+    }
+}

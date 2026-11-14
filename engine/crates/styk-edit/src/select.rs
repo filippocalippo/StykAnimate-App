@@ -92,7 +92,7 @@ impl SelectionState {
 }
 
 impl Editor {
-    fn selection_figure(&self) -> Result<Option<Value>, EditError> {
+    pub(crate) fn selection_figure(&self) -> Result<Option<Value>, EditError> {
         let Some((_, object)) = self.object()? else { return Ok(None) };
         Ok(self.report.get("figure_types").and_then(Value::elements).and_then(|figures| figures.iter().find(|figure| match (figure.get("figure_type_id"), object.get("figure_type_id")) {
             (Some(a), Some(b)) => crate::history::js_strict_eq(a, b), _ => false,
