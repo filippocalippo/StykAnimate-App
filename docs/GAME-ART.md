@@ -476,7 +476,7 @@ no path crosses in either direction. A failure is an error whose message says th
 | `findInstalledGame()` | `[{id, type, size, released, modified, sha1}]`, newest release first (below) |
 | `beginGameRead(versionId)` | a read of that version's archive: `{token, size, maxChunkBytes, version, type, sha1}` |
 | `beginDownload({kind: 'client', version?})` | a read of the client archive (the latest release when no version is named): `{token, size, maxChunkBytes, resumedFrom, version, type, sha1}` |
-| `beginDownload({kind: 'shapes'})` | a read of the mob shapes archive: `{token, size, maxChunkBytes, resumedFrom, version, sha256}` (`version` is the release tag) |
+| `beginDownload({kind: 'shapes', have?})` | a read of the mob shapes, assembled in the main process: `{token, size, maxChunkBytes, resumedFrom, version, sha256}` (`version` is the release tag; `size` is 0 and `sha256` null until the archive is whole), or `{token: null, skipped: true, version}` when the latest release is `have`, the one the store already has |
 | `pickPack()` | a native dialog for a `.zip` or `.mcpack`; `null` when cancelled, else a read: `{token, size, maxChunkBytes, name}` |
 | `readSourceChunk(token)` | `{bytes, done, read, total, received}`; the last chunk also has `sha256`, the whole source's |
 | `cancelSourceRead(token)` | `{cancelled}`; ends a read, and stops a download |
@@ -496,9 +496,11 @@ reads (`readFileChunk`) cannot wait for a download that is still arriving: hence
 
 A read is acknowledged: the page asks for the next chunk (4 MiB at most) when it has handled the last. While a
 download is still arriving, the call waits for the bytes; `received` is how much has arrived, the progress to show.
-The last chunk is given only after the whole source matched its expected hash (the description's SHA-1 for the
-game's archive, installed or downloaded; GitHub's SHA-256 for the shapes), so a page that reaches `done` holds
-verified bytes. A read the page leaves alone for five minutes is closed.
+While the mob shapes are still being assembled, the call answers with the progress alone, at most every 100 ms: no
+bytes, `received` the files read and `total` the files known so far; then the archive in chunks as any download. The
+last chunk is given only after the whole source matched its expected hash (the description's SHA-1 for the game's
+archive, installed or downloaded; for the shapes, each file its git hash, or GitHub's SHA-256 for the release
+archive), so a page that reaches `done` holds verified bytes. A read the page leaves alone for five minutes is closed.
 
 ### Finding the installed game
 
@@ -522,21 +524,29 @@ hold a client of their own, skipped a modpack's byte-identical copy of 1.21.5 an
 | A version's description | the address the list gives, on `piston-meta.mojang.com` (at most 2 MiB) | the SHA-1 the list states |
 | The client archive | the address the description gives, on `piston-data.mojang.com` (at most 128 MiB) | the size and SHA-1 the description states |
 | Which shapes release is latest | `api.github.com/repos/Mojang/bedrock-samples/releases/latest` (at most 512 KiB) | |
-| The shapes archive | `github.com/Mojang/bedrock-samples/releases/download/<tag>/bedrock-samples-<tag>-min.zip`, which GitHub answers with one redirect to `release-assets.githubusercontent.com` (or `objects.githubusercontent.com`) (at most 64 MiB) | the size and SHA-256 GitHub states for the file |
+| The mob shapes, file by file | the release's tree on `api.github.com` and its files on `raw.githubusercontent.com`, as the browser reads them ([Browser](#browser)) | each listing its git tree hash, each file its size and git blob hash |
+| The shapes archive, when GitHub's API asks to wait | `github.com/Mojang/bedrock-samples/releases/download/<tag>/bedrock-samples-<tag>-full.zip`, which GitHub answers with one redirect to `release-assets.githubusercontent.com` (or `objects.githubusercontent.com`) (at most 192 MiB) | the size and SHA-256 recorded for the pinned release |
 
 Every request is a GET over HTTPS to one of these fixed hosts, with the user agent `StykAnimate` and nothing about
 the person or their projects. Redirects are refused, except GitHub's one redirect from a release download to its
 asset host. Answers are size-bounded before and while they are read. A host that does not answer within 20
 seconds, or stops sending for 30, is given up on with a message.
 
-The shapes come from the release's full archive (`bedrock-samples-<tag>-full.zip`, 169.6 MB for v1.26.60.5). The small
-one (`-min.zip`, 14.6 MB), which this page named until 2026-11-14, holds the shapes and entity files but none of the
-mobs' pictures: a mob could not be drawn from it. One verified request that continues where it broke off was kept
-over the file-by-file read the browser makes ([Browser](#browser)), which is about twice as fast here but has no
-progress through the bridge yet. GitHub's API allows 60 requests an hour without signing in; when it cannot say
-which release is latest, the app asks for the release pinned in `game-art-sources.cjs` (v1.26.60.5, 169,569,258
-bytes, its SHA-256 recorded there). The tag is given to the page as `version`, for the pack's description; when it
-is the release the store already has, the page ends the read at once ([One consent](#one-consent)).
+**The mob shapes** are read as the browser reads them: the main process runs the page's own reader
+(`src/game-art/web-shapes.mjs`, `latestShapesTag` then `assembleShapes`, loaded from the folder that holds the page)
+with a `Downloader` of its own (the fixed hosts, bounds and timeouts above, the user agent `StykAnimate`, the read's
+cancellation), lists the release's tree, reads only the files the mobs need, each checked against its git hash, and
+packs them into one archive in memory (4.0 MB for v1.26.60.5), which the page reads in chunks as any download. The tag
+is given to the page as `version` at once, for the pack's description; given `have`, the release the store already has,
+the call stops after that one request ([One consent](#one-consent)).
+
+The tree takes about ten requests of GitHub's API, which allows 60 an hour without signing in. When the API asks to
+wait (before the tree is listed, or partway through it for the pinned release), the read continues with the release's
+full archive instead (`bedrock-samples-<tag>-full.zip`, 169.6 MB for v1.26.60.5), which needs none: one verified
+request that continues where it broke off, checked against the size and SHA-256 recorded in `game-art-sources.cjs` for
+the pinned release (a newer release's archive has no hash the app knows, so it fails with the API's message). The
+small archive (`-min.zip`, 14.6 MB) holds no mob pictures. When the API cannot say which release is latest, the
+pinned release (v1.26.60.5) is read.
 
 A download is written to `<store>/downloads/<kind>.part` as it arrives (one per kind) and deleted once the page has
 read it to the end. A download that broke off or was cancelled keeps what arrived: the next attempt at the same
@@ -546,6 +556,11 @@ hash is deleted.
 Measured on 2026-11-14 against the real services: the 26.3 client (41,483,720 bytes) downloaded and was verified
 in 12.6 s; the small shapes archive in 17.9 s; reading the installed 1.21.5 archive (29 MB) through the bridge took
 49 ms. The full shapes archive arrived at about 2.3 MB/s from GitHub's asset host (a 50 s sample).
+
+A whole connection of the installed 1.21.5 and its 90 mobs, measured on 2026-11-15 through the service with the main
+process's sources and store in Node (unpacking with a JavaScript PNG decoder, the same in both): with the full
+archive 77.7 s (63 s downloading 170 MB, 13 s unpacking it); file by file 11.3, 14.9 and 19.0 s in three runs (8 to
+15 s reading 1,352 files, 1.7 MB stored either way).
 
 ### A skin by player name
 
@@ -605,20 +620,21 @@ one shapes archive (192 MiB) exist at a time.
 - `tests/game-art-sources.test.mjs`: against `tests/support/game-art-services.mjs`, a loopback stand-in for every
   host (`STYK_GAME_ART_SERVICES=http://127.0.0.1:<port>` serves `https://<host>/<path>` as `/<host>/<path>`, and
   only a loopback address is accepted): a verified download, a wrong hash, a redirect to another host, a stall,
-  continuing a broken download, cancelling, the installed game (made by the test), a chosen pack, and skin lookups.
+  continuing a broken download, cancelling, the mob shapes read from a made-up release tree (progress while assembled,
+  a changed file, `have`, a cancel, and the archive read instead when the API asks to wait, before or partway), the
+  installed game (made by the test), a chosen pack, and skin lookups.
 - `npm run test:game-art:desktop` (`scripts/smoke-game-art.mjs`): every call above in a real window against the
   stand-in, an installed game the script makes and a scratch store, and a check that the window itself still
   cannot reach the network; then one whole connection through the service: the stand-in serves a made-up client
-  archive and a made-up mob shapes archive, which are downloaded, unpacked, stored in batches and read back, and a
-  mob in a picked look and a player come out as characters.
+  archive and a made-up release tree of mob shapes (read file by file in the main process, with its progress, and
+  handed over as one archive), which are unpacked, stored in batches and read back, and a mob in a picked look and a
+  player come out as characters.
 
 No file of the game is in any of them: the archives are bytes the tests make, and the skin is a generated picture.
 
 ## Not built yet
 
 - Item tints (leather armour, potions) are not read: those items show their grey picture.
-- The desktop downloads the shapes' full release archive (170 MB) where the browser reads 4 MB of it file by file;
-  moving the desktop to the file-by-file read needs the bridge to report the progress of a download it assembles.
 - Mobs of a Bedrock resource pack a person picks are not read: only the shapes download brings mobs.
 
 ## Shapes

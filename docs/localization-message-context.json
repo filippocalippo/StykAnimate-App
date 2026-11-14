@@ -7786,7 +7786,7 @@
   "common.saveAs": {
     "locations": [
       "desktop/main.cjs:195",
-      "desktop/main.cjs:561",
+      "desktop/main.cjs:563",
       "src/app.mjs:3940",
       "src/application-menu.mjs:21",
       "src/localization-bindings.mjs:204",
@@ -8268,9 +8268,10 @@
   },
   "desktop.gameArtSources.errors.gitHubAsksToWait": {
     "locations": [
-      "src/game-art/web-shapes.mjs:122"
+      "desktop/game-art-sources.cjs:635",
+      "src/game-art/web-shapes.mjs:131"
     ],
-    "context": "} catch (error) { if (options.signal?.aborted || error?.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait') throw error; }"
+    "context": "const asksToWait = error => error?.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait';"
   },
   "desktop.libraryStore.errors.aFolderCannotBeMovedIntoItself": {
     "locations": [
@@ -8398,13 +8399,13 @@
   },
   "desktop.main.chooseAResourcePack": {
     "locations": [
-      "desktop/main.cjs:400"
+      "desktop/main.cjs:402"
     ],
     "context": "const result = await dialog.showOpenDialog(window, { title: t('desktop.main.chooseAResourcePack'), properties: ['openFile'], filters: [{ name: t('desktop.main.r"
   },
   "desktop.main.closeWindow": {
     "locations": [
-      "desktop/main.cjs:825"
+      "desktop/main.cjs:827"
     ],
     "context": "buttons: [t('desktop.main.reopenEditor'), t('desktop.main.keepWindowOpen'), t('desktop.main.closeWindow')], defaultId: 0, cancelId: 1,"
   },
@@ -8440,13 +8441,13 @@
   },
   "desktop.main.editorStopped": {
     "locations": [
-      "desktop/main.cjs:823"
+      "desktop/main.cjs:825"
     ],
     "context": "type: 'error', title: t('desktop.main.editorStopped'), message: t('desktop.main.theAnimationEditorStoppedUnexpectedly'),"
   },
   "desktop.main.errors.aProjectSaveIsAlreadyInProgress": {
     "locations": [
-      "desktop/main.cjs:555"
+      "desktop/main.cjs:557"
     ],
     "context": "if (projectRequestPending || projectTransfers.size) throw messageError(new Error(''), 'desktop.main.errors.aProjectSaveIsAlreadyInProgress', {});"
   },
@@ -8483,32 +8484,32 @@
   },
   "desktop.main.errors.recoveryDataIsEmpty": {
     "locations": [
-      "desktop/main.cjs:619",
+      "desktop/main.cjs:621",
       "desktop/recovery.cjs:111"
     ],
     "context": "if (!options.size) throw messageError(new Error(''), 'desktop.main.errors.recoveryDataIsEmpty', {});"
   },
   "desktop.main.errors.saveOptionsAreRequired": {
     "locations": [
-      "desktop/main.cjs:704"
+      "desktop/main.cjs:706"
     ],
     "context": "if (!options || typeof options !== 'object') throw messageError(new Error(''), 'desktop.main.errors.saveOptionsAreRequired', {});"
   },
   "desktop.main.errors.segmentClipboardTextMustContainAtMost100Characters": {
     "locations": [
-      "desktop/main.cjs:438"
+      "desktop/main.cjs:440"
     ],
     "context": "if (typeof text !== 'string' || text.length > 100) throw messageError(new Error(''), 'desktop.main.errors.segmentClipboardTextMustContainAtMost100Characters', {"
   },
   "desktop.main.errors.theClipboardDoesNotContainAShortSegmentValue": {
     "locations": [
-      "desktop/main.cjs:433"
+      "desktop/main.cjs:435"
     ],
     "context": "if (text.length > 100) throw messageError(new Error(''), 'desktop.main.errors.theClipboardDoesNotContainAShortSegmentValue', {});"
   },
   "desktop.main.errors.theFileMustContainTextOrBytes": {
     "locations": [
-      "desktop/main.cjs:710"
+      "desktop/main.cjs:712"
     ],
     "context": "else throw messageError(new Error(''), 'desktop.main.errors.theFileMustContainTextOrBytes', {});"
   },
@@ -8520,7 +8521,7 @@
   },
   "desktop.main.errors.thisExportExceedsThe256MBLimit": {
     "locations": [
-      "desktop/main.cjs:711"
+      "desktop/main.cjs:713"
     ],
     "context": "if (data.byteLength > MAX_FILE_BYTES) throw messageError(new Error(''), 'desktop.main.errors.thisExportExceedsThe256MBLimit', {});"
   },
@@ -8550,13 +8551,13 @@
   },
   "desktop.main.errors.unknownWindowAction": {
     "locations": [
-      "desktop/main.cjs:737"
+      "desktop/main.cjs:739"
     ],
     "context": "else throw messageError(new Error(''), 'desktop.main.errors.unknownWindowAction', {});"
   },
   "desktop.main.errors.unsupportedFileEncoding": {
     "locations": [
-      "desktop/main.cjs:707"
+      "desktop/main.cjs:709"
     ],
     "context": "if (!['base64', 'utf8', undefined].includes(options.encoding)) throw messageError(new Error(''), 'desktop.main.errors.unsupportedFileEncoding', {});"
   },
@@ -8580,7 +8581,7 @@
   },
   "desktop.main.keepWindowOpen": {
     "locations": [
-      "desktop/main.cjs:825"
+      "desktop/main.cjs:827"
     ],
     "context": "buttons: [t('desktop.main.reopenEditor'), t('desktop.main.keepWindowOpen'), t('desktop.main.closeWindow')], defaultId: 0, cancelId: 1,"
   },
@@ -8598,7 +8599,7 @@
   },
   "desktop.main.openAnimationOrStickFigure": {
     "locations": [
-      "desktop/main.cjs:699"
+      "desktop/main.cjs:701"
     ],
     "context": "const result = await dialog.showOpenDialog(window, { title: t('desktop.main.openAnimationOrStickFigure'), properties: ['openFile'], filters: fileFilters() });"
   },
@@ -8628,13 +8629,13 @@
   },
   "desktop.main.reopenEditor": {
     "locations": [
-      "desktop/main.cjs:825"
+      "desktop/main.cjs:827"
     ],
     "context": "buttons: [t('desktop.main.reopenEditor'), t('desktop.main.keepWindowOpen'), t('desktop.main.closeWindow')], defaultId: 0, cancelId: 1,"
   },
   "desktop.main.resourcePacks": {
     "locations": [
-      "desktop/main.cjs:400"
+      "desktop/main.cjs:402"
     ],
     "context": "const result = await dialog.showOpenDialog(window, { title: t('desktop.main.chooseAResourcePack'), properties: ['openFile'], filters: [{ name: t('desktop.main.r"
   },
@@ -8664,9 +8665,9 @@
   },
   "desktop.main.saveAnimation": {
     "locations": [
-      "desktop/main.cjs:561",
-      "desktop/main.cjs:607",
-      "desktop/main.cjs:717"
+      "desktop/main.cjs:563",
+      "desktop/main.cjs:609",
+      "desktop/main.cjs:719"
     ],
     "context": "title: t(options.saveAs ? 'common.saveAs' : 'desktop.main.saveAnimation'),"
   },
@@ -8684,7 +8685,7 @@
   },
   "desktop.main.savedFilesAndAnyRecoverySnapshotRemainOnDiskReopenTheEditorToUseTheRecoveryOptionOrOpenYourSavedProjectChangesMadeAfterT": {
     "locations": [
-      "desktop/main.cjs:824"
+      "desktop/main.cjs:826"
     ],
     "context": "detail: t('desktop.main.savedFilesAndAnyRecoverySnapshotRemainOnDiskReopenTheEditorToUseTheRecoveryOptionOrOpenYourSavedProjectChangesMadeAfterT'),"
   },
@@ -8702,8 +8703,8 @@
   },
   "desktop.main.saveVideo": {
     "locations": [
-      "desktop/main.cjs:454",
-      "desktop/main.cjs:470"
+      "desktop/main.cjs:456",
+      "desktop/main.cjs:472"
     ],
     "context": "title: t('desktop.main.saveVideo'), defaultPath: path.basename(String(options?.defaultPath || 'video.webm')), filters,"
   },
@@ -8734,9 +8735,9 @@
   "desktop.main.stykanimateProject": {
     "locations": [
       "desktop/main.cjs:54",
-      "desktop/main.cjs:563",
-      "desktop/main.cjs:600",
-      "desktop/main.cjs:715"
+      "desktop/main.cjs:565",
+      "desktop/main.cjs:602",
+      "desktop/main.cjs:717"
     ],
     "context": "{ name: t('desktop.main.stykanimateProject'), extensions: ['styk', 'json'] },"
   },
@@ -8754,13 +8755,13 @@
   },
   "desktop.main.theAnimationEditorStoppedUnexpectedly": {
     "locations": [
-      "desktop/main.cjs:823"
+      "desktop/main.cjs:825"
     ],
     "context": "type: 'error', title: t('desktop.main.editorStopped'), message: t('desktop.main.theAnimationEditorStoppedUnexpectedly'),"
   },
   "desktop.main.theseProjectsHaveChangesThatHaveNotBeenSaved": {
     "locations": [
-      "desktop/main.cjs:864"
+      "desktop/main.cjs:866"
     ],
     "context": "detail: t(prompt.several ? 'desktop.main.theseProjectsHaveChangesThatHaveNotBeenSaved' : 'desktop.main.yourAnimationHasChangesThatHaveNotBeenSaved'),"
   },
@@ -8772,7 +8773,7 @@
   },
   "desktop.main.unsavedAnimation": {
     "locations": [
-      "desktop/main.cjs:863"
+      "desktop/main.cjs:865"
     ],
     "context": "type: 'question', title: t('desktop.main.unsavedAnimation'), message: prompt.message,"
   },
@@ -8790,7 +8791,7 @@
   },
   "desktop.main.yourAnimationHasChangesThatHaveNotBeenSaved": {
     "locations": [
-      "desktop/main.cjs:864"
+      "desktop/main.cjs:866"
     ],
     "context": "detail: t(prompt.several ? 'desktop.main.theseProjectsHaveChangesThatHaveNotBeenSaved' : 'desktop.main.yourAnimationHasChangesThatHaveNotBeenSaved'),"
   },
@@ -8939,7 +8940,7 @@
   },
   "desktop.projectLibrary.errors.unknownFolderChange": {
     "locations": [
-      "desktop/main.cjs:429"
+      "desktop/main.cjs:431"
     ],
     "context": "throw messageError(new Error(''), 'desktop.projectLibrary.errors.unknownFolderChange', {});"
   },
@@ -9037,7 +9038,7 @@
   },
   "desktop.recovery.errors.thisRecoveryCopyIsNoLongerAvailable": {
     "locations": [
-      "desktop/main.cjs:533",
+      "desktop/main.cjs:535",
       "desktop/recovery.cjs:46"
     ],
     "context": "if (!record) throw messageError(new Error(''), 'desktop.recovery.errors.thisRecoveryCopyIsNoLongerAvailable', {});"

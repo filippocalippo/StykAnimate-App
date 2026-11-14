@@ -67,7 +67,8 @@ const SKIN_HASH = 'a'.repeat(64), SLIM_HASH = 'b'.repeat(64);
 /**
  * Starts the stand-in. `state` can be changed while it runs: `clientMode` ('ok', 'stall' sends half the archive and
  * then nothing, 'drop' sends half and closes the connection once), `githubApi` ('ok' or 'limited'), `shapesRedirect`
- * (where GitHub's download redirects to), `profiles` ('ok' or 'limited'). `client` serves those bytes as the client
+ * (where GitHub's download redirects to), `apiLimitAfter` (GitHub's API turns 'limited' after that many requests),
+ * `profiles` ('ok' or 'limited'). `client` serves those bytes as the client
  * archive instead of made-up ones (a test's own archive, to unpack what it downloads). As on the real hosts, a page
  * may read every answer except GitHub's release download, so a browser test can download from the stand-in too.
  */
@@ -93,7 +94,8 @@ export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize
     { id: '9.0-elsewhere', type: 'release', url: 'https://example.com/9.0.json', sha1: 'c'.repeat(40) },
   ] }));
 
-  const state = { clientMode: 'ok', githubApi: 'ok', shapesRedirect: null, profiles: 'ok', dropped: false, tamper: null };
+  const state = { clientMode: 'ok', githubApi: 'ok', apiLimitAfter: null, shapesRedirect: null, profiles: 'ok', dropped: false, tamper: null };
+  let apiRequests = 0;
   const requests = [], sockets = new Set();
   const send = (response, status, body, headers = {}) => response.writeHead(status, { 'content-length': body.length, ...headers }).end(body);
   const json = (response, value) => send(response, 200, Buffer.from(JSON.stringify(value)), { 'content-type': 'application/json' });
@@ -128,6 +130,7 @@ export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize
         return response.end(body);
       }
     }
+    if (host === 'api.github.com' && state.apiLimitAfter !== null && ++apiRequests > state.apiLimitAfter) state.githubApi = 'limited';
     if (host === 'api.github.com' && state.githubApi === 'limited')
       return send(response, 403, Buffer.from('{"message":"API rate limit exceeded"}'), { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.ceil(Date.now() / 1000) + 600) });
     // The tree of the release tag and its raw files, as GitHub's API and raw host serve them (with `repository`).

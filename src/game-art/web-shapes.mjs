@@ -2,11 +2,13 @@ import {crc32} from '../zip-reader.mjs';
 import {gameArtError, parseLooseJSON} from './catalog.mjs';
 import {Downloader, fail} from './web-download.mjs';
 
-/** The mob shapes in the browser (docs/GAME-ART.md, "Browser"). GitHub serves the release archives from a host that
- * no page may read, but its API and its raw files of a tagged tree answer any origin. So the page lists the tree of
- * the release tag through the API, checks every listing against the git hashes that link it to a pinned root, reads
- * only the files the mobs need from raw.githubusercontent.com (each checked against its git blob hash), and packs
- * them into one archive laid out as the release's own, which the shapes job reads exactly as on the desktop.
+/** The mob shapes, read from the files of the release's tree (docs/GAME-ART.md, "Browser" and "Downloads"). GitHub
+ * serves the release archives from a host that no page may read, but its API and its raw files of a tagged tree answer
+ * any origin. So the release's tree is listed through the API, every listing checked against the git hashes that link
+ * it to a pinned root, only the files the mobs need are read from raw.githubusercontent.com (each checked against its
+ * git blob hash), and they are packed into one archive laid out as the release's own, which the shapes job reads as
+ * it reads the release archive. The browser runs it in its download worker; the desktop's main process runs the same
+ * code with its own `Downloader` (desktop/game-art-sources.cjs), so the two read the same files the same way.
  *
  * Requests: about ten to the API (GitHub allows 60 an hour without signing in), and one per file read, about 1,400
  * for release v1.26.60.5 (2 MB of entity, shape, controller and animation files and 4 MB of mob pictures). */
@@ -113,15 +115,30 @@ export async function downloadShapes({have = null, ...options} = {}) {
 }
 
 async function fetchShapes(have, options) {
-  const download = new Downloader({...options, limits: {}}), progress = download.onProgress;
-  progress({phase: 'downloading', done: 0, total: 0});
-  let tag = PINNED_SHAPES_TREE.tag;
+  const download = new Downloader({...options, limits: {}});
+  download.onProgress({phase: 'downloading', done: 0, total: 0});
+  const tag = await latestShapesTag(download, {signal: options.signal});
+  if (have && have === tag) return {skipped: true, version: tag};
+  return assembleShapes(download, tag);
+}
+
+/** The tag of the latest release as GitHub's API names it, or the pinned release's when the API cannot say; a
+ * refusal to answer for now ("wait") is thrown, since every later request would be refused too. One request. */
+export async function latestShapesTag(download, {signal} = {}) {
   try {
     const {value} = await download.json(new URL(`https://${SHAPES_HOSTS.api}/repos/${REPOSITORY}/releases/latest`), SHAPES_LIMITS.release);
-    if (typeof value?.tag_name === 'string' && TAG.test(value.tag_name)) tag = value.tag_name;
-  } catch (error) { if (options.signal?.aborted || error?.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait') throw error; }
-  if (have && have === tag) return {skipped: true, version: tag};
+    if (typeof value?.tag_name === 'string' && TAG.test(value.tag_name)) return value.tag_name;
+  } catch (error) { if (signal?.aborted || error?.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait') throw error; }
+  return PINNED_SHAPES_TREE.tag;
+}
 
+/**
+ * The files the mobs of release `tag` need, read through `download` (a `Downloader`) and packed into one archive:
+ * `{bytes: ArrayBuffer, size, sha256, version, files}`. Progress goes to the downloader's `onProgress` as files read of
+ * files known (`{phase: 'downloading', done, total}`).
+ */
+export async function assembleShapes(download, tag) {
+  const progress = download.onProgress;
   // The release's root (the pinned release's must be its recorded tree), then down to the folders: every listing
   // checked against the hash that names it.
   const top = await verifiedTree(download, tag, {sha: tag === PINNED_SHAPES_TREE.tag ? PINNED_SHAPES_TREE.tree : null});

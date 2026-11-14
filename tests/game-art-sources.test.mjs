@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import sourcesModule from '../desktop/game-art-sources.cjs';
 import { madeBytes, startGameArtServices } from './support/game-art-services.mjs';
+import { mobShapesFiles } from './support/game-art-fixture.mjs';
+import { openZip } from '../src/zip-reader.mjs';
 
 const { GameArtSources, defaultGameDirs, servicesFrom, PINNED_SHAPES } = sourcesModule;
 const key = error => error?.messageKey;
@@ -123,26 +125,69 @@ test('a download can be cancelled while the page waits for it', async t => {
   assert.deepEqual(await source.cancelSourceRead(started.token), { cancelled: false });
 });
 
-test('the shapes come from the latest release through GitHub\'s one redirect, and a redirect elsewhere is refused', async t => {
-  reset();
-  const root = await scratch(t), source = sources(root);
+/** A made-up release tree holding the test's own mob shapes, as the browser's tree test serves it. */
+const shapesRepository = () => [{ path: 'README.md', bytes: Buffer.from('made by a test') },
+  ...mobShapesFiles().map(({ name, data }) => ({ path: name.replace(/^pack\//, 'resource_pack/'), bytes: typeof data === 'string' ? Buffer.from(data) : data }))];
+
+test('the mob shapes are the files of the release\'s tree, read in the main process and handed over as one archive', async t => {
+  const tree = await startGameArtServices({ repository: shapesRepository() });
+  t.after(() => tree.close());
+  const root = await scratch(t), source = sources(root, { services: tree.origin, progressMs: 0 });
   const started = await source.beginDownload({ kind: 'shapes' });
-  assert.equal(started.version, services.tag); assert.equal(started.sha256, services.shapesSha256);
+  assert.equal(started.version, tree.tag);
   const { bytes, replies } = await readAll(source, started.token);
-  assert.ok(bytes.equals(services.shapes));
-  assert.equal(replies.at(-1).sha256, services.shapesSha256);
-  assert.deepEqual(services.requests.map(request => request.host), ['api.github.com', 'github.com', 'release-assets.githubusercontent.com']);
+  // While the archive is put together the page is told how far it is, then given the archive in chunks.
+  const progress = replies.filter(reply => !reply.bytes.byteLength && !reply.done);
+  assert.ok(progress.length > 0 && progress.every((reply, i) => !i || reply.received >= progress[i - 1].received), 'progress while it is assembled');
+  assert.equal(replies.at(-1).sha256, sha('sha256', bytes));
+  const names = (await openZip(new Uint8Array(bytes))).entries.map(entry => entry.name);
+  assert.ok(names.includes('resource_pack/entity/beast.entity.json') && names.includes('resource_pack/textures/entity/beast/brown.tga'));
+  assert.ok(!names.some(name => /README/.test(name)), 'only what the mobs need');
+  assert.ok(tree.requests.every(request => ['api.github.com', 'raw.githubusercontent.com'].includes(request.host) && request.userAgent === 'StykAnimate'),
+    JSON.stringify([...new Set(tree.requests.map(request => request.host))]));
+  // The release the store already has: one request, nothing read.
+  tree.requests.length = 0;
+  assert.deepEqual(await source.beginDownload({ kind: 'shapes', have: tree.tag }), { token: null, skipped: true, version: tree.tag });
+  assert.equal(tree.requests.length, 1);
+  await assert.rejects(source.beginDownload({ kind: 'shapes', have: '../x' }), errors('unknownDownload'));
+  // Cancelled while it is assembled, the read is gone.
+  const cancelled = await source.beginDownload({ kind: 'shapes' });
+  assert.deepEqual(await source.cancelSourceRead(cancelled.token), { cancelled: true });
+  await assert.rejects(source.readSourceChunk(cancelled.token), errors('thisReadIsNoLongerActive'));
+  // A file that is not what its listing says never reaches the page.
+  tree.state.tamper = 'resource_pack/entity/beast.entity.json';
+  const tampered = await source.beginDownload({ kind: 'shapes' });
+  await assert.rejects(readAll(source, tampered.token), errors('theDownloadDidNotMatchGitHub'));
+});
 
-  services.state.shapesRedirect = 'https://example.com/elsewhere.zip';
+test('when GitHub\'s API asks to wait, before or partway through the tree, the release\'s full archive is read instead', async t => {
+  const tree = await startGameArtServices({ repository: shapesRepository() });
+  t.after(() => tree.close());
+  const root = await scratch(t), pinnedShapes = { tag: tree.tag, size: tree.shapes.length, sha256: tree.shapesSha256 };
+  const source = sources(root, { services: tree.origin, progressMs: 0, pinnedShapes });
+  // Refused from the first request: the pinned release's archive, through GitHub's one redirect, checked against its hash.
+  tree.state.githubApi = 'limited';
+  const started = await source.beginDownload({ kind: 'shapes' });
+  assert.deepEqual([started.version, started.sha256], [tree.tag, tree.shapesSha256]);
+  const { bytes, replies } = await readAll(source, started.token);
+  assert.ok(bytes.equals(tree.shapes));
+  assert.equal(replies.at(-1).sha256, tree.shapesSha256);
+  assert.deepEqual(tree.requests.slice(-2).map(request => request.host), ['github.com', 'release-assets.githubusercontent.com']);
+  // Refused partway through the listings: the same read continues with the archive.
+  Object.assign(tree.state, { githubApi: 'ok', apiLimitAfter: 2 });
+  const partway = await source.beginDownload({ kind: 'shapes' });
+  assert.equal(partway.version, tree.tag);
+  assert.ok((await readAll(source, partway.token)).bytes.equals(tree.shapes));
+  // The archive's one redirect goes only to GitHub's asset host.
+  Object.assign(tree.state, { githubApi: 'limited', apiLimitAfter: null, shapesRedirect: 'https://example.com/elsewhere.zip' });
   await assert.rejects(source.beginDownload({ kind: 'shapes' }), errors('aRedirectWasRefused'));
-  services.state.shapesRedirect = 'http://release-assets.githubusercontent.com/x.zip';
+  tree.state.shapesRedirect = 'http://release-assets.githubusercontent.com/x.zip';
   await assert.rejects(source.beginDownload({ kind: 'shapes' }), errors('aRedirectWasRefused'));
-  assert.ok(!services.requests.some(request => request.host === 'example.com'));
-
-  // Without GitHub's API (it allows 60 requests an hour), the pinned release is asked for.
-  services.state.shapesRedirect = null; services.state.githubApi = 'limited'; services.requests.length = 0;
-  await assert.rejects(source.beginDownload({ kind: 'shapes' }), errors('theServiceDidNotAnswerAsExpected'));
-  assert.equal(services.requests.at(-1).route, `/Mojang/bedrock-samples/releases/download/${PINNED_SHAPES.tag}/bedrock-samples-${PINNED_SHAPES.tag}-full.zip`);
+  assert.ok(!tree.requests.some(request => request.host === 'example.com'));
+  // Without the pinned release's archive, the refusal says what failed.
+  tree.state.shapesRedirect = null;
+  await assert.rejects(sources(root, { services: tree.origin }).beginDownload({ kind: 'shapes' }), errors('theServiceDidNotAnswerAsExpected'));
+  assert.equal(tree.requests.at(-1).route, `/Mojang/bedrock-samples/releases/download/${PINNED_SHAPES.tag}/bedrock-samples-${PINNED_SHAPES.tag}-full.zip`);
 });
 
 test('the installed game is listed by version, newest release first, without paths, and read with its hash checked', async t => {

@@ -4,6 +4,7 @@ const { messageError } = require('./localization.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 
 // Where the game art comes from (docs/GAME-ART.md, "Desktop"): the game a person installed, a download from the game's
 // own servers, a resource pack they choose, and a player's skin by name. Everything here runs in the main process;
@@ -13,11 +14,12 @@ const { createHash, randomUUID } = require('node:crypto');
 // Only these hosts are contacted, over HTTPS, with every redirect refused except GitHub's release download, which
 // the service answers with one redirect to its fixed asset host. Every answer is size-bounded, a download that
 // stops receiving data is stopped, and a file reaches the page only after its size and hash match what the
-// service states.
+// service states (for the mob shapes, every file of the release's tree its git hash).
 const HOSTS = Object.freeze({
   meta: 'piston-meta.mojang.com',
   data: 'piston-data.mojang.com',
   githubApi: 'api.github.com',
+  raw: 'raw.githubusercontent.com',
   github: 'github.com',
   assets: ['release-assets.githubusercontent.com', 'objects.githubusercontent.com'],
   profiles: 'api.mojang.com',
@@ -29,11 +31,13 @@ const LIMITS = Object.freeze({ manifest: 4 * MiB, version: 2 * MiB, client: 128 
   profile: 16 * KiB, session: 64 * KiB, skin: 256 * KiB, versionFolders: 500 });
 const CHUNK_BYTES = 4 * MiB;
 const MAX_READS = 4;
-// The mob shapes come from Mojang's bedrock-samples, its latest release's full archive: the small one (14.6 MB) holds
-// the shapes and entity files but none of the mobs' pictures (checked on 2026-11-14), so a mob could not be drawn
-// from it. One verified request of 170 MB, which continues where it broke off, against about 1,400 raw files.
-// When GitHub's API cannot say which release is latest (it allows 60 requests an hour without signing in), this
-// release, measured on 2026-11-14, is read instead.
+// The mob shapes come from Mojang's bedrock-samples, the files of its latest release's tree that the mobs need (about
+// 4 MB in some 1,400 files, each checked against its git hash), read by the same code the browser runs
+// (src/game-art/web-shapes.mjs) and packed into one archive here. GitHub's API, which lists the tree, allows 60
+// requests an hour without signing in and the tree takes about ten; when it asks to wait, the release's full archive
+// (170 MB, one verified request that continues where it broke off) is read instead, which needs none: the small one
+// (14.6 MB) holds no mob pictures. When the API cannot say which release is latest, this release, measured on
+// 2026-11-14, is read.
 const SHAPES_REPOSITORY = 'Mojang/bedrock-samples';
 const PINNED_SHAPES = Object.freeze({ tag: 'v1.26.60.5', size: 169569258, sha256: 'd93dea9aa1fb241a3184cc9f9a074a2ff34bd1b3c00d859b09c24b4b9e4e9adf' });
 const shapesAsset = tag => `bedrock-samples-${tag}-full.zip`;
@@ -92,9 +96,11 @@ const isoDate = value => typeof value === 'string' && !Number.isNaN(Date.parse(v
 class GameArtSources {
   /**
    * `downloads` is a folder for downloads in progress (one partial file per kind, kept for resuming); `gameDirs` are
-   * the launcher folders to look in; `services` an optional loopback server standing in for every host.
+   * the launcher folders to look in; `services` an optional loopback server standing in for every host; `webRoot` the
+   * folder holding the page's `src/`, whose shapes reader the main process runs too.
    */
-  constructor({ downloads, gameDirs = [], services, fetcher = globalThis.fetch, now = Date.now, timeouts = {}, limits = {}, chunkBytes = CHUNK_BYTES, ttlMs = 5 * 60 * 1000, lookupGapMs = 1000 } = {}) {
+  constructor({ downloads, gameDirs = [], services, fetcher = globalThis.fetch, now = Date.now, timeouts = {}, limits = {}, chunkBytes = CHUNK_BYTES, ttlMs = 5 * 60 * 1000, lookupGapMs = 1000,
+    webRoot = path.join(__dirname, '..'), progressMs = 100, pinnedShapes = PINNED_SHAPES } = {}) {
     if (typeof downloads !== 'string' || !path.isAbsolute(downloads)) throw new TypeError('A downloads folder is required.');
     this.downloads = downloads;
     this.gameDirs = gameDirs.map(dir => path.resolve(dir));
@@ -106,7 +112,11 @@ class GameArtSources {
     this.chunkBytes = chunkBytes;
     this.ttlMs = ttlMs;
     this.lookupGapMs = lookupGapMs;
+    this.progressMs = progressMs;
+    this.pinnedShapes = pinnedShapes;
     this.reads = new Map();
+    this.webRoot = webRoot;
+    this.shapesCode = null;
     this.skins = new Map();
     this.lookups = Promise.resolve();
     this.lastLookup = 0;
@@ -256,10 +266,15 @@ class GameArtSources {
 
   // ---- Downloads ----
 
-  /** Starts a download: `{kind: 'client', version?}` (the latest release when no version is named) or `{kind: 'shapes'}`. */
+  /** Starts a download: `{kind: 'client', version?}` (the latest release when no version is named) or `{kind: 'shapes',
+   * have?}` (`have`: the release the store already has, which is not read again). */
   async beginDownload(options) {
     if (options?.kind === 'client') return this.beginClientDownload(options.version);
-    if (options?.kind === 'shapes') return this.beginShapesDownload();
+    if (options?.kind === 'shapes') {
+      const have = options.have ?? null;
+      if (have !== null && (typeof have !== 'string' || !/^v\d{1,4}(\.\d{1,6}){1,4}$/.test(have))) throw fail('unknownDownload');
+      return this.beginShapesDownload(have);
+    }
     throw fail('unknownDownload');
   }
 
@@ -288,19 +303,73 @@ class GameArtSources {
       const { value } = await this.fetchJSON(new URL(`https://${HOSTS.githubApi}/repos/${SHAPES_REPOSITORY}/releases/latest`), this.limits.release,
         { headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' } });
       const tag = value?.tag_name;
-      if (typeof tag !== 'string' || !/^v\d{1,4}(\.\d{1,6}){1,4}$/.test(tag)) return PINNED_SHAPES;
+      if (typeof tag !== 'string' || !/^v\d{1,4}(\.\d{1,6}){1,4}$/.test(tag)) return this.pinnedShapes;
       const asset = Array.isArray(value.assets) ? value.assets.find(item => item?.name === shapesAsset(tag)) : null;
       const digest = /^sha256:([a-f0-9]{64})$/.exec(asset?.digest ?? '')?.[1];
-      if (!digest || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > this.limits.shapes) return PINNED_SHAPES;
+      if (!digest || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > this.limits.shapes) return this.pinnedShapes;
       return { tag, size: asset.size, sha256: digest };
-    } catch { return PINNED_SHAPES; }
+    } catch { return this.pinnedShapes; }
   }
 
-  async beginShapesDownload() {
-    const release = await this.latestShapes();
+  /** The release's full archive: one verified download, continued where it broke off (the fallback, above). */
+  shapesArchive(release) {
     const url = new URL(`https://${HOSTS.github}/${SHAPES_REPOSITORY}/releases/download/${release.tag}/${shapesAsset(release.tag)}`);
-    const read = await this.beginFetch({ slot: 'shapes', url, size: release.size, expected: { sha256: release.sha256 }, redirectHosts: HOSTS.assets });
-    return { ...read, version: release.tag, sha256: release.sha256 };
+    return { slot: 'shapes', url, size: release.size, expected: { sha256: release.sha256 }, redirectHosts: HOSTS.assets };
+  }
+
+  /** The page's own shapes reader (src/game-art/web-shapes.mjs) and its downloader, loaded once. */
+  shapesReader() {
+    this.shapesCode ??= Promise.all(['web-shapes.mjs', 'web-download.mjs'].map(name => import(pathToFileURL(path.join(this.webRoot, 'src', 'game-art', name)).href)))
+      .then(([shapes, download]) => ({ ...shapes, Downloader: download.Downloader }));
+    return this.shapesCode;
+  }
+
+  /**
+   * Starts reading the mob shapes: the latest release's tag first (one request), then, unless it is `have`, the files
+   * the mobs need, read in the background and packed into one archive in memory, which the page then reads in chunks.
+   * Until it is whole, `readSourceChunk` answers with the progress alone (files read of files known), so the page
+   * reads the source as it reads any other. Answers `{skipped: true, version}` for `have`.
+   */
+  async beginShapesDownload(have = null) {
+    for (const job of [...this.reads.values()]) if (job.slot === 'shapes') await this.cancelSourceRead(job.token);
+    if (this.reads.size >= MAX_READS) throw fail('tooManyReadsAreActive');
+    const { Downloader, latestShapesTag, assembleShapes } = await this.shapesReader();
+    const job = { mode: 'assembling', slot: 'shapes', size: 0, total: 0, received: 0, complete: false, expected: {}, controller: new AbortController() };
+    const download = new Downloader({ fetcher: this.fetcher, services: this.services, signal: job.controller.signal, timeouts: this.timeouts, headers: { 'user-agent': 'StykAnimate' },
+      onProgress: ({ done, total }) => { if (job.mode === 'assembling') { job.received = done; job.total = total; this.wake(job); } } });
+    let tag;
+    try { tag = await latestShapesTag(download, { signal: job.controller.signal }); }
+    catch (error) {
+      if (!asksToWait(error)) throw error;
+      // GitHub's API asks to wait: the pinned release's archive needs none of it.
+      const pinned = this.pinnedShapes, read = await this.beginFetch(this.shapesArchive(pinned));
+      return { ...read, version: pinned.tag, sha256: pinned.sha256 };
+    }
+    if (have && have === tag) return { token: null, skipped: true, version: tag };
+    const read = this.register(job);
+    void this.assemble(job, download, tag, assembleShapes);
+    return { ...read, resumedFrom: 0, version: tag, sha256: null };
+  }
+
+  /** Packs the release's files into one archive for the page, or, when GitHub's API asks to wait partway, continues
+   * the same read with the pinned release's full archive (a newer release's archive has no hash the app knows). */
+  async assemble(job, download, tag, assembleShapes) {
+    const pinned = this.pinnedShapes;
+    try {
+      const result = await assembleShapes(download, tag);
+      if (job.cancelled) return;
+      job.data = Buffer.from(result.bytes);
+      Object.assign(job, { mode: 'memory', size: job.data.length, total: job.data.length, received: job.data.length, sha256: hash('sha256', job.data), complete: true });
+    } catch (error) {
+      if (job.cancelled) return;
+      if (asksToWait(error) && tag === pinned.tag) {
+        try {
+          Object.assign(job, { mode: 'download', size: pinned.size, total: pinned.size, received: 0 });
+          await this.fetchInto(job, this.shapesArchive(pinned));
+          return;
+        } catch (fallback) { job.failure = fallback; }
+      } else job.failure = error;
+    } finally { this.wake(job); }
   }
 
   /**
@@ -308,9 +377,22 @@ class GameArtSources {
    * wait for the bytes. A partial file left by an earlier attempt at the same file is continued from where it
    * stopped when the server allows it.
    */
-  async beginFetch({ slot, url, size, expected, redirectHosts = null }) {
-    for (const job of [...this.reads.values()]) if (job.slot === slot) await this.cancelSourceRead(job.token);
+  async beginFetch(request) {
+    for (const job of [...this.reads.values()]) if (job.slot === request.slot) await this.cancelSourceRead(job.token);
     if (this.reads.size >= MAX_READS) throw fail('tooManyReadsAreActive');
+    const job = { mode: 'download', slot: request.slot, size: request.size, received: 0, complete: false, controller: new AbortController() };
+    try { await this.fetchInto(job, request); }
+    catch (error) {
+      this.reads.delete(job.token);
+      job.controller.abort();
+      await job.handle?.close().catch(() => {});
+      throw error;
+    }
+    return { token: job.token, size: request.size, maxChunkBytes: this.chunkBytes, resumedFrom: job.resumedFrom };
+  }
+
+  /** Downloads into `job` (registered now if it is not yet), continuing a partial file of the same download. */
+  async fetchInto(job, { slot, url, size, expected, redirectHosts = null }) {
     await fs.mkdir(this.downloads, { recursive: true });
     const part = path.join(this.downloads, `${slot}.part`), metaFile = path.join(this.downloads, `${slot}.json`);
     const identity = JSON.stringify({ size, expected });
@@ -333,32 +415,26 @@ class GameArtSources {
       await fs.writeFile(metaFile, identity);
     }
     const handle = await fs.open(part, have ? 'r+' : 'w+');
-    const job = { mode: 'download', slot, part, metaFile, handle, size, received: have, complete: false, expected, hashers, controller: new AbortController() };
-    try {
-      if (have < size) {
-        const { response, final } = await this.open(url, { redirectHosts, controller: job.controller, headers: have ? { range: `bytes=${have}-` } : {} });
-        const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') ?? '');
-        if (have && response.status === 206 && range && Number(range[1]) === have && Number(range[3]) === size) { /* continued */ }
-        else if (response.status === 200) {
-          if (have) { have = 0; job.received = 0; await handle.truncate(0); for (const name of Object.keys(hashers)) hashers[name] = createHash(name); }
-        } else {
-          await response.body?.cancel().catch(() => {});
-          throw fail('theServiceDidNotAnswerAsExpected', { host: final.hostname });
-        }
-        if (Number(response.headers.get('content-length')) > size - have) { await response.body?.cancel().catch(() => {}); throw fail('theServiceSentMoreThanExpected', { host: final.hostname }); }
-        job.host = final.hostname;
-        this.register(job);
-        void this.pump(job, response);
+    Object.assign(job, { mode: 'download', slot, part, metaFile, handle, size, received: have, complete: false, expected, hashers, resumedFrom: have });
+    const enlist = () => { if (!job.token) this.register(job); };
+    if (have < size) {
+      const { response, final } = await this.open(url, { redirectHosts, controller: job.controller, headers: have ? { range: `bytes=${have}-` } : {} });
+      const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') ?? '');
+      if (have && response.status === 206 && range && Number(range[1]) === have && Number(range[3]) === size) { /* continued */ }
+      else if (response.status === 200) {
+        if (have) { have = 0; job.received = 0; await handle.truncate(0); for (const name of Object.keys(hashers)) hashers[name] = createHash(name); }
       } else {
-        this.register(job);
-        await this.verify(job);
+        await response.body?.cancel().catch(() => {});
+        throw fail('theServiceDidNotAnswerAsExpected', { host: final.hostname });
       }
-      return { token: job.token, size, maxChunkBytes: this.chunkBytes, resumedFrom: have };
-    } catch (error) {
-      this.reads.delete(job.token);
-      job.controller.abort();
-      await handle.close().catch(() => {});
-      throw error;
+      if (Number(response.headers.get('content-length')) > size - have) { await response.body?.cancel().catch(() => {}); throw fail('theServiceSentMoreThanExpected', { host: final.hostname }); }
+      job.host = final.hostname;
+      enlist();
+      job.resumedFrom = have;
+      void this.pump(job, response);
+    } else {
+      enlist();
+      await this.verify(job);
     }
   }
 
@@ -418,6 +494,19 @@ class GameArtSources {
     clearTimeout(job.timer);
     job.idle = new Promise(resolve => { job.resolveIdle = resolve; });
     try {
+      // A source still being assembled answers with how far it is, at most every `progressMs`.
+      if (job.mode === 'assembling') {
+        const seen = job.received;
+        while (!job.failure && !job.cancelled && job.mode === 'assembling' && job.received === seen) await new Promise(resolve => job.waiters.push(resolve));
+        if (job.cancelled) throw fail('theDownloadWasCancelled');
+        if (job.failure) throw job.failure;
+        if (job.mode === 'assembling') {
+          const wait = (job.lastProgress ?? 0) + this.progressMs - Date.now();
+          if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+          job.lastProgress = Date.now();
+          return { bytes: new ArrayBuffer(0), done: false, read: 0, total: job.total, received: job.received };
+        }
+      }
       const count = Math.min(this.chunkBytes, job.size - job.position);
       const last = job.position + count === job.size;
       while (!job.failure && !job.cancelled && (job.received < job.position + count || (last && !job.complete)))
@@ -425,7 +514,8 @@ class GameArtSources {
       if (job.cancelled) throw fail('theDownloadWasCancelled');
       if (job.failure) throw job.failure;
       const bytes = Buffer.allocUnsafe(count);
-      let offset = 0;
+      if (job.mode === 'memory') job.data.copy(bytes, 0, job.position, job.position + count);
+      let offset = job.mode === 'memory' ? count : 0;
       while (offset < count) {
         const { bytesRead } = await job.handle.read(bytes, offset, count - offset, job.position + offset);
         if (!bytesRead) throw fail('theFileChangedWhileItWasRead');
@@ -468,6 +558,7 @@ class GameArtSources {
     job.controller?.abort();
     await job.handle?.close().catch(() => {});
     job.handle = null;
+    job.data = null;
     // A download the page has read to the end is not kept: the store holds what was unpacked from it.
     if (job.mode === 'download' && handedOver) {
       await fs.rm(job.part, { force: true }).catch(() => {});
@@ -540,5 +631,7 @@ class GameArtSources {
     for (const token of [...this.reads.keys()]) await this.cancelSourceRead(token).catch(() => {});
   }
 }
+
+const asksToWait = error => error?.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait';
 
 module.exports = { GameArtSources, defaultGameDirs, servicesFrom, HOSTS, PINNED_SHAPES, LIMITS };

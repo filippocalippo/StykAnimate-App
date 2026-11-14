@@ -4,7 +4,8 @@
 // game, reads it, downloads the client and the shapes, opens a resource pack, looks up a skin, and writes, orders,
 // reads and removes packs, all through window.stykDesktop; the window itself still cannot reach the network. Then the
 // page's game art service (src/game-art/service.mjs) connects the downloaded client from start to finish, and its mobs
-// with it: the stand-in serves a made-up client archive and a made-up mob shapes archive, the worker unpacks them,
+// with it: the stand-in serves a made-up client archive and a made-up release tree of mob shapes, which the main process
+// reads file by file and hands over as one archive, the worker unpacks them,
 // the packs land in the scratch store, and a mob and a player come out as characters.
 // Nothing of the game is used and nothing leaves the machine.
 import { _electron as electron } from '../tests/support/playwright.mjs';
@@ -14,7 +15,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { madeBytes, startGameArtServices } from '../tests/support/game-art-services.mjs';
 import { buildZip } from '../tests/support/zip-fixture.mjs';
-import { COLORS, MOB_COLORS, javaGameFiles, mobShapes } from '../tests/support/game-art-fixture.mjs';
+import { COLORS, MOB_COLORS, javaGameFiles, mobShapes, mobShapesFiles } from '../tests/support/game-art-fixture.mjs';
 
 const root = process.cwd();
 const run = path.join(root, 'artifacts', `game-art-${Date.now()}`);
@@ -34,7 +35,9 @@ await writeFile(packFile, packBytes);
 
 // The client is a made-up archive of the game's layout, stored with a few MB of padding so it arrives in several chunks.
 const clientArchive = buildZip([...javaGameFiles(), { name: 'padding.bin', data: madeBytes(5 * 1024 * 1024 + 123, 7), method: 'store' }]);
-const services = await startGameArtServices({ client: clientArchive, shapes: mobShapes() });
+// The mob shapes: the same made-up files as a release's tree, and as its archive (read only when GitHub's API asks to wait).
+const repository = mobShapesFiles().map(({ name, data }) => ({ path: name.replace(/^pack\//, 'resource_pack/'), bytes: typeof data === 'string' ? Buffer.from(data) : data }));
+const services = await startGameArtServices({ client: clientArchive, shapes: mobShapes(), repository });
 const checks = [], errors = [], check = (name, value = true) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
 let app, page;
 try {
@@ -75,8 +78,12 @@ try {
   check('the client downloads through the main process and arrives whole', client.version === '9.1' && client.size === services.client.length && client.hex === services.clientSha256 && client.chunks > 1);
   check('each chunk says how much has arrived', client.progress.every((received, i) => received >= Math.min(client.size, (i + 1) * 4 * 1024 * 1024)));
   const shapes = await page.evaluate(async () => { const read = await window.stykDesktop.beginDownload({ kind: 'shapes' }); return { version: read.version, ...await window.__gameArtRead(read.token, read.size) }; });
-  check('the shapes download through GitHub\'s redirect and arrive whole', shapes.version === services.tag && shapes.hex === services.shapesSha256);
-  check('the page asked only the stand-in hosts it is allowed', services.requests.every(request => ['piston-meta.mojang.com', 'piston-data.mojang.com', 'api.github.com', 'github.com', 'release-assets.githubusercontent.com'].includes(request.host)));
+  check('the shapes are read from the release\'s tree in the main process and arrive as one archive with its hash', shapes.version === services.tag && shapes.size > 0 && shapes.hex === shapes.reported);
+  check('while the archive is assembled the page is told how far it is', shapes.chunks > 1);
+  check('the shapes came from GitHub\'s API and raw files only', services.requests.filter(request => /github/.test(request.host)).every(request => ['api.github.com', 'raw.githubusercontent.com'].includes(request.host)));
+  check('the page asked only the stand-in hosts it is allowed', services.requests.every(request => ['piston-meta.mojang.com', 'piston-data.mojang.com', 'api.github.com', 'raw.githubusercontent.com', 'github.com', 'release-assets.githubusercontent.com'].includes(request.host)));
+  const skippedShapes = await page.evaluate(tag => window.stykDesktop.beginDownload({ kind: 'shapes', have: tag }), services.tag);
+  check('the release the store has is not read again', skippedShapes.skipped === true && skippedShapes.token === null);
   const wrong = await page.evaluate(async () => { const read = await window.stykDesktop.beginDownload({ kind: 'client', version: '9.0-wrong' }); return window.__failure(window.__gameArtRead(read.token, read.size)); });
   check('a download that does not match its hash is refused with a message', /did not match/.test(wrong));
 
