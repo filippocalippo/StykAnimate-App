@@ -182,6 +182,7 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
 
   const partOf = new Map(parts.map(part => [part.bone, part]));
   layDownBodies(parts, partOf, warn);
+  joinSegments(parts, partOf, warn);
   // 3. Second layers: an overlay a little inflated over a cube of the same box, on the same bone or on a child bone
   //    that only holds overlays (the game's hat, jacket and sleeves), becomes `layer: 1` at the size under it.
   for (const part of parts) markLayers(part.cubes, part.cubes);
@@ -413,6 +414,30 @@ function layDownBodies(parts, partOf, warn) {
     if (!front || (!back && below < 2)) continue;
     part.cubes = part.cubes.map(other => foldRotation(other, gameRotation([90, 0, 0]), part.pivot));
     warn('laidDown', {bone: part.name});
+  }
+}
+
+/** A chain of segments (a cat's tail) whose first segment the game lays in its code: the segment's box hangs from
+ * its pivot, while its one child hangs a segment's length away from that pivot, outside the box, in the plane the
+ * segment turns in (about X). Drawn as stored, the child floats away from it. The segment's boxes are turned about X
+ * at its pivot until its far end meets the child (`joined`), as `layDownBodies` turns a body; the children stay
+ * where the file puts them. */
+function joinSegments(parts, partOf, warn) {
+  for (const part of parts) {
+    if (part.bone.children.length !== 1 || !part.cubes.length || part.cubes.some(cube => cube.rotation) || !isZero(part.rest)) continue;
+    const child = partOf.get(part.bone.children[0]);
+    const lo = [0, 1, 2].map(i => Math.min(...part.cubes.map(cube => cube.origin[i])));
+    const hi = [0, 1, 2].map(i => Math.max(...part.cubes.map(cube => cube.origin[i] + cube.size[i])));
+    const length = hi[1] - lo[1];
+    // A thin segment hanging from its pivot: the pivot at its top, its length along Y.
+    if (!(length > hi[0] - lo[0] && length > hi[2] - lo[2]) || Math.abs(hi[1] - part.pivot[1]) > 0.5) continue;
+    const [dx, dy, dz] = child.pivot.map((n, i) => n - part.pivot[i]);
+    const inside = child.pivot.every((n, i) => n >= lo[i] - 0.5 && n <= hi[i] + 0.5);
+    if (inside || Math.abs(dx) > 0.5 || Math.abs(Math.hypot(dy, dz) - length) > 0.5) continue;
+    // The turn about X that carries the segment's downward length onto the child's pivot.
+    const angle = Math.atan2(dz, -dy) * 180 / Math.PI;
+    part.cubes = part.cubes.map(cube => foldRotation(cube, [-angle, 0, 0], part.pivot));
+    warn('joined', {bone: part.name});
   }
 }
 

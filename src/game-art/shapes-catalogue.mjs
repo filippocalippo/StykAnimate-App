@@ -9,6 +9,7 @@
 
 import {evaluate, truthy, isReference, namesIn, MolangError} from './shapes-molang.mjs';
 import {resolveGeometry, geometryToBoxModel, ShapeError} from './shapes.mjs';
+import {assembledShape} from './shapes-poses.mjs';
 import {displayName as catalogName, parseHex} from './catalog.mjs';
 import {over, scaleNearest, tinted} from './pictures.mjs';
 
@@ -241,13 +242,15 @@ export function mobLook(mob, context, selection = {}, {steps = 8} = {}) {
     try { overlays.push({...overlay, resolved: resolveGeometry(context.geometries, overlay.geometry)}); }
     catch (error) { if (!(error instanceof ShapeError)) throw error; warnings.push({code: 'overlayLeftOut', geometry: overlay.geometry, reason: error.code}); }
   }
-  const {resolved, pictures} = mergeOverlays(resolveGeometry(context.geometries, look.geometry), overlays);
+  const merged = mergeOverlays(resolveGeometry(context.geometries, look.geometry), overlays), pictures = merged.pictures;
   pictures[0].layers = look.layers;
+  // A shape the game assembles in its code is put together by hand, with a rest pose of its own.
+  const assembled = assembledShape(merged.resolved), resolved = assembled ?? merged.resolved;
   for (const region of pictures) {
     const tints = tintsOf(mob, region.layers, selection);
     if (tints.some(Boolean)) region.tints = tints;
   }
-  const pose = restPose(mob, context, selection, resolved);
+  const pose = assembled ? {bones: new Map(), warnings: [{code: 'assembled', geometry: look.geometry}]} : restPose(mob, context, selection, resolved);
   const converted = geometryToBoxModel(resolved, {name: mob.name, steps, pose: pose.bones, hidden: bone => !visible(look.visibility, bone)});
   return {key: mob.key, name: mob.name, selection, geometry: look.geometry, pictures, model: converted.model, warnings: [...warnings, ...pose.warnings, ...converted.warnings]};
 }

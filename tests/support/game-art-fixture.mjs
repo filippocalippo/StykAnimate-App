@@ -148,3 +148,56 @@ export const bedrockPack = () => buildZip([
   {name: 'textures/items/ruby_sword.png', data: solid(COLORS.sword)},
   {name: 'textures/ui/heart.png', data: solid(COLORS.heart, 9, 9)},
 ]);
+
+/** The colours of the made-up mob below, so a test can say which picture a character wears. */
+export const MOB_COLORS = Object.freeze({grey: [120, 120, 120, 255], brown: [130, 80, 40, 255], strap: [200, 200, 200, 255], buckle: [250, 220, 40, 8]});
+
+/** The files of a made-up mob shapes archive, laid out as a Bedrock resource pack inside a folder of its own (as the
+ * game's sample release keeps `resource_pack/`): one mob, "Beast", with two coats (one a TGA), a baby, a saddle and a
+ * strap of dyeable leather drawn over its coat by a second render controller, a leg its animation stands at 30°, and
+ * a projectile that is not a mob. Nothing here comes from the game. */
+export function mobShapesFiles() {
+  const P = 'pack/';
+  const geometry = (identifier, bones, size = [64, 32]) => json({format_version: '1.12.0', 'minecraft:geometry': [{description: {identifier, texture_width: size[0], texture_height: size[1]}, bones}]});
+  return [
+    {name: `${P}manifest.json`, data: json({format_version: 2, header: {name: 'Test shapes', version: [9, 8, 7]}})},
+    {name: `${P}models/entity/beast.geo.json`, data: geometry('geometry.test_beast', [
+      {name: 'body', pivot: [0, 6, 0], cubes: [{origin: [-4, 6, -6], size: [8, 6, 12], uv: [0, 0]}]},
+      {name: 'head', parent: 'body', pivot: [0, 10, -6], cubes: [{origin: [-3, 8, -12], size: [6, 6, 6], uv: [40, 0]}]},
+      {name: 'leg', parent: 'body', pivot: [0, 6, 0], cubes: [{origin: [-1, 0, -1], size: [2, 6, 2], uv: [0, 20]}]},
+      {name: 'saddle', parent: 'body', pivot: [0, 12, 0], cubes: [{origin: [-4, 12, -3], size: [8, 1, 6], uv: [16, 20]}]},
+    ])},
+    {name: `${P}models/entity/beast_baby.geo.json`, data: geometry('geometry.test_beast_baby', [{name: 'body', pivot: [0, 3, 0], cubes: [{origin: [-2, 3, -3], size: [4, 3, 6], uv: [0, 0]}]}])},
+    {name: `${P}models/entity/dart.geo.json`, data: geometry('geometry.test_dart', [{name: 'shaft', pivot: [0, 0, 0], cubes: [{origin: [-1, 0, -4], size: [2, 2, 8], uv: [0, 0]}]}], [32, 32])},
+    {name: `${P}entity/beast.entity.json`, data: `{
+      // Comments and trailing commas, as the game's files have them.
+      "format_version": "1.10.0",
+      "minecraft:client_entity": {"description": {
+        "identifier": "test:beast", "min_engine_version": "1.8.0", "spawn_egg": {"base_color": "#000000"},
+        "textures": {"grey": "textures/entity/beast/grey", "brown": "textures/entity/beast/brown", "baby": "textures/entity/beast/baby", "armor_leather": "textures/entity/beast/strap"},
+        "geometry": {"default": "geometry.test_beast", "baby": "geometry.test_beast_baby"},
+        "animations": {"stand": "animation.test_beast.stand"},
+        "scripts": {"animate": ["stand"]},
+        "render_controllers": ["controller.render.test_beast", {"controller.render.test_beast_strap": "!query.is_baby"}],
+      }}
+    }`},
+    {name: `${P}entity/dart.entity.json`, data: json({format_version: '1.10.0', 'minecraft:client_entity': {description: {identifier: 'test:dart',
+      textures: {default: 'textures/entity/beast/grey'}, geometry: {default: 'geometry.test_dart'}, render_controllers: ['controller.render.test_dart']}}})},
+    {name: `${P}render_controllers/beast.render_controllers.json`, data: json({format_version: '1.8.0', render_controllers: {
+      'controller.render.test_beast': {arrays: {textures: {'Array.coats': ['Texture.grey', 'Texture.brown']}},
+        geometry: 'query.is_baby ? Geometry.baby : Geometry.default', textures: ['query.is_baby ? Texture.baby : Array.coats[query.variant]'],
+        part_visibility: [{saddle: 'query.is_saddled'}]},
+      'controller.render.test_beast_strap': {geometry: 'Geometry.default', textures: ['Texture.armor_leather']},
+      'controller.render.test_dart': {geometry: 'Geometry.default', textures: ['Texture.default']},
+    }})},
+    {name: `${P}animations/beast.animation.json`, data: json({format_version: '1.8.0', animations: {'animation.test_beast.stand': {loop: true, bones: {leg: {rotation: [30, 0, 0]}}}}})},
+    {name: `${P}animation_controllers/none.json`, data: json({format_version: '1.10.0', animation_controllers: {}})},
+    {name: `${P}textures/entity/beast/grey.png`, data: solid(MOB_COLORS.grey, 64, 32)},
+    {name: `${P}textures/entity/beast/brown.tga`, data: writeTGA({width: 64, height: 32, type: 10, color: () => MOB_COLORS.brown})},
+    {name: `${P}textures/entity/beast/baby.png`, data: solid([180, 180, 180, 255], 32, 16)},
+    // Leather the game dyes: alpha 255 marks what takes the colour, an alpha of 16 or less what keeps its own.
+    {name: `${P}textures/entity/beast/strap.png`, data: rgbaPNG(64, 32, (x, y) => y < 4 ? (x < 32 ? MOB_COLORS.strap : MOB_COLORS.buckle) : [0, 0, 0, 0])},
+    {name: `${P}textures/entity/beast/unused.texture_set.json`, data: json({format_version: '1.16.100'})},
+  ];
+}
+export const mobShapes = () => buildZip(mobShapesFiles());
