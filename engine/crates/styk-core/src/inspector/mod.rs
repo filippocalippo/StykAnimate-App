@@ -18,6 +18,9 @@
 //! [`crate::facts`]; until they land the panel is pending (its last model, values cleared and controls disabled), and
 //! a fact is shown only under its complete current key.
 
+/// The Background dialog (`background-style`).
+#[cfg(feature = "engine")]
+pub mod background;
 #[cfg(feature = "engine")]
 pub mod contexts;
 #[cfg(feature = "engine")]
@@ -131,6 +134,9 @@ pub enum Event {
     Paint(PaintEvent),
     /// The layer move's Cancel ([`Panel::layer_move`]).
     CancelLayerMove,
+    /// The Background dialog's ([`Panel::background`]).
+    #[cfg(feature = "engine")]
+    Background(background::Event),
 }
 
 /// The figures' move to another layer while it runs on the session's worker, as its progress dialog shows it (today's
@@ -405,6 +411,10 @@ pub struct Panel {
     pub builds: u64,
     /// Build's whole-branch scope: a part's colour and draw order edits reach its descendants (`builderStyleTargets`).
     branch_scope: bool,
+    /// The section memory's version and the setting's value as last taken or saved ([`Panel::sync_memory`]).
+    memory_seen: Option<(u64, Value)>,
+    /// The Background dialog, while it is open.
+    background: Option<background::Dialog>,
 }
 
 /// A refusal of the documents host as the person reads it.
@@ -447,6 +457,34 @@ impl Panel {
 
     pub fn memory(&self) -> &SectionMemory {
         &self.memory
+    }
+
+    /// Keeps the open sections and the saved `inspectorSections` setting together (today's `inspectorSections`): the
+    /// setting's value is taken when it changed by itself (its load at start), and after a person toggled a section the
+    /// value to save comes back.
+    pub fn sync_memory(&mut self, saved: &Value) -> Option<Value> {
+        let version = self.memory.version();
+        match &self.memory_seen {
+            Some((seen, value)) if *seen == version && value == saved => None,
+            Some((seen, _)) if *seen != version => {
+                let mut kinds = Obj::new();
+                for (kind, open) in self.memory.saved() {
+                    kinds.set(kind, Value::array(open.iter().map(|id| Value::str(id)).collect()));
+                }
+                let value = Value::object(kinds);
+                self.memory_seen = Some((version, value.clone()));
+                Some(value)
+            }
+            _ => {
+                let lists = saved.as_obj().map(|kinds| kinds.iter().map(|(kind, open)| {
+                    (kind.to_string(), open.elements().map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()).unwrap_or_default())
+                }).collect::<Vec<(String, Vec<String>)>>()).unwrap_or_default();
+                self.memory = SectionMemory::from_saved(lists);
+                self.memory_seen = Some((self.memory.version(), saved.clone()));
+                self.bump();
+                None
+            }
+        }
     }
 
     /// The current view model (as of the last [`Panel::refresh`]).
@@ -805,6 +843,7 @@ impl Panel {
     /// never evaluates, converts or measures (D7): until the frame on show and the views are ready the model is the
     /// pending copy of the last one.
     pub fn refresh(&mut self, documents: &mut Documents, view: &ViewState, facts: Option<&mut Facts>, source: Option<Arc<dyn FrameDocument>>, session: &mut Session) {
+        self.sync_background(documents);
         let active = documents.active().map(|document| document.id());
         // A field whose gesture belongs to a document that is no longer active (a switch that bypassed the lifecycle, a
         // closed tab) is abandoned on its own document before anything is deferred.
@@ -1083,6 +1122,7 @@ impl Panel {
             Event::Rename(event) => self.rename_event(documents, session, presentation, id, event, &mut effects),
             Event::Text(key, event) => self.text_event(documents, session, id, key, event, &mut effects),
             Event::ChooseStep(..) => {}
+            Event::Background(event) => self.background_event(documents, session, presentation, event),
         }
         effects
     }

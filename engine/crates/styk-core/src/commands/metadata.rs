@@ -45,6 +45,8 @@ pub enum Owner {
     Settings,
     /// Movieclips: making one through its dialog, Extend, Break apart, Bake, Export.
     Movieclip,
+    /// The Properties panel's own dialogs (the Background dialog).
+    Properties,
     NotYet,
     #[cfg(feature = "devtools")]
     Developer,
@@ -55,7 +57,7 @@ impl Owner {
     pub const ALL: &'static [Self] = &[
         Self::History, Self::Selection, Self::Camera, Self::ViewState, Self::Files, Self::Timeline, Self::Vfx, Self::Dock,
         Self::Focus, Self::Library, Self::Menu, Self::Shell, Self::Lifecycle, Self::Text, Self::Export, Self::Import,
-        Self::Share, Self::Figures, Self::MotionPaths, Self::Rig, Self::DrawSelection, Self::Home, Self::Settings, Self::Movieclip, Self::NotYet,
+        Self::Share, Self::Figures, Self::MotionPaths, Self::Rig, Self::DrawSelection, Self::Home, Self::Settings, Self::Movieclip, Self::Properties, Self::NotYet,
         #[cfg(feature = "devtools")]
         Self::Developer,
     ];

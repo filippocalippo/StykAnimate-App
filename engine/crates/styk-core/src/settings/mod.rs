@@ -77,6 +77,7 @@ settings! {
     CanvasGrid => ("canvasGrid", "values"), CanvasGuideVertical => ("canvasGuideVertical", "values"), CanvasGuideHorizontal => ("canvasGuideHorizontal", "values"),
     CanvasGuidesLocked => ("canvasGuidesLocked", "values"), CanvasGridSpacing => ("canvasGridSpacing", "values"), CanvasGridOpacity => ("canvasGridOpacity", "values"),
     CanvasGuideX => ("canvasGuideX", "values"), CanvasGuideY => ("canvasGuideY", "values"),
+    InspectorSections => ("inspectorSections", "view"),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -291,6 +292,8 @@ pub enum Schema {
     Color(&'static str),
     /// A language of the catalogue (`i18n::locales`).
     Language,
+    /// Names to lists of names (`{figure: ["appearance"]}`): the Properties sections a person opened, per kind.
+    Lists,
 }
 
 impl Schema {
@@ -302,6 +305,7 @@ impl Schema {
             Schema::Number { default, .. } => Value::Num(default),
             Schema::Color(default) => string(default),
             Schema::Language => string("en"),
+            Schema::Lists => Value::object(Obj::new()),
         }
     }
 
@@ -314,6 +318,15 @@ impl Schema {
             Schema::Number { min, max, step, .. } => value.as_f64().filter(|n| n.is_finite()).map(|n| Value::Num(((n.clamp(min, max) - min) / step).round() * step + min)),
             Schema::Color(_) => value.as_str().filter(|text| text.len() == 7 && text.starts_with('#') && text[1..].chars().all(|c| c.is_ascii_hexdigit())).map(|text| string(&text.to_ascii_lowercase())),
             Schema::Language => value.as_str().filter(|id| crate::i18n::locales().iter().any(|(locale, _)| locale == id)).map(string),
+            Schema::Lists => value.as_obj().map(|names| {
+                let mut kept = Obj::new();
+                for (name, list) in names.iter() {
+                    if let Some(items) = list.elements() {
+                        kept.set(name, Value::array(items.iter().filter(|item| item.as_str().is_some()).collect()));
+                    }
+                }
+                Value::object(kept)
+            }),
         }
     }
 }
@@ -344,6 +357,7 @@ pub fn schema(id: SettingId) -> Schema {
         HandleSize => Schema::Number { min: 3.0, max: 10.0, step: 1.0, default: 5.0 },
         BuilderCanvasColor => Schema::Color("#ffffff"),
         AutosaveSeconds => Schema::Number { min: 0.0, max: 600.0, step: 0.5, default: 2.5 },
+        InspectorSections => Schema::Lists,
     }
 }
 

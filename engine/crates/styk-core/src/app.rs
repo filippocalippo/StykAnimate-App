@@ -731,6 +731,8 @@ impl Core {
         self.library.refresh(&cx, selection, seeking);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
         self.sync_movieclip_section();
+        let mut saved_sections = None;
+        if let Some(value) = self.inspector.sync_memory(&self.settings.value(crate::settings::SettingId::InspectorSections)) { saved_sections = Some(value); }
         self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
         // Build follows the document: a replaced one ends the session, a create session adopts its first figure.
         drop(self.builder.sync(&self.documents));
@@ -746,6 +748,8 @@ impl Core {
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         effects.extend(self.refresh_color_picker());
         self.sync_palettes();
+        // The Properties sections a person opened or closed are saved (`inspectorSections`).
+        if let Some(value) = saved_sections { effects.extend(self.settings_event(crate::settings::Event::Set { id: crate::settings::SettingId::InspectorSections, value, now: self.now })); }
         effects.extend(self.library.take_view_effects());
         effects
     }

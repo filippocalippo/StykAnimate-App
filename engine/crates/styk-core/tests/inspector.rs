@@ -724,3 +724,90 @@ fn a_width_edit_reaches_builds_whole_branch_or_the_parts_chosen_together_in_one_
     assert_eq!((width(&mut core, 3), width(&mut core, 4)), (9.0, 9.0));
     assert_eq!(width(&mut core, 5), last, "the part not chosen keeps its width");
 }
+
+/// The titled sections a person opens are saved as today's `inspectorSections` setting, per kind, and a core whose
+/// settings hold them opens them again.
+#[test]
+fn open_sections_are_saved_in_the_inspector_sections_setting_and_come_back() {
+    use styk_core::settings::{Event as Settings, SettingId};
+    let mut core = core_with(STARTUP);
+    let kind = model(&core).kind.id();
+    let section = model(&core).sections.iter().find(|section| section.place == Place::Titled && !section.open).map(|section| section.id).expect("a closed titled section");
+    core.dispatch(Command::Inspector(Event::Section { id: section, open: true }));
+    testing::settle_facts(&mut core).unwrap();
+    assert!(model(&core).section(section).unwrap().open);
+    let saved = core.settings().value(SettingId::InspectorSections);
+    let listed = saved.get(kind).and_then(Value::elements).map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default();
+    assert_eq!(listed, [section.to_string()], "{}", json::to_string(&saved));
+    let mut other = core_with(STARTUP);
+    assert!(!model(&other).section(section).unwrap().open);
+    other.dispatch(Command::Settings(Settings::Set { id: SettingId::InspectorSections, value: saved, now: 0 }));
+    testing::settle_facts(&mut other).unwrap();
+    assert!(model(&other).section(section).unwrap().open, "the saved memory opens it");
+    // Closing it is saved too.
+    other.dispatch(Command::Inspector(Event::Section { id: section, open: false }));
+    testing::settle_facts(&mut other).unwrap();
+    assert_eq!(other.settings().value(SettingId::InspectorSections).get(kind).and_then(Value::elements).map_or(0, |ids| ids.len()), 0);
+}
+
+/// The Background dialog (`background-style`, today's `background-dialog.mjs`): the library with its search, Use selected,
+/// Rename and Apply fill, one entry each, and a document changed under it refused.
+#[test]
+fn the_background_dialog_uses_renames_and_makes_backgrounds_one_entry_each() {
+    use styk_core::inspector::background::{Event as Background, Fill};
+    use styk_core::inspector::paint::{PaintSpec, PaintType, Stop};
+    const SKY: &[u8] = include_bytes!("../../../tests/edit/clip-capture-active-layer-native.document.json");
+    fn send(core: &mut Core, event: Background) {
+        core.dispatch(Command::Inspector(Event::Background(event)));
+        testing::settle_facts(core).unwrap();
+    }
+    fn names(core: &Core) -> Vec<String> {
+        core.inspector().background().map(|dialog| dialog.choices.iter().map(|choice| styk_core::i18n::Presentation::english().label(&choice.name)).collect()).unwrap_or_default()
+    }
+    fn library(core: &Core) -> Vec<(f64, String)> {
+        core.documents.active().unwrap().records().unwrap().get("backgrounds").and_then(Value::elements).map(|list| list.iter().map(|bg| (bg.get("background_id").and_then(Value::as_f64).unwrap_or(0.0), bg.get("name").and_then(Value::as_str).unwrap_or("").to_string())).collect()).unwrap_or_default()
+    }
+    let shown = |core: &Core| core.documents.active().unwrap().frame_records_ready().and_then(|frame| frame.get("background_id").and_then(Value::as_f64));
+    let mut core = core_with(SKY);
+    let effects = run(&mut core, CommandId::BackgroundStyle);
+    assert!(!effects.contains(&Effect::NotAvailable(CommandId::BackgroundStyle)), "{effects:?}");
+    let dialog = core.inspector().background().cloned().expect("the dialog opens");
+    assert_eq!((dialog.selected, dialog.can_rename, dialog.fill, dialog.name.as_str()), (1, true, Fill::Solid, "Sky"), "on the frame's background");
+    assert_eq!(names(&core), ["White", "Sky", "Night"]);
+    send(&mut core, Background::Search("zz".into()));
+    assert_eq!(names(&core), ["White", "Sky"], "the chosen one stays");
+    send(&mut core, Background::Search("NIG".into()));
+    assert_eq!(names(&core), ["White", "Sky", "Night"]);
+    let depth = undo_depth(&core);
+    send(&mut core, Background::Choose(2));
+    send(&mut core, Background::Use);
+    assert!(core.inspector().background().is_none(), "Use closes it");
+    assert_eq!(shown(&core), Some(2.0));
+    assert_eq!(undo_depth(&core), depth + 1);
+    // Rename keeps the dialog open and up to date.
+    run(&mut core, CommandId::BackgroundStyle);
+    assert_eq!(core.inspector().background().unwrap().selected, 2);
+    send(&mut core, Background::Name("  Dusk ".into()));
+    send(&mut core, Background::Rename);
+    assert_eq!(library(&core)[1], (2.0, "Dusk".to_string()));
+    assert_eq!(names(&core), ["White", "Sky", "Dusk"]);
+    assert_eq!(undo_depth(&core), depth + 2);
+    // Apply fill: a new background from a chosen paint, named for it.
+    let paint = PaintSpec { kind: PaintType::Linear, angle: 90.0, stops: vec![Stop::new(0.0, [255, 0, 0], 1.0), Stop::new(1.0, [0, 0, 255], 1.0)] };
+    send(&mut core, Background::Paint(paint));
+    assert_eq!(core.inspector().background().unwrap().fill, Fill::Linear);
+    send(&mut core, Background::Name(String::new()));
+    send(&mut core, Background::Apply);
+    assert!(core.inspector().background().is_none());
+    let made = library(&core);
+    assert_eq!(made.len(), 3);
+    assert_eq!(made[2].1, "Background fill");
+    assert_eq!(undo_depth(&core), depth + 3);
+    // The document changes under the open dialog: refused until it opens again.
+    run(&mut core, CommandId::BackgroundStyle);
+    testing::call(&mut core, "renameSceneBackground", "[1,\"Day\"]").unwrap();
+    send(&mut core, Background::Use);
+    assert_eq!(core.inspector().background().and_then(|dialog| dialog.error.as_ref()).map(|error| error.key.to_string()).as_deref(), Some("errors.app.theDocumentChangedOpenBackgroundSettingsAgain"));
+    send(&mut core, Background::Close);
+    assert!(core.inspector().background().is_none());
+}
