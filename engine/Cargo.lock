@@ -1711,6 +1711,7 @@ version = "0.1.0"
 dependencies = [
  "icu_collator",
  "image",
+ "libc",
  "ndk-sys",
  "png",
  "raw-window-handle",

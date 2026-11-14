@@ -200,6 +200,57 @@ unwinds). Recovery presents this as an unavailable operation with that reason;
 `NoHost` is reserved for document services that were never attached. Publishing
 another document does not cancel either lane's queued jobs.
 
+## Files are targets, and where a project lives
+
+A file is a `styk_services::files::FileTarget`: an opaque target only the platform opens, with the name a person sees
+and, when known, its MIME type. A platform backs it by a **path** (a file it can replace atomically) or by a **content
+address** (a document of a provider the person chose: Android's `content://`, read and written whole, never replaced
+atomically). Two targets are the same file when they name the same path or address. `Host::open`, `Host::answer_dialog`,
+`Request::OpenFile` and `SaveTarget`, the exports, Import audio and the project list all take targets; a platform with
+both kinds hands the core `styk_services::files::Routed` (paths to its local files, addresses to its
+`ContentProvider`, the trait Android's Kotlin half implements).
+
+The save rule (`file_actions::write_out`, `documents/host.rs` `write_project`):
+
+- A path is replaced by the platform: staged beside it, flushed, committed. A failure leaves the old file.
+- A content address is written only from a copy kept in the app's own storage: the copy is replaced atomically, read
+  back and compared, and only then is the provider's document written. A failure while the provider writes can cut its
+  document short, never the copy, and the save fails: the tab stays unsaved and its recovery copy stays. Without a
+  projects folder (the desktop) a content address is refused.
+- `Documents::set_projects(folder)` (`styk_host::Options::projects`) says that projects live in the app's own storage,
+  as on Android: a project's first Save lands there under its name (`Walk.styk`, else `Walk 2.styk`, never replacing),
+  with no picker, and the copies behind content addresses are kept in its `.copies/` folder, one per address.
+- After Save as or a first save the project takes the name of the file it is in. A provider may rename a document it
+  creates (`Walk (1).styk`): the core asks the provider after the write and the tab shows that name.
+
+Pickers that filter by type get `Filter::mime_types` beside the extensions; the app's own files have no registered
+type and are offered as `application/octet-stream`, so an opened file whose name lacks a known extension is told by its
+content (`file_actions::openable_name`: the containers' magic, or JSON text).
+
+### What Android's Kotlin half provides
+
+On Android, `styk_platform::services` routes every content address to the provider the binding registers once, before
+it starts a host (`styk_platform::android::content::register`); until then a content address answers `Unsupported`.
+The provider implements `styk_services::files::ContentProvider` over `ContentResolver` and `DocumentsContract`, each
+call on a core worker (never the main thread), blocking:
+
+| Call | Android | Answers |
+| --- | --- | --- |
+| `reader(address)` | `openFileDescriptor(uri, "r")`, the descriptor detached and read by Rust | the bytes from the start |
+| `writer(address)` | `openFileDescriptor(uri, "wt")`; `finish` is `fsync` and close | `Ok` from `finish` only when the provider has it all |
+| `describe(address)` | a query of `DISPLAY_NAME`, `SIZE`, `COLUMN_LAST_MODIFIED` (milliseconds, given as nanoseconds), `getType` | `None` when the document is gone |
+| `keep(address)` | `takePersistableUriPermission(uri, READ \| WRITE)` | the permission lasts across restarts |
+| `forget(address)` | `releasePersistableUriPermission` | nothing; never fails |
+
+A `SecurityException` (no permission, or one withdrawn) answers `FileError::Denied`; `FileNotFoundException` answers
+`NotFound`. The pickers ask with `FLAG_GRANT_READ_URI_PERMISSION | FLAG_GRANT_WRITE_URI_PERMISSION |
+FLAG_GRANT_PERSISTABLE_URI_PERMISSION` so `keep` can succeed; the core calls `keep` when the project list names a
+document and `forget` when it no longer does. A picker's answer is `FileTarget::content(uri, DISPLAY_NAME)` with
+`with_mime(type)`, queried after `ACTION_CREATE_DOCUMENT` too, since the provider may have renamed the file. A
+withdrawn permission is not an error the person loses work to: the entry stays listed as missing, opening it says
+"… was moved or deleted.", and a save to it fails with the project still unsaved, its copy in app storage and its
+recovery copy kept.
+
 ## The band's use of it (K-shell)
 
 The top band (`styk_core::shell`; its iced view, `shell-band.md`, on the `native-next` branch) reads tab order and recency from this owner

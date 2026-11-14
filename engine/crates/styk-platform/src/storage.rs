@@ -1,10 +1,11 @@
 //! Small native preferences, serialized on one bounded platform worker.
-//! The profile lock covers the read, user merge, and LocalFiles' sole staged replacement path.
+//! The profile lock covers the read, user merge, and LocalFiles' sole staged replacement path. The lock is the OS's: a
+//! byte-range lock on Windows (`LockFileEx`), `flock` on Linux and Android (`crate::posix`); both are released by the
+//! kernel when the holder dies, and the lock file itself is never unlinked.
 use crate::files::{LocalFiles, cancelled, io, read_bounded};
-use std::fs::{self, File, OpenOptions};
+use os::{lock_file, open_lock};
+use std::fs::{self, File};
 use std::future::Future;
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -14,13 +15,6 @@ use styk_services::files::{FileError, FileFuture, FileTarget, Files};
 use styk_services::storage::{Storage, Update};
 use styk_services::worker::run_future;
 use styk_services::{Cancel, Spawner};
-use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, WAIT_FAILED};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
-};
-use windows_sys::Win32::System::IO::OVERLAPPED;
-use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 
 const LOCK_NAME: &str = ".storage.lock";
 const LOCK_RETRY_MS: u32 = 25;
@@ -194,8 +188,8 @@ fn load(
     cancel: &Cancel,
 ) -> Result<Option<Arc<[u8]>>, FileError> {
     cancelled(cancel)?;
-    let opened = File::open(target.path());
-    #[cfg(test)]
+    let opened = File::open(crate::files::local(target)?);
+    #[cfg(all(test, windows))]
     let opened = tests::observe_open(opened);
     let file = match opened {
         Ok(file) => file,
@@ -213,7 +207,21 @@ fn acquire(directory: &Path, cancel: &Cancel) -> Result<File, FileError> {
     lock_file(open_lock(directory, true).map_err(io)?, cancel)
 }
 
-fn open_lock(directory: &Path, create: bool) -> std::io::Result<File> {
+#[cfg(windows)]
+mod os {
+use super::*;
+use std::fs::OpenOptions;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, WAIT_FAILED};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+};
+use windows_sys::Win32::System::IO::OVERLAPPED;
+use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+
+pub(super) fn open_lock(directory: &Path, create: bool) -> std::io::Result<File> {
     OpenOptions::new()
         .read(true)
         .write(true)
@@ -224,7 +232,7 @@ fn open_lock(directory: &Path, create: bool) -> std::io::Result<File> {
         .open(directory.join(LOCK_NAME))
 }
 
-fn lock_file(file: File, cancel: &Cancel) -> Result<File, FileError> {
+pub(super) fn lock_file(file: File, cancel: &Cancel) -> Result<File, FileError> {
     cancelled(cancel)?;
     let meta = file.metadata().map_err(io)?;
     if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -277,6 +285,48 @@ fn lock_file(file: File, cancel: &Cancel) -> Result<File, FileError> {
             return Err(io(std::io::Error::last_os_error()));
         }
     }
+}
+}
+
+/// Linux and Android: `flock` on a lock file opened without following a link. A held lock is waited for in
+/// `LOCK_RETRY_MS` steps, and a cancel wakes the wait at once.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod os {
+use super::*;
+use std::sync::Condvar;
+
+pub(super) fn open_lock(directory: &Path, create: bool) -> std::io::Result<File> {
+    crate::posix::open_lock(&directory.join(LOCK_NAME), create)
+}
+
+pub(super) fn lock_file(file: File, cancel: &Cancel) -> Result<File, FileError> {
+    cancelled(cancel)?;
+    if !file.metadata().map_err(io)?.is_file() {
+        return Err(FileError::Io("invalid storage lock file".into()));
+    }
+    // One wake for the whole acquisition, not one per retry.
+    let wake = Arc::new((Mutex::new(false), Condvar::new()));
+    let weak = Arc::downgrade(&wake);
+    cancel.on_cancel(move || {
+        if let Some(wake) = weak.upgrade() {
+            *wake.0.lock().unwrap_or_else(|error| error.into_inner()) = true;
+            wake.1.notify_all();
+        }
+    });
+    loop {
+        cancelled(cancel)?;
+        if crate::posix::try_lock(&file).map_err(io)? {
+            cancelled(cancel)?;
+            return Ok(file);
+        }
+        #[cfg(feature = "testing")]
+        testing::observe_wait();
+        let woken = wake.0.lock().unwrap_or_else(|error| error.into_inner());
+        if !*woken {
+            let _ = wake.1.wait_timeout(woken, std::time::Duration::from_millis(u64::from(LOCK_RETRY_MS)));
+        }
+    }
+}
 }
 
 /// Per-worker observation for mounted cancellation tests. Absent from shipping builds.
@@ -344,5 +394,5 @@ impl Storage for LocalStorage {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;

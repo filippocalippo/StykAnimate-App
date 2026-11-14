@@ -30,15 +30,20 @@ const MAX_FILE: u64 = 32 * 1024 * 1024;
 /// (`audio-timeline.mjs` `importFile`). On the import lane, never the interface thread.
 pub(crate) fn read_recording(job: ImportJob) -> Result<Value, Msg> {
     let failed = || Msg::new("native.timeline.audioUnreadable");
-    let size = std::fs::metadata(&job.path).map_err(|_| failed())?.len();
-    if size == 0 || size > MAX_FILE {
+    // Through the platform's files: a path, or a provider's document the picker gave.
+    let bytes = match styk_services::worker::run_future(job.files.read(&job.path, MAX_FILE as usize, &styk_services::Cancel::new())) {
+        Ok(bytes) => bytes,
+        Err(styk_services::files::FileError::TooLarge) => return Err(Msg::new("native.timeline.audioTooLarge")),
+        Err(_) => return Err(failed()),
+    };
+    let size = bytes.len() as u64;
+    if size == 0 {
         return Err(Msg::new("native.timeline.audioTooLarge"));
     }
-    let bytes = std::fs::read(&job.path).map_err(|_| failed())?;
-    let shared = Arc::new(crate::audio::SourceBytes::new(bytes));
+    let shared = Arc::new(crate::audio::SourceBytes::new(bytes.to_vec()));
     let source = crate::audio::inspect_wave(shared.clone()).map_err(|_| Msg::new("native.timeline.audioWavOnly"))?;
     let peaks = crate::audio::wave_peaks(&source);
-    let name = job.path.file_name().and_then(|n| n.to_str()).unwrap_or("Audio").chars().take(240).collect::<String>();
+    let name = Some(job.path.name()).filter(|name| !name.is_empty()).unwrap_or_else(|| "Audio".into()).chars().take(240).collect::<String>();
     let chunks = shared
         .as_slice()
         .chunks(CHUNK)
@@ -288,13 +293,14 @@ impl Panel {
         }
         Ok(())
     }
-    /// Starts reading a recording for Import audio; it is added when read (`refresh_extras`, then `drain`).
-    pub(super) fn import(&mut self, path: std::path::PathBuf, track: Option<String>, start: Option<f64>) -> Result<(), Msg> {
+    /// Starts reading a recording for Import audio through `files`; it is added when read (`refresh_extras`, then `drain`).
+    pub(super) fn import(&mut self, path: styk_services::files::FileTarget, files: Option<Arc<dyn styk_services::files::Files>>, track: Option<String>, start: Option<f64>) -> Result<(), Msg> {
+        let files = files.ok_or_else(invalid)?;
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let id = format!("sound-{stamp:x}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let worker = self.import.as_ref().ok_or_else(invalid)?;
-        match worker.submit(ImportJob { path, id }) {
+        match worker.submit(ImportJob { path, files, id }) {
             Ok(()) => {
                 self.importing = Some((track, start));
                 self.model.audio.importing = true;
