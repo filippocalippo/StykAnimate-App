@@ -297,6 +297,7 @@ src/game-art/service.mjs	platform	-	stays	the interface's one door to game art: 
 src/game-art/sha256.mjs	platform	-	stays	SHA-256 of a large game-art source read in slices in the worker (docs/GAME-ART.md)
 src/game-art/shapes-catalogue.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
 src/game-art/shapes-molang.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
+src/game-art/shapes-poses.mjs	platform	-	stays	mob shapes the game assembles in its code, put together by hand (docs/GAME-ART.md, Shapes)
 src/game-art/shapes-space.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
 src/game-art/shapes.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
 src/game-art/skins.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)

@@ -351,6 +351,16 @@ test('a look is made again from what the store keeps of one mob: the same model 
   assert.deepEqual(normalLook(beast.choices, {'query.variant': 1, 'query.is_baby': 0, 'query.is_saddled': 7, 'variable.unknown': 1}), {'query.variant': 1});
 });
 
+test('a picture the game scrolls across a shape is left out rather than drawn still', () => {
+  const pack = testPack();
+  pack.renderControllers[0].render_controllers['controller.render.test_beast_glow'].uv_anim = {offset: ['query.life_time * 0.02', 0], scale: [1, 1]};
+  const {mobs, context} = readMobShapes(pack), [beast] = mobs;
+  const look = mobLook(beast, context, {});
+  assert.deepEqual(look.pictures.map(region => region.layers), [['pictures/grey', 'pictures/marks']], 'no region for the glow');
+  assert.ok(look.warnings.some(w => w.code === 'scrollingLeftOut' && w.controller === 'controller.render.test_beast_glow'));
+  assert.deepEqual(look.model.parts.find(p => p.id === 'body').cubes.map(c => c.layer ?? 0), [0]);
+});
+
 test('tints: a colour multiplied into a whole layer, or into the part its alpha mask marks', () => {
   const masked = solid(2, 1, [200, 100, 50, 255]);
   masked.data.set([200, 100, 50, 8], 4);

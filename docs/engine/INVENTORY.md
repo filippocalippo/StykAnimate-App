@@ -444,6 +444,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/sha256.mjs` |  | stays | SHA-256 of a large game-art source read in slices in the worker (docs/GAME-ART.md) |
 | `src/game-art/shapes-catalogue.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/game-art/shapes-molang.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes-poses.mjs` |  | stays | mob shapes the game assembles in its code, put together by hand (docs/GAME-ART.md, Shapes) |
 | `src/game-art/shapes-space.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/game-art/shapes.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/game-art/skins.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |

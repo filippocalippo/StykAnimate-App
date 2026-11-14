@@ -127,6 +127,9 @@ export function resolveLook(mob, context, selection = {}) {
     if (!name || (condition != null && !truthy(safely(condition, scope, 0)))) continue;
     let controller = context.renderControllers.get(lower(name));
     if (!controller) { warnings.push({code: 'missingRenderController', name}); controller = DEFAULT_CONTROLLER; }
+    // A picture the game scrolls across its shape every frame (a breeze's wind, a charged creeper's glow) cannot be
+    // drawn still without reading as something else: it is left out.
+    if (controller.uv_anim) { warnings.push({code: 'scrollingLeftOut', controller: name}); continue; }
     const local = {...scope, arrays: arraysOf(controller)};
     const geometryRef = safely(controller.geometry ?? 'Geometry.default', local, null);
     const geometry = isReference(geometryRef) && geometryRef.kind === 'geometry' ? entity.geometry.get(geometryRef.name) : null;
