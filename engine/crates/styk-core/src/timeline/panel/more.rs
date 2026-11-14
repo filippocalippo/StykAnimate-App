@@ -41,7 +41,22 @@ pub(crate) fn read_recording(job: ImportJob) -> Result<Value, Msg> {
         return Err(Msg::new("native.timeline.audioTooLarge"));
     }
     let shared = Arc::new(crate::audio::SourceBytes::new(bytes.to_vec()));
-    let source = crate::audio::inspect_wave(shared.clone()).map_err(|_| Msg::new("native.timeline.audioWavOnly"))?;
+    drop(bytes);
+    // A plain WAV is read as it is; anything else through the platform's decoder (FFmpeg on the desktop, the media codec on
+    // Android) for its length and waveform. The project keeps the original bytes, never the decoded ones.
+    let source = match crate::audio::inspect_wave(shared.clone()) {
+        Ok(source) => source,
+        Err(_) => {
+            let decoder = job.decoder.as_ref().ok_or_else(|| Msg::new("native.timeline.audioWavOnly"))?;
+            let limit = crate::audio::CACHE_BYTES;
+            let mut reserve = |bytes: u64| if bytes > limit { Err(styk_services::audio::AudioError::OverBudget { needed: bytes, limit }) } else { Ok(()) };
+            let decoded = decoder.decode(shared.as_slice(), 0.0, &mut reserve, &styk_services::Cancel::new()).map_err(|error| match error {
+                styk_services::audio::AudioError::OverBudget { .. } => Msg::new("errors.audioEngine.theActiveAudioMixExceedsThe768Mib"),
+                _ => failed(),
+            })?;
+            crate::audio::inspect_wave(Arc::new(crate::audio::SourceBytes::new(decoded))).map_err(|_| failed())?
+        }
+    };
     let peaks = crate::audio::wave_peaks(&source);
     let name = Some(job.path.name()).filter(|name| !name.is_empty()).unwrap_or_else(|| "Audio".into()).chars().take(240).collect::<String>();
     let chunks = shared
@@ -300,7 +315,8 @@ impl Panel {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let id = format!("sound-{stamp:x}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let worker = self.import.as_ref().ok_or_else(invalid)?;
-        match worker.submit(ImportJob { path, files, id }) {
+        let decoder = self.audio.as_ref().map(|audio| audio.store().decoder().clone());
+        match worker.submit(ImportJob { path, files, id, decoder }) {
             Ok(()) => {
                 self.importing = Some((track, start));
                 self.model.audio.importing = true;
@@ -524,5 +540,64 @@ impl Panel {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use styk_services::audio::{AudioDecoder, AudioError};
+
+    /// A recording that is not a WAV, as a person picks it.
+    const ORIGINAL: &[u8] = b"ID3 an mp3 recording's bytes, which the platform's decoder reads";
+
+    /// The platform's decoder: answers `wav` for the original, after reserving its size.
+    struct Decoder(Result<Vec<u8>, AudioError>);
+    impl AudioDecoder for Decoder {
+        fn decode(&self, original: &[u8], _: f64, reserve: &mut dyn FnMut(u64) -> Result<(), AudioError>, _: &styk_services::Cancel) -> Result<Vec<u8>, AudioError> {
+            assert_eq!(original, ORIGINAL, "the decoder gets the file's own bytes");
+            let wav = self.0.clone()?;
+            reserve(wav.len() as u64)?;
+            Ok(wav)
+        }
+    }
+
+    fn tone(seconds: f64) -> Vec<u8> {
+        let samples: Vec<f32> = (0..(seconds * 48_000.0) as usize).flat_map(|i| {
+            let v = (0.5 * (i as f64 * 0.05).sin()) as f32;
+            [v, v]
+        }).collect();
+        crate::audio::pcm_wave(&samples, 48_000)
+    }
+
+    fn job(decoder: Option<Result<Vec<u8>, AudioError>>) -> ImportJob {
+        let files = Arc::new(styk_services::files::fake::MemoryFiles::default());
+        let path = styk_services::files::FileTarget::new(std::path::Path::new("/recordings").join("song.mp3"));
+        files.put(path.clone(), Arc::from(ORIGINAL));
+        ImportJob { path, files, id: "sound-1".into(), decoder: decoder.map(|answer| Arc::new(Decoder(answer)) as Arc<dyn AudioDecoder>) }
+    }
+
+    #[test]
+    fn a_compressed_recording_is_read_through_the_platform_s_decoder_and_kept_as_its_own_bytes() {
+        let asset = read_recording(job(Some(Ok(tone(1.5))))).expect("imported");
+        // The length and the waveform are the decode's; the bytes the project embeds are the file's, never the decode's.
+        assert_eq!(asset.get("duration").and_then(Value::as_f64), Some(1.5));
+        assert_eq!(asset.get("size").and_then(Value::as_f64), Some(ORIGINAL.len() as f64));
+        assert_eq!(asset.get("name").and_then(Value::as_str), Some("song.mp3"));
+        let peaks: Vec<f64> = asset.get("peaks").and_then(Value::elements).unwrap().iter().filter_map(|peak| peak.as_f64()).collect();
+        assert_eq!(peaks.len(), 120, "80 bins a second");
+        assert!(peaks.iter().all(|p| (*p - 0.5).abs() < 0.01), "{:?}", &peaks[..4]);
+        let audio = object(&[("assets", object(&[("sound-1", asset)])), ("tracks", Value::array(Vec::new()))]);
+        let state = crate::audio::AudioState::from_value(&audio).expect("an asset the session accepts");
+        assert_eq!(state.asset("sound-1").unwrap().original().as_deref(), Some(ORIGINAL));
+    }
+
+    #[test]
+    fn without_a_decoder_only_wav_is_read_and_a_failed_decode_says_so() {
+        assert_eq!(read_recording(job(None)).err().map(|m| m.key), Some("native.timeline.audioWavOnly".into()));
+        assert_eq!(read_recording(job(Some(Err(AudioError::Decode("not sound".into()))))).err().map(|m| m.key), Some("native.timeline.audioUnreadable".into()));
+        // A decode larger than the decoded-audio limit is refused before it is read.
+        let huge = Err(AudioError::OverBudget { needed: 1 << 40, limit: crate::audio::CACHE_BYTES });
+        assert_eq!(read_recording(job(Some(huge))).err().map(|m| m.key), Some("errors.audioEngine.theActiveAudioMixExceedsThe768Mib".into()));
     }
 }

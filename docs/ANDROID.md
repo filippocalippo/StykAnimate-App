@@ -14,7 +14,8 @@ Nothing here changes the desktop or browser app: `styk-android` is a crate of it
 | --- | --- |
 | `engine/crates/styk-android/` | The library. `app/` (the application core on its thread: `painter.rs` the host as the stage's painter, `facts/` one encoder per section, `incoming/` one handler per part, `state.rs`), `schema/` (what crosses, one file per part) and `wire.rs` (its writer and reader), `failure.rs` (errors and panics), `registry.rs` (objects Kotlin holds), `stage.rs` (the render thread and the surface lifecycle), `binding/` (the `jni` feature: `glue.rs` the JNI plumbing, `exports.rs` the library's and the stages' functions, `app.rs` the core's) and `android/` (Android only: `window.rs` the `ANativeWindow`, `log.rs` logcat). `document.rs`, `painter.rs` and `parity.rs` are [the proof](#the-proof), kept for the stage's tests. Without the `jni` feature only the plain-Rust parts compile (what `npm run engine:test` builds); with it on the desktop, the binding is the library the Kotlin JVM tests load. |
 | `android/` | The Gradle project (Kotlin DSL, `gradle/libs.versions.toml`, the wrapper). |
-| `android/styk/` | The library module `com.stykanimate.engine`: `StykCore.kt` (the application core), `generated/` (what crosses, written by `cargo xtask android generate`: never edited by hand), `Motion.kt` (a `MotionEvent` as samples), `StykText.kt` (the catalogue's texts, the icons), `NativeBridge.kt` (the native methods), `StykStage.kt` (a stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`. No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`. |
+| `android/styk/` | The library module `com.stykanimate.engine`: `StykCore.kt` (the application core), `generated/` (what crosses, written by `cargo xtask android generate`: never edited by hand), `Motion.kt` (a `MotionEvent` as samples), `StykText.kt` (the catalogue's texts, the icons), `NativeBridge.kt` (the native methods), `StykStage.kt` (a stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`, `AudioFocus.kt` (playback's audio focus, [Sound](#sound)). No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`; instrumented tests of what needs the framework but not the engine in `src/androidTest/`. |
+| `engine/crates/styk-platform/src/android/` | The platform services on Android ([Platform services](#platform-services)): `audio/` (AAudio output, media-codec decoder, resampler), `fonts.rs`, `environment.rs`, and `install`, which `styk_platform::services` calls. Their device tests: `engine/crates/styk-platform/tests/android.rs` and `engine/crates/styk-host/tests/android.rs`. |
 | `android/shell/` | The test host `com.stykanimate.shell`: one activity with a `SurfaceView`. **Not the product's interface** ([README](../android/shell/README.md)). Instrumented tests in `src/androidTest/`. |
 | `scripts/android.mjs` | Builds the library, runs Gradle, runs the instrumented tests on a device. |
 | `.github/workflows/android.yml` | The CI job. |
@@ -33,6 +34,7 @@ on where these are on a machine, and each says what to install when something is
 | `npm run android:jvm` | The binding for this computer, then every module's JVM tests: the application core runs in them, no device (`-- --tests '*CoreTest*'` for some). |
 | `cargo xtask android generate` (from `engine/`) | The Kotlin side of the schema (`android/styk/.../generated/`); `check` fails when it is stale. |
 | `node scripts/android.mjs gradle <tasks>` | The project's Gradle wrapper with the SDK set. |
+| `node scripts/android.mjs native-test -p <crate> [--test <name>] [--lib] --serial <id>` | A crate's Rust tests on a device, without the app or Gradle: `cargo test --no-run` for the device's ABI (`--abi`, `arm64-v8a` by default) with the NDK's linker, each test executable (and every `--file`) pushed into a folder of its own under `/data/local/tmp`, run there through adb (arguments after `--` go to the test harness), and the folder removed afterwards whatever happened. It never starts an emulator. |
 | `cargo test --manifest-path engine/Cargo.toml -p styk-android` | The library's Rust tests (also part of `npm run engine:test`). |
 
 Gradle refuses to package the library or the test host when `npm run android:engine` has not run, and says so.
@@ -332,6 +334,55 @@ phone's GPU must be measured on a phone.
 An x86-64 emulator image needs hardware virtualization, which must be on in the computer's firmware; the script says so and
 stops when the emulator's own check fails. ARM images do not run on an x86-64 computer with current emulators. On such a
 computer, run the tests on a device (`--serial`).
+
+## Platform services
+
+`styk_platform::services` gives the core Android's own services through `styk_platform::android::install`; everything in
+`engine/crates/styk-platform/src/android/` reaches the system through the NDK's C libraries (`ndk-sys`), and only functions of
+API 26 are linked: the newer ones (the font iterator, API 29; AAudio's usage and content type, API 28) are looked up when used,
+so the library loads on every supported version. The parts that call no system function (the resampler, the AAudio endpoint's
+bookkeeping, the font roots, the configuration's values) are also built into the desktop's unit tests
+(`cargo test -p styk-platform --lib android::`).
+
+### Sound
+
+| Part | How |
+| --- | --- |
+| Output (`AaudioOutput`) | One AAudio stream, 48 kHz stereo float, shared, low latency, usage media, written with AAudio's blocking write by a thread of the output's own (`styk audio output`, at Android's audio priority when the system allows it) that wakes every burst (2 to 5 ms) while a stream runs and sleeps while none does. The stream keeps 30 ms queued (rounded up to whole bursts). The stream driver of `styk-services` runs on it unchanged (`audio/endpoint.rs`): a reset is a pause and a flush, and the epoch counts from the frames written at that moment, since AAudio never resets its counters. |
+| Clock (`MonotonicClock`) | `CLOCK_MONOTONIC`, the base of AAudio's timestamps and of input events. The stream clock's position is the frame AAudio says was presented (`AAudioStream_getTimestamp`), so the output's latency, Bluetooth's included, is in it; a stream that gives no timestamp within 500 ms falls back to the frames read less the queue, so the picture lags rather than leads. |
+| A device that goes away | Headphones, Bluetooth or a call change the route and AAudio disconnects the stream. The endpoint opens a new stream on the new default device inside whatever call found it out and, when frames of the running epoch were queued in the old one, reports the driver's own case of a device that ran dry, so the driver anchors a new epoch where the renderer is (at most the 30 ms queued in the old stream are skipped). Only when no stream opens (four tries, 50 ms apart) is it the device loss the core reports, as on Windows. |
+| Decoding (`MediaDecoder`) | The recording handed to the media extractor through a shared-memory file (`ASharedMemory`, API 26: nothing written to storage), its first sound track decoded by the phone's media codec (float samples when the codec gives them), then `audio/pipeline.rs`: the encoder's priming and padding cut by the extractor's `encoder-delay` and `encoder-padding` (the codec itself is told of none, so they are cut the same way on every phone; an MP3 decoder that drops its own 529-sample delay is accounted for at the end), FFmpeg's default downmix to stereo, a Kaiser-windowed sinc resampler to 48 kHz (polyphase, exact phases for every ratio of two common rates), FFmpeg's rounding to 16-bit. The desktop decoder's limits: 32 MiB in, one hour out, two minutes, a cancel seen within 10 ms, memory reserved before the output grows. Not byte-equal to FFmpeg's decode; the project keeps the original bytes, and a length that differs plays as the core's rule says (`docs/native/audio.md`, "A decode whose length is not the stored one"). |
+| Audio focus (`AudioFocus.kt`) | The Kotlin half: the binding calls `request()` when the core starts playing and `abandon()` when it stops; its listener reports another app taking the sound for good or for a while (a call) and headphones pulled (`ACTION_AUDIO_BECOMING_NOISY`), and the binding sends the core's stop command. Nothing resumes by itself; a loss that only lowers the volume is Android's. |
+
+### Fonts and the text environment
+
+`AndroidFonts` asks the system's font iterator (API 29; below it the conventional folders) which files it has, and walks
+their folders with the desktop's own bounded, validated walk (`crate::fonts::SystemFonts`): a face of a collection is repacked
+into a standalone font when it is read, and a variable TrueType font lists once, as its default instance, which the text tool's
+reader takes as it is (the reader applies no variation, as opentype.js did). CFF2 fonts and colour bitmap fonts (emoji) are
+left out: the reader cannot draw them.
+
+`AndroidTextEnvironment::shared()` holds the display's density (the interface scale is density / 160) and the person's language
+for the font worker. Android announces a change (a language chosen, the display size, split screen) to the activity, so the
+binding sends the configuration at start and on every `onConfigurationChanged`: `apply(densityDpi, locales[0].toLanguageTag())`
+from Kotlin, or `apply_assets` with the activity's `AAssetManager`; `revision()` counts the changes. Until the first one the
+system's properties stand in.
+
+### Testing on a device
+
+The services' device tests are Rust tests run on the device by `native-test`; on the owner's machine, through the phone's lock:
+
+```
+node scripts/android.mjs native-test -p styk-platform -p styk-host --test android --serial <id> --file <a three-minute MP3> -- --test-threads=1 --nocapture
+```
+
+`styk-platform`'s: two seconds of a quiet tone (-40 dBFS) with the stream clock against the monotonic clock, a seek, a stream
+disconnected and replaced (the disconnect is simulated: the stream acts as AAudio's disconnected one), the MP3, AAC, Ogg Vorbis
+and Opus fixtures (length against FFmpeg's, channels, level), a cancelled and a refused decode, a three-minute MP3's decode time
+(skipped without the file), the system's fonts listed and read back, the configuration. `styk-host`'s: every listed face
+compiled into a text figure by the text tool's reader. Each prints its measurements on lines starting with `measured:`. The
+library module's instrumented tests (`AudioFocusTest`) run with `node scripts/android.mjs gradle :styk:connectedDebugAndroidTest`
+and `ANDROID_SERIAL` set; packaging the library needs the engine library for both ABIs (`npm run android:engine`).
 
 ## What CI runs
 
