@@ -103,8 +103,12 @@ pub struct SourceStore {
     decoding: Mutex<()>,
 }
 
-/// The decoded duration may differ from the stored one by this much (`1 / 100`).
-const DURATION_TOLERANCE: f64 = 1.0 / 100.0;
+/// How far a decoded recording may run shorter or longer than the duration its project stores before the person is told:
+/// what a codec's priming and one frame of padding explain at 32 kHz and above (AAC's 2112 samples of priming and a 1024-sample
+/// frame at 32 kHz are 98 ms; MP3's 1105 and 1152 at 32 kHz, 70 ms; Opus's 312 and a 60 ms frame, 66 ms). Decoders treat
+/// priming and padding differently (FFmpeg on the desktop, the browser's own, a phone's media codec), so a recording one of
+/// them measured at import must play on another: a difference is never a refusal (see [`SourceStore::ensure`]).
+pub const DECODER_SLACK: f64 = 0.1;
 
 /// Bytes a decoded recording of `seconds` takes as the decoder writes it: a WAV header and 48 kHz stereo 16-bit.
 pub fn decoded_bytes(seconds: f64) -> u64 {
@@ -189,6 +193,12 @@ impl SourceStore {
 
     /// The decoded recordings of `assets`, from the cache or decoded now (`prepare` of the engine). `keep` are the keys of the
     /// whole active mix: none of them is evicted to make room for another.
+    ///
+    /// A decode is taken whatever its length: the clips' stored placement (start, offset, duration) is what plays, and the
+    /// mixer reads a recording only inside it, so a decode that runs shorter than the stored duration plays silence where it
+    /// ends and one that runs longer is cut where the clips end. Nothing decoded is written back into the document: the asset
+    /// keeps its original bytes and the duration it was imported with. [`super::plan::build_plan`] names the recordings that
+    /// differ by more than [`DECODER_SLACK`].
     pub fn ensure(&self, assets: &[&Asset], cancel: &Cancel) -> Result<Vec<WavSource>, AudioError> {
         let result = self.ensure_all(assets, cancel);
         if matches!(result, Err(AudioError::OverBudget { .. })) {
@@ -248,9 +258,6 @@ impl SourceStore {
                 WavSource::new(header, Arc::new(SourceBytes::held(decoded, Box::new(reservation))))
             }
         };
-        if (source.duration - asset.duration).abs() > DURATION_TOLERANCE {
-            return Err(AudioError::Decode(format!("the decoded duration of {} has changed", asset.id)));
-        }
         Ok(source)
     }
 }

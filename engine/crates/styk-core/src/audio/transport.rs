@@ -23,7 +23,7 @@ use styk_services::audio::{AudioDecoder, AudioError, AudioOutput, HostClock, Nex
 use styk_services::{Cancel, Spawner};
 
 use super::model::{AudioState, RATE};
-use super::plan::{build_plan, MixPlan};
+use super::plan::{build_plan, Differing, MixPlan};
 use super::store::{Budget, SourceStore};
 
 /// A scrub slice: 80 ms (`app.mjs`), and a retrigger no sooner than 100 ms after the last.
@@ -276,6 +276,10 @@ pub enum Event {
     Failed { job: JobId, error: AudioError },
     /// The output device was lost; playback stopped and the frame scheduler should fall back to the wall clock.
     DeviceLost,
+    /// The plan of `job` (ready or playing, reported just before) holds recordings that decoded here to a length unlike the
+    /// stored one by more than a decoder's priming and padding explain. They play fitted to their clips; this is for telling
+    /// the person.
+    Differing { job: JobId, recordings: Vec<Differing> },
 }
 
 type Prepared = (JobId, Result<Arc<MixPlan>, AudioError>);
@@ -536,6 +540,7 @@ impl AudioTransport {
             let (id, result) = *done;
             if self.pending.as_ref().is_some_and(|pending| pending.id == id) {
                 let pending = self.pending.take().expect("the job is current");
+                let differing = result.as_ref().ok().map(|plan| plan.differing().to_vec()).filter(|differing| !differing.is_empty());
                 match (result, pending.then) {
                     (Ok(plan), Then::Hold) => events.push(Event::Ready { job: id, plan }),
                     (Ok(plan), Then::Play { from, end }) => {
@@ -543,6 +548,9 @@ impl AudioTransport {
                         events.push(Event::Started { job: id });
                     }
                     (Err(error), _) => events.push(Event::Failed { job: id, error }),
+                }
+                if let Some(recordings) = differing {
+                    events.push(Event::Differing { job: id, recordings });
                 }
             } else if let Ok(plan) = result {
                 // A superseded or cancelled job: whatever it made is freed elsewhere and never reaches the output.
