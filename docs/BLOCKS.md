@@ -176,3 +176,26 @@ A scene of 200 box characters of twelve parts: evaluation and geometry within 2 
 of a million cells: a paint step within 0.3 ms, a commit within 5 ms with a patch under 2 KB, a 10,000-cell
 fill or its undo within 100 ms, at most 1 ms added to a seek, 8 MB of memory and about a byte a cell on disk.
 The `blocks` workload and scenarios of `npm run perf` ([PERFORMANCE.md](PERFORMANCE.md)) measure them.
+
+**Drawing a world, measured** (`blocks-world`: the busy scene before a 2,000 by 256 world of 85 chunks a key, twenty keys,
+a darkened parallax wall; `npm run perf -- run --workload blocks-world`, 2026-11-14, two passes each, RTX 4070 SUPER and
+software rendering (SwiftShader) on a machine other builds were loading):
+
+| | Graphics card | No graphics card |
+| --- | ---: | ---: |
+| Play: frames delivered | 99.8% | 100% |
+| Pan over the whole world zoomed out (every chunk on show, mean colours): frame as seen | 7.6 ms | 7.2 ms, picture 21 ms |
+| Paint a stroke, a step a frame from the session's draft: frame as seen | 7.3 ms | 7.9 ms |
+| A paint step through the interface (median, slowest) | 0.54, 1.9 ms | 0.48, 1.9 ms |
+| Publications while the stroke is drawn | 0 | 0 |
+| The commit, carried into nineteen later keys | 10 ms | 10 ms |
+| Open the workload's JSON (15.7 MB, every key's chunks written out), save as `.styk` | 1.0 s, 0.24 s | 1.0 s, 0.64 s |
+
+A paint step is drawn in the next frame on both: the frame stays within one display period and nothing is published
+until the commit. The step as the interface makes it is 0.5 ms, above the 0.3 ms planned for the session's step alone (which
+[engine/blocks.md](engine/blocks.md#editing) measures inside the session); the commit, which carries the stroke into every later
+key, takes about twice the 5 ms planned. Without a graphics card a frame covered in blocks costs what one picture covering it
+costs (0.98 to 1.17 times, [engine/rendering.md](engine/rendering.md#blocks)): the planned 1, 5 and 25 ms for 1,000, 20,000 and
+200,000 visible cells on the processor cannot be held, because they are below what any picture over those pixels costs there;
+what holds is "no more than a picture over the same pixels", and on the stage's processor path (a third of the pixels) a pan
+over the whole world showed its picture within 21 ms.
