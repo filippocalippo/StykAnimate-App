@@ -49,7 +49,7 @@ pub struct CorePainter {
     dpr: f64,
     /// The current graphics context's id: a new device is a new id (`styk_core::stage::Gpu::id`).
     gpu: u64,
-    /// Every stage surface drawn on this device, told when the device goes (`Surface::lose_gpu`).
+    /// Every stage surface drawn on this device, told when the device goes (`Surface::release_painter`).
     surfaces: Vec<Weak<Surface>>,
     /// Pointers of the last motion event still down, for their stage events.
     down: Vec<u32>,
@@ -243,7 +243,7 @@ impl Painter for CorePainter {
 
     fn gpu_gone(&mut self) {
         for surface in self.surfaces.drain(..).filter_map(|surface| surface.upgrade()) {
-            surface.lose_gpu();
+            surface.release_painter();
         }
     }
 
