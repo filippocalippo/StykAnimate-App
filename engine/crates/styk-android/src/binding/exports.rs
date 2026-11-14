@@ -1,9 +1,10 @@
 //! The functions Kotlin calls, as `com.stykanimate.engine.NativeBridge`'s native methods ([`methods`] is the table
 //! `JNI_OnLoad` registers; `NativeBridge.kt` declares the same names and signatures).
 //!
-//! Two groups, and a later task replaces the second (docs/ANDROID.md, "What a later task replaces"): the library's own
-//! (`version`, `registered`, `liveResources`, `testPanic`) and the stage's (`stage*`), which a host keeps; the proof's
-//! document (`document*`) and what a stage shows of it (`stageShow`, `stageCompare`), which bind the engine directly.
+//! Here: the library's own (`version`, `registered`, `liveResources`, `testPanic`), the stage's (`stage*`: the
+//! application core's stage and the proof's alike), and the proof's document (`document*`) with what a proof stage shows of
+//! it (`stageShow`, `stageCompare`), which bind the engine directly (docs/ANDROID.md, "The proof"). The application core's
+//! are in `app.rs`.
 //!
 //! Every function runs on the Kotlin thread that called it and only posts to the render thread, except `stageDetach` (waits
 //! until the render thread let go of the surface, as `surfaceDestroyed` requires) and `stageAwait` and `stageCompare` (tests;
@@ -23,18 +24,81 @@ use super::glue::{call, jni_error, Listener};
 use crate::android::window::NativeWindow;
 use crate::document::{self, Document};
 use crate::failure::Failure;
+use crate::app::Core;
 use crate::painter::{cpu_picture, DocumentPainter, ShownSlot};
 use crate::parity;
 use crate::registry::Registry;
-use crate::stage::{self, Backend, Stage};
+use crate::stage::{self, Backend, Painter, Stage, Status, Window};
 
-struct StageObject {
-    stage: Stage<DocumentPainter>,
-    shown: ShownSlot,
+/// A stage Kotlin holds: the proof's, which shows one document, or the application core's.
+pub enum StageObject {
+    Proof { stage: Stage<DocumentPainter>, shown: ShownSlot },
+    Core(Arc<Core>),
+}
+
+impl StageObject {
+    fn control(&self) -> &dyn Control {
+        match self {
+            StageObject::Proof { stage, .. } => stage,
+            StageObject::Core(core) => &core.stage,
+        }
+    }
+
+    fn proof(&self) -> Result<(&Stage<DocumentPainter>, &ShownSlot), Failure> {
+        match self {
+            StageObject::Proof { stage, shown } => Ok((stage, shown)),
+            StageObject::Core(_) => Err(Failure::error("the application core's stage shows what the core shows")),
+        }
+    }
+}
+
+/// What every stage does, whatever it paints.
+trait Control {
+    // Only Android has a window to hand over.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    fn attach(&self, window: Box<dyn Window>, size: [u32; 2]) -> Result<(), Failure>;
+    fn resize(&self, size: [u32; 2]) -> Result<(), Failure>;
+    fn detach(&self, timeout: Duration) -> bool;
+    fn status(&self) -> Status;
+    fn wait(&self, timeout: Duration, until: &dyn Fn(&Status) -> bool) -> Status;
+    fn trim(&self) -> Result<(), Failure>;
+    fn lose_device(&self) -> Result<(), Failure>;
+    fn fail_for_test(&self, message: &str) -> Result<(), Failure>;
+    fn refuse_for_test(&self, backend: Backend) -> Result<(), Failure>;
+}
+
+impl<P: Painter> Control for Stage<P> {
+    fn attach(&self, window: Box<dyn Window>, size: [u32; 2]) -> Result<(), Failure> {
+        Stage::attach(self, window, size)
+    }
+    fn resize(&self, size: [u32; 2]) -> Result<(), Failure> {
+        Stage::resize(self, size)
+    }
+    fn detach(&self, timeout: Duration) -> bool {
+        Stage::detach(self, timeout)
+    }
+    fn status(&self) -> Status {
+        Stage::status(self)
+    }
+    fn wait(&self, timeout: Duration, until: &dyn Fn(&Status) -> bool) -> Status {
+        Stage::wait(self, timeout, until)
+    }
+    fn trim(&self) -> Result<(), Failure> {
+        Stage::trim(self)
+    }
+    fn lose_device(&self) -> Result<(), Failure> {
+        Stage::lose_device(self)
+    }
+    fn fail_for_test(&self, message: &str) -> Result<(), Failure> {
+        Stage::fail_for_test(self, message)
+    }
+    fn refuse_for_test(&self, backend: Backend) -> Result<(), Failure> {
+        Stage::refuse_for_test(self, backend)
+    }
 }
 
 static DOCUMENTS: LazyLock<Registry<Document>> = LazyLock::new(|| Registry::new("document"));
-static STAGES: LazyLock<Registry<StageObject>> = LazyLock::new(|| Registry::new("stage"));
+pub static STAGES: LazyLock<Registry<StageObject>> = LazyLock::new(|| Registry::new("stage"));
 
 /// Engine threads a document runs.
 const WORKERS_MAX: i32 = 4;
@@ -46,11 +110,11 @@ fn drop_elsewhere<T: Send + 'static>(value: T) {
     }
 }
 
-fn id(handle: jlong) -> Result<u64, Failure> {
+pub fn id(handle: jlong) -> Result<u64, Failure> {
     u64::try_from(handle).map_err(|_| Failure::error("not a handle"))
 }
 
-fn string(env: &mut JNIEnv, value: &JString) -> Result<String, Failure> {
+pub fn string(env: &mut JNIEnv, value: &JString) -> Result<String, Failure> {
     Ok(env.get_string(value).map_err(jni_error("a string argument"))?.into())
 }
 
@@ -74,7 +138,7 @@ extern "system" fn version<'local>(mut env: JNIEnv<'local>, _: JClass<'local>) -
 
 extern "system" fn registered<'local>(mut env: JNIEnv<'local>, _: JClass<'local>) -> jobjectArray {
     call(&mut env, std::ptr::null_mut(), |env| {
-        let names = METHODS.iter().map(|m| m.0).collect::<Vec<_>>();
+        let names = METHODS.iter().chain(super::app::METHODS.iter()).map(|m| m.0).collect::<Vec<_>>();
         let array = env.new_object_array(names.len() as i32, "java/lang/String", JObject::null()).map_err(jni_error("an array"))?;
         for (index, name) in names.iter().enumerate() {
             let text = env.new_string(name).map_err(jni_error("a string"))?;
@@ -151,7 +215,7 @@ extern "system" fn stage_create<'local>(mut env: JNIEnv<'local>, _: JClass<'loca
             let listener = Listener::new(env, &listener)?;
             stage.set_listener(Some(Arc::new(move |event| listener.send(event))));
         }
-        Ok(STAGES.insert(StageObject { stage, shown }) as jlong)
+        Ok(STAGES.insert(StageObject::Proof { stage, shown }) as jlong)
     })
 }
 
@@ -161,7 +225,7 @@ extern "system" fn stage_attach<'local>(mut env: JNIEnv<'local>, _: JClass<'loca
         #[cfg(target_os = "android")]
         {
             let window = NativeWindow::from_surface(env, &surface).ok_or_else(|| Failure::error("the surface has no window (it was released)"))?;
-            object.stage.attach(Box::new(window), [width.max(1) as u32, height.max(1) as u32])
+            object.control().attach(Box::new(window), [width.max(1) as u32, height.max(1) as u32])
         }
         // The desktop build of the binding (the JVM tests) has no Android Surface to draw on.
         #[cfg(not(target_os = "android"))]
@@ -173,14 +237,14 @@ extern "system" fn stage_attach<'local>(mut env: JNIEnv<'local>, _: JClass<'loca
 }
 
 extern "system" fn stage_resize<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, width: jint, height: jint) {
-    call(&mut env, (), |_| STAGES.get(id(handle)?)?.stage.resize([width.max(1) as u32, height.max(1) as u32]))
+    call(&mut env, (), |_| STAGES.get(id(handle)?)?.control().resize([width.max(1) as u32, height.max(1) as u32]))
 }
 
 /// Waits until the render thread has dropped the surface and the window (`surfaceDestroyed`): true when it did in time.
 extern "system" fn stage_detach<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, timeout_ms: jlong) -> jboolean {
     call(&mut env, JNI_TRUE, |_| {
         let Ok(object) = STAGES.get(id(handle)?) else { return Ok(JNI_TRUE) };
-        Ok(if object.stage.detach(Duration::from_millis(timeout_ms.max(0) as u64)) { JNI_TRUE } else { JNI_FALSE })
+        Ok(if object.control().detach(Duration::from_millis(timeout_ms.max(0) as u64)) { JNI_TRUE } else { JNI_FALSE })
     })
 }
 
@@ -188,20 +252,21 @@ extern "system" fn stage_detach<'local>(mut env: JNIEnv<'local>, _: JClass<'loca
 extern "system" fn stage_show<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, document: jlong, tick: jint) {
     call(&mut env, (), |_| {
         let object = STAGES.get(id(handle)?)?;
+        let (stage, _) = object.proof()?;
         if document == 0 {
-            return object.stage.update(|painter| painter.clear());
+            return stage.update(|painter| painter.clear());
         }
         let document = DOCUMENTS.get(id(document)?)?;
         document.check()?;
         let tick = tick.max(0) as u32;
-        object.stage.update(move |painter| painter.show(document, tick))
+        stage.update(move |painter| painter.show(document, tick))
     })
 }
 
 /// The stage's status record (`StageStatus.fromNative`).
 extern "system" fn stage_status<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong) -> jlongArray {
     call(&mut env, std::ptr::null_mut(), |env| {
-        let status = STAGES.get(id(handle)?)?.stage.status();
+        let status = STAGES.get(id(handle)?)?.control().status();
         long_array(env, &status.to_record())
     })
 }
@@ -209,7 +274,7 @@ extern "system" fn stage_status<'local>(mut env: JNIEnv<'local>, _: JClass<'loca
 /// A text of the status: 0 the adapter, 1 the painter's last error, 2 why the stage stopped; null for none.
 extern "system" fn stage_text<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, which: jint) -> jstring {
     call(&mut env, std::ptr::null_mut(), |env| {
-        let status = STAGES.get(id(handle)?)?.stage.status();
+        let status = STAGES.get(id(handle)?)?.control().status();
         let text = match which {
             0 => Some(format!("{} · {}", status.backend.map_or("none".into(), |b| format!("{b:?}")), status.adapter)),
             1 => status.error.map(|e| e.to_string()),
@@ -228,7 +293,7 @@ extern "system" fn stage_text<'local>(mut env: JNIEnv<'local>, _: JClass<'local>
 extern "system" fn stage_await<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, after: jlong, timeout_ms: jlong) -> jlongArray {
     call(&mut env, std::ptr::null_mut(), |env| {
         let object = STAGES.get(id(handle)?)?;
-        let status = object.stage.wait(Duration::from_millis(timeout_ms.max(0) as u64), |status| status.presented > after as u64 || status.error.is_some() || status.failure.is_some());
+        let status = object.control().wait(Duration::from_millis(timeout_ms.max(0) as u64), &|status| status.presented > after as u64 || status.error.is_some() || status.failure.is_some());
         if let Some(failure) = status.failure.clone() {
             return Err(failure);
         }
@@ -243,24 +308,41 @@ extern "system" fn stage_await<'local>(mut env: JNIEnv<'local>, _: JClass<'local
 }
 
 extern "system" fn stage_trim<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong) {
-    call(&mut env, (), |_| STAGES.get(id(handle)?)?.stage.trim())
+    call(&mut env, (), |_| STAGES.get(id(handle)?)?.control().trim())
 }
 
 extern "system" fn stage_test_lose_device<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong) {
-    call(&mut env, (), |_| STAGES.get(id(handle)?)?.stage.lose_device())
+    call(&mut env, (), |_| STAGES.get(id(handle)?)?.control().lose_device())
+}
+
+/// Draws the proof's stage with one sample per pixel, or the renderer's four again (the Mali GLES experiment).
+extern "system" fn stage_test_single_sample<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, single: jboolean) {
+    call(&mut env, (), |_| {
+        let object = STAGES.get(id(handle)?)?;
+        let (stage, _) = object.proof()?;
+        let single = single != JNI_FALSE;
+        stage.update(move |painter| painter.set_single_sample(single))
+    })
+}
+
+/// Makes a backend fail to open from now on (the tests of falling through to the next one).
+extern "system" fn stage_test_refuse<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, backend: jint) {
+    call(&mut env, (), |_| STAGES.get(id(handle)?)?.control().refuse_for_test(Backend::from_code(backend)?))
 }
 
 extern "system" fn stage_test_panic<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong) {
-    call(&mut env, (), |_| STAGES.get(id(handle)?)?.stage.fail_for_test("a test asked the render thread to fail"))
+    call(&mut env, (), |_| STAGES.get(id(handle)?)?.control().fail_for_test("a test asked the render thread to fail"))
 }
 
 /// The picture read back from the surface (`Bitmap.getPixels`: ARGB words, unpremultiplied) against the CPU rasterizer's
 /// picture of the draw list the stage drew last, by D13: solid pixels, mean, raw mean, largest difference, 1 when it
-/// passes, the tick shown.
-extern "system" fn stage_compare<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, argb: JIntArray<'local>, width: jint, height: jint) -> jdoubleArray {
+/// passes, the tick shown. When it fails and `dump` names a path, both pictures are written beside it for a person to look
+/// at (`<dump>-surface.pam`, `<dump>-cpu.pam`: a header and RGBA rows), in a folder of the app's own.
+extern "system" fn stage_compare<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, argb: JIntArray<'local>, width: jint, height: jint, dump: JString<'local>) -> jdoubleArray {
     call(&mut env, std::ptr::null_mut(), |env| {
         let object = STAGES.get(id(handle)?)?;
-        let shown = object.shown.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or_else(|| Failure::error("the stage has shown no document's frame"))?;
+        let (_, shown) = object.proof()?;
+        let shown = shown.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or_else(|| Failure::error("the stage has shown no document's frame"))?;
         let (width, height) = (width.max(0) as usize, height.max(0) as usize);
         if [width as u32, height as u32] != shown.size {
             return Err(Failure::Error(format!("the picture is {width} × {height}, the frame was drawn at {} × {}", shown.size[0], shown.size[1])));
@@ -273,6 +355,14 @@ extern "system" fn stage_compare<'local>(mut env: JNIEnv<'local>, _: JClass<'loc
         }).collect();
         let reference = cpu_picture(&shown);
         let difference = parity::compare(&rgba, &reference, width, height)?;
+        if !difference.passes() && !dump.is_null() {
+            let prefix = string(env, &dump)?;
+            for (name, pixels) in [("surface", &rgba), ("cpu", &reference)] {
+                let mut file = format!("P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n").into_bytes();
+                file.extend_from_slice(pixels);
+                std::fs::write(format!("{prefix}-{name}.pam"), file).map_err(|e| Failure::Error(format!("the picture could not be written beside {prefix}: {e}")))?;
+            }
+        }
         double_array(env, &[difference.solid as f64, difference.mean, difference.raw, difference.max as f64, if difference.passes() { 1.0 } else { 0.0 }, shown.tick as f64])
     })
 }
@@ -288,7 +378,7 @@ extern "system" fn stage_release<'local>(mut env: JNIEnv<'local>, _: JClass<'loc
 }
 
 /// Name, signature and function of every native method, in `NativeBridge.kt`'s order.
-const METHODS: [(&str, &str); 21] = [
+const METHODS: [(&str, &str); 23] = [
     ("version", "()Ljava/lang/String;"),
     ("registered", "()[Ljava/lang/String;"),
     ("liveResources", "()[J"),
@@ -308,7 +398,9 @@ const METHODS: [(&str, &str); 21] = [
     ("stageTrim", "(J)V"),
     ("stageTestLoseDevice", "(J)V"),
     ("stageTestPanic", "(J)V"),
-    ("stageCompare", "(J[III)[D"),
+    ("stageTestRefuse", "(JI)V"),
+    ("stageTestSingleSample", "(JZ)V"),
+    ("stageCompare", "(J[IIILjava/lang/String;)[D"),
     ("stageRelease", "(J)V"),
 ];
 
@@ -333,13 +425,17 @@ fn function(name: &str) -> *mut c_void {
         "stageTrim" => stage_trim as *mut c_void,
         "stageTestLoseDevice" => stage_test_lose_device as *mut c_void,
         "stageTestPanic" => stage_test_panic as *mut c_void,
+        "stageTestRefuse" => stage_test_refuse as *mut c_void,
+        "stageTestSingleSample" => stage_test_single_sample as *mut c_void,
         "stageCompare" => stage_compare as *mut c_void,
         "stageRelease" => stage_release as *mut c_void,
         other => unreachable!("{other} has no function"),
     }
 }
 
-/// The table `JNI_OnLoad` registers.
+/// The table `JNI_OnLoad` registers: this file's methods, then the application core's.
 pub fn methods() -> Vec<NativeMethod> {
-    METHODS.iter().map(|(name, sig)| NativeMethod { name: (*name).into(), sig: (*sig).into(), fn_ptr: function(name) }).collect()
+    let own = METHODS.iter().map(|(name, sig)| NativeMethod { name: (*name).into(), sig: (*sig).into(), fn_ptr: function(name) });
+    let app = super::app::METHODS.iter().map(|(name, sig)| NativeMethod { name: (*name).into(), sig: (*sig).into(), fn_ptr: super::app::function(name).expect("every method of app.rs has its function") });
+    own.chain(app).collect()
 }

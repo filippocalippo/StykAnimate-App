@@ -60,7 +60,11 @@ class ShellActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         @Suppress("DEPRECATION")
-        held = lastNonConfigurationInstance as? Held ?: Held(StykStage(backends(), ::onStageEvent)).also { open(it, intent.data) }
+        held = lastNonConfigurationInstance as? Held ?: Held(StykStage(backends(), ::onStageEvent)).also { held ->
+            // A test's driver that refuses a backend: the stage falls through to the next one before its first frame.
+            intent.getStringExtra(EXTRA_REFUSE_BACKEND)?.let { held.stage.refuseBackendForTest(Backend.valueOf(it)) }
+            open(held, intent.data)
+        }
         surfaceView = SurfaceView(this).apply {
             // RGBA, so that what the engine draws reaches the screen, and a read-back, unchanged.
             holder.setFormat(PixelFormat.RGBA_8888)
@@ -122,6 +126,9 @@ class ShellActivity : Activity() {
     companion object {
         /** The stage's backends, in order, as `Backend` names (VULKAN, GLES, CPU); all three when absent. */
         const val EXTRA_BACKENDS = "com.stykanimate.shell.BACKENDS"
+
+        /** A `Backend` name the stage is made to fail to open, as a refusing driver would (tests). */
+        const val EXTRA_REFUSE_BACKEND = "com.stykanimate.shell.REFUSE_BACKEND"
         private const val TAG = "StykShell"
     }
 }

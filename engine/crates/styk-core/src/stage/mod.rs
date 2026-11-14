@@ -1,6 +1,8 @@
 //! The toolkit-independent stage host. See `docs/native/stage.md`.
 pub mod input;
 #[cfg(feature = "engine")]
+mod cpu;
+#[cfg(feature = "engine")]
 mod painter;
 #[cfg(feature = "engine")]
 pub mod picking;
@@ -22,6 +24,8 @@ pub use event::{ids, Cursor, Error as SurfaceError, Event, Gestures, GpuId, Hand
 pub use progress::Progress;
 #[cfg(all(feature = "engine", feature = "testing"))]
 pub use surface::Call;
+#[cfg(feature = "engine")]
+pub use cpu::CpuPictures;
 #[cfg(feature = "engine")]
 pub use surface::{Gpu, Place, Surface};
 #[cfg(all(feature = "devtools", feature = "engine"))]

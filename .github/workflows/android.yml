@@ -87,6 +87,9 @@ jobs:
             ~/.gradle/caches/modules-2
           key: android-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/**/*.gradle.kts') }}
           restore-keys: android-gradle-
+      - name: The Kotlin side of the binding is generated from its schema (a stale or missing file fails here)
+        working-directory: engine
+        run: cargo xtask android check
       - name: The binding's Rust tests
         run: cargo test --manifest-path engine/Cargo.toml -p styk-android
       - name: The library for arm64-v8a and x86_64 (16 KB pages checked)

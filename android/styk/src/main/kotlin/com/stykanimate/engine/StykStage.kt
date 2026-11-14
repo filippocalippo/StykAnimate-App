@@ -16,15 +16,17 @@ import android.view.SurfaceHolder
  * @param backends tried in order: Vulkan, then GLES, then the CPU, unless the host chooses.
  * @param listener told on the render thread what happens (a backend opened or refused, a lost device, the stage stopping).
  */
-class StykStage @JvmOverloads constructor(
-    backends: List<Backend> = Backend.AUTO,
-    listener: ((StageEvent) -> Unit)? = null,
+class StykStage internal constructor(
+    /** The library's stage: one of its own, or the application core's (`StykCore.stage`). */
+    @Volatile private var handle: Long,
 ) : AutoCloseable, SurfaceHolder.Callback {
 
-    @Volatile
-    private var handle: Long = NativeBridge.stageCreate(
-        backends.map { it.code }.toIntArray(),
-        listener?.let { receive -> StageListener { kind, message -> receive(StageEvent.fromNative(kind, message)) } },
+    @JvmOverloads
+    constructor(backends: List<Backend> = Backend.AUTO, listener: ((StageEvent) -> Unit)? = null) : this(
+        NativeBridge.stageCreate(
+            backends.map { it.code }.toIntArray(),
+            listener?.let { receive -> StageListener { kind, message -> receive(StageEvent.fromNative(kind, message)) } },
+        ),
     )
 
     @Volatile
@@ -67,7 +69,7 @@ class StykStage @JvmOverloads constructor(
 
     // --- What it shows -----------------------------------------------------------------------------------------------------
 
-    /** Shows the frame of `tick` of `document`, or the empty card for none. The proof's; replaced with the core's view. */
+    /** Shows the frame of `tick` of `document`, or the empty card for none. The proof's stage only: the core's shows what the core shows. */
     fun show(document: StykDocument?, tick: Int) = NativeBridge.stageShow(handle(), document?.handle() ?: 0L, tick)
 
     val status: StageStatus get() = StageStatus.fromNative(NativeBridge.stageStatus(handle()))
@@ -93,10 +95,13 @@ class StykStage @JvmOverloads constructor(
     /**
      * Compares a picture read back from the surface (`Bitmap.getPixels`, `width × height` ARGB words) with the CPU
      * rasterizer's picture of the frame the stage drew last. Draws on the CPU on the calling thread: not the main thread.
+     * When it fails and [dump] names a path in the app's own storage, both pictures are written beside it
+     * (`<dump>-surface.pam`, `<dump>-cpu.pam`) for a person to look at.
      */
-    fun compareWithCpu(argb: IntArray, width: Int, height: Int): Parity {
+    @JvmOverloads
+    fun compareWithCpu(argb: IntArray, width: Int, height: Int, dump: String? = null): Parity {
         Threads.requireBackground("Comparing with the CPU's picture")
-        return Parity.fromNative(NativeBridge.stageCompare(handle(), argb, width, height))
+        return Parity.fromNative(NativeBridge.stageCompare(handle(), argb, width, height, dump))
     }
 
     /** Releases the graphics device if no surface is attached: for `onTrimMemory`. The next attach makes one again. */
@@ -107,6 +112,15 @@ class StykStage @JvmOverloads constructor(
 
     /** Panics on the render thread (tests of what a panic does). */
     fun failForTest() = NativeBridge.stageTestPanic(handle())
+
+    /**
+     * Makes [backend] fail to open from now on, as a driver that refuses it would (tests of falling through to the next
+     * backend). Called before the surface is handed over, the stage's first open meets it.
+     */
+    fun refuseBackendForTest(backend: Backend) = NativeBridge.stageTestRefuse(handle(), backend.code)
+
+    /** Draws with one sample per pixel instead of four (tests: whether a GPU's multisampled depth is what fails it). */
+    fun singleSampleForTest(single: Boolean) = NativeBridge.stageTestSingleSample(handle(), single)
 
     /** Stops the render thread, which releases the device, the surface and the window; does not wait for it. */
     override fun close() {

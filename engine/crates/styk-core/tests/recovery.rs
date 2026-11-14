@@ -413,7 +413,7 @@ mod through_the_core {
         fn pointer(&mut self, phase: PointerPhase, at: [f64; 2]) {
             let stage = self.core.stage().unwrap();
             let point = stage.view().unwrap().document_to_stage(at, stage.canvas().unwrap(), None);
-            self.send(Command::Stage(styk_core::stage::Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE })));
+            self.send(Command::Stage(styk_core::stage::Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE, kind: styk_core::stage::input::PointerKind::Mouse, time: 0 })));
         }
         /// A request to the documents host, as the core's file commands make it (retried while the host is busy).
         #[track_caller]

@@ -5,6 +5,9 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+// The ABIs packaged, as in :styk (`-Pstyk.abis`).
+val abis = providers.gradleProperty("styk.abis").orNull?.split(",")?.map(String::trim)?.filter(String::isNotEmpty) ?: listOf("arm64-v8a", "x86_64")
+
 android {
     namespace = "com.stykanimate.shell"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -18,6 +21,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += abis }
     }
 
     // The documents the measurement draws (perf/workloads.mjs), written by scripts/android.mjs; the test skips without them.

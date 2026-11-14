@@ -102,6 +102,8 @@ struct Kept {
     video: Option<Arc<dyn styk_services::video::VideoService>>,
     fonts: Option<Arc<dyn styk_services::fonts::FontService>>,
     text_environment: Option<Arc<dyn styk_services::text_environment::TextEnvironment>>,
+    clipboard: Option<Arc<dyn styk_services::clipboard::SystemClipboard>>,
+    export_destination: Option<Arc<dyn styk_services::share::ExportDestination>>,
 }
 
 /// What the core asks of the window that is not a file picker: a page or a dialog of the shell. The front end shows it
@@ -147,7 +149,7 @@ impl Host {
     /// the tools, then each store and lane a service is given for.
     pub fn start(options: Options) -> Result<Host, String> {
         let Options { services, library: library_folder, user_data, projects, electron, electron_library, audio } = options;
-        let Services { spawner, clock, wall_clock, random, files, images, reveal, settings, palettes, recovery, audio: output, audio_decoder, video, fonts, text_environment, memory } = services;
+        let Services { spawner, clock, wall_clock, random, files, images, reveal, settings, palettes, recovery, audio: output, audio_decoder, video, fonts, text_environment, memory, clipboard, export_destination } = services;
         let source = clock.clone();
         let engine_clock: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || source.now().as_secs_f64() * 1000.0);
         let progress = Progress::new();
@@ -206,7 +208,7 @@ impl Host {
                 styk_core::audio::AudioTransport::new_notifying(audio_spawner, device, output.clock, decoder, styk_core::audio::CACHE_BYTES, audio_wake).map_err(|error| error.to_string())
             }, progress.wake()).map_err(|error| error.to_string())?;
         }
-        let kept = Kept { spawner: spawner.clone(), files: files.clone(), projects, audio_decoder, video, fonts, text_environment };
+        let kept = Kept { spawner: spawner.clone(), files: files.clone(), projects, audio_decoder, video, fonts, text_environment, clipboard, export_destination };
         let library = match &user_data {
             Some(dir) => Some(library::Lane::start(dir.join("project-library"), files.clone(), spawner.clone(), progress.wake())?),
             None => None,
@@ -277,6 +279,16 @@ impl Host {
     /// tool's font list); the core does not read them yet.
     pub fn fonts(&self) -> (Option<&Arc<dyn styk_services::fonts::FontService>>, Option<&Arc<dyn styk_services::text_environment::TextEnvironment>>) {
         (self.kept.fonts.as_ref(), self.kept.text_environment.as_ref())
+    }
+
+    /// The system clipboard and the export destination the platform gave (Android: the binding's Kotlin halves), for the
+    /// parts that will use them (copy and paste between apps, sharing a finished export); the core does not read them yet.
+    pub fn clipboard(&self) -> Option<&Arc<dyn styk_services::clipboard::SystemClipboard>> {
+        self.kept.clipboard.as_ref()
+    }
+
+    pub fn export_destination(&self) -> Option<&Arc<dyn styk_services::share::ExportDestination>> {
+        self.kept.export_destination.as_ref()
     }
 
     /// Queues a new animation from this document tree (Home's Start on a canvas of its own).

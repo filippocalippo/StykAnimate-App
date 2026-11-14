@@ -18,11 +18,9 @@ mod gpu;
 
 const WAIT: Duration = Duration::from_secs(60);
 
-/// The tests count windows, surfaces and devices of the whole process: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
-
+/// The tests count windows, surfaces and devices of the whole process: one at a time (with the core's tests).
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    super::test_serial()
 }
 
 type Posted = Arc<Mutex<Option<(Vec<u8>, [u32; 2])>>>;
@@ -199,6 +197,29 @@ fn a_backend_that_cannot_open_is_refused_and_the_next_one_draws() {
     assert!(stage.close(WAIT));
 }
 
+/// The app's order (Vulkan, then GLES, then the CPU) when Vulkan fails to start: reported, never tried again, and the next
+/// backend draws the frame right, with no crash.
+#[test]
+fn a_vulkan_that_fails_to_start_falls_through_to_the_next_backend() {
+    let _serial = serial();
+    let (stage, shown) = stage(&Backend::AUTO);
+    let events: Arc<Mutex<Vec<(i32, String)>>> = Arc::default();
+    let kept = events.clone();
+    stage.set_listener(Some(Arc::new(move |event: &Event| kept.lock().unwrap().push(event.to_record()))));
+    stage.refuse_for_test(Backend::Vulkan).unwrap();
+    let (window, posted) = memory_window();
+    stage.attach(window, [96, 54]).unwrap();
+    let document = fixture("engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", "json");
+    stage.update(move |painter| painter.show(document, 0)).unwrap();
+    let status = stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some());
+    let next = if adapter_for(Backend::Gles).is_ok() { Backend::Gles } else { Backend::Cpu };
+    assert_eq!((status.backend, status.failure.is_none()), (Some(next), true), "{status:?}");
+    check_picture(&posted, &shown);
+    let events = events.lock().unwrap().clone();
+    assert!(events.iter().any(|(kind, message)| *kind == 2 && message.starts_with("Vulkan")), "{events:?}");
+    assert!(stage.close(WAIT));
+}
+
 #[test]
 fn nothing_able_to_draw_is_a_failure_the_host_reads() {
     let _serial = serial();
@@ -212,7 +233,7 @@ fn nothing_able_to_draw_is_a_failure_the_host_reads() {
 }
 
 /// The repository documents `styk-raster`'s GPU parity test compares, at its ticks and sizes.
-const CASES: [(&str, &str, u32, [u32; 2]); 7] = [
+const CASES: [(&str, &str, u32, [u32; 2]); 8] = [
     ("engine/crates/styk-eval/tests/fixtures/spatial/mesh-instances.json", "json", 1, [512, 288]),
     ("engine/crates/styk-eval/tests/fixtures/drawlist/outlined-text.json", "json", 0, [320, 160]),
     ("engine/crates/styk-eval/tests/fixtures/generators/smoke.json", "json", 12, [512, 288]),
@@ -220,6 +241,8 @@ const CASES: [(&str, &str, u32, [u32; 2]); 7] = [
     ("engine/crates/styk-eval/tests/fixtures/generators/explosions.json", "json", 6, [512, 288]),
     ("engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", "json", 0, [96, 54]),
     ("engine/tests/containers/project-images.styk", "styk", 0, [320, 180]),
+    // A phone's portrait surface (a Galaxy A26: 1080 × 2340), the canvas letterboxed in it.
+    ("engine/crates/styk-eval/tests/fixtures/spatial/mesh-instances.json", "json", 1, [1080, 2340]),
 ];
 
 #[test]
@@ -253,6 +276,12 @@ fn the_gpu_draws_what_the_cpu_draws_and_a_lost_device_is_replaced() {
         }
         assert!(failures.is_empty(), "{backend:?}: {failures:#?}");
 
+        // Back to a small surface: three losses must fit in the ten seconds that give a backend up, and making a device
+        // again for a phone-sized surface takes GLES more than a second.
+        let small = [512, 288];
+        stage.resize(small).unwrap();
+        presented = stage.wait(WAIT, |status| status.presented > presented && shown.lock().unwrap().as_ref().is_some_and(|s| s.size == small)).presented;
+
         // A lost device: reported, replaced, and the frame drawn again with its pictures on the new one.
         let devices = live().devices;
         stage.lose_device().unwrap();
@@ -262,7 +291,7 @@ fn the_gpu_draws_what_the_cpu_draws_and_a_lost_device_is_replaced() {
         check_picture(&posted, &shown);
         assert_eq!(live().devices, devices, "the lost device was dropped");
 
-        // Lost three times within ten seconds: that backend is given up.
+        // Lost three times within the window (ten seconds; longer in the tests): that backend is given up.
         stage.lose_device().unwrap();
         stage.wait(WAIT, |status| status.device_losses == 2 && status.backend.is_some());
         stage.lose_device().unwrap();
@@ -312,4 +341,51 @@ fn a_detached_stage_keeps_its_device_until_trimmed() {
     check_picture(&again, &shown);
     assert!(stage.close(WAIT));
     assert_eq!(live(), Live::default(), "a closed stage holds nothing");
+}
+
+/// Found on a phone (13 November): a document shown at the tick the stage last showed another one at kept the other's frame
+/// and drew it with the new document's pictures. After `drawing-cel.json` at tick 0, `project-images.styk` at tick 0 showed
+/// the drawing's white canvas without its strokes, and on the GPU a strip of the new background picture where the old frame's
+/// drawing tiles sampled the atlas (2,516 solid pixels against the CPU on an RTX 4070 SUPER, 2,523 on a Mali-G68). Each
+/// backend draws the second document as it draws it when it is shown first: the CPU the same bytes, the GPU by D13.
+#[test]
+fn a_document_shown_at_the_tick_of_the_one_before_draws_its_own_frame() {
+    let _serial = serial();
+    let size = [1080, 2340];
+    let open = || fixture("engine/tests/containers/project-images.styk", "styk");
+    // The document shown first, on the CPU.
+    let alone = {
+        let (stage, shown) = stage(&[Backend::Cpu]);
+        let (window, posted) = memory_window();
+        stage.attach(window, size).unwrap();
+        let document = open();
+        stage.update(move |painter| painter.show(document, 0)).unwrap();
+        stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some());
+        assert!(stage.close(WAIT));
+        posted.lock().unwrap().clone().expect("a picture was posted").0
+    };
+    let gpu = adapter_for(Backend::Vulkan).is_ok();
+    for backend in [Backend::Cpu, Backend::Vulkan].into_iter().filter(|backend| *backend == Backend::Cpu || gpu) {
+        let (stage, shown) = stage(&[backend]);
+        let (window, posted) = memory_window();
+        stage.attach(window, size).unwrap();
+        let before = fixture("engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", "json");
+        stage.update(move |painter| painter.show(before, 0)).unwrap();
+        let presented = stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some()).presented;
+        let document = open();
+        let generation = document.generation().clone();
+        stage.update(move |painter| painter.show(document, 0)).unwrap();
+        let status = stage.wait(WAIT, |status| {
+            status.presented > presented && shown.lock().unwrap().as_ref().is_some_and(|s| Arc::ptr_eq(&s.generation, &generation))
+        });
+        assert!(status.presented > presented, "{backend:?}: the second document was not drawn: {status:?}");
+        check_picture(&posted, &shown);
+        if backend == Backend::Cpu {
+            assert!(posted.lock().unwrap().as_ref().is_some_and(|(pixels, _)| *pixels == alone), "the CPU drew another frame than the document's own");
+        }
+        assert!(stage.close(WAIT));
+    }
+    if !gpu {
+        gpu::missing("the GPU's frame of a document shown after another");
+    }
 }

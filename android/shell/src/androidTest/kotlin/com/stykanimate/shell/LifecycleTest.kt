@@ -30,9 +30,9 @@ class LifecycleTest {
         launch().use { scenario ->
             val stage = scenario.stage()
             stage.waitFor("the first frame") { it.presented > 0 }
+            // The test keeps the document: handed to the activity, it would play it, and the frame would move between the
+            // read-back and the comparison.
             val document = fixture("pose-native.json")
-            // The activity closes it with the stage when the test ends.
-            scenario.onActivity { it.held.document = document }
             stage.showAndWait(document, 6)
             assertPasses("before the rounds", scenario.surfaceAgainstCpu(stage))
             // A first round puts what a round makes once (the other orientation's surface size, caches) into the baseline.
@@ -52,6 +52,8 @@ class LifecycleTest {
             assertEquals("the same as after the first round", liveBefore.copy(documents = 0), liveAfter.copy(documents = 0))
             assertTrue("native heap grew ${memoryAfter.nativeHeap - memoryBefore.nativeHeap} bytes", memoryAfter.nativeHeap - memoryBefore.nativeHeap < nativeGrowthBytes)
             assertTrue("PSS grew ${memoryAfter.pssKib - memoryBefore.pssKib} KiB", memoryAfter.pssKib - memoryBefore.pssKib < pssGrowthKib)
+            stage.show(null, 0)
+            document.close()
         }
     }
 
@@ -60,20 +62,20 @@ class LifecycleTest {
         var presented = stage.status.presented
         scenario.onActivity { it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
         stage.waitFor("round $round: rotated") { it.attached && (it.width > it.height) == landscape && it.presented > presented }
-        assertPasses("round $round rotated", scenario.surfaceAgainstCpu(stage))
+        assertPasses("round $round rotated", scenario.surfaceAgainstCpu(stage, "lifecycle-$round-rotated"))
 
         presented = stage.status.presented
         scenario.moveToState(Lifecycle.State.CREATED)
         stage.waitFor("round $round: in the background") { !it.attached }
         scenario.moveToState(Lifecycle.State.RESUMED)
         stage.waitFor("round $round: back") { it.attached && it.presented > presented }
-        assertPasses("round $round back from the background", scenario.surfaceAgainstCpu(stage))
+        assertPasses("round $round back from the background", scenario.surfaceAgainstCpu(stage, "lifecycle-$round-back"))
 
         presented = stage.status.presented
         scenario.onActivity { it.surfaceView.visibility = View.GONE }
         stage.waitFor("round $round: surface destroyed") { !it.attached }
         scenario.onActivity { it.surfaceView.visibility = View.VISIBLE }
         stage.waitFor("round $round: a new surface") { it.attached && it.presented > presented }
-        assertPasses("round $round on a new surface", scenario.surfaceAgainstCpu(stage))
+        assertPasses("round $round on a new surface", scenario.surfaceAgainstCpu(stage, "lifecycle-$round-surface"))
     }
 }

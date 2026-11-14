@@ -39,10 +39,11 @@ fun fixture(name: String, threads: Int = StykDocument.DEFAULT_THREADS): StykDocu
     StykDocument.open(asset("fixtures/$name"), name.substringAfterLast('.'), name.substringBeforeLast('.'), threads)
 
 /** The test host, its stage drawing with `backends` (all three, in order, when null). */
-fun launch(backends: List<Backend>? = null): ActivityScenario<ShellActivity> {
+fun launch(backends: List<Backend>? = null, refuse: Backend? = null): ActivityScenario<ShellActivity> {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val intent = Intent(context, ShellActivity::class.java)
     if (backends != null) intent.putExtra(ShellActivity.EXTRA_BACKENDS, backends.map { it.name }.toTypedArray())
+    if (refuse != null) intent.putExtra(ShellActivity.EXTRA_REFUSE_BACKEND, refuse.name)
     return ActivityScenario.launch(intent)
 }
 
@@ -78,17 +79,22 @@ fun StykStage.showAndWait(document: StykDocument?, tick: Int): StageStatus {
  * Reads the stage's surface back as the system shows it (PixelCopy reads the buffer last queued to the SurfaceView's surface)
  * and compares it with the CPU rasterizer's picture of the frame the stage drew.
  */
-fun ActivityScenario<ShellActivity>.surfaceAgainstCpu(stage: StykStage): Parity {
+fun ActivityScenario<ShellActivity>.surfaceAgainstCpu(stage: StykStage, name: String? = null): Parity {
     val status = stage.status
     val bitmap = Bitmap.createBitmap(status.width, status.height, Bitmap.Config.ARGB_8888)
     val thread = HandlerThread("pixel-copy").apply { start() }
     try {
-        val done = CountDownLatch(1)
+        // A frame just presented on a new surface may not have reached the surface's queue yet ("no data"): ask again.
         var result = PixelCopy.ERROR_UNKNOWN
-        onActivity { activity ->
-            PixelCopy.request(activity.surfaceView, bitmap, { code -> result = code; done.countDown() }, Handler(thread.looper))
+        for (attempt in 0 until 40) {
+            val done = CountDownLatch(1)
+            onActivity { activity ->
+                PixelCopy.request(activity.surfaceView, bitmap, { code -> result = code; done.countDown() }, Handler(thread.looper))
+            }
+            assertTrue("the surface was read back", done.await(30, TimeUnit.SECONDS))
+            if (result != PixelCopy.ERROR_SOURCE_NO_DATA) break
+            Thread.sleep(50)
         }
-        assertTrue("the surface was read back", done.await(30, TimeUnit.SECONDS))
         assertEquals("PixelCopy's result", PixelCopy.SUCCESS, result)
     } finally {
         thread.quitSafely()
@@ -96,7 +102,14 @@ fun ActivityScenario<ShellActivity>.surfaceAgainstCpu(stage: StykStage): Parity 
     val pixels = IntArray(bitmap.width * bitmap.height)
     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
     bitmap.recycle()
-    return stage.compareWithCpu(pixels, status.width, status.height)
+    return stage.compareWithCpu(pixels, status.width, status.height, name?.let(::dumpPath))
+}
+
+/** Where a failing comparison leaves its two pictures: the test app's own storage (`adb pull` it, then uninstall). */
+fun dumpPath(name: String): String {
+    val folder = InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir("parity")!!
+    folder.mkdirs()
+    return folder.resolve(name.replace(Regex("[^A-Za-z0-9._-]"), "_")).absolutePath
 }
 
 /** Polls the process's resources until `until` holds: a closed stage releases its own on its render thread, soon after. */

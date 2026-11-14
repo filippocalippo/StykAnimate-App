@@ -132,6 +132,9 @@ pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, Str
         fonts: (!cfg!(target_os = "android")).then(|| Arc::new(fonts::SystemFonts::new()) as Arc<dyn styk_services::fonts::FontService>),
         text_environment: Some(Arc::new(font_smoothing::NativeTextEnvironment)),
         memory: memory::machine_memory(),
+        // The front end's: Android's binding hands in its Kotlin halves (styk-android); the desktop has none yet.
+        clipboard: None,
+        export_destination: None,
     };
     media(&mut services);
     #[cfg(target_os = "android")]

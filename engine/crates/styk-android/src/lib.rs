@@ -15,12 +15,15 @@
 //! Off Android the crate is its plain-Rust parts, and their tests run on the desktop like every other crate's; with the
 //! `jni` feature it is also the binding, built for the desktop JVM so that Kotlin's tests call it without a device.
 
+pub mod app;
 pub mod document;
 pub mod failure;
 pub mod painter;
 pub mod parity;
 pub mod registry;
+pub mod schema;
 pub mod stage;
+pub mod wire;
 
 #[cfg(feature = "jni")]
 mod binding;

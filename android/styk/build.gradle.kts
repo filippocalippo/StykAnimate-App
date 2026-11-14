@@ -5,6 +5,9 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+// The ABIs packaged: both by default; `-Pstyk.abis=arm64-v8a` for a run on one phone (scripts/android.mjs test does).
+val abis = providers.gradleProperty("styk.abis").orNull?.split(",")?.map(String::trim)?.filter(String::isNotEmpty) ?: listOf("arm64-v8a", "x86_64")
+
 android {
     namespace = "com.stykanimate.engine"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -14,6 +17,7 @@ android {
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
+        ndk { abiFilters += abis }
         // The library's own instrumented tests (src/androidTest): what needs the Android framework but not the engine.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -48,12 +52,14 @@ val repository = rootProject.file("..")
 tasks.withType<Test>().configureEach {
     systemProperty("styk.jvmLibrary", jvmLibrary.absolutePath)
     systemProperty("styk.repository", repository.absolutePath)
+    // The measurement's documents (`npm run android:jvm` generates them; CoreCostTest skips without them).
+    systemProperty("styk.testDocuments", layout.buildDirectory.dir("test-documents").get().asFile.absolutePath)
     systemProperty("java.library.path", jvmLibrary.parentFile.absolutePath)
     inputs.files(provider { listOf(jvmLibrary).filter { it.exists() } }).withPropertyName("jvmLibrary")
 }
 
 // Packaging without the engine would give an app that fails at its first call: say what to run instead.
-val engineLibraries = listOf("arm64-v8a", "x86_64").map { rootProject.file("../engine/target/android/jniLibs/$it/libstyk_android.so") }
+val engineLibraries = abis.map { rootProject.file("../engine/target/android/jniLibs/$it/libstyk_android.so") }
 val checkEngineLibraries by tasks.registering {
     val libraries = engineLibraries
     inputs.files(libraries.filter { it.exists() })
