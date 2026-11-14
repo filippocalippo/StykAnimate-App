@@ -379,6 +379,7 @@ struct Key {
     panel: u64,
     facts: Option<FactsKey>,
     paste: bool,
+    building: bool,
 }
 
 /// The Properties panel.
@@ -415,6 +416,8 @@ pub struct Panel {
     memory_seen: Option<(u64, Value)>,
     /// The Background dialog, while it is open.
     background: Option<background::Dialog>,
+    /// Build is open: a part shows its Rig sections.
+    building: bool,
 }
 
 /// A refusal of the documents host as the person reads it.
@@ -742,6 +745,11 @@ impl Panel {
         }
     }
 
+    /// Build is open (a part shows its Rig sections).
+    pub fn set_building(&mut self, on: bool) {
+        self.building = on;
+    }
+
     pub fn painting(&self) -> bool { self.paint_job.is_some() || !self.paint_queue.is_empty() }
 
     pub fn picker(&self) -> Option<&PaintRequest> {
@@ -906,12 +914,13 @@ impl Panel {
             panel: self.state.version,
             facts: self.shown.key.clone(),
             paste: crate::camera_actions::can_paste(documents),
+            building: self.building,
         };
         let same = self.key.as_ref().is_some_and(|old| old.frame.same_node(&key.frame) && Key { frame: Value::Null, ..old.clone() } == Key { frame: Value::Null, ..key.clone() });
         if same && self.model.is_some() {
             return;
         }
-        let (built, pickers) = contexts::build(document, &frame, &contexts::Inputs { view, memory: &self.memory, panel: &self.state, shown: &self.shown, can_paste: key.paste });
+        let (built, pickers) = contexts::build(document, &frame, &contexts::Inputs { view, memory: &self.memory, panel: &self.state, shown: &self.shown, can_paste: key.paste, building: self.building });
         let built = if self.shown.awaiting && self.reusable_subject(document, &frame).is_none() { contexts::pending_derived(&built) } else { built };
         for section in &built.sections {
             if section.place == model::Place::Titled && !section.auto {

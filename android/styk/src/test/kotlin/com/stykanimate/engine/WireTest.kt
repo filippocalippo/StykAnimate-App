@@ -37,7 +37,8 @@ class WireTest {
         val v = 10 * (field + 1) + item
         return when (kind) {
             "bool" -> (field + item) % 2 == 0
-            "u8" -> v
+            // As the Rust writer of the rule writes it (`v as u8`): a record's 25th field on wraps round.
+            "u8" -> v and 0xff
             "u16" -> 1000 + v
             "u32" -> 100_000 + v
             "i32" -> -(100_000 + v)

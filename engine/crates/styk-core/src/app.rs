@@ -744,9 +744,12 @@ impl Core {
         self.sync_movieclip_section();
         let mut saved_sections = None;
         if let Some(value) = self.inspector.sync_memory(&self.settings.value(crate::settings::SettingId::InspectorSections)) { saved_sections = Some(value); }
+        self.inspector.set_building(self.builder.active());
         self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
-        // Build follows the document: a replaced one ends the session, a create session adopts its first figure.
+        // Build follows the document: a replaced one ends the session, a create session adopts its first figure. Its aids
+        // that are settings follow Settings.
         drop(self.builder.sync(&self.documents));
+        self.builder.set_saved(self.build_saved());
         self.builder.refresh(&self.documents);
         self.inspector.set_branch_scope(self.builder.branch());
         if let Some(stage) = self.stage() { stage.set_build(self.builder.active().then(|| self.builder.aids().static_handles)); }
@@ -1335,8 +1338,12 @@ impl Core {
             if tools.dragging() { return Vec::new(); }
             tools.set_tool(tool);
         }
-        // Animate's canvas menu and its double click into a movieclip are not Build's or a paint tool's (today Build has a
-        // menu of its own, and a paint tool takes no right press): there they do nothing.
+        // Build has a menu of its own: what applies to the joint, part or fill under the press (`crate::actions`).
+        if let crate::stage::Event::ContextMenu { point, window } = event && self.builder.active() && !self.builder.testing() {
+            return self.build_menu(point, window);
+        }
+        // Animate's canvas menu and its double click into a movieclip are not Build's or a paint tool's (a paint tool takes no
+        // right press): there they do nothing.
         if matches!(event, crate::stage::Event::ContextMenu { .. } | crate::stage::Event::DoubleClick { .. }) && (self.builder.active() || self.painting()) {
             return Vec::new();
         }
@@ -1513,7 +1520,7 @@ impl Core {
     /// Whether a pointer event of the stage is Build's: its construction tools answer their own presses, and a drag of
     /// theirs keeps what follows its press.
     fn builds(&self, pointer: crate::stage::input::Pointer) -> bool {
-        self.builder.takes_pointer() || (self.builder.dragging() && pointer.phase != crate::stage::input::PointerPhase::Down)
+        self.builder.takes_pointer() || self.builder.testing() || (self.builder.dragging() && pointer.phase != crate::stage::input::PointerPhase::Down)
     }
 
     /// One pointer event of the stage, to its owner: Build's construction tools, else Animate's tools (a VFX handle's
@@ -1549,9 +1556,115 @@ impl Core {
             PointerPhase::Up => crate::builder::Phase::Up,
             PointerPhase::Cancel => crate::builder::Phase::Cancel,
         };
+        // A right press (the dock's Bend under a finger) bends with Edit joints; the other buttons do nothing in Build.
+        if pointer.phase == PointerPhase::Down && pointer.button == crate::stage::input::Button::Right && !self.builder.testing() {
+            let result = self.builder.press_bend(to_document(pointer.point), &shown, &mut self.documents, &mut self.session);
+            self.build_outcome(result, effects);
+            return;
+        }
         if pointer.phase == PointerPhase::Down && pointer.button != crate::stage::input::Button::Left { return; }
+        // The Test rig poses its copy: 14 stage points reach a joint (a finger's reach when that is wider), Ctrl stretches.
+        if self.builder.testing() {
+            let radius = 14.0_f64.max(pointer.kind.reach()) / if view.zoom > 0.0 { view.zoom } else { 1.0 };
+            let stretch = pointer.modifiers.contains(styk_services::input::Modifiers::CTRL) || pointer.modifiers.contains(styk_services::input::Modifiers::META);
+            let result = self.builder.test_pointer(phase, to_document(pointer.point), radius, stretch);
+            self.build_outcome(result, effects);
+            return;
+        }
         let result = self.builder.pointer(phase, to_document(pointer.point), pointer.modifiers, &shown, &mut self.documents, &mut self.session);
         self.build_outcome(result, effects);
+    }
+
+    /// A long press (or a right press) in Build: the joint, part or fill under it is selected and what applies to it becomes
+    /// the stage's actions ([`Core::stage_actions`]), Build's lists (`crate::actions`). Answered on the turn of the press from
+    /// the bound instance's handles on show, as Build's presses are.
+    fn build_menu(&mut self, point: [f64; 2], window: [f64; 2]) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if !self.finish_panels(&mut effects) || self.documents.active().is_some_and(|document| document.view().is_err()) {
+            effects.extend(self.defer(Command::Stage(crate::stage::Event::ContextMenu { point, window })));
+            return effects;
+        }
+        let Some(stage) = self.stage() else { return effects };
+        let (Some(view), Some(canvas)) = (stage.view(), stage.canvas()) else { return effects };
+        let uid = self.builder.bound_uid();
+        let joints = stage.marks().into_iter().filter(|mark| Some(mark.uid) == uid)
+            .map(|mark| crate::builder::Joint { joint: mark.joint, at: view.stage_to_document([f64::from(mark.at[0]), f64::from(mark.at[1])], canvas, None) }).collect();
+        let shown = crate::builder::Shown { uid, joints, zoom: view.zoom, reach: crate::stage::input::PointerKind::Finger.reach() };
+        let at = view.stage_to_document(point, canvas, None);
+        match self.builder.menu_target(at, &shown, &mut self.documents, &mut self.session) {
+            Ok(pressed) => {
+                let actions = self.actions_for(pressed);
+                self.touch.actions = Some(crate::actions::Actions { at: window, pressed, actions });
+            }
+            Err(message) => effects.push(warn(message)),
+        }
+        effects.push(Effect::RequestFrame);
+        effects
+    }
+
+    /// Build's aids as Settings holds them (`builderSmartSnapping`, `builderShowStaticHandles`, `builderHighlightSegment`,
+    /// `useBuilderCanvasColor` and `builderCanvasColor`).
+    fn build_saved(&self) -> crate::builder::Saved {
+        use crate::settings::SettingId as S;
+        let on = |id: S| self.settings.value(id).as_bool().unwrap_or(false);
+        let color = self.settings.value(S::BuilderCanvasColor).as_str().and_then(|hex| {
+            let hex = hex.strip_prefix('#').filter(|hex| hex.len() == 6)?;
+            let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+            Some([byte(0)?, byte(2)?, byte(4)?])
+        });
+        crate::builder::Saved { snap: on(S::BuilderSmartSnapping), static_handles: on(S::BuilderShowStaticHandles), highlight: on(S::BuilderHighlightSegment), construction: on(S::UseBuilderCanvasColor), color }
+    }
+
+    /// The setting a Build aid is saved as: switching the aid switches the setting, and the aid follows it.
+    fn build_setting(id: CommandId) -> Option<crate::settings::SettingId> {
+        use crate::settings::SettingId as S;
+        Some(match id {
+            CommandId::ToggleBuilderSnap => S::BuilderSmartSnapping,
+            CommandId::BuilderStaticHandles => S::BuilderShowStaticHandles,
+            CommandId::BuilderHighlight => S::BuilderHighlightSegment,
+            CommandId::BuilderCanvasColor => S::UseBuilderCanvasColor,
+            _ => return None,
+        })
+    }
+
+    /// Switches a Build aid's setting (the aid follows on the next refresh).
+    fn build_toggle_setting(&mut self, setting: crate::settings::SettingId) -> Vec<Effect> {
+        let value = crate::engine::Value::Bool(!self.settings.value(setting).as_bool().unwrap_or(false));
+        let now = self.now;
+        let mut effects = self.settings_event(crate::settings::Event::Set { id: setting, value, now });
+        self.builder.set_saved(self.build_saved());
+        effects.push(Effect::RequestFrame);
+        effects
+    }
+
+    /// A rig command (`rig-*`, the rig route's): Build's, while Build is active.
+    pub(crate) fn build_rig(&mut self, id: CommandId) -> Option<Vec<Effect>> {
+        let mut effects = Vec::new();
+        if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Run(id))); return Some(effects); }
+        // Outside Build: Test rig opens on the selected figure (the figure's ⋯ menu today); the other rig commands open Build on
+        // it first, as Edit in Build does, then act there.
+        if !self.builder.active() && id != CommandId::RigTest {
+            effects.extend(self.build_event(crate::builder::Event::Enter));
+            if !self.builder.active() { return Some(effects); }
+        }
+        let result = self.builder.rig_command(id, &mut self.documents, &mut self.session);
+        self.build_outcome(result, &mut effects);
+        Some(effects)
+    }
+
+    /// Frames an extent of the document (its low and high corners) on the stage: the Test rig's Fit.
+    fn build_frame(&mut self, low: [f64; 2], high: [f64; 2]) -> Vec<Effect> {
+        let Some(stage) = self.stage() else { return Vec::new() };
+        let (Some(view), Some(viewport), Some(canvas)) = (stage.view(), stage.viewport(), stage.canvas()) else { return Vec::new() };
+        let a = view.document_to_stage(low, canvas, None);
+        let b = view.document_to_stage(high, canvas, None);
+        let size = [(b[0] - a[0]).abs().max(120.0 * view.zoom), (b[1] - a[1]).abs().max(120.0 * view.zoom)];
+        let factor = ((viewport.size[0] / size[0]).min(viewport.size[1] / size[1]).min(2.0 / view.zoom)).clamp(crate::stage::MIN_ZOOM / view.zoom, crate::stage::MAX_ZOOM / view.zoom);
+        let centre = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let mut effects = self.stage_event(crate::stage::Event::Zoom { factor, at: centre });
+        effects.extend(self.stage_event(crate::stage::Event::Pan([viewport.size[0] / 2.0 - centre[0], viewport.size[1] / 2.0 - centre[1]])));
+        effects.push(Effect::RequestFrame);
+        effects
     }
 
     /// The bound figure's handles on show, in stage points, by joint (-1: its origin).
@@ -1569,6 +1682,39 @@ impl Core {
         let marks = self.build_marks(&stage);
         let at = |joint: i32| marks.iter().find(|(j, _)| *j == joint).map(|(_, p)| *p);
         self.builder.highlight(joint).into_iter().filter_map(|(child, parent)| Some([at(parent)?, at(child)?])).collect()
+    }
+
+    /// What Build draws over the stage now, in stage points (`crate::builder::Overlay`): empty outside Build or with no stage.
+    pub fn build_overlay(&self) -> crate::builder::Overlay {
+        let mut overlay = crate::builder::Overlay::default();
+        let Some(stage) = self.stage() else { return overlay };
+        let (Some(view), Some(canvas)) = (stage.view(), stage.canvas()) else { return overlay };
+        let to_stage = |p: [f64; 2]| view.document_to_stage(p, canvas, None);
+        let model = self.builder.model();
+        // Test rig's handles show in Build and out of it.
+        if let Some(test) = &model.test {
+            overlay.test = test.handles.iter().map(|handle| (to_stage(handle.at), handle.selected)).collect();
+        }
+        if !self.builder.active() { return overlay; }
+        let preview = &model.preview;
+        overlay.path = preview.path.iter().copied().map(to_stage).collect();
+        overlay.closed = preview.closed;
+        overlay.band = preview.band.map(|(a, b)| [to_stage(a), to_stage(b)]);
+        overlay.circle = preview.circle.map(|(centre, radius)| (to_stage(centre), radius * view.zoom));
+        overlay.markers = preview.markers.iter().copied().map(to_stage).collect();
+        overlay.stroke = preview.stroke.map(|stroke| (stroke.color, stroke.width * view.zoom));
+        overlay.snapped = preview.snapped.and_then(|snapped| snapped.kind.map(|kind| (to_stage(snapped.at), kind.words())));
+        overlay.highlight = self.build_highlight();
+        let marks = self.build_marks(&stage);
+        let at = |joint: i32| marks.iter().find(|(j, _)| *j == joint).map(|(_, p)| *p);
+        let guides = &model.guides;
+        overlay.connector = guides.connector.and_then(|[a, h, b]| Some([at(a)?, at(h)?, at(b)?]));
+        overlay.rings = guides.rings.iter().filter_map(|joint| at(*joint)).collect();
+        overlay.driven = guides.driven.iter().filter_map(|[from, to]| Some([at(*from)?, at(*to)?])).collect();
+        if model.selected_parts.len() > 1 {
+            overlay.selected = model.selected_parts.iter().filter(|part| Some(**part) != model.selected).filter_map(|part| at(*part as i32)).collect();
+        }
+        overlay
     }
 
     /// Fit figure (Shift+2, Structure's Fit): the bound instance's handles fill the stage with a margin.
@@ -1593,6 +1739,8 @@ impl Core {
     /// A registry command Build answers: `None` when it is not Build's.
     fn build_run(&mut self, id: CommandId) -> Option<Vec<Effect>> {
         use crate::builder::{Event as B, Tool};
+        // Escape closes Test rig, in Build or out of it.
+        if id == CommandId::Cancel && self.builder.testing() { return Some(self.build_event(B::Test(crate::builder::rig_test::Event::Close))); }
         if !self.builder.active() {
             if id == CommandId::EditInBuildMode {
                 return Some(vec![Effect::ShellReady(crate::shell::Event::Workspace(crate::shell::workspace::Workspace::Build))]);
@@ -1607,8 +1755,9 @@ impl Core {
         };
         if let Some(tool) = tool { return Some(self.build_event(B::Tool(tool))); }
         if id == CommandId::ZoomSelection { return Some(self.build_fit()); }
-        // Escape steps out of a draft before it reaches anything else.
-        if id == CommandId::Cancel && self.builder.drafting() { return Some(self.build_event(B::Cancel)); }
+        if let Some(setting) = Self::build_setting(id) { return Some(self.build_toggle_setting(setting)); }
+        // Escape steps out of a draft, a rig pick or a placement before it reaches anything else.
+        if id == CommandId::Cancel && (self.builder.drafting() || self.builder.waiting()) { return Some(self.build_event(B::Cancel)); }
         if !crate::builder::handles(id) { return None; }
         let mut effects = Vec::new();
         let edits = !matches!(id, CommandId::ToggleBuilderBranch | CommandId::ToggleBuilderSnap | CommandId::BuilderHighlight | CommandId::BuilderStaticHandles | CommandId::BuilderCanvasColor | CommandId::ToolLine | CommandId::ToolCircle | CommandId::ToolPolygon | CommandId::ToolRig);
@@ -1620,7 +1769,11 @@ impl Core {
 
     /// A Build event: entering and leaving, its tools, Structure's rows, the drafts.
     fn build_event(&mut self, event: crate::builder::Event) -> Vec<Effect> {
-        use crate::builder::Event as B;
+        use crate::builder::{Aid, Event as B};
+        // The aids that are settings switch their setting (Structure's Snap, the header's switches).
+        let saved = match event { B::Toggle(Aid::Snap) => Some(CommandId::ToggleBuilderSnap), B::Toggle(Aid::StaticHandles) => Some(CommandId::BuilderStaticHandles),
+            B::Toggle(Aid::Highlight) => Some(CommandId::BuilderHighlight), B::Toggle(Aid::Construction) => Some(CommandId::BuilderCanvasColor), _ => None };
+        if let Some(setting) = saved.and_then(Self::build_setting) { return self.build_toggle_setting(setting); }
         let mut effects = Vec::new();
         // What only shows something answers at once; an edit waits for the panels to finish theirs.
         let edits = !matches!(event, B::Tool(_) | B::RigMode(_) | B::Toggle(_) | B::Fold(_) | B::Cancel | B::Back | B::Answer(crate::builder::Exit::KeepEditing));
@@ -1647,6 +1800,12 @@ impl Core {
                 }
                 Picture::Release => stage.release_translations(),
                 Picture::Drop => stage.set_shown(None),
+                Picture::Test => {
+                    if let Some(shown) = self.builder.test_shown() {
+                        let serial = self.builder.next_serial();
+                        stage.set_shown(Some(crate::engine::Shown { serial, prepared: shown.prepared.clone(), frame: shown.frame.clone(), scene: shown.scene.clone() }));
+                    }
+                }
                 Picture::Keep => {}
             }
             if let Some(tool) = outcome.stage_tool {
@@ -1657,7 +1816,12 @@ impl Core {
         if let Some(message) = outcome.notice {
             effects.push(Effect::Notice(crate::commands::Notice { message, severity: crate::commands::Severity::Info }));
         }
-        if outcome.edited { effects.push(Effect::RequestFrame); }
+        if let Some((low, high)) = outcome.fit { effects.extend(self.build_frame(low, high)); }
+        // A background command (Import as new figure's `importFigure`) runs on the document's worker.
+        if let Some((method, args)) = outcome.call && let Some(document) = self.documents.active().map(|document| document.id()) {
+            effects.extend(self.file_request(crate::documents::Request::Call { document, method, args, view: crate::engine::Value::Null }));
+        }
+        if outcome.edited || outcome.picture == Picture::Test { effects.push(Effect::RequestFrame); }
     }
 
     /// A press within reach of a VFX handle (today's 11 px, `vfx-gizmos.mjs`) begins the VFX panel's handle drag; its

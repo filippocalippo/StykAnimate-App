@@ -108,7 +108,7 @@ pub(crate) const STEPS: &[Step] = &[
     // Motion paths.
     Step::Owner(Owner::MotionPaths, None),
     // Rigs.
-    Step::Owner(Owner::Rig, None),
+    Step::Owner(Owner::Rig, Some(crate::builder::rig::route)),
     // Draw's pixel selection and clipboard.
     Step::Owner(Owner::DrawSelection, None),
     // Home and the project list.

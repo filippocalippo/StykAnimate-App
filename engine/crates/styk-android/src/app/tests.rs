@@ -277,3 +277,41 @@ fn a_project_opened_after_another_at_the_same_tick_draws_its_own_pictures() {
     assert_eq!(differing, 0, "the second project's picture is the one it has alone");
     assert!(core.close(WAIT));
 }
+
+/// Build through the binding as the Kotlin screens drive it: the workspace switch opens it on the selected figure and its
+/// section crosses (`active` and `mode` lead the record), a Structure row selects a part, a rig control is one history entry,
+/// a rig command runs through the registry's `Run`, Test rig opens and closes without touching the project.
+#[test]
+fn build_s_messages_reach_its_session_and_its_section_crosses() {
+    let _serial = crate::stage::test_serial();
+    let core = start(&[Backend::Cpu]);
+    let posted: Posted = Default::default();
+    core.stage.attach(Box::new(MemoryWindow { posted }), [960, 540]).unwrap();
+    open(&core, "engine/tests/edit/startup.document.json", 1);
+    core.send(message("Run", |rec| { rec.str("command", "select-all").f64("number", f64::NAN).str("text", ""); })).unwrap();
+    until(&core, "the figure is selected", |host| host.core.documents.active().is_some_and(|document| document.selection().is_ok_and(|selection| selection.uid.is_some())));
+    core.send(message("Workspace", |rec| { rec.u8("workspace", 2); })).unwrap();
+    until(&core, "Build opens on the figure", |host| host.core.builder().active());
+    let block = schema::PARTS.iter().find(|part| part.name == "build").unwrap().block as usize;
+    let started = Instant::now();
+    loop {
+        let section = core.facts().map(|snapshot| snapshot.sections[block].bytes.clone()).unwrap_or_default();
+        if section.len() > 2 && section[0] == 1 {
+            assert_eq!(section[1], 1, "an edit session");
+            break;
+        }
+        assert!(started.elapsed() < WAIT, "the build section did not cross");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    core.send(message("StructureSelect", |rec| { rec.u32("index", 2).bool("toggle", false); })).unwrap();
+    until(&core, "the part is selected", |host| host.core.builder().model().selected == Some(2));
+    let undo = |host: &Host| host.core.documents.active().map_or(0, |document| document.view().map_or(0, |view| view.history.undo));
+    let depth = ask(&core, move |painter| undo(painter.host().unwrap()));
+    core.send(message("RigEdit", |rec| { rec.str("id", "rig-stretch-enabled").u8("kind", 3).f64("number", f64::NAN).str("choice", "").bool("on", true); })).unwrap();
+    until(&core, "Smart Stretch is on, one entry", move |host| undo(host) == depth + 1 && host.core.builder().model().rig.as_ref().is_some_and(|panel| panel.find("rig-rest").is_some()));
+    core.send(message("Run", |rec| { rec.str("command", "rig-test").f64("number", f64::NAN).str("text", ""); })).unwrap();
+    until(&core, "Test rig opens", |host| host.core.builder().model().test.is_some());
+    core.send(message("RigTest", |rec| { rec.u8("action", 5).f64("number", f64::NAN); })).unwrap();
+    until(&core, "Test rig closes", move |host| host.core.builder().model().test.is_none() && undo(host) == depth + 1);
+    assert!(core.close(WAIT));
+}

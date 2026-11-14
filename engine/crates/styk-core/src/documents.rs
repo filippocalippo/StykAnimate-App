@@ -347,6 +347,14 @@ impl Documents {
         tab.prepared.session.get_mut().ok()?.show("null", false).ok()
     }
 
+    /// `figureDocument`: the figure `uid` alone, posed as at the playhead, as a document of its own (what Test rig poses).
+    pub fn figure_document(&mut self, id: DocumentId, uid: u32) -> Result<Value, String> {
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == id).ok_or_else(|| DocumentsError::NotOpen.message_key().to_string())?;
+        let session = tab.prepared.session.get_mut().map_err(|error| error.message_key().to_string())?;
+        let text = session.query("figureDocument", &format!("{{\"figureUid\":{uid}}}"), "{}")?;
+        styk_doc::json::parse(text.as_bytes()).map_err(|error| error.to_string())
+    }
+
     pub fn call(&mut self, id: DocumentId, method: &str, args: &[Value], view: &Value) -> Result<CallAnswer, DocumentsError> {
         if self.edits_locked() { return Err(DocumentsError::Busy); }
         if matches!(method, "@setClipboard" | "copySelection" | "cutSelection" | "sheetCopyFrames" | "copyCameraMotion" | "copyCamera" | "copySegmentValues" | "copyVfxClip" | "copyAudioClip" | "cutAudioClip" | "pasteSelection" | "pasteFiguresInFrames" | "sheetPasteFrames" | "pasteCamera" | "pasteCameraMotion" | "pasteSegmentValues" | "pasteAudioClip" | "pasteVfxClip") {
