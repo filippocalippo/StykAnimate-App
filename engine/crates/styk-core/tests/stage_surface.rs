@@ -781,3 +781,110 @@ fn a_project_with_sound_and_no_output_plays_its_picture_in_silence() {
         std::thread::yield_now();
     }
 }
+
+/// Build's parts selected several at a time without a keyboard: the dock's Add (Shift) on a tap, a tap while another finger
+/// is held, and the dock's Add on a Structure row. Build's presses read the joints the painter drew, so this needs a GPU.
+#[test]
+fn in_build_the_docks_add_a_held_finger_and_structure_select_several_parts() {
+    use styk_core::engine::Value;
+    use styk_core::stage::input::PointerKind;
+    use styk_core::stage::touch::{Modifier, Press};
+    let Some(gpu) = gpu() else { return };
+    let clock = Arc::new(FixedClock::new());
+    let mut core = core_with(Arc::new(platform_spawn::ThreadSpawner), clock);
+    let surface = core.stage().expect("a stage");
+    let size = [960, 540];
+    let target = target(&gpu, size);
+    let id = core.documents.active().unwrap().id();
+    core.documents.call(id, "select", &[Value::Num(1.0), Value::Num(-1.0), Value::Null], &Value::Null).unwrap().result.unwrap();
+    core.dispatch(Command::Build(styk_core::builder::Event::Enter));
+    assert!(core.builder().active(), "Build is bound to the fixture's figure");
+    // Frames until the painter drew the bound figure's joints; three far enough apart that a fingertip takes each alone.
+    let until = std::time::Instant::now() + Duration::from_secs(45);
+    let marks = loop {
+        while core.poll_document().is_some() {}
+        core.dispatch(Command::Wake { now: 0 });
+        settle(&gpu, &surface, 1, &target, size);
+        let joints: Vec<_> = surface.marks().into_iter().filter(|mark| mark.uid == 1 && mark.joint >= 0).collect();
+        let mut chosen: Vec<styk_core::stage::Mark> = Vec::new();
+        for mark in joints {
+            if chosen.iter().all(|other| f64::from(other.at[0] - mark.at[0]).hypot(f64::from(other.at[1] - mark.at[1])) > 60.0) { chosen.push(mark); }
+        }
+        if chosen.len() >= 3 { break chosen; }
+        assert!(std::time::Instant::now() < until, "the painter never drew three separate joints of the bound figure");
+    };
+    let at = |mark: &styk_core::stage::Mark| [f64::from(mark.at[0]), f64::from(mark.at[1])];
+    let (a, b, c) = (&marks[0], &marks[1], &marks[2]);
+    let finger = |core: &mut Core, id: u32, phase, point: [f64; 2], time: u64| {
+        core.dispatch(Command::Stage(Event::Pointer(Pointer { id, phase, point, button: Button::Left, modifiers: Modifiers::NONE, kind: PointerKind::Finger, time })));
+        while core.poll_document().is_some() {}
+    };
+    let parts = |core: &Core| { let mut parts = core.builder().model().selected_parts.clone(); parts.sort_unstable(); parts };
+    let index = |mark: &styk_core::stage::Mark| mark.joint as usize;
+    let sorted = |mut parts: Vec<usize>| { parts.sort_unstable(); parts };
+    // A tap takes one part.
+    finger(&mut core, 1, PointerPhase::Down, at(a), 0);
+    finger(&mut core, 1, PointerPhase::Up, at(a), 40);
+    assert_eq!(parts(&core), [index(a)]);
+    // The dock's Add is Shift for a finger: the next tap adds its part.
+    core.dispatch(Command::Stage(Event::Modifier { modifier: Modifier::Add, press: Press::Toggle }));
+    finger(&mut core, 1, PointerPhase::Down, at(b), 200);
+    finger(&mut core, 1, PointerPhase::Up, at(b), 240);
+    assert_eq!(parts(&core), sorted(vec![index(a), index(b)]), "the dock's Add added the part");
+    core.dispatch(Command::Stage(Event::Modifier { modifier: Modifier::Add, press: Press::Toggle }));
+    // A finger held on a part, and another finger's tap on a second part, adds it.
+    finger(&mut core, 1, PointerPhase::Down, at(a), 1000);
+    finger(&mut core, 2, PointerPhase::Down, at(c), 1500);
+    finger(&mut core, 2, PointerPhase::Up, at(c), 1540);
+    finger(&mut core, 1, PointerPhase::Up, at(a), 1800);
+    assert_eq!(parts(&core), sorted(vec![index(a), index(c)]), "the held finger's part and the tapped one");
+    // Structure's rows: with the dock's Add on, a row joins the selection instead of replacing it.
+    core.dispatch(Command::Stage(Event::Modifier { modifier: Modifier::Add, press: Press::Toggle }));
+    core.dispatch(Command::Build(styk_core::builder::Event::Select { index: index(b), toggle: false }));
+    assert_eq!(parts(&core), sorted(vec![index(a), index(b), index(c)]), "Structure's row was added");
+    assert!(core.builder().model().tree.rows.iter().filter(|row| row.selected).count() >= 3, "Structure marks every selected part");
+}
+
+/// The canvas settings that did nothing take effect: Show unselected, Handle radius and the zoom gesture.
+#[test]
+fn the_canvas_settings_shape_the_joints_on_show_and_the_wheel() {
+    use styk_core::engine::Value;
+    use styk_core::settings::{Event as Set, SettingId};
+    let Some(gpu) = gpu() else { return };
+    let clock = Arc::new(FixedClock::new());
+    let mut core = core_with(Arc::new(platform_spawn::ThreadSpawner), clock);
+    let surface = core.stage().expect("a stage");
+    let size = [960, 540];
+    let target = target(&gpu, size);
+    let marks = |core: &mut Core, ready: &dyn Fn(&[styk_core::stage::Mark]) -> bool| {
+        let until = std::time::Instant::now() + Duration::from_secs(45);
+        loop {
+            while core.poll_document().is_some() {}
+            core.dispatch(Command::Wake { now: 0 });
+            settle(&gpu, &surface, 1, &target, size);
+            let marks = surface.marks();
+            if ready(&marks) { return marks; }
+            assert!(std::time::Instant::now() < until, "the joints on show never matched: {marks:?}");
+        }
+    };
+    let set = |core: &mut Core, id, value| { core.dispatch(Command::Settings(Set::Set { id, value, now: 0 })); };
+    // Nothing selected: with Show unselected on the figure shows its joints, off only its origin.
+    let id = core.documents.active().unwrap().id();
+    core.documents.call(id, "select", &[Value::Null, Value::Num(-1.0), Value::Null], &Value::Null).unwrap().result.unwrap();
+    let all = marks(&mut core, &|marks| marks.len() > 1).len();
+    set(&mut core, SettingId::ShowUnselectedHandles, Value::Bool(false));
+    marks(&mut core, &|marks| marks.len() == 1);
+    set(&mut core, SettingId::ShowUnselectedHandles, Value::Bool(true));
+    let joints = marks(&mut core, &|marks| marks.len() == all);
+    // Handle radius: the joints may grow to the setting (5 by default, 10 here).
+    assert!(joints.iter().all(|mark| mark.radius <= 5.0 + 1e-3));
+    set(&mut core, SettingId::HandleSize, Value::Num(10.0));
+    marks(&mut core, &|marks| marks.iter().any(|mark| mark.radius > 5.5));
+    // The zoom gesture: Scroll to zoom makes a plain wheel zoom (the surface's gestures follow the setting).
+    set(&mut core, SettingId::CanvasZoomGesture, Value::str("scroll"));
+    core.dispatch(Command::Wake { now: 0 });
+    assert!(surface.gestures().is_some_and(|gestures| gestures.scroll_zooms));
+    set(&mut core, SettingId::SmoothZoom, Value::str("off"));
+    core.dispatch(Command::Wake { now: 0 });
+    assert!(surface.gestures().is_some_and(|gestures| !gestures.smooth));
+}

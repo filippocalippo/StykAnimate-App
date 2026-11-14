@@ -482,3 +482,44 @@ fn figure_drag_and_scoped_onions_use_the_existing_overrides() {
         .unwrap();
     drawlist_payload::assert_lists(&actual.list, &hidden.list);
 }
+
+/// Today's dense frames (`denseHandles`, 12,000 joints released at three quarters) and handle sizes (Auto size, Handle
+/// radius) as the native stage asks for its joints; the desktop app asks for none, so its frames are not touched.
+#[test]
+fn dense_frames_show_origins_for_figures_not_selected_and_handles_follow_their_size_settings() {
+    use styk_engine::frame_builder::{DenseRule, HandleRequest};
+    let engine = Engine::new(|| 0.0, Budgets::for_device(None));
+    engine.open(include_bytes!("../../../tests/edit/camera-follow-figures.document.json"), "json", "dense frame").unwrap();
+    let generation = engine.generation().unwrap();
+    let frame = generation.prepared.evaluate(0.0);
+    let scene = styk_eval::geometry::build(&generation.prepared.doc, &frame);
+    let joints = styk_eval::picking::joint_count(&scene, &frame, None, None);
+    assert!(joints > 3, "three figures with their joints: {joints}");
+    let handles = |request: HandleRequest| {
+        let mut builder = FrameBuilder::default();
+        builder.prepare(&generation, 0.0, &Options { handles: Some(request), ..Default::default() }, || 0.0, || false).unwrap();
+        builder.take_handles().unwrap()
+    };
+    let request = |dense: Option<DenseRule>, max_diameter: u16| HandleRequest {
+        selected_uid: Some(1), selected_uids: vec![1], selected_joint: -1, show_unselected: true,
+        auto_size: true, min_diameter: 4, max_diameter, dense, ..Default::default()
+    };
+    let rule = |budget: usize, was: bool| Some(DenseRule { budget: budget as u32, was });
+    let shown = |handles: &styk_eval::picking::Handles, uid: u32| handles.handles.iter().filter(|handle| handle.uid == uid).count();
+    let all = handles(request(None, 10));
+    assert!(!all.dense && shown(&all, 2) > 1 && shown(&all, 3) > 1, "every figure shows its joints");
+    // At the budget the frame is not dense; one joint over it is.
+    assert!(!handles(request(rule(joints, false), 10)).dense);
+    let dense = handles(request(rule(joints - 1, false), 10));
+    assert!(dense.dense);
+    assert_eq!((shown(&dense, 2), shown(&dense, 3)), (1, 1), "a figure not selected shows its origin only");
+    assert_eq!(shown(&dense, 1), shown(&all, 1), "the selected figure keeps all its joints");
+    // Once dense, the frame stays dense until it holds fewer than three quarters of the budget.
+    assert!(handles(request(rule(joints, true), 10)).dense);
+    assert!(!handles(request(rule(joints * 2, true), 10)).dense);
+    // The Handle radius setting bounds every joint (radii at a zoom of 1, at most half the largest diameter).
+    let small = handles(request(None, 6));
+    assert!(small.handles.iter().all(|handle| handle.screen_radius <= 3.0 + 1e-9));
+    let large = handles(request(None, 20));
+    assert!(large.handles.iter().any(|handle| handle.screen_radius > 3.0), "a larger setting lets joints grow");
+}

@@ -12,11 +12,17 @@ object StagePart {
     /** Its section's index in a snapshot. */
     const val SECTION = 9
     const val POINTER = 901
+    const val POINTER_KINDS = "u32,u8,u8,u8,u16,f32,f32,u64"
     const val ZOOM = 902
+    const val ZOOM_KINDS = "f32,f32,f32"
     const val PAN = 903
+    const val PAN_KINDS = "f32,f32"
     const val STAGE_DENSITY = 904
+    const val STAGE_DENSITY_KINDS = "f32"
     const val MODIFIER = 905
+    const val MODIFIER_KINDS = "u8,u8,u64"
     const val DEVICE = 906
+    const val DEVICE_KINDS = "bool,f32,f32"
 }
 
 /** The stage's view of the project in front. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -47,6 +53,8 @@ data class Stage(
     val ready: Boolean,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u64,f64,u32,u32,bool"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Stage(0L, 0.0, 0, 0, false)

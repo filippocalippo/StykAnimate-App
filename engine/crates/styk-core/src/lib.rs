@@ -20,6 +20,8 @@ pub mod automation;
 pub mod camera_actions;
 #[cfg(feature = "engine")]
 pub mod clipboard;
+/// What applies to a pressed thing on the stage: the commands, in the registry's order, with their enabled state.
+pub mod actions;
 pub mod command_queue;
 pub mod error_policy;
 pub mod commands;
@@ -39,6 +41,9 @@ pub mod drawing;
 pub mod export;
 #[cfg(feature = "engine")]
 pub mod facts;
+/// A figure's own commands on the stage: join and attach, detach, combine, disconnect, segment values, Locate.
+#[cfg(feature = "engine")]
+pub mod figures;
 pub mod field;
 pub mod focus;
 #[cfg(feature = "engine")]

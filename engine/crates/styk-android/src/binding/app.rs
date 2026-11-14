@@ -129,6 +129,38 @@ extern "system" fn core_test_paint<'local>(mut env: JNIEnv<'local>, _: JClass<'l
     })
 }
 
+/// Gives the core's stage a surface in memory of `width` × `height` pixels (`StykCore.Testing.attach`): its view, picking
+/// and drags then work on a computer, with no window of the system.
+extern "system" fn core_test_attach<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, width: jint, height: jint) {
+    call(&mut env, (), |_| {
+        let core = CORES.get(id(handle)?)?;
+        let window = crate::app::testing::MemoryWindow { posted: Default::default() };
+        core.stage.attach(Box::new(window), [width.max(1) as u32, height.max(1) as u32])
+    })
+}
+
+/// Every section written by the wire's rule (`wire::sample`), by index: what Kotlin's generated values must read back.
+extern "system" fn test_wire_sections<'local>(mut env: JNIEnv<'local>, _: JClass<'local>) -> jobjectArray {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let sections = crate::wire::sample::sections();
+        let array = env.new_object_array(sections.len() as i32, "[B", JObject::null()).map_err(jni_error("an array"))?;
+        for (index, bytes) in sections.iter().enumerate() {
+            let bytes = env.byte_array_from_slice(bytes).map_err(jni_error("a section"))?;
+            env.set_object_array_element(&array, index as i32, &bytes).map_err(jni_error("an array"))?;
+        }
+        Ok(array.into_raw())
+    })
+}
+
+/// A batch of every message Kotlin's generated writers wrote by the wire's rule: how many read back, or the first that did
+/// not, as a `StykException`.
+extern "system" fn test_wire_messages<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, batch: JByteBuffer<'local>, length: jint) -> jint {
+    call(&mut env, 0, |env| {
+        let bytes = direct_bytes(env, &batch, length.max(0) as usize)?;
+        crate::wire::sample::check_messages(&bytes).map(|count| count as jint).map_err(Failure::Error)
+    })
+}
+
 /// Stops the core: its thread ends (waits up to ten seconds), with the device, the surface and the documents it held.
 extern "system" fn core_close<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong) {
     call(&mut env, (), |_| {
@@ -183,7 +215,7 @@ extern "system" fn text_get<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, 
 }
 
 /// Name, signature and function of every native method of this file, in `NativeBridge.kt`'s order.
-pub const METHODS: [(&str, &str); 10] = [
+pub const METHODS: [(&str, &str); 13] = [
     ("coreStart", "(Ljava/lang/String;I[ILjava/lang/String;Lcom/stykanimate/engine/NativeCoreListener;)J"),
     ("coreStage", "(J)J"),
     ("coreSend", "(JLjava/nio/ByteBuffer;I)V"),
@@ -194,6 +226,9 @@ pub const METHODS: [(&str, &str); 10] = [
     ("schemaHash", "()J"),
     ("textGet", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)Ljava/lang/String;"),
     ("coreLive", "()J"),
+    ("coreTestAttach", "(JII)V"),
+    ("testWireSections", "()[[B"),
+    ("testWireMessages", "(Ljava/nio/ByteBuffer;I)I"),
 ];
 
 /// Cores Kotlin holds open (the tests of closing).
@@ -213,6 +248,9 @@ pub fn function(name: &str) -> Option<*mut std::ffi::c_void> {
         "schemaHash" => schema_hash as *mut std::ffi::c_void,
         "textGet" => text_get as *mut std::ffi::c_void,
         "coreLive" => core_live as *mut std::ffi::c_void,
+        "coreTestAttach" => core_test_attach as *mut std::ffi::c_void,
+        "testWireSections" => test_wire_sections as *mut std::ffi::c_void,
+        "testWireMessages" => test_wire_messages as *mut std::ffi::c_void,
         _ => return None,
     })
 }

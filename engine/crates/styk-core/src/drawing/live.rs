@@ -102,6 +102,9 @@ const GESTURE_IDS: u64 = 1 << 48;
 struct Record {
     cel: String,
     changes: Arc<Vec<TileChange>>,
+    /// For the stroke that migrated a version 1 cel: the old cel's pixels, which a worker made for its redo starts from
+    /// (the migrated cel the redo puts back holds no tiles until this stroke's are published).
+    seed: Option<cel::Source>,
 }
 
 /// The worker of the cel being painted, with the cel it holds.
@@ -232,7 +235,7 @@ impl Live {
                 // The previous cel still has a commit on its way: its worker stays until it is in the document.
                 return Err(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"));
             }
-            let worker = Worker::spawn_cel(target.blob.clone(), self.waker.clone(), self.clock.clone(), self.spawner.as_ref()).map_err(|_| Msg::new("errors.drawingController.theDrawingWorkerFailed"))?;
+            let worker = Worker::spawn_cel(target.source.clone(), self.waker.clone(), self.clock.clone(), self.spawner.as_ref()).map_err(|_| Msg::new("errors.drawingController.theDrawingWorkerFailed"))?;
             worker.send(Request::External);
             self.loaded = Some(Loaded { document: document_id, cel: target.cel.clone(), worker, figure: target.figure.clone(), revision: target.revision });
         }
@@ -587,7 +590,7 @@ impl Live {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn commit(&mut self, stroke: Stroke, changes: Arc<Vec<TileChange>>, blob: &[u8], bounds: Option<[i64; 4]>, documents: &mut Documents, session: &mut answers::Session, out: &mut Outcome) {
+    fn commit(&mut self, stroke: Stroke, changes: Arc<Vec<TileChange>>, blob: &Arc<[u8]>, bounds: Option<[i64; 4]>, documents: &mut Documents, session: &mut answers::Session, out: &mut Outcome) {
         let started = self.clock.now();
         if changes.is_empty() {
             // The stroke changed no pixel (a tap off the cel's reach): nothing to record.
@@ -605,7 +608,8 @@ impl Live {
         let committed = answers::call(documents, stroke.document, "commitDrawingPixels", &args, session);
         match committed {
             Ok(_) => {
-                self.records.insert(record, Record { cel: stroke.target.cel.clone(), changes: changes.clone() });
+                let seed = stroke.target.migrated_from.as_ref().map(|_| stroke.target.source.clone());
+                self.records.insert(record, Record { cel: stroke.target.cel.clone(), changes: changes.clone(), seed });
                 let revision = self.loaded.as_ref().map_or(stroke.target.revision, |loaded| loaded.revision) + 1.0;
                 let base = self.loaded.as_ref().filter(|loaded| loaded.cel == stroke.target.cel).map_or(stroke.target.figure.clone(), |loaded| loaded.figure.clone());
                 let figure = Target::published(&base, blob, bounds, revision);
@@ -636,7 +640,7 @@ impl Live {
         self.touch();
     }
 
-    fn republish(&mut self, document: DocumentId, cel: &str, blob: &[u8], bounds: Option<[i64; 4]>, documents: &mut Documents, session: &mut answers::Session) {
+    fn republish(&mut self, document: DocumentId, cel: &str, blob: &Arc<[u8]>, bounds: Option<[i64; 4]>, documents: &mut Documents, session: &mut answers::Session) {
         let Some(loaded) = self.loaded.as_mut().filter(|loaded| loaded.cel == cel) else { return };
         // The definition as the document holds it now (an undo may have taken the cel away: then nothing is published).
         let Some(current) = documents.get(document).and_then(|d| d.records().ok()).and_then(|records| cel::figure_of(records, cel)) else { return };
@@ -662,17 +666,21 @@ impl Live {
         for step in steps {
             let Some(cel) = step.get("celId").and_then(Value::as_str).map(str::to_string) else { continue };
             let Some(record) = step.get("record").and_then(Value::as_f64).map(|r| r as u64) else { continue };
-            let Some(changes) = self.records.get(&record).filter(|r| r.cel == cel).map(|r| r.changes.clone()) else {
+            let Some((changes, seed)) = self.records.get(&record).filter(|r| r.cel == cel).map(|r| (r.changes.clone(), r.seed.clone())) else {
                 all = false;
                 continue;
             };
-            // The cel's worker: the loaded one, else one over the cel as the document publishes it.
+            // The cel's worker: the loaded one, else one over the cel as the document publishes it (a migrated cel that has
+            // no tiles yet starts from the version 1 pixels it was made from).
             if !self.loaded.as_ref().is_some_and(|loaded| loaded.document == id && loaded.cel == cel) {
                 let records = documents.get(id).and_then(|d| d.records().ok());
                 let figure = records.and_then(|records| cel::figure_of(records, &cel));
-                let blob = figure.as_ref().and_then(|f| f.get("image_assets")).and_then(|a| a.item(0)).and_then(|a| a.get("styk_tiles").and_then(Value::payload_bytes));
+                let source = match (figure.as_ref().map_or(cel::Source::Blank, cel::source), seed) {
+                    (cel::Source::Blank, Some(seed)) => seed,
+                    (source, _) => source,
+                };
                 let revision = figure.as_ref().and_then(|f| f.path(&["_styk", "drawing", "revision"])).and_then(Value::as_f64).unwrap_or(0.0);
-                let Ok(worker) = Worker::spawn_cel(blob, self.waker.clone(), self.clock.clone(), self.spawner.as_ref()) else { return false };
+                let Ok(worker) = Worker::spawn_cel(source, self.waker.clone(), self.clock.clone(), self.spawner.as_ref()) else { return false };
                 worker.send(Request::External);
                 self.loaded = Some(Loaded { document: id, cel: cel.clone(), worker, figure: figure.unwrap_or(Value::Null), revision });
             }

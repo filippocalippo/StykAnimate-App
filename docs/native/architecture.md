@@ -11,8 +11,8 @@ keep their boundaries ([../engine/README.md](../engine/README.md)). The applicat
 | Crate | Owns | Depends on |
 | --- | --- | --- |
 | `styk-trace` | The instrumentation layer: `span!`, `counter!`, `mark!`. With its `enabled` feature off (the release build) they compile to nothing. | nothing when off |
-| `styk-services` | The platform service traits and their plain data types: files, dialogs, clipboard, fonts, storage, recovery, updates, audio output, video encoding, image codecs, shell, input devices, the updater and installer, and `Services`, every service a host starts the core on in one value. Test fakes for each (`services::fake::services()`: a whole platform of fakes). No OS code. | std |
-| `styk-platform` | The implementations of `styk-services` per target, and one constructor of a target's defaults (`styk_platform::services(user_data)`): Windows today; on other targets files, settings storage and recovery answer that they are unavailable (`unavailable.rs`) until each target has its own, and randomness, the clock, threads, images and fonts are portable. | `styk-services`, OS crates |
+| `styk-services` | The platform service traits and their plain data types: files, dialogs, the system clipboard (`clipboard`), fonts, storage, recovery, updates, audio output, video encoding, the destinations of a finished export (`share`: another app, the gallery), image codecs, shell, input devices, the updater and installer, and `Services`, every service a host starts the core on in one value. Test fakes for each (`services::fake::services()`: a whole platform of fakes). No OS code. | std |
+| `styk-platform` | The implementations of `styk-services` per target, and one constructor of a target's defaults (`styk_platform::services(user_data)`): files, settings storage and recovery copies on Windows calls or on POSIX ones for Linux and Android (`posix/`: `flock` locks the kernel releases when a holder dies, `rename` and `renameat2` that never replace by accident, flushed folders); elsewhere they answer that they are unavailable (`unavailable.rs`). Randomness, the clock, threads, images and fonts are portable; video export is FFmpeg and Video for Windows on Windows and the media codecs on Android (`android::video`, `docs/native/video-export.md`); sound is Windows only so far. | `styk-services`, OS crates |
 | `styk-core` | The application: app and view state (documents, tabs, selection, tools, playhead, panels), every command and shortcut and undo grouping, the docking layout model and its solver, settings, the view models panels display, the stage's view (zoom, pan, hit-testing, drag sessions), frame scheduling, the automation mode. Plain Rust, no toolkit. | engine crates, `styk-services`, `styk-trace` |
 | `styk-design` | Tokens (both themes), icons and bundled fonts, as plain data generated from `src/styles/tokens.css` and `src/icons.mjs`. | nothing |
 | `styk-host` | Starting the core on the services a front end hands in (`Options::services`), and the loop a front end drives: `Host::start`, `open`, `send(Command)`, `frame()`, `progress()`. Names no platform and makes no service of its own; attaches no settings, recovery or library unless handed them. | `styk-core`, `styk-services` |
@@ -92,8 +92,8 @@ covers the desktop of the person at the computer.
 
 ## Platforms
 
-Windows was built and verified first, and `styk-platform` implements its services there. Linux and Android build and
-run the core today; their services are ports, not rewrites: every OS call is behind a `styk-platform` trait, the GPU is
+Windows was built and verified first. Linux and Android build and run the core today, with their files, storage and
+recovery on POSIX calls; their other services are ports, not rewrites: every OS call is behind a `styk-platform` trait, the GPU is
 reached only through wgpu, and nothing in the core or the engine assumes what only Windows allows. A service a target
 does not have yet answers so through its trait (`FileError::Unsupported`, `RecoveryError::Unavailable`), never with a
 panic. Android is the next target; the web build of the core and macOS are not planned now.

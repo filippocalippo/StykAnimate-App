@@ -24,7 +24,8 @@ pub struct DocumentExport {
     /// The bytes: the document as JSON, or the codec's export request body.
     pub bytes: Vec<u8>,
     pub figure_type_id: Option<f64>,
-    /// The document holds drawing cels the interface still flattens into pictures.
+    /// The document holds drawing cels the interface still flattens into pictures: never for a Pivot export, which the engine
+    /// flattens itself (`styk_edit::export::drawings`).
     pub drawings: bool,
     /// What the container held before compression (`Output::Container`), else the length of `bytes`.
     pub raw_bytes: usize,
@@ -119,6 +120,18 @@ impl Engine {
         if stop() {
             return Err(stopped(DocumentExportError::Cancelled));
         }
+        // A Pivot file cannot carry tile blobs: its drawing cels become ordinary sprites placed where they were, here, on both
+        // routes (the codec's request the app sends, the file written from the tree), in the worker that makes the export.
+        let flatten = drawings && matches!(output, Output::Pivot { .. } | Output::CodecRequest { .. });
+        if flatten {
+            styk_edit::export::drawings::flatten_drawings(&mut document, &stop).map_err(|error| {
+                stopped(match error {
+                    styk_edit::EditError::Invalid(message) if message == styk_edit::export::CANCELLED => DocumentExportError::Cancelled,
+                    styk_edit::EditError::Invalid(message) => DocumentExportError::Refused(message),
+                    styk_edit::EditError::Unported(feature) => DocumentExportError::Unported(feature),
+                })
+            })?;
+        }
         let bytes = match output {
             Output::Document => styk_doc::json::to_string(&document).into_bytes(),
             Output::Container => {
@@ -159,6 +172,8 @@ impl Engine {
                 framed
             }
         };
+        // What was flattened leaves the interface nothing to flatten.
+        let drawings = drawings && !flatten;
         Ok(DocumentExport { raw_bytes: bytes.len(), bytes, figure_type_id, drawings })
     }
 }

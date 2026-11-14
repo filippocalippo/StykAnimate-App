@@ -186,9 +186,19 @@ pub fn branch(segments: &[Value], index: usize) -> Vec<usize> {
     (0..segments.len()).filter(|&i| inside[i]).collect()
 }
 
+/// The parts selected together, by their place in the definition: those whose `segment_id` (its bits) is among `ids`,
+/// in definition order; the active part alone when the session names none.
+pub fn parts_of(figure: &Value, ids: &[u64], active: Option<usize>) -> Vec<usize> {
+    let mut parts: Vec<usize> = figure.get("segments").and_then(Value::elements).map(|segments| segments.iter().enumerate()
+        .filter(|(_, segment)| number(segment.get("segment_id")).is_some_and(|id| ids.contains(&id.to_bits())))
+        .map(|(index, _)| index).collect()).unwrap_or_default();
+    if parts.is_empty() { parts.extend(active); }
+    parts
+}
+
 /// `buildRows`: the forest in definition order, children under their parent, a part whose parent is missing (or that
 /// sits in a cycle) as a root; then the fills. `folded` holds the ids of the parts whose children are hidden.
-pub fn tree(figure: &Value, folded: &HashSet<u64>, selected: Option<usize>, selected_fill: Option<usize>) -> Tree {
+pub fn tree(figure: &Value, folded: &HashSet<u64>, selected: &[usize], selected_fill: Option<usize>) -> Tree {
     let segments: Vec<Value> = figure.get("segments").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
     let parents = parents(&segments);
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); segments.len()];
@@ -207,7 +217,7 @@ pub fn tree(figure: &Value, folded: &HashSet<u64>, selected: Option<usize>, sele
             let segment = &segments[index];
             let id = number(segment.get("segment_id")).unwrap_or(0.0);
             let fold = folded.contains(&id.to_bits());
-            rows.push(Row { index, id, depth, kind: Kind::of(segment), label: part_label(segment), children: !children[index].is_empty(), folded: fold, selected: selected == Some(index), badges: badges(segment) });
+            rows.push(Row { index, id, depth, kind: Kind::of(segment), label: part_label(segment), children: !children[index].is_empty(), folded: fold, selected: selected.contains(&index), badges: badges(segment) });
             if !fold {
                 for &child in children[index].iter().rev() { stack.push((child, depth.saturating_add(1))); }
             } else {

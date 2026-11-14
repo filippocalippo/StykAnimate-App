@@ -9,7 +9,7 @@ import {drawingMetadata,drawingMatrix,drawingPixelMatrix,inversePoint,transformP
 import {TileStore,TILE,TILE_BYTES,tileKey} from '../src/drawing-tiles.mjs';
 import {encodeTileBlob,decodeTileBlob,tileStoreFromList,TILE_BLOB_PREFIX} from '../src/drawing-tile-codec.mjs';
 import {encodeDrawingPNG,decodeDrawingPNG} from '../src/drawing-png.mjs';
-import {presenterScratch,levelStore,invalidateLevels,flattenedDrawingPNG} from '../src/drawing-raster.mjs';
+import {presenterScratch,levelStore,invalidateLevels} from '../src/drawing-raster.mjs';
 import {createDrawingFigure} from '../src/drawing-model.mjs';
 import {objectBounds} from '../src/renderer-geometry.mjs';
 import {createImageFigure} from '../src/media-authoring.mjs';
@@ -657,18 +657,6 @@ test('a v2 cel world bounds equal its tile bounds through drawingPixelMatrix',()
   // objectBounds adds a 3px guard pad around painted geometry.
   assert.deepEqual(bounds,{x:Math.floor(x0-3),y:Math.floor(y0-3),width:Math.ceil(x1+3)-Math.floor(x0-3),height:Math.ceil(y1+3)-Math.floor(y0-3)});
   }finally{resources.dispose();}
-});
-
-test('flattening a tile store yields a PNG at source resolution with source-space anchors',async()=>{
-  const store=new TileStore();store.set(1,1,new Uint8ClampedArray([9,9,9,255]));
-  const flat=await flattenedDrawingPNG({store});
-  assert.equal(flat.scale,1);assert.deepEqual({x:flat.x,y:flat.y},{x:64,y:64});
-  const decoded=await decodeDrawingPNG(flat.dataUrl);
-  assert.equal(decoded.width,64);assert.equal(decoded.height,64);assert.deepEqual([...decoded.pixels.slice(0,4)],[9,9,9,255]);
-  const huge=new TileStore();huge.set(0,0,new Uint8ClampedArray([1,1,1,255]));huge.set(64,64,new Uint8ClampedArray([1,1,1,255])); // 4160px bounds
-  const capped=await flattenedDrawingPNG({store:huge},{maxPixels:1024*1024});
-  assert.equal(capped.level,3);assert.equal(capped.scale,8,'oversized bounds flatten at a mip level');
-  assert.ok(capped.width*capped.height<=1024*1024);
 });
 
 test('publication re-encodes only changed tiles and resends PNGs the worker cache lost',async()=>{

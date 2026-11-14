@@ -60,6 +60,9 @@ pub enum Command {
     /// The Build workspace: entering and leaving, its tools, Structure's rows, the drafts (`styk_core::builder`).
     #[cfg(feature = "engine")]
     Build(crate::builder::Event),
+    /// The segment values' sheet: apply, copy and paste a segment's values (`styk_core::figures`).
+    #[cfg(feature = "engine")]
+    Figures(crate::figures::Event),
 }
 
 /// How a refusal or a failure reaches the person (the error policy: a message key and scalar parameters).

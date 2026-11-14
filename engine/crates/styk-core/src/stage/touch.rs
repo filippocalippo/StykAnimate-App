@@ -33,6 +33,9 @@ pub const PHONE_MAX: f32 = 600.0;
 
 fn distance(a: [f64; 2], b: [f64; 2]) -> f64 { (b[0] - a[0]).hypot(b[1] - a[1]) }
 
+/// The pointer id of the click a tap that adds sends Build (no platform pointer has it).
+const TAP_POINTER: u32 = u32::MAX - 1;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The device and its form factor
 
@@ -196,8 +199,8 @@ pub enum DockTool {
 /// The buttons a tool offers, in order (today's `MODIFIER_SETS`; Pan offers none). `spatial`: the selected figure has
 /// 3D parts, which Animate's posing tool can move in depth.
 ///
-/// Bend is today's right-button drag: the core's stage has no bend drag yet (the stage-editing package lands it), so it
-/// is listed here as today's set has it and [`ModifierDock`] does not offer it until [`BEND_LANDED`] says so.
+/// Bend is today's right-button drag: the core's tools bend with Select and pose ([`bends`]); Build's own tools do not
+/// take the right button yet, so [`ModifierDock`] offers Bend only where it does something.
 pub fn modifiers_for(tool: DockTool, spatial: bool) -> Vec<Modifier> {
     use Modifier as M;
     let mut names: Vec<Modifier> = match tool {
@@ -218,8 +221,8 @@ pub fn modifiers_for(tool: DockTool, spatial: bool) -> Vec<Modifier> {
     names
 }
 
-/// Whether the stage's drags read the right button as a bend. Until they do, the dock does not offer Bend.
-pub const BEND_LANDED: bool = false;
+/// Whether a tool's drags read the right button as a bend (Select and pose, in Animate and in Build): the dock offers Bend there.
+pub const fn bends(tool: DockTool) -> bool { matches!(tool, DockTool::Select | DockTool::BuildSelect) }
 
 /// How a dock button was used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,7 +258,7 @@ impl ModifierDock {
         if self.tool == Some((tool, spatial)) { return; }
         if self.tool.is_some() { self.latched.clear(); self.held.clear(); }
         self.tool = Some((tool, spatial));
-        self.offered = modifiers_for(tool, spatial).into_iter().filter(|m| BEND_LANDED || *m != Modifier::Bend).collect();
+        self.offered = modifiers_for(tool, spatial).into_iter().filter(|m| *m != Modifier::Bend || bends(tool)).collect();
     }
     /// The buttons the tool offers, in order (none: the dock is hidden).
     pub fn offered(&self) -> &[Modifier] { &self.offered }
@@ -460,6 +463,10 @@ pub struct Touch {
     pub(crate) pen_seen: bool,
     /// The finger whose press began Draw's stroke in progress: a second finger takes that stroke back (never a pen's).
     pub(crate) finger_stroke: Option<u32>,
+    /// Whether the selected figure has 3D parts, for the document's revision and selection it was read for.
+    pub(crate) spatial: Option<((crate::identity::DocumentId, u64, Option<u32>), bool)>,
+    /// What applies to the last thing a long press (or a right press) landed on (`crate::actions`).
+    pub(crate) actions: Option<crate::actions::Actions>,
 }
 
 impl Touch {
@@ -526,7 +533,8 @@ mod core_side {
         fn sync_touch(&mut self) {
             use crate::drawing::stroke_input::FingerDraw;
             let tool = self.dock_tool();
-            self.touch.dock.sync(tool, false);
+            let spatial = self.selection_spatial();
+            self.touch.dock.sync(tool, spatial);
             self.apply_holds();
             let finger = match self.settings.value(SettingId::FingerDraw).as_str() {
                 Some("always") => FingerDraw::Always,
@@ -536,6 +544,27 @@ mod core_side {
             };
             self.draw.set_finger(finger);
         }
+        /// Whether the selected figure has 3D parts (today's `segment._stykRig.spatial`, read as the inspector reads it):
+        /// Animate's posing tool then offers Depth. Read again only when the document's revision or the selection changed.
+        fn selection_spatial(&mut self) -> bool {
+            let Some(document) = self.documents.active() else { return false };
+            let Ok(view) = document.view() else { return self.touch.spatial.is_some_and(|(_, spatial)| spatial) };
+            let key = (document.id(), document.revision(), view.selection.uid);
+            if let Some((read, spatial)) = self.touch.spatial && read == key { return spatial; }
+            let Some(uid) = view.selection.uid else { self.touch.spatial = Some((key, false)); return false };
+            // The selected figure's type comes from the frame on show; until it is evaluated the fact is not known yet.
+            let Some(frame) = document.frame_records_ready() else { return false };
+            let figure = frame.get("objects").and_then(styk_doc::Value::as_arr).and_then(|objects| objects.iter()
+                .find(|object| object.get("unique_id").and_then(styk_doc::Value::as_f64) == Some(f64::from(uid))))
+                .and_then(|object| object.get("figure_type_id").and_then(styk_doc::Value::as_f64));
+            let spatial = match (figure, document.records()) {
+                (Some(figure), Ok(records)) => crate::inspector::contexts::spatial_origin(records, figure as u32),
+                _ => false,
+            };
+            self.touch.spatial = Some((key, spatial));
+            spatial
+        }
+
         fn apply_holds(&mut self) {
             for (key, on) in self.touch.dock.holds_changed() {
                 let hold = match key { HeldKey::HandleEdit => crate::tools::Hold::HandleEdit, HeldKey::Depth => crate::tools::Hold::Depth };
@@ -709,6 +738,13 @@ mod core_side {
 
         /// A tap that adds the figure under it to the selection, or takes it out (Shift's click, without a key).
         fn add_at(&mut self, at: [f64; 2]) -> Vec<Effect> {
+            // In Build the tap is Shift's click there: its tools toggle the part under it into the selection.
+            if self.builder.active() {
+                let tap = |phase| Pointer { id: TAP_POINTER, phase, point: at, button: Button::Left, modifiers: Modifiers::SHIFT, kind: PointerKind::Finger, time: 0 };
+                let mut effects = self.stage_event(Event::Pointer(tap(PointerPhase::Down)));
+                effects.extend(self.stage_event(Event::Pointer(tap(PointerPhase::Up))));
+                return effects;
+            }
             let stage = self.stage();
             let (Some(tools), Some(stage)) = (&mut self.tools, stage) else { return Vec::new() };
             match tools.toggle_at(at, &mut self.documents, &stage, &self.view) {
@@ -813,7 +849,9 @@ mod tests {
         assert!(!modifiers_for(DockTool::Brush, true).contains(&M::Depth));
         let mut dock = ModifierDock::default();
         dock.sync(DockTool::Select, false);
-        assert_eq!(dock.offered(), [M::Stretch, M::Add, M::Transform, M::Handles], "Bend waits for the stage's bend drag");
+        assert_eq!(dock.offered(), [M::Bend, M::Stretch, M::Add, M::Transform, M::Handles], "Select and pose bends with the right button");
+        dock.sync(DockTool::Line, false);
+        assert_eq!(dock.offered(), [M::Add], "Build's drawing tools do not bend yet");
         for modifier in M::ALL { assert!(modifier.label().starts_with("modifierDock.") && modifier.hint().starts_with("modifierDock.")); }
     }
 

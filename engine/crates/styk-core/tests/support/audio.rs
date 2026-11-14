@@ -45,6 +45,9 @@ pub enum Behavior {
     Silence,
     /// Wait until the gate opens, then as `Silence`.
     Gated,
+    /// A tone this many seconds longer (or, negative, shorter) than the stored duration: another platform's decoder, which
+    /// treats the codec's priming and padding its own way.
+    Tone(f64),
 }
 
 pub struct TestDecoder {
@@ -95,6 +98,11 @@ impl AudioDecoder for TestDecoder {
                 }
             }
             Behavior::Silence => {}
+            Behavior::Tone(offset) => {
+                let wav = tone(seconds + offset);
+                reserve(wav.len() as u64)?;
+                return Ok(wav);
+            }
         }
         let wav = decoded_wav(seconds);
         self.reserved.lock().unwrap().push(wav.len() as u64);

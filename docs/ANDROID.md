@@ -14,7 +14,8 @@ Nothing here changes the desktop or browser app: `styk-android` is a crate of it
 | --- | --- |
 | `engine/crates/styk-android/` | The library. `app/` (the application core on its thread: `painter.rs` the host as the stage's painter, `facts/` one encoder per section, `incoming/` one handler per part, `state.rs`), `schema/` (what crosses, one file per part) and `wire.rs` (its writer and reader), `failure.rs` (errors and panics), `registry.rs` (objects Kotlin holds), `stage.rs` (the render thread and the surface lifecycle), `binding/` (the `jni` feature: `glue.rs` the JNI plumbing, `exports.rs` the library's and the stages' functions, `app.rs` the core's) and `android/` (Android only: `window.rs` the `ANativeWindow`, `log.rs` logcat). `document.rs`, `painter.rs` and `parity.rs` are [the proof](#the-proof), kept for the stage's tests. Without the `jni` feature only the plain-Rust parts compile (what `npm run engine:test` builds); with it on the desktop, the binding is the library the Kotlin JVM tests load. |
 | `android/` | The Gradle project (Kotlin DSL, `gradle/libs.versions.toml`, the wrapper). |
-| `android/styk/` | The library module `com.stykanimate.engine`: `StykCore.kt` (the application core), `generated/` (what crosses, written by `cargo xtask android generate`: never edited by hand), `Motion.kt` (a `MotionEvent` as samples), `StykText.kt` (the catalogue's texts, the icons), `NativeBridge.kt` (the native methods), `StykStage.kt` (a stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`. No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`. |
+| `android/styk/` | The library module `com.stykanimate.engine`: `StykCore.kt` (the application core), `generated/` (what crosses, written by `cargo xtask android generate`: never edited by hand), `Motion.kt` (a `MotionEvent` as samples), `StykText.kt` (the catalogue's texts, the icons), `NativeBridge.kt` (the native methods), `StykStage.kt` (a stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`, `AudioFocus.kt` (playback's audio focus, [Sound](#sound)); the Android halves of the core's services ([below](#video-export-the-clipboard-sharing-and-the-gallery)): `SystemClipboard.kt`, `ExportProvider.kt`, `ExportShare.kt`, `Gallery.kt`, `ExportService.kt`. No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`; instrumented tests of what needs the framework but not the engine in `src/androidTest/`. |
+| `engine/crates/styk-platform/src/android/` | The platform services on Android ([Platform services](#platform-services)): `audio/` (AAudio output, media-codec decoder, resampler), `fonts.rs`, `environment.rs`, and `install`, which `styk_platform::services` calls. Their device tests: `engine/crates/styk-platform/tests/android.rs` and `engine/crates/styk-host/tests/android.rs`. |
 | `android/app/` | The app `com.stykanimate.app`: the Kotlin interface (Jetpack Compose) over `android/styk`. Its contract is [ANDROID-INTERFACE.md](ANDROID-INTERFACE.md). |
 | `android/shell/` | The test host `com.stykanimate.shell`: one activity with a `SurfaceView`. **Not the product's interface** ([README](../android/shell/README.md)). Instrumented tests in `src/androidTest/`. |
 | `scripts/android.mjs` | Builds the library, runs Gradle, runs the instrumented tests on a device. |
@@ -34,6 +35,7 @@ on where these are on a machine, and each says what to install when something is
 | `npm run android:jvm` | The binding for this computer, then every module's JVM tests: the application core runs in them, no device (`-- --tests '*CoreTest*'` for some). |
 | `cargo xtask android generate` (from `engine/`) | The Kotlin side of the schema (`android/styk/.../generated/`); `check` fails when it is stale. |
 | `node scripts/android.mjs gradle <tasks>` | The project's Gradle wrapper with the SDK set. |
+| `node scripts/android.mjs native-test -p <crate> [--test <name>] [--lib] --serial <id>` | A crate's Rust tests on a device, without the app or Gradle: `cargo test --no-run` for the device's ABI (`--abi`, `arm64-v8a` by default) with the NDK's linker, each test executable (and every `--file`) pushed into a folder of its own under `/data/local/tmp`, run there through adb (arguments after `--` go to the test harness), and the folder removed afterwards whatever happened. It never starts an emulator. |
 | `cargo test --manifest-path engine/Cargo.toml -p styk-android` | The library's Rust tests (also part of `npm run engine:test`). |
 
 Gradle refuses to package the library or the test host when `npm run android:engine` has not run, and says so.
@@ -178,6 +180,19 @@ selection), whether it is hidden in this workspace, whether it is a toggle and c
 icon. Undo and Redo are enabled whenever the workspace allows them, as on the desktop: the core does not tell whether there is
 anything to undo.
 
+### What a frame costs the main thread
+
+Measured by `CoreCostTest` (`npm run android:jvm`), on the performance system's small, large and stress scenes (240, 30,000
+and 200,000 segments a frame), the stage at a phone's 1080 × 2340 pixels: what crosses during a scrub is the playhead's 48
+bytes a frame, the same for every scene, and during a drag about 710 bytes (the selection's facts); warm, decoding a frame's
+changed sections takes a few microseconds whatever the scene (the playhead 0.2 to 2 µs, the selection 1 to 18 µs, the
+12-row timeline window 1 to 25 µs on this computer, which other builds were loading); a read with nothing new costs about
+0.3 µs and a send about 0.5 µs. From a frame's wake-up to its facts, the main thread spent 70 to 230 µs at the median
+and at most 0.35 ms at the 95th percentile on a desktop computer, most of it the wake itself. **The budget is 1 ms at the 95th
+percentile on a phone**, whatever the document; the phone's own numbers come from the instrumented measurement. One section
+is heavy: the command registry (about 36 KB, 110 to 200 µs to decode here) crosses whenever a command's state changes, which a
+selection or a workspace change does once per gesture, never once per frame.
+
 ### Sending a command
 
 A button runs a registry command by its id: `core.run("undo")`; one that takes a number, `core.run("timeline-seek", 12.0)`.
@@ -291,8 +306,8 @@ first, as the browser's stage does, 8 MiB at a time) or `styk-raster` on the CPU
 | Layer | What it states | Where |
 | --- | --- | --- |
 | Rust, desktop | Errors and panics as failures with their place; the registry; the D13 comparison; the eight fixtures' size, frame count and last frame; a refused file; a panicking engine thread failing its document; the stage on the CPU (the card, a document's frame byte for byte, resizes, twenty attach and detach rounds with no window left, a panic stopping it, a failed document, a refused backend and the next one drawing, nothing able to draw); on the GPU, Vulkan and GLES, seven documents against the CPU by D13, a lost device replaced and the frame right again, three losses giving the backend up, a detached stage keeping its device until trimmed. | `cargo test -p styk-android` |
-| JVM | The records the library returns, the backends' numbers, the events, the main-thread guard (`RecordsTest`); **the application core through its Kotlin API** (`CoreTest`): it starts at Home with every command labelled and tells its listener; a project opens by its path, a command changes it and Undo restores it; the timeline crosses as the window asked for and the selection with its Properties sections; a slow command never makes the caller wait; an unknown command is a notice; closing ends the core's thread; and **the binding itself**, built for the desktop (`BindingTest`): loading registers all 31 methods and Kotlin declares no other, a panic in a call and on an engine thread arrive as `StykPanicException`, a refused file as `StykException`, a document reports its size and frames, closed handles answer "closed" on both sides, and a stage's render thread calls its listener as a JVM thread named `styk-render` and reports its panic. It skips, saying so, when the desktop binding is not built. | `android/styk/src/test` |
-| Instrumented | The library loads and every declared method is registered; a panic in a call, a refused file and a panicking engine thread arrive as exceptions; opening on the main thread is refused; eight repository projects open with their size and frame count; a closed document's threads end; **the surface against the CPU** on Vulkan, GLES and the CPU backend, eight documents each (a backend the device cannot open is reported and skipped); a lost device; a panic on the render thread; **the lifecycle**: twenty rounds of a rotation, the background and back, and the view hidden and shown, the picture right after every step, one window, surface and device at the end, native heap growth under 16 MiB and PSS growth under 24 MiB (less than one leaked phone-sized surface); the measurement. | `android/shell/src/androidTest` |
+| JVM | The records the library returns, the backends' numbers, the events, the main-thread guard (`RecordsTest`); **the wire both ways** (`WireTest`): every section the Rust writer makes by a rule reads back as the generated values, every message the generated writers make reads back in Rust, and the Kotlin side was generated from the library's schema; **what a frame costs** (`CoreCostTest`, above); **the application core through its Kotlin API** (`CoreTest`): it starts at Home with every command labelled and tells its listener; a project opens by its path, a command changes it and Undo restores it; the timeline crosses as the window asked for and the selection with its Properties sections; a slow command never makes the caller wait; an unknown command is a notice; closing ends the core's thread; and **the binding itself**, built for the desktop (`BindingTest`): loading registers all 34 methods and Kotlin declares no other, a panic in a call and on an engine thread arrive as `StykPanicException`, a refused file as `StykException`, a document reports its size and frames, closed handles answer "closed" on both sides, and a stage's render thread calls its listener as a JVM thread named `styk-render` and reports its panic. It skips, saying so, when the desktop binding is not built. The export provider's addresses: a file under its folders is served, one that leaves them (`..`, a link) names nothing (`ExportProviderTest`). | `android/styk/src/test` |
+| Instrumented | The library loads and every declared method is registered; a panic in a call, a refused file and a panicking engine thread arrive as exceptions; opening on the main thread is refused; eight repository projects open with their size and frame count; a closed document's threads end; **the surface against the CPU** on Vulkan, GLES and the CPU backend, eight documents each (a backend the device cannot open is reported and skipped); a lost device; a panic on the render thread; **the lifecycle**: twenty rounds of a rotation, the background and back, and the view hidden and shown, the picture right after every step, one window, surface and device at the end, native heap growth under 16 MiB and PSS growth under 24 MiB (less than one leaked phone-sized surface); the measurement. Without the engine: text and a packet through the clipboard, another app's packet not taken, an oversize one refused unread (`ClipboardTest`); a shared GIF as a readable content address (`ShareTest`); a file saved to the gallery found only once published, a failed copy leaving nothing (`GalleryTest`); the export service in the foreground and its Cancel (`ExportServiceTest`). | `android/shell/src/androidTest` | `android/shell/src/androidTest` |
 
 **The comparison with the CPU** reads the surface back as the system has it (`PixelCopy` reads the buffer last queued to the
 `SurfaceView`'s surface) and compares it with `styk-raster`'s picture of the draw list the stage drew, with the same view, by
@@ -323,6 +338,55 @@ An x86-64 emulator image needs hardware virtualization, which must be on in the 
 stops when the emulator's own check fails. ARM images do not run on an x86-64 computer with current emulators. On such a
 computer, run the tests on a device (`--serial`).
 
+## Platform services
+
+`styk_platform::services` gives the core Android's own services through `styk_platform::android::install`; everything in
+`engine/crates/styk-platform/src/android/` reaches the system through the NDK's C libraries (`ndk-sys`), and only functions of
+API 26 are linked: the newer ones (the font iterator, API 29; AAudio's usage and content type, API 28) are looked up when used,
+so the library loads on every supported version. The parts that call no system function (the resampler, the AAudio endpoint's
+bookkeeping, the font roots, the configuration's values) are also built into the desktop's unit tests
+(`cargo test -p styk-platform --lib android::`).
+
+### Sound
+
+| Part | How |
+| --- | --- |
+| Output (`AaudioOutput`) | One AAudio stream, 48 kHz stereo float, shared, low latency, usage media, written with AAudio's blocking write by a thread of the output's own (`styk audio output`, at Android's audio priority when the system allows it) that wakes every burst (2 to 5 ms) while a stream runs and sleeps while none does. The stream keeps 30 ms queued (rounded up to whole bursts). The stream driver of `styk-services` runs on it unchanged (`audio/endpoint.rs`): a reset is a pause and a flush, and the epoch counts from the frames written at that moment, since AAudio never resets its counters. |
+| Clock (`MonotonicClock`) | `CLOCK_MONOTONIC`, the base of AAudio's timestamps and of input events. The stream clock's position is the frame AAudio says was presented (`AAudioStream_getTimestamp`), so the output's latency, Bluetooth's included, is in it; a stream that gives no timestamp within 500 ms falls back to the frames read less the queue, so the picture lags rather than leads. |
+| A device that goes away | Headphones, Bluetooth or a call change the route and AAudio disconnects the stream. The endpoint opens a new stream on the new default device inside whatever call found it out and, when frames of the running epoch were queued in the old one, reports the driver's own case of a device that ran dry, so the driver anchors a new epoch where the renderer is (at most the 30 ms queued in the old stream are skipped). Only when no stream opens (four tries, 50 ms apart) is it the device loss the core reports, as on Windows. |
+| Decoding (`MediaDecoder`) | The recording handed to the media extractor through a shared-memory file (`ASharedMemory`, API 26: nothing written to storage), its first sound track decoded by the phone's media codec (float samples when the codec gives them), then `audio/pipeline.rs`: the encoder's priming and padding cut by the extractor's `encoder-delay` and `encoder-padding` (the codec itself is told of none, so they are cut the same way on every phone; an MP3 decoder that drops its own 529-sample delay is accounted for at the end), FFmpeg's default downmix to stereo, a Kaiser-windowed sinc resampler to 48 kHz (polyphase, exact phases for every ratio of two common rates), FFmpeg's rounding to 16-bit. The desktop decoder's limits: 32 MiB in, one hour out, two minutes, a cancel seen within 10 ms, memory reserved before the output grows. Not byte-equal to FFmpeg's decode; the project keeps the original bytes, and a length that differs plays as the core's rule says (`docs/native/audio.md`, "A decode whose length is not the stored one"). |
+| Audio focus (`AudioFocus.kt`) | The Kotlin half: the binding calls `request()` when the core starts playing and `abandon()` when it stops; its listener reports another app taking the sound for good or for a while (a call) and headphones pulled (`ACTION_AUDIO_BECOMING_NOISY`), and the binding sends the core's stop command. Nothing resumes by itself; a loss that only lowers the volume is Android's. |
+
+### Fonts and the text environment
+
+`AndroidFonts` asks the system's font iterator (API 29; below it the conventional folders) which files it has, and walks
+their folders with the desktop's own bounded, validated walk (`crate::fonts::SystemFonts`): a face of a collection is repacked
+into a standalone font when it is read, and a variable TrueType font lists once, as its default instance, which the text tool's
+reader takes as it is (the reader applies no variation, as opentype.js did). CFF2 fonts and colour bitmap fonts (emoji) are
+left out: the reader cannot draw them.
+
+`AndroidTextEnvironment::shared()` holds the display's density (the interface scale is density / 160) and the person's language
+for the font worker. Android announces a change (a language chosen, the display size, split screen) to the activity, so the
+binding sends the configuration at start and on every `onConfigurationChanged`: `apply(densityDpi, locales[0].toLanguageTag())`
+from Kotlin, or `apply_assets` with the activity's `AAssetManager`; `revision()` counts the changes. Until the first one the
+system's properties stand in.
+
+### Testing on a device
+
+The services' device tests are Rust tests run on the device by `native-test`; on the owner's machine, through the phone's lock:
+
+```
+node scripts/android.mjs native-test -p styk-platform -p styk-host --test android --serial <id> --file <a three-minute MP3> -- --test-threads=1 --nocapture
+```
+
+`styk-platform`'s: two seconds of a quiet tone (-40 dBFS) with the stream clock against the monotonic clock, a seek, a stream
+disconnected and replaced (the disconnect is simulated: the stream acts as AAudio's disconnected one), the MP3, AAC, Ogg Vorbis
+and Opus fixtures (length against FFmpeg's, channels, level), a cancelled and a refused decode, a three-minute MP3's decode time
+(skipped without the file), the system's fonts listed and read back, the configuration. `styk-host`'s: every listed face
+compiled into a text figure by the text tool's reader. Each prints its measurements on lines starting with `measured:`. The
+library module's instrumented tests (`AudioFocusTest`) run with `node scripts/android.mjs gradle :styk:connectedDebugAndroidTest`
+and `ANDROID_SERIAL` set; packaging the library needs the engine library for both ABIs (`npm run android:engine`).
+
 ## What CI runs
 
 `.github/workflows/android.yml`, for changes under `android/`, `engine/`, the script, the toolchain file or itself, on Ubuntu:
@@ -334,6 +398,56 @@ Compiled Rust dependencies and Gradle's are cached (pull requests read what `mai
 **It does not run the instrumented tests**: they need a device or an emulator with graphics, which the runners do not offer, as
 `AGENTS.md` says of the browser suite. Run `npm run android:test` before merging a change to the stage, the binding or the
 Gradle project.
+
+## Video export, the clipboard, sharing and the gallery
+
+The core's services for these (`styk_services::video`, `clipboard`, `share`) have their Android implementations in two halves:
+what the NDK reaches is Rust in `styk-platform`, what needs the framework's Java API is Kotlin in the library module.
+
+| Service | Android half | What it does |
+| --- | --- | --- |
+| `VideoService` | Rust: `styk_platform::android::video::MediaCodecVideoService`, installed by `android::install` | MP4 (H.264, AAC) and WebM (VP9 or VP8, Opus) through `AMediaCodec` and `AMediaMuxer`; what the phone offers asked at run time; the file staged beside its destination and renamed when complete (`docs/native/video-export.md`, "Android"). |
+| (a long export) | Kotlin: `ExportService` | A foreground service (type media processing on Android 15 and later, data sync on 10 to 14) with a progress notification and a Cancel action, so that Android keeps the process while the person is in another app. It runs nothing itself. |
+| `SystemClipboard` | Kotlin: `SystemClipboard`, `AndroidClipboard` | Text through the clipboard manager; the app's packet (the bytes `styk_services::clipboard::Packet` framed) as a file of the cache, written whole and renamed, at the app's own content address under the desktop's format name. Another app's address is not ours; an oversize packet is refused before it is read; the Rust side checks the bytes and refuses a foreign one with today's message. |
+| `ExportDestination::share` | Kotlin: `ExportShare`, `AndroidExportShare`, `ExportProvider` | The share sheet's intent with a read grant for a content address of `ExportProvider` (read only, not exported, files under the app's `exports` and its cache's `shared` and `clipboard` folders only). |
+| `ExportDestination::save_to_gallery` | Kotlin: `Gallery`, `MediaStoreGallery` | Videos to Movies, pictures to Pictures, in a folder of the app's: a media store item pending (hidden) while its bytes are copied, published in one update; a failure deletes it. Android 8 and 9: a hidden name in the public folder, a rename, the media scanner. |
+
+**Permissions** the library's manifest declares (merged into the app's): `FOREGROUND_SERVICE` and its types
+`FOREGROUND_SERVICE_MEDIA_PROCESSING` and `FOREGROUND_SERVICE_DATA_SYNC` (all normal permissions, granted at install) for the
+export service; `POST_NOTIFICATIONS` for its progress notification on Android 13 and later (a runtime permission the interface
+asks for; the export runs without it, the notification is then not shown); `WRITE_EXTERNAL_STORAGE` and
+`READ_EXTERNAL_STORAGE` up to Android 9 only, for saving to the gallery there (Android 10 and later write their own media store
+items without a permission). The clipboard, sharing and the provider need none. The provider's authority is
+`<application id>.styk.files`.
+
+**Threads.** Writing or reading a clipboard packet, saving to the gallery, and a video export's encoder work happen off the main
+thread (`Threads.requireBackground` refuses the main thread); building the share intent, starting the share sheet and starting
+or updating the export service are quick calls the interface makes from wherever it is.
+
+**What the binding wires** (agent B's `exports.rs` and `NativeBridge.kt`; nothing here adds a native method):
+
+1. `styk_platform::services` already gives a host the video service on Android (`android::install`).
+2. A `SystemClipboard` for `Services` (a field the services bundle does not have yet) that calls `AndroidClipboard` from a worker
+   thread attached to the JVM: `write(Payload::Text)` to `writeText(label, text)`, `write(Payload::Packet(p))` to
+   `writePacket(label, p.bytes())`, `read(accept, …)` to `read(kinds, clipboard::MAX_BYTES + 36)` with `ClipContent.Packet`
+   given to `Packet::from_bytes` (a refusal is the paste's error) and `ClipboardTooLargeException` mapped to
+   `ClipboardError::Refused` with `desktop.sharedClipboard.errors.theClipboardExceedsThe256MBLimit`; `null` is `Ok(None)`. A
+   read only succeeds while the app is in the foreground (Android 10 and later).
+3. An `ExportDestination` for `Services` (another new field): `share` to `AndroidExportShare.share(activity, file, mediaType,
+   title)` on the interface's activity, `save_to_gallery` to `MediaStoreGallery.save(file, mediaType, displayName)` from a worker
+   thread, its `Uri` as the `GalleryItem`'s address and `IllegalArgumentException` as `ShareError::NotMedia`. The file must be in
+   the provider's folders: an export meant for sharing is written to `filesDir/exports` or `cacheDir/shared`.
+4. The interface starts `ExportService` with its texts when a video export begins (while the app is in the foreground), sends
+   it progress, stops it when the export ends, and sets `ExportService.onCancel` to send the core the export's cancel.
+
+**Running the tests on a phone.** The Rust tests of the video service run on a device with
+`node scripts/android.mjs native-test -p styk-platform --test android_video --serial ID` (built for `arm64-v8a`, pushed to
+`/data/local/tmp`, run with `adb shell`, removed); the Kotlin halves' instrumented tests are part of `npm run android:test`, or
+alone with `node scripts/android.mjs gradle :shell:connectedDebugAndroidTest -x :styk:checkEngineLibraries
+-Pandroid.testInstrumentationRunnerArguments.class=com.stykanimate.shell.ClipboardTest,com.stykanimate.shell.ShareTest,com.stykanimate.shell.GalleryTest,com.stykanimate.shell.ExportServiceTest`
+with `ANDROID_SERIAL` set (they never load the engine library, so the packaging check for it is skipped and the library need
+not be built). The clipboard test reads the person's clipboard first and puts it back, and is skipped rather than
+touch one it could not put back; the gallery test saves into Pictures under a name of its own and removes what it saved.
 
 ## What is left
 

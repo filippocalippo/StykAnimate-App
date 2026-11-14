@@ -19,6 +19,80 @@ use styk_services::Cancel;
 mod support;
 use support::audio::*;
 
+// ---- decoders that disagree on a recording's length ------------------------------------------------------------------
+
+#[test]
+fn a_decode_shorter_or_longer_than_the_stored_length_plays_the_clips_as_stored() {
+    // How much longer (+) or shorter (-) this platform decodes the recording than its project stores, and whether the
+    // person is told: up to 100 ms (a codec's priming and a frame of padding) silently, more with today's message.
+    for (offset, told) in [(0.0, false), (-0.016, false), (-0.05, false), (0.05, false), (-1.0, true), (1.0, true)] {
+        let store = styk_core::audio::SourceStore::new(Budget::new(BIG), TestDecoder::new(Behavior::Tone(offset)));
+        let audio = state(&[("a", b"a compressed recording", 3.0)], &[("a", 0.5, 0.0, 3.0, 1.0)]);
+        let plan = styk_core::audio::build_plan(&store, &audio, 0.0, 10.0, &Cancel::new()).unwrap_or_else(|error| panic!("{offset}: refused: {error}"));
+        // The clip's stored placement is what plays: it ends where the project says, whatever the decode's length.
+        assert_eq!(plan.end_sample(), 3 * 48_000 + 24_000, "{offset}");
+        assert_eq!(plan.differing().len(), told as usize, "{offset}");
+        if told {
+            let differing = &plan.differing()[0];
+            assert_eq!((&*differing.asset_id, differing.name.as_str(), differing.stored), ("a", "a.wav", 3.0));
+            assert!((differing.decoded - (3.0 + offset)).abs() < 1e-3, "{offset}: {}", differing.decoded);
+        }
+        let block = |at: f64| {
+            let mut out = vec![0.0f32; 2 * 480];
+            plan.mix((at * 48_000.0).round() as u64, &mut out).unwrap();
+            out.iter().any(|v| v.abs() > 0.01)
+        };
+        // The 10 ms before the clip's end: the recording where the decode reaches it, silence where it ran shorter.
+        assert_eq!(block(3.485), offset > -0.015, "{offset}");
+        // Inside, the recording plays; past the clip's end nothing does, however long the decode.
+        assert!(block(1.0), "{offset}");
+        assert!(!block(3.5), "{offset}");
+    }
+}
+
+#[test]
+fn a_project_measured_by_another_platform_s_decoder_plays_here_and_keeps_its_recording() {
+    // Saved on the desktop, where FFmpeg measured the AAC recording at 2.016 s; a phone's decoder cuts the encoder's padding
+    // and gets 2.000 s. The project plays to its stored end, and nothing decoded is written into it.
+    let original: &[u8] = b"an AAC recording as the person imported it";
+    let audio = state(&[("a", original, 2.016)], &[("a", 0.0, 0.0, 2.016, 1.0)]);
+    let mut rig = rig_with(config(), TestDecoder::new(Behavior::Tone(-0.016)), BIG, true);
+    rig.transport.play_range(&audio, 0.0, 2.016);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut events = Vec::new();
+    while !events.iter().any(|e| matches!(e, Event::Started { .. })) {
+        let polled = rig.transport.poll();
+        assert!(polled.iter().all(|e| !matches!(e, Event::Failed { .. })), "refused");
+        events.extend(polled);
+        assert!(Instant::now() < deadline, "the prepare did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(events.iter().all(|e| !matches!(e, Event::Differing { .. })), "16 ms is a decoder's padding: nobody is told");
+    for _ in 0..250 {
+        rig.step_ms(10);
+    }
+    assert_eq!(rig.running(), Some((2.016 * 48_000.0, true)), "the clock runs to the stored end and holds there");
+    let asset = audio.asset("a").unwrap();
+    assert_eq!((asset.original().as_deref(), asset.duration, asset.size), (Some(original), 2.016, original.len() as u64));
+    // The same project where the decode is a second short (a recording this decoder cannot read fully): it plays, and the
+    // transport says which recording it is, once per prepare.
+    let mut rig = rig_with(config(), TestDecoder::new(Behavior::Tone(-1.0)), BIG, true);
+    rig.transport.play_range(&audio, 0.0, 2.016);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut events = Vec::new();
+    while !events.iter().any(|e| matches!(e, Event::Started { .. })) {
+        events.extend(rig.transport.poll());
+        assert!(Instant::now() < deadline, "the prepare did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(5));
+    events.extend(rig.transport.poll());
+    let told: Vec<_> = events.iter().filter_map(|e| match e { Event::Differing { recordings, .. } => Some(recordings.clone()), _ => None }).collect();
+    assert_eq!(told.len(), 1);
+    assert_eq!((told[0][0].name.as_str(), told[0][0].stored), ("a.wav", 2.016));
+    assert!(events.iter().all(|e| !matches!(e, Event::Failed { .. })));
+}
+
 // ---- the clock --------------------------------------------------------------------------------------------------------
 
 #[test]

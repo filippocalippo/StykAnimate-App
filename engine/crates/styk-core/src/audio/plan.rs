@@ -7,7 +7,7 @@ use styk_services::Cancel;
 
 use super::mix::{mix_clip, saturate, MixError};
 use super::model::{AudioState, Clip, RATE};
-use super::store::SourceStore;
+use super::store::{SourceStore, DECODER_SLACK};
 use super::wav::WavSource;
 
 /// An audible clip with its source.
@@ -17,20 +17,37 @@ pub struct PlanClip {
     pub source: WavSource,
 }
 
+/// A recording whose decode on this platform is longer or shorter than its project stores by more than
+/// [`DECODER_SLACK`]: it plays, fitted to its clips' stored placement, and the person is told once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Differing {
+    pub asset_id: Arc<str>,
+    pub name: String,
+    /// Seconds: as the project stores it, and as decoded here.
+    pub stored: f64,
+    pub decoded: f64,
+}
+
 /// The audible clips **in document order** with their sources. Every block is a scan of the clips in that order: with
 /// 4096 clips at most that is microseconds per block, and it is exactly the order `mixAudio` sums in.
 #[derive(Debug, Default)]
 pub struct MixPlan {
     clips: Vec<PlanClip>,
+    differing: Vec<Differing>,
 }
 
 impl MixPlan {
     pub fn new(clips: Vec<PlanClip>) -> MixPlan {
-        MixPlan { clips }
+        MixPlan { clips, differing: Vec::new() }
     }
 
     pub fn clips(&self) -> &[PlanClip] {
         &self.clips
+    }
+
+    /// The recordings that decoded to a length further from the stored one than a decoder's priming and padding explain.
+    pub fn differing(&self) -> &[Differing] {
+        &self.differing
     }
 
     pub fn is_empty(&self) -> bool {
@@ -69,10 +86,16 @@ pub fn build_plan(store: &SourceStore, state: &AudioState, start: f64, end: f64,
         }
     }
     let sources = store.ensure(&needed, cancel)?;
+    let differing = needed
+        .iter()
+        .zip(&sources)
+        .filter(|(asset, source)| (source.duration - asset.duration).abs() > DECODER_SLACK)
+        .map(|(asset, source)| Differing { asset_id: asset.id.clone(), name: asset.name.clone(), stored: asset.duration, decoded: source.duration })
+        .collect();
     let mut planned = Vec::with_capacity(clips.len());
     for clip in clips {
         let index = needed.iter().position(|a| a.id == clip.asset_id).expect("every clip's recording was collected");
         planned.push(PlanClip { source: sources[index].clone(), clip });
     }
-    Ok(Arc::new(MixPlan::new(planned)))
+    Ok(Arc::new(MixPlan { clips: planned, differing }))
 }

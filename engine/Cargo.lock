@@ -1594,6 +1594,7 @@ dependencies = [
  "sha2",
  "styk-doc",
  "styk-math",
+ "styk-zlib",
 ]
 
 [[package]]
@@ -1612,6 +1613,7 @@ version = "0.1.0"
 dependencies = [
  "sha2",
  "styk-doc",
+ "styk-drawing",
  "styk-eval",
  "styk-math",
  "thiserror 2.0.21",
@@ -1632,6 +1634,7 @@ dependencies = [
  "styk-eval",
  "styk-formats",
  "styk-piv",
+ "styk-raster",
  "zstd",
 ]
 
@@ -1707,6 +1710,7 @@ dependencies = [
  "sha2",
  "styk-doc",
  "styk-formats",
+ "styk-zlib",
 ]
 
 [[package]]
@@ -1715,6 +1719,8 @@ version = "0.1.0"
 dependencies = [
  "icu_collator",
  "image",
+ "libc",
+ "ndk-sys",
  "png",
  "raw-window-handle",
  "ring",
@@ -1783,6 +1789,10 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
 ]
+
+[[package]]
+name = "styk-zlib"
+version = "0.1.0"
 
 [[package]]
 name = "subtle"

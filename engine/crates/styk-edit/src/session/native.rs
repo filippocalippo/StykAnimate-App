@@ -125,6 +125,13 @@ impl Session {
         answer(editor, method, result, retired_clipboard)
     }
 
+    /// The parts of the selected figure selected together (Build's Shift-click, today's `editor.selectedSegmentIds`):
+    /// their `segment_id`s, the active one among them. Empty when no part is selected.
+    pub fn selected_segment_ids(&self) -> Vec<Value> {
+        let figure = self.editor.selection_figure().ok().flatten();
+        self.editor.selected_segment_ids(figure.as_ref())
+    }
+
     pub fn view(&self) -> SessionView<'_> {
         let editor = &self.editor;
         SessionView {

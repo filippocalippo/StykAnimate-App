@@ -13,9 +13,31 @@ path: request, frames, encoder, destination, cancellation.
 
 | Where | Owns |
 | --- | --- |
-| `styk-services::video` | Plain types (`VideoRequest`, `Rate`, `Container`, `VideoCodec`, `Progress`, `VideoError`), the `VideoService` and `VideoSession` traits, the `Cancel` supervisor, a fake service for tests. No OS code. |
-| `styk-platform::video` | `FfmpegVideoService` (capability probe, the argument builder, the sidecar session), `VfwVideoService` (the existing `native/bin/*/styk-vfw.exe` helper), `staging` (the destination probe, the staging directory, the commit). |
+| `styk-services::video` | Plain types (the platform-neutral `VideoRequest`, the desktop's `FfmpegRequest` and `VfwRequest` derived from it, `Rate`, `Container`, `Codec`, `Capabilities` with each codec's limits, `Progress`, `VideoError`), the `VideoService` and `VideoSession` traits, the `Cancel` supervisor, a fake service for tests. No OS code. `video_limits`: today's checks, and `check_offered`, the checks against what a service offers. |
+| `styk-platform::video` | Windows: `FfmpegVideoService` (capability probe, the argument builder, the sidecar session), `VfwVideoService` (the existing `native/bin/*/styk-vfw.exe` helper). Windows and Android: `staging` (the destination probe, the staging directory, the commit), `yuv` (RGBA into a hardware encoder's 4:2:0 layouts). |
+| `styk-platform::android::video` | Android: `MediaCodecVideoService` on the NDK's media codecs and muxer ([Android](#android)). |
 | `styk-core::export` | The video part of the export request: validation, limits and the job a request becomes (`export-request.mjs` and `video-export-service.cjs validateConfig`, ported), and the flow state machine. |
+
+## The request and the offer
+
+A `VideoRequest` says what to make in terms every platform reads: container, codec, size, frame rate and frame count, the
+rate (a quality kept beside an optional bitrate), whether the frames keep their alpha, the size limit, whether a sound track
+follows, and, for the Windows AVI format only, the installed codec the person chose. Each service derives its encoder's own
+request from it: `FfmpegRequest::from_request` (the same fields; FFmpeg keeps alpha exactly for VP9) and
+`VfwRequest::from_request` (the installed codec's settings, the bitrate rounded); the phone's service configures its codecs
+from it. A request one service cannot make (an installed codec for FFmpeg, alpha on a phone) is refused there, before anything
+is made.
+
+What a service can make is its `Capabilities`: every format and codec it knows, offered or not with the reason shown beside it,
+in the order it prefers them, each with the encoder's limits where it has them (sizes, alignment, most pixels, frame rates,
+bitrates, bitrate modes, the colour formats it takes), and whether each container's sound track can be encoded.
+`plan_video` reads them when `JobContext::offer` holds them: a container without a codec named gets its first offered codec,
+and `check_offered` refuses what the encoder lacks with today's sentences and keys (the format: its reason; a size, frame rate
+or bitrate beyond the encoder's: `nameMustBeAnIntegerBetweenMinAndMax` and `nameMustBeBetweenMinAndMax` with the encoder's
+numbers; too many pixels: `nativeVideoSupportsUpToMillionPixelsPer`; sound: "This encoder does not support {codec} audio.").
+An odd size, or one off an encoder's alignment, is padded with black on the right and bottom, as the desktop pads it. Without
+an offer the plan is today's desktop plan, held to the recorded jobs (`tests/video_jobs.rs`, 1,076 jobs and 2,304 refusals,
+unchanged), and FFmpeg's own rows carry no limits, so its offer gives today's checks too.
 | `styk-export` | The frame source: `FrameRenderer` (GPU or CPU) writing straight or matte RGBA into a buffer the caller owns. |
 | `styk-cli video` | Drives all of it headless (`cargo run -p styk-cli --features app-tools -- video <file> <first-last> <out> ...`); the `app-tools` feature is the only way `styk-cli` reaches `styk-core`, `styk-services` and `styk-platform` (`cargo xtask deps`). |
 
@@ -192,9 +214,10 @@ frames on svr_uriel before chunk X).
 
 ## Fixes after the re-check (2026-11-07)
 
-Windows only in this phase (decision N8): the video module is built on Windows only, and no Unix process code is written.
-`ChildGuard` is the one place a process is ended; a Unix implementation replaces its handle by a stable one (a pidfd on
-Linux) and nothing above it changes.
+The encoder processes are Windows only (decision N8): FFmpeg and the Video for Windows helper are built on Windows only, and
+no Unix process code is written. `ChildGuard` is the one place a process is ended; a Unix implementation replaces its handle by
+a stable one (a pidfd on Linux) and nothing above it changes. The staging is shared with Android (a process there is looked up
+in `/proc`).
 
 - **A kept video is not swept.** A commit that lost a race writes a `kept` marker into the stage, naming the process that holds
   the video. The sweep honours it: while that process lives the stage is not touched; once it is gone, only after the marker has
@@ -230,3 +253,44 @@ timeout 300 cargo test -p styk-platform quiet_gate_ -- --ignored --test-threads=
 ```
 
 These ignored measurements are required at the gate; a loaded functional suite does not certify latency.
+
+## Android
+
+`styk_platform::android::video::MediaCodecVideoService`, installed by `android::install`: MP4 with H.264 and an AAC sound
+track, and WebM with VP9 or VP8 and Opus sound where the phone encodes them, through the NDK's `AMediaCodec` and
+`AMediaMuxer`. AVI, WMV and MPEG-4 Part 2 are refused with today's "Available in the desktop app with its native video
+encoder."; transparency is refused (no phone encoder keeps it).
+
+**What the phone offers is asked at run time** (`codecs.rs`). On Android 16 (API 36) and later the codec store lists every
+encoder of a media type with its sizes, alignment, frame rates, bitrates and bitrate modes, hardware ones first, and checks an
+exact size and frame rate before an export begins. Before that the NDK has no codec list: the type's encoder is configured at
+3840 by 2160, 1920 by 1080, 1280 by 720 and 640 by 480, and the largest that configures bounds the offer (the encoder decides
+the rest when the export configures it). The colour formats an encoder takes from a buffer are found by configuring it, NV12
+then I420; an encoder that takes neither is not offered. The answer is kept for the process. Functions newer than API 26 are
+looked up at run time (`android::system_symbol`), so the library loads on every supported phone.
+
+**The session** (`session.rs`). One encoder thread owns the codecs and the muxer. A frame is converted straight into the
+encoder's input buffer (`video::yuv`: BT.601 up to 720 by 576 and BT.709 above, limited range, padded in black to the
+encoder's alignment), stamped at `round(index × 10⁶ / fps)` µs so a long export does not drift, and what the encoders give is
+muxed. Two frame buffers: one drawn while one is encoded. The colour description is written into the stream
+(`KEY_COLOR_STANDARD`, `KEY_COLOR_RANGE` limited, `KEY_COLOR_TRANSFER` SDR). Without a typed bitrate the encoder gets today's
+browser target (`rate_target`: `max(1 Mbit/s, w × h × fps × 0.18)` by the preset's scale, 0.1 to 80 Mbit/s) within its range,
+in its variable mode where it has one. The sound arrives first and waits in the stage as `mix.f32`, as on the desktop; it is
+fed to the AAC or Opus encoder as 16-bit samples half a second ahead of the frames, so both tracks reach the muxer
+interleaved, and a mix shorter than the video ends in silence. Every wait on a codec is 10 ms: a cancel is seen at once, a
+producer waiting for a buffer is woken by the pool, and the stage is removed once the thread has closed the file.
+
+**The file** is written in the desktop's stage beside the destination (`video.mp4`, `video.webm`), checked (every frame
+encoded, within the size limit), flushed and renamed over the destination; a failure or a cancel leaves the destination as it
+was. A destination in the gallery or another app is the export destination's (`styk_services::share`): it copies a finished
+file and never receives a half one.
+
+**A long export in the background** needs the Kotlin `com.stykanimate.engine.ExportService` (`docs/ANDROID.md`, "Video export,
+the clipboard, sharing and the gallery"): a foreground service the interface starts when an export begins, so that Android
+keeps the process while the person is in another app.
+
+**What has run.** Everything above is compiled and linked for `aarch64-linux-android`, and every part a desktop can test is
+tested on Windows (the request, the plan's checks, the colour conversion, the staging). The phone tests
+(`styk-platform/tests/android_video.rs`: the phone's encoders and limits, two-second 1280 by 720 and 1920 by 1080 MP4s read
+back with the extractor, an odd size, WebM, a cancel and a short export leaving nothing) have not run yet: no phone was
+attached when they were written.

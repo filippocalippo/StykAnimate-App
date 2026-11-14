@@ -225,8 +225,8 @@ mod tests {
     }
 }
 
-// The settings are read back from the platform's own storage, which Windows has (and POSIX targets once theirs lands).
-#[cfg(all(test, windows))]
+// The settings are read back from the platform's own storage (Windows, Linux and Android have one).
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "android")))]
 mod host_tests {
     /// A carried-over profile starts in its language and theme: the settings land, and the words follow them.
     #[test]

@@ -172,14 +172,18 @@ impl Painter for CorePainter {
     }
 
     fn prepare(&mut self, gpu: Option<&Gpu>, size: [u32; 2]) -> Result<bool, Failure> {
-        let Some(gpu) = gpu else {
-            return Err(Failure::error("the core's stage draws with a graphics device; there is none on this device"));
-        };
         let Some(surface) = self.host.as_ref().and_then(Host::stage) else { return Ok(true) };
-        self.remember(&surface);
         let dpr = self.state.dpr;
         let place = Place { origin: [0.0, 0.0], size: [f64::from(size[0]) / dpr, f64::from(size[1]) / dpr], dpr };
-        surface.prepare(place, styk_core::stage::Gpu { id: self.gpu, device: gpu.device, queue: gpu.queue, format: gpu.format });
+        match gpu {
+            Some(gpu) => {
+                self.remember(&surface);
+                surface.prepare(place, styk_core::stage::Gpu { id: self.gpu, device: gpu.device, queue: gpu.queue, format: gpu.format });
+            }
+            // The CPU backend: the stage has its size, its view and its frames; the picture is the pasteboard until the
+            // core's frame is drawn on the CPU (docs/ANDROID.md, "What is left").
+            None => surface.prepare_cpu(place),
+        }
         Ok(true)
     }
 

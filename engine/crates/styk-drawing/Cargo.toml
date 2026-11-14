@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 styk-math = { path = "../styk-math" }
 styk-doc = { path = "../styk-doc" }
+# A whole cel's picture deflated as the browser's zlib does (`png::encode_drawing_png`).
+styk-zlib = { path = "../styk-zlib" }
 libm = "0.2.16"
 
 [dev-dependencies]

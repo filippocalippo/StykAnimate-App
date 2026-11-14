@@ -1,18 +1,20 @@
-//! A zlib-stream inflater that fails exactly where and how zlib's `inflate` fails.
+//! An inflater that fails exactly where and how zlib's `inflate` fails.
 //!
 //! The decoder is a conventional table-driven one. What is copied from zlib is
-//! the *order of checks* and the texts: a caller that feeds this the same bytes
-//! Python fed `zlib.decompressobj().decompress(data, limit)` gets the same
-//! output, the same "stream ended / input ended / output limit reached"
-//! outcome, or the same `zlib.error` message.
+//! the *order of checks* and the conditions: a caller that feeds this the same
+//! bytes zlib was fed gets the same output, the same "stream ended / input
+//! ended / output limit reached" outcome, or the same failure, whose message is
+//! zlib's own `strm->msg`. Callers turn that into their platform's text (Python's
+//! `zlib.error`, Node's `zlib` errors). zlib, raw deflate and gzip streams share
+//! one block decoder.
 
-use super::checksum::adler32;
+use crate::checksum::{adler32, crc32};
 
 /// How decoding stopped.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum StreamEnd {
-    /// The stream is complete (`decompressobj.eof`); it used `consumed` input
-    /// bytes, and anything after them is Python's `unused_data`.
+pub enum StreamEnd {
+    /// The stream is complete; it used `consumed` input bytes, and anything after
+    /// them is not part of it (Python's `unused_data`).
     Complete { consumed: usize },
     /// The input ended before the stream did.
     Truncated,
@@ -21,9 +23,18 @@ pub(crate) enum StreamEnd {
     Limit,
 }
 
+/// Why zlib refuses a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// `Z_DATA_ERROR`, with zlib's message (`incorrect header check`, `invalid distance too far back`, ...).
+    Data(&'static str),
+    /// `Z_NEED_DICT`: the zlib header names a preset dictionary, which no caller here has.
+    NeedDictionary,
+}
+
 /// The inflated bytes and how decoding stopped.
 #[derive(Debug)]
-pub(crate) struct Inflated {
+pub struct Inflated {
     pub data: Vec<u8>,
     pub end: StreamEnd,
 }
@@ -256,9 +267,6 @@ impl Bits<'_> {
     }
 }
 
-fn data_error(message: &str) -> String {
-    format!("Error -3 while decompressing data: {message}")
-}
 
 fn fixed_tables() -> (Table, Table) {
     let mut lens = [0u8; 288];
@@ -284,7 +292,7 @@ const LONGEST_MATCH: usize = 258;
 /// else (the end of the block, a code that stands for nothing, a distance too far back, the edge of the input or of the limit) before
 /// taking it. What it leaves is exactly what decoding the same symbols one at a time leaves, so the symbol it stopped at is decoded by
 /// the careful loop, which is where every error and every edge case is decided.
-fn fast_symbols(bits: &mut Bits, out: &mut Vec<u8>, lit: &Table, dist: &Table, limit: usize) {
+fn fast_symbols(bits: &mut Bits, out: &mut Vec<u8>, base: usize, lit: &Table, dist: &Table, limit: usize) {
     let input = bits.input;
     let (mut hold, mut n, mut pos) = (bits.hold, bits.n, bits.pos);
     let (lit_root, dist_root) = (lit.root, dist.root);
@@ -333,7 +341,7 @@ fn fast_symbols(bits: &mut Bits, out: &mut Vec<u8>, lit: &Table, dist: &Table, l
         let dist_extra = (d.op & 15) as u32;
         let distance = d.val as usize + (rest & ((1u64 << dist_extra) - 1)) as usize;
         rest >>= dist_extra;
-        if distance > out.len() {
+        if distance > out.len() - base {
             break;
         }
         n -= used + extra + dist_used + dist_extra;
@@ -355,44 +363,153 @@ fn fast_symbols(bits: &mut Bits, out: &mut Vec<u8>, lit: &Table, dist: &Table, l
 }
 
 /// Inflates a zlib stream, producing at most `limit` bytes.
-///
-/// `Err` carries the text of the `zlib.error` Python raises for the same input.
-pub(crate) fn inflate(input: &[u8], limit: usize) -> Result<Inflated, String> {
-    inflate_with(input, limit, true)
+pub fn inflate(input: &[u8], limit: usize) -> Result<Inflated, Failure> {
+    let mut out = Vec::with_capacity(limit.min((input.len().saturating_mul(3)).max(1024)));
+    let end = zlib_with(input, &mut out, limit, true)?;
+    Ok(Inflated { data: out, end })
 }
 
-/// [`inflate`], with or without the fast path through the plain symbols (the tests compare the two).
-fn inflate_with(input: &[u8], limit: usize, fast: bool) -> Result<Inflated, String> {
-    let mut out: Vec<u8> = Vec::with_capacity(limit.min((input.len().saturating_mul(3)).max(1024)));
-    let truncated = |data: Vec<u8>| Ok(Inflated { data, end: StreamEnd::Truncated });
+/// Inflates the zlib stream at the start of `input`, appending to `out` until it holds `limit` bytes.
+pub fn inflate_zlib_into(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<StreamEnd, Failure> {
+    zlib_with(input, out, limit, true)
+}
+
+/// Inflates the raw deflate stream at the start of `input` (no header, no check value: `inflateInit2` with negative window
+/// bits), appending to `out` until it holds `limit` bytes. A complete stream consumed up to the byte its last block ends in.
+pub fn inflate_raw_into(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<StreamEnd, Failure> {
+    let mut bits = Bits { input, pos: 0, hold: 0, n: 0 };
+    let base = out.len();
+    if let Some(end) = blocks(&mut bits, out, base, limit, true)? {
+        return Ok(end);
+    }
+    Ok(StreamEnd::Complete { consumed: bits.align() })
+}
+
+/// Inflates the one gzip member at the start of `input` (`inflateInit2` with 16 added to the window bits: a gzip header is
+/// required), appending to `out` until it holds `limit` bytes. Its header and its CRC-32 and length are checked as zlib checks them.
+pub fn inflate_gzip_into(input: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<StreamEnd, Failure> {
+    let truncated = Ok(StreamEnd::Truncated);
     if input.len() < 2 {
-        return truncated(out);
+        return truncated;
+    }
+    if input[0] != 0x1f || input[1] != 0x8b {
+        return Err(Failure::Data("incorrect header check"));
+    }
+    if input.len() < 4 {
+        return truncated;
+    }
+    if input[2] != 8 {
+        return Err(Failure::Data("unknown compression method"));
+    }
+    let flags = input[3];
+    if flags & 0xe0 != 0 {
+        return Err(Failure::Data("unknown header flags set"));
+    }
+    // Modification time (4), extra flags and operating system (2).
+    let mut at = 10;
+    if input.len() < at {
+        return truncated;
+    }
+    if flags & 4 != 0 {
+        if input.len() < at + 2 {
+            return truncated;
+        }
+        let length = u16::from_le_bytes([input[at], input[at + 1]]) as usize;
+        at += 2 + length;
+        if input.len() < at {
+            return truncated;
+        }
+    }
+    for field in [8u8, 16] {
+        if flags & field != 0 {
+            let Some(zero) = input[at..].iter().position(|&byte| byte == 0) else {
+                return truncated;
+            };
+            at += zero + 1;
+        }
+    }
+    if flags & 2 != 0 {
+        if input.len() < at + 2 {
+            return truncated;
+        }
+        if u16::from_le_bytes([input[at], input[at + 1]]) as u32 != crc32(&input[..at]) & 0xffff {
+            return Err(Failure::Data("header crc mismatch"));
+        }
+        at += 2;
+    }
+    let base = out.len();
+    let mut bits = Bits { input, pos: at, hold: 0, n: 0 };
+    if let Some(end) = blocks(&mut bits, out, base, limit, true)? {
+        return Ok(end);
+    }
+    let at = bits.align();
+    if input.len() - at < 4 {
+        return truncated;
+    }
+    let word = |at: usize| u32::from_le_bytes([input[at], input[at + 1], input[at + 2], input[at + 3]]);
+    if word(at) != crc32(&out[base..]) {
+        return Err(Failure::Data("incorrect data check"));
+    }
+    if input.len() - at < 8 {
+        return truncated;
+    }
+    if word(at + 4) != (out.len() - base) as u32 {
+        return Err(Failure::Data("incorrect length check"));
+    }
+    Ok(StreamEnd::Complete { consumed: at + 8 })
+}
+
+/// [`inflate_zlib_into`], with or without the fast path through the plain symbols (the tests compare the two).
+fn zlib_with(input: &[u8], out: &mut Vec<u8>, limit: usize, fast: bool) -> Result<StreamEnd, Failure> {
+    if input.len() < 2 {
+        return Ok(StreamEnd::Truncated);
     }
     let (cmf, flg) = (input[0] as u32, input[1] as u32);
     if ((cmf << 8) | flg) % 31 != 0 {
-        return Err(data_error("incorrect header check"));
+        return Err(Failure::Data("incorrect header check"));
     }
     if cmf & 15 != 8 {
-        return Err(data_error("unknown compression method"));
+        return Err(Failure::Data("unknown compression method"));
     }
     if (cmf >> 4) + 8 > 15 {
-        return Err(data_error("invalid window size"));
+        return Err(Failure::Data("invalid window size"));
     }
     if flg & 0x20 != 0 {
         // A preset dictionary: zlib asks for one once its four-byte identifier arrived.
         if input.len() < 6 {
-            return truncated(out);
+            return Ok(StreamEnd::Truncated);
         }
-        return Err("Error 2 while decompressing data".to_string());
+        return Err(Failure::NeedDictionary);
     }
+    let base = out.len();
     let mut bits = Bits { input, pos: 2, hold: 0, n: 0 };
+    if let Some(end) = blocks(&mut bits, out, base, limit, fast)? {
+        return Ok(end);
+    }
+    let at = bits.align();
+    if input.len() - at < 4 {
+        return Ok(StreamEnd::Truncated);
+    }
+    let stored = u32::from_be_bytes([input[at], input[at + 1], input[at + 2], input[at + 3]]);
+    if stored != adler32(1, &out[base..]) {
+        return Err(Failure::Data("incorrect data check"));
+    }
+    Ok(StreamEnd::Complete { consumed: at + 4 })
+}
+
+/// Decodes deflate blocks from `bits` into `out` (whose stream began at `base`) until the last block ends (`None`), the input
+/// ends or the output reaches `limit`.
+fn blocks(bits: &mut Bits, out: &mut Vec<u8>, base: usize, limit: usize, fast: bool) -> Result<Option<StreamEnd>, Failure> {
+    let input = bits.input;
+    let truncated = Ok(Some(StreamEnd::Truncated));
+    let limited = Ok(Some(StreamEnd::Limit));
     let (mut lit, mut dist) = (Table::default(), Table::default());
     let mut codes = Table::default();
     let mut fixed: Option<(Table, Table)> = None;
     let mut lens = [0u8; 320];
     loop {
         if !bits.need(3) {
-            return truncated(out);
+            return truncated;
         }
         let last = bits.peek(1) != 0;
         let block = bits.peek(3) >> 1;
@@ -401,34 +518,34 @@ fn inflate_with(input: &[u8], limit: usize, fast: bool) -> Result<Inflated, Stri
             0 => {
                 let at = bits.align();
                 if input.len() - at < 4 {
-                    return truncated(out);
+                    return truncated;
                 }
                 let len = u16::from_le_bytes([input[at], input[at + 1]]);
                 let complement = u16::from_le_bytes([input[at + 2], input[at + 3]]);
                 if len != !complement {
-                    return Err(data_error("invalid stored block lengths"));
+                    return Err(Failure::Data("invalid stored block lengths"));
                 }
                 let (start, len) = (at + 4, len as usize);
                 let available = len.min(input.len() - start);
                 let room = limit - out.len();
                 if available > room {
                     out.extend_from_slice(&input[start..start + room]);
-                    return Ok(Inflated { data: out, end: StreamEnd::Limit });
+                    return limited;
                 }
                 out.extend_from_slice(&input[start..start + available]);
                 bits.pos = start + available;
                 if available < len {
-                    return truncated(out);
+                    return truncated;
                 }
             }
-            3 => return Err(data_error("invalid block type")),
+            3 => return Err(Failure::Data("invalid block type")),
             _ => {
                 let (lit_table, dist_table) = if block == 1 {
                     let tables = fixed.get_or_insert_with(fixed_tables);
                     (&tables.0, &tables.1)
                 } else {
                     if !bits.need(14) {
-                        return truncated(out);
+                        return truncated;
                     }
                     let nlen = bits.peek(5) as usize + 257;
                     bits.drop(5);
@@ -437,25 +554,25 @@ fn inflate_with(input: &[u8], limit: usize, fast: bool) -> Result<Inflated, Stri
                     let ncode = bits.peek(4) as usize + 4;
                     bits.drop(4);
                     if nlen > 286 || ndist > 30 {
-                        return Err(data_error("too many length or distance symbols"));
+                        return Err(Failure::Data("too many length or distance symbols"));
                     }
                     let mut code_lens = [0u8; 19];
                     for &symbol in ORDER.iter().take(ncode) {
                         if !bits.need(3) {
-                            return truncated(out);
+                            return truncated;
                         }
                         code_lens[symbol] = bits.peek(3) as u8;
                         bits.drop(3);
                     }
                     if !codes.build(Kind::Codes, &code_lens, 7) {
-                        return Err(data_error("invalid code lengths set"));
+                        return Err(Failure::Data("invalid code lengths set"));
                     }
                     let total = nlen + ndist;
                     let mut have = 0;
                     while have < total {
                         bits.refill();
                         let Some((entry, used)) = codes.lookup(bits.hold, bits.n) else {
-                            return truncated(out);
+                            return truncated;
                         };
                         if entry.val < 16 {
                             bits.drop(used);
@@ -469,12 +586,12 @@ fn inflate_with(input: &[u8], limit: usize, fast: bool) -> Result<Inflated, Stri
                             _ => (7, 11),
                         };
                         if bits.n < used + extra {
-                            return truncated(out);
+                            return truncated;
                         }
                         bits.drop(used);
                         let value = if entry.val == 16 {
                             if have == 0 {
-                                return Err(data_error("invalid bit length repeat"));
+                                return Err(Failure::Data("invalid bit length repeat"));
                             }
                             lens[have - 1]
                         } else {
@@ -483,33 +600,33 @@ fn inflate_with(input: &[u8], limit: usize, fast: bool) -> Result<Inflated, Stri
                         let copy = base + bits.peek(extra) as usize;
                         bits.drop(extra);
                         if have + copy > total {
-                            return Err(data_error("invalid bit length repeat"));
+                            return Err(Failure::Data("invalid bit length repeat"));
                         }
                         lens[have..have + copy].fill(value);
                         have += copy;
                     }
                     if lens[256] == 0 {
-                        return Err(data_error("invalid code -- missing end-of-block"));
+                        return Err(Failure::Data("invalid code -- missing end-of-block"));
                     }
                     if !lit.build(Kind::Lens, &lens[..nlen], 10) {
-                        return Err(data_error("invalid literal/lengths set"));
+                        return Err(Failure::Data("invalid literal/lengths set"));
                     }
                     if !dist.build(Kind::Dists, &lens[nlen..total], 8) {
-                        return Err(data_error("invalid distances set"));
+                        return Err(Failure::Data("invalid distances set"));
                     }
                     (&lit, &dist)
                 };
                 loop {
                     if fast {
-                        fast_symbols(&mut bits, &mut out, lit_table, dist_table, limit);
+                        fast_symbols(bits, out, base, lit_table, dist_table, limit);
                     }
                     bits.refill();
                     let Some((entry, used)) = lit_table.lookup(bits.hold, bits.n) else {
-                        return truncated(out);
+                        return truncated;
                     };
                     if entry.op == 0 {
                         if out.len() >= limit {
-                            return Ok(Inflated { data: out, end: StreamEnd::Limit });
+                            return limited;
                         }
                         bits.drop(used);
                         out.push(entry.val as u8);
@@ -520,13 +637,13 @@ fn inflate_with(input: &[u8], limit: usize, fast: bool) -> Result<Inflated, Stri
                         break;
                     }
                     if entry.op & BAD != 0 {
-                        return Err(data_error("invalid literal/length code"));
+                        return Err(Failure::Data("invalid literal/length code"));
                     }
                     let mut length = entry.val as usize;
                     let extra = (entry.op & 15) as u32;
                     if extra != 0 {
                         if bits.n < extra {
-                            return truncated(out);
+                            return truncated;
                         }
                         length += bits.peek(extra) as usize;
                         bits.drop(extra);
@@ -535,29 +652,29 @@ fn inflate_with(input: &[u8], limit: usize, fast: bool) -> Result<Inflated, Stri
                         bits.refill();
                     }
                     let Some((entry, used)) = dist_table.lookup(bits.hold, bits.n) else {
-                        return truncated(out);
+                        return truncated;
                     };
                     bits.drop(used);
                     if entry.op & BAD != 0 {
-                        return Err(data_error("invalid distance code"));
+                        return Err(Failure::Data("invalid distance code"));
                     }
                     let mut distance = entry.val as usize;
                     let extra = (entry.op & 15) as u32;
                     if extra != 0 {
                         if bits.n < extra {
-                            return truncated(out);
+                            return truncated;
                         }
                         distance += bits.peek(extra) as usize;
                         bits.drop(extra);
                     }
                     if out.len() >= limit {
-                        return Ok(Inflated { data: out, end: StreamEnd::Limit });
+                        return limited;
                     }
-                    if distance > out.len() {
-                        return Err(data_error("invalid distance too far back"));
+                    if distance > out.len() - base {
+                        return Err(Failure::Data("invalid distance too far back"));
                     }
                     if length > limit - out.len() {
-                        return Ok(Inflated { data: out, end: StreamEnd::Limit });
+                        return limited;
                     }
                     let start = out.len() - distance;
                     if distance >= length {
@@ -573,24 +690,15 @@ fn inflate_with(input: &[u8], limit: usize, fast: bool) -> Result<Inflated, Stri
             }
         }
         if last {
-            break;
+            return Ok(None);
         }
     }
-    let at = bits.align();
-    if input.len() - at < 4 {
-        return truncated(out);
-    }
-    let stored = u32::from_be_bytes([input[at], input[at + 1], input[at + 2], input[at + 3]]);
-    if stored != adler32(1, &out) {
-        return Err(data_error("incorrect data check"));
-    }
-    Ok(Inflated { data: out, end: StreamEnd::Complete { consumed: at + 4 } })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zlib::compress;
+    use crate::compress;
 
     struct Random(u64);
 
@@ -602,8 +710,9 @@ mod tests {
     }
 
     /// What a read of a stream comes to, as something comparable.
-    fn outcome(input: &[u8], limit: usize, fast: bool) -> Result<(Vec<u8>, StreamEnd), String> {
-        inflate_with(input, limit, fast).map(|inflated| (inflated.data, inflated.end))
+    fn outcome(input: &[u8], limit: usize, fast: bool) -> Result<(Vec<u8>, StreamEnd), Failure> {
+        let mut out = Vec::new();
+        zlib_with(input, &mut out, limit, fast).map(|end| (out, end))
     }
 
     /// Data of the kinds files hold: poses (repeating doubles), runs, text, and noise.

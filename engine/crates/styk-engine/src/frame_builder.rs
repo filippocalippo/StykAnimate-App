@@ -7,7 +7,7 @@ use styk_eval::drawlist::{
     EncodeMemory, Ghost, Overrides, encode_composed, encode_composed_remembering,
 };
 use styk_eval::geometry::{
-    BuildMemory, Scene, build, build_remembering_plain, build_remembering_plain_over,
+    BuildMemory, Scene, SceneSpares, build, build_remembering_plain, build_remembering_plain_over, build_reusing,
 };
 use styk_eval::onion::{GhostPlace, compose};
 
@@ -58,6 +58,31 @@ pub struct HandleRequest {
     pub locked_layers: Vec<String>,
     /// When a layer focus is on, the only layers whose handles show.
     pub focus_layers: Option<Vec<String>>,
+    /// The Auto size setting: a joint's size follows its segment's length alone (on), or also its thickness (off).
+    pub auto_size: bool,
+    /// The smallest and the largest handle diameter, in screen pixels (the largest is twice the Handle radius setting).
+    pub min_diameter: u16,
+    pub max_diameter: u16,
+    /// Today's rule for dense frames (`denseHandles`): above `budget` joints figures that are not selected show their
+    /// origin only; once the frame shown before was dense (`was`), until it holds fewer than three quarters of the budget.
+    pub dense: Option<DenseRule>,
+}
+
+/// When a frame is dense (today's `DENSE_HANDLE_BUDGET` and `DENSE_HANDLE_RELEASE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DenseRule {
+    /// Above this many joints a frame is dense (today's 12,000).
+    pub budget: u32,
+    /// The frame shown before was dense: the rule holds until fewer than three quarters of the budget.
+    pub was: bool,
+}
+
+impl DenseRule {
+    /// Whether a frame of `joints` joints is dense.
+    pub fn dense(self, joints: usize) -> bool {
+        let limit = if self.was { u64::from(self.budget) * 3 / 4 } else { u64::from(self.budget) };
+        joints as u64 > limit
+    }
 }
 
 /// An editing session's frame on show and the scene built from it (`styk_edit::ShownScene`), for the views it was made
@@ -135,21 +160,30 @@ impl FrameBuilder {
         clock: impl Fn() -> f64,
         cancelled: impl Fn() -> bool,
     ) -> Option<FrameData> {
-        self.prepare_inner(generation, tick, options, &clock, &cancelled, true)
+        self.prepare_inner(generation, tick, options, &clock, &cancelled, true, None)
     }
 
+    /// A frame made from nothing kept, but for the buffers of a scene a frame before it left on this thread (`spares`): its scene is built
+    /// in them ([`styk_eval::geometry::build_reusing`], the same scene) and gives them back once its list is made.
     pub(crate) fn prepare_fresh(
         generation: &Generation,
         tick: f64,
         options: &Options,
         clock: std::sync::Arc<dyn Fn() -> f64 + Send + Sync>,
+        mut spares: Option<&mut SceneSpares>,
     ) -> FrameData {
         // The existing synchronous worker entry is never cancelled.
-        Self::default()
-            .prepare_inner(generation, tick, options, &|| clock(), &|| false, false)
-            .expect("uncancelled preparation")
+        let mut builder = Self::default();
+        let data = builder
+            .prepare_inner(generation, tick, options, &|| clock(), &|| false, false, spares.as_deref_mut())
+            .expect("uncancelled preparation");
+        if let (Some(spares), Some(scene)) = (spares, builder.scene.take()) {
+            spares.recycle(scene);
+        }
+        data
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_inner(
         &mut self,
         generation: &Generation,
@@ -158,6 +192,7 @@ impl FrameBuilder {
         clock: &impl Fn() -> f64,
         cancelled: &impl Fn() -> bool,
         reuse: bool,
+        spares: Option<&mut SceneSpares>,
     ) -> Option<FrameData> {
         if cancelled() {
             return None;
@@ -197,7 +232,10 @@ impl FrameBuilder {
                 None => self.scene = Some(build_remembering_plain(doc, &frame, &mut self.memory)),
             }
         } else {
-            self.scene = Some(build(doc, &frame));
+            self.scene = Some(match spares {
+                Some(spares) => build_reusing(doc, &frame, spares),
+                None => build(doc, &frame),
+            });
         }
         let scene: &Scene = match shown {
             Some(shown) => &shown.scene,
@@ -228,18 +266,25 @@ impl FrameBuilder {
                 hidden.extend(frame.objects.iter().map(|object| object.uid).filter(|uid| *uid != only));
             }
             let selected: HashSet<u32> = request.selected_uids.iter().copied().collect();
+            // In a dense frame the figures not selected show their origin only, as with Show unselected off.
+            let dense = request.show_unselected
+                && request.dense.is_some_and(|rule| rule.dense(styk_eval::picking::joint_count(scene, frame, Some(&hidden), Some(&locked))));
             let handle_options = styk_eval::picking::HandleOptions {
                 selected_uid: request.selected_uid,
                 selected_uids: Some(&selected),
                 selected_joint: request.selected_joint,
                 hidden_uids: Some(&hidden),
                 locked_uids: Some(&locked),
-                show_unselected: request.show_unselected,
+                show_unselected: request.show_unselected && !dense,
                 builder: request.builder,
                 show_static: request.show_static,
+                auto_size: request.auto_size,
+                min_diameter: f64::from(request.min_diameter),
+                max_diameter: f64::from(request.max_diameter),
                 ..Default::default()
             };
             let mut handles = styk_eval::picking::handles(scene, frame, &handle_options).ok()?;
+            handles.dense = dense;
             // A figure drawn moved by a drag carries its handles with it.
             for handle in &mut handles.handles {
                 if let Some((_, offset)) = options.translations.iter().find(|(uid, _)| *uid == handle.uid) {

@@ -10,8 +10,11 @@ import java.nio.ByteOrder
 object CorePart {
     const val BLOCK = 0
     const val LANGUAGE = 1
+    const val LANGUAGE_KINDS = "str"
     const val ADVANCE_CLOCK = 2
+    const val ADVANCE_CLOCK_KINDS = "u32"
     const val HOLD = 3
+    const val HOLD_KINDS = "u32"
 }
 
 /** The interface's language: a catalogue locale ("en", "it"), or empty for the system's. Labels in the facts follow it. */

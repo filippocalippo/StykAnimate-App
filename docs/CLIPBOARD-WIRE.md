@@ -8,4 +8,6 @@ The encoder uses an explicit traversal stack and writes directly into the packet
 
 The shared clipboard admits 256 MiB of actual encoded input and, independently, an expanded-data estimate of 512 MiB. Arrays, strings, property slots and dictionary names are charged before the corresponding allocations; declared lengths, nesting and dictionary capacity have additional limits. The estimate is not measured JavaScript heap residency.
 
+The native core frames a packet for the system clipboard the same way (`styk_services::clipboard::Packet`: the identity, the wire's chunks as the encoder made them with their lengths, 256 MiB at most) and refuses bytes that are not one with the desktop shell's messages and keys, before anything changes; a packet whose wire does not start with `STYKCBW1` is refused with `errors.clipboardWire.details.signatureOrVersion`. On Android the packet is a file of the app's cache behind its own content address, under the desktop's format name (`com.stykanimate.engine.SystemClipboard`, `docs/ANDROID.md`). Decoding the wire itself is still JavaScript's.
+
 `tests/clipboard-wire.test.mjs` covers exact field and string fidelity, owned transfers, malformed and truncated tokens, dictionary saturation, resource bounds, ordering and cancellation; `tests/shared-clipboard.test.mjs` runs the whole path between two engine-owned editors.

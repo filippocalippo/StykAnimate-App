@@ -123,6 +123,8 @@ pub struct Panel {
     recording: Option<(Value, Option<String>, Option<f64>)>,
     /// What a lane answered that the person must hear (an unreadable file).
     notices: Vec<Msg>,
+    /// Recordings whose decode here differs from their stored length, already told (once each).
+    differing_told: std::collections::HashSet<Arc<str>>,
     /// `STYK_AUDIO_SYNC`: the picture's offset from the sound on every paced frame (`sync.rs`).
     sync_probe: Option<Option<super::sync::Probe>>,
 }
@@ -132,6 +134,8 @@ pub(super) struct ImportJob {
     pub path: styk_services::files::FileTarget,
     pub files: Arc<dyn styk_services::files::Files>,
     pub id: String,
+    /// The platform's decoder (the sound transport's), for a recording that is not a plain WAV; without one only WAV is read.
+    pub decoder: Option<Arc<dyn styk_services::audio::AudioDecoder>>,
 }
 #[derive(Default)]
 struct Display {
@@ -1062,6 +1066,15 @@ impl Panel {
                     crate::audio::Event::Failed { .. } => {}
                     crate::audio::Event::Ready { plan, .. } => self.retired.push(Box::new(plan)),
                     crate::audio::Event::Started { .. } => {}
+                    // A recording that decoded here longer or shorter than its project says still plays, fitted to its
+                    // clips; the person is told once per recording, with today's message for it.
+                    crate::audio::Event::Differing { recordings, .. } => {
+                        for recording in recordings {
+                            if self.differing_told.insert(recording.asset_id.clone()) {
+                                self.notices.push(Msg::new("errors.audioEngine.theDecodedDurationOfHasChanged").with("name", recording.name));
+                            }
+                        }
+                    }
                 }
             }
         }

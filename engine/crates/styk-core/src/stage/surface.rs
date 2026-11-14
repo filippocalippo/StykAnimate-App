@@ -12,7 +12,12 @@
 //! and a call that finds it taken does nothing (D7: the interface never waits on a lock). The paint worker never
 //! touches it: it exchanges single owned pointers with the [`Painter`] (`docs/native/stage.md`).
 
-use super::event::{Cursor, Error, Event, Gestures, GpuId, Outcome};
+use super::event::{Cursor, Error, Event, Gestures, GpuId, HandleLook, Outcome};
+
+/// The smallest a joint is drawn, in logical pixels across (today's `minDiameter`).
+const MIN_DIAMETER: u16 = 4;
+/// Above this many joints a frame is dense (today's `DENSE_HANDLE_BUDGET`).
+const DENSE_BUDGET: u32 = 12_000;
 use super::input::{InputResult, Navigation};
 use super::progress::Progress;
 use super::{Host, PaintError, PaintLimits, PaintStatus, Painter, Viewport};
@@ -79,6 +84,10 @@ struct Inner {
     selection: (Option<u32>, Vec<u32>, i32, Vec<String>, Option<Vec<String>>),
     /// Build is open: only the bound figure's handles show, its static joints too while Static handles is on.
     build: Option<bool>,
+    /// The canvas settings the joints are drawn with (Show unselected, Auto size, Handle radius).
+    look: HandleLook,
+    /// The last picture's frame was dense, and whether that was announced for this document yet.
+    dense: (bool, bool),
     #[cfg(feature = "testing")]
     calls: Vec<Call>,
 }
@@ -141,6 +150,8 @@ impl Surface {
                 playing: false,
                 selection: (None, Vec::new(), -1, Vec::new(), None),
                 build: None,
+                look: HandleLook::default(),
+                dense: (false, false),
                 #[cfg(feature = "testing")]
                 calls: Vec::new(),
             }),
@@ -188,6 +199,26 @@ impl Surface {
         Some(run(&mut inner))
     }
 
+    /// The canvas settings the joints are drawn with; a change asks for the frame again.
+    pub fn set_handle_look(&self, look: HandleLook) {
+        self.with(|inner| {
+            if inner.look != look {
+                inner.look = look;
+                if inner.handle_request() { inner.request(); }
+            }
+        });
+    }
+    pub fn handle_look(&self) -> Option<HandleLook> { self.with(|inner| inner.look) }
+    /// The frame on show became dense for the first time on this stage while Show unselected is on: true once, so the
+    /// person is told why the figures not selected show their origin only (today's `app.denseFrameShowsOrigins`).
+    pub fn take_dense_notice(&self) -> bool {
+        self.with(|inner| {
+            let tell = inner.dense.0 && !inner.dense.1 && inner.look.show_unselected;
+            if tell { inner.dense.1 = true; }
+            tell
+        }).unwrap_or(false)
+    }
+    pub fn gestures(&self) -> Option<Gestures> { self.with(|inner| inner.gestures) }
     pub fn set_gestures(&self, gestures: Gestures) {
         self.with(|inner| inner.gestures = gestures);
     }
@@ -390,6 +421,20 @@ impl Surface {
         self.with(|inner| inner.prepare(place, gpu));
     }
 
+    /// The render path of a stage with no graphics device (a CPU backend, a test's surface in memory): the place's size
+    /// and density, the newest frame demanded and the scheduler flushed, so the view, picking and drags work as with a
+    /// device. Nothing is painted here (docs/ANDROID.md, "The Kotlin API").
+    pub fn prepare_cpu(&self, place: Place) {
+        self.with(|inner| {
+            if !inner.closed && inner.place(place) {
+                if inner.dirty {
+                    inner.request();
+                }
+                inner.host.frames_mut().flush();
+            }
+        });
+    }
+
     /// The render path, second half: records the last complete picture into the widget's pass (the widget set its
     /// viewport and scissor). Nothing is drawn, and `false` is returned, until a first picture is complete.
     pub fn present(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
@@ -584,18 +629,25 @@ pub struct Gpu<'a> {
 impl Inner {
     /// Asks for the handles the switches and the selection call for. True when that changed the demand.
     fn handle_request(&mut self) -> bool {
+        // A dense frame keeps the rule until it holds fewer than three quarters of the budget: the picture on show says
+        // whether the frame before was dense.
+        if let Some(dense) = self.painter.as_ref().and_then(Painter::shown_dense) { self.dense.0 = dense; }
         // No handles while playing, as today.
         let request = (self.switches.joints && !self.playing).then(|| crate::engine::HandleRequest {
             selected_uid: self.selection.0,
             selected_uids: self.selection.1.clone(),
             selected_joint: self.selection.2,
-            show_unselected: self.build.is_none(),
+            show_unselected: self.build.is_none() && self.look.show_unselected,
             builder: self.build.is_some(),
             show_static: self.build == Some(true),
             // A new figure not drawn yet shows no handles at all.
             only_uid: self.build.map(|_| self.selection.0.unwrap_or(u32::MAX)),
             locked_layers: self.selection.3.clone(),
             focus_layers: self.selection.4.clone(),
+            auto_size: self.look.auto_size,
+            min_diameter: MIN_DIAMETER,
+            max_diameter: self.look.size.saturating_mul(2),
+            dense: Some(crate::engine::DenseRule { budget: DENSE_BUDGET, was: self.dense.0 }),
         });
         if self.scene.handles == request {
             return false;
@@ -651,6 +703,8 @@ impl Inner {
             Event::Tick => self.host.advance(now).map(drop),
             Event::Progress => {
                 self.host.frames_mut().flush();
+                // A picture that landed dense, or no longer dense, changes the frames' rule (the next frame's request).
+                if self.painter.as_ref().and_then(Painter::shown_dense).is_some_and(|dense| dense != self.dense.0) && self.handle_request() { self.request(); }
                 let mut events = Vec::new();
                 if let Some(queue) = &self.input {
                     queue.drain(&mut events);
@@ -752,6 +806,15 @@ impl Inner {
         }
     }
 
+    /// The widget's place as the host's viewport: false while it has no size.
+    fn place(&mut self, place: Place) -> bool {
+        let viewport = Viewport { origin: place.origin, size: place.size, dpr: place.dpr, ..self.host.viewport() };
+        if viewport.valid() && viewport != self.host.viewport() && self.host.resize(viewport).is_ok() {
+            self.dirty = true;
+        }
+        viewport.valid()
+    }
+
     fn prepare(&mut self, place: Place, gpu: Gpu<'_>) {
         if self.closed {
             return;
@@ -762,11 +825,7 @@ impl Inner {
         }
         #[cfg(feature = "testing")]
         self.calls.push(Call::Observe);
-        let viewport = Viewport { origin: place.origin, size: place.size, dpr: place.dpr, ..self.host.viewport() };
-        if viewport.valid() && viewport != self.host.viewport() && self.host.resize(viewport).is_ok() {
-            self.dirty = true;
-        }
-        if !viewport.valid() {
+        if !self.place(place) {
             return;
         }
         if self.gpu != Some(gpu.id) {

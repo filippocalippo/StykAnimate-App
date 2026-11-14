@@ -12,6 +12,8 @@ autotests = false
 styk-doc = { path = "../styk-doc" }
 styk-eval = { path = "../styk-eval" }
 styk-math = { path = "../styk-math" }
+# Drawing cels flattened for a Pivot file (`export::drawings`); styk-eval already depends on it.
+styk-drawing = { path = "../styk-drawing" }
 thiserror = "2"
 
 [dev-dependencies]

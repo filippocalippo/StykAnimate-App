@@ -12,6 +12,7 @@ object DialogsPart {
     /** Its section's index in a snapshot. */
     const val SECTION = 7
     const val ANSWER_DIALOG = 701
+    const val ANSWER_DIALOG_KINDS = "u64,str,str,str"
 }
 
 /** The file pickers the core asked for, to show and answer with `AnswerDialog`. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -33,6 +34,8 @@ data class Dialogs(
     val dialogs: List<Dialog>,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "list"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Dialogs(emptyList())
@@ -86,6 +89,8 @@ data class Dialog(
     val mimes: String,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u64,bool,str,str,str,str"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Dialog(0L, false, "", "", "", "")

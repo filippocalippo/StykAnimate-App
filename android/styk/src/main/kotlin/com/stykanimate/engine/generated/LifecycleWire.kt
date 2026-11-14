@@ -10,8 +10,11 @@ import java.nio.ByteOrder
 object LifecyclePart {
     const val BLOCK = 10
     const val BACKGROUND = 1001
+    const val BACKGROUND_KINDS = ""
     const val FOREGROUND = 1002
+    const val FOREGROUND_KINDS = ""
     const val TRIM_MEMORY = 1003
+    const val TRIM_MEMORY_KINDS = "u8"
 }
 
 /** The app went to the background (`onStop`): unsaved work gets its recovery copy now. */

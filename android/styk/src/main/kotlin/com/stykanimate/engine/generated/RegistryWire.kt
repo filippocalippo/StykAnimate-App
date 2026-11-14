@@ -12,6 +12,7 @@ object RegistryPart {
     /** Its section's index in a snapshot. */
     const val SECTION = 1
     const val RUN = 101
+    const val RUN_KINDS = "str,f64,str"
 }
 
 /** Every registry command with its state now, in the registry's order. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -33,6 +34,8 @@ data class Registry(
     val commands: List<CommandState>,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "list"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Registry(emptyList())
@@ -110,6 +113,8 @@ data class CommandState(
     val danger: Boolean,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,str,str,str,bool,u8,bool,bool,bool,bool"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = CommandState("", "", "", "", "", false, 0, false, false, false, false)

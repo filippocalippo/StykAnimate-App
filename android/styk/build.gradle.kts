@@ -18,6 +18,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
         ndk { abiFilters += abis }
+        // The library's own instrumented tests (src/androidTest): what needs the Android framework but not the engine.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // libstyk_android.so for each ABI, built by `npm run android:engine` (git-ignored, under engine/target).
@@ -37,6 +39,10 @@ kotlin {
 
 dependencies {
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.junit)
 }
 
 // The JVM tests of the binding load the library built for this computer (`npm run android:build` makes it, with the
@@ -46,6 +52,8 @@ val repository = rootProject.file("..")
 tasks.withType<Test>().configureEach {
     systemProperty("styk.jvmLibrary", jvmLibrary.absolutePath)
     systemProperty("styk.repository", repository.absolutePath)
+    // The measurement's documents (`npm run android:jvm` generates them; CoreCostTest skips without them).
+    systemProperty("styk.testDocuments", layout.buildDirectory.dir("test-documents").get().asFile.absolutePath)
     systemProperty("java.library.path", jvmLibrary.parentFile.absolutePath)
     inputs.files(provider { listOf(jvmLibrary).filter { it.exists() } }).withPropertyName("jvmLibrary")
 }

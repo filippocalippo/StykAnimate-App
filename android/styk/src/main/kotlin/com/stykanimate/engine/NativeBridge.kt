@@ -51,6 +51,9 @@ internal object NativeBridge {
     @JvmStatic external fun schemaHash(): Long
     @JvmStatic external fun textGet(locale: String, key: String, names: Array<String>?, values: Array<String>?): String
     @JvmStatic external fun coreLive(): Long
+    @JvmStatic external fun coreTestAttach(core: Long, width: Int, height: Int)
+    @JvmStatic external fun testWireSections(): Array<ByteArray>
+    @JvmStatic external fun testWireMessages(batch: ByteBuffer, length: Int): Int
 }
 
 /** Called by the render thread with what happens to a stage (see [StageEvent]). */

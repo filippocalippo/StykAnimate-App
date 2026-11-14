@@ -197,6 +197,8 @@ pub struct Shown {
     pub uid: Option<u32>,
     pub joints: Vec<Joint>,
     pub zoom: f64,
+    /// How near a press must be to a joint to take it, in stage pixels (the pointer's: 8 for a mouse, 24 for a finger).
+    pub reach: f64,
 }
 
 impl Shown {
@@ -357,6 +359,9 @@ pub struct Model {
     pub draft: Option<Draft>,
     pub preview: Preview,
     pub question: Option<Question>,
+    /// Every part selected together (Shift on the canvas or in Structure, the dock's Add, a tap while a finger is held), the
+    /// active one among them. Structure's rows mark each.
+    pub selected_parts: Vec<usize>,
     /// The selected part, if one.
     pub selected: Option<usize>,
     pub can_paste: bool,
@@ -370,6 +375,8 @@ struct Key {
     folds: u64,
     fill: Option<usize>,
     bound: Option<Option<u32>>,
+    /// The session's selected parts (their segment ids' bits).
+    parts: Vec<u64>,
 }
 
 /// The Build workspace's state. One per application: Build is one session at a time.
@@ -389,6 +396,8 @@ pub struct Builder {
     question: Option<Mode>,
     /// The figure as the last model saw it: its name, tree and the bound instance's scale.
     tree: Tree,
+    /// The parts selected together, by their place in the definition.
+    parts: Vec<usize>,
     name: String,
     scale: f64,
     parents: Vec<Option<usize>>,
@@ -916,7 +925,7 @@ impl Builder {
             Tool::Rig => {
                 let Some(uid) = uid else { return Ok(()) };
                 // A joint under the press, else the part whose body is under it.
-                let hit = shown.nearest(at, shown.radius(8.0), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown));
+                let hit = shown.nearest(at, shown.radius(shown.reach), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown));
                 let Some(joint) = hit else { return Ok(()) };
                 self.selected_fill = None;
                 let toggle = modifiers.contains(Modifiers::SHIFT);
@@ -953,7 +962,7 @@ impl Builder {
                 }
             }
             Tool::Polygon => {
-                let hit = uid.and(shown.nearest(at, shown.radius(10.0), false));
+                let hit = uid.and(shown.nearest(at, shown.radius(shown.reach.max(10.0)), false));
                 let Some(hit) = hit else {
                     if self.polygon.is_none() { return Err(Msg::new("app.chooseAFigureJointToBeginAPolygon")); }
                     return Ok(());
@@ -976,7 +985,8 @@ impl Builder {
 
     /// The part whose drawn line passes within 6 screen pixels of `at` (its end joint is what a drag moves).
     fn part_at(&self, at: [f64; 2], shown: &Shown) -> Option<usize> {
-        let reach = shown.radius(6.0);
+        // A part's body: 6 pixels beside its line for a mouse, three quarters of the reach for a finger.
+        let reach = shown.radius((shown.reach * 0.75).max(6.0));
         let mut best = None;
         let mut distance = reach;
         for (index, parent) in self.parents.iter().enumerate() {
@@ -1077,9 +1087,11 @@ impl Builder {
             folds: self.folds,
             fill: self.selected_fill,
             bound: self.bound.as_ref().map(|bound| bound.uid),
+            // Read from the session only while Build is bound: the parts are Build's.
+            parts: document.filter(|_| self.bound.is_some()).map(|document| document.selected_segment_ids().iter().filter_map(|id| id.as_f64().map(f64::to_bits)).collect()).unwrap_or_default(),
         };
         if key == self.key && self.model.active == self.bound.is_some() && !self.preview_changed() { return; }
-        let figure_changed = key.document != self.key.document || key.folds != self.key.folds || key.selection != self.key.selection || key.fill != self.key.fill || key.bound != self.key.bound;
+        let figure_changed = key.document != self.key.document || key.folds != self.key.folds || key.selection != self.key.selection || key.fill != self.key.fill || key.bound != self.key.bound || key.parts != self.key.parts;
         self.key = key;
         let selected = view.as_ref().map_or(-1, |view| view.selection.joint);
         let selected = usize::try_from(selected).ok();
@@ -1087,13 +1099,15 @@ impl Builder {
             let figure = self.bound.as_ref().and_then(|bound| bound.type_id).and_then(|type_id| document.and_then(|document| document.records().ok()).and_then(|records| definition(records, type_id)));
             match &figure {
                 Some(figure) => {
-                    self.tree = structure::tree(figure, &self.folded, selected, self.selected_fill);
+                    self.parts = structure::parts_of(figure, &self.key.parts, selected);
+                    self.tree = structure::tree(figure, &self.folded, &self.parts, self.selected_fill);
                     self.name = figure.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
                     let segments: Vec<Value> = figure.get("segments").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
                     self.parents = structure::parents(&segments);
                 }
                 None => {
                     self.tree = Tree::default();
+                    self.parts.clear();
                     self.name.clear();
                     self.parents.clear();
                 }
@@ -1155,6 +1169,7 @@ impl Builder {
             draft,
             preview: self.preview(selected, documents),
             question: self.question.map(|mode| Question { mode, name: if self.name.is_empty() { Label::Msg(Msg::new("vfxInspector.figure")) } else { Label::plain(self.name.as_str()) } }),
+            selected_parts: self.parts.clone(),
             selected,
             can_paste: self.appearance.is_some(),
         }

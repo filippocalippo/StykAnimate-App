@@ -4,6 +4,8 @@
 //! and the type against the schema (the tests run them), so the Rust side cannot drift from the layout Kotlin is generated
 //! from. Release builds only write the bytes.
 
+pub mod sample;
+
 use crate::schema::{self, Kind, Record};
 
 /// One buffer: a root record at offset 0, then the strings and lists its records point to.
