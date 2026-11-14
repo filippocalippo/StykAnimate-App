@@ -116,8 +116,11 @@ fn pose_record(old: Option<&Value>, pose: &Pose) -> Value {
         }
     }
     let old_parts = old.and_then(|o| o.get("parts")).and_then(Value::as_obj);
+    // The entries the pose has and those the old record had (a part turned back to 0 keeps what else its entry held).
+    let ids: std::collections::BTreeSet<u32> = pose.parts.keys().copied().chain(old_parts.into_iter().flat_map(|p| p.keys().filter_map(|k| k.parse::<u32>().ok()))).collect();
     let mut parts = Obj::new();
-    for (id, part) in &pose.parts {
+    for id in ids {
+        let part = pose.part(id);
         let key = id.to_string();
         let mut entry = old_parts.and_then(|p| p.get(&key)).and_then(Value::as_obj).cloned().unwrap_or_default();
         for (name, value) in [("turn", part.turn), ("tilt", part.tilt)] {
@@ -289,8 +292,12 @@ impl Editor {
                 let before = read_pose(&objects[slot]);
                 let shown = before.clone().unwrap_or_default();
                 let boxes = target.figure.box_figure.as_deref().expect("a target is a box figure");
-                let after = change(&shown, target, shown.steps_in(boxes))?;
-                if before.as_ref() == Some(&after) || (before.is_none() && after == Pose::default()) {
+                let mut after = change(&shown, target, shown.steps_in(boxes))?;
+                // A part at no turn and no tilt has no entry (the stored form leaves it out).
+                after.parts.retain(|_, part| *part != PartPose::default());
+                let mut was = shown;
+                was.parts.retain(|_, part| *part != PartPose::default());
+                if after == was {
                     continue;
                 }
                 let record = reposed(&objects[slot], &target.definition, &target.figure, before.as_ref(), &after);

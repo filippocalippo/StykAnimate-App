@@ -682,3 +682,31 @@ fn a_tweened_pose_takes_the_views_its_angles_were_tweened_in() {
     let swung = swings(&parsed, &tweened);
     close(&swung, &vec![0.0; swung.len()], "both keys rest, so the breakdown rests in the view it shows");
 }
+
+#[test]
+fn a_box_figure_moves_to_another_layer_and_into_a_movieclip_with_its_pose() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":90"#);
+    editor.ok("setBoxPart", r#"[{"segment":2,"turn":45}]"#);
+    let pose_before = pose(&editor.object(uid));
+    let layer = editor.ok("createLayer", r#"["Back", {}]"#);
+    let id = layer.get("id").and_then(Value::as_str).unwrap().to_string();
+    editor.ok("select", &format!("[{uid}, -1]"));
+    let before = editor.report().clone();
+    editor.ok("assignFiguresToLayer", &format!(r#"[[{uid}], "{id}"]"#));
+    editor.undo_redo(&before);
+    assert_eq!(editor.report().path(&["_styk", "layers", "assignments", &uid.to_string()]).and_then(Value::as_str), Some(id.as_str()));
+    assert_eq!(pose(&editor.object(uid)), pose_before, "on another layer it keeps its pose");
+    // A movieclip made of it holds the box figure and its pose.
+    editor.ok("select", &format!("[{uid}, -1]"));
+    let clip = editor.ok("createMovieclip", "[{}]");
+    let document = clip.path(&["_styk", "movieclip", "document"]).cloned().or_else(|| {
+        let type_id = clip.get("figure_type_id").and_then(Value::as_f64)?;
+        editor.definition(type_id).path(&["_styk", "movieclip", "document"]).cloned()
+    });
+    let document = document.expect("the movieclip's document");
+    let inner = document.get("figure_types").unwrap().elements().unwrap().iter().find(|f| f.path(&["_styk", "box"]).is_some()).expect("the box figure in the clip");
+    assert_eq!(inner.path(&["_styk", "box", "unit"]).and_then(Value::as_f64), Some(UNIT));
+    let text_of = text(&document);
+    assert!(text_of.contains(r#""_stykBox":{"facing":90,"parts":{"2":{"turn":45}}}"#), "the clip keeps the pose");
+}

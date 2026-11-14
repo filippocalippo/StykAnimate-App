@@ -2038,31 +2038,43 @@
   },
   "assetLibrary.add": {
     "locations": [
-      "src/asset-library.mjs:252"
+      "src/asset-library.mjs:253"
     ],
     "context": "localizedAttribute(row, \"aria-label\", \"assetLibrary.add\", {name:nameMessage(record.row),value:kindMessage(record.kind),id:record.id});"
   },
   "assetLibrary.add2": {
     "locations": [
-      "src/asset-library.mjs:255"
+      "src/asset-library.mjs:256"
     ],
     "context": "localizedAttribute(row, \"title\", \"assetLibrary.add2\", {name:nameMessage(record.row),id:record.id});"
   },
+  "assetLibrary.blocks": {
+    "locations": [
+      "src/asset-library.mjs:23"
+    ],
+    "context": "const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxF"
+  },
+  "assetLibrary.boxFigure": {
+    "locations": [
+      "src/asset-library.mjs:23"
+    ],
+    "context": "const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxF"
+  },
   "assetLibrary.clearFigureSearch": {
     "locations": [
-      "src/asset-library.mjs:77"
+      "src/asset-library.mjs:78"
     ],
     "context": "localizedMarkup(container, `<div class=\"styk-assets-search\">${icon(\"search\")}<input type=\"search\" placeholder=\"Search figures\" aria-label=\"Search figures\" spell"
   },
   "assetLibrary.complexFigureAddToCanvasToView": {
     "locations": [
-      "src/asset-library.mjs:511"
+      "src/asset-library.mjs:512"
     ],
     "context": "interfaceText(\"assetLibrary.complexFigureAddToCanvasToView\"),"
   },
   "assetLibrary.emptyFigure": {
     "locations": [
-      "src/asset-library.mjs:533"
+      "src/asset-library.mjs:534"
     ],
     "context": "return { element: this.fallback(figure, interfaceText(\"assetLibrary.emptyFigure\")), bytes: 0, fallback: true };"
   },
@@ -2070,11 +2082,11 @@
     "locations": [
       "src/asset-library.mjs:23"
     ],
-    "context": "const kindMessage=kind=>({messageKey:{Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure'}[kind"
+    "context": "const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxF"
   },
   "assetLibrary.figureLibrary": {
     "locations": [
-      "src/asset-library.mjs:77"
+      "src/asset-library.mjs:78"
     ],
     "context": "localizedMarkup(container, `<div class=\"styk-assets-search\">${icon(\"search\")}<input type=\"search\" placeholder=\"Search figures\" aria-label=\"Search figures\" spell"
   },
@@ -2082,7 +2094,7 @@
     "locations": [
       "src/asset-library.mjs:20",
       "src/asset-library.mjs:21",
-      "src/asset-library.mjs:256"
+      "src/asset-library.mjs:257"
     ],
     "context": "const nameMessage=row=>row.name||{messageKey:'assetLibrary.figureNumber',messageParams:{id:String(row.id)}};"
   },
@@ -2090,31 +2102,37 @@
     "locations": [
       "src/asset-library.mjs:23"
     ],
-    "context": "const kindMessage=kind=>({messageKey:{Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure'}[kind"
+    "context": "const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxF"
+  },
+  "assetLibrary.item": {
+    "locations": [
+      "src/asset-library.mjs:23"
+    ],
+    "context": "const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxF"
   },
   "assetLibrary.movieclip": {
     "locations": [
       "src/asset-library.mjs:23"
     ],
-    "context": "const kindMessage=kind=>({messageKey:{Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure'}[kind"
+    "context": "const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxF"
   },
   "assetLibrary.noFiguresFound": {
     "locations": [
-      "src/asset-library.mjs:77"
+      "src/asset-library.mjs:78"
     ],
     "context": "localizedMarkup(container, `<div class=\"styk-assets-search\">${icon(\"search\")}<input type=\"search\" placeholder=\"Search figures\" aria-label=\"Search figures\" spell"
   },
   "assetLibrary.previewUnavailable": {
     "locations": [
-      "src/asset-library.mjs:431",
-      "src/asset-library.mjs:518",
-      "src/asset-library.mjs:530"
+      "src/asset-library.mjs:432",
+      "src/asset-library.mjs:519",
+      "src/asset-library.mjs:531"
     ],
     "context": "const element = this.fallback(figure, interfaceText(\"assetLibrary.previewUnavailable\"));"
   },
   "assetLibrary.searchFigures": {
     "locations": [
-      "src/asset-library.mjs:77"
+      "src/asset-library.mjs:78"
     ],
     "context": "localizedMarkup(container, `<div class=\"styk-assets-search\">${icon(\"search\")}<input type=\"search\" placeholder=\"Search figures\" aria-label=\"Search figures\" spell"
   },
@@ -7834,7 +7852,7 @@
     "locations": [
       "src/app.mjs:1910",
       "src/app.mjs:4089",
-      "src/asset-library.mjs:216",
+      "src/asset-library.mjs:217",
       "src/studio-shell.mjs:145",
       "src/vfx-inspector.mjs:114"
     ],
@@ -7871,7 +7889,7 @@
   },
   "counts.of": {
     "locations": [
-      "src/asset-library.mjs:216"
+      "src/asset-library.mjs:217"
     ],
     "context": "localizedText(this.count, this.query ? 'counts.of' : 'counts.figures', {count: this.query ? this.filtered.length : this.records.length, total: this.records.leng"
   },
@@ -7890,7 +7908,7 @@
   },
   "counts.segments": {
     "locations": [
-      "src/asset-library.mjs:257",
+      "src/asset-library.mjs:258",
       "src/inspector-view.mjs:424",
       "src/inspector-view.mjs:425",
       "src/inspector-view.mjs:471"
@@ -12265,13 +12283,13 @@
   },
   "errors.assetLibrary.assetlibraryRequiresAContainer": {
     "locations": [
-      "src/asset-library.mjs:41"
+      "src/asset-library.mjs:42"
     ],
     "context": "if (!container) throw messageError(new TypeError(''), \"errors.assetLibrary.assetlibraryRequiresAContainer\", {});"
   },
   "errors.assetLibrary.previewCancelled": {
     "locations": [
-      "src/asset-library.mjs:32"
+      "src/asset-library.mjs:33"
     ],
     "context": "const abortError = () => messageError(new DOMException('', \"AbortError\"), \"errors.assetLibrary.previewCancelled\", {});"
   },
@@ -14209,7 +14227,7 @@
   },
   "errors.editorMovieclips.finishDrawingPublicationBeforeCreatingAMovieclip": {
     "locations": [
-      "src/engine/engine-owner.mjs:631"
+      "src/engine/engine-owner.mjs:646"
     ],
     "context": "if (name === 'createMovieclip' && drawingResourcesFor(editor.report)?.stats.unpublished) throw messageError(new Error(''), 'errors.editorMovieclips.finishDrawin"
   },
@@ -14227,7 +14245,7 @@
   },
   "errors.editorMovieclips.theSceneChangedWhileBakingTryAgain": {
     "locations": [
-      "src/engine/engine-owner.mjs:699"
+      "src/engine/engine-owner.mjs:714"
     ],
     "context": "if (editor.report !== report || editor.revision !== revision) throw messageError(new Error(''), 'errors.editorMovieclips.theSceneChangedWhileBakingTryAgain', {}"
   },
@@ -14272,14 +14290,14 @@
   },
   "errors.engineOwner.invalidValue": {
     "locations": [
-      "src/engine/engine-owner.mjs:957"
+      "src/engine/engine-owner.mjs:972"
     ],
     "context": "if (needed.some(name => !Object.hasOwn(values, name))) return Object.assign(messageError(new Error(''), 'errors.engineOwner.invalidValue', {}), {unnamed: error}"
   },
   "errors.engineOwner.notSupported": {
     "locations": [
       "src/engine/engine-owner.mjs:8",
-      "src/engine/engine-owner.mjs:973",
+      "src/engine/engine-owner.mjs:988",
       "src/native-property-edit.mjs:261"
     ],
     "context": "* or has no command for, raises the refusal (`errors.engineOwner.notSupported`, counted in `report.refused`) and changes nothing,"
@@ -23261,7 +23279,7 @@
       "src/inspector-view.mjs:401",
       "src/inspector-view.mjs:483"
     ],
-    "context": "const kindMessage=kind=>({messageKey:{Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure'}[kind"
+    "context": "const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxF"
   },
   "inspectorView.timing": {
     "locations": [
@@ -36137,7 +36155,7 @@
   },
   "vfxChannels.enabled": {
     "locations": [
-      "src/engine/engine-owner.mjs:944",
+      "src/engine/engine-owner.mjs:959",
       "src/vfx-clip-inspector.mjs:65",
       "src/vfx-localization.mjs:9",
       "src/vfx.mjs:24"

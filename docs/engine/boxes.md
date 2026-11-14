@@ -3,10 +3,10 @@
 A box figure is a character whose parts are boxes with pictures on their faces, drawn flat in one of a fixed number of
 turned views ([BLOCKS.md](../BLOCKS.md) is the contract of the whole feature). This page is the engine's side: the
 exact meaning of what a document stores, the typed views `styk_eval::boxes` reads it into, what is refused and the
-limits, how a pose of one is evaluated and drawn, how figures joined to one are placed and ordered, and items. Built so
-far: reading, validating and keeping the records, evaluation, drawing, joins, items as box models, what the interface
-reads of it, and a tool that draws a model at every view. Not built yet: the commands, the Pivot export's refusal and
-the interface ([below](#not-built-yet)).
+limits, how a pose of one is evaluated and drawn, how figures joined to one are placed and ordered, items, and the
+commands that make and change one. Built so far: reading, validating and keeping the records, evaluation, drawing, joins,
+items as box models, what the interface reads of it, a tool that draws a model at every view, the [commands](#commands) and
+the Pivot export's refusal. Not built yet: the interface ([below](#not-built-yet)).
 
 ## Contract
 
@@ -131,7 +131,7 @@ figure's definition of one: part `i` is segment `i + 1`, hanging from its parent
 order; a part with cubes is an image segment drawing the texture, a node an invisible line; each segment's `_stykBox` is
 its part's record without `id`, `name` and `parent`, every other field kept; its stored angle and length are its
 rest direction and handle seen from the front. `Model::rest_angles(pose, k, mirror)` gives the angles of a pose with
-every part at rest. The command that inserts such a figure into a document is not written yet.
+every part at rest. `insertBoxFigure` ([below](#commands)) inserts such a figure into a document.
 
 ## Typed views
 
@@ -437,15 +437,77 @@ tier (WebAssembly, one thread, the machine 64 to 99% busy): a frame 4.7 to 5.3 m
 with ink known), against 1.2 to 1.4 ms for the busy scene's 3,200 plain segments. In the app every scenario of the workload
 is graded good on the graphics card; without one, scrubbing and panning are fair (as the busy scene's scrubbing is).
 
+## Commands
+
+Session commands (`styk-edit/src/box_pose.rs`, listed in `src/engine/engine-commands.mjs`), each one history entry that
+undoes and redoes; the pose commands run inside the gesture that is open, so a turn dragged across many views is one undo.
+A command that names an `object` acts on that figure, which must be selected; without one, on the selected figure (or, for
+`stepBoxTurn` without a segment and `setBoxSteps`, on every selected box figure). A box figure on a locked layer is refused.
+
+| Command | What it does |
+| --- | --- |
+| `insertBoxFigure({model, picture, name?, at?, facing?, steps?, unit?, source?})` | A figure made from a box model (`parse_model`, `figure_from_model`) and its picture, standing at `at` (the canvas's centre by default) with every part at rest in its view (`Model::rest_angles`), on the active figure layer: the insertion `importFigure` makes (the range planner's validation and identities, one entry that keeps the definition). `unit` is scene units a texel (4 by default), `source` is stored as `_styk.box.source`, and a model's `item` and `inherit` flags go to `_styk.box`. Refused on a drawing or block layer. Answers the new figure's pose, selected. |
+| `setBoxFacing({object?, facing})` | The figure's facing, degrees as given. |
+| `setBoxPart({object?, segment, turn?, tilt?})` | A part's own turn and tilt (`segment` is its segment id); an absent value stays. |
+| `stepBoxTurn({object?, segment?, turn?, tilt?})` | Whole steps either way from the view on show (at most 64): the part's turn and tilt, or without a segment the facing. A stepped value lands on a whole step within half a turn of the front. |
+| `setBoxSteps({object?, steps})` | The pose's own view count, 8 or 16; `null` gives it the figure's again. |
+| `replaceBoxPicture({figure, picture, source?})` | A new skin for figure type `figure`, every instance drawing it; `source` replaces the stored one (none given: removed). |
+| `replaceBoxModel({figure, model, picture?, source?})` | A new shape, with its skin (or the one it has, when the textures are the same size). A part takes the place of the old part of the same name (by segment id where names repeat) and keeps that segment's id, so figures joined to it, its effects and every pose's turn, tilt and swing of it stay with it; a new part stands at rest; a figure joined to a part that is gone stays where it was drawn. The figure keeps its name, unit and settings. |
+
+**A change of view keeps every swing.** Each pose command works out every segment's rest angle before and after with
+`boxes::rest_angles` (the pose's scale and mirror) and moves each stored angle by the change of its own rest angle. So the
+part whose view changed and every part whose view follows it keep their swings, whatever the evaluation's rule for what a
+part carries; nothing here works out a rest direction itself. A part whose rest angle does not change keeps its angle
+exactly: turning a figure whose bones all lie along the up axis changes no stored angle.
+
+**Flip.** A horizontal flip (`mirrorFigure`, `mirrorSelection`, `mirrorFiguresInFrames`; `Editor::box_mirror`) of a box
+figure turns it to face the other way instead of mirroring its pictures, which would mirror its skin: the facing and every
+turn are negated, tilts kept, and each part takes the turn, tilt and swing (negated) of its mirror-image part, the part whose
+pivot, end and rest are its own mirrored across X = 0 and whose parent is its parent's mirror image (a part on the middle, or
+one without such a part, is its own). A symmetric shape then shows the mirror image of its picture, flipped twice it is as it
+was, and the mirror flag (`image_text_flags`) is left as it was. A segment that is not a part is reflected as a picture's is.
+A vertical flip is refused (`errors.boxFigures.boxFiguresFlipSidewaysOnly`): the parts that hang from the root stand on the
+ground by the facing, which no change of angles turns over.
+
+**The picture** crosses from the interface as its bytes, never as base64 text: a `Uint8Array` among a call's arguments is
+`{"@bytes": i}` in its JSON and travels beside it (`EditSession.call_with_bytes`, `Session::call_with_bytes`,
+`styk_edit::args::with_bytes`), and the document keeps it as the blob of a PNG data URL sharing those bytes, as it keeps the
+pictures of a file it opened. A PNG data URL is taken too. The picture must be a PNG the size of the texture or a whole
+multiple of it, the same on both sides, at most 8,192 pixels a side.
+
+**What the interface reads.** `getBoxPose({object?})` (a session read, `SESSION_READS`): `{object, figure, facing, steps,
+ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn, tilt, view}]}`, each `view` `{turn, tilt, steps,
+turnDegrees, tiltDegrees}` as the evaluation's geometry shows the part (`PartGeometry::view`), the figure's own `view` its
+facing, each `parent` the segment id of the part it hangs from (`null` at the root); `null` for a figure that is not a box
+figure. A figure's row (`styk_edit::figure_row`, `figureRow` in `src/lazy-table.mjs`, held to the same rows by
+`tests/lazy-table.test.mjs`) has the kind `Box` for a box figure, `Item` for one whose `_styk.box.item` is true and
+`Blocks` for a block layer's carrier, so the interface tells them apart without the definition.
+
+**Every other command.** Copy, paste (within a document and from another), duplicate, delete, layers, stacking, scale,
+opacity, joining, the figure file and the library, movieclips and range edits treat a box figure as any figure; the tween
+gesture writes the held `_stykBox` with the angles it tweened. These refuse it, each with its message:
+
+| Refused | Message |
+| --- | --- |
+| Changing its joints: every Build command that changes a definition's segments (`topology_edit_of`), Set Origin, Disconnect, a segment's shape (`convertSegment`) | `errors.boxFigures.aBoxFiguresJointsComeFromItsShape` |
+| Copying a branch of it on its own | `errors.boxFigures.copyTheWholeBoxFigure` |
+| Combining it with figures joined to it | `errors.boxFigures.boxFiguresCannotBeCombined` |
+| A Pivot animation of a document holding one, a Pivot figure file of one | `errors.documentExportWorker.pivotCannotKeepBoxFigures` |
+
+Build opens a box figure without changing it: its style edits run, and only what would change its joints is refused. A whole
+definition replaced (`replaceFigureDefinition`, `replaceBoxModel`) is not a joint edit.
+
 ## Not built yet
 
-The commands that set facing, turns, tilts and steps and insert a figure made from a box model (an item's facing when it
-is dropped on a hand among them); the Pivot export's refusal; the interface, with the drop of an item from the library
-onto a joint.
+The interface, with the drop of an item from the library onto a joint (its facing when dropped on a hand: `setBoxFacing`).
 
 ## Testing
 
-`cargo test -p styk-eval --test suite -- boxes:: box_geometry:: box_joins::` (`tests/boxes.rs` reading;
+`cargo test -p styk-edit --test suite -- box_pose::` (every command with undo and redo, swings kept through a change of view on
+a figure whose bones lie along its facing and of an item held through its holder's change of view, the flip, a new skin and
+shape, the read, the refusals, the figure file, the clipboard between two documents, the tween gesture and the Pivot export);
+`tests/box-figures.test.mjs` (the same on an editor the engine owns, in verify mode, the picture handed over as bytes, a project
+saved and opened again, Build opened on one); `cargo test -p styk-eval --test suite -- boxes:: box_geometry:: box_joins::` (`tests/boxes.rs` reading;
 `tests/box_geometry.rs` evaluation, a part carrying what hangs from it, the swing a tween interpolates, faces and their
 order within a part, shared corners, second layers, ink, mirror, bounds and picking; `tests/box_joins.rs` where a held
 figure starts, its order beside its holder, the orientation an item inherits, chains, stick figures and a kept build

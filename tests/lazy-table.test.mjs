@@ -192,12 +192,15 @@ test('a figure type is found by its id, and the figures are listed, without fetc
 test('the rows the open sends are the rows of the records, for every kind of figure', async () => {
   const document = emptyDocument();
   document.figure_types.push(createImageFigure({dataUrl: 'data:image/png;base64,iVBORw0KGgo=', width: 8, height: 8, name: 'Photo', figureTypeId: 2}), createDrawingFigure({figureTypeId: 3}));
+  // A box figure and an item (docs/engine/boxes.md): the row tells them apart without the definition.
+  const box = item => ({...createImageFigure({dataUrl: 'data:image/png;base64,iVBORw0KGgo=', width: 8, height: 8, name: item ? 'Sword' : 'Hero', figureTypeId: item ? 5 : 4}), _styk: {box: {version: 1, unit: 4, steps: 8, texture: {w: 8, h: 8}, ...(item ? {item: true} : {})}}});
+  document.figure_types.push(box(false), box(true));
   const {editor} = ownedEditorSync({demo: false}, document, {verify: false});
   const table = tableOf(editor.report.figure_types);
   assert.ok(table, 'the figure types are a lazy table');
   const sent = table.rows();
   assert.deepEqual(holdingAll(() => editor.report.figure_types.map(figureRow)), sent);
-  assert.deepEqual(sent.map(row => row.kind), ['Figure', 'Image', 'Image']);
+  assert.deepEqual(sent.map(row => row.kind), ['Figure', 'Image', 'Image', 'Box', 'Item']);
   assert.equal(sent[2].cel !== null, true);
   assert.equal(sent[1].pictures, true);
 });

@@ -1,0 +1,203 @@
+// Box figures on an editor the engine owns (docs/engine/boxes.md "Commands", docs/BLOCKS.md "Box figures"): a figure made from a box
+// model and its picture, turned, tilted, stepped, flipped, given a new skin or shape, each one history entry that undoes and redoes in
+// verify mode (the session's document and the read view are compared after every call), read back as the interface reads the frame on
+// show; what would break one is refused with its message; and it is saved and opened again as a project, a figure file, a library item and
+// a clipboard another document pastes. The picture crosses as its bytes. Shapes and pictures are made by the test: nothing of any game.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {crc32, deflateSync} from 'node:zlib';
+import {figureRow, holdingAll, tableOf} from '../src/lazy-table.mjs';
+import {snapshotDocument} from '../src/engine/engine-owner.mjs';
+import {makeProjectFile} from '../src/engine/engine-document-export.mjs';
+import {openBytes} from '../src/engine/engine-open.mjs';
+import {SESSION_READS} from '../src/engine/engine-commands.mjs';
+import {clipboardSnapshot, restoreClipboard} from '../src/shared-clipboard.mjs';
+import {librarySnapshot} from '../src/library-files.mjs';
+import {figureDocument, pivotDocument} from './support/engine-export.mjs';
+import {ownedEditorSync} from './support/owned-editor.mjs';
+import './support/engine-node.mjs';
+
+const options = {demo: false, layerTimeline: true, propertyChannels: true};
+const fixture = JSON.parse(readFileSync(new URL('../engine/tests/edit/sheet-movieclip.document.json', import.meta.url), 'utf8'));
+
+/** A character whose parts all rest upright (every bone along the up axis): no turn of it changes a rest direction. */
+const part = (id, name, parent, pivot, end, cube, extra = {}) => ({id, name, parent, pivot, end, cubes: cube ? [cube] : [], ...extra});
+const MODEL = {version: 1, name: 'Upright', texture: {w: 64, h: 64}, steps: 8, parts: [
+  part('body', 'Body', null, [0, 12, 0], [0, 24, 0], {origin: [-4, 12, -2], size: [8, 12, 4], uv: [16, 16]}),
+  part('head', 'Head', 'body', [0, 24, 0], [0, 32, 0], {origin: [-4, 24, -4], size: [8, 8, 8], uv: [0, 0]}),
+  part('rightArm', 'Right arm', 'body', [-6, 22, 0], [-6, 12, 0], {origin: [-8, 12, -2], size: [4, 12, 4], uv: [40, 16]}),
+  part('leftArm', 'Left arm', 'body', [6, 22, 0], [6, 12, 0], {origin: [4, 12, -2], size: [4, 12, 4], uv: [40, 16], mirror: true}),
+  part('rightHand', 'Right hand', 'rightArm', [-6, 12, 0], [-6, 12, 0], null, {node: true}),
+  part('rightLeg', 'Right leg', null, [-2, 12, 0], [-2, 0, 0], {origin: [-4, 0, -2], size: [4, 12, 4], uv: [0, 16]}),
+  part('leftLeg', 'Left leg', null, [2, 12, 0], [2, 0, 0], {origin: [0, 0, -2], size: [4, 12, 4], uv: [0, 16], mirror: true}),
+]};
+/** The same character with slim arms, three texels wide: a new shape with the same parts. */
+const SLIM = structuredClone(MODEL);
+SLIM.parts[2].cubes[0] = {origin: [-7, 12, -2], size: [3, 12, 4], uv: [40, 32]};
+SLIM.parts[3].cubes[0] = {origin: [4, 12, -2], size: [3, 12, 4], uv: [32, 48]};
+
+/** An RGBA PNG of `width` × `height` pixels, `pixel(x, y)` each. */
+function png(width, height, pixel) {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) raw.set(pixel(x, y), y * (width * 4 + 1) + 1 + x * 4);
+  const chunk = (kind, data) => {
+    const body = Buffer.concat([Buffer.from(kind, 'latin1'), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header.set([8, 6, 0, 0, 0], 8);
+  return new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+/** A skin made for the test: each 8 × 8 block its own colour. */
+const skin = (width = 64, height = 64, blue = 128) => png(width, height, (x, y) => [x * 4 % 256, y * 4 % 256, blue, 255]);
+const pictureBytes = url => Buffer.from(String(url).slice('data:image/png;base64,'.length), 'base64');
+
+/** The document's state after `run`, undone, and redone: undo puts back the state before, redo the state after. */
+function undoable(editor, run) {
+  const before = JSON.stringify(editor.serialize());
+  const result = run();
+  const after = JSON.stringify(editor.serialize());
+  assert.notEqual(after, before, 'the call changed the document');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'undo puts the document back');
+  editor.redo();
+  assert.equal(JSON.stringify(editor.serialize()), after, 'redo makes the change again');
+  return result;
+}
+
+const refusedWith = key => error => error.messageKey === key;
+const shown = (editor, uid) => editor.evaluatedFrame.objects.find(object => object.unique_id === uid);
+const definition = (editor, typeId) => editor.report.figure_types.find(figure => figure.figure_type_id === typeId);
+const editorOn = document => ownedEditorSync(options, document, {recorded: false});
+const insert = (editor, extra = {}) => editor.insertBoxFigure({model: MODEL, picture: skin(), at: {x: 300, y: 260}, ...extra});
+
+test('a box figure is made from its model and picture, turned, tilted, stepped and flipped, each one entry the interface reads', () => {
+  const {editor, owner} = editorOn(fixture);
+  const object = undoable(editor, () => insert(editor, {name: 'Hero', facing: 45, source: {pack: 'test', key: 'hero'}}));
+  const uid = object.unique_id;
+  assert.equal(editor.selectedUid, uid, 'the new figure is selected');
+  assert.deepEqual(shown(editor, uid)._stykBox, {facing: 45});
+  assert.deepEqual([shown(editor, uid).root_x, shown(editor, uid).root_y], [300, 260]);
+  const figure = definition(editor, object.figure_type_id);
+  assert.deepEqual(figure._styk.box, {version: 1, unit: 4, steps: 8, texture: {w: 64, h: 64}, source: {pack: 'test', key: 'hero'}});
+  assert.equal(figure.name, 'Hero');
+  assert.deepEqual(pictureBytes(figure.image_assets[0].data_url), Buffer.from(skin()), 'the picture is the bytes handed over');
+  // The row tells a box figure apart without the definition, and the rows the session sends are the rows of the records.
+  assert.equal(figureRow(figure).kind, 'Box');
+  const table = tableOf(editor.report.figure_types);
+  if (table) assert.deepEqual(holdingAll(() => editor.report.figure_types.map(figureRow)), table.rows());
+
+  undoable(editor, () => assert.equal(editor.setBoxFacing({facing: 100}), true));
+  assert.equal(shown(editor, uid)._stykBox.facing, 100, 'stored as given');
+  undoable(editor, () => editor.setBoxPart({segment: 2, turn: 45, tilt: 22.5}));
+  assert.deepEqual(shown(editor, uid)._stykBox.parts, {2: {turn: 45, tilt: 22.5}});
+  const pose = editor.getBoxPose();
+  assert.equal(pose.object, uid);
+  assert.deepEqual(pose.view, {turn: 2, tilt: 0, steps: 8, turnDegrees: 90, tiltDegrees: 0}, '100 degrees shows the side');
+  const head = pose.parts.find(entry => entry.segment === 2);
+  assert.deepEqual([head.name, head.node, head.turn, head.tilt, head.view.turn, head.view.turnDegrees], ['Head', false, 45, 22.5, 3, 135]);
+  assert.equal(pose.parts.find(entry => entry.segment === 5).node, true, 'the hand is a place to join to');
+
+  // A dragged turn of several steps is one undo.
+  const before = JSON.stringify(editor.serialize());
+  assert.equal(editor.beginDrag('Turn'), true);
+  for (let step = 0; step < 3; step++) editor.stepBoxTurn({turn: 1});
+  editor.commitDrag();
+  assert.equal(shown(editor, uid)._stykBox.facing, -135, 'whole steps from the view on show, within half a turn');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before);
+
+  undoable(editor, () => editor.setBoxSteps({steps: 16}));
+  assert.equal(editor.getBoxPose().steps, 16);
+  assert.throws(() => editor.setBoxSteps({steps: 12}), refusedWith('errors.boxFigures.chooseEightOrSixteenViews'));
+  assert.throws(() => editor.setBoxPart({segment: 40, turn: 45}), refusedWith('errors.boxFigures.chooseAPartOfTheBoxFigure'));
+
+  // Flipped, it faces the other way with its skin the right way round; it cannot be flipped upside down.
+  undoable(editor, () => editor.mirrorFigure('horizontal'));
+  assert.equal(shown(editor, uid)._stykBox.facing, -100);
+  assert.ok(!shown(editor, uid).image_text_flags, 'the skin is not mirrored');
+  assert.throws(() => editor.mirrorFigure('vertical'), refusedWith('errors.boxFigures.boxFiguresFlipSidewaysOnly'));
+  assert.deepEqual(owner.refused, {}, 'the session refused nothing it should run');
+});
+
+test('a new skin and a new shape reach every instance in one entry, keeping poses by part', () => {
+  const {editor} = editorOn(fixture);
+  const {unique_id: uid, figure_type_id: typeId} = insert(editor, {facing: 90});
+  editor.setBoxPart({segment: 3, turn: 45});
+  editor.duplicateSelection();
+  const copies = editor.evaluatedFrame.objects.filter(object => object.figure_type_id === typeId);
+  assert.equal(copies.length, 2, 'two instances of one definition');
+  undoable(editor, () => assert.equal(editor.replaceBoxPicture({figure: typeId, picture: skin(128, 128, 9), source: {pack: 'other'}}), true));
+  assert.deepEqual(pictureBytes(definition(editor, typeId).image_assets[0].data_url), Buffer.from(skin(128, 128, 9)), 'a picture drawn twice as fine');
+  assert.deepEqual(definition(editor, typeId)._styk.box.source, {pack: 'other'});
+  assert.throws(() => editor.replaceBoxPicture({figure: typeId, picture: skin(32, 32)}), refusedWith('errors.boxFigures.thePictureIsNotAPngOfTheShapesSize'));
+  undoable(editor, () => editor.replaceBoxModel({figure: typeId, model: SLIM, picture: skin()}));
+  const arm = definition(editor, typeId).segments.find(segment => segment.segment_id === 3);
+  assert.deepEqual(arm._stykBox.cubes[0].size, [3, 12, 4], 'slim arms');
+  assert.deepEqual(shown(editor, uid)._stykBox.parts, {3: {turn: 45}}, 'the arm keeps its turn');
+});
+
+test('what would break a box figure is refused with its message and changes nothing', () => {
+  const {editor} = editorOn(fixture);
+  const {unique_id: uid} = insert(editor);
+  const unchanged = run => {
+    const before = JSON.stringify(editor.serialize());
+    assert.throws(run, refusedWith('errors.boxFigures.aBoxFiguresJointsComeFromItsShape'));
+    assert.equal(JSON.stringify(editor.serialize()), before);
+  };
+  editor.select(uid, 2);
+  unchanged(() => editor.setOrigin(3));
+  unchanged(() => editor.addSegment({}));
+  unchanged(() => editor.deleteSegment());
+  unchanged(() => editor.disconnectSegment());
+  editor.selectBranch(uid, 2);
+  assert.throws(() => editor.copySelection(), refusedWith('errors.boxFigures.copyTheWholeBoxFigure'));
+  editor.select(uid, -1);
+  assert.throws(() => pivotDocument(editor), refusedWith('errors.documentExportWorker.pivotCannotKeepBoxFigures'));
+  assert.ok(SESSION_READS.includes('getBoxPose'));
+  // A drawing layer holds no figure.
+  const layer = editor.createDrawingLayer('Ink');
+  editor.selectSheetLayer(layer.id);
+  assert.throws(() => insert(editor), refusedWith('errors.editorLayerSheet.drawingLayersAcceptOneDrawingCelAtA'));
+});
+
+test('a box figure is saved and opened again as a project, a figure file, a library item and a clipboard another document pastes', async () => {
+  const {editor} = editorOn(fixture);
+  const {unique_id: uid, figure_type_id: typeId} = insert(editor, {facing: -45});
+  editor.setBoxPart({segment: 2, tilt: 45});
+  const pose = structuredClone(shown(editor, uid)._stykBox), header = structuredClone(definition(editor, typeId)._styk.box);
+  const picture = pictureBytes(definition(editor, typeId).image_assets[0].data_url);
+
+  // The project file.
+  const file = makeProjectFile({join: null, cancelled: () => false, request: {snapshots: [snapshotDocument(editor.report)], scopes: [], name: 'Saved'}});
+  const opening = await openBytes(new Uint8Array(file.bytes), 'saved.styk', {layerTimeline: true});
+  try {
+    assert.equal(opening.repairs, 0);
+    const reopened = editorOn((await opening.read()).report).editor;
+    assert.deepEqual(definition(reopened, typeId)._styk.box, header);
+    assert.deepEqual(shown(reopened, uid)._stykBox, pose);
+    assert.deepEqual(pictureBytes(definition(reopened, typeId).image_assets[0].data_url), picture);
+  } finally { opening.dispose(); }
+
+  // The figure file and the library: the figure with its pose as a document of its own, put into another document.
+  for (const saved of [figureDocument(editor, {figureUid: uid}), librarySnapshot(editor)]) {
+    const other = editorOn(fixture).editor;
+    const imported = other.importFigure(saved);
+    assert.deepEqual(imported._stykBox, pose);
+    assert.deepEqual(definition(other, imported.figure_type_id)._styk.box, header);
+    assert.equal(other.getBoxPose().facing, -45);
+  }
+
+  // The clipboard: copied in this document, pasted in another.
+  editor.select(uid, -1);
+  assert.equal(editor.copySelection(), 1);
+  const other = editorOn(fixture).editor;
+  await restoreClipboard(other, JSON.parse(JSON.stringify(clipboardSnapshot(editor, 'figures'))));
+  other.pasteSelection();
+  const pasted = shown(other, other.selectedUid);
+  assert.deepEqual(pasted._stykBox, pose);
+  assert.deepEqual(definition(other, pasted.figure_type_id)._styk.box, header);
+});
