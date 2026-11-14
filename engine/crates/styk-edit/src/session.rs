@@ -480,9 +480,12 @@ impl Session {
             }
             // What is sampled from the document besides the frame on show, at the playhead: the trails, the pose at a trail point, the
             // onion skins (as the stage takes them, `Session::onions`) and the camera.
-            "trails" | "ghost" | "onions" | "shot" | "frameCamera" | "cameraSamples" | "framing" | "vfxClips" | "vfxGroup" | "vfxExtent" => {
+            "trails" | "ghost" | "onions" | "shot" | "frameCamera" | "cameraSamples" | "framing" | "vfxClips" | "vfxGroup" | "vfxExtent" | "blockAt" | "blockChanges" => {
                 apply_playhead(&mut self.editor, &view);
                 match kind {
+                    // Block layers' reads (`blocks/queries.rs`).
+                    "blockAt" => self.editor.block_at(&args),
+                    "blockChanges" => self.editor.block_changes(&args),
                     "trails" => self.editor.interface_trails(&args),
                     "ghost" => self.editor.interface_trail_ghost(&args),
                     "onions" => self.editor.onion_summary(&styk_doc::json::to_string(&args)),

@@ -11,6 +11,7 @@
 
 mod layer;
 mod palette;
+mod queries;
 
 use std::sync::Arc;
 

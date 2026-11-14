@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Editor} from '../src/editor.mjs';
 import {installEngineOwner} from '../src/engine/engine-owner.mjs';
-import {SESSION_COMMANDS, VIEW_CALLS} from '../src/engine/engine-commands.mjs';
+import {SESSION_COMMANDS, SESSION_QUERIES, VIEW_CALLS} from '../src/engine/engine-commands.mjs';
 import {engineBuilt} from './support/engine-node.mjs';
 
 const document = JSON.parse(readFileSync(new URL('../engine/tests/edit/branch-thickness-locked-sheet.document.json', import.meta.url), 'utf8'));
@@ -39,5 +39,11 @@ test('the list of session commands is the session\'s dispatch', {skip: !engineBu
     }
     const strays = [...methods].filter(name => !SESSION_COMMANDS.includes(name) && !VIEW_CALLS.has(name) && !OWNERS_OWN.has(name) && has(name));
     assert.deepEqual(strays, [], 'public methods of the editor the session has a command for that the owner does not send to it');
+    // Every read listed is one the session answers (a refusal of the arguments, not "no read").
+    for (const name of SESSION_QUERIES) {
+      let message = '';
+      try { session.query(name, '{}', view); } catch (error) { message = String(error?.message ?? error); }
+      assert.ok(!message.includes('answers no read'), `${name} is a read of the session: ${message}`);
+    }
   } finally { owner.release(); }
 });

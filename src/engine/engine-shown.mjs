@@ -649,6 +649,18 @@ export function createShown(owner) {
       const rect = read('vfxExtent', {uids});
       return rect && {x: rect[0], y: rect[1], width: rect[2], height: rect[3]};
     },
+    /**
+     * The cell of the block layer `layer` under the scene point `(x, y)` at `tick` (the playhead when not given), through the scene
+     * camera's parallax with `camera`: `{cell: [x, y], value, id, name, rect: [x, y, width, height], world}` (`value` 0 and `id` null
+     * for an empty cell), `null` where the layer shows no world or the engine does not hold the document. Refused for a layer that is
+     * not a block layer.
+     */
+    blockAt: ({layer, tick, x, y, camera = false}) => read('blockAt', {layer, tick, x, y, camera}),
+    /**
+     * The cells of the block layer `layer` that appear or vanish at `tick` (a key there): `{key, world, before, total, cells}`,
+     * `cells` four numbers a cell (`x, y, before, after`, values 0 for empty), none listed past 65,536 (`total` counts them).
+     */
+    blockChanges: ({layer, tick}) => read('blockChanges', {layer, tick}),
     /** Forgets the geometry held (another document is open). */
     release() { held[0] = held[1] = null; },
   };
