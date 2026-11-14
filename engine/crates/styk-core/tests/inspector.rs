@@ -811,3 +811,56 @@ fn the_background_dialog_uses_renames_and_makes_backgrounds_one_entry_each() {
     send(&mut core, Background::Close);
     assert!(core.inspector().background().is_none());
 }
+
+/// No Properties button answers "not yet" (`Owner::NotYet`) but those of areas still landing, named here with the area
+/// that owns them: the camera's Guides, Fit view and Match (the camera), Edit text (the text tool), Import background
+/// (imports). A figure, a joint, the scene, the camera and a movieclip are walked.
+#[test]
+fn every_properties_button_has_its_owner_but_those_of_areas_still_landing() {
+    use styk_core::commands::Owner;
+    use styk_core::inspector::model::{Action, Button};
+    const CLIP: &[u8] = include_bytes!("../../../tests/edit/clip-break-native.document.json");
+    const LANDING: [CommandId; 6] = [CommandId::CameraGuides, CommandId::CameraAlignView, CommandId::CameraLocatePrevious, CommandId::CameraLocateNext, CommandId::EditText, CommandId::ImportBackground];
+    fn buttons(rows: &[Row], out: &mut Vec<Button>) {
+        for row in rows {
+            match row {
+                Row::Actions(actions) => out.extend(actions.items.iter().cloned()),
+                Row::Stepper(stepper) => out.extend([stepper.down.clone(), stepper.up.clone()]),
+                Row::Pager { previous, next, .. } => out.extend([previous.clone(), next.clone()]),
+                Row::Item { row, .. } => out.extend(row.actions.iter().cloned()),
+                Row::Group { head, rows, .. } => { out.extend(head.actions.iter().cloned()); buttons(rows, out); }
+                Row::Grid { rows, .. } => buttons(rows, out),
+                _ => {}
+            }
+        }
+    }
+    let mut seen = Vec::new();
+    let mut walk = |core: &Core| {
+        let model = model(core);
+        let mut all = Vec::new();
+        for section in &model.sections {
+            all.extend(section.actions.iter().cloned());
+            buttons(&section.rows, &mut all);
+        }
+        if let Some(scope) = &model.scope { all.push(scope.stop.clone()); }
+        for button in all {
+            if let Action::Command(id) = button.action {
+                seen.push(id);
+                assert!(id.info().owner != Owner::NotYet || LANDING.contains(&id) || id == CommandId::MovieclipEdit, "{} ({:?}) answers \"not yet\"", id.id(), model.kind);
+            }
+        }
+    };
+    let mut core = core_with(STARTUP);
+    walk(&core);
+    session(&mut core, "select", "[1,0]");
+    walk(&core);
+    session(&mut core, "select", "[null,-1]");
+    walk(&core);
+    core.view_state_mut().set_context(InspectorContext::Camera);
+    testing::settle_facts(&mut core).unwrap();
+    walk(&core);
+    let mut clip = core_with(CLIP);
+    session(&mut clip, "select", "[1,-1]");
+    walk(&clip);
+    assert!(seen.contains(&CommandId::BackgroundStyle) && seen.contains(&CommandId::MovieclipExport), "{seen:?}");
+}

@@ -8,10 +8,10 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = -577171050073426822L
+    const val SCHEMA_HASH: Long = 1427714127687267801L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
-    const val SECTION_COUNT = 10
+    const val SECTION_COUNT = 21
 }
 
 /** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
@@ -125,7 +125,7 @@ class Facts internal constructor(
     val documents: Documents,
     /** The frame on show and playback. */
     val playhead: Playhead,
-    /** What is selected and what the Properties panel shows for it; editing a property. */
+    /** What is selected and what the Properties panel shows for it; editing a property, its buttons, renaming, the Background dialog. */
     val selection: Selection,
     /** The window of the timeline a screen shows: its rows, and their exposures within its frames. */
     val timeline: Timeline,
@@ -137,6 +137,10 @@ class Facts internal constructor(
     val jobs: Jobs,
     /** The stage's view; what fingers, pens and the mouse do on it. */
     val stage: Stage,
+    /** Effects: their lanes on the timeline, the Effects tab, the chosen effect's values, adding one. */
+    val effects: Effects,
+    /** Movieclips: the dialog that makes one (opened by `movieclip-new`, `movieclip-create`, `movieclip-range`), and the scope path while one is edited (left by `movieclip-done` and `movieclip-cancel`). */
+    val movieclips: Movieclips,
 ) {
     /** The revision of section [index] (`<Part>Part.SECTION`): it changes when the section's bytes do. */
     fun revision(index: Int): Long = revisions[index]
@@ -147,7 +151,7 @@ class Facts internal constructor(
     companion object {
         /** Before the core published anything. */
         @JvmField
-        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY)
+        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Effects.EMPTY, Movieclips.EMPTY)
     }
 }
 
@@ -176,6 +180,8 @@ class FactsDecoder {
             if (changed.getOrNull(7) != null) Dialogs.decode(buffers[7]) else old.dialogs,
             if (changed.getOrNull(8) != null) Jobs.decode(buffers[8]) else old.jobs,
             if (changed.getOrNull(9) != null) Stage.decode(buffers[9]) else old.stage,
+            if (changed.getOrNull(19) != null) Effects.decode(buffers[19]) else old.effects,
+            if (changed.getOrNull(20) != null) Movieclips.decode(buffers[20]) else old.movieclips,
         )
         return facts
     }

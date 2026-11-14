@@ -9,11 +9,13 @@
 
 mod dialogs;
 mod documents;
+pub(crate) mod effects;
 mod jobs;
+mod movieclips;
 mod notices;
 mod playhead;
 mod registry;
-mod selection;
+pub(crate) mod selection;
 mod stage;
 mod timeline;
 
@@ -46,6 +48,8 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("dialogs", dialogs::encode),
     ("jobs", jobs::encode),
     ("stage", stage::encode),
+    ("effects", effects::encode),
+    ("movieclips", movieclips::encode),
 ];
 
 /// One section as published: its revision (it changes when its bytes do) and its bytes.

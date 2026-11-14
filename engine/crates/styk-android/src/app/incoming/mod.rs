@@ -5,8 +5,10 @@
 mod core;
 mod dialogs;
 mod documents;
+mod effects;
 mod jobs;
 mod lifecycle;
+mod movieclips;
 mod notices;
 mod playhead;
 mod registry;
@@ -41,6 +43,8 @@ const HANDLERS: &[(&str, Handle)] = &[
     ("jobs", jobs::handle),
     ("stage", stage::handle),
     ("lifecycle", lifecycle::handle),
+    ("effects", effects::handle),
+    ("movieclips", movieclips::handle),
 ];
 
 /// Runs the messages of a batch in order. One that cannot be read or run ends the batch with its reason (the messages

@@ -1,0 +1,192 @@
+//! Block 19: effects. The effect lanes under the timeline's layers, every effect of the document by what it is on (the
+//! Effects tab), the values of the effect chosen, and the catalogue that adds one.
+
+use super::Kind::*;
+use super::{f, Part, Record};
+
+pub const PART: Part = Part {
+    name: "effects",
+    block: 19,
+    doc: "Effects: their lanes on the timeline, the Effects tab, the chosen effect's values, adding one.",
+    section: Some("Effects"),
+    records: &[
+        Record {
+            name: "Effects",
+            doc: "Every effect of the project in front: as lanes on the timeline (the window of rows and frames the timeline \
+                  asked for), as the Effects tab's groups, the chosen one's values, and the catalogue while it is open. It \
+                  changes with the document, the chosen effect, a drag on a lane and the timeline's window.",
+            fields: &[
+                f("document", U64, "0 for none."),
+                f("filter", U8, "Which lanes show: 0 every layer's effects (the phone's), 1 only those of what the effects panel is on (the desktop's)."),
+                f("total", U32, "Frames in the animation: an effect that plays always runs to here."),
+                f("chosen", Str, "The chosen effect's id (its block is marked, its values are open), or empty."),
+                f("key", I32, "The chosen key, as a frame of the chosen effect (its own frames, from 0), or -1."),
+                f("dragging", Bool, "A press is held on a lane: the lanes show where the drag puts the effect, nothing is changed yet."),
+                f("lanes", List("EffectLane"), "The lanes under the rows of the timeline's window (and the scene's), in sheet order, each effect cut to the window's frames."),
+                f("groups", List("EffectGroup"), "The Effects tab: the picture's group first (always, it offers Add to the picture), then each layer with effects."),
+                f("open", List("EffectOpen"), "The chosen effect's values (none or one)."),
+                f("catalogue", List("EffectChoice"), "While the Add sheet is open (`EffectCatalogue`): what can be added. Empty otherwise."),
+                f("presets", Bool, "The Add sheet lists presets (else effects)."),
+            ],
+        },
+        Record {
+            name: "EffectLane",
+            doc: "A lane: effects of one layer that do not overlap in time. The first lane of a layer is named Effects, the others Effects 2, 3…",
+            fields: &[
+                f("layer", Str, "The timeline row it sits under: a layer's id, or `scene` for the picture's effects (under the Scene row)."),
+                f("index", U32, "Its place under that row, from 0."),
+                f("name", Str, ""),
+                f("locked", Bool, "Its layer is locked: shown, never edited."),
+                f("clips", List("EffectClip"), "Its effects that reach into the window's frames."),
+            ],
+        },
+        Record {
+            name: "EffectClip",
+            doc: "One effect as a block on its lane, with its fades, the tail its particles leave after it, a beam's charge-up and its keys.",
+            fields: &[
+                f("id", Str, "What `EffectChoose` and `EffectPress` name."),
+                f("name", Str, "Its name, or its effect's (\"Glow\"), or Effects."),
+                f("icon", Str, "Its effect's glyph (`StykIcons`), `effects` for a group of several."),
+                f("start", U32, "Its first frame."),
+                f("end", U32, "The frame after its last; for an effect that plays always, `total`."),
+                f("always", Bool, "It plays the whole animation: it has no ends to drag."),
+                f("enabled", Bool, "Off effects show faded."),
+                f("chosen", Bool, ""),
+                f("fade_in", U32, "Frames it fades in over, from its start."),
+                f("fade_out", U32, "Frames it fades out over, before its end."),
+                f("tail", U32, "Frames after its end its particles are still seen (drawn hatched after the block)."),
+                f("charge", U32, "A beam's charge-up, frames from its start shaded inside the block, or 0."),
+                f("locked", Bool, ""),
+                f("keys", List("EffectKey"), "Its keys inside the window's frames."),
+            ],
+        },
+        Record { name: "EffectKey", doc: "A frame where one of the effect's values is keyed.", fields: &[f("frame", U32, "The scene's frame."), f("chosen", Bool, "The chosen key.")] },
+        Record {
+            name: "EffectGroup",
+            doc: "The effects on one place: the whole picture, or a layer's figures.",
+            fields: &[
+                f("picture", Bool, "The whole picture (the scene)."),
+                f("layer", Str, "The layer's id, or `scene`."),
+                f("name", Str, "\"Scene\" or the layer's name."),
+                f("locked", Bool, ""),
+                f("items", List("EffectItem"), ""),
+            ],
+        },
+        Record {
+            name: "EffectItem",
+            doc: "One effect of the Effects tab. A tap chooses it (`EffectChoose`): its values open; its menu runs `EffectRun` on it.",
+            fields: &[
+                f("id", Str, ""),
+                f("name", Str, ""),
+                f("icon", Str, ""),
+                f("category", Str, "\"Light\", \"Particles\"… (\"Looks\" for a group)."),
+                f("owner", Str, "What it is on: a figure's name, \"Bubble · Joint 3\", or \"Scene\"."),
+                f("enabled", Bool, "Turned on (`vfx-enable` turns it off and on)."),
+                f("chosen", Bool, ""),
+                f("range", Str, "\"Plays on frames 3–8\", or empty for an effect that plays always."),
+                f("first", Bool, "The first effect of what it is on: Move up is off."),
+                f("last", Bool, "The last: Move down is off."),
+                f("locked", Bool, ""),
+            ],
+        },
+        Record {
+            name: "EffectOpen",
+            doc: "The chosen effect's values, as the effects panel shows them.",
+            fields: &[f("id", Str, "The effect's id."), f("name", Str, ""), f("fields", List("EffectField"), "In the panel's order: `EffectEdit` names one by its place here.")],
+        },
+        Record {
+            name: "EffectField",
+            doc: "One value of the chosen effect.",
+            fields: &[
+                f("label", Str, ""),
+                f("kind", U8, "1 number, 2 switch, 3 choice, 4 colour or gradient."),
+                f("value", F64, "A number's value, in the unit shown, or the chosen option's value."),
+                f("min", F64, ""),
+                f("max", F64, ""),
+                f("step", F64, ""),
+                f("precision", U8, "Decimals shown."),
+                f("unit", Str, "\"%\", \"°\", \"px\" or empty."),
+                f("on", Bool, "A switch that is on."),
+                f("text", Str, "What it shows as text: the number as the panel formats it, the chosen option, the paint's name."),
+                f("options", List("EffectOption"), "A choice's options."),
+                f("keyed", Bool, "Its value changes over time (it has keys)."),
+                f("on_key", Bool, "There is a key of it at the playhead."),
+                f("advanced", Bool, "One of the values the panel folds under More."),
+                f("enabled", Bool, ""),
+            ],
+        },
+        Record { name: "EffectOption", doc: "", fields: &[f("value", F64, ""), f("label", Str, ""), f("enabled", Bool, "")] },
+        Record {
+            name: "EffectChoice",
+            doc: "One effect or preset the Add sheet offers.",
+            fields: &[
+                f("id", Str, "What `EffectAdd` sends."),
+                f("name", Str, ""),
+                f("description", Str, ""),
+                f("category", Str, ""),
+                f("icon", Str, ""),
+                f("enabled", Bool, ""),
+                f("reason", Str, "Why not, when it is off."),
+            ],
+        },
+        Record { name: "EffectsFilter", doc: "Which lanes the timeline shows (`Effects.filter`).", fields: &[f("filter", U8, "")] },
+        Record {
+            name: "EffectChoose",
+            doc: "Chooses an effect (a tap on its block or its row): its figure is selected and its values open. Empty: none (Escape).",
+            fields: &[f("id", Str, "")],
+        },
+        Record {
+            name: "EffectPress",
+            doc: "A finger down on a lane. The core picks what it took, as today's timeline: the chosen effect's edge first, the \
+                  effect under the frame, an edge within reach; on it a fade handle, an edge (a drag trims) or, on the key \
+                  strip, a key (a drag moves it); else the block (a drag moves the effect). Beside the effects it moves the playhead.",
+            fields: &[
+                f("layer", Str, "The lane's row (`EffectLane.layer`)."),
+                f("lane", U32, "`EffectLane.index`."),
+                f("frame", F64, "The frame under the finger, with its fraction (where in the frame)."),
+                f("slop", F64, "How many frames a finger's tolerance spans at the timeline's zoom (the desktop's 6 pixels)."),
+                f("keys", Bool, "The press is on the lane's key strip (where its keys are drawn)."),
+                f("handle", U8, "0, or 1 / 2 when it is on the fade-in / fade-out handle drawn for the chosen effect."),
+            ],
+        },
+        Record { name: "EffectDrag", doc: "The held finger is over this frame now.", fields: &[f("frame", F64, "")] },
+        Record { name: "EffectRelease", doc: "The finger up: the drag becomes one edit, one undo step.", fields: &[] },
+        Record { name: "EffectCancel", doc: "The system took the finger: nothing changes.", fields: &[] },
+        Record { name: "EffectStepKey", doc: "The chosen key one frame later or earlier (ten with `far`).", fields: &[f("later", Bool, ""), f("far", Bool, "")] },
+        Record { name: "EffectDelete", doc: "Deletes the chosen key, else the chosen effect.", fields: &[] },
+        Record {
+            name: "EffectRun",
+            doc: "One of the effects panel's commands on an effect: `vfx-copy`, `vfx-duplicate`, `vfx-paste` (onto what it is on), \
+                  `vfx-enable` (off and on), `vfx-delete`, `vfx-move-up`, `vfx-move-down`.",
+            fields: &[f("id", Str, "The effect, or empty for the chosen one."), f("command", Str, "")],
+        },
+        Record {
+            name: "EffectEdit",
+            doc: "Edits a value of the chosen effect (`EffectOpen.fields`): a number dragged or typed (phase 0 begin, 1 preview, 2 \
+                  commit, 3 cancel), a switch, a choice. `key` adds or removes its key at the playhead instead.",
+            fields: &[f("field", U32, ""), f("phase", U8, ""), f("number", F64, "NaN for none."), f("on", Bool, ""), f("key", Bool, "")],
+        },
+        Record {
+            name: "EffectCatalogue",
+            doc: "Opens the Add sheet for the whole picture or for the selection (its figure, or the joint chosen).",
+            fields: &[f("picture", Bool, ""), f("presets", Bool, "Presets instead of effects.")],
+        },
+        Record { name: "EffectAdd", doc: "Adds the catalogue's choice (`EffectChoice.id`) where the sheet was opened for, one undo step; the sheet closes.", fields: &[f("id", Str, "")] },
+        Record { name: "EffectCatalogueClose", doc: "Closes the Add sheet.", fields: &[] },
+    ],
+    messages: &[
+        "EffectsFilter",
+        "EffectChoose",
+        "EffectPress",
+        "EffectDrag",
+        "EffectRelease",
+        "EffectCancel",
+        "EffectStepKey",
+        "EffectDelete",
+        "EffectRun",
+        "EffectEdit",
+        "EffectCatalogue",
+        "EffectAdd",
+        "EffectCatalogueClose",
+    ],
+};

@@ -203,3 +203,30 @@ fn the_clip_commands_run_the_effects_panels_own_on_the_chosen_clip() {
     assert_eq!(h.depth(), depth + 3);
     assert!(h.notices.is_empty(), "{:?}", h.notices);
 }
+
+#[test]
+fn the_overview_lists_every_effect_by_what_it_is_on_and_reorders_one_without_choosing_it() {
+    use styk_core::vfx::overview::Place;
+    let mut h = lanes();
+    let shape = |h: &Harness| h.core.vfx().overview().groups.iter().map(|group| (group.place, group.layer.to_string(), group.effects.iter().map(|item| item.clip.to_string()).collect::<Vec<_>>())).collect::<Vec<_>>();
+    // The picture first, then the layer, its clips in saved order.
+    assert_eq!(shape(&h), [
+        (Place::Picture, "scene".to_string(), vec!["clip-scene".to_string()]),
+        (Place::Layer, "layer-1".to_string(), vec!["clip-glow".to_string(), "clip-tint".to_string(), "clip-group".to_string()]),
+    ]);
+    let english = Presentation::english();
+    let overview = h.core.vfx().overview();
+    let glow = overview.item("clip-glow").unwrap();
+    assert_eq!((english.label(&glow.name), english.label(&glow.owner), glow.first, glow.last, glow.enabled), ("Glow".to_string(), "Blue".to_string(), true, false, true));
+    assert_eq!(glow.range.as_ref().map(|range| english.label(range)).as_deref(), Some("Plays on frames 3–8"));
+    assert_eq!(overview.item("clip-tint").unwrap().range, None, "an effect that plays always");
+    assert_eq!(english.label(&overview.groups[0].name), "Scene");
+    assert_eq!(overview.total, 4);
+    // Move down from the Effects tab's menu: one step, the chosen effect stays as it was.
+    let depth = h.depth();
+    lane(&mut h, Lane::RunOn("clip-glow".into(), CommandId::VfxMoveDown));
+    assert_eq!(shape(&h)[1].2, ["clip-tint", "clip-glow", "clip-group"]);
+    assert_eq!(h.depth(), depth + 1);
+    assert_eq!(h.core.effect_lanes().selected, None);
+    assert!(h.notices.is_empty(), "{:?}", h.notices);
+}

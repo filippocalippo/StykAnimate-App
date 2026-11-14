@@ -80,6 +80,7 @@ These describe code on this branch:
 | [commands.md](commands.md), [menus.md](menus.md), [overlays.md](overlays.md) | The command registry and shortcuts, the application menus, menus, dialogs and messages |
 | [stage.md](stage.md), [frames.md](frames.md), [frame-parity.md](frame-parity.md), [render-memory.md](render-memory.md) | The stage's view and drags, frame scheduling, the native renderer against today's frames, its memory |
 | [timeline.md](timeline.md), [docking-core.md](docking-core.md) | The timeline's transport and navigation, the docking layout model |
+| [effects-movieclips-properties.md](effects-movieclips-properties.md) | Effect lanes, the Effects tab, movieclips and Properties' dialogs, and their Kotlin parts |
 | [build.md](build.md), [draw.md](draw.md), [text-tool.md](text-tool.md), [text-input.md](text-input.md) | The Build and Draw workspaces, the text tool and fonts, text fields, focus and input methods |
 | [input.md](input.md), [audio.md](audio.md), [video-export.md](video-export.md), [shell.md](shell.md) | Pen and tablet input, sound in sync, video export, the window and shell services (Windows) |
 | [design-system.md](design-system.md) | Where `styk-design`'s tokens, icons and fonts come from |

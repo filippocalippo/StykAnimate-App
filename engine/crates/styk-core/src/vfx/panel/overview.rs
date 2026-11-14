@@ -5,7 +5,8 @@
 //! The effects panel itself lists the effects of one target (the selection, its figure, its connected group or the
 //! scene). The overview lists every effect clip of the document grouped by where it sits: the picture's first, then
 //! each layer's with the figure (or the figure's joint) it is on. It is made on the core's thread from the document's
-//! records when the revision, the frame on show or the choice changes, never per frame.
+//! records when the revision or the choice changes (once more when the frame on show that names the figures is ready),
+//! never per frame of playback; its cost is one pass over the clips.
 
 use super::*;
 use crate::i18n::Label;
@@ -76,7 +77,8 @@ pub(crate) struct OverviewKey {
     document: DocumentId,
     lineage: u64,
     revision: u64,
-    tick: f64,
+    /// The frame on show was ready (it names the figures): made again once it is.
+    named: bool,
     selected: Option<Id>,
     focus: Option<styk_edit::FocusLock>,
     locale: String,
@@ -183,7 +185,7 @@ impl Panel {
             document: document.id(),
             lineage: document.lineage(),
             revision: view.revision,
-            tick: view.tick,
+            named: document.frame_records_ready().is_some(),
             selected: self.selected_clip(),
             focus: view.focus_lock.cloned(),
             locale: self.state.locale.clone(),
@@ -249,11 +251,17 @@ fn make_overview(report: &Value, frame: &Value, key: &OverviewKey, focus: Option
         locked: contexts::locked(report, &Target::Scene, focus),
         effects: Vec::new(),
     }];
-    for value in &clips {
-        let Some(target) = value.get("target").and_then(target_of) else { continue };
+    // How many clips each target has, and each clip's place among them (Move up and Move down).
+    let mut counts: std::collections::HashMap<Target, usize> = std::collections::HashMap::new();
+    let places: Vec<Option<usize>> = clips.iter().map(|value| value.get("target").and_then(target_of).map(|target| {
+        let count = counts.entry(target).or_insert(0);
+        *count += 1;
+        *count - 1
+    })).collect();
+    for (value, place) in clips.iter().zip(places) {
+        let (Some(target), Some(at)) = (value.get("target").and_then(target_of), place) else { continue };
         let id: Id = text(value, "id").into();
-        let siblings: Vec<&Value> = clips.iter().filter(|c| c.get("target").and_then(target_of).as_ref() == Some(&target)).collect();
-        let at = siblings.iter().position(|c| text(c, "id") == &*id).unwrap_or(0);
+        let siblings = counts.get(&target).copied().unwrap_or(1);
         let effects = list(value.get("effects").unwrap_or(&Value::Null));
         let group = effects.len() > 1;
         let first = effects.first().cloned().unwrap_or(Value::Null);
@@ -267,7 +275,7 @@ fn make_overview(report: &Value, frame: &Value, key: &OverviewKey, focus: Option
             selected: key.selected.as_ref() == Some(&id),
             range: value.get("duration").and_then(Value::as_f64).map(|d| Label::Msg(Msg::new("vfxClipInspector.playsOnFrames").with("value", num(value, "start", 0.) + 1.).with("value2", num(value, "start", 0.) + d))),
             first: at == 0,
-            last: at + 1 == siblings.len(),
+            last: at + 1 == siblings,
             locked: contexts::locked(report, &target, focus),
             target: target.clone(),
             clip: id,

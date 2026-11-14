@@ -153,7 +153,8 @@ activity), the `testing` waits, and any loop that polls `facts()` waiting for a 
 ### Reading facts
 
 `facts()` returns a `Facts`: every section of the core as an immutable Kotlin value (data classes, generated), each section a
-property (`registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`). A section that
+property (`registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `effects`,
+`movieclips`, and the parts other areas add). A section that
 did not change since the previous `Facts` is **the same object**, so a screen compares by reference and skips its work:
 
 ```kotlin
@@ -485,7 +486,8 @@ touch one it could not put back; the gallery test saves into Pictures under a na
   palm the system cancels leaves an empty layer and an unsaved project, because the layer is made, as a recorded edit, before
   the contact is known to draw. On a document with a drawing layer a cancelled palm leaves nothing. The ignored test
   `a_palm_cancelled_on_a_document_without_a_drawing_layer_leaves_no_layer` states what should happen.
-- **Not bound yet:** editing a Properties row (`EditProperty` answers "not wired yet"), registry commands that take a text, the
+- **Not bound yet:** the colour picker (a Properties colour row, a swatch and an effect's colour open the core's picker, which
+  has no part yet, so the Background dialog's Apply fill uses the chosen background's fill), registry commands that take a text, the
   modifier dock's state as facts (which buttons the core offers and which are latched), whether there is anything to undo
   (the core does not track it); and the core does not use the system clipboard or the export destination yet (they are in
   its services, bound to the Kotlin halves, for the copy, paste and share commands to use).

@@ -30,6 +30,8 @@
 //! | 9     | `stage`      | `stage`    | the stage's view; pointers, touch, pinch, the modifier dock  |
 //! | 10    | `lifecycle`  | —          | the app in the background, memory pressure                   |
 //! | 11–19 | reserved     |            | Draw 11, Build 12, Export 13, Import 14, Home 15, Settings 16, Text 17, Sound 18, Effects 19 |
+//! | 19    | `effects`    | `effects`  | effect lanes on the timeline, the Effects tab, an effect's values, adding one |
+//! | 20    | `movieclips` | `movieclips`| the movieclip dialog and the scope path while one is edited |
 //!
 //! **Layout.** A record is its fields one after the other, little-endian, unaligned, with no padding; a string is its UTF-8
 //! bytes elsewhere in the same buffer, a list its records one after the other there, each a `u32` offset and a `u32` count
@@ -39,8 +41,10 @@
 pub mod core;
 pub mod dialogs;
 pub mod documents;
+pub mod effects;
 pub mod jobs;
 pub mod lifecycle;
+pub mod movieclips;
 pub mod notices;
 pub mod playhead;
 pub mod registry;
@@ -61,6 +65,8 @@ pub const PARTS: &[&Part] = &[
     &jobs::PART,
     &stage::PART,
     &lifecycle::PART,
+    &effects::PART,
+    &movieclips::PART,
 ];
 
 /// A field's type.

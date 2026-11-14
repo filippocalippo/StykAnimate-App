@@ -6,7 +6,7 @@ package com.stykanimate.engine.generated
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** What is selected and what the Properties panel shows for it; editing a property. */
+/** What is selected and what the Properties panel shows for it; editing a property, its buttons, renaming, the Background dialog. */
 object SelectionPart {
     const val BLOCK = 4
     /** Its section's index in a snapshot. */
@@ -15,6 +15,26 @@ object SelectionPart {
     const val EDIT_PROPERTY_KINDS = "str,u32,u8,f64,str,bool"
     const val TOGGLE_SECTION = 402
     const val TOGGLE_SECTION_KINDS = "str"
+    const val PRESS_BUTTON = 403
+    const val PRESS_BUTTON_KINDS = "str,u32,u32"
+    const val SWITCH_SECTION = 404
+    const val SWITCH_SECTION_KINDS = "str,bool"
+    const val RENAME_TARGET = 405
+    const val RENAME_TARGET_KINDS = "u8,str"
+    const val BACKGROUND_SEARCH = 406
+    const val BACKGROUND_SEARCH_KINDS = "str"
+    const val BACKGROUND_CHOOSE = 407
+    const val BACKGROUND_CHOOSE_KINDS = "u32"
+    const val BACKGROUND_NAME = 408
+    const val BACKGROUND_NAME_KINDS = "str"
+    const val BACKGROUND_RENAME = 409
+    const val BACKGROUND_RENAME_KINDS = ""
+    const val BACKGROUND_USE = 410
+    const val BACKGROUND_USE_KINDS = ""
+    const val BACKGROUND_APPLY = 411
+    const val BACKGROUND_APPLY_KINDS = ""
+    const val BACKGROUND_CLOSE = 412
+    const val BACKGROUND_CLOSE_KINDS = ""
 }
 
 /** What is selected and what the Properties panel shows for it. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -39,9 +59,24 @@ class SelectionView : WireView() {
         into.moveTo(buffer, first(37) + index * PropertySectionView.SIZE)
         return into
     }
+    /** The name renames in place (`RenameTarget`): a figure, a layer, a movieclip. */
+    val rename: Boolean get() = bool(45)
+    /** The longest name it takes, or 0 for no limit. */
+    val renameLimit: Int get() = i32(46)
+    /** The scope line under the header ("Editing frames 22–28"), or empty; `scope_stop` ends it. */
+    val scope: String get() = str(50)
+    /** The registry command of the scope line's Stop, or empty. */
+    val scopeStop: String get() = str(58)
+    /** The Background dialog (`background-style`) while it is open: none or one. */
+    val backgroundCount: Int get() = count(66)
+    /** Moves [into] to the record at [index] of `background` and returns it: nothing is allocated. */
+    fun background(index: Int, into: BackgroundDialogView): BackgroundDialogView {
+        into.moveTo(buffer, first(66) + index * BackgroundDialogView.SIZE)
+        return into
+    }
 
     companion object {
-        const val SIZE = 45
+        const val SIZE = 74
     }
 }
 
@@ -62,19 +97,31 @@ data class Selection(
     /** The panel waits for facts of this selection. */
     val pending: Boolean,
     val sections: List<PropertySection>,
+    /** The name renames in place (`RenameTarget`): a figure, a layer, a movieclip. */
+    val rename: Boolean,
+    /** The longest name it takes, or 0 for no limit. */
+    val renameLimit: Int,
+    /** The scope line under the header ("Editing frames 22–28"), or empty; `scope_stop` ends it. */
+    val scope: String,
+    /** The registry command of the scope line's Stop, or empty. */
+    val scopeStop: String,
+    /** The Background dialog (`background-style`) while it is open: none or one. */
+    val background: List<BackgroundDialog>,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u32,u32,i32,str,str,str,bool,list"
+        const val KINDS = "u32,u32,i32,str,str,str,bool,list,bool,u32,str,str,list"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Selection(0, 0, 0, "", "", "", false, emptyList())
+        val EMPTY = Selection(0, 0, 0, "", "", "", false, emptyList(), false, 0, "", "", emptyList())
 
         /** The value of the record [view] points at. */
         fun of(view: SelectionView): Selection {
             val sectionsItem = PropertySectionView()
             val sections = List(view.sectionsCount) { index -> PropertySection.of(view.sections(index, sectionsItem)) }
-            return Selection(view.figure, view.figures, view.joint, view.kind, view.kindLabel, view.name, view.pending, sections)
+            val backgroundItem = BackgroundDialogView()
+            val background = List(view.backgroundCount) { index -> BackgroundDialog.of(view.background(index, backgroundItem)) }
+            return Selection(view.figure, view.figures, view.joint, view.kind, view.kindLabel, view.name, view.pending, sections, view.rename, view.renameLimit, view.scope, view.scopeStop, background)
         }
 
         /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */
@@ -100,9 +147,23 @@ class PropertySectionView : WireView() {
         into.moveTo(buffer, first(17) + index * PropertyRowView.SIZE)
         return into
     }
+    /** Its title's buttons (`PressButton` with row 4294967295). */
+    val actionsCount: Int get() = count(25)
+    /** Moves [into] to the record at [index] of `actions` and returns it: nothing is allocated. */
+    fun actions(index: Int, into: PropertyButtonView): PropertyButtonView {
+        into.moveTo(buffer, first(25) + index * PropertyButtonView.SIZE)
+        return into
+    }
+    /** Its title's switch (none or one, kind 4): `SwitchSection`. */
+    val switchCount: Int get() = count(33)
+    /** Moves [into] to the record at [index] of `switch` and returns it: nothing is allocated. */
+    fun switch(index: Int, into: PropertyRowView): PropertyRowView {
+        into.moveTo(buffer, first(33) + index * PropertyRowView.SIZE)
+        return into
+    }
 
     companion object {
-        const val SIZE = 25
+        const val SIZE = 41
     }
 }
 
@@ -114,19 +175,27 @@ data class PropertySection(
     /** Its body shows. */
     val open: Boolean,
     val rows: List<PropertyRow>,
+    /** Its title's buttons (`PressButton` with row 4294967295). */
+    val actions: List<PropertyButton>,
+    /** Its title's switch (none or one, kind 4): `SwitchSection`. */
+    val switch: List<PropertyRow>,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "str,str,bool,list"
+        const val KINDS = "str,str,bool,list,list,list"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = PropertySection("", "", false, emptyList())
+        val EMPTY = PropertySection("", "", false, emptyList(), emptyList(), emptyList())
 
         /** The value of the record [view] points at. */
         fun of(view: PropertySectionView): PropertySection {
             val rowsItem = PropertyRowView()
             val rows = List(view.rowsCount) { index -> PropertyRow.of(view.rows(index, rowsItem)) }
-            return PropertySection(view.id, view.title, view.open, rows)
+            val actionsItem = PropertyButtonView()
+            val actions = List(view.actionsCount) { index -> PropertyButton.of(view.actions(index, actionsItem)) }
+            val switchItem = PropertyRowView()
+            val switch = List(view.switchCount) { index -> PropertyRow.of(view.switch(index, switchItem)) }
+            return PropertySection(view.id, view.title, view.open, rows, actions, switch)
         }
     }
 }
@@ -145,9 +214,37 @@ class PropertyRowView : WireView() {
     /** A switch that is on, or an item that is chosen. */
     val on: Boolean get() = bool(26)
     val enabled: Boolean get() = bool(27)
+    /** A number's unit ("px", "%", "°"). */
+    val unit: String get() = str(28)
+    /** A number's smallest value, or NaN. */
+    val min: Double get() = f64(36)
+    /** A number's largest value, or NaN. */
+    val max: Double get() = f64(44)
+    /** Decimals a number is typed with. */
+    val precision: Int get() = u8(52)
+    /** Several figures with different values: shown empty with "Mixed". */
+    val mixed: Boolean get() = bool(53)
+    /** Its value is still being made: shown empty, not editable yet. */
+    val pending: Boolean get() = bool(54)
+    /** A colour row's colour (0xRRGGBB, a gradient's first stop), or -1. */
+    val color: Int get() = i32(55)
+    /** A select's or a segmented row's options: `EditProperty` commits one by its value. */
+    val optionsCount: Int get() = count(59)
+    /** Moves [into] to the record at [index] of `options` and returns it: nothing is allocated. */
+    fun options(index: Int, into: PropertyOptionView): PropertyOptionView {
+        into.moveTo(buffer, first(59) + index * PropertyOptionView.SIZE)
+        return into
+    }
+    /** Its buttons: an actions row's, a stepper's down and up, a pager's previous and next, an item's pick, a group's, the swatches; `PressButton` by place. */
+    val buttonsCount: Int get() = count(67)
+    /** Moves [into] to the record at [index] of `buttons` and returns it: nothing is allocated. */
+    fun buttons(index: Int, into: PropertyButtonView): PropertyButtonView {
+        into.moveTo(buffer, first(67) + index * PropertyButtonView.SIZE)
+        return into
+    }
 
     companion object {
-        const val SIZE = 28
+        const val SIZE = 75
     }
 }
 
@@ -165,22 +262,264 @@ data class PropertyRow(
     /** A switch that is on, or an item that is chosen. */
     val on: Boolean,
     val enabled: Boolean,
+    /** A number's unit ("px", "%", "°"). */
+    val unit: String,
+    /** A number's smallest value, or NaN. */
+    val min: Double,
+    /** A number's largest value, or NaN. */
+    val max: Double,
+    /** Decimals a number is typed with. */
+    val precision: Int,
+    /** Several figures with different values: shown empty with "Mixed". */
+    val mixed: Boolean,
+    /** Its value is still being made: shown empty, not editable yet. */
+    val pending: Boolean,
+    /** A colour row's colour (0xRRGGBB, a gradient's first stop), or -1. */
+    val color: Int,
+    /** A select's or a segmented row's options: `EditProperty` commits one by its value. */
+    val options: List<PropertyOption>,
+    /** Its buttons: an actions row's, a stepper's down and up, a pager's previous and next, an item's pick, a group's, the swatches; `PressButton` by place. */
+    val buttons: List<PropertyButton>,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u8,u8,str,str,f64,bool,bool"
+        const val KINDS = "u8,u8,str,str,f64,bool,bool,str,f64,f64,u8,bool,bool,i32,list,list"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = PropertyRow(0, 0, "", "", 0.0, false, false)
+        val EMPTY = PropertyRow(0, 0, "", "", 0.0, false, false, "", 0.0, 0.0, 0, false, false, 0, emptyList(), emptyList())
 
         /** The value of the record [view] points at. */
         fun of(view: PropertyRowView): PropertyRow {
-            return PropertyRow(view.kind, view.depth, view.label, view.text, view.number, view.on, view.enabled)
+            val optionsItem = PropertyOptionView()
+            val options = List(view.optionsCount) { index -> PropertyOption.of(view.options(index, optionsItem)) }
+            val buttonsItem = PropertyButtonView()
+            val buttons = List(view.buttonsCount) { index -> PropertyButton.of(view.buttons(index, buttonsItem)) }
+            return PropertyRow(view.kind, view.depth, view.label, view.text, view.number, view.on, view.enabled, view.unit, view.min, view.max, view.precision, view.mixed, view.pending, view.color, options, buttons)
         }
     }
 }
 
-/** Edits a row of the Properties panel: a number dragged or typed (phase 0 begin, 1 preview, 2 commit, 3 cancel), a switch, a choice, a text. */
+/**  Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class PropertyOptionView : WireView() {
+    val value: String get() = str(0)
+    val label: String get() = str(8)
+    val enabled: Boolean get() = bool(16)
+
+    companion object {
+        const val SIZE = 17
+    }
+}
+
+data class PropertyOption(
+    val value: String,
+    val label: String,
+    val enabled: Boolean,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,bool"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = PropertyOption("", "", false)
+
+        /** The value of the record [view] points at. */
+        fun of(view: PropertyOptionView): PropertyOption {
+            return PropertyOption(view.value, view.label, view.enabled)
+        }
+    }
+}
+
+/** A button of a row or a section's title. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class PropertyButtonView : WireView() {
+    /** Its words (an icon button's accessible name). */
+    val label: String get() = str(0)
+    /** Its glyph, or empty. */
+    val icon: String get() = str(8)
+    /** The registry command it runs, or empty for the panel's own action. */
+    val command: String get() = str(16)
+    val enabled: Boolean get() = bool(24)
+    /** 0 not a toggle, 1 off, 2 on. */
+    val pressed: Int get() = u8(25)
+    /** A swatch's colour (0xRRGGBB), or -1. */
+    val color: Int get() = i32(26)
+    val tip: String get() = str(30)
+
+    companion object {
+        const val SIZE = 38
+    }
+}
+
+/** A button of a row or a section's title. */
+data class PropertyButton(
+    /** Its words (an icon button's accessible name). */
+    val label: String,
+    /** Its glyph, or empty. */
+    val icon: String,
+    /** The registry command it runs, or empty for the panel's own action. */
+    val command: String,
+    val enabled: Boolean,
+    /** 0 not a toggle, 1 off, 2 on. */
+    val pressed: Int,
+    /** A swatch's colour (0xRRGGBB), or -1. */
+    val color: Int,
+    val tip: String,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,str,bool,u8,i32,str"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = PropertyButton("", "", "", false, 0, 0, "")
+
+        /** The value of the record [view] points at. */
+        fun of(view: PropertyButtonView): PropertyButton {
+            return PropertyButton(view.label, view.icon, view.command, view.enabled, view.pressed, view.color, view.tip)
+        }
+    }
+}
+
+/** The Background dialog: the document's backgrounds (searched), the chosen one's name, its fill and what the person can do: Use selected, Rename, Apply fill. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class BackgroundDialogView : WireView() {
+    val query: String get() = str(0)
+    /** White first, then the backgrounds the search keeps (the chosen one always). */
+    val choicesCount: Int get() = count(8)
+    /** Moves [into] to the record at [index] of `choices` and returns it: nothing is allocated. */
+    fun choices(index: Int, into: BackgroundChoiceView): BackgroundChoiceView {
+        into.moveTo(buffer, first(8) + index * BackgroundChoiceView.SIZE)
+        return into
+    }
+    /** The chosen background's id (0 White). */
+    val chosen: Int get() = i32(16)
+    /** The name field. */
+    val name: String get() = str(20)
+    val canRename: Boolean get() = bool(28)
+    /** 1 an image, 2 solid, 3 linear gradient, 4 radial gradient. */
+    val fill: Int get() = u8(29)
+    /** Apply fill can be pressed (not for an image). */
+    val canApply: Boolean get() = bool(30)
+    /** The fill's angle in degrees (a linear gradient). */
+    val angle: Double get() = f64(31)
+    /** The fill's colours for its swatch: one for a solid fill. */
+    val stopsCount: Int get() = count(39)
+    /** Moves [into] to the record at [index] of `stops` and returns it: nothing is allocated. */
+    fun stops(index: Int, into: PaintStopView): PaintStopView {
+        into.moveTo(buffer, first(39) + index * PaintStopView.SIZE)
+        return into
+    }
+    /** Why the last action was refused, or empty. */
+    val error: String get() = str(47)
+
+    companion object {
+        const val SIZE = 55
+    }
+}
+
+/** The Background dialog: the document's backgrounds (searched), the chosen one's name, its fill and what the person can do: Use selected, Rename, Apply fill. */
+data class BackgroundDialog(
+    val query: String,
+    /** White first, then the backgrounds the search keeps (the chosen one always). */
+    val choices: List<BackgroundChoice>,
+    /** The chosen background's id (0 White). */
+    val chosen: Int,
+    /** The name field. */
+    val name: String,
+    val canRename: Boolean,
+    /** 1 an image, 2 solid, 3 linear gradient, 4 radial gradient. */
+    val fill: Int,
+    /** Apply fill can be pressed (not for an image). */
+    val canApply: Boolean,
+    /** The fill's angle in degrees (a linear gradient). */
+    val angle: Double,
+    /** The fill's colours for its swatch: one for a solid fill. */
+    val stops: List<PaintStop>,
+    /** Why the last action was refused, or empty. */
+    val error: String,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,list,u32,str,bool,u8,bool,f64,list,str"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = BackgroundDialog("", emptyList(), 0, "", false, 0, false, 0.0, emptyList(), "")
+
+        /** The value of the record [view] points at. */
+        fun of(view: BackgroundDialogView): BackgroundDialog {
+            val choicesItem = BackgroundChoiceView()
+            val choices = List(view.choicesCount) { index -> BackgroundChoice.of(view.choices(index, choicesItem)) }
+            val stopsItem = PaintStopView()
+            val stops = List(view.stopsCount) { index -> PaintStop.of(view.stops(index, stopsItem)) }
+            return BackgroundDialog(view.query, choices, view.chosen, view.name, view.canRename, view.fill, view.canApply, view.angle, stops, view.error)
+        }
+    }
+}
+
+/**  Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class BackgroundChoiceView : WireView() {
+    val id: Int get() = i32(0)
+    val name: String get() = str(4)
+    val chosen: Boolean get() = bool(12)
+
+    companion object {
+        const val SIZE = 13
+    }
+}
+
+data class BackgroundChoice(
+    val id: Int,
+    val name: String,
+    val chosen: Boolean,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u32,str,bool"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = BackgroundChoice(0, "", false)
+
+        /** The value of the record [view] points at. */
+        fun of(view: BackgroundChoiceView): BackgroundChoice {
+            return BackgroundChoice(view.id, view.name, view.chosen)
+        }
+    }
+}
+
+/**  Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class PaintStopView : WireView() {
+    /** 0 to 1. */
+    val offset: Double get() = f64(0)
+    /** 0xRRGGBB. */
+    val color: Int get() = i32(8)
+    /** 0 to 1. */
+    val opacity: Double get() = f64(12)
+
+    companion object {
+        const val SIZE = 20
+    }
+}
+
+data class PaintStop(
+    /** 0 to 1. */
+    val offset: Double,
+    /** 0xRRGGBB. */
+    val color: Int,
+    /** 0 to 1. */
+    val opacity: Double,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "f64,u32,f64"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = PaintStop(0.0, 0, 0.0)
+
+        /** The value of the record [view] points at. */
+        fun of(view: PaintStopView): PaintStop {
+            return PaintStop(view.offset, view.color, view.opacity)
+        }
+    }
+}
+
+/** Edits a row of the Properties panel: a number dragged or typed (phase 0 begin, 1 preview, 2 commit, 3 cancel), a switch (`on`), a select's or a segmented row's option (phase 2, its value as `text`), a text row (phases as a number's, the text as `text`). A colour row opens the colour picker. */
 fun WireMessages.editProperty(section: String, row: Int, phase: Int, number: Double, text: String, on: Boolean) {
     val start = begin(401, 30)
     putStr(start + 0, start, section)
@@ -192,9 +531,75 @@ fun WireMessages.editProperty(section: String, row: Int, phase: Int, number: Dou
     end(start)
 }
 
-/** Opens or closes a section of the Properties panel. */
+/** Opens or closes a section of the Properties panel (remembered per kind, across restarts). */
 fun WireMessages.toggleSection(section: String) {
     val start = begin(402, 8)
     putStr(start + 0, start, section)
+    end(start)
+}
+
+/** Presses a button: of row `row` of the section (its place in `PropertyRow.buttons`), or of the section's title (row 4294967295). */
+fun WireMessages.pressButton(section: String, row: Int, button: Int) {
+    val start = begin(403, 16)
+    putStr(start + 0, start, section)
+    buffer.putInt(start + 8, row)
+    buffer.putInt(start + 12, button)
+    end(start)
+}
+
+/** Turns a section's title switch on or off. */
+fun WireMessages.switchSection(section: String, on: Boolean) {
+    val start = begin(404, 9)
+    putStr(start + 0, start, section)
+    buffer.put(start + 8, if (on) 1 else 0)
+    end(start)
+}
+
+/** Renames the target in place: phase 0 begin, 1 the text typed, 2 commit (a blank or unchanged name keeps the old), 3 cancel. */
+fun WireMessages.renameTarget(phase: Int, text: String) {
+    val start = begin(405, 9)
+    buffer.put(start + 0, phase.toByte())
+    putStr(start + 1, start, text)
+    end(start)
+}
+
+fun WireMessages.backgroundSearch(text: String) {
+    val start = begin(406, 8)
+    putStr(start + 0, start, text)
+    end(start)
+}
+
+fun WireMessages.backgroundChoose(id: Int) {
+    val start = begin(407, 4)
+    buffer.putInt(start + 0, id)
+    end(start)
+}
+
+fun WireMessages.backgroundName(text: String) {
+    val start = begin(408, 8)
+    putStr(start + 0, start, text)
+    end(start)
+}
+
+/** Renames the chosen background to the name typed, one undo step; the dialog stays. */
+fun WireMessages.backgroundRename() {
+    val start = begin(409, 0)
+    end(start)
+}
+
+/** The chosen background on the scene's frames, one undo step; the dialog closes. */
+fun WireMessages.backgroundUse() {
+    val start = begin(410, 0)
+    end(start)
+}
+
+/** A new background from the fill, one undo step; the dialog closes. */
+fun WireMessages.backgroundApply() {
+    val start = begin(411, 0)
+    end(start)
+}
+
+fun WireMessages.backgroundClose() {
+    val start = begin(412, 0)
     end(start)
 }

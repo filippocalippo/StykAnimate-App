@@ -159,6 +159,8 @@ pub enum Event {
     /// One of the effects panel's clip commands on the chosen clip: `vfx-copy`, `vfx-duplicate`, `vfx-paste` (onto its
     /// target), `vfx-enable` (on or off), `vfx-delete`.
     Run(CommandId),
+    /// The same on any clip (the Effects tab's row menus, `vfx-move-up` and `vfx-move-down` too), without choosing it.
+    RunOn(Arc<str>, CommandId),
 }
 
 /// A clip's timing, as the gesture changes it.
@@ -702,13 +704,16 @@ impl crate::app::Core {
                 }
                 effects
             }
-            Event::Run(command) => {
-                let Some(clip) = self.lanes.selected(id, lineage).cloned() else { return Vec::new() };
+            Event::Run(command) => match self.lanes.selected(id, lineage).cloned() {
+                Some(clip) => self.effects_event(Event::RunOn(clip, command)),
+                None => Vec::new(),
+            },
+            Event::RunOn(clip, command) => {
                 let mut effects = Vec::new();
-                if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Effects(Event::Run(command)))); return effects; }
+                if !self.finish_panels(&mut effects) { effects.extend(self.defer(Command::Effects(Event::RunOn(clip, command)))); return effects; }
                 match self.vfx.clip_command(&clip, command, &mut self.documents, &mut self.session, &mut effects) {
                     Ok(()) => {
-                        if command == CommandId::VfxDelete { self.lanes.choose(id, lineage, None); }
+                        if command == CommandId::VfxDelete && self.lanes.selected(id, lineage) == Some(&clip) { self.lanes.choose(id, lineage, None); }
                         effects.push(Effect::RequestFrame);
                     }
                     Err(message) => effects.push(warn(message)),

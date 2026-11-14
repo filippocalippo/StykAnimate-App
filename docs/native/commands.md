@@ -68,7 +68,9 @@ fields are visible to the crate for it. A feature lands by giving its owner's ro
 in `commands/metadata/data.rs`. The owners waiting for their features are `Lifecycle` (above the settle step: going to
 the background must not wait for the panels), `Text`, `Export`, `Import`, `Share`, `MotionPaths`, `Rig`,
 `DrawSelection`, `Home` and `Settings`; `Figures` has landed (`styk-core/src/figures.rs`: Join, Attach, Detach, Combine,
-Disconnect segment, Exact values, Locate previous and next). Each row sits between comment lines, so packages that land together edit
+Disconnect segment, Exact values, Locate previous and next), and so have `Movieclip` (`styk-core/src/movieclips.rs`: the
+dialog that makes one, Extend, Break apart, Bake, Export) and `Properties` (`inspector/background.rs`: the Background dialog)
+([effects-movieclips-properties.md](effects-movieclips-properties.md)). Each row sits between comment lines, so packages that land together edit
 different lines. The table's own tests prove that every owner has one row and that every command, on a core with no
 project, ends at its own owner's row or at a claim that takes it there; `tests/command_owners.rs` proves that every
 owner with a route answers its commands.
