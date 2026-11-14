@@ -7,7 +7,7 @@
 
 use super::{DrawList, Pass, Prim};
 use crate::doc::{Camera, Document};
-use styk_draw::{F_DEPTH, K_ARC, K_BOX, K_CAPSULE, K_DISC, K_IMAGE, K_RING, K_TRI};
+use styk_draw::{F_DEPTH, K_ARC, K_BLOCKS, K_BOX, K_CAPSULE, K_DISC, K_IMAGE, K_RING, K_TRI};
 
 /// How far outside the artboard (in canvas units) a primitive must lie to be left out: more than the antialiasing fringe of a
 /// device pixel at any zoom that leaves the artboard a few pixels wide, and the room a rounded artboard edge takes.
@@ -44,6 +44,11 @@ fn bounds(p: &Prim) -> Option<[f64; 4]> {
         K_IMAGE => {
             let (o, u, v) = ([f(p.a[0]), f(p.a[1])], [f(p.a[2]), f(p.a[3])], [f(p.b[0]), f(p.b[1])]);
             corners(&[o[0], o[0] + u[0], o[0] + v[0], o[0] + u[0] + v[0]], &[o[1], o[1] + u[1], o[1] + v[1], o[1] + u[1] + v[1]])
+        }
+        // A chunk of blocks: its quad, where both renderers place its corners.
+        K_BLOCKS => {
+            let c = p.blocks()?.corners().map(|c| c.map(f64::from));
+            corners(&c.map(|c| c[0]), &c.map(|c| c[1]))
         }
         _ => return None,
     })

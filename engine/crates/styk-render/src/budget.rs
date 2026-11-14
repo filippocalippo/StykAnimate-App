@@ -40,6 +40,7 @@ impl Renderer {
             .saturating_add(table_now(&self.groups))
             .saturating_add(table_now(&self.glyphs.table))
             .saturating_add(self.glyphs.bytes())
+            .saturating_add(self.blocks.bytes())
             .saturating_add(self.materials.bytes())
             .saturating_add(self.pictures.bytes())
             .saturating_add(
@@ -125,6 +126,12 @@ impl Renderer {
                         .saturating_add(std::mem::size_of_val(glyph.triangles.as_ref()) as u64);
                 }
             }
+        }
+        if list.prims.iter().any(|p| p.kind & 255 == styk_draw::K_BLOCKS) {
+            // The cell texture grown for every chunk the list names (the one it replaces is retained above), and its
+            // uploads: 8 KiB a chunk.
+            let chunks = list.blocks.len().min(crate::blocks::MAX_CHUNKS as usize) as u32;
+            prospective = prospective.saturating_add(crate::blocks::bytes_for(chunks)).saturating_add(u64::from(chunks) * 8192);
         }
         if list.materials != 0 {
             for mip in 0..styk_draw::MATERIAL_LEVELS {

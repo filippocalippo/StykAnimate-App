@@ -1,6 +1,9 @@
 //! Leaving out what the artboard clips away (`styk_eval::drawlist::cull_outside`) changes no pixel: frames with figures shifted
 //! wholly or partly outside the artboard are drawn from the whole list and from the culled one, through the scene camera and without it,
-//! at several zooms and pans, and the pictures are the same.
+//! at several zooms and pans, and the pictures are the same. A chunk of blocks is culled by its quad.
+
+#[path = "../../styk-render/tests/support/block_scene.rs"]
+mod block_scene;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -141,4 +144,27 @@ fn the_leading_fills_are_still_counted_when_primitives_are_left_out() {
     assert_eq!(culled.prims.iter().map(|p| p.kind & 255).collect::<Vec<_>>(), vec![K_FILL_VIEW, K_BOX]);
     assert_eq!(culled.passes.iter().map(|pass| (pass.depth, pass.start, pass.end)).collect::<Vec<_>>(), vec![(1, 0, 0), (0, 0, 2)]);
     assert_eq!(culled.background_prims, 1, "the fill is still the root's one leading fill");
+}
+
+#[test]
+fn a_chunk_of_blocks_outside_the_artboard_is_left_out_and_one_reaching_in_is_kept() {
+    let doc = fixture("eval/follow-figures.json");
+    let (cw, ch) = (f64::from(doc.canvas[0]), f64::from(doc.canvas[1]));
+    let margin = 64.0f64.max(cw.max(ch) * 0.1);
+    // Chunk (1, 1) of the test world at half size (128 units a side) with its top-left corner at `at`: one reaching ten units
+    // into the artboard from the left, one just beyond the margin on the right, one far below.
+    let chunk = |at: [f64; 2]| block_scene::Placement::mapped([0.5, 0.0, 0.0, 0.5, at[0], at[1]]).records(0, 0xffff_ffff, 0, 2.0)[3];
+    let chunks = block_scene::chunks();
+    let mut list = list_of(vec![chunk([-118.0, 20.0]), chunk([cw + margin + 1.0, 20.0]), chunk([40.0, ch + margin + 600.0])]);
+    list.paints = block_scene::paints(0);
+    list.blocks = block_scene::blocks(&chunks);
+    let mut culled = list.clone();
+    assert_eq!(cull_outside(&mut culled, &doc, None), 3, "the far triangle and the two chunks outside");
+    assert_eq!(culled.prims.iter().filter(|p| p.kind & 255 == styk_draw::K_BLOCKS).count(), 1, "the chunk reaching in stays");
+    let (whole, kept) = (draw(&list, doc.canvas), draw(&culled, doc.canvas));
+    assert!(whole == kept, "{} pixels differ", whole.iter().zip(&kept).filter(|(a, b)| a != b).count());
+    // Its ten units inside the artboard draw (the artboard's fill elsewhere).
+    let width = doc.canvas[0] as usize;
+    let drawn = (20..148).flat_map(|y| (0..10).map(move |x| (y, x))).filter(|&(y, x)| whole[(y * width + x) * 4..][..4] != [32, 32, 32, 255]).count();
+    assert!(drawn > 100, "the chunk reaching in draws: {drawn} pixels");
 }

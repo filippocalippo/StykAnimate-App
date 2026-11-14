@@ -69,6 +69,10 @@ struct Group {
 // layer in a 2 by 2 square, and which pictures are in `sprites` (a hash table of [corner, page, layer + 1, 0]).
 @group(1) @binding(6) var soft_sprites: texture_2d_array<f32>;
 @group(1) @binding(7) var picture_table: texture_2d<u32>;
+// The cells of the chunks of block layers (styk-draw K_BLOCKS, blocks.rs): a slot of 64 by 64 texels a chunk, BLOCK_SLOTS
+// by BLOCK_SLOTS slots a layer (blocks.rs LAYER); slot 0 is this frame's table, the slot of each chunk of the list by its
+// index (0: none).
+@group(1) @binding(8) var block_cells: texture_2d_array<u32>;
 
 const TABLE_WIDTH: u32 = 1024u;
 // Pages of the sprite layout a table has a row for (MAX_PAGES in images.rs).
@@ -77,6 +81,14 @@ const ATLAS_PAGE: f32 = 4096.0;
 const SOFT_PAGE: f32 = 512.0;
 // Entries of the picture table read at most to find a picture (PROBES in pictures.rs).
 const PICTURE_PROBES: u32 = 16u;
+// Cells along a side of a chunk of blocks (styk-draw BLOCK_CHUNK), slots along a side of a layer of `block_cells`
+// (blocks.rs LAYER / 64), and rows of the palette per block (BLOCK_ROWS).
+const BLOCK_CHUNK: u32 = 64u;
+const BLOCK_SLOTS: u32 = 8u;
+const BLOCK_ROWS: u32 = 3u;
+// How far a pixel centre's place in a chunk is moved, in target pixels, before its cell and texel are taken (styk-draw
+// BLOCK_TIE).
+const BLOCK_TIE: f32 = 0.00390625;
 
 fn sprite_layer(page: f32) -> i32 {
     let at = u32(max(page, 0.0));
@@ -168,6 +180,7 @@ const K_DEPTH_RESET: u32 = 12u;
 const K_PARTICLE: u32 = 13u;
 const K_BEAM: u32 = 14u;
 const K_GLYPH: u32 = 15u;
+const K_BLOCKS: u32 = 16u;
 const F_GLYPH_VECTOR: u32 = 32768u;
 const MATERIAL_CELL: f32 = 128.0;
 const MATERIAL_COLUMNS: f32 = 8.0;
@@ -535,6 +548,19 @@ fn image_vertex(out: ptr<function, VsOut>, p: Prim, g: u32, gr: Group, c: vec2<f
     placed(out, p.a.xy + p.a.zw * c.x + p.b.xy * c.y, g, gr);
 }
 
+// A chunk of blocks (K_BLOCKS): its corner, (o + (cx + s)·u) + (cy + t)·v, the same arithmetic on the same numbers in
+// every chunk that shares it (styk-draw `Blocks::corner`); whether its cells draw their blocks' mean colours: smaller than
+// the record's cutoff along the shorter edge (`Blocks::in_mean`), passed on in `sampling` (1: the mean); and what a pixel
+// centre's place is moved by (`Blocks::tie`), passed on where the record carries its place (`c.yz`).
+fn blocks_vertex(out: ptr<function, VsOut>, p: Prim, g: u32, gr: Group, c: vec2<f32>) {
+    let cell = sqrt(min(dot(p.a.zw, p.a.zw), dot(p.b.xy, p.b.xy))) / (f32(BLOCK_CHUNK) * (*out).aa);
+    (*out).sampling = select(0.0, 1.0, cell < p.c.x);
+    let k = f32(BLOCK_CHUNK) * BLOCK_TIE * (*out).aa;
+    (*out).c = vec4<f32>(p.c.x, k / length(p.a.zw), k / length(p.b.xy), 0.0);
+    (*out).uv = c;
+    placed(out, p.a.xy + (p.c.y + c.x) * p.a.zw + (p.c.z + c.y) * p.b.xy, g, gr);
+}
+
 // An isolated group's composite: the child's shown rectangle, carried into this target by the child's own map.
 fn composite_vertex(out: ptr<function, VsOut>, p: Prim, c: vec2<f32>) {
     let child = group_at(bitcast<u32>(p.b.x));
@@ -597,6 +623,9 @@ fn vs_main(in: VsIn) -> VsOut {
         return out;
     } else if (kind == K_IMAGE) {
         image_vertex(&out, p, g, gr, c);
+        return out;
+    } else if (kind == K_BLOCKS) {
+        blocks_vertex(&out, p, g, gr, c);
         return out;
     } else if (kind == K_GLYPH) {
         // A lone glyph's mask: its texels placed in the world by this frame's table, as the
@@ -725,6 +754,16 @@ fn vs_image(in: VsIn) -> VsOut {
     if (!vertex_start(in, &out, &gr)) { return out; }
     let p = vertex_prim(in);
     image_vertex(&out, p, p.group, gr, corner(in.vertex));
+    return out;
+}
+
+@vertex
+fn vs_blocks(in: VsIn) -> VsOut {
+    var out: VsOut;
+    var gr: Group;
+    if (!vertex_start(in, &out, &gr)) { return out; }
+    let p = vertex_prim(in);
+    blocks_vertex(&out, p, p.group, gr, corner(in.vertex));
     return out;
 }
 
@@ -988,6 +1027,14 @@ fn discard_outside_clip(in: VsOut) {
     }
 }
 
+// Whether the record is filled with the paint record its `paint` names (styk-draw `Prim::paint_record`): a drawing tile's
+// names its parent, a face's its rectangle, a chunk of blocks' its palette and a generated effect's its draw's rows.
+fn names_paint(p: Prim) -> bool {
+    let kind = p.kind & 255u;
+    let rows = (kind == K_IMAGE && (p.kind & (F_DRAWING | F_FACE)) != 0u) || kind == K_PARTICLE || kind == K_BEAM || kind == K_BLOCKS;
+    return p.paint != NO_PAINT && !rows;
+}
+
 fn is_vector(kind: u32) -> bool {
     return kind == K_CAPSULE || kind == K_BOX || kind == K_ARC || kind == K_POLYLINE || kind == K_DISC || kind == K_RING || kind == K_TRI || kind == K_FILL_VIEW;
 }
@@ -1005,9 +1052,7 @@ fn shade_primitive(in: VsOut) -> vec4<f32> {
     let w = in.world;
     let aa = in.aa;
     var base = unpack(p.color);
-    // A drawing tile's `paint` names its parent tile and a face's its rectangle, not a paint (styk-draw
-    // `Prim::paint_record`; generated effects returned above).
-    if (p.paint != NO_PAINT && (p.kind & (F_DRAWING | F_FACE)) == 0u) {
+    if (names_paint(p)) {
         base = paint_at(p.paint, w);
     }
     if (is_vector(kind)) {
@@ -1103,6 +1148,9 @@ fn shade_sampled(in: VsOut, p: Prim, kind: u32, base: vec4<f32>) -> vec4<f32> {
     if (kind == K_IMAGE) {
         return shade_image(in, p, base);
     }
+    if (kind == K_BLOCKS) {
+        return shade_blocks(in, p, base);
+    }
     if (kind == K_BG_IMAGE) {
         let rect = p.c;
         let size = vec2<f32>(textureDimensions(sprites).xy);
@@ -1181,6 +1229,46 @@ fn shade_image(in: VsOut, p: Prim, base: vec4<f32>) -> vec4<f32> {
         return vec4<f32>(base.rgb * tex.a, tex.a) * base.a;
     }
     return tex * base.a;
+}
+
+// Texel (x, y) of slot `slot` of the cells of block layers.
+fn block_texel(slot: u32, x: u32, y: u32) -> u32 {
+    let within = slot % (BLOCK_SLOTS * BLOCK_SLOTS);
+    let at = vec2<u32>((within % BLOCK_SLOTS) * BLOCK_CHUNK + x, (within / BLOCK_SLOTS) * BLOCK_CHUNK + y);
+    return textureLoad(block_cells, vec2<i32>(at), i32(slot / (BLOCK_SLOTS * BLOCK_SLOTS)), 0).r;
+}
+
+// A chunk of a block layer (K_BLOCKS), in `base` (its multiply and opacity; an onion skin's tint): the cell under the
+// pixel's centre, then its block's palette rows, then the texel of the block's picture under the centre, read exactly
+// (no filter), clamped inside the chunk, the cell and the picture's frame. An empty cell, a value past the palette and a
+// chunk without a slot this frame draw nothing; a block whose picture is not in the sprite texture draws its mean colour.
+fn shade_blocks(in: VsOut, p: Prim, base: vec4<f32>) -> vec4<f32> {
+    let chunk = bitcast<u32>(p.b.z);
+    if (chunk >= BLOCK_CHUNK * BLOCK_CHUNK) { discard; }
+    let slot = block_texel(0u, chunk % BLOCK_CHUNK, chunk / BLOCK_CHUNK);
+    if (slot == 0u) { discard; }
+    let at = in.uv * f32(BLOCK_CHUNK) + in.c.yz;
+    let cell = clamp(floor(at), vec2<f32>(0.0), vec2<f32>(f32(BLOCK_CHUNK - 1u)));
+    let value = block_texel(slot, u32(cell.x), u32(cell.y));
+    if (value == 0u || value > bitcast<u32>(p.b.w)) { discard; }
+    let row = p.paint + (value - 1u) * BLOCK_ROWS;
+    // [page, x, y, side], [mean, premultiplied], [tint, frame row] (styk-draw `BlockRow`).
+    let place = paint_row(row);
+    let shade = paint_row(row + 2u);
+    var tex = paint_row(row + 1u);
+    if (in.sampling < 0.5) {
+        let layer = picture_layer(place.x, place.yz / ATLAS_PAGE);
+        if (layer >= 0) {
+            let t = clamp(floor((at - cell) * place.w), vec2<f32>(0.0), vec2<f32>(place.w - 1.0));
+            tex = textureLoad(sprites, vec2<i32>(place.yz + vec2<f32>(t.x, shade.w + t.y)), layer, 0);
+        }
+    }
+    tex = vec4<f32>(tex.rgb * shade.rgb, tex.a);
+    if ((p.kind & F_TINT) != 0u) {
+        // An onion skin: the cell's coverage in the tint colour.
+        return vec4<f32>(base.rgb * tex.a, tex.a) * base.a;
+    }
+    return vec4<f32>(tex.rgb * base.rgb, tex.a) * base.a;
 }
 
 // An isolated group's layer composited into its parent (K_COMPOSITE), in `base`'s opacity.
@@ -1265,7 +1353,8 @@ fn canvas_masked(src: vec4<f32>, alpha: f32) -> vec4<f32> {
 // rasterizer (SwiftShader, without a graphics card) executes both sides of a branch, so a run of records that are all of
 // the simpler kinds draws with a shader holding only theirs (`shading.rs`): `fs_flat` for flat colour (triangles, the view's
 // fill), `fs_stroke` for those and segments, discs and rings, `fs_vector` for those and the other shapes covered by distance,
-// `fs_image` for pictures and drawing tiles, `fs_composite` for isolated groups' layers, `fs_main` for everything. Each
+// `fs_image` for pictures and drawing tiles, `fs_composite` for isolated groups' layers, `fs_blocks` for chunks of block
+// layers, `fs_main` for everything. Each
 // simpler one has a `_plain` form for an upright view with the native painter (the stage's), which leaves out the turned
 // artboard's clip and the Canvas painter's masks: both are off there, but a software rasterizer would run their code too.
 // Their pixels are the same (tests/shading.rs).
@@ -1329,6 +1418,13 @@ fn composite_color(in: VsOut) -> vec4<f32> {
     return shade_composite(in, p, unpack(p.color));
 }
 
+// Chunks of block layers (K_BLOCKS: `paint` names the palette).
+fn blocks_color(in: VsOut) -> vec4<f32> {
+    discard_outside_clip(in);
+    let p = prim_of(in);
+    return shade_blocks(in, p, unpack(p.color));
+}
+
 @fragment
 fn fs_flat(in: VsOut) -> @location(0) vec4<f32> { discard_outside_orient_artboard(in); return painted(in, flat_color(in)); }
 @fragment
@@ -1339,6 +1435,8 @@ fn fs_vector(in: VsOut) -> @location(0) vec4<f32> { discard_outside_orient_artbo
 fn fs_image(in: VsOut) -> @location(0) vec4<f32> { discard_outside_orient_artboard(in); return painted(in, image_color(in)); }
 @fragment
 fn fs_composite(in: VsOut) -> @location(0) vec4<f32> { discard_outside_orient_artboard(in); return painted(in, composite_color(in)); }
+@fragment
+fn fs_blocks(in: VsOut) -> @location(0) vec4<f32> { discard_outside_orient_artboard(in); return painted(in, blocks_color(in)); }
 
 @fragment
 fn fs_flat_plain(in: VsOut) -> @location(0) vec4<f32> { return flat_color(in); }
@@ -1350,3 +1448,5 @@ fn fs_vector_plain(in: VsOut) -> @location(0) vec4<f32> { return vector_color(in
 fn fs_image_plain(in: VsOut) -> @location(0) vec4<f32> { return image_color(in); }
 @fragment
 fn fs_composite_plain(in: VsOut) -> @location(0) vec4<f32> { return composite_color(in); }
+@fragment
+fn fs_blocks_plain(in: VsOut) -> @location(0) vec4<f32> { return blocks_color(in); }

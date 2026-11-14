@@ -137,12 +137,12 @@ impl Table {
     }
 }
 
-/// A table of unsigned integers (the pictures' hash table), read with `textureLoad`.
-pub(crate) fn uint_table_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+/// A texture of unsigned integers read with `textureLoad` (the pictures' hash table, the cells of block layers' chunks).
+pub(crate) fn uint_texture_entry(binding: u32, dimension: wgpu::TextureViewDimension) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+        ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: dimension, multisampled: false },
         count: None,
     }
 }

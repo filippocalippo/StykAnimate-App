@@ -3,11 +3,13 @@
 //! pass): no pixel differing by more than 32 levels together with all eight neighbours,
 //! and a mean difference, not counting differences of two levels or less, of at most 0.25.
 //! Repository documents with text, 3D faces, filter and generated effects and drawing cels,
-//! framed as frame thumbnails are, and a box of picture faces (styk-draw `F_FACE`) in many views.
-//! Skipped where no GPU adapter exists; `styk raster-parity` runs the whole corpus.
+//! framed as frame thumbnails are, a box of picture faces (styk-draw `F_FACE`) and a world of chunks of blocks
+//! (`K_BLOCKS`) in many views. Skipped where no GPU adapter exists; `styk raster-parity` runs the whole corpus.
 
 #[path = "../../styk-render/tests/support/face_scene.rs"]
 mod face_scene;
+#[path = "../../styk-render/tests/support/block_scene.rs"]
+mod block_scene;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -259,6 +261,202 @@ fn an_onion_skin_a_translucent_group_and_a_raster_layer_draw_faces_as_pictures()
         renderer.upload_images(&assets, [&picture]);
         renderer.set_list(&list);
         let gpu = gpu_frame(device, queue, &mut renderer, &view, SIZE);
+        check(&gpu, name);
+        let (solid, mean) = d13(&gpu, &cpu, SIZE[0] as usize);
+        assert!(solid == 0 && mean <= 0.25, "{name}: against the CPU, {solid} solid pixels, mean {mean:.4}");
+    }
+    eprintln!("drawn on the CPU and on {:?}", gpus.iter().map(|g| &g.0).collect::<Vec<_>>());
+}
+
+/// The world of `block_scene`'s pictures for the CPU.
+fn block_images() -> styk_raster::Images {
+    let assets = block_scene::assets();
+    let mut images = styk_raster::Images::default();
+    for picture in &block_scene::pictures() {
+        images.add(&assets, picture);
+    }
+    images
+}
+
+/// A GPU renderer covering edges as `edges` says, holding `block_scene`'s pictures.
+fn block_renderer(device: &wgpu::Device, queue: &wgpu::Queue, edges: Edges) -> Renderer {
+    let assets = block_scene::assets();
+    let mut renderer = Renderer::with_edges(device, queue, wgpu::TextureFormat::Rgba8Unorm, edges);
+    renderer.prepare_sprites(&assets);
+    renderer.upload_images(&assets, &block_scene::pictures());
+    renderer
+}
+
+/// Whether the world's cells draw their means through `matrix`, as both renderers decide it (the frame's world units a
+/// pixel, `aa`, in single precision).
+fn block_mean(list: &styk_draw::DrawList, matrix: &[f64; 6]) -> bool {
+    let aa = 1.0 / ((matrix[0] * matrix[3] - matrix[1] * matrix[2]).abs().sqrt() as f32);
+    list.prims[0].blocks().expect("a chunk").in_mean(aa)
+}
+
+/// The frame of `list` through `view` on `renderer`.
+fn gpu_frame_of(device: &wgpu::Device, queue: &wgpu::Queue, renderer: &mut Renderer, list: &Arc<styk_draw::DrawList>, view: &ViewParams, size: [u32; 2]) -> Vec<u8> {
+    renderer.set_list(list);
+    gpu_frame(device, queue, renderer, view, size)
+}
+
+/// A world of four chunks of blocks (styk-draw `K_BLOCKS`: a solid, a patterned, a translucent, an animated and a tinted
+/// block, and empty cells) placed upright and in a turned and squeezed movieclip, seen zoomed out and in (from under two
+/// pixels a cell, where cells draw their means, to 48), at fractional offsets, turned and mirrored, around the corner the
+/// four chunks share and away from it, on the CPU and on every GPU adapter here (WebGL2's path included: the GL backend
+/// reads the integer texture of cells), with smooth and crisp edges: every pixel inside a cell is the texel under its
+/// centre (or its block's mean), an empty cell draws nothing, the solid cross along the seams shows no gap and no line of
+/// another colour (no texel from outside a picture, which the atlas fills with green), and the two renderers draw the
+/// same frames (D13).
+#[test]
+fn blocks_show_the_texel_under_every_pixel_meet_without_a_seam_and_the_cpu_draws_them_as_the_gpu_does() {
+    const SIZE: [u32; 2] = [160, 120];
+    let chunks = block_scene::chunks();
+    let images = block_images();
+    let (sin, cos) = 0.47f64.sin_cos();
+    let placements = [("upright", block_scene::UPRIGHT), ("turned and squeezed", block_scene::Placement::mapped([cos * 0.8, sin * 0.8, -sin * 1.1, cos * 1.1, 7.25, -3.5]))];
+    let margin = 1.0 / 32.0;
+    let (mut cells, mut empty, mut solid, mut means) = (0, 0, 0, 0);
+    let mut failures = Vec::new();
+    let mut check = |frame: &[u8], m: &[f64; 6], placement: &block_scene::Placement, mean: bool, who: &str| {
+        let checked = block_scene::violations(frame, SIZE[0] as usize, *m, placement, 0, mean, margin);
+        assert!(checked.cells > 30, "{who}: {} pixels inside cells", checked.cells);
+        (cells, empty, solid) = (cells + checked.cells, empty + checked.empty, solid + checked.solid);
+        means += usize::from(mean);
+        failures.extend(checked.failures.into_iter().take(3).map(|v| format!("{who}: {v}")));
+    };
+    let zooms = [0.45, 0.6, 1.0, 1.7, 4.3, 11.0];
+    let mut cpu = Vec::new();
+    for (name, placement) in &placements {
+        let list = block_scene::scene(&chunks, placement, 0, styk_draw::BLOCK_MEAN_BELOW);
+        for edges in [Edges::Smooth, Edges::Crisp] {
+            for (what, m) in &block_scene::views(placement, SIZE, &zooms) {
+                let frame = styk_raster::render(&list, &images, &plain_view(*m, SIZE), SIZE, edges).pixels;
+                check(&frame, m, placement, block_mean(&list, m), &format!("CPU, {name}, {edges:?}, {what}"));
+                cpu.push(frame);
+            }
+        }
+    }
+    let gpus = adapters();
+    let mut unlike = Vec::new();
+    let mut worst = (0usize, 0f64);
+    for (gpu, device, queue) in &gpus {
+        let mut at = 0;
+        for (name, placement) in &placements {
+            let list = Arc::new(block_scene::scene(&chunks, placement, 0, styk_draw::BLOCK_MEAN_BELOW));
+            for edges in [Edges::Smooth, Edges::Crisp] {
+                let mut renderer = block_renderer(device, queue, edges);
+                renderer.set_list(&list);
+                for (what, m) in &block_scene::views(placement, SIZE, &zooms) {
+                    let frame = gpu_frame(device, queue, &mut renderer, &plain_view(*m, SIZE), SIZE);
+                    check(&frame, m, placement, block_mean(&list, m), &format!("{gpu}, {name}, {edges:?}, {what}"));
+                    let (solid, mean) = d13(&frame, &cpu[at], SIZE[0] as usize);
+                    worst = (worst.0.max(solid), worst.1.max(mean));
+                    if solid > 0 || mean > 0.25 {
+                        unlike.push(format!("{gpu}, {name}, {edges:?}, {what}: against the CPU, {solid} solid pixels, mean {mean:.4}"));
+                    }
+                    at += 1;
+                }
+            }
+        }
+    }
+    eprintln!("blocks drawn in {} frames on the CPU and on {:?}: {cells} pixels inside cells ({empty} empty), {solid} on the solid seams, {means} frames of means; against the CPU at worst {} solid pixels, mean {:.4}", cpu.len(), gpus.iter().map(|g| &g.0).collect::<Vec<_>>(), worst.0, worst.1);
+    assert!(solid > 10_000 && empty > 1000 && means > 0, "the seams, empty cells and means were all seen");
+    failures.extend(unlike);
+    assert!(failures.is_empty(), "{} failures: {failures:#?}", failures.len());
+}
+
+/// The mean colours take over where a cell is smaller than the record's cutoff (two pixels): at 2.05 pixels a cell every
+/// pixel inside a cell is a texel of its block (the patterned block has no texel of its mean's colour), at 1.95 every one
+/// is its block's mean, on the CPU and on every adapter.
+#[test]
+fn cells_draw_their_blocks_mean_colours_below_two_pixels_and_their_texels_above() {
+    const SIZE: [u32; 2] = [160, 120];
+    let chunks = block_scene::chunks();
+    let images = block_images();
+    let list = Arc::new(block_scene::scene(&chunks, &block_scene::UPRIGHT, 0, 2.0));
+    let gpus = adapters();
+    let patterned = block_scene::shown_mean(block_scene::PATTERN, 0).map(|v| v.round() as u8);
+    for (pixels, mean) in [(2.05, false), (1.95, true)] {
+        let zoom = pixels / block_scene::CELL as f64;
+        for (what, m) in block_scene::views(&block_scene::UPRIGHT, SIZE, &[zoom]).iter().filter(|(what, _)| what.contains("turn 0,")) {
+            assert_eq!(block_mean(&list, m), mean, "{pixels} pixels a cell");
+            let check = |frame: &[u8], who: &str| {
+                let checked = block_scene::violations(frame, SIZE[0] as usize, *m, &block_scene::UPRIGHT, 0, mean, 1.0 / 32.0);
+                assert!(checked.failures.is_empty(), "{who}, {pixels} pixels a cell, {what}: {:#?}", &checked.failures[..checked.failures.len().min(5)]);
+                assert!(checked.cells > 200, "{who}: {} pixels inside cells", checked.cells);
+                // The patterned block's mean colour shows at 1.95 pixels a cell, never at 2.05.
+                let of_mean = frame.chunks(4).filter(|px| *px == patterned).count();
+                assert_eq!(of_mean > 0, mean, "{who}, {pixels} pixels a cell: {of_mean} pixels of the patterned block's mean");
+            };
+            check(&styk_raster::render(&list, &images, &plain_view(*m, SIZE), SIZE, Edges::Smooth).pixels, "CPU");
+            for (gpu, device, queue) in &gpus {
+                let mut renderer = block_renderer(device, queue, Edges::Smooth);
+                check(&gpu_frame_of(device, queue, &mut renderer, &list, &plain_view(*m, SIZE), SIZE), gpu);
+            }
+        }
+    }
+}
+
+/// A chunk of blocks is the record it is to an onion skin (`F_TINT`: each cell's coverage in the tint, at the tint's
+/// opacity), to an isolation group (a translucent figure composited with its opacity) and to a group drawn on a raster of
+/// its own (as artwork with effects is): both renderers draw all three as they draw a chunk.
+#[test]
+fn an_onion_skin_a_translucent_group_and_a_raster_layer_draw_chunks_of_blocks() {
+    use styk_draw::*;
+    const SIZE: [u32; 2] = [620, 220];
+    // Chunk (1, 1) of the world at half its size (cells of two units), three times side by side.
+    let at = |k: usize| [10.0 + k as f64 * 135.0, 10.0];
+    let placement = |k: usize| block_scene::Placement::mapped([0.5, 0.0, 0.0, 0.5, at(k)[0], at(k)[1]]);
+    let tint = 0x9900_80ff;
+    let chunk = |k: usize, group: u32, color: u32, flags: u32| placement(k).records(group, color, flags, 2.0)[3];
+    let bounds = [0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32];
+    let composite = |group: u32, opacity: f64| Prim { kind: K_COMPOSITE, group: 0, color: rgba8([255, 255, 255], opacity), paint: NO_PAINT, a: bounds, b: [f32::from_bits(group), 0.0, 0.0, 0.0], c: [0.0; 4] };
+    let mut prims = vec![chunk(0, 0, tint, F_TINT), composite(1, 0.5), composite(2, 1.0)];
+    let root = prims.len() as u32;
+    prims.extend([chunk(1, 1, 0xffff_ffff, 0), chunk(2, 2, 0xffff_ffff, 0)]);
+    let end = prims.len() as u32;
+    let raster = [at(2)[0] - 2.0, at(2)[1] - 2.0, 132.0, 132.0];
+    let chunks = block_scene::chunks();
+    let list = Arc::new(DrawList {
+        prims,
+        paints: block_scene::paints(0),
+        blocks: block_scene::blocks(&chunks),
+        groups: vec![
+            Group { parent: 0, depth: 0, opacity: 1.0, bounds, layer: NO_LAYER },
+            Group { parent: 0, depth: 1, opacity: 0.5, bounds, layer: NO_LAYER },
+            Group { parent: 0, depth: 1, opacity: 1.0, bounds: [raster[0] as f32, raster[1] as f32, (raster[0] + raster[2]) as f32, (raster[1] + raster[3]) as f32], layer: 0 },
+        ],
+        passes: vec![Pass { depth: 1, start: root, end }, Pass { depth: 0, start: 0, end: root }],
+        layers: vec![EffectLayer { effects: None, kind: LayerKind::Raster { bounds: raster } }],
+        ..Default::default()
+    });
+    let view = plain_view([1.5, 0.0, 0.0, 1.5, 0.0, 0.0], SIZE);
+    // Chunk (1, 1) starts at the world's cell (0, 0), which `placement(k)` puts at `at(k)`, two units a cell. In each copy
+    // the middle of cell (3, 2) (the solid block); in the onion skin also cell (7, 7) (empty).
+    let pixel_of = |k: usize, cell: [f64; 2], frac: [f64; 2]| [((at(k)[0] + (cell[0] + frac[0]) * 2.0) * 1.5) as usize, ((at(k)[1] + (cell[1] + frac[1]) * 2.0) * 1.5) as usize];
+    assert_eq!(block_scene::value(3, 2), block_scene::SOLID as u16 + 1);
+    assert_eq!(block_scene::value(7, 7), 0);
+    let a = 0x99 as f64 / 255.0;
+    let tinted = [255.0 * a, 128.0 * a, 0.0, 255.0 * a];
+    let solid = block_scene::texel(block_scene::SOLID, 0, 0, 0);
+    let check = |frame: &[u8], who: &str| {
+        let pixel = |p: [usize; 2]| -> [u8; 4] { frame[(p[1] * SIZE[0] as usize + p[0]) * 4..][..4].try_into().unwrap() };
+        let onion = pixel(pixel_of(0, [3.0, 2.0], [0.5, 0.5]));
+        assert!(onion.iter().zip(tinted).all(|(&g, w)| (g as f64 - w).abs() <= 1.5), "{who}: the onion skin's solid cell is its tint: {onion:?}");
+        assert_eq!(pixel(pixel_of(0, [7.0, 7.0], [0.5, 0.5])), [0; 4], "{who}: an empty cell of the onion skin");
+        let grouped = pixel(pixel_of(1, [3.0, 2.0], [0.5, 0.5]));
+        assert!(grouped.iter().zip(solid).all(|(&g, w)| (g as f64 - w as f64 / 2.0).abs() <= 1.0), "{who}: the group's solid cell at half opacity: {grouped:?}");
+        let rastered = pixel(pixel_of(2, [3.0, 2.0], [0.5, 0.5]));
+        assert!(rastered.iter().zip(solid).all(|(&g, w)| g.abs_diff(w) <= 1), "{who}: the raster layer's solid cell: {rastered:?}");
+    };
+    let images = block_images();
+    let cpu = styk_raster::render(&list, &images, &view, SIZE, Edges::Smooth).pixels;
+    check(&cpu, "CPU");
+    let gpus = adapters();
+    for (name, device, queue) in &gpus {
+        let mut renderer = block_renderer(device, queue, Edges::Smooth);
+        let gpu = gpu_frame_of(device, queue, &mut renderer, &list, &view, SIZE);
         check(&gpu, name);
         let (solid, mean) = d13(&gpu, &cpu, SIZE[0] as usize);
         assert!(solid == 0 && mean <= 0.25, "{name}: against the CPU, {solid} solid pixels, mean {mean:.4}");

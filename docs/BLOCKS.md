@@ -98,11 +98,14 @@ store's copy-on-write, and written to a file once.
 **Limits.** 4,095 palette entries; chunk coordinates within ±1,024; 1,024 chunks a world; 4,096 distinct chunks
 a document; `cell` a whole number of scene units from 4 to 128.
 
-**Drawn.** One `K_BLOCKS` record for each chunk that is not empty. The renderer keeps chunk indices in a small
-integer texture within a budget and looks each pixel's cell up, then the block's picture in the sprite atlas, at
-the nearest texel: exact at any zoom, without seams inside a chunk. A cell smaller than two device pixels is
-drawn in its block's mean colour. Animated blocks advance with the scene's time. The layer's darken and tint
-multiply the result. The CPU rasterizer does the same arithmetic.
+**Drawn.** One `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and edges and its
+place in chunks, so chunks meet exactly under any transform. The GPU keeps the chunks' cells in an integer texture
+across frames, within a budget of as many chunks as a document may hold, and looks each pixel's cell up, then the
+block's picture in the sprite atlas, at the nearest texel: exact at any zoom, without seams inside a chunk or between
+chunks. A cell smaller than two device pixels is drawn in its block's mean colour, and so is a block whose picture is
+not loaded yet. Animated blocks advance with the scene's time, by the palette's rows alone. The layer's darken and
+tint multiply the result. The CPU rasterizer does the same arithmetic. (The record and both renderers are built,
+[engine/rendering.md](engine/rendering.md#blocks); the encoding is not yet.)
 
 **Edited.** A paint gesture (`beginBlockPaint`, `updateBlockPaint`, `commitBlockPaint`, `cancelBlockPaint`) keeps
 a draft in the session that the stage draws; nothing is published until it ends, and it is one history step.

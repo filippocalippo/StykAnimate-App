@@ -269,6 +269,17 @@ pictures arrive. Not done.
   and the cache lacks. A frame is never short of a picture because of the budget: what it samples is kept while it
   is drawn. The preview worker's GPU device keeps the pictures it was given (`Gpu.uploaded`), so it asks the
   CPU only for the ones the device lacks; before, both kept every picture of the document.
+- **Chunks of block layers on the GPU** (`styk-render/src/blocks.rs`, [rendering.md](rendering.md#blocks)): the cells of
+  the chunks frames draw, 8 KiB a chunk in one `R16Uint` texture kept across frames by the cell array's identity, uploaded
+  by the first frame that draws a chunk (a chunk outside every target of a frame is not uploaded). At most 4,096 chunks
+  (32.5 MiB, 65 layers of 512 KiB), as many as a list may name: a chunk not kept takes the slot of the least recently drawn
+  one the frame does not draw. The texture is 16 KiB until a frame draws a chunk and grows by doubling its layers. It is
+  let go of, chunks and texture, when the renderer lays out another document's sprite texture (`prepare_sprites` and the
+  resident and export layouts) and on `Renderer::release_blocks`, for a host short of memory. The store holds each kept
+  chunk's handle, the document's own array (never a copy), so a chunk it keeps stays allocated until it is let go of: at
+  most 32 MiB beside the texture. `Renderer::block_memory` and the frame's `Stats` (`block_chunks`, `block_uploads`,
+  `block_bytes`) report it. On the CPU a frame (each band) looks a palette's pictures up once, in a table of a few bytes a
+  block that goes with the frame.
 - **The stage drawn on the processor** (`styk_engine::stage_raster`, without a graphics card): at most three frame buffers
   of the canvas's size (one being drawn, one finished and not yet shown, one kept for the next frame: 7.5 MB at
   1,160 × 540 device pixels, the stage of a 1,248 × 800 window at 125%), as straight RGBA; a newer request replaces the one waiting, so a gesture never piles up

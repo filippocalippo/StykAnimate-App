@@ -19,7 +19,8 @@
 //! * **Shapes** (`shade`, `frame`): strokes, arcs, polylines, discs and rings covered by
 //!   distance at each pixel's centre as `prim.wgsl` covers them; custom paints shaded by
 //!   [`styk_draw::sample_paint`]; sprites, drawing cels and backgrounds sampled as the GPU
-//!   samples them.
+//!   samples them; chunks of block layers (`blocks`) cell by cell, texel by texel, as the GPU
+//!   reads them.
 //! * **3D faces**: depth runs depth tested per sample at 24 bits, a face drawn over what
 //!   is there when it is not behind it (`less-equal`), as the GPU's depth test does.
 //! * **Lone glyphs** (`glyphs`): from masks filled at four samples a texel for the view's
@@ -33,6 +34,7 @@
 //! Nothing here blocks on a lock or a thread: callers run it where it may take its time
 //! (a worker, a tool).
 
+mod blocks;
 mod coverage;
 mod effects;
 mod frame;
@@ -188,10 +190,13 @@ impl Images {
         held.map(|held| &held.image)
     }
 
-    /// The places a list samples: its images, backgrounds and drawing cel tiles, and the parent tile a drawing
-    /// cel blends in inside a layer the editor paints with Canvas 2D.
+    /// The places a list samples: its images, backgrounds and drawing cel tiles, the parent tile a drawing
+    /// cel blends in inside a layer the editor paints with Canvas 2D, and the pictures of the blocks its chunks hold.
     pub fn places(list: &DrawList) -> HashSet<Place> {
         let mut places = HashSet::new();
+        if !list.blocks.is_empty() {
+            places.extend(list.block_pictures().into_iter().map(|place| Place(false, place)));
+        }
         for p in &list.prims {
             match p.kind & 255 {
                 K_IMAGE => {

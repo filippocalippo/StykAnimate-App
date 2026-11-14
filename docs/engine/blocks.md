@@ -105,10 +105,31 @@ the development machine (2026-11-14) these took 4.3 ms, under 0.1 ms and 3.8 ms,
 under 0.1 ms and 0.06 ms, against the budgets of [BLOCKS.md](../BLOCKS.md) (a 10,000-cell fill or its undo within
 100 ms, a paint step within 0.3 ms).
 
+## Drawn
+
+A chunk is drawn by one `K_BLOCKS` record of the draw list ([rendering.md](rendering.md#blocks) has the whole of it). What
+the grid hands the encoder, and what the encoder must keep to:
+
+- **The cells, not a copy.** `DrawList::blocks` takes any shared array of 4,096 `u16` (`styk_draw::BlockCells`, from an
+  `Arc` of an owner of `[u16]`), row-major as a chunk holds them, and the GPU keeps what it uploaded by the array's
+  allocation. The encoder hands each chunk the typed view holds, once a list however many records draw it (onion skins
+  of keys that share it), so a chunk that did not change is never uploaded again. `Chunk` (this crate) does not hand out
+  its cells as an `Arc` of their own: the typed view keeps an `Arc<[u16; 4096]>` a chunk, or `Chunk` gains
+  `impl AsRef<[u16]>` and the view keeps `Arc<Chunk>`.
+- **The world's placement, once.** Every record of a world names the world's corner (the top-left corner of chunk
+  (0, 0): `Grid`'s origin, under the layer's and any movieclip's transform), its edges of one chunk (`64 · cell` along x
+  and along y, transformed) and the chunk's `ChunkKey`; both renderers compute every corner from those, so chunks meet
+  exactly under any transform. Cell `(x, y)` of a chunk is
+  `Grid::cell_rect` of its cell: the same squares the pointer, culling and effects use.
+- **The palette in rows.** Three rows of `paints` a palette entry (`styk_draw::BlockRow`): where its picture and current
+  frame are in the atlas, its mean colour (premultiplied), its tint; a cell value `n` draws entry `n − 1`, as stored. An
+  animated block's frame changes its rows only.
+- **Its mean below two pixels.** `BLOCK_MEAN_BELOW` is the cutoff the encoder writes (`c.x`).
+
 ## Not built yet
 
 Everything above the grid ([BLOCKS.md](../BLOCKS.md), *Block layers*): the layer record and its validation, the
-palette, the `_styk.blockWorlds` lazy table and the typed view in `styk-eval`; the `K_BLOCKS` record, its encoding and
-both renderers; the commands (`createBlockLayer`, the paint gesture, `fillBlocks`, `clearBlocks`, the move gesture,
+palette, the `_styk.blockWorlds` lazy table and the typed view in `styk-eval`; the encoding of `K_BLOCKS` records (the
+record and both renderers are built: *Drawn*); the commands (`createBlockLayer`, the paint gesture, `fillBlocks`, `clearBlocks`, the move gesture,
 `importBlockWorld`) and their history entries; the `blockAt` and `blockChanges` queries; the interface; breaking,
 placing and drops. Each is written into this page by the change that builds it.

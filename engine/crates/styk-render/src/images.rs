@@ -70,7 +70,7 @@ impl SpriteMap {
 
 impl Renderer {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sprite_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView, linear: &wgpu::Sampler, materials: &wgpu::TextureView, material_sampler: &wgpu::Sampler, glyphs: &wgpu::TextureView, pages: &wgpu::TextureView, pictures: &PictureState) -> wgpu::BindGroup {
+    pub(crate) fn sprite_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView, linear: &wgpu::Sampler, materials: &wgpu::TextureView, material_sampler: &wgpu::Sampler, glyphs: &wgpu::TextureView, pages: &wgpu::TextureView, pictures: &PictureState, blocks: &wgpu::TextureView) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("styk sprites"),
             layout,
@@ -83,13 +83,14 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(pages) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&pictures.soft_view) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&pictures.table_view) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(blocks) },
             ],
         })
     }
 
-    /// Binds the sprite atlas, the particle materials and the glyph masks again (one was replaced).
+    /// Binds the sprite atlas, the particle materials, the glyph masks and the cells of block layers again (one was replaced).
     pub(crate) fn rebind_sprites(&mut self) {
-        self.sprite_bind = Self::sprite_bind(&self.device, &self.layout1, &self.sprite_view, &self.linear, &self.materials.view, &self.material_sampler, &self.glyphs.view, &self.sprite_map.view, &self.pictures);
+        self.sprite_bind = Self::sprite_bind(&self.device, &self.layout1, &self.sprite_view, &self.linear, &self.materials.view, &self.material_sampler, &self.glyphs.view, &self.sprite_map.view, &self.pictures, &self.blocks.view);
     }
 
     /// Allocates the sprite atlas for a document (pages from its asset layout).
@@ -122,7 +123,8 @@ impl Renderer {
         let held = PictureState::new(&self.device, &self.queue, assets, 0, true, |entry| Some(entry.layer));
         std::mem::replace(&mut self.pictures, held).destroy();
         let old = std::mem::replace(&mut self.sprites, texture);
-        self.rebind_sprites();
+        // Another document's sprites: the chunks of the one before go with its pictures (this rebinds).
+        self.release_blocks();
         old
     }
 
@@ -172,7 +174,8 @@ impl Renderer {
         self.sprite_map.flush(&self.queue);
         std::mem::replace(&mut self.pictures, held).destroy();
         let old = std::mem::replace(&mut self.sprites, texture);
-        self.rebind_sprites();
+        // Another document's sprites: the chunks of the one before go with its pictures (this rebinds).
+        self.release_blocks();
         old.destroy();
     }
 
