@@ -71,12 +71,13 @@ file lifts them (`container::ViewLifter`: arrays and images the tree shares are 
 the same marker, so the read view shares them and a save lifts the same bytes) and restored by
 `restoreLifted`. The interface thread restores in slices of 4 ms.
 
-The keyframes, the figure types and the retained pose sources are not part of that building. `report.keyframes` and `report.figure_types` are lazy tables
-(`src/lazy-table.mjs`), and `report._styk.frameSources` a lazy table of records by key: to their readers an array (`Array.isArray`, `length`,
+The keyframes, the figure types, the retained pose sources and the block worlds are not part of that building. `report.keyframes` and `report.figure_types` are lazy tables
+(`src/lazy-table.mjs`), and `report._styk.frameSources` and `report._styk.blockWorlds` lazy tables of records by key: to their readers an array (`Array.isArray`, `length`,
 indexing, `map`, `find`, `slice`, `for...of`, spread, `JSON.stringify`, `structuredClone`) or an object, whose records the interface fetches
 from the session when something reads them (`EditSession.record` and `keyed_record`; until the session starts, `OpenedDocument.record`), each lifted
 on its own, whole, and restored like a piece. A record is the same object for as long as the table holds it; a table holds at most 64 keyframes,
-1024 figure types and 64 sources, giving the least recently read back. A record given back that something else still holds (a geometry, a selection, a cache keyed by it) is the same object when it is read again; only one nothing holds is fetched again, equal. The elements have no
+1024 figure types, 64 sources and 8 worlds, giving the least recently read back. The interface reads no world (a world of a block layer can hold
+a million cells, [blocks.md](blocks.md)): the table gives its keys, and only the tests' comparison of the whole view reads its records. A record given back that something else still holds (a geometry, a selection, a cache keyed by it) is the same object when it is read again; only one nothing holds is fetched again, equal. The elements have no
 setters, as the lazy picture fields have none: the view is changed by patches, never in place.
 
 What a reader needs without the record is the table's own: its row, which the open sends in its metadata (`rows`) and the table keeps through
@@ -93,7 +94,8 @@ How patches keep a lazy view in step: the call's view names the records each tab
 `fetchedRecords`), and the session never sends a record the view does not hold (`styk_edit::patch::for_lazy`). A change inside one
 it does not hold, and any record a patch sets or inserts, comes as the record's row (`{p, lz: row}`, `{lz: row}` among the refs of an
 array rebuild `a`): the view keeps the place and the row and fetches the record when it is read. A table of records by key comes as keys
-alone (`{p, lz: [key, …]}` for the table, `{p, lz: 1}` for an entry, `[key, null, 1]` among the entries of a rebuild `o`). So an
+alone (`{p, lz: [key, …]}` for the table, `{p, lz: 1}` for an entry, `[key, null, 1]` among the entries of a rebuild `o`); the view names
+both such tables in every call, holding none of a table it has not got yet, so the first world a call makes comes as a key too. So an
 edit that captures the poses of a whole animation answers with their names (duplicating a frame of a 590-frame scene: 16 MB of
 sources before, 16 KB now), and undoing and redoing a pose key no longer carries it. A table a patch rebuilds keeps the records it holds
 and the places of those it does not (a record not fetched is the session's at its place, and every unfetched record is equal to the

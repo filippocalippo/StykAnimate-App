@@ -82,37 +82,45 @@ An item is a box figure with one thin part whose front and back are the item's p
 Dropped from the library onto a joint it is inserted and joined there in one history step; dropped elsewhere it
 is inserted, and Join works as for any figure. The interface figures (hotbar, hearts) are ordinary figures too.
 
-## Block layers (Planned)
+## Block layers
 
-A block layer holds a grid of cells, each empty or one block. It can be far larger than the stage.
+A block layer holds a grid of cells, each empty or one block. It can be far larger than the stage. What a document
+stores, its limits and the structure commands below are built; drawing, painting and the interface are planned.
 
 **Stored.** The layer: `_styk.layers.byId[id].blocks = {version: 1, cell, origin: {x, y}, shade: {darken, tint}}`
-(never together with `drawing`). The document's palette: `_styk.blockPalette = [{id, name, data_url, frames,
-frametime, order?, tint?, mean, source?}]`; a cell holds a palette index plus one, 0 for empty; `id` is the
-block's stable name, so changing pack replaces pictures and never cells. A world state:
-`_styk.blockWorlds[worldId] = {version: 1, layer, at: [cx, cy, …], cells: [[4096 numbers], …]}`, chunks of 64 by
-64 cells, a lazy table the interface never fetches. A key on the layer's row holds a carrier figure that names
-its world, as a drawing layer's key holds its cel. Chunks are shared between keys, history and copies by the
+(never together with `drawing`; `tint` `#rrggbb` or `null`). The document's palette: `_styk.blockPalette = [{id,
+name, data_url, frames, frametime, order?, tint?, mean, source?}]`, `data_url` a PNG whose `frames` frames are
+stacked downwards, `frametime` in game ticks (20 a second), `mean` `[r, g, b, a]`; a cell holds a palette index
+plus one, 0 for empty, so a block keeps its place for good; `id` is the block's stable name, so changing pack
+replaces pictures and never cells. A world state: `_styk.blockWorlds[worldId] = {version: 1, layer, at: [cx, cy, …],
+cells: [[4096 numbers], …]}`, chunks of 64 by 64 cells, a lazy table the interface never fetches. A key on the
+layer's row holds a carrier figure (one transparent picture, `_styk.blocks = {version: 1, world}`) that names its
+world, as a drawing layer's key holds its cel; each key has a world of its own, and a copied key's world shares every
+chunk with the world it copies until an edit. Chunks are shared between keys, history and copies by the
 store's copy-on-write, and written to a file once.
 
 **Limits.** 4,095 palette entries; chunk coordinates within ±1,024; 1,024 chunks a world; 4,096 distinct chunks
-a document; `cell` a whole number of scene units from 4 to 128.
+a document; `cell` a whole number of scene units from 4 to 128; the origin whole scene units within ±8,388,608, so
+every cell corner is exact in single precision. Opening refuses what breaks one, with a message saying which.
 
-**Drawn.** One `K_BLOCKS` record for each chunk that is not empty. The renderer keeps chunk indices in a small
-integer texture within a budget and looks each pixel's cell up, then the block's picture in the sprite atlas, at
+**Drawn** (Planned). One `K_BLOCKS` record for each chunk that is not empty. The renderer keeps chunk indices in a
+small integer texture within a budget and looks each pixel's cell up, then the block's picture in the sprite atlas, at
 the nearest texel: exact at any zoom, without seams inside a chunk. A cell smaller than two device pixels is
 drawn in its block's mean colour. Animated blocks advance with the scene's time. The layer's darken and tint
 multiply the result. The CPU rasterizer does the same arithmetic.
 
-**Edited.** A paint gesture (`beginBlockPaint`, `updateBlockPaint`, `commitBlockPaint`, `cancelBlockPaint`) keeps
-a draft in the session that the stage draws; nothing is published until it ends, and it is one history step.
+**Edited.** Built: `createBlockLayer` (with its first key showing an empty world), `setBlockLayer`,
+`addBlockDefinitions` and `replaceBlockPictures` (by id), a blank or copied key through the timeline's own key
+commands, and `deleteLayer` taking the layer's worlds, each one history step; a block layer refuses figures, keys
+that do not hold, and for now effects on its blocks. Planned: a paint gesture (`beginBlockPaint`, `updateBlockPaint`,
+`commitBlockPaint`, `cancelBlockPaint`) keeps a draft in the session that the stage draws; nothing is published until it ends, and it is one history step.
 `fillBlocks`, `clearBlocks`, a move gesture for a selected region, and `importBlockWorld` for a world built on a
 worker. `blockAt` answers what is at a point. With Auto key on, an edit away from a key makes a key at the
 playhead; off, it edits the state on show for its whole hold. An edit carries forward into later keys wherever
 they still held the cell's old value.
 
-**In the interface.** A block layer is made wherever a drawing layer is. While one is selected in Draw, the rail
-shows Place (B), Break (E), Fill (G), Box (U), Select (L), Pick (I) and Pan (H), and the stage header the current
+**In the interface** (Planned). A block layer is made wherever a drawing layer is. While one is selected in Draw, the
+rail shows Place (B), Break (E), Fill (G), Box (U), Select (L), Pick (I) and Pan (H), and the stage header the current
 block and the hotbar. The palette is the Blocks section of Properties: search, a category, nine hotbar slots on
 the number keys, and one grid drawn on a canvas, only its visible rows. In the timeline the row reads as a
 drawing layer's does: a key wherever the world changes.
