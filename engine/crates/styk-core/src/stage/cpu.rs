@@ -5,10 +5,12 @@
 
 use super::Host;
 
-/// What the CPU picture keeps between frames: the pictures of the document generation it drew last, decoded once.
+/// What the CPU picture keeps between frames: the pictures of the document generation it drew last, decoded once. A
+/// generation's id counts within its document, so the pictures are kept by document and generation: another project shown
+/// at the same generation never draws with the pictures of the one before.
 #[derive(Default)]
 pub struct CpuPictures {
-    generation: Option<u64>,
+    generation: Option<(u64, u64)>,
     images: styk_raster::Images,
 }
 
@@ -20,9 +22,10 @@ pub(super) fn picture(host: &Host, kept: &mut CpuPictures) -> Option<(Vec<u8>, [
     let ready = ticket.read().ok()??;
     let (view, orientation) = super::painter::frame_view(&input, &ready);
     let generation = &ready.generation;
-    if kept.generation != Some(generation.id) {
+    let which = (ready.key.document, generation.id);
+    if kept.generation != Some(which) {
         kept.images = styk_raster::decode_all(&generation.prepared.doc, &generation.assets);
-        kept.generation = Some(generation.id);
+        kept.generation = Some(which);
     }
     let mut raster = styk_raster::Raster::new(styk_raster::Edges::Smooth);
     raster.set_orientation(orientation);
