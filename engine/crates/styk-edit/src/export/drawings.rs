@@ -75,7 +75,7 @@ fn flattened(store: &TileStore) -> Option<Flat> {
     let width = (ceil(bounds.x + bounds.width) - x).max(1);
     let height = (ceil(bounds.y + bounds.height) - y).max(1);
     let pixels = level.read_rect(x, y, width, height);
-    let png = styk_drawing::png::encode_rgba_png(&pixels, width as usize, height as usize);
+    let png = styk_drawing::png::encode_drawing_png(&pixels, width as usize, height as usize);
     Some(Flat { png, width, height, scale: f, x: x * f, y: y * f, level: k })
 }
 

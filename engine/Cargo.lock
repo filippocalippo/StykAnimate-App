@@ -1529,6 +1529,7 @@ dependencies = [
  "sha2",
  "styk-doc",
  "styk-math",
+ "styk-zlib",
 ]
 
 [[package]]
