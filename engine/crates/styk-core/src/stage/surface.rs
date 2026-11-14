@@ -390,6 +390,20 @@ impl Surface {
         self.with(|inner| inner.prepare(place, gpu));
     }
 
+    /// The render path of a stage with no graphics device (a CPU backend, a test's surface in memory): the place's size
+    /// and density, the newest frame demanded and the scheduler flushed, so the view, picking and drags work as with a
+    /// device. Nothing is painted here (docs/ANDROID.md, "The Kotlin API").
+    pub fn prepare_cpu(&self, place: Place) {
+        self.with(|inner| {
+            if !inner.closed && inner.place(place) {
+                if inner.dirty {
+                    inner.request();
+                }
+                inner.host.frames_mut().flush();
+            }
+        });
+    }
+
     /// The render path, second half: records the last complete picture into the widget's pass (the widget set its
     /// viewport and scissor). Nothing is drawn, and `false` is returned, until a first picture is complete.
     pub fn present(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
@@ -752,6 +766,15 @@ impl Inner {
         }
     }
 
+    /// The widget's place as the host's viewport: false while it has no size.
+    fn place(&mut self, place: Place) -> bool {
+        let viewport = Viewport { origin: place.origin, size: place.size, dpr: place.dpr, ..self.host.viewport() };
+        if viewport.valid() && viewport != self.host.viewport() && self.host.resize(viewport).is_ok() {
+            self.dirty = true;
+        }
+        viewport.valid()
+    }
+
     fn prepare(&mut self, place: Place, gpu: Gpu<'_>) {
         if self.closed {
             return;
@@ -762,11 +785,7 @@ impl Inner {
         }
         #[cfg(feature = "testing")]
         self.calls.push(Call::Observe);
-        let viewport = Viewport { origin: place.origin, size: place.size, dpr: place.dpr, ..self.host.viewport() };
-        if viewport.valid() && viewport != self.host.viewport() && self.host.resize(viewport).is_ok() {
-            self.dirty = true;
-        }
-        if !viewport.valid() {
+        if !self.place(place) {
             return;
         }
         if self.gpu != Some(gpu.id) {
