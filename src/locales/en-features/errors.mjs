@@ -1453,5 +1453,8 @@ export default Object.freeze({
   "errors.gameArt.thisBrowserCannotKeepGameArt": "This browser does not allow the app to keep game art.",
   "errors.gameArt.closeTheOtherTabsToOpenGameArt": "Close the other StykAnimate tabs to open the game art.",
   "errors.gameArt.onlyInTheDesktopApp": "This is available in the desktop app only.",
-  "errors.gameArt.thisIsNotAGameArtSource": "This is not a place game art can come from."
+  "errors.gameArt.thisIsNotAGameArtSource": "This is not a place game art can come from.",
+  "errors.gameArt.thisIsNotACharacter": "This is not a character.",
+  "errors.gameArt.theMobsCouldNotBeAdded": "The game art was added, but its mobs were not: {cause} Connect the game again to add them.",
+  "errors.gameArt.theGameArtStoppedUnexpectedly": "Something unexpected stopped the game art from being read."
 });

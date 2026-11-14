@@ -143,6 +143,7 @@ contextBridge.exposeInMainWorld('stykDesktop', Object.freeze({
   skinByName: name => ipcRenderer.invoke('styk:game-art-skin', name),
   beginPackWrite: options => ipcRenderer.invoke('styk:game-art-write-begin', { kind: options?.kind, origin: options?.origin, label: options?.label, version: options?.version, sourceHash: options?.sourceHash }),
   writePackEntry: (token, name, bytes) => ipcRenderer.invoke('styk:game-art-write', token, name, bytes),
+  writePackEntries: (token, entries) => ipcRenderer.invoke('styk:game-art-write-batch', token, Array.isArray(entries) ? entries.map(entry => ({ name: entry?.name, bytes: entry?.bytes })) : null),
   finishPackWrite: token => ipcRenderer.invoke('styk:game-art-write-finish', token),
   cancelPackWrite: token => ipcRenderer.invoke('styk:game-art-write-cancel', token),
   readGameArt: (pack, name) => ipcRenderer.invoke('styk:game-art-read', pack, name),

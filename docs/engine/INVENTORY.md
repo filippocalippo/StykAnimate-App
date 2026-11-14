@@ -436,6 +436,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/extract-worker.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/extract.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/java-assets.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/mobs.mjs` |  | stays | mobs of a shapes archive read in a job, and a mob's look made from the store (docs/GAME-ART.md, Characters) |
 | `src/game-art/pictures.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/platforms.mjs` |  | stays | where game art comes from and is kept, on the desktop (the bridge) and in the browser, behind one shape (docs/GAME-ART.md) |
 | `src/game-art/player-shapes.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
@@ -451,6 +452,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/tga.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/web-download-worker.mjs` |  | stays | the browser's download of the game, verified, in a worker (docs/GAME-ART.md) |
 | `src/game-art/web-download.mjs` |  | stays | the browser's download of the game, verified, in a worker (docs/GAME-ART.md) |
+| `src/game-art/web-shapes.mjs` |  | stays | the browser's read of the mob shapes from GitHub's tree of a release, verified by git hashes, in a worker (docs/GAME-ART.md) |
 | `src/game-art/web-store.mjs` |  | stays | the browser's game-art store on IndexedDB, the desktop store's contract (docs/GAME-ART.md) |
 | `src/library-files.mjs` |  | stays | file, storage and network services |
 | `src/native-files.mjs` |  | stays | file, storage and network services |

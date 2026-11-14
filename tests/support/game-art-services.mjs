@@ -38,10 +38,10 @@ const SKIN_HASH = 'a'.repeat(64), SLIM_HASH = 'b'.repeat(64);
  * archive instead of made-up ones (a test's own archive, to unpack what it downloads). As on the real hosts, a page
  * may read every answer except GitHub's release download, so a browser test can download from the stand-in too.
  */
-export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize = 200 * 1024, client: clientBytes = null } = {}) {
-  const client = clientBytes ? Buffer.from(clientBytes) : madeBytes(clientSize, 7), shapes = madeBytes(shapesSize, 11), other = madeBytes(client.length, 13);
+export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize = 200 * 1024, client: clientBytes = null, shapes: shapesBytes = null } = {}) {
+  const client = clientBytes ? Buffer.from(clientBytes) : madeBytes(clientSize, 7), shapes = shapesBytes ? Buffer.from(shapesBytes) : madeBytes(shapesSize, 11), other = madeBytes(client.length, 13);
   const skin = madeSkin(64), slimSkin = madeSkin(64);
-  const tag = 'v9.8.7.6', assetName = `bedrock-samples-${tag}-min.zip`;
+  const tag = 'v9.8.7.6', assetName = `bedrock-samples-${tag}-full.zip`;
   const description = (id, bytes, sha1 = sha('sha1', bytes)) => Buffer.from(JSON.stringify({
     id, type: 'release', mainClass: 'net.minecraft.client.main.Main', releaseTime: '2030-01-02T03:04:05+00:00',
     downloads: { client: { sha1, size: bytes.length, url: `https://piston-data.mojang.com/v1/objects/${sha1}/client.jar` } },
@@ -97,7 +97,7 @@ export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize
     if (host === 'api.github.com' && route === '/repos/Mojang/bedrock-samples/releases/latest') {
       if (state.githubApi === 'limited') return send(response, 403, Buffer.from('{"message":"API rate limit exceeded"}'));
       return json(response, { tag_name: tag, assets: [
-        { name: `bedrock-samples-${tag}-full.zip`, size: 9e8, digest: `sha256:${'d'.repeat(64)}` },
+        { name: `bedrock-samples-${tag}-min.zip`, size: 1e6, digest: `sha256:${'d'.repeat(64)}` },
         { name: assetName, size: shapes.length, digest: `sha256:${sha('sha256', shapes)}` },
       ] });
     }

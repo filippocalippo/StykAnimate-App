@@ -41,12 +41,18 @@ const failsWith = (promise, code) => assert.rejects(promise, error => {
 });
 const GAME = javaGame(), PACK = javaPack();
 
-/** A browser platform whose download hands over `GAME` as the game's servers would, counting its calls. */
-function testPlatform({store = new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null}), download} = {}) {
+/** A browser platform whose download hands over `GAME` as the game's servers would, counting its calls, and the mob
+ * shapes as `shapes` (bytes of an archive the test made; without them GitHub cannot be reached). */
+function testPlatform({store = new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null}), download, shapes = null} = {}) {
   const downloads = [];
   const platform = webPlatform({store, download: download ?? (async (request, {signal, onProgress}) => {
-    downloads.push(request);
     signal?.throwIfAborted();
+    if (request.what === 'shapes') {
+      if (!shapes) throw Object.assign(new Error('Could not reach api.github.com.'), {code: 'failed'});
+      if (request.have === 'v-test') return {skipped: true, version: 'v-test'};
+      return {bytes: shapes.slice().buffer, size: shapes.length, sha256: sha256(shapes), version: 'v-test'};
+    }
+    downloads.push(request);
     onProgress({phase: 'downloading', done: GAME.length, total: GAME.length});
     return {bytes: GAME.slice().buffer, size: GAME.length, sha256: sha256(GAME), version: request.version ?? 'test-1', type: 'release'};
   })});
@@ -71,8 +77,9 @@ test('the game connects from a download, lists its catalogue and gives its pictu
   assert.deepEqual(status.packs.map(p => p.id), [pack.id]);
   assert.equal(status.bytes, pack.bytes.total);
   assert.deepEqual(status.limits, {total: LIMITS.total, pack: LIMITS.pack});
-  assert.deepEqual(status.can, {installed: false, download: {client: true, shapes: false}, skinByName: false, reveal: false, shapes: false});
-  assert.deepEqual(await service.sources(), [{type: 'download', what: 'client'}, {type: 'file', accept: ['.zip', '.mcpack', '.jar']}]);
+  assert.deepEqual(status.can, {installed: false, download: {client: true, shapes: true}, skinByName: false, reveal: false, shapes: true});
+  assert.deepEqual(status.mobs, {connected: false, pack: null, version: null, count: 0, current: false});
+  assert.deepEqual(await service.sources(), [{type: 'download', what: 'client'}, {type: 'download', what: 'shapes'}, {type: 'file', accept: ['.zip', '.mcpack', '.jar']}]);
 
   const view = await service.catalogue();
   assert.equal(view, await service.catalogue(), 'the merged view is kept until the store changes');
@@ -231,13 +238,13 @@ test('on the desktop the service reads through the bridge in chunks and stops th
     skinByName: async name => ({name, slim: false}),
   };
   const service = createGameArtService({platform: desktopPlatform(bridge), runJob: inPlace()});
-  assert.deepEqual((await service.sources()).map(s => s.type + (s.version ?? s.what ?? '')), ['installedtest-1', 'downloadclient', 'file']);
-  const pack = await service.connect({type: 'installed', version: 'test-1'});
+  assert.deepEqual((await service.sources()).map(s => s.type + (s.version ?? s.what ?? '')), ['installedtest-1', 'downloadclient', 'downloadshapes', 'file']);
+  const pack = await service.connect({type: 'installed', version: 'test-1'}, {mobs: false});
   assert.deepEqual({kind: pack.kind, origin: pack.origin, label: pack.label}, {kind: 'game', origin: 'installed', label: 'test-1'});
   assert.equal(await service.connect({type: 'file'}), null, 'a closed dialog connects nothing');
   assert.deepEqual(await service.skinByName('BlockBuilder'), {name: 'BlockBuilder', slim: false});
 
-  const controller = new AbortController(), running = service.connect({type: 'download', what: 'client'}, {signal: controller.signal, onProgress: ({phase, done}) => { if (phase === 'source' && done >= 8192) controller.abort(); }});
+  const controller = new AbortController(), running = service.connect({type: 'download', what: 'client'}, {mobs: false, signal: controller.signal, onProgress: ({phase, done}) => { if (phase === 'source' && done >= 8192) controller.abort(); }});
   await failsWith(running, 'cancelled');
   assert.equal(cancelled.length, 1, 'the read was ended');
   assert.equal((await service.status()).packs.length, 1);

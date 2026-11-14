@@ -387,7 +387,7 @@ function registerIpc() {
   gameArt = new GameArtStore(gameArtRoot);
   gameArtSources = new GameArtSources({ downloads: path.join(gameArtRoot, 'downloads'), services: process.env.STYK_GAME_ART_SERVICES,
     gameDirs: defaultGameDirs({ appData: app.getPath('appData'), home: os.homedir(), override: process.env.STYK_GAME_INSTALL_DIR }) });
-  for (const [channel, method] of [['status', 'gameArtStatus'], ['write-begin', 'beginPackWrite'], ['write', 'writePackEntry'], ['write-finish', 'finishPackWrite'],
+  for (const [channel, method] of [['status', 'gameArtStatus'], ['write-begin', 'beginPackWrite'], ['write', 'writePackEntry'], ['write-batch', 'writePackEntries'], ['write-finish', 'finishPackWrite'],
     ['write-cancel', 'cancelPackWrite'], ['read', 'readGameArt'], ['order', 'setPackOrder'], ['remove', 'removePack']])
     handle(`styk:game-art-${channel}`, (event, ...args) => { trusted(event); return gameArt[method](...args); });
   for (const [channel, method] of [['installed', 'findInstalledGame'], ['game-read', 'beginGameRead'], ['download', 'beginDownload'], ['skin', 'skinByName'],

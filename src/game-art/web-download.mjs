@@ -7,15 +7,15 @@ import {gameArtError} from './catalog.mjs';
  * after its size and SHA-1 match what the version's description states. It runs in a worker
  * (web-download-worker.mjs); `runWebDownload` starts one from the page.
  *
- * The mob shapes archive is not downloaded here: GitHub serves release files from a host that does not let a web
- * page read them (no CORS header), so only the desktop app can fetch it. */
+ * The mob shapes come another way: GitHub serves release files from a host that does not let a web page read them
+ * (no CORS header), so web-shapes.mjs reads the files of the release's tree, through the same `Downloader`. */
 export const WEB_HOSTS = Object.freeze({meta: 'piston-meta.mojang.com', data: 'piston-data.mojang.com'});
 const MiB = 1024 * 1024;
 export const WEB_DOWNLOAD_LIMITS = Object.freeze({manifest: 4 * MiB, version: 2 * MiB, client: 128 * MiB});
 const TIMEOUTS = Object.freeze({answer: 20000, silence: 30000});
 const SHA1 = /^[a-f0-9]{40}$/;
 
-const fail = (key, params = {}) => messageError(new Error(''), `desktop.gameArtSources.errors.${key}`, params);
+export const fail = (key, params = {}) => messageError(new Error(''), `desktop.gameArtSources.errors.${key}`, params);
 const hex = buffer => [...new Uint8Array(buffer)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 
 /** Tests may serve every host from one loopback server (`<origin>/<host>/<path>`), as on the desktop; nothing else. */
@@ -34,7 +34,8 @@ function serviceUrl(value, host) {
   return url.protocol === 'https:' && !url.username && !url.password && !url.port && url.hostname === host ? url : null;
 }
 
-class Downloader {
+/** GET requests with the care described above, bounded and cancellable (`signal`); one per download. */
+export class Downloader {
   constructor({fetcher = globalThis.fetch.bind(globalThis), services = null, signal, timeouts = {}, limits = {}, onProgress = () => {}} = {}) {
     this.fetcher = fetcher; this.services = servicesFrom(services); this.signal = signal; this.onProgress = onProgress;
     this.timeouts = {...TIMEOUTS, ...timeouts}; this.limits = {...WEB_DOWNLOAD_LIMITS, ...limits};
@@ -55,11 +56,19 @@ class Downloader {
       // A redirect is refused: these hosts answer directly. No credentials and no referrer leave the page.
       try { response = await this.fetcher(this.address(url), {redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal}); }
       catch { throw this.signal?.aborted ? gameArtError('cancelled') : stalled ? fail('theDownloadStoppedReceivingData') : fail('couldNotReach', {host}); }
-      if (response.status !== 200) { await response.body?.cancel().catch(() => {}); throw fail('theServiceDidNotAnswerAsExpected', {host}); }
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => {});
+        // GitHub's API answers a page that has asked too often with when it may ask again.
+        if ((response.status === 403 || response.status === 429) && (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')))
+          throw fail('gitHubAsksToWait');
+        throw fail('theServiceDidNotAnswerAsExpected', {host});
+      }
+      // A declared length counts the bytes as sent, which may be compressed (GitHub's API is): it can refuse an answer
+      // early, never size one. What arrives is bounded by `size` or `limit` as it is read.
       const declared = Number(response.headers.get('content-length'));
-      if (declared > limit || (size !== null && declared && declared !== size)) { await response.body?.cancel().catch(() => {}); throw fail('theServiceSentMoreThanExpected', {host}); }
+      if (declared > limit || (size !== null && declared > size)) { await response.body?.cancel().catch(() => {}); throw fail('theServiceSentMoreThanExpected', {host}); }
       // A known length is read straight into its place; an unknown one in parts, joined once at the end.
-      const known = size ?? (declared || null), most = known ?? limit;
+      const known = size, most = known ?? limit;
       const into = known ? new Uint8Array(known) : null, parts = into ? null : [], reader = response.body.getReader();
       let received = 0;
       try {
@@ -122,8 +131,9 @@ async function fetchClient(version, options) {
 
 const CANCEL_GRACE_MS = 2000;
 
-/** Runs `downloadClient` in a new worker, which ends with the download. The archive's bytes are moved to the page.
- * Aborting `signal` stops the download; a worker that does not stop within two seconds is ended. */
+/** Runs a download in a new worker, which ends with it: `{what: 'client', version?}` (`downloadClient`) or
+ * `{what: 'shapes', have?}` (web-shapes.mjs). The archive's bytes are moved to the page. Aborting `signal` stops
+ * the download; a worker that does not stop within two seconds is ended. */
 export function runWebDownload(request, {signal, onProgress = () => {}} = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(gameArtError('cancelled')); return; }

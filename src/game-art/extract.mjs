@@ -6,6 +6,7 @@ import {JAVA_MARKER, describeJava, readJavaAssets} from './java-assets.mjs';
 import {BEDROCK_MARKERS, describeBedrock, readBedrockPack} from './bedrock-pack.mjs';
 import {buildAtlas} from './atlas.mjs';
 import {blobSha256, sha256Hex} from './sha256.mjs';
+import {MOBS_READER, readMobArchive} from './mobs.mjs';
 
 /** One extraction job: an archive a person owns in, the catalogue and its pictures out (docs/GAME-ART.md). Pure
  * apart from the picture decoder it is given, so the worker runs it with the browser's decoder and the unit tests
@@ -26,13 +27,14 @@ const WHOLE_READ_BYTES = 64 * 1024 * 1024;
 const TOO_LARGE = new Set(['ZIP_SIZE', 'ZIP_COUNT', 'ZIP_ENTRY_LIMIT', 'ZIP_OUTPUT_LIMIT']);
 
 /**
- * Where mob shapes join a job (docs/GAME-ART.md, "The service"). A job that expects `shapes` (the mob shapes
- * archive) calls this reader with the opened archive; it returns `{shapes: [{id, model}], entries?: [Entry]}`, each
- * shape a JSON-safe box model that the store keeps as `geo/<id>.json`, and may add the pictures its entries name to
- * `pictures`. The shapes reader (src/game-art/shapes.mjs) is not joined yet: until it is, no shapes are read and
- * `readsShapes` in extract-client.mjs says so. Tests pass a reader of their own as `context.readShapes`.
+ * Where mob shapes join a job (docs/GAME-ART.md, "Characters"). A job that expects `shapes` (the mob shapes
+ * archive) calls this reader with the opened archive; it returns `{shapes: [{id, model}], looks?: [{id, data}],
+ * entries?: [Entry], problems?}`: each shape a JSON-safe box model that the store keeps as `geo/<id>.json`, each
+ * looks file what a mob's other looks are made from, kept as `geo/<id>.json` too but not listed as a shape; the
+ * reader adds the pictures its entries and looks name to `pictures`. Tests pass a reader of their own as
+ * `context.readShapes`.
  */
-export const READ_SHAPES = null;
+export const READ_SHAPES = readMobArchive;
 
 export function extractLimits(budgets = {}) {
   const limits = {...EXTRACT_LIMITS};
@@ -143,18 +145,21 @@ async function extractShapes(archive, {decode, pictures, signal, onProgress, rea
   if (!readShapes) throw gameArtError('not-a-shapes-archive');
   onProgress({phase: 'shapes', done: 0, total: 1});
   const read = await readShapes(archive, {decode, pictures, signal, progress: onProgress});
-  const shapes = new Map();
-  for (const {id, model} of read?.shapes ?? []) if (validId(id) && model && typeof model === 'object' && !shapes.has(id)) shapes.set(id, model);
-  if (!shapes.size) throw gameArtError('not-a-shapes-archive');
+  const files = new Map(), listed = [];
+  const add = (id, value) => { if (validId(id) && value && typeof value === 'object' && !files.has(id)) { files.set(id, value); return true; } return false; };
+  for (const {id, model} of read?.shapes ?? []) if (add(id, model)) listed.push(id);
+  if (!listed.length) throw gameArtError('not-a-shapes-archive');
+  for (const {id, data} of read.looks ?? []) add(id, data);
   const entries = sortEntries(read.entries ?? []);
   const catalogue = {
     version: CATALOG_VERSION,
-    source: {edition: 'bedrock', kind: 'shapes', bytes: archive.sourceBytes, entries: archive.entries.length, sha256: await sourceHashes.get(archive)},
+    source: {edition: 'bedrock', kind: 'shapes', reader: MOBS_READER, bytes: archive.sourceBytes, entries: archive.entries.length, sha256: await sourceHashes.get(archive)},
     tints: {...DEFAULT_TINTS},
-    counts: {block: 0, item: 0, ui: 0, effect: 0, animated: 0, tinted: 0, approximate: 0, guessed: 0, shapes: shapes.size, entries: entries.length, pictures: pictures.files.size, pictureBytes: pictures.bytes},
-    entries, atlas: null, shapes: [...shapes.keys()].sort(), unplaced: [], skipped: {unsafeNames: archive.skipped}, problems: [],
+    counts: {block: 0, item: 0, ui: 0, effect: 0, mob: entries.filter(entry => entry.kind === 'mob').length, animated: 0, tinted: 0, approximate: 0, guessed: 0,
+      shapes: listed.length, entries: entries.length, pictures: pictures.files.size, pictureBytes: pictures.bytes},
+    entries, atlas: null, shapes: listed.sort(), unplaced: [], skipped: {unsafeNames: archive.skipped}, problems: read.problems ?? [],
     timings: {extract_ms: Math.round(performance.now() - started)},
   };
   onProgress({phase: 'done', done: 1, total: 1});
-  return {catalogue, pictures: pictures.files, shapes};
+  return {catalogue, pictures: pictures.files, shapes: files};
 }

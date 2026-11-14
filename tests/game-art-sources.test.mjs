@@ -142,7 +142,7 @@ test('the shapes come from the latest release through GitHub\'s one redirect, an
   // Without GitHub's API (it allows 60 requests an hour), the pinned release is asked for.
   services.state.shapesRedirect = null; services.state.githubApi = 'limited'; services.requests.length = 0;
   await assert.rejects(source.beginDownload({ kind: 'shapes' }), errors('theServiceDidNotAnswerAsExpected'));
-  assert.equal(services.requests.at(-1).route, `/Mojang/bedrock-samples/releases/download/${PINNED_SHAPES.tag}/bedrock-samples-${PINNED_SHAPES.tag}-min.zip`);
+  assert.equal(services.requests.at(-1).route, `/Mojang/bedrock-samples/releases/download/${PINNED_SHAPES.tag}/bedrock-samples-${PINNED_SHAPES.tag}-full.zip`);
 });
 
 test('the installed game is listed by version, newest release first, without paths, and read with its hash checked', async t => {
