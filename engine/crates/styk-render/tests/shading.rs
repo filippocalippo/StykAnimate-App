@@ -7,6 +7,9 @@
 #[path = "support/gpu.rs"]
 #[allow(dead_code)]
 mod gpu;
+#[path = "support/face_scene.rs"]
+#[allow(dead_code)]
+mod face_scene;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -124,6 +127,33 @@ fn draw(renderer: &mut Renderer, device: &wgpu::Device, queue: &wgpu::Queue, lis
     read_frame(device, queue, renderer.frame_texture().expect("a frame")).2
 }
 
+/// Where the runs are used (a software rasterizer: WARP, llvmpipe, lavapipe, SwiftShader), and a graphics card's Vulkan
+/// compiler beside them, each with a device and whether it is a software rasterizer. Direct3D 12's compiler on a graphics
+/// card moved one pixel of the Canvas painter by a level between the two shaders, which is why a graphics card keeps the
+/// general shader (`Renderer::set_shading_runs`).
+fn adapters() -> Vec<(String, wgpu::Device, wgpu::Queue, bool)> {
+    let backends = wgpu::Backends::all() - wgpu::Backends::BROWSER_WEBGPU;
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = backends;
+    let instance = wgpu::Instance::new(descriptor);
+    let mut chosen: Vec<wgpu::Adapter> = Vec::new();
+    for adapter in pollster::block_on(instance.enumerate_adapters(backends)) {
+        let info = adapter.get_info();
+        let vulkan_card = info.backend == wgpu::Backend::Vulkan && info.device_type != wgpu::DeviceType::Cpu;
+        if info.device_type == wgpu::DeviceType::Cpu || (vulkan_card && !chosen.iter().any(|a| a.get_info().backend == wgpu::Backend::Vulkan && a.get_info().device_type != wgpu::DeviceType::Cpu)) {
+            chosen.push(adapter);
+        }
+    }
+    chosen
+        .into_iter()
+        .filter_map(|adapter| {
+            let info = adapter.get_info();
+            let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
+            Some((format!("{:?} {} ({:?})", info.backend, info.name, info.device_type), device, queue, info.device_type == wgpu::DeviceType::Cpu))
+        })
+        .collect()
+}
+
 /// Where two frames differ first, for the message.
 fn first_difference(a: &[u8], b: &[u8]) -> String {
     let i = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(0) / 4;
@@ -159,30 +189,11 @@ fn every_run_draws_what_the_general_shader_draws() {
     assert!(lists.iter().any(|(_, list, _, _)| list.prims.iter().any(|p| p.kind & F_DEPTH != 0)), "a depth run");
     assert!(lists.iter().any(|(_, list, _, _)| list.prims.iter().any(|p| p.kind & 255 == K_IMAGE && p.kind & F_DRAWING != 0)), "a drawing tile");
 
-    // Where the runs are used (a software rasterizer: WARP, llvmpipe, lavapipe, SwiftShader), and a graphics card's Vulkan
-    // compiler beside them. Direct3D 12's compiler on a graphics card moved one pixel of the Canvas painter by a level
-    // between the two shaders, which is why a graphics card keeps the general shader (`Renderer::set_shading_runs`).
     // A software rasterizer draws the lists with smooth edges and without depth runs or additive effects, each of which
     // builds more pipelines of the general shader. Even so WARP takes about 40 s here (it compiles and draws the general
     // shader slowly), against about a second for the whole set on a graphics card's Vulkan.
-    let backends = wgpu::Backends::all() - wgpu::Backends::BROWSER_WEBGPU;
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = backends;
-    let instance = wgpu::Instance::new(descriptor);
-    let mut chosen: Vec<wgpu::Adapter> = Vec::new();
-    for adapter in pollster::block_on(instance.enumerate_adapters(backends)) {
-        let info = adapter.get_info();
-        let vulkan_card = info.backend == wgpu::Backend::Vulkan && info.device_type != wgpu::DeviceType::Cpu;
-        if info.device_type == wgpu::DeviceType::Cpu || (vulkan_card && !chosen.iter().any(|a| a.get_info().backend == wgpu::Backend::Vulkan && a.get_info().device_type != wgpu::DeviceType::Cpu)) {
-            chosen.push(adapter);
-        }
-    }
     let mut compared = Vec::new();
-    for adapter in chosen {
-        let info = adapter.get_info();
-        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())) else { continue };
-        let name = format!("{:?} {} ({:?})", info.backend, info.name, info.device_type);
-        let software = info.device_type == wgpu::DeviceType::Cpu;
+    for (name, device, queue, software) in adapters() {
         let mut repeatable = true;
         'edges: for edges in if software { &[Edges::Smooth][..] } else { &[Edges::Smooth, Edges::Crisp][..] } {
             let edges = *edges;
@@ -236,4 +247,48 @@ fn a_list_drawn_over_the_one_before_keeps_its_runs_right() {
     let mut fresh = Renderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
     let general = draw(&mut fresh, &device, &queue, &changed, WORLD, None, look, false);
     assert!(shaded == general, "{}", first_difference(&shaded, &general));
+}
+
+#[test]
+fn faces_draw_in_the_pictures_run_as_the_general_shader_draws_them() {
+    // Picture faces (styk-draw `F_FACE`) name their rectangle with a paint row, which is not a paint: they stay in the
+    // pictures' run (decision 20), and that run draws what the general shader draws, faces opaque, as an onion skin and
+    // over a background, in every look and edge mode.
+    let shape = face_scene::BOX;
+    let mut list = face_scene::scene(&shape.faces());
+    let moved = face_scene::Box3 { o: [shape.o[0] + 40.0, shape.o[1] - 12.0], ..shape };
+    list.prims.extend(face_scene::records(&moved.faces(), 0, F_TINT, 0x9900_80ff, 0));
+    list.prims.insert(0, prim(K_FILL_VIEW, 0xff_f0_e8_e0, [0.0; 4], [0.0; 4]));
+    list.background_prims = 1;
+    list.passes[0].end = list.prims.len() as u32;
+    let list = Arc::new(list);
+    let assets = face_scene::assets();
+    let picture = face_scene::picture();
+    let mut compared = Vec::new();
+    for (name, device, queue, software) in adapters() {
+        let mut repeatable = true;
+        'edges: for edges in if software { &[Edges::Smooth][..] } else { &[Edges::Smooth, Edges::Crisp][..] } {
+            let mut renderer = Renderer::with_edges(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, *edges);
+            renderer.prepare_sprites(&assets);
+            renderer.upload_images(&assets, [&picture]);
+            for look in LOOKS {
+                let general = draw(&mut renderer, &device, &queue, &list, WORLD, None, look, false);
+                if draw(&mut renderer, &device, &queue, &list, WORLD, None, look, false) != general {
+                    eprintln!("{name}: the same frame differs between two draws ({look:?}); not compared there");
+                    repeatable = false;
+                    break 'edges;
+                }
+                assert!(general.chunks_exact(4).any(|p| p[3] == 255 && p[1] == 0), "{name}, {edges:?}, {look:?}: the faces are drawn");
+                let shaded = draw(&mut renderer, &device, &queue, &list, WORLD, None, look, true);
+                assert!(shaded == general, "{name}, {edges:?}, {look:?}: {}", first_difference(&shaded, &general));
+            }
+        }
+        if repeatable {
+            compared.push(name);
+        }
+    }
+    eprintln!("compared on: {compared:?}");
+    if compared.is_empty() {
+        gpu::missing("no software rasterizer or Vulkan adapter that draws a frame the same way twice");
+    }
 }

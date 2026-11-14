@@ -181,6 +181,7 @@ const F_SMOOTH: u32 = 256u;
 const F_RING_FILL: u32 = 512u;
 const F_TINT: u32 = 2048u;
 const F_DRAWING: u32 = 4096u;
+const F_FACE: u32 = 524288u;
 const NO_PAINT: u32 = 0xffffffffu;
 const PI: f32 = 3.14159265358979;
 
@@ -1004,8 +1005,9 @@ fn shade_primitive(in: VsOut) -> vec4<f32> {
     let w = in.world;
     let aa = in.aa;
     var base = unpack(p.color);
-    // A drawing tile's `paint` names its parent tile, not a paint (styk-draw F_DRAWING).
-    if (p.paint != NO_PAINT && (p.kind & F_DRAWING) == 0u) {
+    // A drawing tile's `paint` names its parent tile and a face's its rectangle, not a paint (styk-draw
+    // `Prim::paint_record`; generated effects returned above).
+    if (p.paint != NO_PAINT && (p.kind & (F_DRAWING | F_FACE)) == 0u) {
         base = paint_at(p.paint, w);
     }
     if (is_vector(kind)) {
@@ -1119,12 +1121,12 @@ fn shade_sampled(in: VsOut, p: Prim, kind: u32, base: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
-// A picture of the document or a drawing tile (K_IMAGE), in `base`'s opacity (an onion skin's sprite: its tint).
+// A picture of the document, a face of one (F_FACE) or a drawing tile (K_IMAGE), in `base`'s opacity (an onion skin's
+// sprite: its tint).
 fn shade_image(in: VsOut, p: Prim, base: vec4<f32>) -> vec4<f32> {
     let rect = p.c;
     let size = vec2<f32>(textureDimensions(sprites).xy);
     let texel = 1.0 / size;
-    let raw = mix(rect.xy, rect.zw, in.uv);
     var tex: vec4<f32>;
     if ((p.kind & F_DRAWING) != 0u && crisp()) {
         // Crisp edges: the nearest texel of the tile, unfiltered.
@@ -1154,14 +1156,23 @@ fn shade_image(in: VsOut, p: Prim, base: vec4<f32>) -> vec4<f32> {
             tex = mix(tex, up, in.sampling);
         }
     } else {
-        // A picture of the document: from the sprite texture, or its soft copy while that is not in.
+        // A picture of the document: from the sprite texture, or its soft copy while that is not in. A face samples the
+        // rectangle its paint row names (styk-draw `F_FACE`: texels of the picture from its corner, a reversed pair
+        // mirrored), nearest, clamped inside it as a whole picture is inside its own; the picture is still found by `c`.
+        var sampled = rect;
+        if ((p.kind & F_FACE) != 0u) {
+            sampled = rect.xyxy + paint_row(p.paint) * texel.xyxy;
+        }
+        let raw = mix(sampled.xy, sampled.zw, in.uv);
+        let low = min(sampled.xy, sampled.zw);
+        let high = max(sampled.xy, sampled.zw);
         let layer = picture_layer(p.b.z, rect.xy);
         if (layer < 0) {
-            tex = soft_sample(p.b.z, rect, raw);
-        } else if ((p.kind & F_SMOOTH) != 0u && !crisp()) {
+            tex = soft_sample(p.b.z, vec4<f32>(low, high), raw);
+        } else if ((p.kind & (F_SMOOTH | F_FACE)) == F_SMOOTH && !crisp()) {
             tex = textureSampleLevel(sprites, linear_sampler, raw, layer, 0.0);
         } else {
-            let q = clamp(raw, rect.xy + texel * 0.5, rect.zw - texel * 0.5);
+            let q = clamp(raw, low + texel * 0.5, high - texel * 0.5);
             tex = textureSampleLevel(sprites, linear_sampler, texel_centre(q, size), layer, 0.0);
         }
     }

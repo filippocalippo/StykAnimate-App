@@ -21,7 +21,9 @@
 //!   `[kind, stop count, 0, 0]`, a geometry row, an extra row, then two rows per
 //!   stop: `[offset, 0, 0, 0]` and straight RGBA. [`sample_paint`] is the
 //!   reference evaluation every renderer reproduces. The same table holds the
-//!   rows of generated-effect draws ([`K_PARTICLE`], [`K_BEAM`]).
+//!   rows of generated-effect draws ([`K_PARTICLE`], [`K_BEAM`]), drawing tiles'
+//!   parents ([`F_DRAWING`]) and faces' rectangles ([`F_FACE`]):
+//!   [`Prim::paint_record`] says which records name a paint record.
 
 /// A stroked segment with round caps: `a` = (x0, y0, x1, y1), `b.x` = half width.
 pub const K_CAPSULE: u32 = 1;
@@ -35,7 +37,10 @@ pub const K_RING: u32 = 4;
 /// A filled triangle: `a` = (x0, y0, x1, y1), `b.xy` = (x2, y2).
 pub const K_TRI: u32 = 5;
 /// An image over the world quad `o + s·u + t·v`: `a` = (ox, oy, ux, uy), `b` = (vx, vy,
-/// atlas layer, drawing level), `c` = atlas uv rectangle (u0, v0, u1, v1).
+/// atlas layer, drawing level), `c` = atlas uv rectangle (u0, v0, u1, v1). `u` and `v` are
+/// free vectors (the quad is any parallelogram); renderers place corner `(s, t)` at
+/// `(o + s·u) + t·v` in `f32`, in that order. With [`F_FACE`] it draws one rectangle of the
+/// picture.
 pub const K_IMAGE: u32 = 6;
 /// Composites a child group: `a` = its world bounds, `b.x` = the bits of its id, `color`'s
 /// alpha = its opacity.
@@ -152,6 +157,39 @@ pub const F_TINT: u32 = 1 << 11;
 /// the parent in as Canvas 2D's smoothing samples its reduced levels; elsewhere one level is
 /// drawn and the row is unused.
 pub const F_DRAWING: u32 = 1 << 12;
+/// A [`K_IMAGE`] that draws one rectangle of its picture, a **face** (a side of a box part,
+/// docs/BLOCKS.md), over its quad. `c` still names the whole picture's atlas rectangle, so the
+/// picture table, residency, the soft copies and the renderers' atlas lookups are the picture's
+/// as for any image. Its `paint` is not a paint record: it is the row of [`DrawList::paints`]
+/// holding the face's rectangle `[u0, v0, u1, v1]` in texels of the picture as the atlas holds
+/// it (the picture's own size unless it was reduced to fit a page, where the encoder scales the
+/// rectangle by the same factor), from its top-left corner; [`face_rect`] gives its atlas uv
+/// rectangle. A reversed pair (`u0 > u1`, `v0 > v1`) mirrors the face along that axis. Rows are
+/// shared within a list, as other rows are.
+///
+/// A face is sampled at its nearest texel, clamped half a texel inside its rectangle, so faces
+/// cut from one picture need no gutter between them; it is never smoothed ([`F_SMOOTH`] is
+/// ignored). `color`'s alpha is its opacity and its red, green and blue are unused: a face is
+/// flat, no shading or tint of its own ([`F_TINT`] still draws an onion skin's coverage in the
+/// tint). A picture that is not in the sprite texture draws the face's part of its soft copy.
+///
+/// Two faces that meet draw no gap and no seam between them when the corners they share are
+/// the same `f32` points in both records, as [`K_IMAGE`] places them (`(o + s·u) + t·v`): the
+/// renderers then cover each sample of the shared edge by exactly one of the two (the top-left
+/// rule), and each face's samples take its own edge texel. So neighbours are written from one
+/// another: the next face's `o` is the previous face's `o + u` summed in `f32`, and a shared
+/// edge is the same vector in both (a face anchored at another corner is turned round with a
+/// reversed rectangle). Nothing is drawn twice along the edge, so translucent faces and
+/// transparent texels show no line either.
+pub const F_FACE: u32 = 1 << 19;
+
+/// The atlas uv rectangle of a [`F_FACE`] record's face: `row` (its paint row, in texels of the
+/// picture) from the corner of `c` (the picture's atlas rectangle), on atlas pages of `page`
+/// texels a side. In the order of `row`, so a mirrored face stays reversed. Exact for any face of
+/// a picture on a page of a power of two texels.
+pub fn face_rect(c: [f32; 4], row: [f32; 4], page: f32) -> [f32; 4] {
+    [c[0] + row[0] / page, c[1] + row[1] / page, c[0] + row[2] / page, c[1] + row[3] / page]
+}
 
 /// `Prim::paint` of a record drawn in its `color`.
 pub const NO_PAINT: u32 = u32::MAX;
@@ -169,6 +207,17 @@ pub struct Prim {
     pub a: [f32; 4],
     pub b: [f32; 4],
     pub c: [f32; 4],
+}
+
+impl Prim {
+    /// The paint record ([`sample_paint`]) the record is filled with, or `None` when it is drawn in its `color`. The
+    /// `paint` of a drawing tile ([`F_DRAWING`]: its parent), a face ([`F_FACE`]: its rectangle) and a generated effect
+    /// ([`K_PARTICLE`], [`K_BEAM`]: its draw's rows) names rows of another meaning.
+    pub fn paint_record(&self) -> Option<u32> {
+        let kind = self.kind & 255;
+        let rows = (kind == K_IMAGE && self.kind & (F_DRAWING | F_FACE) != 0) || kind == K_PARTICLE || kind == K_BEAM;
+        (self.paint != NO_PAINT && !rows).then_some(self.paint)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -495,6 +544,31 @@ mod tests {
         assert!(glyph.layout(8.0, GlyphMask::MAX_DIMENSION).is_some());
         assert!(glyph.layout(9.51, GlyphMask::MAX_DIMENSION).is_none());
         assert!(cases[1].0.layout(4.0, GlyphMask::MAX_DIMENSION).is_none(), "a mask wider than 4096 texels");
+    }
+
+    #[test]
+    fn only_records_filled_with_a_paint_name_a_paint_record() {
+        let prim = |kind: u32, paint: u32| Prim { kind, paint, ..Default::default() };
+        for kind in [K_TRI, K_CAPSULE, K_FILL_VIEW, K_IMAGE, K_IMAGE | F_SMOOTH | F_TINT] {
+            assert_eq!(prim(kind, 7).paint_record(), Some(7), "kind {kind}");
+            assert_eq!(prim(kind, NO_PAINT).paint_record(), None, "kind {kind}");
+        }
+        for kind in [K_IMAGE | F_DRAWING, K_IMAGE | F_FACE, K_IMAGE | F_FACE | F_TINT, K_PARTICLE, particle_kind(P_SPRITE, true), K_BEAM] {
+            assert_eq!(prim(kind, 7).paint_record(), None, "kind {kind}: its rows are not a paint");
+        }
+        // The flag is a bit of its own, beside every other flag and the particle shapes.
+        let others = F_SMOOTH | F_RING_FILL | F_CLOSED | F_TINT | F_DRAWING | F_DEPTH | F_ADD | F_GLYPH_VECTOR | 7 << 16 | 255;
+        assert_eq!(F_FACE & others, 0);
+    }
+
+    #[test]
+    fn a_face_rectangle_lies_inside_its_picture_in_its_own_order() {
+        let page = 4096.0;
+        // A 64 × 64 picture at texel (513, 1) of its page; the face 8 × 8 at (8, 8), then mirrored.
+        let c = [513.0 / page, 1.0 / page, 577.0 / page, 65.0 / page];
+        assert_eq!(face_rect(c, [8.0, 8.0, 16.0, 16.0], page), [521.0 / page, 9.0 / page, 529.0 / page, 17.0 / page]);
+        assert_eq!(face_rect(c, [16.0, 8.0, 8.0, 16.0], page), [529.0 / page, 9.0 / page, 521.0 / page, 17.0 / page]);
+        assert_eq!(face_rect(c, [0.0, 0.0, 64.0, 64.0], page), c, "the whole picture is its own rectangle");
     }
 
     #[test]
