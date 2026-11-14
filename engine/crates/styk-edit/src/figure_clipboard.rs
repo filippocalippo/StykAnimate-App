@@ -284,6 +284,10 @@ impl Editor {
         if figure.path(&["_styk", "spatialMesh"]).is_some_and(Value::truthy) {
             return Err(invalid("errors.editorSelection.copyTheWholeFigureToIncludeIts3d"));
         }
+        // A branch of a box figure would be a figure of parts without their shape.
+        if crate::box_pose::is_box_figure(&figure) {
+            return Err(invalid("errors.boxFigures.copyTheWholeBoxFigure"));
+        }
         let indices = crate::builder::branch(&figure, joint as usize, true, false).indices;
         let handles: Vec<f64> = indices.iter().filter_map(|&i| num(&segments[i], "segment_id")).collect();
         let boundary = segment.get("parent_id").cloned().unwrap_or(Value::Null);
@@ -476,6 +480,11 @@ impl Editor {
     /// one of its first definition) as new figures and definitions, centred at `position`
     /// (the canvas's centre by default); the first of them selected.
     pub(crate) fn import_figure(&mut self, document: &Value, options: &Value) -> Result<Value, EditError> {
+        self.import_figure_labelled(document, options, "Import figure")
+    }
+
+    /// [`Editor::import_figure`] as the history entry `label` (`insertBoxFigure` inserts the figure it makes this way).
+    pub(crate) fn import_figure_labelled(&mut self, document: &Value, options: &Value, label: &str) -> Result<Value, EditError> {
         let position = match options.get("position").filter(|p| p.truthy()) {
             Some(p) => {
                 let (x, y) = (p.get("x").and_then(Value::as_f64), p.get("y").and_then(Value::as_f64));
@@ -554,7 +563,7 @@ impl Editor {
         let canvas = [num(&self.report, "canvas_width").unwrap_or(f64::NAN) / 2.0, num(&self.report, "canvas_height").unwrap_or(f64::NAN) / 2.0];
         let mut operation = Obj::new();
         operation.set("newIdentities", Value::Bool(true));
-        let inserted = self.paste_figures(&clipboard, &Value::object(operation), None, 0.0, Some(position.unwrap_or(canvas)), "Import figure")?;
+        let inserted = self.paste_figures(&clipboard, &Value::object(operation), None, 0.0, Some(position.unwrap_or(canvas)), label)?;
         self.selection.uid = inserted.first().copied();
         Ok(self.object()?.map(|(_, o)| o).unwrap_or(Value::Null))
     }

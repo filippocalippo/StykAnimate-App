@@ -910,8 +910,9 @@ impl Editor {
         let geometry = |record: &Value, slots: &[usize]| self.joints_of(record, slots);
         let version = num(&self.report, "version").unwrap_or(f64::NAN);
         let mirror_origin = |figure: &Value, source: &Value, record: &mut Obj, horizontal| self.mirror_origin_support(figure, source, record, horizontal);
+        let mirror_box = |figure: &Value, object: &Value, horizontal| self.box_mirror(figure, object, horizontal);
         let bounds = |record: &Value, slots: &[usize]| self.app_bounds(record, slots);
-        let context = crate::range_plan::Context { figures, version, canvas, layer_of: &layer_of, geometry: &geometry, bounds: &bounds, mirror_origin: &mirror_origin };
+        let context = crate::range_plan::Context { figures, version, canvas, layer_of: &layer_of, geometry: &geometry, bounds: &bounds, mirror_origin: &mirror_origin, mirror_box: &mirror_box };
         crate::range_plan::plan(&context, frame, uids, operation)
     }
 
@@ -1045,8 +1046,18 @@ impl Editor {
                 let figure = figures.iter().find(|f| num(f, "figure_type_id") == num(object, "figure_type_id"));
                 let previous = figure.map(|figure| editor.origin_rotation(figure, object)).transpose()?.unwrap_or(0.0);
                 let mut record = object.as_obj().cloned().unwrap_or_default();
-                let angles: Vec<Value> = numbers(record.get("angles")).into_iter().map(|a| Value::Num(if horizontal { std::f64::consts::PI - a } else { -a })).collect();
-                record.set("angles", Value::array(angles));
+                // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
+                let boxed = match figure { Some(figure) => editor.box_mirror(figure, object, horizontal)?, None => None };
+                match &boxed {
+                    Some((angles, pose)) => {
+                        record.set("angles", angles.clone());
+                        record.set("_stykBox", pose.clone());
+                    }
+                    None => {
+                        let angles: Vec<Value> = numbers(record.get("angles")).into_iter().map(|a| Value::Num(if horizontal { std::f64::consts::PI - a } else { -a })).collect();
+                        record.set("angles", Value::array(angles));
+                    }
+                }
                 let bends: Vec<f64> = if record.get("bend_flag").is_some_and(Value::truthy) {
                     numbers(record.get("bends")).into_iter().map(|b| -b).collect()
                 } else {
@@ -1054,8 +1065,10 @@ impl Editor {
                 };
                 record.set("bends", Value::array(bends.into_iter().map(Value::Num).collect()));
                 record.set("bend_flag", Value::Num(1.0));
-                let flipped = !record.get("image_text_flags").is_some_and(Value::truthy);
-                record.set("image_text_flags", Value::Num(if flipped { 1.0 } else { 0.0 }));
+                if boxed.is_none() {
+                    let flipped = !record.get("image_text_flags").is_some_and(Value::truthy);
+                    record.set("image_text_flags", Value::Num(if flipped { 1.0 } else { 0.0 }));
+                }
                 if let Some(figure) = figure {
                     crate::origin::mirror_support(figure, &mut record, horizontal);
                     editor.reflect_origin_offset(figure, &mut record, horizontal, previous)?;

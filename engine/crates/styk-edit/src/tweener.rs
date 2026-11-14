@@ -21,7 +21,8 @@ fn invalid(key: &str) -> EditError {
 
 const MODES: [&str; 4] = ["breakdown", "neighbor", "push", "relax"];
 /// The pose fields a tween writes (`fields` in the editor).
-const FIELDS: [&str; 10] = ["root_x", "root_y", "scale", "angles", "len_flag", "lengths", "bend_flag", "bends", "_stykAnimationOrigin", "_stykSpatial"];
+/// A box figure's pose (`_stykBox`) is held between keys, so a tweened pose takes the views its angles were tweened in (docs/engine/boxes.md).
+const FIELDS: [&str; 11] = ["root_x", "root_y", "scale", "angles", "len_flag", "lengths", "bend_flag", "bends", "_stykAnimationOrigin", "_stykSpatial", "_stykBox"];
 
 /// A document of two poses with linear easing between them (`blendReport`), and the typed views to sample it.
 #[derive(Clone)]
