@@ -34,7 +34,8 @@ try {
   app = await electron.launch({ args: [root], cwd: root, timeout: 45000, env: { ...process.env, STYK_BACKGROUND_WINDOW: '1', STYK_USER_DATA_DIR: profile, STYK_LIBRARY_DIR: library,
     STYK_GAME_ART_DIR: store, STYK_GAME_INSTALL_DIR: game, STYK_GAME_ART_SERVICES: services.origin } });
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message));
-  await page.waitForFunction(() => window.styk?.ready);
+  // Startup can take over 20 s on a busy machine; that is not what this script checks.
+  await page.waitForFunction(() => window.styk?.ready, undefined, { timeout: 90000 });
   // The page's side of a read, as the unpacking worker will do it: chunks until done, then the bytes' SHA-256.
   await page.evaluate(() => {
     window.__gameArtRead = async (token, total) => {
