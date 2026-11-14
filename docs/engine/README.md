@@ -14,6 +14,7 @@ is [`../RUST-ENGINE-PORT.md`](../RUST-ENGINE-PORT.md); decisions are in
 | [rigs-ik.md](rigs-ik.md) | rig constraints and inverse kinematics |
 | [vfx.md](vfx.md) | visual effects |
 | [spatial.md](spatial.md) | 3D: spatial poses, one-sided surfaces, figure and movieclip meshes, depth runs |
+| [boxes.md](boxes.md) | box figures ([BLOCKS.md](../BLOCKS.md)): what a figure, a part and a pose store, the typed views, what is left out, the limits |
 | [rendering.md](rendering.md) | the draw-list format, GPU renderer, CPU rasterizer, the stage, thumbnails, library previews, the camera monitor, exports |
 | [threading.md](threading.md) | WebAssembly, workers, scheduling, budgets |
 | [memory.md](memory.md) | the shared memory: what fills it, what is bounded, what is refused when it is full |

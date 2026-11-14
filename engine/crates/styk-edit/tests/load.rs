@@ -119,3 +119,41 @@ fn repository_documents_load_as_the_editor_loads_them() {
 fn synthetic_documents_load_as_the_editor_loads_them() {
     run(fixtures("cases.json"), |case| case.get("name").and_then(Value::as_str).unwrap().to_string(), |case| case.get("input").unwrap().clone());
 }
+
+#[path = "../../styk-eval/tests/support/boxes.rs"]
+mod box_document;
+
+/// A document with a box figure (docs/engine/boxes.md) opens with every box record as it was stored: the editor's checks
+/// accept them and mend nothing, and the engine's typed views of the opened document hold the boxes. A box record the engine
+/// cannot read does not stop a document from opening: the engine leaves that figure's boxes out and says why, and the
+/// record stays in the document for a build that can read it.
+#[test]
+fn a_document_with_box_figures_opens_with_its_box_records_as_stored() {
+    use box_document::*;
+    let tree = box_document::tree(BLANK_PNG);
+    let prepared = styk_edit::load::prepare_for_editor(tree.clone(), true).unwrap();
+    assert_eq!(prepared.repairs, 0);
+    let report = &prepared.report;
+    let same = |path: &[&str], what: &str| {
+        let (opened, stored) = (report.path(path), tree.path(path));
+        assert!(stored.is_some() && opened.is_some_and(|value| value.same_data(stored.unwrap())), "{what}");
+    };
+    same(&["figure_types"], "the figure definitions");
+    for (key, pose) in [(0, POSE_A), (1, POSE_B)] {
+        let object = report.get("keyframes").and_then(|k| k.item(key)).and_then(|k| k.get("objects").and_then(|o| o.item(0))).unwrap();
+        assert!(object.get("_stykBox").unwrap().same_data(&json::parse(pose.as_bytes()).unwrap()), "pose {key}");
+    }
+    let doc = styk_eval::from_value(report, "boxes").unwrap();
+    assert!(doc.notes.is_empty(), "{:?}", doc.notes);
+    assert!(doc.figure(FIGURE).unwrap().box_figure.is_some());
+    assert!(doc.keyframes.iter().all(|key| key.objects[0].box_pose.is_some()));
+
+    let mut later = tree.clone();
+    let header = later.make_obj().unwrap().get_mut("figure_types").unwrap().make_arr().unwrap()[0].make_obj().unwrap().get_mut("_styk").unwrap().make_obj().unwrap().get_mut("box").unwrap().make_obj().unwrap();
+    header.set("version", Value::Num(2.0));
+    let prepared = styk_edit::load::prepare_for_editor(later.clone(), true).unwrap();
+    assert_eq!(prepared.report.get("figure_types").map(json::to_string), later.get("figure_types").map(json::to_string));
+    let doc = styk_eval::from_value(&prepared.report, "boxes").unwrap();
+    assert!(doc.figure(FIGURE).unwrap().box_figure.is_none());
+    assert!(doc.notes.iter().any(|note| note.contains("version 2")), "{:?}", doc.notes);
+}

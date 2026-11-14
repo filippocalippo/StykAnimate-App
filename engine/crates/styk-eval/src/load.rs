@@ -67,6 +67,9 @@ pub struct Loader {
     tracks: HashMap<usize, (Source, Arc<SheetTrack>)>,
     /// Property channels by the address of the animation record they were built from.
     animations: HashMap<usize, (Source, Option<Arc<crate::channels::Animation>>)>,
+    /// Box parts by the address of the segment's `_stykBox` record they were read from (or why it could not be read): a
+    /// figure redefined around unchanged parts (a new name, a new picture) reads none of them again.
+    box_parts: HashMap<usize, (Source, Result<Arc<crate::boxes::Part>, String>)>,
     /// Records converted (not reused) by the last [`Loader::document`] call.
     pub converted: Converted,
 }
@@ -257,6 +260,7 @@ impl Loader {
             settled: HashMap::new(),
             vfx_clips: HashMap::new(),
             animations: HashMap::new(),
+            box_parts: HashMap::new(),
             converted: Converted::default(),
         }
     }
@@ -586,6 +590,7 @@ impl Loader {
         self.vfx_clips.retain(|_, (source, _)| source.held());
         self.animations.retain(|_, (source, _)| source.held());
         self.tracks.retain(|_, (source, _)| source.held());
+        self.box_parts.retain(|_, (source, _)| source.held());
         self.image_of.retain(|_, (payload, _)| payload.held());
         self.tile_sets.retain(|_, (payload, _)| payload.held());
         let live: std::collections::HashSet<usize> = self.figures.values().map(|(_, figure)| Arc::as_ptr(figure) as usize).collect();
@@ -670,6 +675,23 @@ impl Loader {
             }
         });
         let mesh_colors: Arc<[[u8; 3]]> = mesh.as_ref().map(|mesh| mesh.palette.as_slice().into()).unwrap_or_else(|| Arc::from(Vec::new()));
+        // Box parts are read against the figure's box record once (`styk_eval::boxes`). A figure whose box records do not
+        // make sense is drawn from its segments alone, and noted; the store keeps the records as they are.
+        let parts: Vec<Option<Result<Arc<crate::boxes::Part>, String>>> = segs.iter().map(|s| self.box_part(s.get("_stykBox").filter(|v| !v.is_null()))).collect();
+        let box_figure = match crate::boxes::compile(styk.get("box"), &parts, &segments, &plan) {
+            Ok(found) => {
+                if found.is_some() {
+                    for (segment, part) in segments.iter_mut().zip(parts) {
+                        segment.box_part = part.and_then(Result::ok);
+                    }
+                }
+                found.map(Arc::new)
+            }
+            Err(reason) => {
+                self.notes.push(format!("figure {id}: its boxes are left out: {reason}"));
+                None
+            }
+        };
         Ok(Figure {
             id,
             name: f.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
@@ -686,7 +708,21 @@ impl Loader {
             origin,
             plan,
             base: None,
+            box_figure,
         })
+    }
+
+    /// A segment's box part, read once per `_stykBox` record.
+    fn box_part(&mut self, v: Option<&Value>) -> Option<Result<Arc<crate::boxes::Part>, String>> {
+        let v = v?;
+        let read = || crate::boxes::parse_part(v).map(Arc::new);
+        let Some(address) = node_address(v) else { return Some(read()) };
+        if let Some((_, part)) = self.box_parts.get(&address) {
+            return Some(part.clone());
+        }
+        let part = read();
+        self.box_parts.insert(address, (Source::of(v), part.clone()));
+        Some(part)
     }
 
     fn segment(&mut self, s: &Value, i: usize) -> Segment {
@@ -753,6 +789,7 @@ impl Loader {
             name: s.get("name").and_then(Value::as_str).map(str::to_string),
             rig: s.get("_stykRig").and_then(crate::rig::parse).map(Arc::new),
             choice_scale: s.get("_stykPoseChoice").and_then(|choice| num(choice, "hidden")) == Some(0.0),
+            box_part: None,
         }
     }
 
@@ -862,7 +899,7 @@ impl Loader {
             if !Arc::ptr_eq(current.shape(), old.shape()) { return None; }
             // Rich conversion and overlay resolution keep their existing owner.
             if ["_stykStyle", "_sticknodesSprite", "_sticknodesShapes", "_stykMovieclip",
-                "_stykSpatial", "_stykAnimationOrigin", "color_transition"].iter().any(|key| current.contains(key))
+                "_stykSpatial", "_stykAnimationOrigin", "color_transition", "_stykBox"].iter().any(|key| current.contains(key))
                 || typed.style.is_some() || typed.sticknodes_sprite.is_some() || typed.figure_override.is_some()
             { return None; }
             let mut changed = [false; 4];
@@ -956,6 +993,18 @@ impl Loader {
             spatial: o.get("_stykSpatial").and_then(crate::spatial::parse_pose).map(Arc::new),
             sticknodes_sprite,
             origin: o.get("_stykAnimationOrigin").and_then(crate::origin::parse_pose).map(Arc::new),
+            // An unchanged record of the same figure keeps the pose read from it.
+            box_pose: previous.filter(|(raw, typed)| typed.uid == uid && typed.figure == figure && typed.box_pose.is_some()
+                && o.get("_stykBox").is_some_and(|pose| raw.get("_stykBox").is_some_and(|old| pose.same_node(old))))
+                .and_then(|(_, typed)| typed.box_pose.clone())
+                .or_else(|| match o.get("_stykBox").filter(|v| !v.is_null()).map(crate::boxes::parse_pose) {
+                    None => None,
+                    Some(Ok(pose)) => Some(Arc::new(pose)),
+                    Some(Err(reason)) => {
+                        notes.push(format!("object {uid}: its box pose is left out: {reason}"));
+                        None
+                    }
+                }),
             color_transition: o.get("color_transition").filter(|c| c.is_object()).map(|c| {
                 Arc::new(ColorTransition { from: js_uint32(num(c, "from")), to: js_uint32(num(c, "to")), t: num(c, "t").unwrap_or(f64::NAN) })
             }),

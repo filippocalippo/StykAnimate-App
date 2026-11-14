@@ -1267,7 +1267,7 @@ mod tests {
             let frame = converted_vfx_frame(&mut cache, &next, &prepared);
             assert_eq!(Arc::ptr_eq(before.objects[0].lengths.as_ref().unwrap(), frame.objects[0].lengths.as_ref().unwrap()), count == 64);
         }
-        for rich in ["_stykStyle", "_sticknodesSprite", "_sticknodesShapes", "_stykMovieclip", "_stykSpatial", "_stykAnimationOrigin", "color_transition"] {
+        for rich in ["_stykStyle", "_sticknodesSprite", "_sticknodesShapes", "_stykMovieclip", "_stykSpatial", "_stykAnimationOrigin", "color_transition", "_stykBox"] {
             let warm = replace_object(&record, 0, |object| { object.set(rich, Value::Null); });
             let mut cache = editor.eval.borrow().clone(); let before = cache.edit_frame(&warm, &prepared).unwrap();
             let next = replace_object(&warm, 0, |object| { object.set("root_y", Value::Num(-0.0)); });
