@@ -472,3 +472,35 @@ fn build_s_aids_are_settings_and_the_construction_background_starts_off() {
     assert!(!aids.snap && aids.highlight && aids.construction, "{aids:?}");
     assert_eq!(core.builder.model().construction_color, Some([255, 255, 255]), "Settings' colour, white by default");
 }
+
+#[test]
+fn a_duplicate_waits_for_the_joint_it_hangs_from() {
+    let (mut builder, mut documents) = entered();
+    let mut session = answers::Session::default();
+    builder.event(Event::Select { index: 3, toggle: false }, &mut documents, &mut session).unwrap();
+    let depth = undo_depth(&documents);
+    let outcome = builder.run(CommandId::DuplicateSegment, false, &mut documents, &mut session).unwrap();
+    assert!(!outcome.edited, "nothing is copied before its place is chosen");
+    builder.refresh(&documents);
+    assert_eq!(builder.model().placing, Some(false));
+    assert_eq!(builder.model().hint.as_ref().map(|hint| (hint.title.key.as_ref(), hint.cancel)), Some(("app.chooseAParentJoint", true)));
+    let shown = shown(10);
+    let missed = builder.pointer(Phase::Down, [480.0, 900.0], Modifiers::NONE, &shown, &mut documents, &mut session).unwrap_err();
+    assert_eq!(missed.key, "app.chooseAJointOnTheSourceFigure");
+    // Hung from the right hand (index 5).
+    let outcome = builder.pointer(Phase::Down, [480.0 + 240.0, 281.0], Modifiers::NONE, &shown, &mut documents, &mut session).unwrap();
+    assert_eq!(outcome.notice, Some(Msg::new("app.segmentDuplicated")));
+    assert_eq!((segments(&documents), undo_depth(&documents)), (11, depth + 1));
+    let copy = documents.active().unwrap().records().unwrap().path(&["figure_types"]).unwrap().item(0).unwrap().get("segments").unwrap().item(10).unwrap();
+    assert_eq!(copy.get("parent_id").and_then(Value::as_f64), Some(6.0), "the copy hangs from the joint pressed");
+    assert_eq!(documents.active().unwrap().selection().unwrap().joint, 10, "and is selected");
+    builder.refresh(&documents);
+    assert_eq!(builder.model().placing, None);
+
+    // Asked again while it waits, or Escape: no copy.
+    builder.run(CommandId::DuplicateBranch, false, &mut documents, &mut session).unwrap();
+    builder.event(Event::Cancel, &mut documents, &mut session).unwrap();
+    builder.refresh(&documents);
+    assert_eq!(builder.model().placing, None);
+    assert_eq!(segments(&documents), 11);
+}

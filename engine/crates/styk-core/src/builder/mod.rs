@@ -321,6 +321,15 @@ struct PolygonDraft {
     points: Vec<[f64; 2]>,
 }
 
+/// A duplicate waiting for the joint it hangs from (`state.duplicatePlacement`): the part (or branch) copied, by its handle.
+#[derive(Clone, Debug, PartialEq)]
+struct Placing {
+    uid: u32,
+    handle: f64,
+    branch: bool,
+    lineage: u64,
+}
+
 /// A copied appearance (`state.builderAppearance`): colour and thickness.
 #[derive(Clone, Debug, PartialEq)]
 struct Appearance {
@@ -410,6 +419,8 @@ pub struct Model {
     pub guides: rig::Guides,
     /// The open Test rig.
     pub test: Option<Arc<rig_test::Model>>,
+    /// A duplicate waits for the joint it hangs from: `Some(true)` for a whole branch.
+    pub placing: Option<bool>,
     /// The construction background the stage shows while building (`builderBackgroundColor`): the colour, when the aid is on.
     pub construction_color: Option<[u8; 3]>,
 }
@@ -445,6 +456,8 @@ pub struct Builder {
     pick: Option<rig::Picking>,
     /// The open Test rig.
     test: Option<rig_test::RigTest>,
+    /// A duplicate waiting for its parent joint.
+    placing: Option<Placing>,
     /// The construction background's colour (Settings').
     color: Option<[u8; 3]>,
     /// The figure as the last model saw it: its name, tree and the bound instance's scale.
@@ -568,7 +581,11 @@ impl Builder {
     }
     /// Whether a press on the stage is the builder's (a construction tool, a draft or a rig pick open).
     pub fn takes_pointer(&self) -> bool {
-        self.bound.is_some() && (self.tool.constructs() || self.chain.is_some() || self.polygon.is_some() || self.pick.is_some())
+        self.bound.is_some() && (self.tool.constructs() || self.chain.is_some() || self.polygon.is_some() || self.pick.is_some() || self.placing.is_some())
+    }
+    /// A rig pick or a duplicate placement waits for a press: Escape and the hint's Cancel end it.
+    pub fn waiting(&self) -> bool {
+        self.pick.is_some() || self.placing.is_some()
     }
     /// Whether a drag is under way (the stage's tool switches wait for it).
     pub fn dragging(&self) -> bool {
@@ -640,7 +657,7 @@ impl Builder {
                 if self.chain.is_some() { self.finish_chain(documents, session, &mut outcome)?; }
                 else if self.polygon.is_some() { self.finish_polygon(documents, session, &mut outcome)?; }
             }
-            Event::Cancel => { self.cancel_drafts(); self.pick = None; }
+            Event::Cancel => { self.cancel_drafts(); self.pick = None; self.placing = None; }
             Event::Rig { id, change } => {
                 if self.rig_change(&id, change, documents, session)? { outcome.edited = true; }
             }
@@ -863,6 +880,7 @@ impl Builder {
         self.gesture = None;
         self.cancel_drafts();
         self.pick = None;
+        self.placing = None;
         if self.test.take().is_some() { outcome.picture = Picture::Drop; }
         self.question = None;
         self.selected_fill = None;
@@ -958,11 +976,20 @@ impl Builder {
             }
             C::OriginSegment => { need_joint()?; edit(self, documents, session, "setOrigin", &[])?; }
             C::DuplicateSegment | C::DuplicateBranch => {
-                // Today's placement step (a copy following the pointer to a parent joint) is not built: the copy hangs
-                // from the source's own parent, as `duplicateSegment` places it by default.
+                // `beginDuplicatePlacement`: the copy waits for the joint it hangs from (the next press on the figure); asked
+                // again while it waits, it is cancelled.
+                if self.placing.take().is_some() { self.dirty(); return Ok(outcome); }
                 need_joint()?;
-                let method = if branch || id == C::DuplicateBranch { "duplicateSegmentBranch" } else { "duplicateSegment" };
-                edit(self, documents, session, method, &[object(&[])])?;
+                let uid = self.instance(documents)?;
+                let handle = self.segment_id(documents, joint as usize);
+                let lineage = documents.active().map_or(0, |document| document.lineage());
+                self.cancel_drafts();
+                self.pick = None;
+                self.tool = Tool::Rig;
+                outcome.stage_tool = Some(crate::stage::Tool::Select);
+                self.placing = Some(Placing { uid, handle, branch: branch || id == C::DuplicateBranch, lineage });
+                self.dirty();
+                return Ok(outcome);
             }
             C::SegmentOrderFront | C::SegmentOrderUp | C::SegmentOrderDown | C::SegmentOrderBack => {
                 let direction = match id { C::SegmentOrderFront => "front", C::SegmentOrderUp => "up", C::SegmentOrderDown => "down", _ => "back" };
@@ -1083,8 +1110,9 @@ impl Builder {
     }
 
     fn press(&mut self, at: [f64; 2], modifiers: Modifiers, shown: &Shown, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
-        // A rig pick answers the press before any tool.
+        // A rig pick or a placement answers the press before any tool.
         if self.pick.is_some() { return self.pick_press(at, shown, documents, session, outcome); }
+        if self.placing.is_some() { return self.place(at, modifiers, shown, documents, session, outcome); }
         let selected = documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
         let uid = shown.uid.filter(|uid| Some(*uid) == self.bound_uid());
         match self.tool {
@@ -1192,6 +1220,29 @@ impl Builder {
         self.gesture = Some(Gesture::Bend { begun: false, start: at });
         self.dirty();
         Ok(outcome)
+    }
+
+    /// A press while a duplicate waits: the joint of the source figure under it is the copy's parent (`duplicateSegment` with
+    /// `parentId`, the branch's parts with it; Ctrl, the dock's stretch on a phone, mirrors the copy), one history entry; the
+    /// copy is selected. A press beside every joint says so and keeps waiting.
+    fn place(&mut self, at: [f64; 2], modifiers: Modifiers, shown: &Shown, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        let Some(placing) = self.placing.clone() else { return Ok(()) };
+        if documents.active().map(|document| document.lineage()) != Some(placing.lineage) { self.placing = None; return Ok(()); }
+        let target = shown.uid.filter(|uid| *uid == placing.uid).and(shown.nearest(at, shown.radius(shown.reach.max(8.0)), false));
+        let Some(target) = target else { return Err(Msg::new("app.chooseAJointOnTheSourceFigure")) };
+        self.placing = None;
+        let segments = self.segments(documents);
+        let Some(source) = segments.iter().position(|segment| number(segment.get("segment_id")) == Some(placing.handle)) else { return Ok(()) };
+        let parent = if target.joint < 0 { 0.0 } else { self.segment_id(documents, target.joint as usize) };
+        self.call(documents, "select", &[Value::Num(f64::from(placing.uid)), Value::Num(source as f64), object(&[])], session)?;
+        let flip = modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
+        let added = self.call(documents, "duplicateSegment", &[object(&[("parentId", Value::Num(parent)), ("branch", Value::Bool(placing.branch)), ("flip", Value::Bool(flip))])], session)?;
+        if let Some(handle) = number(added.get("selectedHandleId")) && let Some(index) = self.segments(documents).iter().position(|segment| number(segment.get("segment_id")) == Some(handle)) {
+            self.call(documents, "select", &[Value::Num(f64::from(placing.uid)), Value::Num(index as f64), object(&[])], session)?;
+        }
+        outcome.edited = true;
+        outcome.notice = Some(Msg::new(if placing.branch { "app.branchDuplicated" } else { "app.segmentDuplicated" }));
+        Ok(())
     }
 
     /// The part whose drawn line passes within 6 screen pixels of `at` (its end joint is what a drag moves).
@@ -1343,7 +1394,7 @@ impl Builder {
     fn preview_changed(&self) -> bool {
         // The gesture's and drafts' preview is rebuilt every refresh while one is open: they move with the pointer.
         self.gesture.is_some() || self.chain.is_some() || self.polygon.is_some() || self.question.is_some() != self.model.question.is_some()
-            || self.pick.as_ref().map(|pick| pick.pick) != self.model.pick
+            || self.pick.as_ref().map(|pick| pick.pick) != self.model.pick || self.placing.as_ref().map(|placing| placing.branch) != self.model.placing
             || self.test.as_ref().map(|test| Arc::as_ptr(test.model())) != self.model.test.as_ref().map(Arc::as_ptr)
             || self.tool != self.model.tool || self.aids != self.model.aids || self.rig_mode != self.model.rig_mode || self.appearance.is_some() != self.model.can_paste
     }
@@ -1362,6 +1413,8 @@ impl Builder {
         let hint = if let Some(pick) = &self.pick {
             let (title, message) = pick.pick.hint();
             Some(Hint { icon: "link", title, message, cancel: true })
+        } else if self.placing.is_some() {
+            Some(Hint { icon: "duplicate", title: Msg::new("app.chooseAParentJoint"), message: Msg::new("app.forTheCopy"), cancel: true })
         } else { match self.tool {
             Tool::Line | Tool::Circle => {
                 let circle = self.tool == Tool::Circle;
@@ -1402,6 +1455,7 @@ impl Builder {
             guides: self.guides.clone(),
             test: self.test.as_ref().map(|test| test.model().clone()),
             construction_color: self.color.filter(|_| self.aids.construction),
+            placing: self.placing.as_ref().map(|placing| placing.branch),
         }
     }
 

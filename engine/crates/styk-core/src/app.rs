@@ -1677,7 +1677,7 @@ impl Core {
         if let Some(setting) = Self::build_setting(id) { return Some(self.build_toggle_setting(setting)); }
         // Escape closes the Test rig, then steps out of a draft or a rig pick before it reaches anything else.
         if id == CommandId::Cancel && self.builder.testing() { return Some(self.build_event(B::Test(crate::builder::rig_test::Event::Close))); }
-        if id == CommandId::Cancel && (self.builder.drafting() || self.builder.picking().is_some()) { return Some(self.build_event(B::Cancel)); }
+        if id == CommandId::Cancel && (self.builder.drafting() || self.builder.waiting()) { return Some(self.build_event(B::Cancel)); }
         if !crate::builder::handles(id) { return None; }
         let mut effects = Vec::new();
         let edits = !matches!(id, CommandId::ToggleBuilderBranch | CommandId::ToggleBuilderSnap | CommandId::BuilderHighlight | CommandId::BuilderStaticHandles | CommandId::BuilderCanvasColor | CommandId::ToolLine | CommandId::ToolCircle | CommandId::ToolPolygon | CommandId::ToolRig);
