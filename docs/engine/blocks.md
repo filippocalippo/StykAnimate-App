@@ -338,9 +338,10 @@ changes nothing; a refused gesture update leaves the gesture as it was.
 `cargo test -p styk-edit --test suite -- blocks_edit::measured --nocapture` prints, and asserts nothing about speed, editing the
 million-cell world above over twenty keys through `Session::call` (the view read, the command and the answer, as the
 interface's thread pays for them past the module's boundary). On the development machine (2026-11-14, the workspace's test
-build with optimization, other jobs running): a paint step 0.08 ms (median of 200, slowest 0.23 ms), its commit, carried into
-nineteen keys, 1.4 ms with a patch of 952 bytes; a 10,000-cell fill 5.2 ms, its undo 0.8 ms and redo 1.2 ms; a million cells
-brought in (2,098,184 bytes packed) 29 ms, its undo 0.6 ms. Against [BLOCKS.md](../BLOCKS.md): a paint step within 0.3 ms, a
+build with optimization, other jobs running; the range of two runs): a paint step 0.07 to 0.08 ms (median of 200, slowest
+0.23 to 0.29 ms), its commit, carried into nineteen keys, 1.3 to 1.4 ms with a patch of 952 bytes; a 10,000-cell fill 4.4 to
+5.2 ms, its undo 0.8 ms and redo 1.2 to 1.3 ms; a million cells brought in (2,098,184 bytes packed) 29 to 34 ms, its undo 0.5 to
+0.6 ms. Against [BLOCKS.md](../BLOCKS.md): a paint step within 0.3 ms, a
 commit within 5 ms with a patch under 2 KB, a fill or its undo within 100 ms. The engine's publication of the change and the
 stage's draw of it are not in these numbers.
 
