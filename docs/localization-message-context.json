@@ -2848,19 +2848,19 @@
   },
   "blocks.card.playerName": {
     "locations": [
-      "src/blocks/library-list.mjs:19"
+      "src/blocks/library-list.mjs:17"
     ],
     "context": "Object.freeze({key: 'character/player-name', kind: 'character', id: 'player-name', card: true, nameKey: 'blocks.card.playerName', glyph: 'search', category: 'Ch"
   },
   "blocks.card.yourSkin": {
     "locations": [
-      "src/blocks/library-list.mjs:18"
+      "src/blocks/library-list.mjs:16"
     ],
     "context": "Object.freeze({key: 'character/skin', kind: 'character', id: 'skin', card: true, nameKey: 'blocks.card.yourSkin', glyph: 'person', category: 'Characters'}),"
   },
   "blocks.cardLabel": {
     "locations": [
-      "src/blocks/library-source.mjs:325"
+      "src/blocks/library-source.mjs:327"
     ],
     "context": "setAttr(card, 'aria-label', interfaceText('blocks.cardLabel', {name, group}));"
   },
@@ -3002,26 +3002,26 @@
   "blocks.empty.connect": {
     "locations": [
       "src/blocks/blocks-settings.mjs:100",
-      "src/blocks/library-source.mjs:192"
+      "src/blocks/library-source.mjs:194"
     ],
     "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
   },
   "blocks.empty.line": {
     "locations": [
-      "src/blocks/library-source.mjs:192"
+      "src/blocks/library-source.mjs:194"
     ],
     "context": "localizedMarkup(this.stateBox, `<span class=\"blocks-empty-art\" aria-hidden=\"true\">${icon('tiles')}</span><p class=\"ui-empty-text\">${messageHTML('blocks.empty.li"
   },
   "blocks.empty.skin": {
     "locations": [
-      "src/blocks/library-source.mjs:191"
+      "src/blocks/library-source.mjs:193"
     ],
     "context": "const skin = cardKind('character').registered ? button('blocks.empty.skin', 'data-blocks-skin', 'ghost') : '';"
   },
   "blocks.gameArt": {
     "locations": [
-      "src/blocks/library-source.mjs:195",
-      "src/blocks/library-source.mjs:457"
+      "src/blocks/library-source.mjs:197",
+      "src/blocks/library-source.mjs:459"
     ],
     "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.unreadable')}</h3><p class=\"ui-empty-text\">${reason}</p><div class=\"ui-empty-ac"
   },
@@ -3033,7 +3033,7 @@
   },
   "blocks.noMatches": {
     "locations": [
-      "src/blocks/library-source.mjs:197"
+      "src/blocks/library-source.mjs:199"
     ],
     "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.noMatches')}</h3><div class=\"ui-empty-actions\">${button('userLibrary.clearSearc"
   },
@@ -3042,13 +3042,13 @@
       "src/blocks/blocks-settings.mjs:117",
       "src/blocks/game-art-dialog.mjs:76",
       "src/blocks/library-source.mjs:61",
-      "src/blocks/library-source.mjs:192"
+      "src/blocks/library-source.mjs:194"
     ],
     "context": "+ `<p class=\"blocks-fineprint blocks-settings-fineprint\" ${messageAttributes('blocks.notOfficial')}>${escapeHTML(interfaceText('blocks.notOfficial'))}</p>`;"
   },
   "blocks.origin.more": {
     "locations": [
-      "src/blocks/library-source.mjs:245"
+      "src/blocks/library-source.mjs:247"
     ],
     "context": "if (packs.length > 1) localizedText(label, 'blocks.origin.more', {label: packs[0].label, count: packs.length - 1}); else setText(label, packs[0].label);"
   },
@@ -3217,7 +3217,7 @@
   },
   "blocks.unreadable": {
     "locations": [
-      "src/blocks/library-source.mjs:195"
+      "src/blocks/library-source.mjs:197"
     ],
     "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.unreadable')}</h3><p class=\"ui-empty-text\">${reason}</p><div class=\"ui-empty-ac"
   },
@@ -32462,7 +32462,7 @@
   },
   "userLibrary.actionsFor": {
     "locations": [
-      "src/blocks/library-source.mjs:333",
+      "src/blocks/library-source.mjs:335",
       "src/user-library.mjs:367"
     ],
     "context": "if (offers) setAttr(more, 'aria-label', interfaceText('userLibrary.actionsFor', {name}));"
@@ -32495,7 +32495,7 @@
   },
   "userLibrary.all": {
     "locations": [
-      "src/blocks/library-source.mjs:163",
+      "src/blocks/library-source.mjs:165",
       "src/user-library.mjs:59"
     ],
     "context": "const options = [['all', 'userLibrary.all'], ...kinds.map(kind => [kind, SHOW_KEYS[kind]])].map(([value, key]) => {"
@@ -32541,7 +32541,7 @@
   },
   "userLibrary.clearSearch": {
     "locations": [
-      "src/blocks/library-source.mjs:197",
+      "src/blocks/library-source.mjs:199",
       "src/user-library.mjs:228"
     ],
     "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.noMatches')}</h3><div class=\"ui-empty-actions\">${button('userLibrary.clearSearc"
@@ -32698,7 +32698,7 @@
   },
   "userLibrary.libraryActions": {
     "locations": [
-      "src/blocks/library-source.mjs:453",
+      "src/blocks/library-source.mjs:455",
       "src/user-library.mjs:503"
     ],
     "context": "let label = 'userLibrary.libraryActions', items = rows;"
@@ -32717,7 +32717,7 @@
   },
   "userLibrary.libraryOptions": {
     "locations": [
-      "src/blocks/library-source.mjs:456",
+      "src/blocks/library-source.mjs:458",
       "src/user-library.mjs:59",
       "src/user-library.mjs:503"
     ],

@@ -12,6 +12,7 @@ import {CHARACTER_CARDS, characterCards, filterEntries, groupOf, kindsIn, layout
 import {Connection, progressWords, wayForward} from '../src/blocks/connection.mjs';
 import {moveInOrder, placeInOrder, normalizeTurnSteps} from '../src/blocks/blocks-settings.mjs';
 import {normalizeEditorSettings, DEFAULT_EDITOR_SETTINGS} from '../src/settings.mjs';
+import {displayName} from '../src/game-art/catalog.mjs';
 await loadLocales();
 
 const entry = (kind, id, category, extra = {}) => ({key: `${kind}/${id}`, kind, id, name: id.split('_').map(word => word[0].toUpperCase() + word.slice(1)).join(' '), category, pack: 'p1', ...extra});
@@ -66,7 +67,7 @@ test('the source lists characters, mobs, items, blocks and interface pictures, n
   assert.deepEqual(characterCards({registered: true, can: {skinByName: false}}).map(card => card.id), ['skin'], 'a player by name only where the build can');
   const cards = characterCards({registered: true, can: {skinByName: true}});
   assert.deepEqual(cards, CHARACTER_CARDS);
-  const listed = libraryEntries(catalogue, {cards});
+  const listed = libraryEntries(catalogue, {cards, nameOf: displayName});
   assert.deepEqual(listed.map(item => item.key), [
     'character/skin', 'character/player-name', 'mob/wanderer', 'item/ruby_sword', 'item/berry_pie',
     'block/glimmer_stone', 'block/amber_log', 'block/amber_planks', 'ui/heart_full',

@@ -115,6 +115,8 @@ export class BlocksLibrarySource {
     this.loading = (async () => {
       try {
         const service = this.service ??= await gameArt();
+        // Names made from ids, as the catalogue makes them; loaded with the service, after the app has started.
+        this.nameOf ??= (await import('../game-art/catalog.mjs')).displayName;
         if (!this.listening) { this.listening = true; service.on('changed', () => { this.stale = true; if (this.active) void this.load(); }); }
         this.stale = false;
         const status = await service.status();
@@ -151,7 +153,7 @@ export class BlocksLibrarySource {
   /** The entries, the Show choices and the location after a load or a new registration of a kind. */
   rebuild() {
     const cards = characterCards({registered: cardKind('character').registered, can: this.status?.can ?? {}});
-    this.entries = this.catalogue ? libraryEntries(this.catalogue, {cards}) : [];
+    this.entries = this.catalogue ? libraryEntries(this.catalogue, {cards, nameOf: this.nameOf ?? undefined}) : [];
     this.byKey = new Map(this.entries.map(entry => [entry.key, entry]));
     this.index = null; this.revision++;
     if (this.selected && !this.byKey.has(this.selected)) this.selected = null;

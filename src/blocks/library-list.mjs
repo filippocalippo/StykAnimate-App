@@ -4,8 +4,6 @@
  * rows in sight. Pure functions; the view (library-source.mjs) keeps their results while the catalogue, the filter
  * and the panel's width stay the same.
  */
-import {displayName} from '../game-art/catalog.mjs';
-
 /** The kinds in the Show select's order (after All), which is also the order of the groups. */
 export const SHOW_KINDS = Object.freeze(['character', 'mob', 'item', 'block', 'ui']);
 const KIND_RANK = Object.freeze(Object.fromEntries(SHOW_KINDS.map((kind, rank) => [kind, rank])));
@@ -25,11 +23,12 @@ export const characterCards = ({registered = false, can = {}} = {}) => registere
 /**
  * Everything the source lists, in its order: the character cards, the mobs (the merged view's shapes), then the
  * catalogue's items, blocks and interface pictures, each kind in the catalogue's own order (category, then name).
- * The crack pictures (`effect`) are not listed: the Break effect uses them.
+ * The crack pictures (`effect`) are not listed: the Break effect uses them. `nameOf(id)` names a mob (the
+ * catalogue's `displayName`, which the caller loads with the service, so the Library starts without it).
  */
-export function libraryEntries({entries = [], shapes = []} = {}, {cards = []} = {}) {
+export function libraryEntries({entries = [], shapes = []} = {}, {cards = [], nameOf = id => id} = {}) {
   const listed = [...cards];
-  for (const shape of shapes) listed.push({key: `mob/${shape.id}`, kind: 'mob', id: shape.id, name: displayName(shape.id), category: 'Mobs', pack: shape.pack});
+  for (const shape of shapes) listed.push({key: `mob/${shape.id}`, kind: 'mob', id: shape.id, name: nameOf(shape.id), category: 'Mobs', pack: shape.pack});
   for (const entry of entries) if (entry.kind in KIND_RANK && entry.kind !== 'mob' && entry.kind !== 'character') listed.push(entry);
   // A stable sort keeps the catalogue's order within a kind.
   return listed.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => (KIND_RANK[a.kind] - KIND_RANK[b.kind]) || i - j).map(([entry]) => entry);
