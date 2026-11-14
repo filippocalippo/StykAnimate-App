@@ -68,6 +68,8 @@ val LocalOverlays = staticCompositionLocalOf { Overlays() }
  */
 @Composable
 fun EditorBack(overlays: Overlays, home: () -> Unit) {
+    // A screenshot on the computer renders without an activity: nothing to go back from there.
+    if (androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current == null) return
     BackHandler(enabled = true) {
         if (!overlays.back()) home()
     }

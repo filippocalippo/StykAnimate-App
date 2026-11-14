@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
 fun GestureLabel(text: String?, at: Offset, modifier: Modifier = Modifier) {
     val colors = StykTheme.colors
     val density = LocalDensity.current
-    val state = remember { MutableTransitionState(false) }
+    val state = remember { MutableTransitionState(text != null) }
     state.targetState = text != null
     var shown by remember { mutableStateOf("") }
     if (text != null) shown = text
@@ -88,7 +88,7 @@ enum class MessageTone { INFORMATION, SUCCESS, WARNING, ERROR;
 @Composable
 fun MessageBand(text: String?, modifier: Modifier = Modifier, tone: MessageTone = MessageTone.INFORMATION, action: String? = null, onAction: (() -> Unit)? = null, onDismiss: (() -> Unit)? = null) {
     val colors = StykTheme.colors
-    val state = remember { MutableTransitionState(false) }
+    val state = remember { MutableTransitionState(text != null) }
     state.targetState = text != null
     var shown by remember { mutableStateOf("") }
     if (text != null) shown = text
@@ -141,7 +141,7 @@ enum class HintSide { ABOVE, BELOW, START, END }
 fun Hint(text: String?, at: Offset, side: HintSide, modifier: Modifier = Modifier) {
     val colors = StykTheme.colors
     val density = LocalDensity.current
-    val state = remember { MutableTransitionState(false) }
+    val state = remember { MutableTransitionState(text != null) }
     state.targetState = text != null
     var shown by remember { mutableStateOf("") }
     if (text != null) shown = text

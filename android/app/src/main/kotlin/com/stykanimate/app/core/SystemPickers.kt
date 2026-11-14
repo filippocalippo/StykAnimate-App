@@ -41,6 +41,8 @@ private class DocumentPicker : ActivityResultContract<Dialog, Uri?>() {
  */
 @Composable
 fun SystemPickers() {
+    // A screenshot on the computer renders without an activity: no picker can be shown there.
+    if (androidx.activity.compose.LocalActivityResultRegistryOwner.current == null) return
     val core = LocalCore.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

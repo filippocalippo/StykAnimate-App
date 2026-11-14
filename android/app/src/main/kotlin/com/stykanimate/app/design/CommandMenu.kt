@@ -66,7 +66,8 @@ sealed interface MenuItem {
 @Composable
 fun CommandMenu(visible: Boolean, anchor: Offset, items: List<MenuItem>, onDismiss: () -> Unit, title: String = "") {
     val colors = StykTheme.colors
-    val state = remember { MutableTransitionState(false) }
+    // Already shown when it first appears shown (a screen opening with it): no entrance then.
+    val state = remember { MutableTransitionState(visible) }
     state.targetState = visible
     val density = LocalDensity.current
     Box(Modifier.fillMaxSize()) {

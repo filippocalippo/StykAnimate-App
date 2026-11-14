@@ -194,15 +194,16 @@ fun ToolBar(vertical: Boolean) {
     }
 }
 
-/** What Undo and Redo can do now. */
+/** What Undo and Redo can do now: something to undo, something to redo (the `editor` facts), as the registry allows. */
 data class History(val undo: Boolean, val redo: Boolean)
 
-/** Whether there is something to undo and to redo. Not in the facts yet: Redo shows whenever the registry enables it. */
 @Composable
 fun rememberHistory(): History {
+    val core = LocalCore.current
+    val editor = core.editor.value
     val undo by rememberCommand("undo")
     val redo by rememberCommand("redo")
-    return History(undo.enabled, redo.enabled)
+    return History(editor.undo && undo.enabled, editor.redo && redo.enabled)
 }
 
 /** Everything over the editor: the long-press menu, the panel sheet, All tools, the hint on show. */

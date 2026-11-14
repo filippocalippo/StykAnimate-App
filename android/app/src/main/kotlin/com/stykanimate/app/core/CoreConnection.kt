@@ -17,6 +17,7 @@ import com.stykanimate.engine.StykCore
 import com.stykanimate.engine.generated.CommandState
 import com.stykanimate.engine.generated.Dialogs
 import com.stykanimate.engine.generated.Documents
+import com.stykanimate.engine.generated.Editor
 import com.stykanimate.engine.generated.Facts
 import com.stykanimate.engine.generated.Jobs
 import com.stykanimate.engine.generated.Notices
@@ -73,6 +74,9 @@ class CoreConnection private constructor() : AutoCloseable {
     /** The stage's view of the project in front: its canvas, its zoom, whether the picture is current. */
     val stage = Section(Stage.EMPTY)
 
+    /** The editor's chrome: whether Undo and Redo have something to do, the gesture label, the frame box. */
+    val editor = Section(Editor.EMPTY)
+
     private val stageEventState = mutableStateOf<StageEvent?>(null, structuralEqualityPolicy())
 
     /** The last thing that happened to the stage's graphics (a backend opened or refused, a device lost, a failure). */
@@ -121,7 +125,8 @@ class CoreConnection private constructor() : AutoCloseable {
                 notices.publish(facts.notices)
                 dialogs.publish(facts.dialogs)
                 jobs.publish(facts.jobs)
-            stage.publish(facts.stage)
+                stage.publish(facts.stage)
+                editor.publish(facts.editor)
             }
         }
     }
@@ -234,7 +239,10 @@ class CoreConnection private constructor() : AutoCloseable {
          * screenshot or an assertion that follows sees them. Not on the main thread.
          */
         fun await(timeoutMillis: Long = 10_000, until: (Facts) -> Boolean): Facts {
-            val facts = core.awaitFacts(timeoutMillis, until)
+            val facts = runCatching { core.awaitFacts(timeoutMillis, until) }.getOrElse { failure ->
+                val last = this@CoreConnection.core.facts()
+                throw AssertionError("${failure.message}: playhead ${last.playhead}, editor ${last.editor}, notices ${last.notices.notices}", failure)
+            }
             pull()
             return facts
         }

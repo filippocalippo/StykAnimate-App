@@ -141,6 +141,7 @@ androidComponents {
 val jvmLibrary = repository.resolve("engine/target/debug/" + System.mapLibraryName("styk_android"))
 tasks.withType<Test>().configureEach {
     systemProperty("styk.jvmLibrary", jvmLibrary.absolutePath)
+    systemProperty("java.library.path", jvmLibrary.parentFile.absolutePath)
     systemProperty("styk.repository", repository.absolutePath)
     systemProperty("styk.sample", sample)
     // `-Pstyk.shots=record` writes the recorded pictures the comparison reads; `compare` compares with them; otherwise the
@@ -152,4 +153,10 @@ tasks.withType<Test>().configureEach {
     // At most 3 GB of heap between Gradle and the tests on a shared machine; the core and layoutlib need about one.
     maxHeapSize = "1g"
     maxParallelForks = 1
+}
+
+// The screenshot writer receives Paparazzi's pictures as java.awt images: the JVM tests compile against the JDK as well as
+// android.jar (they run on the JDK in any case).
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name.endsWith("UnitTestKotlin") }.configureEach {
+    compilerOptions.noJdk.set(false)
 }

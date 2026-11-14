@@ -122,16 +122,19 @@ fun FramesStrip(split: Split, height: Dp) {
     }
 }
 
-/** "Frame 3" over "of 8 · 2 f": where the playhead is. Its menu comes with the timeline task. */
+/**
+ * The frame box: "Frame 3" over "of 8 · 2 f", the Simple timeline's card on show, how many there are and how long it holds
+ * (the `editor` facts). Its menu comes with the timeline task.
+ */
 @Composable
 private fun FrameBox(modifier: Modifier) {
     val core = LocalCore.current
     val colors = StykTheme.colors
-    val playhead = core.playhead.value
+    val editor = core.editor.value
     Box(modifier.padding(start = 16.dp, end = 8.dp)) {
         Column(Modifier.align(Alignment.CenterStart).padding(top = StykSize.timelineRuler / 2), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(text("native.phone.frame", "frame" to playhead.tick.toInt() + 1), style = StykType.frameTitle, color = colors.text1, maxLines = 1)
-            Text(text("native.phone.frameOf", "total" to playhead.total), style = StykType.caption.copy(fontSize = StykType.caption.fontSize * 1.1f), color = colors.text3, maxLines = 1)
+            Text(text("native.phone.frame", "frame" to editor.frame + 1), style = StykType.frameTitle, color = colors.text1, maxLines = 1)
+            Text(text("native.phone.frameOf", "frames" to editor.frames, "hold" to editor.frameEnd - editor.frameTick), style = StykType.caption.copy(fontSize = StykType.caption.fontSize * 1.1f), color = colors.text3, maxLines = 1)
         }
         StykIcon("chevron-down", Modifier.align(Alignment.CenterEnd).padding(top = StykSize.timelineRuler / 2), tint = colors.text3, size = 18.dp)
     }

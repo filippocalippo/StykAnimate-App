@@ -98,8 +98,16 @@ private fun Messages() {
     )
 }
 
-/** The label beside the fingers while the core steers a gesture. Not in the facts yet: nothing shows until it is. */
+/**
+ * The label beside the fingers while the core steers a drag (the `editor` facts: what it does and by how much, where the
+ * pointer is in the stage's points). Placed over the stage's surface, which starts under the message band upright.
+ */
 @Composable
 private fun Gesture() {
-    GestureLabel(null, Offset.Zero)
+    val core = LocalCore.current
+    val layout = LocalWindowLayout.current
+    val editor = core.editor.value
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val top = if (layout.upright) with(density) { StykSize.messageBand.toPx() } else 0f
+    GestureLabel(editor.gesture.ifEmpty { null }, Offset(editor.gestureX * density.density, editor.gestureY * density.density + top))
 }

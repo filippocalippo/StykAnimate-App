@@ -77,7 +77,8 @@ fun StykSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = StykTheme.colors
-    val state = remember { MutableTransitionState(false) }
+    // Already shown when it first appears shown (a screen opening with it): no entrance then.
+    val state = remember { MutableTransitionState(visible) }
     state.targetState = visible
     Box(Modifier.fillMaxSize()) {
         if (veil) {
