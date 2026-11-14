@@ -73,6 +73,7 @@ mod range_plan;
 mod recolor;
 mod record;
 pub mod replay;
+pub mod rig_examples;
 mod rig_behavior;
 mod rig_drag;
 mod scene_backgrounds;

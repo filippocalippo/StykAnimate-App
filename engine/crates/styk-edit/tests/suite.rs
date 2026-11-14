@@ -70,6 +70,7 @@ mod owner_calls;
 mod pose_property;
 mod recolor_opacity_only;
 mod replay;
+mod rig_examples;
 mod segment_clipboard;
 mod selection_metadata;
 mod session;

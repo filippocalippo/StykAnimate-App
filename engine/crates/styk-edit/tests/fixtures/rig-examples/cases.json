@@ -1,0 +1,198 @@
+{
+ "recordedFrom": "main 6c05f59d, Node v24.11.0",
+ "gallery": [
+  {
+   "id": "counter-rotating-gears",
+   "name": "Counter-rotating gears",
+   "description": "Turn Drive. The orange wheel counter-rotates through a -1 parent angle lock; the blue and orange pins make the relationship visible.",
+   "control": 4
+  },
+  {
+   "id": "folding-fan",
+   "name": "Folding fan",
+   "description": "Open the fan with one control. Nine ribs use fractional parent rotation multipliers; the filled leaves remain connected between them.",
+   "control": 2
+  },
+  {
+   "id": "accordion-screen-3d",
+   "name": "Accordion screen",
+   "description": "Fold four connected panels. Alternating angle locks turn adjacent panels in opposite directions; Smart Stretch projects depth while the vertical rails stay rigid.",
+   "control": 3
+  },
+  {
+   "id": "expanding-crate-3d",
+   "name": "Expanding crate",
+   "description": "Expand the width. Signed stretch retracts the depth in the opposite direction, with an impulse reset along each receding edge. Corner hardware remains rigid.",
+   "control": 2
+  },
+  {
+   "id": "perspective-conveyor-3d",
+   "name": "Perspective conveyor",
+   "description": "Move Travel to send the orange frame toward the vanishing point. Its connector slide drives negative stretch; per-corner impulse resets shrink both dimensions.",
+   "control": 3
+  },
+  {
+   "id": "solid-box-3d",
+   "name": "Box",
+   "control": 1
+  },
+  {
+   "id": "solid-cylinder-3d",
+   "name": "Cylinder",
+   "control": 1
+  },
+  {
+   "id": "solid-wedge-3d",
+   "name": "Wedge",
+   "control": 1
+  },
+  {
+   "id": "solid-pyramid-3d",
+   "name": "Pyramid",
+   "control": 1
+  },
+  {
+   "id": "solid-gem-3d",
+   "name": "Gem",
+   "control": 1
+  },
+  {
+   "id": "glass-cube-3d",
+   "name": "Glass cube",
+   "description": "Drag Turn to rotate the cube in depth. Ctrl-drag Depth to change the viewing angle. The orange bead slides along a diagonal between moving corners.",
+   "control": 1
+  },
+  {
+   "id": "wire-globe-3d",
+   "name": "Meridian globe",
+   "description": "Turn a connected globe with latitude rings, meridians and a highlighted equator. Ctrl-drag Depth to flatten or deepen the projection.",
+   "control": 1
+  },
+  {
+   "id": "double-helix-3d",
+   "name": "Double helix",
+   "description": "Rotate a DNA-style double helix. Each rung stays connected to both twisting strands; the purple midpoint marker can travel across its rung.",
+   "control": 1
+  },
+  {
+   "id": "perspective-tunnel-3d",
+   "name": "Perspective tunnel",
+   "description": "Move the vanishing-point control to reshape a corridor. Its five cross-sections attach to sliding connector joints. Slide a section to change the depth spacing.",
+   "control": 1
+  },
+  {
+   "id": "orbital-gyroscope-3d",
+   "name": "Orbital gyroscope",
+   "description": "Three independent connector hoops orbit one center. Drag each Turn control; Ctrl-drag its Depth control to tilt the ring. The highlighted spokes make each rotation visible.",
+   "control": 1
+  },
+  {
+   "id": "turbine-3d",
+   "name": "Turbine assembly",
+   "description": "Rotate eight connected blades inside a fixed cylindrical housing. Ctrl-drag Depth to change the projection. All blade faces and housing struts remain editable.",
+   "control": 1
+  }
+ ],
+ "testRigs": [
+  "sliding-carriage",
+  "articulated-piston",
+  "telescoping-panels",
+  "flexing-muscle",
+  "stretchy-mouth",
+  "nested-curve-controls"
+ ],
+ "documents": [
+  {
+   "id": "counter-rotating-gears",
+   "bytes": 115544
+  },
+  {
+   "id": "folding-fan",
+   "bytes": 40105
+  },
+  {
+   "id": "accordion-screen-3d",
+   "bytes": 25186
+  },
+  {
+   "id": "expanding-crate-3d",
+   "bytes": 14257
+  },
+  {
+   "id": "perspective-conveyor-3d",
+   "bytes": 21315
+  },
+  {
+   "id": "solid-box-3d",
+   "bytes": 13887
+  },
+  {
+   "id": "solid-cylinder-3d",
+   "bytes": 46185
+  },
+  {
+   "id": "solid-wedge-3d",
+   "bytes": 11165
+  },
+  {
+   "id": "solid-pyramid-3d",
+   "bytes": 10006
+  },
+  {
+   "id": "solid-gem-3d",
+   "bytes": 17731
+  },
+  {
+   "id": "glass-cube-3d",
+   "bytes": 12867
+  },
+  {
+   "id": "wire-globe-3d",
+   "bytes": 158204
+  },
+  {
+   "id": "double-helix-3d",
+   "bytes": 57082
+  },
+  {
+   "id": "perspective-tunnel-3d",
+   "bytes": 27719
+  },
+  {
+   "id": "orbital-gyroscope-3d",
+   "bytes": 75844
+  },
+  {
+   "id": "turbine-3d",
+   "bytes": 112998
+  },
+  {
+   "id": "sliding-carriage",
+   "bytes": 2713
+  },
+  {
+   "id": "articulated-piston",
+   "bytes": 2428
+  },
+  {
+   "id": "telescoping-panels",
+   "bytes": 3362
+  },
+  {
+   "id": "flexing-muscle",
+   "bytes": 2557
+  },
+  {
+   "id": "stretchy-mouth",
+   "bytes": 3412
+  },
+  {
+   "id": "nested-curve-controls",
+   "bytes": 3169
+  }
+ ],
+ "unknown": {
+  "id": "no-such-example",
+  "refusal": "errors.rigExamples.unknownRigExample"
+ }
+}
