@@ -379,8 +379,19 @@ function choicesOf(mob, context, domains) {
     });
     choices.push({id: name, name: humanChoice(name), kind: toggle ? 'toggle' : 'list', default: fallback, options: named});
   }
-  return [...choices, ...tintRules(mob).map(rule => ({id: rule.id, name: rule.name, kind: 'colour', default: rule.default,
-    options: rule.options.map(option => ({...option})), ...(rule.requires ? {requires: {...rule.requires}} : {})}))];
+  return [...choices, ...tintRules(mob).map(rule => {
+    const requires = rule.requires ?? (rule.texture ? wornWith(mob, context, choices, rule.texture) : null);
+    return {id: rule.id, name: rule.name, kind: 'colour', default: rule.default, options: rule.options.map(option => ({...option})), ...(requires ? {requires: {...requires}} : {})};
+  })];
+}
+/** The choice that puts a picture named for a tint on the mob (a horse's leather armour), when its default look
+ * does not wear one: what must be chosen for that colour to show. */
+function wornWith(mob, context, choices, pattern) {
+  const keys = [...mob.entity.textures].filter(([key]) => pattern.test(key)).map(([, path]) => path);
+  const wears = selection => resolveLook(mob, context, selection).layers.some(path => keys.includes(path));
+  if (wears({})) return null;
+  for (const choice of choices) for (const option of choice.options) if (option.value !== choice.default && wears({[choice.id]: option.value})) return {[choice.id]: option.value};
+  return null;
 }
 
 /** An option named after what it picks: the entity's own name for the picture (or shape) that differs between
