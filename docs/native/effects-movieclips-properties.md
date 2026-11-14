@@ -79,8 +79,8 @@ Three parts of the binding (`engine/crates/styk-android/src/schema/`), their doc
 
 | Part | Block | What crosses | What a screen sends |
 | --- | --- | --- | --- |
-| `selection` | 4 | the Properties panel: every row with its options, buttons, unit and limits; the header's rename; the scope line; the Background dialog | `EditProperty` (numbers, switches, choices, texts), `PressButton`, `ToggleSection`, `SwitchSection`, `RenameTarget`, the `Background…` messages |
+| `selection` | 4 | the Properties panel: every row with its options, buttons, unit and limits, the sections' title buttons and switch | `EditProperty` (numbers, switches, choices, texts), `ToggleSection` |
 | `effects` | 19 | the lanes under the rows of the timeline's window, cut to its frames; the Effects tab's groups; the chosen effect's values; the Add sheet's catalogue | `EffectPress`, `EffectDrag`, `EffectRelease`, `EffectCancel`, `EffectChoose`, `EffectRun`, `EffectEdit`, `EffectCatalogue`, `EffectAdd`… |
-| `movieclips` | 22 | the movieclip dialog and the scope path | the dialog's fields, `MovieclipCreate`, `MovieclipDialogCancel` (it opens with the registry's `movieclip-*` commands) |
+| `properties` | 24 | movieclips and what Properties adds: the movieclip dialog and the scope path; the Properties header's rename and scope line; the Background dialog | the movieclip dialog's fields, `MovieclipCreate`, `MovieclipDialogCancel` (it opens with the registry's `movieclip-*` commands); `PressButton`, `SwitchSection`, `RenameTarget`, the `Background…` messages |
 
 `android/styk/src/test/kotlin/com/stykanimate/engine/EffectsTest.kt` drives each of them on this computer's JVM.

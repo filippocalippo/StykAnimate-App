@@ -55,7 +55,7 @@ class EffectsTest {
 
     private fun await(core: StykCore, until: (Facts) -> Boolean): Facts = runCatching { core.testing.awaitFacts(15_000, until) }.getOrElse {
         val last = core.facts()
-        throw AssertionError("${it.message}: effects ${last.effects}, selection ${last.selection}, movieclips ${last.movieclips}, notices ${last.notices}")
+        throw AssertionError("${it.message}: effects ${last.effects}, selection ${last.selection}, properties ${last.properties}, notices ${last.notices}")
     }
 
     @Test
@@ -120,12 +120,12 @@ class EffectsTest {
             core.run("select-all")
             await(core) { it.selection.figures > 0 }
             core.run("movieclip-create")
-            val dialog = await(core) { it.movieclips.dialog.isNotEmpty() }.movieclips.dialog.single()
+            val dialog = await(core) { it.properties.dialog.isNotEmpty() }.properties.dialog.single()
             assertEquals(1, dialog.mode)
             assertTrue("today's defaults can be made at once", dialog.canCreate)
             core.send { movieclipName("Wave") }
             core.send { movieclipCreate() }
-            val made = await(core) { it.movieclips.dialog.isEmpty() && it.selection.kind == "figure" && it.selection.name == "Wave" }
+            val made = await(core) { it.properties.dialog.isEmpty() && it.selection.kind == "figure" && it.selection.name == "Wave" }
             assertTrue(made.selection.sections.any { it.id == "extend" })
         }
     }
@@ -156,11 +156,11 @@ class EffectsTest {
             }
             // The Background dialog: open, choose White, use it.
             core.run("background-style")
-            val dialog = await(core) { it.selection.background.isNotEmpty() }.selection.background.single()
+            val dialog = await(core) { it.properties.background.isNotEmpty() }.properties.background.single()
             assertEquals("White", dialog.choices.first().name)
             core.send { backgroundChoose(0) }
             core.send { backgroundUse() }
-            await(core) { it.selection.background.isEmpty() }
+            await(core) { it.properties.background.isEmpty() }
             assertFalse("no failure was told", core.facts().notices.toString().contains("not wired"))
         }
     }

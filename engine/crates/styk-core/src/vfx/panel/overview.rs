@@ -5,8 +5,8 @@
 //! The effects panel itself lists the effects of one target (the selection, its figure, its connected group or the
 //! scene). The overview lists every effect clip of the document grouped by where it sits: the picture's first, then
 //! each layer's with the figure (or the figure's joint) it is on. It is made on the core's thread from the document's
-//! records when the revision or the choice changes (once more when the frame on show that names the figures is ready),
-//! never per frame of playback; its cost is one pass over the clips.
+//! records when the revision or the choice changes, never per frame of playback; its cost is one pass over the clips,
+//! and a figure's name is looked up in the frame on show, then in the document's frames until every one is found.
 
 use super::*;
 use crate::i18n::Label;
@@ -77,8 +77,6 @@ pub(crate) struct OverviewKey {
     document: DocumentId,
     lineage: u64,
     revision: u64,
-    /// The frame on show was ready (it names the figures): made again once it is.
-    named: bool,
     selected: Option<Id>,
     focus: Option<styk_edit::FocusLock>,
     locale: String,
@@ -185,7 +183,6 @@ impl Panel {
             document: document.id(),
             lineage: document.lineage(),
             revision: view.revision,
-            named: document.frame_records_ready().is_some(),
             selected: self.selected_clip(),
             focus: view.focus_lock.cloned(),
             locale: self.state.locale.clone(),
@@ -220,14 +217,44 @@ fn clip_row(report: &Value, clip: &str, tick: f64, focus: Option<&styk_edit::Foc
     })
 }
 
+/// The figure type of every figure a clip is on: from the frame on show, then from the document's keyframes and a layer
+/// sheet's frames, stopping as soon as each one is known (the frame on show may not be ready, a figure may be off it).
+fn figure_types(report: &Value, frame: &Value, clips: &[Value]) -> std::collections::HashMap<u32, f64> {
+    let mut wanted: std::collections::HashSet<u32> = clips.iter().filter_map(|clip| clip.get("target").and_then(target_of)).filter_map(|target| match target {
+        Target::Scene => None,
+        Target::Figure(uid) | Target::Segment { uid, .. } => Some(uid),
+    }).collect();
+    let mut found = std::collections::HashMap::new();
+    fn look(frame: &Value, wanted: &mut std::collections::HashSet<u32>, found: &mut std::collections::HashMap<u32, f64>) {
+        for object in list(frame.get("objects").unwrap_or(&Value::Null)) {
+            let uid = num(&object, "unique_id", -1.);
+            if uid < 0. { continue; }
+            let uid = uid as u32;
+            if wanted.remove(&uid) && let Some(kind) = object.get("figure_type_id").and_then(Value::as_f64) { found.insert(uid, kind); }
+        }
+    };
+    look(frame, &mut wanted, &mut found);
+    for keyframe in list(report.get("keyframes").unwrap_or(&Value::Null)) {
+        if wanted.is_empty() { return found; }
+        look(&keyframe, &mut wanted, &mut found);
+    }
+    if let Some(sources) = report.path(&["_styk", "frameSources"]).and_then(Value::as_obj) {
+        for (_, source) in sources.iter() {
+            if wanted.is_empty() { break; }
+            look(source, &mut wanted, &mut found);
+        }
+    }
+    found
+}
+
 fn make_overview(report: &Value, frame: &Value, key: &OverviewKey, focus: Option<&styk_edit::FocusLock>) -> Overview {
     let clips = list(report.path(&["_styk", "vfxClips", "clips"]).unwrap_or(&Value::Null));
     let layers = report.path(&["_styk", "layers"]);
-    let objects = list(frame.get("objects").unwrap_or(&Value::Null));
     let figures = list(report.get("figure_types").unwrap_or(&Value::Null));
+    let types = figure_types(report, frame, &clips);
     let figure_name = |uid: u32| -> Label {
-        objects.iter().find(|o| num(o, "unique_id", -1.) == f64::from(uid))
-            .and_then(|o| figures.iter().find(|f| f.get("figure_type_id") == o.get("figure_type_id")))
+        types.get(&uid)
+            .and_then(|kind| figures.iter().find(|f| f.get("figure_type_id").and_then(Value::as_f64) == Some(*kind)))
             .map(|f| text(f, "name")).filter(|name| !name.is_empty()).map(Label::plain)
             .unwrap_or_else(|| Label::key("vfxInspector.figure"))
     };

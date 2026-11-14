@@ -160,7 +160,7 @@ activity), the `testing` waits, and any loop that polls `facts()` waiting for a 
 
 `facts()` returns a `Facts`: every section of the core as an immutable Kotlin value (data classes, generated), each section a
 property (`registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `effects`,
-`movieclips`, and the parts other areas add). A section that
+`properties`, and the parts other areas add). A section that
 did not change since the previous `Facts` is **the same object**, so a screen compares by reference and skips its work:
 
 ```kotlin

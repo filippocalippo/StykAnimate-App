@@ -6,7 +6,7 @@ use super::{f, Part, Record};
 pub const PART: Part = Part {
     name: "selection",
     block: 4,
-    doc: "What is selected and what the Properties panel shows for it; editing a property, its buttons, renaming, the Background dialog.",
+    doc: "What is selected and what the Properties panel shows for it; editing a property.",
     section: Some("Selection"),
     records: &[
         Record {
@@ -20,12 +20,7 @@ pub const PART: Part = Part {
                 f("kind_label", Str, "That, in words (\"Figure\")."),
                 f("name", Str, "The target's name."),
                 f("pending", Bool, "The panel waits for facts of this selection."),
-                f("sections", List("PropertySection"), ""),
-                f("rename", Bool, "The name renames in place (`RenameTarget`): a figure, a layer, a movieclip."),
-                f("rename_limit", U32, "The longest name it takes, or 0 for no limit."),
-                f("scope", Str, "The scope line under the header (\"Editing frames 22–28\"), or empty; `scope_stop` ends it."),
-                f("scope_stop", Str, "The registry command of the scope line's Stop, or empty."),
-                f("background", List("BackgroundDialog"), "The Background dialog (`background-style`) while it is open: none or one."),
+                f("sections", List("PropertySection"), "The header's rename and scope line and the Background dialog are the `properties` part's."),
             ],
         },
         Record {
@@ -36,8 +31,8 @@ pub const PART: Part = Part {
                 f("title", Str, "Empty for the untitled core section."),
                 f("open", Bool, "Its body shows."),
                 f("rows", List("PropertyRow"), ""),
-                f("actions", List("PropertyButton"), "Its title's buttons (`PressButton` with row 4294967295)."),
-                f("switch", List("PropertyRow"), "Its title's switch (none or one, kind 4): `SwitchSection`."),
+                f("actions", List("PropertyButton"), "Its title's buttons (the `properties` part's `PressButton`, row 4294967295)."),
+                f("switch", List("PropertyRow"), "Its title's switch (none or one, kind 4): the `properties` part's `SwitchSection`."),
             ],
         },
         Record {
@@ -59,7 +54,7 @@ pub const PART: Part = Part {
                 f("pending", Bool, "Its value is still being made: shown empty, not editable yet."),
                 f("color", I32, "A colour row's colour (0xRRGGBB, a gradient's first stop), or -1."),
                 f("options", List("PropertyOption"), "A select's or a segmented row's options: `EditProperty` commits one by its value."),
-                f("buttons", List("PropertyButton"), "Its buttons: an actions row's, a stepper's down and up, a pager's previous and next, an item's pick, a group's, the swatches; `PressButton` by place."),
+                f("buttons", List("PropertyButton"), "Its buttons: an actions row's, a stepper's down and up, a pager's previous and next, an item's pick, a group's, the swatches; the `properties` part's `PressButton` by place."),
             ],
         },
         Record { name: "PropertyOption", doc: "", fields: &[f("value", Str, ""), f("label", Str, ""), f("enabled", Bool, "")] },
@@ -77,25 +72,6 @@ pub const PART: Part = Part {
             ],
         },
         Record {
-            name: "BackgroundDialog",
-            doc: "The Background dialog: the document's backgrounds (searched), the chosen one's name, its fill and what the person \
-                  can do: Use selected, Rename, Apply fill.",
-            fields: &[
-                f("query", Str, ""),
-                f("choices", List("BackgroundChoice"), "White first, then the backgrounds the search keeps (the chosen one always)."),
-                f("chosen", U32, "The chosen background's id (0 White)."),
-                f("name", Str, "The name field."),
-                f("can_rename", Bool, ""),
-                f("fill", U8, "1 an image, 2 solid, 3 linear gradient, 4 radial gradient."),
-                f("can_apply", Bool, "Apply fill can be pressed (not for an image)."),
-                f("angle", F64, "The fill's angle in degrees (a linear gradient)."),
-                f("stops", List("PaintStop"), "The fill's colours for its swatch: one for a solid fill."),
-                f("error", Str, "Why the last action was refused, or empty."),
-            ],
-        },
-        Record { name: "BackgroundChoice", doc: "", fields: &[f("id", U32, ""), f("name", Str, ""), f("chosen", Bool, "")] },
-        Record { name: "PaintStop", doc: "", fields: &[f("offset", F64, "0 to 1."), f("color", U32, "0xRRGGBB."), f("opacity", F64, "0 to 1.")] },
-        Record {
             name: "EditProperty",
             doc: "Edits a row of the Properties panel: a number dragged or typed (phase 0 begin, 1 preview, 2 commit, 3 cancel), \
                   a switch (`on`), a select's or a segmented row's option (phase 2, its value as `text`), a text row (phases as a \
@@ -110,37 +86,6 @@ pub const PART: Part = Part {
             ],
         },
         Record { name: "ToggleSection", doc: "Opens or closes a section of the Properties panel (remembered per kind, across restarts).", fields: &[f("section", Str, "")] },
-        Record {
-            name: "PressButton",
-            doc: "Presses a button: of row `row` of the section (its place in `PropertyRow.buttons`), or of the section's title (row 4294967295).",
-            fields: &[f("section", Str, ""), f("row", U32, ""), f("button", U32, "")],
-        },
-        Record { name: "SwitchSection", doc: "Turns a section's title switch on or off.", fields: &[f("section", Str, ""), f("on", Bool, "")] },
-        Record {
-            name: "RenameTarget",
-            doc: "Renames the target in place: phase 0 begin, 1 the text typed, 2 commit (a blank or unchanged name keeps the old), 3 cancel.",
-            fields: &[f("phase", U8, ""), f("text", Str, "")],
-        },
-        Record { name: "BackgroundSearch", doc: "", fields: &[f("text", Str, "")] },
-        Record { name: "BackgroundChoose", doc: "", fields: &[f("id", U32, "")] },
-        Record { name: "BackgroundName", doc: "", fields: &[f("text", Str, "")] },
-        Record { name: "BackgroundRename", doc: "Renames the chosen background to the name typed, one undo step; the dialog stays.", fields: &[] },
-        Record { name: "BackgroundUse", doc: "The chosen background on the scene's frames, one undo step; the dialog closes.", fields: &[] },
-        Record { name: "BackgroundApply", doc: "A new background from the fill, one undo step; the dialog closes.", fields: &[] },
-        Record { name: "BackgroundClose", doc: "", fields: &[] },
     ],
-    messages: &[
-        "EditProperty",
-        "ToggleSection",
-        "PressButton",
-        "SwitchSection",
-        "RenameTarget",
-        "BackgroundSearch",
-        "BackgroundChoose",
-        "BackgroundName",
-        "BackgroundRename",
-        "BackgroundUse",
-        "BackgroundApply",
-        "BackgroundClose",
-    ],
+    messages: &["EditProperty", "ToggleSection"],
 };

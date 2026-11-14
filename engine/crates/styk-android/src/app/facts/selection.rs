@@ -1,5 +1,5 @@
 //! The `selection` section: what is selected and the Properties panel's sections, their rows flattened with their options
-//! and buttons, and the Background dialog while it is open.
+//! and buttons (the header's rename and scope line and the Background dialog are the `properties` section's).
 
 use std::sync::Arc;
 
@@ -211,9 +211,6 @@ pub fn encode(writer: &mut Writer, sources: &Sources) {
                 .collect()
         })
         .unwrap_or_default();
-    let rename = inspector.and_then(|model| model.target.rename.as_ref());
-    let scope = inspector.and_then(|model| model.scope.as_ref());
-    let background = host.core.inspector().background();
     writer
         .root("Selection")
         .u32("figure", figure)
@@ -229,34 +226,6 @@ pub fn encode(writer: &mut Writer, sources: &Sources) {
             write_lines(rec, "rows", lines);
             write_buttons(rec, "actions", actions);
             write_lines(rec, "switch", switch);
-        })
-        .bool("rename", rename.is_some())
-        .u32("rename_limit", rename.and_then(|rename| rename.max_chars).map_or(0, |limit| limit.min(u32::MAX as usize) as u32))
-        .str("scope", &scope.map(|scope| p.text(&scope.label)).unwrap_or_default())
-        .str("scope_stop", scope.map_or("", |scope| match scope.stop.action { Action::Command(id) => id.id(), Action::Panel(_) => "" }))
-        .list("background", usize::from(background.is_some()), |_, rec| {
-            let Some(dialog) = background else { return };
-            rec.str("query", &dialog.query)
-                .list("choices", dialog.choices.len(), |j, choice| {
-                    let item = &dialog.choices[j];
-                    choice.u32("id", item.id).str("name", &p.label(&item.name)).bool("chosen", item.selected);
-                })
-                .u32("chosen", dialog.selected)
-                .str("name", &dialog.name)
-                .bool("can_rename", dialog.can_rename)
-                .u8("fill", match dialog.fill {
-                    styk_core::inspector::background::Fill::Image => 1,
-                    styk_core::inspector::background::Fill::Solid => 2,
-                    styk_core::inspector::background::Fill::Linear => 3,
-                    styk_core::inspector::background::Fill::Radial => 4,
-                })
-                .bool("can_apply", dialog.can_apply)
-                .f64("angle", dialog.paint.angle)
-                .list("stops", dialog.paint.stops.len(), |j, stop| {
-                    let at = &dialog.paint.stops[j];
-                    stop.f64("offset", at.offset).u32("color", rgb(at.rgb()) as u32).f64("opacity", at.opacity);
-                })
-                .str("error", &dialog.error.as_ref().map(|error| p.text(error)).unwrap_or_default());
         })
         .done();
 }

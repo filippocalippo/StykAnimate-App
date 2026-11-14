@@ -33,7 +33,7 @@
 //! | 19    | `effects`    | `effects`  | effect lanes on the timeline, the Effects tab, an effect's values, adding one |
 //! | 20    | `editor`     | `editor`   | the editor's chrome: Undo and Redo, the gesture label, the frame box |
 //! | 21    | `strip`      | `strip`    | the frames strip's cards in the timeline window's frames     |
-//! | 22    | `movieclips` | `movieclips`| the movieclip dialog and the scope path while one is edited |
+//! | 24    | `properties` | `properties`| movieclips (the dialog, the scope path) and what Properties adds: rename, buttons, the Background dialog |
 //!
 //! **Layout.** A record is its fields one after the other, little-endian, unaligned, with no padding; a string is its UTF-8
 //! bytes elsewhere in the same buffer, a list its records one after the other there, each a `u32` offset and a `u32` count
@@ -47,9 +47,9 @@ pub mod editor;
 pub mod effects;
 pub mod jobs;
 pub mod lifecycle;
-pub mod movieclips;
 pub mod notices;
 pub mod playhead;
+pub mod properties;
 pub mod registry;
 pub mod selection;
 pub mod stage;
@@ -69,10 +69,10 @@ pub const PARTS: &[&Part] = &[
     &jobs::PART,
     &stage::PART,
     &lifecycle::PART,
+    &effects::PART,
     &editor::PART,
     &strip::PART,
-    &effects::PART,
-    &movieclips::PART,
+    &properties::PART,
 ];
 
 /// A field's type.
