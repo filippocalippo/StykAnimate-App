@@ -396,6 +396,8 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `desktop/devtools.cjs` |  | stays | Electron shell and services: the developer launch's half of the developer tools, never packaged |
 | `desktop/file-streams.cjs` |  | stays | Electron shell and services |
 | `desktop/font-service.cjs` |  | stays | Electron shell and services |
+| `desktop/game-art-sources.cjs` |  | stays | Electron shell and services |
+| `desktop/game-art-store.cjs` |  | stays | Electron shell and services |
 | `desktop/gpu-switches.cjs` |  | stays | Electron shell and services |
 | `desktop/library-store.cjs` |  | stays | Electron shell and services |
 | `desktop/localization.cjs` |  | stays | Electron shell and services |
