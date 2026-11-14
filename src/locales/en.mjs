@@ -6683,7 +6683,11 @@ const messages = {
   "privacy.note": "Privacy note",
   "privacy.reportTitle": "The last report",
   "privacy.reportIntro": "This is exactly what StykAnimate last sent, and what is waiting to be sent.",
-  "privacy.nothingSent": "Nothing has been sent yet."
+  "privacy.nothingSent": "Nothing has been sent yet.",
+  "errors.skins.notAPicture": "This file could not be read as a picture.",
+  "errors.skins.notASkinSize": "This picture is {width} × {height} pixels, so it is not a skin. A skin is 64 × 64 pixels (64 × 32 for an older skin), or a larger multiple of that.",
+  "errors.skins.skinTooLarge": "This skin is {width} pixels wide. Skins up to {max} pixels wide can be used.",
+  "errors.skins.emptySkin": "This picture has nothing where a skin's head and body go, so it is not a skin."
 };
 for (const message of Object.values(messages)) if (typeof message === 'object') Object.freeze(message);
 export default Object.freeze(messages);

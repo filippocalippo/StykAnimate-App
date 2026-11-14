@@ -425,6 +425,12 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/community-library.mjs` |  | stays | file, storage and network services |
 | `src/document-save.mjs` |  | stays | file, storage and network services |
 | `src/frame-clipboard-storage.mjs` |  | removed | deleted with the native frame clipboard (its persistence between runs) (3299 bytes) |
+| `src/game-art/player-shapes.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes-catalogue.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes-molang.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes-space.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/shapes.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
+| `src/game-art/skins.mjs` |  | stays | mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes) |
 | `src/library-files.mjs` |  | stays | file, storage and network services |
 | `src/native-files.mjs` |  | stays | file, storage and network services |
 | `src/svg-export.mjs` |  | removed | removed; styk_export::svg writes the frame's draw list as vector SVG (a picture of the frame where it has no vector form) |

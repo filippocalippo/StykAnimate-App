@@ -1,0 +1,454 @@
+/** The mobs of a Bedrock resource pack: what each is called, which shapes it has, which pictures it can wear and
+ * how they layer, read from its client entity files, render controllers and animations (docs/GAME-ART.md, Shapes).
+ *
+ * A mob is listed once, under `mob/<id>`, from the newest of its entity files. Its look is chosen by `choices`
+ * (a baby, a sheared sheep, a villager's biome, profession and level, a horse's coat and markings), each a query
+ * or variable of the game's own expressions with the values that change what is drawn. A look resolves to one
+ * shape (a geometry, its hidden parts and its standing pose) and the pictures the game draws on it, bottom first;
+ * `composeLayers` makes them one picture, so a character is one texture. Pure functions on parsed JSON. */
+
+import {evaluate, truthy, isReference, namesIn, MolangError} from './shapes-molang.mjs';
+import {resolveGeometry, geometryToBoxModel, ShapeError} from './shapes.mjs';
+
+const MAX_CONTROLLER_DEPTH = 4, MAX_OPTIONS = 64;
+
+const lower = value => typeof value === 'string' ? value.toLowerCase() : value;
+const lowerKeys = object => new Map(object && typeof object === 'object' ? Object.entries(object).map(([key, value]) => [lower(key), value]) : []);
+/** Sections (`render_controllers`, `animations`, `animation_controllers`) of many files, by lower-case id. */
+function sections(files, key) {
+  const out = new Map();
+  for (const file of files) {
+    const json = file?.json ?? file;
+    const section = json?.[key];
+    if (section && typeof section === 'object') for (const id of Object.keys(section).sort()) out.set(lower(id), section[id]);
+  }
+  return out;
+}
+const versionKey = version => (typeof version === 'string' ? version : '').split('.').map(part => Number.parseInt(part, 10) || 0);
+const newer = (a, b) => { const x = versionKey(a), y = versionKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false; };
+
+/** Words of a game id, the first capitalised: "zombie_villager" → "Zombie villager", "base2" → "Base 2". */
+export function displayName(id) {
+  const text = String(id).replace(/^[a-z0-9_.-]+:/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2')
+    .split(/[\s_.]+/).filter(Boolean).join(' ').toLowerCase();
+  return text ? text[0].toUpperCase() + text.slice(1) : '';
+}
+
+/** Reads the mobs of a pack. `entities`, `renderControllers`, `animations` and `animationControllers` are parsed
+ * files (`{name, json}` or the JSON itself); `geometries` is collectGeometries' map. */
+export function readMobShapes({entities = [], renderControllers = [], animations = [], animationControllers = [], geometries}) {
+  const context = {
+    renderControllers: sections(renderControllers, 'render_controllers'),
+    animations: sections(animations, 'animations'),
+    animationControllers: sections(animationControllers, 'animation_controllers'),
+    geometries,
+  };
+  const problems = [], chosen = new Map();
+  entities.forEach((file, order) => {
+    const json = file?.json ?? file, name = file?.name ?? String(order);
+    const description = json?.['minecraft:client_entity']?.description;
+    if (!description || typeof description.identifier !== 'string') { problems.push({code: 'notAnEntity', source: name}); return; }
+    const entity = readEntity(description, name);
+    const known = chosen.get(entity.identifier);
+    if (!known || newer(entity.minEngine, known.minEngine)) chosen.set(entity.identifier, entity);
+  });
+  // An id ending in _v2 is the newer form of the id without it: only the newer is listed.
+  for (const identifier of [...chosen.keys()]) {
+    const base = identifier.replace(/_v\d+$/, '');
+    if (base !== identifier && chosen.has(base)) chosen.delete(base);
+  }
+  const mobs = [];
+  for (const entity of [...chosen.values()].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) {
+    if (!entity.geometry.size || !entity.renderControllers.length) continue;
+    const mob = {key: entity.key, identifier: entity.identifier, name: displayName(entity.identifier.replace(/_v\d+$/, '')),
+      kind: entity.spawnEgg ? 'mob' : 'other', source: entity.source, entity};
+    const {domains, pinned} = namesOfLooks(mob, context);
+    entity.pinned = pinned;
+    mob.choices = choicesOf(mob, context, domains);
+    mobs.push(mob);
+  }
+  return {mobs, problems, context};
+}
+
+function readEntity(description, source) {
+  const identifier = description.identifier.toLowerCase();
+  const scripts = description.scripts && typeof description.scripts === 'object' ? description.scripts : {};
+  const list = value => Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  return {
+    identifier, source, key: `mob/${identifier.replace(/^[^:]*:/, '')}`,
+    minEngine: description.min_engine_version ?? '',
+    textures: lowerKeys(description.textures), geometry: lowerKeys(description.geometry), animations: lowerKeys(description.animations),
+    renderControllers: list(description.render_controllers), animate: list(scripts.animate),
+    animationControllers: list(description.animation_controllers),
+    scripts: [...list(scripts.initialize), ...list(scripts.pre_animation)],
+    spawnEgg: description.spawn_egg != null,
+  };
+}
+
+// ---- looks
+
+/** Queries whose resting answer is not 0: a mob at full health, alive, standing on the ground. */
+const RESTING = Object.freeze({health: 1000, max_health: 1000, is_alive: 1, is_on_ground: 1});
+/** What the game draws when an entity names a render controller it does not define. */
+const DEFAULT_CONTROLLER = Object.freeze({geometry: 'Geometry.default', textures: ['Texture.default']});
+
+const entryOf =entry => typeof entry === 'string' ? [entry, null] : entry && typeof entry === 'object' ? Object.entries(entry)[0] ?? [null, null] : [null, null];
+
+/** The state a look is evaluated in: queries and variables from the selection (`{"query.is_baby": 1}`), every
+ * other query 0, the entity's own scripts run first. A variable that picks a picture from an array starts at the
+ * array's first picture, whatever the scripts made of queries the game answers and we do not (a climate). */
+function scopeFor(entity, selection) {
+  const values = new Map(Object.entries(selection).map(([key, value]) => [lower(key).replace(/^q\./, 'query.').replace(/^v\./, 'variable.'), value]));
+  const variables = new Map();
+  const query = name => values.get(`query.${name}`) ?? RESTING[name] ?? 0;
+  for (const script of entity.scripts) { try { evaluate(script, {query, variables}); } catch (error) { if (!(error instanceof MolangError)) throw error; } }
+  for (const name of entity.pinned ?? []) variables.set(name.slice(9), 0);
+  for (const [key, value] of values) if (key.startsWith('variable.')) variables.set(key.slice(9), value);
+  return {query, variables};
+}
+const safely = (source, scope, fallback) => { try { return evaluate(source, scope); } catch (error) { if (error instanceof MolangError) return fallback; throw error; } };
+
+/** What the game draws for a selection, without building the shape: `{geometry, layers, visibility, overlays,
+ * warnings}`. `layers` are texture paths, bottom first; `visibility` the main controller's part rules;
+ * `overlays` the other shapes drawn with it, `{geometry, layers, visibility}` (`layers` null when they wear the
+ * main picture). */
+export function resolveLook(mob, context, selection = {}) {
+  const {entity} = mob, scope = scopeFor(entity, selection), warnings = [];
+  const passes = [];
+  for (const entry of entity.renderControllers) {
+    const [name, condition] = entryOf(entry);
+    if (!name || (condition != null && !truthy(safely(condition, scope, 0)))) continue;
+    let controller = context.renderControllers.get(lower(name));
+    if (!controller) { warnings.push({code: 'missingRenderController', name}); controller = DEFAULT_CONTROLLER; }
+    const local = {...scope, arrays: arraysOf(controller)};
+    const geometryRef = safely(controller.geometry ?? 'Geometry.default', local, null);
+    const geometry = isReference(geometryRef) && geometryRef.kind === 'geometry' ? entity.geometry.get(geometryRef.name) : null;
+    const textures = [];
+    for (const source of Array.isArray(controller.textures) ? controller.textures : []) {
+      const ref = safely(source, local, null);
+      const path = isReference(ref) && ref.kind === 'texture' ? entity.textures.get(ref.name) : null;
+      if (typeof path === 'string') textures.push(path); else warnings.push({code: 'missingTexture', expression: String(source).slice(0, 120)});
+    }
+    const visibility = [];
+    for (const rule of Array.isArray(controller.part_visibility) ? controller.part_visibility : []) {
+      for (const [pattern, expression] of Object.entries(rule ?? {})) visibility.push([pattern, truthy(safely(expression, local, 1))]);
+    }
+    if (!hidesEverything(visibility)) passes.push({name, geometry, own: geometryRef?.name === 'default' || geometryRef?.name === 'baby', textures, visibility});
+  }
+  // The mob is the first pass that draws a whole shape, its own (`Geometry.default` or the baby's) before any
+  // other: a pass that hides all but a few parts is an overlay (a saddle), and so is a second shape (clothes over a
+  // skeleton, a slime's outer body). Passes over the same shape add their pictures on top (a villager's profession
+  // and level, a horse's markings, a saddle); another shape is merged onto the parts of the same name.
+  const whole = pass => typeof pass.geometry === 'string' && !pass.visibility.some(([pattern, shown]) => pattern === '*' && !shown);
+  const main = passes.find(pass => whole(pass) && pass.own) ?? passes.find(whole) ?? passes.find(pass => typeof pass.geometry === 'string');
+  if (!main) return {geometry: null, layers: [], visibility: [], overlays: [], warnings: [...warnings, {code: 'noShape'}]};
+  const layers = [...main.textures], overlays = [];
+  for (const pass of passes) {
+    if (pass === main) continue;
+    if (pass.geometry === main.geometry || pass.geometry == null) {
+      if (pass.visibility.some(([, shown]) => !shown)) warnings.push({code: 'partialLayer', controller: pass.name});
+      for (const path of pass.textures) if (layers.at(-1) !== path) layers.push(path);
+    } else {
+      const same = pass.textures.length > 0 && pass.textures.every(path => main.textures.includes(path));
+      overlays.push({geometry: pass.geometry, layers: same ? null : pass.textures, visibility: pass.visibility});
+    }
+  }
+  return {geometry: main.geometry, layers, visibility: main.visibility, overlays, warnings};
+}
+
+/** A main shape and the shapes drawn over it as one geometry wearing one picture. An overlay with a picture of
+ * its own gets a region of the picture below the ones before it (its texture coordinates moved down); its bones
+ * join the main bones of the same name, so a slightly larger copy of a box becomes a second layer. `pictures`
+ * says where each picture goes: `[{layers, at: {u, v}, size: {w, h}}]` in the shape's texels. */
+export function mergeOverlays(main, overlays) {
+  const base = main.texture ?? {w: 64, h: 64};
+  const pictures = [{layers: null, at: {u: 0, v: 0}, size: {w: base.w, h: base.h}}];
+  let height = base.h, width = base.w;
+  const bones = main.bones.filter(bone => bone && typeof bone.name === 'string').map(bone => ({...bone, cubes: Array.isArray(bone.cubes) ? [...bone.cubes] : []}));
+  const byName = new Map(bones.map(bone => [bone.name.toLowerCase(), bone]));
+  for (const {resolved, layers, visibility} of overlays) {
+    let shift = 0;
+    if (layers) {
+      const size = resolved.texture ?? base;
+      shift = height;
+      pictures.push({layers, at: {u: 0, v: shift}, size: {w: size.w, h: size.h}});
+      height += size.h; width = Math.max(width, size.w);
+    }
+    for (const bone of resolved.bones) {
+      if (!bone || typeof bone.name !== 'string' || !visible(visibility, bone.name)) continue;
+      // A cube keeps the mirror and inflation its own bone gave it when it joins another bone.
+      const cubes = (Array.isArray(bone.cubes) ? bone.cubes : []).filter(cube => cube && typeof cube === 'object')
+        .map(cube => ({...(shift ? movedUV(cube, shift) : cube), mirror: typeof cube.mirror === 'boolean' ? cube.mirror : bone.mirror === true,
+          inflate: typeof cube.inflate === 'number' ? cube.inflate : typeof bone.inflate === 'number' ? bone.inflate : 0}));
+      const known = byName.get(bone.name.toLowerCase());
+      if (known) { if (bone.neverRender !== true) known.cubes.push(...cubes); continue; }
+      const added = {...bone, cubes, parent: bone.parent && byName.has(String(bone.parent).toLowerCase()) ? byName.get(String(bone.parent).toLowerCase()).name : null};
+      bones.push(added); byName.set(bone.name.toLowerCase(), added);
+    }
+  }
+  return {resolved: {...main, texture: pictures.length > 1 ? {w: width, h: height} : main.texture, bones}, pictures};
+}
+function movedUV(cube, shift) {
+  if (!cube || typeof cube !== 'object') return cube;
+  if (Array.isArray(cube.uv)) return {...cube, uv: [cube.uv[0], cube.uv[1] + shift]};
+  if (cube.uv && typeof cube.uv === 'object') return {...cube, uv: Object.fromEntries(Object.entries(cube.uv).map(([face, value]) => [face, Array.isArray(value?.uv) ? {...value, uv: [value.uv[0], value.uv[1] + shift]} : value]))};
+  return cube;
+}
+
+/** A controller's arrays of textures, geometries and materials, by lower-case name without `array.`. */
+function arraysOf(controller) {
+  const arrays = {};
+  for (const group of Object.values(controller.arrays ?? {})) for (const [key, value] of Object.entries(group ?? {})) arrays[lower(key).replace(/^array\./, '')] = Array.isArray(value) ? value : [];
+  return arrays;
+}
+
+/** Rules that end by hiding every bone (`"*": false` with nothing shown after it). */
+const hidesEverything = rules => {
+  const at = rules.findLastIndex(([pattern]) => pattern === '*');
+  return at >= 0 && !rules[at][1] && !rules.slice(at + 1).some(([, shown]) => shown);
+};
+
+/** Whether a bone is drawn under a controller's part rules: the last rule whose pattern (with `*` wildcards)
+ * matches its name wins; a bone no rule names is drawn. */
+export function visible(rules, bone) {
+  let shown = true;
+  for (const [pattern, value] of rules) if (wildcard(pattern).test(bone)) shown = value;
+  return shown;
+}
+const patterns = new Map();
+function wildcard(pattern) {
+  if (!patterns.has(pattern)) {
+    if (patterns.size > 256) patterns.clear();
+    patterns.set(pattern, new RegExp(`^${String(pattern).split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i'));
+  }
+  return patterns.get(pattern);
+}
+
+/** A look as a box model: `{key, name, selection, geometry, pictures, model, warnings}`. `pictures` are the
+ * texture paths to compose and where each goes (composeLook). Throws ShapeError when the look has no shape that
+ * can be drawn. */
+export function mobLook(mob, context, selection = {}, {steps = 8} = {}) {
+  const look = resolveLook(mob, context, selection);
+  if (!look.geometry) throw new ShapeError('noShape', {mob: mob.key});
+  const overlays = [], warnings = [...look.warnings];
+  for (const overlay of look.overlays) {
+    try { overlays.push({...overlay, resolved: resolveGeometry(context.geometries, overlay.geometry)}); }
+    catch (error) { if (!(error instanceof ShapeError)) throw error; warnings.push({code: 'overlayLeftOut', geometry: overlay.geometry, reason: error.code}); }
+  }
+  const {resolved, pictures} = mergeOverlays(resolveGeometry(context.geometries, look.geometry), overlays);
+  pictures[0].layers = look.layers;
+  const pose = restPose(mob, context, selection, resolved);
+  const converted = geometryToBoxModel(resolved, {name: mob.name, steps, pose: pose.bones, hidden: bone => !visible(look.visibility, bone)});
+  return {key: mob.key, name: mob.name, selection, geometry: look.geometry, pictures, model: converted.model, warnings: [...warnings, ...pose.warnings, ...converted.warnings]};
+}
+
+/** The one picture of a look: each region's layers composed, the regions stacked at the finest density any of
+ * them has. `decoded(path)` gives a decoded picture or null. Null when no layer could be read. */
+export function composeLook(look, decoded) {
+  const regions = look.pictures.map(region => ({region, picture: composeLayers(region.layers.map(decoded))}));
+  const texture = look.model.texture;
+  const density = Math.max(1, ...regions.filter(r => r.picture).map(({region, picture}) => Math.max(picture.width / region.size.w, picture.height / region.size.h)));
+  if (!regions.some(r => r.picture)) return null;
+  const width = Math.round(texture.w * density), height = Math.round(texture.h * density);
+  const out = new Uint8ClampedArray(width * height * 4);
+  for (const {region, picture} of regions) {
+    if (!picture) continue;
+    const x0 = Math.round(region.at.u * density), y0 = Math.round(region.at.v * density), w = Math.round(region.size.w * density), h = Math.round(region.size.h * density);
+    for (let y = 0; y < h && y0 + y < height; y++) for (let x = 0; x < w && x0 + x < width; x++) {
+      const s = (Math.floor(y * picture.height / h) * picture.width + Math.floor(x * picture.width / w)) * 4, o = ((y0 + y) * width + x0 + x) * 4;
+      out[o] = picture.data[s]; out[o + 1] = picture.data[s + 1]; out[o + 2] = picture.data[s + 2]; out[o + 3] = picture.data[s + 3];
+    }
+  }
+  return {width, height, data: out};
+}
+
+// ---- choices
+
+const humanChoice = name => displayName(name.replace(/^(?:query|variable)\./, '').replace(/^(?:is|has)_/, '').replace(/(?:^|_)(?:index|id)$/, '')) || 'Variant';
+/** The queries and variables an entity's controllers read, each with the values worth trying: booleans
+ * (`query.is_baby`), the indices of the picture and shape arrays they pick from (named after the pictures, an
+ * array of baby pictures only when there is no other), and values an expression compares them with. `pinned` are
+ * the variables that index an array. */
+function namesOfLooks(mob, context) {
+  const {entity} = mob, sources = [];
+  const domains = new Map(), pinned = new Set();
+  const want = (name, value, label) => {
+    if (!domains.has(name)) domains.set(name, new Map([[0, null]]));
+    const options = domains.get(name);
+    if (options.size < MAX_OPTIONS && (!options.has(value) || (label && !options.get(value)))) options.set(value, label ?? options.get(value) ?? null);
+  };
+  for (const entry of entity.renderControllers) {
+    const [name, condition] = entryOf(entry);
+    if (condition != null) sources.push({source: condition, arrays: {}});
+    const controller = name && context.renderControllers.get(lower(name));
+    if (!controller) continue;
+    const arrays = arraysOf(controller);
+    for (const source of [controller.geometry, ...(Array.isArray(controller.textures) ? controller.textures : []), ...(Array.isArray(controller.part_visibility) ? controller.part_visibility.flatMap(rule => Object.values(rule ?? {})) : [])]) {
+      if (typeof source === 'string') sources.push({source, arrays});
+    }
+  }
+  for (const {source, arrays} of sources) {
+    let names;
+    try { names = namesIn(source); } catch (error) { if (error instanceof MolangError) continue; throw error; }
+    for (const [name, used] of names.indexes) {
+      if (name.startsWith('variable.')) pinned.add(name);
+      const named = [...used].sort((a, b) => /baby/.test(a) - /baby/.test(b) || (a < b ? -1 : 1));
+      const array = arrays[named[0]] ?? [];
+      array.forEach((element, index) => want(name, index, typeof element === 'string' && /^texture\.\w+$/i.test(element) ? displayName(element.slice(8)) : null));
+    }
+    for (const name of names.reads) if (/^(?:query|variable)\.(?:is|has)_/.test(name)) want(name, 1, null);
+    for (const [name, value] of names.compares) want(name, value, null);
+  }
+  return {domains, pinned};
+}
+
+/** The choices that change what is drawn. A value that draws the same as the default, or nothing at all (a
+ * spectator, a mob shown in a menu), is not offered. */
+function choicesOf(mob, context, domains) {
+  const signature = selection => {
+    const look = resolveLook(mob, context, selection);
+    if (!look.geometry) return null;
+    try { mobLook(mob, context, selection); } catch (error) { if (error instanceof ShapeError) return null; throw error; }
+    return JSON.stringify([look.geometry, look.layers, look.visibility, look.extra]);
+  };
+  const base = signature({});
+  const choices = [];
+  for (const [name, options] of [...domains].sort(([a], [b]) => a < b ? -1 : 1)) {
+    const kept = [...options].sort(([a], [b]) => a - b).filter(([value]) => {
+      if (value === 0) return true;
+      const other = signature({[name]: value});
+      return other !== null && other !== base;
+    });
+    if (kept.length < 2) continue;
+    const toggle = /^(?:query|variable)\.(?:is|has)_/.test(name) && kept.every(([value]) => value === 0 || value === 1);
+    const named = kept.map(([value, label]) => {
+      const own = toggle ? null : pictureName(mob, context, {[name]: value}, kept.find(([other]) => other !== value)?.[0]);
+      return own ?? label ? {value, name: own ?? label} : {value};
+    });
+    choices.push({id: name, name: humanChoice(name), kind: toggle ? 'toggle' : 'list', options: named});
+  }
+  return choices;
+}
+
+/** An option named after what it picks: the entity's own name for the picture (or shape) that differs between
+ * this option and another of the same choice ("farmer", "warm"); null when nothing names it. */
+function pictureName(mob, context, selection, otherValue) {
+  const {entity} = mob, [name] = Object.keys(selection);
+  const look = resolveLook(mob, context, selection), other = resolveLook(mob, context, {[name]: otherValue ?? 0});
+  const keyOf = (map, value) => [...map].filter(([, path]) => path === value).map(([key]) => key).sort()[0] ?? null;
+  const changed = look.layers.find((path, index) => path !== other.layers[index]);
+  if (changed) return displayName(keyOf(entity.textures, changed) ?? changed.split('/').at(-1)) || null;
+  if (look.geometry !== other.geometry) return displayName(keyOf(entity.geometry, look.geometry) ?? look.geometry) || null;
+  return null;
+}
+
+// ---- standing pose
+
+/** The pose the game gives a mob standing still: the animations it always plays (its `animate` scripts and the
+ * state its animation controllers settle in), evaluated at their start with every query at rest. Their rotations
+ * add to the geometry's (`this` is the geometry's value, so "45 - this" sets 45). Their `position` and `scale`
+ * are left out: drawn, the offsets the game's files give put a parrot's feet below its body and a wolf's head
+ * beside it (the trial in docs/GAME-ART.md), while shapes without them read right. */
+export function restPose(mob, context, selection, resolved) {
+  const {entity} = mob, scope = scopeFor(entity, selection), warnings = [], bones = new Map();
+  const geometryRotation = new Map(resolved.bones.filter(bone => bone && typeof bone.name === 'string').map(bone => [lower(bone.name), Array.isArray(bone.rotation) ? bone.rotation : [0, 0, 0]]));
+  const visited = new Set();
+  const play = (name, weight, depth) => {
+    const id = entity.animations.get(lower(name)) ?? (lower(name).startsWith('controller.') ? name : null);
+    if (!id || weight <= 0) return;
+    const key = lower(id);
+    if (visited.has(key)) return;
+    visited.add(key);
+    const animation = context.animations.get(key);
+    if (animation) { apply(animation, weight); return; }
+    const controller = context.animationControllers.get(key);
+    if (!controller || depth >= MAX_CONTROLLER_DEPTH || !controller.states || typeof controller.states !== 'object') return;
+    // The state the controller settles in: from its first, take each transition the default state allows.
+    let stateName = controller.initial_state ?? 'default';
+    for (const seen = new Set([stateName]); ;) {
+      const transitions = Array.isArray(controller.states[stateName]?.transitions) ? controller.states[stateName].transitions : [];
+      const next = transitions.map(entryOf).find(([target, condition]) => target && controller.states[target] && !seen.has(target) && truthy(safely(condition, scope, 0)))?.[0];
+      if (!next) break;
+      seen.add(next); stateName = next;
+    }
+    const state = controller.states[stateName];
+    for (const entry of Array.isArray(state?.animations) ? state.animations : []) {
+      const [child, condition] = entryOf(entry);
+      if (child) play(child, condition == null ? 1 : weightOf(condition), depth + 1);
+    }
+  };
+  const weightOf = condition => { const value = safely(condition, scope, 0); return typeof value === 'number' ? Math.max(0, Math.min(1, value)) : truthy(value) ? 1 : 0; };
+  const apply = (animation, weight) => {
+    for (const [boneName, channels] of Object.entries(animation.bones ?? {})) {
+      const bone = lower(boneName), base = geometryRotation.get(bone) ?? [0, 0, 0];
+      const value = firstFrame(channels?.rotation);
+      if (value == null) continue;
+      const vector = Array.isArray(value) ? value : [value, value, value];
+      const numbers = vector.slice(0, 3).map((part, axis) => {
+        const result = safely(part, {...scope, this: base[axis]}, 0);
+        return typeof result === 'number' && Number.isFinite(result) ? result : 0;
+      });
+      if (!bones.has(bone)) bones.set(bone, {rotation: [0, 0, 0]});
+      numbers.forEach((n, axis) => { bones.get(bone).rotation[axis] += n * weight; });
+    }
+  };
+  for (const entry of entity.animate) {
+    const [name, condition] = entryOf(entry);
+    if (name) play(name, condition == null ? 1 : weightOf(condition), 0);
+  }
+  for (const entry of entity.animationControllers) { // the older list: {local name: controller id}
+    const [, id] = entryOf(entry);
+    if (typeof id === 'string') play(id, 1, 0);
+  }
+  for (const [bone, value] of [...bones]) if (value.rotation.every(n => Math.abs(n) < 1e-9)) bones.delete(bone);
+  return {bones, warnings};
+}
+/** A channel's value at the animation's start: the value itself, or its earliest keyframe. */
+function firstFrame(channel) {
+  if (channel == null || typeof channel === 'number' || typeof channel === 'string' || Array.isArray(channel)) return channel ?? null;
+  if (typeof channel !== 'object') return null;
+  const times = Object.keys(channel).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  if (!times.length) return channel.post ?? channel.pre ?? channel.vector ?? null;
+  const frame = channel[Object.keys(channel).find(key => Number(key) === times[0])];
+  return Array.isArray(frame) || typeof frame !== 'object' ? frame : frame.post ?? frame.pre ?? null;
+}
+
+// ---- pictures
+
+/** Layered pictures as one: each drawn over the ones before it ("over" with straight alpha), every layer brought to
+ * the size of the largest by nearest texel. A picture is `{width, height, data}`, straight RGBA. */
+export function composeLayers(pictures) {
+  const layers = pictures.filter(Boolean);
+  if (!layers.length) return null;
+  const width = Math.max(...layers.map(p => p.width)), height = Math.max(...layers.map(p => p.height));
+  const out = new Uint8ClampedArray(width * height * 4);
+  for (const layer of layers) {
+    const mask = alphaIsMask(layer);
+    for (let y = 0; y < height; y++) {
+      const sy = Math.floor(y * layer.height / height);
+      for (let x = 0; x < width; x++) {
+        const s = (sy * layer.width + Math.floor(x * layer.width / width)) * 4, o = (y * width + x) * 4;
+        const a = mask ? (layer.data[s + 3] ? 1 : 0) : layer.data[s + 3] / 255;
+        if (!a) continue;
+        const below = out[o + 3] / 255, alpha = a + below * (1 - a);
+        for (let c = 0; c < 3; c++) out[o + c] = Math.round((layer.data[s + c] * a + out[o + c] * below * (1 - a)) / alpha);
+        out[o + 3] = Math.round(alpha * 255);
+      }
+    }
+  }
+  return {width, height, data: out};
+}
+/** Some of the game's pictures keep a tint mask in their alpha, which their material reads instead of
+ * transparency: a sheep's wool is 255 (dyed) and its skin 1 to 16 (left alone), a tamed cat's collar 255 and the
+ * rest 4. Such a picture, one with a twentieth or more of its visible pixels at an alpha of 16 or less and almost
+ * none between 17 and 254 (which a translucent picture has), is drawn opaque wherever its alpha is not 0. */
+export function alphaIsMask(picture) {
+  let faint = 0, between = 0, visible = 0;
+  for (let i = 3; i < picture.data.length; i += 4) {
+    const a = picture.data[i];
+    if (!a) continue;
+    visible++;
+    if (a <= 16) faint++; else if (a < 255) between++;
+  }
+  return visible > 0 && faint * 20 >= visible && between * 20 <= visible;
+}

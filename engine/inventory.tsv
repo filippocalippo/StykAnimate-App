@@ -279,6 +279,12 @@ src/frame-clipboard-storage.mjs	platform	-	removed	deleted with the native frame
 src/frame-draft-animation.mjs	engine	styk-edit	removed	deleted: only the editor's frame-draft bodies used it (6555 bytes)
 src/frame-ids.mjs	engine	styk-eval	js	
 src/frame-timing-history.mjs	engine	styk-edit	removed	deleted: replaying frame-timing entries of the editor's own history: the history is the session's (1326 bytes)
+src/game-art/player-shapes.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
+src/game-art/shapes-catalogue.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
+src/game-art/shapes-molang.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
+src/game-art/shapes-space.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
+src/game-art/shapes.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
+src/game-art/skins.mjs	platform	-	stays	mob shapes, player shapes and skins read on the person's machine into box models (docs/GAME-ART.md, Shapes)
 src/gif-options.mjs	engine	styk-export	js	
 src/gif-encode-worker.mjs	engine	styk-export	js	
 src/gif-frames.mjs	engine	styk-export	js	
