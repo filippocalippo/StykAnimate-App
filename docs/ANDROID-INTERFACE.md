@@ -43,16 +43,30 @@ A component a screen needs and `design/` lacks is added to `design/` (look first
 `StykApplication` holds the process's one core (`core/CoreHolder.kt`): started on a thread of its own when the process
 starts, kept across activities and rotations. `MainActivity` passes the lifecycle on: `onStart` → `foreground()`, `onStop`
 → `background()` (unsaved work gets its recovery copy), `onTrimMemory` → `trimMemory(level)`. The activity keeps itself
-across rotations and resizes (`configChanges` in the manifest), so the stage's surface is resized, not made again. The root
-(`shell/AppRoot.kt`) shows Home when no project is in front (`documents.active == 0`) and the editor otherwise. Home's one
-real tile opens the sample (`engine/tests/edit/motion-path.document.json`, copied into the app's assets at build time)
-until the Home task brings the real list.
+across rotations and resizes (`configChanges` in the manifest), so the stage's surface is resized, not made again. It is
+single-task: a file another app opens StykAnimate with (a file manager's Open with, a share) reaches the running activity
+(`onCreate`, `onNewIntent` → `home/IncomingFiles.kt`, opened by its content address once the core runs). The root
+(`shell/AppRoot.kt`) shows Home while the `home` facts say it shows (no project open, or the person went Home over the
+open ones: the editor's Back runs `home`, Continue sends `HomeShow(false)`) and the editor otherwise.
+
+**Home** (`home/`) is the core's project list (F9's part `home`, block 15) as the mockup draws it: Continue (the project
+in front, else the last one opened), New animation on Start's canvases (`HomeNew`) and Open a file (the registry's
+`open`, through the system's picker), the projects with the search, the scopes and the order (the `homeSort` setting), a
+card's menu on a hold and a hold-and-drag that files it on the tray of folders, the core's asks for a folder's name, the
+samples (the app's assets, copied into its storage), the recovery offer (`recovery`, block 41, until the safety agent's
+block 33 offers it) and All tools. A card's picture is the PNG the core keeps on the device, decoded off the main thread.
+**+** (`home/AddSheet.kt`) is the core's Add menu as tiles (registry commands, the panels' tabs, the text sheet); the text
+sheet's sending is one call (`sendText`) until the text model (F7, block 17) lands. **Share** (`export/Share.kt`) is a sheet
+over the editor (the stage stays in view and plays there): the ways, a video's quality and sound, the summary, then the
+export (`share`, block 40: `ShareExport` into the app's `exports` folder) with its progress, time left and Cancel, the
+export service's notification while it runs, and the finished file sent to the share sheet or saved to the gallery; the
+export's whole model (types by what the phone encodes, presets, size, range) is F7's block 13.
 
 `CoreConnection` (`LocalCore.current` in a composable) is the only way to the core:
 
 | What | How |
 | --- | --- |
-| A section of facts | `core.registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `editor` (Undo and Redo, the gesture label, the frame box), `strip` (the Simple timeline's cards in the window of frames), `home` (whether Home shows, the projects as arranged, Start's canvases, the recovery copies): each a `Section<T>`, Compose state holding the generated value |
+| A section of facts | `core.registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `editor` (Undo and Redo, the gesture label, the frame box), `strip` (the Simple timeline's cards in the window of frames), `home` (whether Home shows, the projects as arranged, Start's canvases, the asks), `share` (Share's export and the file it made), `recovery` (the recovery offer and its copies): each a `Section<T>`, Compose state holding the generated value |
 | A command's state | `val undo by rememberCommand("undo")`: its label, icon, enabled, why not (`reason`), toggle and checked; recomposes only when that command changes |
 | Running a command | `core.run("add-frame")`, `core.run(id, number)`, `core.run(id, text)` |
 | Any message | `core.send { seek(12.0); timelineWindow(0, 12, 0, 48) }` (the generated writers) |

@@ -65,12 +65,14 @@ fun AppScreens(core: CoreConnection, leftHand: Boolean = false) {
                 core.device(coarse = true, width = layout.width.value, height = layout.height.value)
             }
             CompositionLocalProvider(LocalWindowLayout provides layout) {
-                val home = core.documents.value.active == 0L
+                // Home when the core says it shows: no project open, or the person went Home over the open ones.
+                val home = core.home.value.shown || core.documents.value.active == 0L
                 AnimatedContent(home, transitionSpec = { fadeIn(tween(StykMotion.STANDARD)) togetherWith fadeOut(tween(StykMotion.EXIT)) }, label = "home or editor") { atHome ->
                     if (atHome) HomeScreen() else Editor()
                 }
             }
             SystemPickers()
+            com.stykanimate.app.home.IncomingFilesEffect()
         }
     }
 }
