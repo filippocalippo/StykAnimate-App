@@ -31,8 +31,20 @@ pub struct TestHooks {
     pub clock: FixedClock,
 }
 
+/// How Home shows the project list, as `HomeArrange` set it, and the person's time zone (`HomeZone`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HomeView {
+    pub query: String,
+    pub folder: String,
+    pub pinned_only: bool,
+    pub sort: styk_core::shell::library::Sort,
+    /// Minutes from UTC.
+    pub zone: i32,
+}
+
 pub struct State {
     pub window: Window,
+    pub home: HomeView,
     pub dialogs: Vec<(u64, DialogRequest)>,
     /// Physical pixels per logical pixel of the stage's surface.
     pub dpr: f64,
@@ -45,6 +57,6 @@ pub struct State {
 
 impl State {
     pub fn new(test: Option<TestHooks>) -> State {
-        State { window: Window::default(), dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test }
+        State { window: Window::default(), home: HomeView::default(), dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test }
     }
 }

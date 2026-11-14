@@ -1,0 +1,98 @@
+//! Block 15: Home: the projects this device remembers, how the person arranged them, the new canvases, and the recovery
+//! copies an earlier run left.
+
+use super::Kind::*;
+use super::{f, Part, Record};
+
+pub const PART: Part = Part {
+    name: "home",
+    block: 15,
+    doc: "Home: whether it shows, the project list as the person arranged it (search, folder, sort, pins), the canvases a new animation starts on, and the unsaved work an earlier run left to restore.",
+    section: Some("Home"),
+    records: &[
+        Record {
+            name: "Home",
+            doc: "Home as it is now. The lists are filled only while Home shows: in the editor they are empty, so editing never pays for them.",
+            fields: &[
+                f("shown", Bool, "Home shows: the person went Home, or no project is open."),
+                f("available", Bool, "This device keeps a project list (it has a data folder). Without one Home lists nothing and says so."),
+                f("loaded", Bool, "The list was read at least once: until then Home shows its placeholder, not \"No projects yet\"."),
+                f("query", Str, "The search, as `HomeArrange` set it."),
+                f("folder", Str, "The folder shown, or empty for every project."),
+                f("pinned_only", Bool, "Only pinned projects are shown."),
+                f("sort", U8, "0 last opened, 1 name, 2 last changed: pinned projects lead in every order."),
+                f("listed", U32, "How many projects the list holds in all, whatever is shown."),
+                f("pinned", U32, "How many of them are pinned (Home offers the Pinned scope only when some are)."),
+                f("projects", List("HomeProject"), "The projects shown, in order: those that match the search and the scope, at most 200."),
+                f("folders", List("HomeFolder"), "Every folder, in the list's order, with how many projects it holds."),
+                f("canvases", List("HomeCanvas"), "The shapes a new animation starts on, in Start's order."),
+                f("recovery_title", Str, "The recovery offer's title (\"Restore unsaved work\"), or empty when nothing is offered."),
+                f("recovery_text", Str, "Its line: the project and the time, or how many copies there are."),
+                f("recovery_busy", Bool, "A restore or a discard is running: the copies' buttons wait."),
+                f("recovery_error", Str, "What the last restore or discard reported, or empty."),
+                f("recovery", List("HomeCopy"), "The recovery copies, newest first (`HomeRecovery` restores or discards one)."),
+            ],
+        },
+        Record {
+            name: "HomeProject",
+            doc: "One listed project: its card.",
+            fields: &[
+                f("id", Str, "What `HomeOpen`, `HomePin`, `HomeFile` and `HomeRemove` send."),
+                f("name", Str, "The file's name without its extension: the card's title."),
+                f("file", Str, "The file's name as the person knows it (a provider's display name)."),
+                f("folder", Str, "The folder it is filed under, or empty."),
+                f("pinned", Bool, ""),
+                f("missing", Bool, "Its file is gone, or the app may no longer reach it: it stays listed so it can be removed."),
+                f("open", U64, "The open project it is (what `Activate` sends), or 0."),
+                f("origin", U8, "0 a StykAnimate project, 1 a Pivot file, 2 a Stick Nodes file."),
+                f("meta", Str, "The card's line in the interface's language: File not found, or Already open, the origin, the folder (unless one is shown) and when, joined by \" · \"."),
+                f("frames", U32, "Its frames, 0 when not known yet."),
+                f("seconds", F32, "How long it plays, 0 when not known yet."),
+                f("width", U32, "Its canvas, 0 when not known yet."),
+                f("height", U32, ""),
+                f("bytes", U64, "The file's size, 0 when not known."),
+                f("picture", Str, "Where its picture is (a PNG of the frame it opens on, 320 points wide), on this device's own storage; empty when it has none."),
+                f("picture_stamp", U64, "Changes when the picture does: read it again then."),
+            ],
+        },
+        Record { name: "HomeFolder", doc: "One folder of the list (a label: nothing on disk moves).", fields: &[f("name", Str, ""), f("count", U32, "How many projects are filed under it.")] },
+        Record {
+            name: "HomeCanvas",
+            doc: "A shape a new animation starts on.",
+            fields: &[f("id", Str, "What `HomeNew` sends."), f("label", Str, "Its name in the interface's language (Landscape, Vertical, Square)."), f("width", U32, ""), f("height", U32, "")],
+        },
+        Record {
+            name: "HomeCopy",
+            doc: "A recovery copy: unsaved work an earlier run kept.",
+            fields: &[
+                f("slot", Str, "What `HomeRecovery` sends."),
+                f("name", Str, "The project's name, or Untitled."),
+                f("time", Str, "When it was kept, in the person's time zone (\"11/8/26, 2:03 PM\")."),
+                f("size", U64, "Its size in bytes."),
+                f("discardable", Bool, "It may be discarded (a copy another process could still own may only be restored)."),
+            ],
+        },
+        Record {
+            name: "HomeArrange",
+            doc: "How Home shows the list: the search, the scope (a folder, or the pinned ones) and the order.",
+            fields: &[f("query", Str, ""), f("folder", Str, "Empty for every folder."), f("pinned_only", Bool, ""), f("sort", U8, "0 last opened, 1 name, 2 last changed.")],
+        },
+        Record { name: "HomeOpen", doc: "Opens a listed project: one already open comes to front; a missing one is refused with today's message and stays listed.", fields: &[f("id", Str, "")] },
+        Record { name: "HomePin", doc: "Pins a listed project to the top, or unpins it.", fields: &[f("id", Str, ""), f("pinned", Bool, "")] },
+        Record { name: "HomeFile", doc: "Files a listed project under a folder (empty: no folder).", fields: &[f("id", Str, ""), f("folder", Str, "")] },
+        Record { name: "HomeRemove", doc: "Takes a project off the list; its file is untouched.", fields: &[f("id", Str, "")] },
+        Record { name: "HomeCreateFolder", doc: "Makes a folder (refused, with its message, when the name is empty, taken, or there are too many).", fields: &[f("name", Str, "")] },
+        Record { name: "HomeRenameFolder", doc: "Renames a folder; its projects follow.", fields: &[f("from", Str, ""), f("to", Str, "")] },
+        Record { name: "HomeDeleteFolder", doc: "Deletes a folder; its projects stay listed with no folder.", fields: &[f("name", Str, "")] },
+        Record { name: "HomeNew", doc: "Opens a new animation on one of `canvases` (the startup animation, its figure kept in its place).", fields: &[f("canvas", Str, "")] },
+        Record { name: "HomeRefresh", doc: "Reads the list again (Home came back to front).", fields: &[] },
+        Record {
+            name: "HomeRecovery",
+            doc: "Answers the recovery offer: 0 not now (it is hidden until the next start), 1 restore (the one copy offered), 2 restore the copy `slot`, 3 discard the copy `slot`.",
+            fields: &[f("act", U8, ""), f("slot", Str, "")],
+        },
+        Record { name: "HomeZone", doc: "The person's time zone, as minutes from UTC (sent at start and when it changes): recovery copies are listed in local time.", fields: &[f("minutes", I32, "")] },
+        Record { name: "HomeShow", doc: "Shows Home over the open projects, or goes back to the one in front (nothing happens when that is already so).", fields: &[f("shown", Bool, "")] },
+    ],
+    messages: &["HomeArrange", "HomeOpen", "HomePin", "HomeFile", "HomeRemove", "HomeCreateFolder", "HomeRenameFolder", "HomeDeleteFolder", "HomeNew", "HomeRefresh", "HomeRecovery", "HomeShow", "HomeZone"],
+};

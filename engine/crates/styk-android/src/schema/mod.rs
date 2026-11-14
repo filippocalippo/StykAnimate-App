@@ -30,6 +30,7 @@
 //! | 9     | `stage`      | `stage`    | the stage's view; pointers, touch, pinch, the modifier dock  |
 //! | 10    | `lifecycle`  | —          | the app in the background, memory pressure                   |
 //! | 11–19 | reserved     |            | Draw 11, Build 12, Export 13, Import 14, Home 15, Settings 16, Text 17, Sound 18, Effects 19 |
+//! | 15    | `home`       | `home`     | Home: the project list, new canvases, recovery copies; going Home |
 //! | 20    | `editor`     | `editor`   | the editor's chrome: Undo and Redo, the gesture label, the frame box |
 //! | 21    | `strip`      | `strip`    | the frames strip's cards in the timeline window's frames     |
 //!
@@ -42,6 +43,7 @@ pub mod core;
 pub mod dialogs;
 pub mod documents;
 pub mod editor;
+pub mod home;
 pub mod jobs;
 pub mod lifecycle;
 pub mod notices;
@@ -65,6 +67,7 @@ pub const PARTS: &[&Part] = &[
     &jobs::PART,
     &stage::PART,
     &lifecycle::PART,
+    &home::PART,
     &editor::PART,
     &strip::PART,
 ];

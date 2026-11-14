@@ -105,5 +105,37 @@
   "native.phone.gesture.stretch": "Length {value}",
   "native.phone.gesture.bend": "Bend {value}°",
   "native.phone.gesture.move": "Move",
-  "native.phone.gesture.transform": "Turn and scale"
+  "native.phone.gesture.transform": "Turn and scale",
+  "native.home.time.minutes": {
+    "one": "{count} min ago",
+    "other": "{count} min ago"
+  },
+  "native.home.time.hours": {
+    "one": "{count} hour ago",
+    "other": "{count} hours ago"
+  },
+  "native.home.time.days": {
+    "one": "Yesterday",
+    "other": "{count} days ago"
+  },
+  "native.home.time.months": {
+    "one": "{count} month ago",
+    "other": "{count} months ago"
+  },
+  "native.home.time.years": {
+    "one": "{count} year ago",
+    "other": "{count} years ago"
+  },
+  "native.home.continue": "Continue",
+  "native.home.continueName": "Continue {name}",
+  "native.home.frames": {
+    "one": "{count} frame",
+    "other": "{count} frames"
+  },
+  "native.home.atFrame": "frame {frame}",
+  "native.home.saved": "saved",
+  "native.home.unsaved": "not saved yet",
+  "native.home.reading": "Reading your projects…",
+  "native.home.dropOnFolder": "Drop on a folder",
+  "native.home.fileUnder": "Into {name}"
 }

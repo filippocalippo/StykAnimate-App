@@ -10,6 +10,7 @@
 mod dialogs;
 mod documents;
 mod editor;
+mod home;
 mod jobs;
 mod notices;
 mod playhead;
@@ -50,6 +51,7 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("stage", stage::encode),
     ("editor", editor::encode),
     ("strip", strip::encode),
+    ("home", home::encode),
 ];
 
 /// One section as published: its revision (it changes when its bytes do) and its bytes.

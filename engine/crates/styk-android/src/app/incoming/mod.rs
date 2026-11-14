@@ -5,6 +5,7 @@
 mod core;
 mod dialogs;
 mod documents;
+mod home;
 mod jobs;
 mod lifecycle;
 mod notices;
@@ -41,6 +42,7 @@ const HANDLERS: &[(&str, Handle)] = &[
     ("jobs", jobs::handle),
     ("stage", stage::handle),
     ("lifecycle", lifecycle::handle),
+    ("home", home::handle),
 ];
 
 /// Runs the messages of a batch in order. One that cannot be read or run ends the batch with its reason (the messages

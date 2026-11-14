@@ -181,6 +181,10 @@ impl<'b> Read<'b> {
         Ok(u32::from_le_bytes(self.next(name, 4)?.try_into().expect("four bytes")))
     }
 
+    pub fn i32(&mut self, name: &str) -> Result<i32, String> {
+        Ok(i32::from_le_bytes(self.next(name, 4)?.try_into().expect("four bytes")))
+    }
+
     pub fn u64(&mut self, name: &str) -> Result<u64, String> {
         Ok(u64::from_le_bytes(self.next(name, 8)?.try_into().expect("eight bytes")))
     }
