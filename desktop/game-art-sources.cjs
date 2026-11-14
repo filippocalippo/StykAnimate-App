@@ -92,7 +92,7 @@ class GameArtSources {
    * `downloads` is a folder for downloads in progress (one partial file per kind, kept for resuming); `gameDirs` are
    * the launcher folders to look in; `services` an optional loopback server standing in for every host.
    */
-  constructor({ downloads, gameDirs = [], services, fetcher = globalThis.fetch, now = Date.now, timeouts = {}, limits = {}, chunkBytes = CHUNK_BYTES, ttlMs = 5 * 60 * 1000 } = {}) {
+  constructor({ downloads, gameDirs = [], services, fetcher = globalThis.fetch, now = Date.now, timeouts = {}, limits = {}, chunkBytes = CHUNK_BYTES, ttlMs = 5 * 60 * 1000, lookupGapMs = 1000 } = {}) {
     if (typeof downloads !== 'string' || !path.isAbsolute(downloads)) throw new TypeError('A downloads folder is required.');
     this.downloads = downloads;
     this.gameDirs = gameDirs.map(dir => path.resolve(dir));
@@ -103,6 +103,7 @@ class GameArtSources {
     this.limits = { ...LIMITS, ...limits };
     this.chunkBytes = chunkBytes;
     this.ttlMs = ttlMs;
+    this.lookupGapMs = lookupGapMs;
     this.reads = new Map();
     this.skins = new Map();
     this.lookups = Promise.resolve();
@@ -143,7 +144,9 @@ class GameArtSources {
       throw Object.assign(fail('theServiceDidNotAnswerAsExpected', { host: final.hostname }), { status: response.status, retryAfter: response.headers.get('retry-after') });
     }
     if (Number(response.headers.get('content-length')) > limit) { await response.body?.cancel().catch(() => {}); throw fail('theServiceSentMoreThanExpected', { host: final.hostname }); }
-    const reader = response.body?.getReader(), parts = [], timer = silence(controller, this.timeouts.silence);
+    // A "no content" answer has no body at all.
+    if (!response.body) return { status: response.status, bytes: Buffer.alloc(0), final };
+    const reader = response.body.getReader(), parts = [], timer = silence(controller, this.timeouts.silence);
     let size = 0;
     try {
       for (;;) {
@@ -155,7 +158,7 @@ class GameArtSources {
         if (size > limit) throw fail('theServiceSentMoreThanExpected', { host: final.hostname });
         parts.push(Buffer.from(part.value.buffer, part.value.byteOffset, part.value.byteLength));
       }
-    } finally { timer.stop(); await reader?.cancel().catch(() => {}); }
+    } finally { timer.stop(); await reader.cancel().catch(() => {}); }
     return { status: response.status, bytes: Buffer.concat(parts, size), final };
   }
 
@@ -481,7 +484,7 @@ class GameArtSources {
     if (cached && this.now() - cached.at < 10 * 60 * 1000) return Promise.resolve({ ...cached.skin, bytes: cached.skin.bytes.slice(0) });
     const result = this.lookups.then(async () => {
       if (this.now() < this.coolUntil) throw fail('tooManyPlayerLookups');
-      const wait = this.lastLookup + 1000 - this.now();
+      const wait = this.lastLookup + this.lookupGapMs - this.now();
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
       this.lastLookup = this.now();
       const skin = await this.lookupSkin(name);
