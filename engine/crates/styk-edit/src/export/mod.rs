@@ -213,6 +213,14 @@ fn any_document(document: &Value, check: &dyn Fn(&Value) -> bool) -> bool {
 }
 
 /// `documentHasVfx(report)`: effect clips, effect channels or saved effect stacks, anywhere.
+/// Whether a document (or a movieclip's) holds a block layer or a key of one (docs/BLOCKS.md "Block layers").
+fn has_block_layers(report: &Value) -> bool {
+    any_document(report, &|document| {
+        document.path(&["_styk", "layers", "byId"]).and_then(Value::as_obj).is_some_and(|layers| layers.iter().any(|(_, layer)| layer.get("blocks").is_some_and(Value::is_object)))
+            || items(document.get("figure_types")).iter().any(|figure| figure.path(&["_styk", "blocks"]).is_some_and(Value::is_object))
+    })
+}
+
 fn has_vfx(report: &Value) -> bool {
     any_document(report, &|document| {
         if document.path(&["_styk", "vfxClips", "clips"]).and_then(Value::array_len).is_some_and(|clips| clips > 0) {
@@ -460,6 +468,10 @@ pub fn export_document(tree: &Value, loader: &Loader, prepared: &Arc<Prepared>, 
     hold.check()?;
     if pivot && has_vfx(tree) {
         return Err(unsupported("errors.documentExportWorker.pivotFilesCannotPreserveVfxSaveAsStyk"));
+    }
+    // A world of blocks has no Pivot form; flattened into pictures it would be a picture of up to millions of cells a key.
+    if pivot && has_block_layers(tree) {
+        return Err(unsupported("errors.documentExportWorker.pivotCannotKeepBlockLayers"));
     }
     crate::load::validate_animation(tree)?;
     if !pivot {

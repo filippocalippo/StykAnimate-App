@@ -2540,6 +2540,7 @@ const messages = {
   "errors.documentExportWorker.theFileServiceReturnedAnInvalidSourceRecord": "The file service returned an invalid source record.",
   "errors.documentExportWorker.theDocumentSnapshotWasNotInitialized": "The document snapshot was not initialized.",
   "errors.documentExportWorker.pivotFilesCannotPreserveVfxSaveAsStyk": "Pivot files cannot preserve VFX. Save as .styk, .stkz or .stykmov to keep effects editable, or export an image/video.",
+  "errors.documentExportWorker.pivotCannotKeepBlockLayers": "Pivot files cannot keep block layers. Save as .styk to keep them, or export an image or video.",
   "errors.documentExportWorker.selectAMovieclipToExportAsStykmov": "Select a movieclip to export as .stykmov.",
   "errors.documentExportWorker.pivotCannotPreserveConnectorsSmartStretchOrOne": "Pivot cannot preserve connectors, Smart Stretch or one-sided fills. Save as .styk or .stkz to keep the figure editable, or export SVG, images or video.",
   "errors.documentExportWorker.pivotCannotRetainTheseStickNodesShapesSave": "Pivot cannot retain these Stick Nodes shapes. Save as .styk, .stykmov or .stkz to keep them editable, or export SVG, PNG or video.",
