@@ -219,6 +219,31 @@ the grid hands the encoder, and what the encoder must keep to:
   animated block's frame changes its rows only.
 - **Its mean below two pixels.** `BLOCK_MEAN_BELOW` is the cutoff the encoder writes (`c.x`).
 
+### What the session draws instead (`Overrides::block_worlds`)
+
+A gesture that changes cells (the paint gesture, a move) keeps its draft in the session and has the stage draw it, without
+storing or publishing anything until it ends. The draft reaches the encoder as worlds drawn in place of the stored ones, by
+world id:
+
+```rust
+// styk_eval::drawlist::Overrides
+pub block_worlds: &'a [(&'a str, &'a styk_blocks::World)],
+// styk_engine::edit::EditOptions: the same, handed to the overrides as it is
+pub block_worlds: &'a [(&'a str, &'a styk_blocks::World)],
+```
+
+- A carrier whose world id (`Figure::block_world`) is listed draws the `World` given; every other carrier draws its stored world
+  (`Document::block_worlds`). The world keeps the layer, grid and shade of the stored world of that id; an id the document lacks
+  draws nothing. Empty (the default) draws every stored world: prepared frames, exports and thumbnails never pass any.
+- The worlds are borrowed for the call: the session keeps its draft as it likes (a `World` is a vector of shared chunks, so a
+  draft that copies the chunks a step changes and shares the rest is what `styk_blocks` edits give) and lends it per frame.
+- The stage keeps what it was last given (`Stage::block_worlds`, a `Vec<(String, World)>` in `styk-wasm`, set by whatever shows the
+  session's frame) and lends it to `EditOptions` each draw. The edit frame's list is encoded again when a world given differs from
+  the one the last list drew (compared by `World` equality: chunk by chunk, by identity first, so a step costs the chunks it
+  changed), and never kept otherwise.
+- A draft is drawn at the tick on show with everything a stored world gets (shade, parallax, onion skins of the keys that
+  show the same world id).
+
 ## Not built yet
 
 The encoding of `K_BLOCKS` records from a document's worlds (the record and both renderers are built: *Drawn*); the paint
