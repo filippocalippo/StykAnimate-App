@@ -321,6 +321,16 @@ and four corners. A walk in one view costs its tween what any figure's tween cos
 box figures: the per-part geometry lives in the object's buffers, which a build over the last reuses, and the order of the
 parts uses the thread's own lists.
 
+Measured 2026-11-14 on the development machine (Ryzen 5 5500), which other work kept busy throughout. Natively on one
+thread (`RAYON_NUM_THREADS=1 styk bench`, a release build without link-time optimisation, the texture not decoded so every
+face counts as inked: 4,203 records a frame), before the encoder and the rest direction were made cheaper: evaluation and
+geometry 2.3 to 2.5 ms a frame, the draw list 1.7 to 1.9 ms, where the same document with its box records taken out (plain
+picture segments) took 1.2 to 1.4 and 0.34 to 0.38 ms. After, measured beside that plain document under heavy load, the box
+document took 1.25 to 1.46 times its evaluation and 1.5 to 2.1 times its encoding (1.85 and 5.0 times before). The engine
+tier (WebAssembly, one thread, the machine 64 to 99% busy): a frame 4.7 to 5.3 ms, 5.9 to 6.4 between keys (3,590 records
+with ink known), against 1.2 to 1.4 ms for the busy scene's 3,200 plain segments. In the app every scenario of the workload
+is graded good on the graphics card; without one, scrubbing and panning are fair (as the busy scene's scrubbing is).
+
 ## Not built yet
 
 The commands that set facing, turns, tilts and steps and insert a figure made from a box model; joins to a node
