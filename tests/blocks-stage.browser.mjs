@@ -1,0 +1,117 @@
+// A block layer in the real stage (docs/BLOCKS.md "Block layers", docs/engine/blocks.md "Drawn"): a world of three blocks made by the
+// test, drawn by the engine's renderer in the app, read back as pixels in a few cells: each cell shows its block's picture, the layer's
+// darkening multiplies it, an empty cell shows what is behind, and far out a cell shows its block's mean colour. Nothing of any game.
+//   npm run test:browser -- blocks-stage
+import {chromium} from './support/playwright.mjs';
+import assert from 'node:assert/strict';
+import {mkdir, writeFile} from 'node:fs/promises';
+import {rgbaPNG} from './support/zip-fixture.mjs';
+
+const output = process.env.STYK_BLOCKS_ARTIFACTS || 'artifacts/blocks-stage/browser', checks = [], errors = [];
+await mkdir(output, {recursive: true});
+const check = (name, value, detail = '') => { assert.ok(value, `${name} ${detail}`); checks.push(name); console.log('PASS', name); };
+
+const dataUrl = bytes => `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
+const RED = [220, 40, 40, 255], BLUE = [40, 60, 220, 255];
+// A black and white checker whose stored mean colour is green on purpose: a cell drawn in its mean colour is told from one drawn from its picture.
+const pictures = {
+  red: dataUrl(rgbaPNG(16, 16, () => RED)),
+  blue: dataUrl(rgbaPNG(16, 16, () => BLUE)),
+  checker: dataUrl(rgbaPNG(16, 16, (x, y) => ((x >> 1) + (y >> 1)) % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255])),
+};
+const EMPTY = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
+const CELL = 32, ORIGIN = 64;
+/** Cell value at (x, y): red in columns 0 to 7, blue in 8 to 15, the checker in 16 to 23, rows 0 to 5; the rest empty. */
+const value = (x, y) => (y > 5 || x > 23 ? 0 : 1 + Math.floor(x / 8));
+
+/** A document with a figure layer and a block layer whose one key shows a world of 24 by 6 cells. */
+function document() {
+  const cells = Array.from({length: 4096}, (_, index) => value(index % 64, Math.floor(index / 64)));
+  const carrier = {figure_type_id: 20, name: 'Blocks', segment_count: 1, segments: [{segment_id: 1, parent_id: 0, length: 1, angle_rad: 0, thickness: 0, bend_rad: 0, primitive_code: 2, segment_type: 'image', segment_kind: 'image',
+    extra_u16: 0, extra_u8_a: 0, extra_u8_b: 0, aux_code: 0, flags: 2, color_rgb: [0, 0, 0], transparency: 0, visible: true, z_order: 0}], polyfills: [],
+    image_assets: [{asset_index: 0, width: 1, height: 1, display_width: 1, display_height: 1, data_url: EMPTY}], _styk: {blocks: {version: 1, world: 'world-1'}}};
+  const object = (uid, figure, x, y, angles) => ({object_slot: 0, unique_id: uid, figure_type_id: figure, root_x: x, root_y: y, scale: 1, color_override_raw: 0, field28: 0, angles, len_flag: 0, lengths: [], bend_flag: 0, bends: [], join: null});
+  const frame = (id, duration, objects) => ({duration_raw: duration, background_id: 0, background_id_b: 0, background_mix: 0, camera: {is_default: true, x: 0, y: 0, scale: 1, angle_rad: 0},
+    objects, object_draw_order: [0], object_draw_order_unique_ids: objects.map(o => o.unique_id), _styk: {frameId: id}});
+  const stick = {figure_type_id: 1, name: 'Stick', segment_count: 1, segments: [{segment_id: 1, parent_id: 0, length: 40, angle_rad: -1.5707963267948966, thickness: 4, bend_rad: 0, primitive_code: 0,
+    segment_type: 'line', segment_kind: 'line', aux_code: 0, flags: 0, color_rgb: [0, 0, 0], transparency: 0, visible: true, z_order: 0}], polyfills: []};
+  const block = (id, name, url, mean) => ({id, name, data_url: url, frames: 1, frametime: 1, mean});
+  return {version: 5, canvas_width: 640, canvas_height: 480, fps: 24, auto_easing: true, backgrounds: [], figure_types: [stick, carrier],
+    keyframes: [frame('frame-1', 10, [object(1, 1, 560, 400, [-1.5707963267948966])])],
+    _styk: {
+      layers: {version: 1, nextId: 3, order: ['layer-1', 'layer-2'], byId: {'layer-1': {name: 'Layer 1', visible: true, locked: false},
+        'layer-2': {name: 'Ground', visible: true, locked: false, blocks: {version: 1, cell: CELL, origin: {x: ORIGIN, y: ORIGIN}, shade: {darken: 0, tint: null}}}},
+      assignments: {5: 'layer-2'}, defaultLayerId: 'layer-1', activeId: 'layer-1', fixed: {scene: {visible: true, locked: false}, camera: {visible: true, locked: false}}},
+      layerSheet: {version: 1, duration: 10, nextId: 6, tracks: {
+        scene: {end: 10, keys: [{id: 'cell-1', tick: 0, sourceTick: 0, interpolation: 'linear'}]},
+        camera: {end: 10, keys: [{id: 'cell-2', tick: 0, sourceTick: 0, interpolation: 'linear'}]},
+        'layer-1': {end: 10, keys: [{id: 'cell-3', tick: 0, sourceTick: 0, interpolation: 'linear', empty: false}]},
+        'layer-2': {end: 10, keys: [{id: 'cell-4', tick: 0, interpolation: 'constant', value: {frameId: 'frame-2'}, empty: false}]}}},
+      frameSources: {'frame-2': frame('frame-2', 1, [object(5, 20, 0, 0, [0])])},
+      blockPalette: [block('test:red', 'Red', pictures.red, RED), block('test:blue', 'Blue', pictures.blue, BLUE), block('test:checker', 'Checker', pictures.checker, [0, 200, 0, 255])],
+      blockWorlds: {'world-1': {version: 1, layer: 'layer-2', at: [0, 0], cells: [cells]}},
+    }};
+}
+
+const browser = await chromium.launch({channel: 'chrome', headless: true}), page = await browser.newPage({viewport: {width: 1280, height: 900}});
+page.on('pageerror', error => errors.push(error.message));
+/** The stage's pixel at viewport point `(x, y)` (CSS pixels), from a screenshot of the stage. */
+async function stagePixels(points) {
+  const shot = (await page.locator('#viewport').screenshot()).toString('base64');
+  return page.evaluate(async ({shot, points}) => {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob()), canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    const ratio = bitmap.width / document.getElementById('viewport').getBoundingClientRect().width;
+    return points.map(([x, y]) => Array.from(context.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data));
+  }, {shot, points});
+}
+/** Sets the view (scene point p at viewport point p × scale + (x, y)) and waits until `test` holds of the pixels at `points`. */
+async function view(scale, points, test, what) {
+  await page.evaluate(scale => { Object.assign(styk.state.view, {x: 0, y: 0, scale}); styk.requestRender(); }, scale);
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    const pixels = await stagePixels(points);
+    if (test(pixels)) return pixels;
+    if (Date.now() > deadline) throw new Error(`${what}: ${JSON.stringify(pixels)}`);
+    await page.waitForTimeout(100);
+  }
+}
+const near = (pixel, rgb, tolerance = 12) => rgb.every((c, k) => Math.abs(pixel[k] - c) <= tolerance);
+/** The viewport point of the middle of cell (x, y) at `scale`, with a nudge inside it. */
+const centre = (x, y, scale, dx = .5, dy = .5) => [(ORIGIN + (x + dx) * CELL) * scale, (ORIGIN + (y + dy) * CELL) * scale];
+
+try {
+  await page.goto(process.env.STYK_URL || 'http://127.0.0.1:47831');
+  await page.waitForFunction(() => window.styk?.ready);
+  await page.evaluate(doc => { styk.state.settings.autosaveSeconds = 0; styk.editor.load(doc); }, document());
+  await page.waitForFunction(() => styk.editor.report?._styk?.layers?.byId?.['layer-2']?.blocks);
+
+  // At one scene unit a pixel: each cell is 32 pixels, each texel 2.
+  const points = [centre(2, 2, 1), centre(10, 2, 1), centre(2, 8, 1), centre(17, 2, 1, .03, .03), centre(17, 2, 1, .09, .03)];
+  const near1 = await view(1, points, pixels => near(pixels[0], RED) && near(pixels[1], BLUE), 'the blocks never showed at zoom 1');
+  check('a cell shows its block\'s picture', near(near1[0], RED) && near(near1[1], BLUE), JSON.stringify(near1));
+  check('an empty cell shows what is behind the layer', !near(near1[2], RED) && !near(near1[2], BLUE) && near1[2][3] === 255, JSON.stringify(near1[2]));
+  check('a picture is sampled at its nearest texel: black and white, never its mean', near(near1[3], [0, 0, 0]) && near(near1[4], [255, 255, 255]), JSON.stringify(near1.slice(3)));
+  await page.locator('#viewport').screenshot({path: `${output}/zoom-1.png`});
+
+  // The layer darkened by half: the red cell is half as bright.
+  await page.evaluate(() => styk.editor.setBlockLayer('layer-2', {darken: .5}));
+  const dark = await view(1, points, pixels => near(pixels[0], [110, 20, 20], 16), 'the darkening never showed');
+  check('the layer\'s darkening multiplies its blocks', near(dark[0], [110, 20, 20], 16) && near(dark[1], [20, 30, 110], 16), JSON.stringify(dark.slice(0, 2)));
+  await page.evaluate(() => styk.editor.undo());
+
+  // Far out a cell is 1.6 pixels: the checker is drawn in its mean colour (green), not as black and white texels.
+  const far = [centre(20, 3, .05)];
+  const mean = await view(.05, far, pixels => near(pixels[0], [0, 200, 0], 30), 'the mean colour never showed far out');
+  check('a cell smaller than two pixels is drawn in its block\'s mean colour', near(mean[0], [0, 200, 0], 30), JSON.stringify(mean));
+  await page.locator('#viewport').screenshot({path: `${output}/zoom-far.png`});
+
+  check('no uncaught errors in the page', errors.length === 0, JSON.stringify(errors));
+  await writeFile(`${output}/result.json`, JSON.stringify({checks, errors, browser: browser.version()}, null, 2));
+} catch (error) {
+  await writeFile(`${output}/failure.json`, JSON.stringify({message: error.message, checks, errors}, null, 2));
+  await page.screenshot({path: `${output}/failure.png`});
+  throw error;
+} finally {
+  await browser.close();
+}

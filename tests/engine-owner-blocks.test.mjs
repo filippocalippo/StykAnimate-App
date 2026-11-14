@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {tableOf} from '../src/lazy-table.mjs';
 import {ownedEditorSync} from './support/owned-editor.mjs';
+import {nodeEngine} from './support/engine-node.mjs';
 
 const options = {demo: false, layerTimeline: true, propertyChannels: true};
 const fixture = JSON.parse(readFileSync(new URL('../engine/tests/edit/sheet-movieclip.document.json', import.meta.url), 'utf8'));
@@ -117,4 +118,36 @@ test('the read view never reads a world: a patch names the worlds a call made an
   assert.ok(table, 'the worlds are a lazy table of the view');
   assert.equal(Object.keys(editor.report._styk.blockWorlds).length, 3);
   assert.deepEqual(table.fetched(), [], 'no world was sent to the view');
+});
+
+test('a world made through the commands is drawn by the engine and read at a point and at its key', async () => {
+  const {editor} = ownedEditorSync(options, fixture, {recorded: false});
+  const layer = editor.createBlockLayer('Ground', {cell: 16, origin: {x: -32, y: 8}});
+  assert.deepEqual(editor.addBlockDefinitions([
+    {id: 'test:stone', name: 'Stone', data_url: STONE, mean: [130, 130, 130, 255]},
+    {id: 'test:water', name: 'Water', data_url: WATER, frames: 4, frametime: 2, mean: [40, 80, 170, 180]},
+  ]), [1, 2]);
+  // The world of the layer's first key holds cells as a painted world stores them (painting is a change of its own): a row of
+  // stone and a cell of water in chunk (0, 0), and a stone in chunk (1, 0). The document is saved and opened again.
+  const [world] = keyedWorlds(editor, layer.id), document = editor.serialize();
+  const cells = new Array(4096).fill(0), right = new Array(4096).fill(0);
+  for (let x = 0; x < 10; x++) cells[10 * 64 + x] = 1;
+  cells[5 * 64 + 5] = 2;
+  right[0] = 1;
+  document._styk.blockWorlds[world] = {version: 1, layer: layer.id, at: [0, 0, 1, 0], cells: [cells, right]};
+  const reopened = ownedEditorSync(options, document, {recorded: false}).editor;
+  // The engine draws the world: a chunk record for each of its two chunks, each chunk once.
+  const {engine} = await nodeEngine();
+  const drawn = JSON.parse(engine.handle.frame_info(0));
+  assert.equal(drawn.blocks, 2, `two chunk records: ${JSON.stringify(drawn)}`);
+  assert.equal(drawn.chunks, 2);
+  // What is at a point: cell (5, 5) holds water, 16 units a cell from (-32, 8); its neighbour is empty.
+  const water = reopened._shown.blockAt({layer: layer.id, tick: 0, x: -32 + 5 * 16 + 8, y: 8 + 5 * 16 + 8});
+  assert.deepEqual(water, {cell: [5, 5], value: 2, id: 'test:water', name: 'Water', rect: [48, 88, 16, 16], world});
+  assert.equal(reopened._shown.blockAt({layer: layer.id, tick: 0, x: -32 + 6 * 16 + 8, y: 8 + 5 * 16 + 8}).value, 0);
+  // At the first key every cell appears.
+  const changes = reopened._shown.blockChanges({layer: layer.id, tick: 0});
+  assert.equal(changes.key, true);
+  assert.equal(changes.total, 12);
+  assert.throws(() => reopened._shown.blockAt({layer: 'layer-1', x: 0, y: 0}), /chooseABlockLayer|block layer/);
 });

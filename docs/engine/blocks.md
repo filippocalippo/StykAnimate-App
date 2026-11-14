@@ -165,7 +165,8 @@ does not know are kept. Nothing panics on a damaged document (`styk-edit/tests/l
 - Released with the document: every cache holds its record or array weakly (`Loader::release_unused`).
 - `Parallax::of_layer(id)`: a layer's parallax offset in a frame, for what places a layer's cells.
 
-No draw list record exists yet: a document with block layers draws its carriers' transparent pixels and nothing else.
+A carrier is drawn as its world's chunks ([Drawn](#drawn)); what is under a point and what a key changes are the session's reads
+([Queries](#queries)).
 
 ### Commands
 
@@ -200,24 +201,49 @@ written once and read back shared. What a world costs in memory is in [memory.md
 
 ## Drawn
 
-A chunk is drawn by one `K_BLOCKS` record of the draw list ([rendering.md](rendering.md#blocks) has the whole of it). What
-the grid hands the encoder, and what the encoder must keep to:
+A chunk is drawn by one `K_BLOCKS` record of the draw list ([rendering.md](rendering.md#blocks) has the record and both
+renderers). The encoder (`styk-eval/src/drawlist/blocks.rs`) draws a block layer's carrier, in its item's place, as the
+world it names:
 
-- **The cells, not a copy.** `DrawList::blocks` takes any shared array of 4,096 `u16` (`styk_draw::BlockCells`, from an
-  `Arc` of an owner of `[u16]`), row-major as a chunk holds them, and the GPU keeps what it uploaded by the array's
-  allocation. The encoder hands each chunk the typed view holds, once a list however many records draw it (onion skins
-  of keys that share it), so a chunk that did not change is never uploaded again. `Chunk` (this crate) does not hand out
-  its cells as an `Arc` of their own: the typed view keeps an `Arc<[u16; 4096]>` a chunk, or `Chunk` gains
-  `impl AsRef<[u16]>` and the view keeps `Arc<Chunk>`.
-- **The world's placement, once.** Every record of a world names the world's corner (the top-left corner of chunk
-  (0, 0): `Grid`'s origin, under the layer's and any movieclip's transform), its edges of one chunk (`64 · cell` along x
-  and along y, transformed) and the chunk's `ChunkKey`; both renderers compute every corner from those, so chunks meet
-  exactly under any transform. Cell `(x, y)` of a chunk is
-  `Grid::cell_rect` of its cell: the same squares the pointer, culling and effects use.
-- **The palette in rows.** Three rows of `paints` a palette entry (`styk_draw::BlockRow`): where its picture and current
-  frame are in the atlas, its mean colour (premultiplied), its tint; a cell value `n` draws entry `n − 1`, as stored. An
-  animated block's frame changes its rows only.
+- **One record a chunk, in the carrier's place.** The carrier's object is an ordinary object of the frame, so its records
+  take the layer's place in painter order, the object's group, hidden figures and onion skins (an onion skin's records draw
+  their coverage in its colour, `F_TINT`) as anything else does. A carrier whose world or layer is not there draws its
+  transparent pixel, as before.
+- **The cells, not a copy.** `styk_blocks::Chunk` is an owner of `[u16]` (`impl AsRef<[u16]>`), so the typed view's
+  `Arc<Chunk>` is handed to the list as it is (`styk_draw::BlockCells`) and the GPU keeps what it uploaded by the chunk's own
+  allocation: a chunk that did not change is never uploaded again. Each chunk is one entry of `DrawList::blocks` however many
+  records draw it (onion skins of keys that share it, the camera image draws the frame twice): an encoded object names its
+  chunks by references of its own, which putting the list together maps (`blocks::Refs`), and a list never names more than
+  `BLOCK_LIST_CHUNKS` (a chunk past them names an index the renderers draw nothing of).
+- **The world's placement, once.** Every record of a world names the world's corner (the top-left corner of cell (0, 0)),
+  its edges of one chunk and its `ChunkKey`, through the carrier's placement (`styk_eval::blocks::Placement`: where the
+  carrier's item puts layer space's origin and unit vectors). A carrier rests at the origin with its segment along x, so
+  outside movieclips the placement is the identity and the corner and edges are the grid's own numbers (`origin`, `64 ·
+  cell`), exact in `f32`; inside a movieclip the clip's turn, scale and mirroring come with the carrier's item. Drags and
+  parallax move the carrier's object as a whole: `Out::translate` moves a record's corner (`a.xy`) and nothing else, so cell
+  `(x, y)` is drawn on `Grid::cell_rect` of its cell moved by the layer's parallax, the square `blockAt` answers.
+- **The layer's shade as the colour.** `color` is the layer's tint (white without one) times `1 − darken`, rounded per channel,
+  with the carrier's opacity.
+- **The palette in rows, once a list.** Three rows of `paints` a block (`styk_draw::BlockRow`): where its picture and current
+  frame are in the atlas (a picture without a place names page `u32::MAX` and draws its mean colour), its mean colour
+  premultiplied, its tint. A document's rows are made once a list, the first time one of its worlds is drawn, and shared by
+  every record of every world of it (a movieclip's document has rows of its own). The frame of an animated block is
+  `BlockDef::frame_at(tick / fps)` at the frame's tick (`Overrides::tick`, which every caller sets: prepared frames, the stage,
+  exports, thumbnails, the command line); onion skins draw their worlds with the frame's rows. A list at another tick differs
+  in those rows only.
 - **Its mean below two pixels.** `BLOCK_MEAN_BELOW` is the cutoff the encoder writes (`c.x`).
+- **Encoded every frame.** What a carrier draws depends on its world, on a draft in its place and on the palette's
+  animation, none of which its object's build says: the encoder's memory never keeps a carrier (`EncodeMemory`), and an onion
+  skin that draws a world is not kept between frames. A carrier costs a record a chunk to encode (a world holds at most 1,024).
+  A list encoded over the one before it is the list encoded whole (`tests/blocks.rs`), and its unchanged records are not
+  reported as changed (`ListChanges` compares them).
+- **Measured as its cells.** `app_bounds` measured against the document (`ImageSizes::carrier_bounds`) gives a carrier the
+  rectangle of its world's filled cells, placed, where it gave its transparent pixel: what alignment, centring and a camera
+  fitted to a selection read. A click on artwork never picks a carrier (`styk_export::pick`): a world would cover everything.
+- **Culled.** A prepared frame drops a chunk whose quad lies outside the artboard after parallax (`cull_outside`). The editing
+  view keeps every record: a world holds at most 1,024 chunks, a record outside the view costs the GPU one quad's vertices
+  and nothing else (no fragment, and `BlockStore::prepare` uploads only the chunks a frame draws), and the CPU's coverage
+  loop clips it at once.
 
 ### What the session draws instead (`Overrides::block_worlds`)
 
@@ -228,8 +254,9 @@ world id:
 ```rust
 // styk_eval::drawlist::Overrides
 pub block_worlds: &'a [(&'a str, &'a styk_blocks::World)],
-// styk_engine::edit::EditOptions: the same, handed to the overrides as it is
-pub block_worlds: &'a [(&'a str, &'a styk_blocks::World)],
+// styk_engine::edit::EditOptions: the same, handed to the overrides as it is (`styk_eval::blocks::World` is the grid's
+// `World`, re-exported for crates that do not depend on `styk-blocks`)
+pub block_worlds: &'a [(&'a str, &'a styk_eval::blocks::World)],
 ```
 
 - A carrier whose world id (`Figure::block_world`) is listed draws the `World` given; every other carrier draws its stored world
@@ -242,11 +269,28 @@ pub block_worlds: &'a [(&'a str, &'a styk_blocks::World)],
   the one the last list drew (compared by `World` equality: chunk by chunk, by identity first, so a step costs the chunks it
   changed), and never kept otherwise.
 - A draft is drawn at the tick on show with everything a stored world gets (shade, parallax, onion skins of the keys that
-  show the same world id).
+  show the same world id). Only the root document's worlds are overridden: a gesture edits the document on show.
+
+## Queries
+
+Reads of the session (`styk-edit/src/blocks/queries.rs`): nothing changes. The interface asks through its shown reads
+(`editor._shown.blockAt`, `blockChanges`; `SESSION_QUERIES` in `src/engine/engine-commands.mjs`). Both find the world a block
+layer shows at a tick by evaluating the frame at it (the carrier the frame holds on the layer, so retiming and holds are the
+frame's), and place it through the carrier as the encoder does.
+
+- **`blockAt({layer, tick, x, y, camera})`**: the cell under the scene point `(x, y)` at `tick` (the playhead when not given),
+  through the scene camera's parallax with `camera` (playback's offset at the tick): `{cell: [x, y], value, id, name, rect: [x, y,
+  width, height], world}`, `value` 0 and `id` and `name` null for an empty cell, `rect` the cell's square as the stage draws it
+  (the bounds of the placed square inside a turned movieclip). `null` where the layer shows no world at the tick or the point lies
+  past the world's limits. Refused (`errors.blocks.chooseABlockLayer`) for a layer that is not a block layer. A point on a border
+  belongs to the cell right of it and below it (`Grid::cell_at`).
+- **`blockChanges({layer, tick})`**: the cells whose value differs between the tick before `tick` and `tick` (a key there):
+  `{key, world, before, total, cells: [x, y, before, after, …]}`, found chunk by chunk with the chunks the two worlds share skipped
+  unread (`World::changes_to`). `key` is false and `cells` empty inside a hold; at the first key every cell of its world appears.
+  A key that changes more than 65,536 cells (`MAX_LISTED_CHANGES`) says how many in `total` and lists none: a breaking or placing
+  effect is about a few cells.
 
 ## Not built yet
 
-The encoding of `K_BLOCKS` records from a document's worlds (the record and both renderers are built: *Drawn*); the paint
-gesture (`beginBlockPaint` and the rest), `fillBlocks`, `clearBlocks`, the move gesture, `importBlockWorld` and their history
-entries; the `blockAt` and `blockChanges` queries; the interface; breaking, placing and drops. Each is written into this page by
-the change that builds it.
+The paint gesture (`beginBlockPaint` and the rest), `fillBlocks`, `clearBlocks`, the move gesture, `importBlockWorld` and their
+history entries; the interface; breaking, placing and drops. Each is written into this page by the change that builds it.

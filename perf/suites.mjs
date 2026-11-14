@@ -13,7 +13,7 @@ export const CORE = Object.freeze(['file.open', 'playback.play', 'timeline.step'
   'history.undo', 'selection.click', 'selection.move-many', 'interface.inspector-drag', 'drawing.brush', 'file.save-as']);
 
 /** What a feature workload is compared on against the plain busy scene: opening, playing (with the feature off too), stepping, panning, posing. */
-const FEATURE = ['file.open', 'playback', 'timeline.step', 'canvas.pan', 'pose.drag-joint'];
+const FEATURE = ['file.open', 'playback', 'timeline.step', 'canvas.pan', 'pose.drag-joint', 'blocks'];
 
 const STANDARD = [
   {environments: ['gpu'], workloads: ['medium'], scenarios: []},
@@ -23,7 +23,7 @@ const MACHINES = [
   {environments: ['gpu', 'webgl', 'software', 'low-end'], workloads: ['small'], scenarios: CORE},
   {environments: ['software'], workloads: ['medium'], scenarios: CORE},
 ];
-const FEATURES = [{environments: ['gpu'], workloads: ['medium', 'sprites', 'effects', 'movieclips', 'camera', 'text', 'shapes', 'long'], scenarios: FEATURE}];
+const FEATURES = [{environments: ['gpu'], workloads: ['medium', 'sprites', 'effects', 'movieclips', 'camera', 'text', 'shapes', 'blocks-world', 'long'], scenarios: FEATURE}];
 const DRAWING = [{environments: ['gpu', 'software'], workloads: ['small', 'medium'], scenarios: ['drawing']}];
 
 /** id → {description, passes, parts: [{environments, workloads, scenarios}]}. An empty `scenarios` is every scenario. */

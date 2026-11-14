@@ -274,8 +274,16 @@ measure the same document. Every figure moves on every frame, the worst honest c
 Feature workloads (`perf/workload-features.mjs`) are the busy scene with one feature added, so the difference from
 `medium` is that feature's cost: `sprites` (pictures on the limbs), `effects` (glow, shadow, outline, tint and blur),
 `movieclips` (the figures inside clips two deep), `camera` (a camera that pans, zooms and turns on every frame), `text`
-(a label on every figure), `shapes` (half-transparent filled polygons), and `long` (the small scene over 4,001 frames:
-what a long timeline costs). `npm run perf -- list` describes each.
+(a label on every figure), `shapes` (half-transparent filled polygons), `blocks-world` (block layers: below), and `long`
+(the small scene over 4,001 frames: what a long timeline costs). `npm run perf -- list` describes each.
+
+`blocks-world` is the busy scene in front of a block layer of 2,000 by 256 cells of generated terrain (about 85 chunks a
+world, 17 blocks of 16 × 16 pictures made by the generator, water and lava animated) with twenty keys, each the world before
+it with one chunk changed, and a wall layer behind it, darkened, with parallax. Cells are 48 units (the app's default for a
+1,080-high canvas), so the canvas shows 40 by 22 cells and the world reaches 46,000 units past it on each side. A workload is
+JSON, which cannot share arrays: its twenty worlds store every chunk again (15.7 MB of text, about 1,700 distinct chunks),
+where a document made in the app shares the chunks keys have in common and its file stores each once. Opening it measures
+the worst case of reading worlds; a save and an open of the saved project, what the app's own files cost.
 
 ## Scenarios
 
@@ -293,6 +301,7 @@ One file per area under `perf/scenarios/`:
 | Selection | click, a selection rectangle, move many figures, select all |
 | Interface | drag an inspector value, switch workspace, fold and close a panel, focus mode, a panel tab, a divider, the window's size, onion skins, the main menu, the command palette |
 | Drawing | a brush stroke, a large soft brush, the eraser, a stroke on a painted cel, fill, undo, lasso and move |
+| Blocks | pan over a whole world of blocks zoomed out until it fits (every chunk on show, a cell about a pixel, drawn in its mean colour); on `blocks-world` only, with play, scrub, save and open on it |
 | Export | PNG, GIF, WebM, MP4, Pivot |
 
 A scenario is a `gesture` (continuous input on a clock, judged on its frames and its input delay) or an `action`

@@ -2,6 +2,7 @@
  * Every scenario, in the order a run executes them (docs/PERFORMANCE.md "Scenarios"; perf/scenarios/README.md says
  * how to write one). A file per area of the app; a scenario's id is `<area>.<what>`.
  */
+import blocks from './blocks.mjs';
 import canvas from './canvas.mjs';
 import drawing from './drawing.mjs';
 import exports from './export.mjs';
@@ -17,7 +18,7 @@ import timeline from './timeline.mjs';
 /** The scenario that opens the workload's document: the runner runs it first. */
 export {open};
 
-export const SCENARIOS = Object.freeze([...files, ...playback, ...timeline, ...canvas, ...pose,
+export const SCENARIOS = Object.freeze([...files, ...playback, ...timeline, ...canvas, ...blocks, ...pose,
   ...selection,
   ...interfaceScenarios,
   ...drawing,

@@ -275,7 +275,9 @@ pictures arrive. Not done.
   (32.5 MiB, 65 layers of 512 KiB), as many as a list may name: a chunk not kept takes the slot of the least recently drawn
   one the frame does not draw. The texture is 16 KiB until a frame draws a chunk and grows by doubling its layers. It is
   let go of, chunks and texture, when the renderer lays out another document's sprite texture (`prepare_sprites` and the
-  resident and export layouts) and on `Renderer::release_blocks`, for a host short of memory. The store holds each kept
+  resident and export layouts) and on `Renderer::release_blocks`, which the stage calls when a frame without blocks stays on
+  show (`Stage::rest`: a document whose block layers were deleted or hidden, or one without any after one with). The stage's
+  `stats()` reports `blockChunks` and `blockBytes`. The store holds each kept
   chunk's handle, the document's own array (never a copy), so a chunk it keeps stays allocated until it is let go of: at
   most 32 MiB beside the texture. `Renderer::block_memory` and the frame's `Stats` (`block_chunks`, `block_uploads`,
   `block_bytes`) report it. On the CPU a frame (each band) looks a palette's pictures up once, in a table of a few bytes a
@@ -344,6 +346,11 @@ pictures arrive. Not done.
   read view holds no world (a lazy table the interface never reads), and the history weighs 8 KiB for each chunk of a world an entry
   took away (a deleted block layer's), nothing for the chunks a copied key shares. A block's picture is one of the document's
   pictures, interned once however many blocks show it.
+- **Block worlds in a draw list** ([blocks.md](blocks.md#drawn)): a chunk record is 64 bytes and the list names each chunk once by
+  a 16-byte handle of the typed view's own array (never a copy: the cells stay the document's, and `retained_bytes_checked`
+  counts the handles, not the cells); a document's palette is 48 bytes a block once a list. A world of 1,024 chunks adds 80 KiB
+  to a list. A draft a gesture draws in place of a stored world (`Overrides::block_worlds`) is the session's, borrowed for the
+  call; the stage's list key holds a copy of its chunk handles (16 bytes a chunk) to tell the next draft from it.
 - **History** keeps its byte limit (`HistoryLimits`, 48 MiB by default): an entry larger than the limit
   retires the older ones (testingupload's movieclip edit weighs 100 MiB by the history's accounting and
   holds 3 MiB of memory).

@@ -85,7 +85,7 @@ is inserted, and Join works as for any figure. The interface figures (hotbar, he
 ## Block layers
 
 A block layer holds a grid of cells, each empty or one block. It can be far larger than the stage. What a document
-stores, its limits and the structure commands below are built; drawing, painting and the interface are planned.
+stores, its limits, the structure commands, drawing and the reads below are built; painting and the interface are planned.
 
 **Stored.** The layer: `_styk.layers.byId[id].blocks = {version: 1, cell, origin: {x, y}, shade: {darken, tint}}`
 (never together with `drawing`; `tint` `#rrggbb` or `null`). The document's palette: `_styk.blockPalette = [{id,
@@ -103,14 +103,20 @@ store's copy-on-write, and written to a file once.
 a document; `cell` a whole number of scene units from 4 to 128; the origin whole scene units within ±8,388,608, so
 every cell corner is exact in single precision. Opening refuses what breaks one, with a message saying which.
 
-**Drawn.** One `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and edges and its
-place in chunks, so chunks meet exactly under any transform. The GPU keeps the chunks' cells in an integer texture
+**Drawn.** In the stage, playback, onion skins, thumbnails, the camera monitor and every export, a key's world is drawn in
+its carrier's place among the layers: one `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and
+edges and its place in chunks, so chunks meet exactly under any transform (a movieclip around the layer turns and scales
+it, the layer's parallax and the camera move it). The GPU keeps the chunks' cells in an integer texture
 across frames, within a budget of as many chunks as a document may hold, and looks each pixel's cell up, then the
 block's picture in the sprite atlas, at the nearest texel: exact at any zoom, without seams inside a chunk or between
 chunks. A cell smaller than two device pixels is drawn in its block's mean colour, and so is a block whose picture is
 not loaded yet. Animated blocks advance with the scene's time, by the palette's rows alone. The layer's darken and
-tint multiply the result. The CPU rasterizer does the same arithmetic. (The record and both renderers are built,
-[engine/rendering.md](engine/rendering.md#blocks); the encoding is not yet.)
+tint multiply the result. The CPU rasterizer does the same arithmetic. A frame names the pictures its blocks show, so a
+document whose pictures load on demand keeps their pages. A world is drawn from the document's own chunks, never a copy,
+each chunk once a frame however many keys and onion skins show it, so a chunk that did not change is never uploaded again
+([engine/blocks.md](engine/blocks.md#drawn), [engine/rendering.md](engine/rendering.md#blocks)). A click on artwork never
+picks a block layer's carrier; measured for alignment or a camera fitted to a selection, it is its world's filled cells. An
+SVG of a frame with blocks is one picture of the frame; a Pivot file cannot keep block layers, and the export says so.
 
 **Edited.** Built: `createBlockLayer` (with its first key showing an empty world), `setBlockLayer`,
 `addBlockDefinitions` and `replaceBlockPictures` (by id), a blank or copied key through the timeline's own key
@@ -118,7 +124,8 @@ commands, and `deleteLayer` taking the layer's worlds, each one history step; a 
 that do not hold, and for now effects on its blocks. Planned: a paint gesture (`beginBlockPaint`, `updateBlockPaint`,
 `commitBlockPaint`, `cancelBlockPaint`) keeps a draft in the session that the stage draws; nothing is published until it ends, and it is one history step.
 `fillBlocks`, `clearBlocks`, a move gesture for a selected region, and `importBlockWorld` for a world built on a
-worker. `blockAt` answers what is at a point. With Auto key on, an edit away from a key makes a key at the
+worker. Built: `blockAt` answers the cell, block and square under a point, and `blockChanges` the cells that appear or
+vanish at a key ([engine/blocks.md](engine/blocks.md#queries)). With Auto key on, an edit away from a key makes a key at the
 playhead; off, it edits the state on show for its whole hold. An edit carries forward into later keys wherever
 they still held the cell's old value.
 

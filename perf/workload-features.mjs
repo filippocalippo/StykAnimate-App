@@ -160,6 +160,186 @@ function camera(document, spec) {
   document.canvas_height = height;
 }
 
+// --- Blocks ---------------------------------------------------------------------------------------------------------
+
+/**
+ * The blocks of the `blocks` workload's palette: a name, a base colour, how the picture is made, and for an animated block
+ * its frames and game ticks a frame. Every picture is drawn here from the seeded generator (no game's art).
+ */
+const BLOCK_KINDS = [
+  ['grass', [92, 150, 64], 'speckle'], ['dirt', [122, 86, 58], 'speckle'], ['stone', [124, 124, 128], 'speckle'], ['deep stone', [78, 78, 88], 'speckle'],
+  ['sand', [214, 196, 140], 'speckle'], ['gravel', [136, 128, 124], 'pebbles'], ['ore red', [124, 124, 128], 'ore', [190, 60, 50]], ['ore gold', [124, 124, 128], 'ore', [230, 190, 60]],
+  ['ore blue', [124, 124, 128], 'ore', [70, 120, 210]], ['wood', [112, 82, 50], 'rings'], ['leaves', [64, 128, 52], 'leaves'], ['planks', [170, 132, 82], 'planks'],
+  ['brick', [150, 72, 58], 'bricks'], ['wall brick', [96, 96, 104], 'bricks'], ['glass', [200, 230, 240], 'glass'],
+  ['water', [52, 96, 200], 'waves', null, 8, 2], ['lava', [220, 90, 30], 'waves', null, 4, 6],
+];
+const BLOCK = 16;
+
+/** One 16 × 16 picture (`frames` of them stacked downwards) of block kind `kind`: the base colour with grain and a pattern. */
+function blockPicture([name, rgb, pattern, accent, frames = 1], next) {
+  const pixels = new Uint8Array(BLOCK * BLOCK * frames * 4), seeds = Array.from({length: 24}, () => [Math.floor(next() * BLOCK), Math.floor(next() * BLOCK)]);
+  for (let frame = 0; frame < frames; frame++) {
+    for (let y = 0; y < BLOCK; y++) {
+      for (let x = 0; x < BLOCK; x++) {
+        let shade = 1 + (next() - .5) * .22, alpha = 255, colour = rgb;
+        if (pattern === 'pebbles' && ((x * 7 + y * 3) % 5 === 0)) shade *= .7;
+        if (pattern === 'ore' && seeds.slice(0, 6).some(([sx, sy]) => Math.abs(sx - x) + Math.abs(sy - y) < 2)) colour = accent;
+        if (pattern === 'rings' && (x === 0 || x === BLOCK - 1 || x % 5 === 2)) shade *= .8;
+        if (pattern === 'leaves') { alpha = next() < .18 ? 0 : 255; shade *= .8 + next() * .4; }
+        if (pattern === 'planks' && y % 4 === 0) shade *= .72;
+        if (pattern === 'bricks' && (y % 4 === 0 || (x + (Math.floor(y / 4) % 2) * 4) % 8 === 0)) shade *= .62;
+        if (pattern === 'glass') { alpha = (x === 0 || y === 0 || x === BLOCK - 1 || y === BLOCK - 1 || x === y) ? 255 : 40; }
+        if (pattern === 'waves') { shade *= 1 + Math.sin((x + y * .6 + frame * 2) * .8) * .18; alpha = name === 'water' ? 190 : 255; }
+        const at = ((frame * BLOCK + y) * BLOCK + x) * 4;
+        for (let channel = 0; channel < 3; channel++) pixels[at + channel] = Math.max(0, Math.min(255, Math.round(colour[channel] * shade)));
+        pixels[at + 3] = alpha;
+      }
+    }
+  }
+  return {png: png(BLOCK, BLOCK * frames, pixels), pixels};
+}
+
+/** The mean colour of a picture's first frame, RGBA, as the app stores it with a block (`mean`). */
+function meanColour(pixels) {
+  const sum = [0, 0, 0, 0], count = BLOCK * BLOCK;
+  for (let at = 0; at < count * 4; at += 4) {
+    const alpha = pixels[at + 3] / 255;
+    for (let channel = 0; channel < 3; channel++) sum[channel] += pixels[at + channel] * alpha;
+    sum[3] += pixels[at + 3];
+  }
+  const alpha = sum[3] / count / 255;
+  return [...[0, 1, 2].map(channel => Math.round(alpha ? sum[channel] / count / alpha : 0)), Math.round(alpha * 255)];
+}
+
+/** The cells of a `width` × `height` world, row by row, from `cellAt(x, y)`. */
+function grid(width, height, cellAt) {
+  const cells = new Uint16Array(width * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) cells[y * width + x] = cellAt(x, y);
+  return cells;
+}
+
+/** A world of `width` × `height` cells (`grid`) as its stored chunks: `at` (chunk x, y in rows then columns) and `cells` (4,096 numbers a chunk). */
+function storedWorld(width, height, cells) {
+  const at = [], chunks = [];
+  for (let cy = 0; cy * 64 < height; cy++) {
+    for (let cx = 0; cx * 64 < width; cx++) {
+      const values = new Array(4096).fill(0);
+      let filled = 0;
+      for (let y = 0; y < 64 && cy * 64 + y < height; y++) {
+        for (let x = 0; x < 64 && cx * 64 + x < width; x++) {
+          const value = cells[(cy * 64 + y) * width + cx * 64 + x];
+          values[y * 64 + x] = value;
+          filled += value ? 1 : 0;
+        }
+      }
+      if (filled) { at.push(cx, cy); chunks.push(values); }
+    }
+  }
+  return {at, cells: chunks};
+}
+
+/**
+ * `blocks`: the busy scene in front of a world of blocks. A ground layer holds a `world[0]` × `world[1]` world of generated
+ * terrain (grass, dirt, stone with ores, caves, trees, a lake of animated water and a pool of animated lava) with `keys` keys,
+ * each the world before it with one chunk dug into or built on (the play plane); behind it a wall layer of bricks, darkened,
+ * with parallax. Cells are 48 units (the canvas height over 22.5, the app's default), so the canvas shows 40 by 22 cells and the
+ * world reaches far past it on both sides. The pictures are made here (16 × 16, the water and lava animated).
+ */
+function blocks(document, spec, next) {
+  const [width, height] = spec.canvas, [cellsX, cellsY] = spec.world, cell = Math.round(height / 22.5);
+  const origin = {x: Math.round(width / 2 - cellsX * cell / 2), y: Math.round(height * .62 - cellsY * .55 * cell)};
+  const palette = BLOCK_KINDS.map((kind, index) => {
+    const {png: bytes, pixels} = blockPicture(kind, next), [name, , , , frames = 1, frametime = 1] = kind;
+    return {id: `perf:${name.replace(/ /g, '-')}`, name: name[0].toUpperCase() + name.slice(1), data_url: `data:image/png;base64,${bytes.toString('base64')}`,
+      frames, frametime, ...(index === BLOCK_KINDS.length - 1 ? {order: [0, 1, 2, 3, 2, 1]} : {}), mean: meanColour(pixels)};
+  });
+  const value = name => BLOCK_KINDS.findIndex(kind => kind[0] === name) + 1;
+  // The surface: a sum of slow waves; a lake where it dips, caves as worms of air, trees on the grass.
+  const waves = Array.from({length: 4}, (_, index) => ({length: 60 + next() * 240 / (index + 1), phase: next() * 2 * Math.PI, height: 18 / (index + 1)}));
+  const surface = Array.from({length: cellsX}, (_, x) => Math.round(cellsY * .55 + waves.reduce((sum, w) => sum + Math.sin(x / w.length * 2 * Math.PI + w.phase) * w.height, 0)));
+  const lake = Math.round(cellsY * .55 + 14), trees = new Set(Array.from({length: Math.round(cellsX / 24)}, () => Math.floor(next() * cellsX)));
+  const caves = Array.from({length: Math.round(cellsX / 80)}, () => ({x: next() * cellsX, y: cellsY * (.7 + next() * .2), length: 40 + next() * 90, tilt: (next() - .5) * .6, radius: 2 + next() * 2.5}));
+  const ground = (x, y) => {
+    const top = surface[x];
+    if (y < top) {
+      if (y >= lake && top > lake) return value('water');
+      for (let t = -2; t <= 2; t++) {
+        if (!trees.has(x + t)) continue;
+        const base = surface[x + t] ?? top;
+        if (t === 0 && y >= base - 5) return value('wood');
+        if (y >= base - 9 && y < base - 3 && Math.abs(t) + Math.abs(y - (base - 7)) < 4) return value('leaves');
+      }
+      return 0;
+    }
+    if (y >= cellsY - 3) return value('deep stone');
+    for (const cave of caves) {
+      const along = (x - cave.x) / cave.length;
+      if (along < 0 || along > 1) continue;
+      if (Math.abs(y - (cave.y + Math.sin(along * Math.PI * 2) * 6 + (x - cave.x) * cave.tilt)) < cave.radius) return y > cellsY * .85 ? value('lava') : 0;
+    }
+    if (y === top) return top >= lake ? value('sand') : value('grass');
+    if (y < top + 4) return top >= lake ? value('sand') : value('dirt');
+    const roll = next();
+    if (roll < .012) return value('ore red');
+    if (roll < .018) return value('ore gold');
+    if (roll < .022) return value('ore blue');
+    if (roll < .05) return value('gravel');
+    return y > cellsY * .8 ? value('deep stone') : value('stone');
+  };
+  const wall = (x, y) => (y >= surface[x] + 2 && y < cellsY - 3 ? value('wall brick') : 0);
+  // Each key edits one chunk of the world before it: a room of planks and glass dug into the ground, or a tower built on it.
+  const edits = Array.from({length: spec.keys - 1}, (_, index) => ({x: 40 + Math.floor((index + .5) / (spec.keys - 1) * (cellsX - 80)), build: index % 2 === 0}));
+  const apply = (cells, edit) => {
+    const top = surface[edit.x];
+    for (let x = edit.x - 5; x <= edit.x + 5; x++) {
+      for (let y = 0; y < cellsY; y++) {
+        const side = Math.abs(x - edit.x) === 5;
+        if (edit.build && y < top && y >= top - 10) cells[y * cellsX + x] = side || y === top - 10 ? value('brick') : (y % 3 === 0 ? value('glass') : 0);
+        if (!edit.build && y > top + 2 && y <= top + 9) cells[y * cellsX + x] = side || y === top + 9 ? value('planks') : 0;
+      }
+    }
+  };
+  const ticks = document.keyframes.reduce((sum, frame) => sum + frame.duration_raw, 0), every = Math.max(1, Math.floor(ticks / spec.keys));
+  const [GROUND, WALL, FIGURES] = ['layer-ground', 'layer-wall', 'layer-figures'];
+  const firstCarrier = Math.max(...document.figure_types.map(type => type.figure_type_id)) + 1000, carrierUid = {[GROUND]: 90001, [WALL]: 90002};
+  const carrier = (id, world) => ({figure_type_id: id, name: 'Blocks', segment_count: 1, segments: [{segment_id: 1, parent_id: 0, length: 1, angle_rad: 0, thickness: 0, bend_rad: 0, primitive_code: 2,
+    segment_type: 'image', segment_kind: 'image', extra_u16: 0, extra_u8_a: 0, extra_u8_b: 0, aux_code: 0, flags: 2, color_rgb: [0, 0, 0], transparency: 0, visible: true, z_order: 0}], polyfills: [],
+    image_assets: [{asset_index: 0, width: 1, height: 1, display_width: 1, display_height: 1, data_url: EMPTY_PIXEL}], text_assets: [], _styk: {blocks: {version: 1, world}}});
+  const source = (frameId, uid, type) => ({duration_raw: 1, background_id: 0, background_id_b: 0, background_mix: 0, camera: {is_default: true, x: 0, y: 0, scale: 1, angle_rad: 0},
+    objects: [{object_slot: 0, unique_id: uid, figure_type_id: type, root_x: 0, root_y: 0, scale: 1, color_override_raw: 0, field28: 0, angles: [0], len_flag: 0, lengths: [], bend_flag: 0, bends: [], join: null}],
+    object_draw_order: [0], object_draw_order_unique_ids: [uid], _styk: {frameId}});
+  const worlds = {}, frameSources = {}, groundKeys = [], cells = grid(cellsX, cellsY, ground);
+  let nextCell = 10;
+  for (let key = 0; key < spec.keys; key++) {
+    const id = `world-${key + 1}`, frameId = `frame-ground-${key + 1}`, type = firstCarrier + key;
+    if (key > 0) apply(cells, edits[key - 1]);
+    worlds[id] = {version: 1, layer: GROUND, ...storedWorld(cellsX, cellsY, cells)};
+    document.figure_types.push(carrier(type, id));
+    frameSources[frameId] = source(frameId, carrierUid[GROUND], type);
+    groundKeys.push({id: `cell-${nextCell++}`, tick: key * every, interpolation: 'constant', value: {frameId}, empty: false});
+  }
+  const wallType = firstCarrier + spec.keys, wallWorld = `world-${spec.keys + 1}`;
+  worlds[wallWorld] = {version: 1, layer: WALL, ...storedWorld(cellsX, cellsY, grid(cellsX, cellsY, wall))};
+  document.figure_types.push(carrier(wallType, wallWorld));
+  frameSources['frame-wall-1'] = source('frame-wall-1', carrierUid[WALL], wallType);
+  const blocksOf = (darken, tint) => ({version: 1, cell, origin, shade: {darken, tint}});
+  const assignments = Object.fromEntries(Object.entries(carrierUid).map(([layer, uid]) => [uid, layer]));
+  const visible = {visible: true, locked: false};
+  document._styk.layers = {version: 1, nextId: 4, order: [FIGURES, GROUND, WALL], assignments, defaultLayerId: FIGURES, activeId: FIGURES,
+    byId: {[FIGURES]: {name: 'Figures', ...visible}, [GROUND]: {name: 'Ground', ...visible, blocks: blocksOf(0, null)},
+      [WALL]: {name: 'Wall', ...visible, blocks: blocksOf(.45, '#8090a0'), parallax: {enabled: true, linked: true, x: .6, y: .6, reference: {x: 0, y: 0}}}},
+    fixed: {scene: visible, camera: visible}};
+  const imported = id => ({end: ticks, keys: [{id, tick: 0, sourceTick: 0, interpolation: 'linear'}]});
+  document._styk.layerSheet = {version: 1, duration: ticks, nextId: nextCell + 1, tracks: {scene: imported('cell-1'), camera: imported('cell-2'), [FIGURES]: {...imported('cell-3'), keys: [{...imported('cell-3').keys[0], empty: false}]},
+    [GROUND]: {end: ticks, keys: groundKeys}, [WALL]: {end: ticks, keys: [{id: 'cell-4', tick: 0, interpolation: 'constant', value: {frameId: 'frame-wall-1'}, empty: false}]}}};
+  document._styk.frameSources = frameSources;
+  document._styk.blockPalette = palette;
+  document._styk.blockWorlds = worlds;
+}
+
+/** A transparent pixel: the picture of a carrier. */
+const EMPTY_PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
+
 // --- Text and shapes ------------------------------------------------------------------------------------------------
 
 /**
@@ -225,5 +405,6 @@ export const FEATURES = Object.freeze({
   camera: {version: 1, apply: camera, measure: spec => ({scene: spec.canvas, canvas: spec.shot, cameraKeys: spec.keyframes})},
   text: {version: 1, apply: text, measure: spec => ({labels: spec.figures, glyphsPerFrame: spec.figures * 7})},
   shapes: {version: 1, apply: shapes, measure: spec => ({fillsPerFrame: spec.figures * (Math.ceil(spec.segments / spec.chain) + 1)})},
+  blocks: {version: 1, apply: blocks, measure: spec => ({worldCells: spec.world[0] * spec.world[1], blockKeys: spec.keys, blocks: BLOCK_KINDS.length})},
 });
 
