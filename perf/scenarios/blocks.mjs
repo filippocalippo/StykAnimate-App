@@ -45,7 +45,7 @@ export const paint = {
     const result = await context.evaluate(async () => {
       const {styk} = globalThis, editor = styk.editor, frame = () => new Promise(resolve => requestAnimationFrame(resolve));
       const revision = editor.revision, steps = [];
-      editor.beginBlockPaint({layer: 'layer-ground', tool: 'place', block: 3});
+      editor.beginBlockPaint({layer: 'layer-2', tool: 'place', block: 3});
       const started = performance.now();
       let last = [200, 420];
       for (let at = 1; performance.now() - started < 1500; at++) {

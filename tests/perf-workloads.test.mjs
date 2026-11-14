@@ -12,7 +12,7 @@ import {validateMovieclipGraph, validatePlayback} from '../src/movieclips.mjs';
 import {VFX_REGISTRY} from '../src/vfx-registry.mjs';
 import {nodeEngine} from './support/engine-node.mjs';
 
-const FEATURES = ['sprites', 'effects', 'movieclips', 'camera', 'text', 'shapes', 'blocks-characters', 'long'];
+const FEATURES = ['sprites', 'effects', 'movieclips', 'camera', 'text', 'shapes', 'blocks-characters', 'blocks-world', 'long'];
 const ticksOf = document => document.keyframes.reduce((ticks, frame) => ticks + frame.duration_raw, 0);
 const segments = (document, kind) => document.figure_types.flatMap(type => type.segments.filter(segment => segment.segment_kind === kind).map(segment => ({type, segment})));
 
@@ -158,4 +158,23 @@ test('a wavy stroke starts and ends where it is aimed and swings to both sides o
   assert.ok(close(wave(0).x, 0) && close(wave(0).y, 100) && close(wave(1).x, 400) && close(wave(1).y, 100));
   const ys = Array.from({length: 101}, (_, step) => wave(step / 100).y);
   assert.ok(Math.min(...ys) < 75 && Math.max(...ys) > 125);
+});
+
+test('blocks-world: a ground layer of twenty keys, each one chunk from the key before, before a darkened wall with parallax', () => {
+  const spec = workload('blocks-world'), document = built.get('blocks-world'), styk = document._styk;
+  const {order, byId} = styk.layers;
+  assert.deepEqual(order, ['layer-3', 'layer-2', 'layer-1'], 'the wall behind the ground, the figures in front (the last is drawn last)');
+  assert.ok(byId['layer-3'].blocks.shade.darken > 0 && byId['layer-3'].parallax.enabled, 'the wall is darkened and moves with parallax');
+  const keys = styk.layerSheet.tracks['layer-2'].keys;
+  assert.equal(keys.length, spec.keys);
+  const worlds = keys.map(key => styk.blockWorlds[styk.frameSources[key.value.frameId].objects[0] && document.figure_types.find(type => type.figure_type_id === styk.frameSources[key.value.frameId].objects[0].figure_type_id)._styk.blocks.world]);
+  const chunks = world => new Map(world.at.flatMap((_, at) => at % 2 ? [] : [[`${world.at[at]},${world.at[at + 1]}`, JSON.stringify(world.cells[at / 2])]]));
+  for (let at = 1; at < worlds.length; at++) {
+    const [before, after] = [chunks(worlds[at - 1]), chunks(worlds[at])];
+    const differing = [...after].filter(([key, cells]) => before.get(key) !== cells).length;
+    assert.ok(differing >= 1 && differing <= 2, `key ${at} changes one chunk (two where its edit crosses a chunk's edge): ${differing}`);
+  }
+  const reach = Math.max(...worlds[0].at.filter((_, at) => at % 2 === 0)) + 1;
+  assert.equal(reach, Math.ceil(spec.world[0] / 64), 'the world is as wide as it says');
+  assert.ok(styk.blockPalette.some(block => block.frames > 1), 'some blocks are animated');
 });

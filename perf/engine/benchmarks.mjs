@@ -421,7 +421,7 @@ export const raster = {
 };
 
 /** The block layer the `blocks-world` workload's reads ask about (perf/workload-features.mjs). */
-const GROUND = 'layer-ground';
+const GROUND = 'layer-2';
 
 export const blocks = {
   id: 'blocks', layer: 'block layers', title: 'Block layers: frames across a key, the cell under a point, the cells a key changes',

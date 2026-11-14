@@ -300,7 +300,8 @@ function blocks(document, spec, next) {
     }
   };
   const ticks = document.keyframes.reduce((sum, frame) => sum + frame.duration_raw, 0), every = Math.max(1, Math.floor(ticks / spec.keys));
-  const [GROUND, WALL, FIGURES] = ['layer-ground', 'layer-wall', 'layer-figures'];
+  // Layer ids are `layer-<n>` (src/layers.mjs): the figures 1, the ground 2, the wall 3.
+  const [FIGURES, GROUND, WALL] = ['layer-1', 'layer-2', 'layer-3'];
   const firstCarrier = Math.max(...document.figure_types.map(type => type.figure_type_id)) + 1000, carrierUid = {[GROUND]: 90001, [WALL]: 90002};
   const carrier = (id, world) => ({figure_type_id: id, name: 'Blocks', segment_count: 1, segments: [{segment_id: 1, parent_id: 0, length: 1, angle_rad: 0, thickness: 0, bend_rad: 0, primitive_code: 2,
     segment_type: 'image', segment_kind: 'image', extra_u16: 0, extra_u8_a: 0, extra_u8_b: 0, aux_code: 0, flags: 2, color_rgb: [0, 0, 0], transparency: 0, visible: true, z_order: 0}], polyfills: [],
@@ -513,6 +514,6 @@ export const FEATURES = Object.freeze({
   text: {version: 1, apply: text, measure: spec => ({labels: spec.figures, glyphsPerFrame: spec.figures * 7})},
   shapes: {version: 1, apply: shapes, measure: spec => ({fillsPerFrame: spec.figures * (Math.ceil(spec.segments / spec.chain) + 1)})},
   boxes: {version: 1, apply: boxes, measure: spec => ({skins: spec.skins, parts: spec.figures * BOX_PARTS.length, cubes: spec.figures * BOX_PARTS.reduce((total, part) => total + part.cubes.length, 0)})},
-  blocks: {version: 1, apply: blocks, measure: spec => ({worldCells: spec.world[0] * spec.world[1], blockKeys: spec.keys, blocks: BLOCK_KINDS.length})},
+  blocks: {version: 2, apply: blocks, measure: spec => ({worldCells: spec.world[0] * spec.world[1], blockKeys: spec.keys, blocks: BLOCK_KINDS.length})},
 });
 
