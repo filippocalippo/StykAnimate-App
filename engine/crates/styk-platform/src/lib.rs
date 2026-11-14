@@ -15,8 +15,9 @@ pub mod font_smoothing;
 pub mod audio;
 pub mod input;
 pub mod spawn;
-// Video export runs the bundled FFmpeg and the Windows codec helper; Windows only in this phase (decision N8).
-#[cfg(windows)]
+// Video export: the bundled FFmpeg and the Windows codec helper on Windows; the staging and the colour conversion the
+// Android service (`android::video`) shares, also built into the desktop's unit tests.
+#[cfg(any(windows, target_os = "android", test))]
 pub mod video;
 pub mod unattended;
 pub mod window;
