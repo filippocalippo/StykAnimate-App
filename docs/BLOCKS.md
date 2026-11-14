@@ -125,7 +125,8 @@ itself leaves at the key the clip ends on, made in the same history step.
 
 ## Game art (Planned)
 
-Described in [GAME-ART.md](GAME-ART.md). In short: one consent gives the app the game a person owns (the
+Described in [GAME-ART.md](GAME-ART.md). Reading a game archive or a resource pack into a catalogue of pictures
+is built; the rest of this section is planned. In short: one consent gives the app the game a person owns (the
 installed copy, a download from the game's own servers, or a resource pack they choose); a worker unpacks it into
 a store outside any project; the Library's Blocks source lists characters, mobs, items and blocks from the
 store's index; placing one copies the pictures it uses into the project and records `source = {pack, key,

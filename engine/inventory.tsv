@@ -281,6 +281,18 @@ src/frame-clipboard-storage.mjs	platform	-	removed	deleted with the native frame
 src/frame-draft-animation.mjs	engine	styk-edit	removed	deleted: only the editor's frame-draft bodies used it (6555 bytes)
 src/frame-ids.mjs	engine	styk-eval	js	
 src/frame-timing-history.mjs	engine	styk-edit	removed	deleted: replaying frame-timing entries of the editor's own history: the history is the session's (1326 bytes)
+src/game-art/atlas.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/bedrock-pack.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/build.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/catalog.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/extract-client.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/extract-worker.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/extract.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/java-assets.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/pictures.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/sources.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/sprites.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/tga.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/gif-options.mjs	engine	styk-export	js	
 src/gif-encode-worker.mjs	engine	styk-export	js	
 src/gif-frames.mjs	engine	styk-export	js	
@@ -626,6 +638,7 @@ src/web-library.mjs	platform	-	stays	file, storage and network services
 src/web-offline.mjs	platform	-	stays	file, storage and network services
 src/web-support.js	ui	-	stays	
 src/yield-task.mjs	platform	-	stays	gives the browser its turn between slices of work (scheduler.yield, else a message)
+src/zip-reader.mjs	engine	styk-formats::container	js	bounded ZIP reading for Stick Nodes archives and game art
 src/zlib-sync.mjs	engine	styk-formats::container	partial	Rust: inflate of drawing tiles (PNG decoder); deflate still JS
 src/lazy-payload.mjs	ui	-	stays	the editor view's picture fields: a getter that asks the engine for the text on first read (styk_doc::payload names it), and the copies that keep it unread
 src/devtools/boundary.mjs	ui	-	stays	developer tools, developer launch only (docs/DEVTOOLS.md)

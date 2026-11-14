@@ -136,7 +136,24 @@ const FIXED_LIT=huffman(Array.from({length:288},(_,v)=>v<144?8:v<256?9:v<280?7:8
  * exactly; `limit` bounds allocation for untrusted input. */
 export function inflateZlib(data,{expected,limit=64*1024*1024}={}){
   if(data.length<6||(data[0]&15)!==8||((data[0]<<8)|data[1])%31||data[1]&32)throw messageError(new Error(''), "errors.zlibSync.invalidZlibHeader", {});
-  let pos=2,bitBuf=0,bitCount=0,out=new Uint8Array(expected??Math.min(limit,Math.max(1024,data.length*4))),len=0;
+  const {result,end:pos}=inflateBlocks(data,2,expected,limit);
+  if(pos+4>data.length)throw messageError(new Error(''), "errors.zlibSync.missingZlibChecksum", {});
+  const sum=((data[pos]<<24)|(data[pos+1]<<16)|(data[pos+2]<<8)|data[pos+3])>>>0;
+  if(adler32(result)!==sum)throw messageError(new Error(''), "errors.zlibSync.zlibChecksumMismatch", {});
+  if(expected!==undefined&&result.length!==expected)throw messageError(new Error(''), "errors.zlibSync.deflateStreamSizeMismatch", {});
+  return result;
+}
+
+/** Inflate raw deflate data (RFC 1951, as a ZIP entry stores it), under the
+ * same bounds as inflateZlib; the caller checks the container's checksum. */
+export function inflateRaw(data,{expected,limit=64*1024*1024}={}){
+  const {result}=inflateBlocks(data,0,expected,limit);
+  if(expected!==undefined&&result.length!==expected)throw messageError(new Error(''), "errors.zlibSync.deflateStreamSizeMismatch", {});
+  return result;
+}
+
+function inflateBlocks(data,start,expected,limit){
+  let pos=start,bitBuf=0,bitCount=0,out=new Uint8Array(expected??Math.min(limit,Math.max(1024,data.length*4))),len=0;
   const need=n=>{while(bitCount<n){if(pos>=data.length)throw messageError(new Error(''), "errors.zlibSync.truncatedDeflateStream", {});bitBuf|=data[pos++]<<bitCount;bitCount+=8;}};
   const bits=n=>{if(!n)return 0;need(n);const v=bitBuf&((1<<n)-1);bitBuf>>>=n;bitCount-=n;return v;};
   const ensure=n=>{if(len+n<=out.length)return;if(expected!==undefined||len+n>limit)throw messageError(new Error(''), "errors.zlibSync.deflateStreamExpandsBeyondItsBound", {});let size=out.length*2;while(size<len+n)size*=2;const next=new Uint8Array(Math.min(limit,size));next.set(out.subarray(0,len));out=next;};
@@ -183,11 +200,6 @@ export function inflateZlib(data,{expected,limit=64*1024*1024}={}){
       ensure(length);for(let k=0;k<length;k++,len++)out[len]=out[len-distance];
     }
   }
-  pos-=bitCount>>3;bitBuf=0;bitCount=0;
-  if(pos+4>data.length)throw messageError(new Error(''), "errors.zlibSync.missingZlibChecksum", {});
-  const sum=((data[pos]<<24)|(data[pos+1]<<16)|(data[pos+2]<<8)|data[pos+3])>>>0;
-  const result=len===out.length?out:out.slice(0,len);
-  if(adler32(result)!==sum)throw messageError(new Error(''), "errors.zlibSync.zlibChecksumMismatch", {});
-  if(expected!==undefined&&len!==expected)throw messageError(new Error(''), "errors.zlibSync.deflateStreamSizeMismatch", {});
-  return result;
+  pos-=bitCount>>3;
+  return {result:len===out.length?out:out.slice(0,len),end:pos};
 }

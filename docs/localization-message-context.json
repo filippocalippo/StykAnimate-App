@@ -14136,6 +14136,52 @@
     ],
     "context": "throw messageError(new Error(''), 'errors.figureColors.chooseValidPaletteTargets', {});"
   },
+  "errors.gameArt.aPictureCouldNotBeDecoded": {
+    "locations": [
+      "src/game-art/pictures.mjs:28",
+      "src/game-art/pictures.mjs:32"
+    ],
+    "context": "if (!size) throw messageError(new Error(''), 'errors.gameArt.aPictureCouldNotBeDecoded', {});"
+  },
+  "errors.gameArt.aPictureIsLargerThanAllowed": {
+    "locations": [
+      "src/game-art/build.mjs:34",
+      "src/game-art/build.mjs:35",
+      "src/game-art/pictures.mjs:18",
+      "src/game-art/tga.mjs:13"
+    ],
+    "context": "if (error?.messageKey === 'errors.gameArt.aPictureIsLargerThanAllowed') this.skipped.tooLarge++; else this.skipped.damaged++;"
+  },
+  "errors.gameArt.readingTheGameArtWasCancelled": {
+    "locations": [
+      "src/game-art/catalog.mjs:134"
+    ],
+    "context": "cancelled: 'errors.gameArt.readingTheGameArtWasCancelled',"
+  },
+  "errors.gameArt.theTgaPictureIsNotSupportedOrIsDamaged": {
+    "locations": [
+      "src/game-art/tga.mjs:7"
+    ],
+    "context": "const fail = () => messageError(new Error(''), 'errors.gameArt.theTgaPictureIsNotSupportedOrIsDamaged', {});"
+  },
+  "errors.gameArt.thisFileIsNotAGameArchive": {
+    "locations": [
+      "src/game-art/catalog.mjs:131"
+    ],
+    "context": "'not-a-game-archive': 'errors.gameArt.thisFileIsNotAGameArchive',"
+  },
+  "errors.gameArt.thisFileIsNotAResourcePack": {
+    "locations": [
+      "src/game-art/catalog.mjs:132"
+    ],
+    "context": "'not-a-resource-pack': 'errors.gameArt.thisFileIsNotAResourcePack',"
+  },
+  "errors.gameArt.thisGameArtIsLargerThanTheAppReads": {
+    "locations": [
+      "src/game-art/catalog.mjs:133"
+    ],
+    "context": "'too-large': 'errors.gameArt.thisGameArtIsLargerThanTheAppReads',"
+  },
   "errors.gifOptions.gifDitheringMustBeEnabledOrDisabled": {
     "locations": [
       "src/gif-options.mjs:6"
@@ -18329,45 +18375,147 @@
     ],
     "context": "throw messageError(new Error(''), \"errors.webLibrary.useANameOf1120CharactersWithout\", {});"
   },
+  "errors.zipReader.archiveDirectoryIsInconsistent": {
+    "locations": [
+      "src/zip-reader.mjs:32"
+    ],
+    "context": "ZIP_DIRECTORY_SIZE: 'errors.zipReader.archiveDirectoryIsInconsistent',"
+  },
+  "errors.zipReader.archiveDirectoryNotFound": {
+    "locations": [
+      "src/zip-reader.mjs:31"
+    ],
+    "context": "ZIP_DIRECTORY: 'errors.zipReader.archiveDirectoryNotFound',"
+  },
+  "errors.zipReader.archiveEntryHasAnUnsafeName": {
+    "locations": [
+      "src/zip-reader.mjs:37"
+    ],
+    "context": "ZIP_UNSAFE_PATH: 'errors.zipReader.archiveEntryHasAnUnsafeName',"
+  },
+  "errors.zipReader.archiveEntryIsDamaged": {
+    "locations": [
+      "src/zip-reader.mjs:36",
+      "src/zip-reader.mjs:41",
+      "src/zip-reader.mjs:42",
+      "src/zip-reader.mjs:43",
+      "src/zip-reader.mjs:44"
+    ],
+    "context": "ZIP_ENTRY: 'errors.zipReader.archiveEntryIsDamaged',"
+  },
+  "errors.zipReader.archiveExpandsBeyondItsBudget": {
+    "locations": [
+      "src/sticknodes/decoder/archive.mjs:13",
+      "src/zip-reader.mjs:46"
+    ],
+    "context": "if (archive.totalBytes > maxOutputBytes) throw messageError(new ZipError('ZIP_OUTPUT_LIMIT'), 'errors.zipReader.archiveExpandsBeyondItsBudget', {value: maxOutpu"
+  },
+  "errors.zipReader.archiveHasTooManyEntries": {
+    "locations": [
+      "src/zip-reader.mjs:35"
+    ],
+    "context": "ZIP_COUNT: 'errors.zipReader.archiveHasTooManyEntries',"
+  },
+  "errors.zipReader.archiveHasTwoEntriesWithTheSameName": {
+    "locations": [
+      "src/zip-reader.mjs:38"
+    ],
+    "context": "ZIP_DUPLICATE: 'errors.zipReader.archiveHasTwoEntriesWithTheSameName',"
+  },
+  "errors.zipReader.archiveIsLargerThanAllowed": {
+    "locations": [
+      "src/zip-reader.mjs:29"
+    ],
+    "context": "ZIP_SIZE: 'errors.zipReader.archiveIsLargerThanAllowed',"
+  },
+  "errors.zipReader.archiveIsTruncated": {
+    "locations": [
+      "src/zip-reader.mjs:30"
+    ],
+    "context": "ZIP_TRUNCATED: 'errors.zipReader.archiveIsTruncated',"
+  },
+  "errors.zipReader.encryptedArchivesAreNotSupported": {
+    "locations": [
+      "src/zip-reader.mjs:39"
+    ],
+    "context": "ZIP_ENCRYPTED: 'errors.zipReader.encryptedArchivesAreNotSupported',"
+  },
+  "errors.zipReader.entryFailedItsIntegrityCheck": {
+    "locations": [
+      "src/zip-reader.mjs:47"
+    ],
+    "context": "ZIP_INTEGRITY: 'errors.zipReader.entryFailedItsIntegrityCheck',"
+  },
+  "errors.zipReader.entryIsLargerThanAllowed": {
+    "locations": [
+      "src/zip-reader.mjs:45"
+    ],
+    "context": "ZIP_ENTRY_LIMIT: 'errors.zipReader.entryIsLargerThanAllowed',"
+  },
+  "errors.zipReader.entryIsNotInTheArchive": {
+    "locations": [
+      "src/zip-reader.mjs:48"
+    ],
+    "context": "ZIP_MISSING: 'errors.zipReader.entryIsNotInTheArchive',"
+  },
+  "errors.zipReader.entryUsesAnUnsupportedCompressionMethod": {
+    "locations": [
+      "src/zip-reader.mjs:40"
+    ],
+    "context": "ZIP_METHOD: 'errors.zipReader.entryUsesAnUnsupportedCompressionMethod',"
+  },
+  "errors.zipReader.multiDiskArchivesAreNotSupported": {
+    "locations": [
+      "src/zip-reader.mjs:33"
+    ],
+    "context": "ZIP_MULTIDISK: 'errors.zipReader.multiDiskArchivesAreNotSupported',"
+  },
+  "errors.zipReader.zip64ArchivesAreNotSupported": {
+    "locations": [
+      "src/zip-reader.mjs:34"
+    ],
+    "context": "ZIP64: 'errors.zipReader.zip64ArchivesAreNotSupported',"
+  },
   "errors.zlibSync.deflateDistanceExceedsOutput": {
     "locations": [
-      "src/zlib-sync.mjs:182"
+      "src/zlib-sync.mjs:199"
     ],
     "context": "const distance=DIST_BASE[d]+bits(DIST_EXTRA[d]);if(distance>len)throw messageError(new Error(''), \"errors.zlibSync.deflateDistanceExceedsOutput\", {});"
   },
   "errors.zlibSync.deflateStreamExpandsBeyondItsBound": {
     "locations": [
-      "src/zlib-sync.mjs:142"
+      "src/zlib-sync.mjs:159"
     ],
     "context": "const ensure=n=>{if(len+n<=out.length)return;if(expected!==undefined||len+n>limit)throw messageError(new Error(''), \"errors.zlibSync.deflateStreamExpandsBeyondI"
   },
   "errors.zlibSync.deflateStreamSizeMismatch": {
     "locations": [
-      "src/zlib-sync.mjs:191"
+      "src/zlib-sync.mjs:143",
+      "src/zlib-sync.mjs:151"
     ],
-    "context": "if(expected!==undefined&&len!==expected)throw messageError(new Error(''), \"errors.zlibSync.deflateStreamSizeMismatch\", {});"
+    "context": "if(expected!==undefined&&result.length!==expected)throw messageError(new Error(''), \"errors.zlibSync.deflateStreamSizeMismatch\", {});"
   },
   "errors.zlibSync.invalidDeflateBlockType": {
     "locations": [
-      "src/zlib-sync.mjs:175"
+      "src/zlib-sync.mjs:192"
     ],
     "context": "}else throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateBlockType\", {});"
   },
   "errors.zlibSync.invalidDeflateCode": {
     "locations": [
-      "src/zlib-sync.mjs:152"
+      "src/zlib-sync.mjs:169"
     ],
     "context": "throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateCode\", {});"
   },
   "errors.zlibSync.invalidDeflateCodeLengths": {
     "locations": [
-      "src/zlib-sync.mjs:173"
+      "src/zlib-sync.mjs:190"
     ],
     "context": "if(lengths.length>hlit+hdist)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateCodeLengths\", {});"
   },
   "errors.zlibSync.invalidDeflateDistance": {
     "locations": [
-      "src/zlib-sync.mjs:181"
+      "src/zlib-sync.mjs:198"
     ],
     "context": "const length=LENGTH_BASE[s]+bits(LENGTH_EXTRA[s]),d=decode(dist);if(d>=30)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateDistance\", {});"
   },
@@ -18379,19 +18527,19 @@
   },
   "errors.zlibSync.invalidDeflateLength": {
     "locations": [
-      "src/zlib-sync.mjs:180"
+      "src/zlib-sync.mjs:197"
     ],
     "context": "const s=sym-257;if(s>=29)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateLength\", {});"
   },
   "errors.zlibSync.invalidDeflateRepeat": {
     "locations": [
-      "src/zlib-sync.mjs:170"
+      "src/zlib-sync.mjs:187"
     ],
     "context": "else if(sym===16){if(!lengths.length)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateRepeat\", {});const r=3+bits(2),v=lengths.at(-1);for(let i="
   },
   "errors.zlibSync.invalidStoredBlockLength": {
     "locations": [
-      "src/zlib-sync.mjs:158"
+      "src/zlib-sync.mjs:175"
     ],
     "context": "const n=data[pos]|(data[pos+1]<<8),nn=data[pos+2]|(data[pos+3]<<8);pos+=4;if((n^0xffff)!==nn)throw messageError(new Error(''), \"errors.zlibSync.invalidStoredBlo"
   },
@@ -18403,27 +18551,27 @@
   },
   "errors.zlibSync.missingZlibChecksum": {
     "locations": [
-      "src/zlib-sync.mjs:187"
+      "src/zlib-sync.mjs:140"
     ],
     "context": "if(pos+4>data.length)throw messageError(new Error(''), \"errors.zlibSync.missingZlibChecksum\", {});"
   },
   "errors.zlibSync.truncatedDeflateStream": {
     "locations": [
-      "src/zlib-sync.mjs:140",
-      "src/zlib-sync.mjs:149"
+      "src/zlib-sync.mjs:157",
+      "src/zlib-sync.mjs:166"
     ],
     "context": "const need=n=>{while(bitCount<n){if(pos>=data.length)throw messageError(new Error(''), \"errors.zlibSync.truncatedDeflateStream\", {});bitBuf|=data[pos++]<<bitCou"
   },
   "errors.zlibSync.truncatedStoredBlock": {
     "locations": [
-      "src/zlib-sync.mjs:157",
-      "src/zlib-sync.mjs:159"
+      "src/zlib-sync.mjs:174",
+      "src/zlib-sync.mjs:176"
     ],
     "context": "pos-=bitCount>>3;bitBuf=0;bitCount=0;if(pos+4>data.length)throw messageError(new Error(''), \"errors.zlibSync.truncatedStoredBlock\", {});"
   },
   "errors.zlibSync.zlibChecksumMismatch": {
     "locations": [
-      "src/zlib-sync.mjs:190"
+      "src/zlib-sync.mjs:142"
     ],
     "context": "if(adler32(result)!==sum)throw messageError(new Error(''), \"errors.zlibSync.zlibChecksumMismatch\", {});"
   },
