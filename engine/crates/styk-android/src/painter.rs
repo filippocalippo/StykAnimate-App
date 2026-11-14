@@ -81,8 +81,10 @@ impl DocumentPainter {
 
     /// Shows the frame of `tick` of `document` from now on.
     pub fn show(&mut self, document: Arc<Document>, tick: u32) {
-        if !self.document.as_ref().is_some_and(|held| Arc::ptr_eq(held, &document)) {
-            // What was made for the other document goes; the new one's pictures have not been taken by anyone.
+        let other = !self.document.as_ref().is_some_and(|held| Arc::ptr_eq(held, &document));
+        if other {
+            // What was made for the other document goes, its frame too (at the same tick it is still the other document's);
+            // the new one's pictures have not been taken by anyone.
             self.renderer = None;
             self.cpu_images = Images::default();
             self.raster.release();
@@ -90,7 +92,7 @@ impl DocumentPainter {
             *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         self.document = Some(document);
-        if self.tick != tick || self.frame.is_none() {
+        if other || self.tick != tick || self.frame.is_none() {
             (self.tick, self.requested, self.frame) = (tick, false, None);
         }
     }

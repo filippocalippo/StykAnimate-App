@@ -343,26 +343,49 @@ fn a_detached_stage_keeps_its_device_until_trimmed() {
     assert_eq!(live(), Live::default(), "a closed stage holds nothing");
 }
 
-/// Found on the phone (13 November): with the canvas letterboxed in a portrait surface, the GPU renderer and the CPU
-/// rasterizer disagree about the background picture of `project-images.styk`, which lies partly outside the canvas: the GPU
-/// draws a 108 × 32 strip of it inside the canvas's top-right corner, the CPU draws nothing (2,516 solid pixels on an RTX 4070
-/// SUPER, 2,523 on a Mali-G68, the same on Vulkan and GLES). At a framing that fills the surface (320 × 180) both draw
-/// nothing there. The difference is between `styk-render` and `styk-raster`, whatever the device: it is reported to their
-/// owners and not fixed here. Run it with `--ignored` to see it.
+/// Found on a phone (13 November): a document shown at the tick the stage last showed another one at kept the other's frame
+/// and drew it with the new document's pictures. After `drawing-cel.json` at tick 0, `project-images.styk` at tick 0 showed
+/// the drawing's white canvas without its strokes, and on the GPU a strip of the new background picture where the old frame's
+/// drawing tiles sampled the atlas (2,516 solid pixels against the CPU on an RTX 4070 SUPER, 2,523 on a Mali-G68). Each
+/// backend draws the second document as it draws it when it is shown first: the CPU the same bytes, the GPU by D13.
 #[test]
-#[ignore = "a difference between styk-render and styk-raster, reported to their owners (docs/ANDROID.md, \"What is left\")"]
-fn a_background_picture_partly_outside_a_letterboxed_canvas_draws_the_same_on_both_renderers() {
+fn a_document_shown_at_the_tick_of_the_one_before_draws_its_own_frame() {
     let _serial = serial();
-    if adapter_for(Backend::Vulkan).is_err() {
-        gpu::missing("the renderers' comparison");
-        return;
+    let size = [1080, 2340];
+    let open = || fixture("engine/tests/containers/project-images.styk", "styk");
+    // The document shown first, on the CPU.
+    let alone = {
+        let (stage, shown) = stage(&[Backend::Cpu]);
+        let (window, posted) = memory_window();
+        stage.attach(window, size).unwrap();
+        let document = open();
+        stage.update(move |painter| painter.show(document, 0)).unwrap();
+        stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some());
+        assert!(stage.close(WAIT));
+        posted.lock().unwrap().clone().expect("a picture was posted").0
+    };
+    let gpu = adapter_for(Backend::Vulkan).is_ok();
+    for backend in [Backend::Cpu, Backend::Vulkan].into_iter().filter(|backend| *backend == Backend::Cpu || gpu) {
+        let (stage, shown) = stage(&[backend]);
+        let (window, posted) = memory_window();
+        stage.attach(window, size).unwrap();
+        let before = fixture("engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", "json");
+        stage.update(move |painter| painter.show(before, 0)).unwrap();
+        let presented = stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some()).presented;
+        let document = open();
+        let generation = document.generation().clone();
+        stage.update(move |painter| painter.show(document, 0)).unwrap();
+        let status = stage.wait(WAIT, |status| {
+            status.presented > presented && shown.lock().unwrap().as_ref().is_some_and(|s| Arc::ptr_eq(&s.generation, &generation))
+        });
+        assert!(status.presented > presented, "{backend:?}: the second document was not drawn: {status:?}");
+        check_picture(&posted, &shown);
+        if backend == Backend::Cpu {
+            assert!(posted.lock().unwrap().as_ref().is_some_and(|(pixels, _)| *pixels == alone), "the CPU drew another frame than the document's own");
+        }
+        assert!(stage.close(WAIT));
     }
-    let (stage, shown) = stage(&[Backend::Vulkan]);
-    let (window, posted) = memory_window();
-    stage.attach(window, [1080, 2340]).unwrap();
-    let document = fixture("engine/tests/containers/project-images.styk", "styk");
-    stage.update(move |painter| painter.show(document, 0)).unwrap();
-    stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some());
-    check_picture(&posted, &shown);
-    assert!(stage.close(WAIT));
+    if !gpu {
+        gpu::missing("the GPU's frame of a document shown after another");
+    }
 }

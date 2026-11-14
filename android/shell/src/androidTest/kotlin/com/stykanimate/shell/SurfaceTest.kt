@@ -36,13 +36,9 @@ class SurfaceTest {
      * left"). The parity rule is not loosened for them: each is still compared, measured and printed, and the test fails if one
      * starts to pass, so the list is shortened when its cause is fixed.
      *
-     * - `project-images.styk` on a letterboxed portrait surface: the GPU renderer draws a strip of the document's background
-     *   picture inside the canvas, the CPU rasterizer does not (also on a desktop GPU: the ignored test
-     *   `a_background_picture_partly_outside_a_letterboxed_canvas_draws_the_same_on_both_renderers` in `styk-android`).
      * - `mesh-instances.json` on a Mali GPU through GLES: the 3D mesh's faces are not drawn (Vulkan on the same GPU draws them).
      */
-    private fun knownGap(backend: Backend, gpu: String, name: String, width: Int, height: Int): Boolean = when {
-        name == "project-images.styk" && backend != Backend.CPU && height > width -> true
+    private fun knownGap(backend: Backend, gpu: String, name: String): Boolean = when {
         name == "mesh-instances.json" && backend == Backend.GLES && gpu.contains("Mali") -> true
         else -> false
     }
@@ -70,7 +66,7 @@ class SurfaceTest {
                     val status = stage.status
                     val what = "$backend $name tick $tick at ${status.width}x${status.height}"
                     val parity = scenario.surfaceAgainstCpu(stage, "$backend-$name-$tick")
-                    val gap = knownGap(backend, stage.description, name, status.width, status.height)
+                    val gap = knownGap(backend, stage.description, name)
                     measure("parity $what: solid ${parity.solid}, mean ${"%.4f".format(parity.mean)}, raw ${"%.4f".format(parity.raw)}, max ${parity.max}" +
                         if (gap) " (a known gap, not the stage's)" else "")
                     when {
