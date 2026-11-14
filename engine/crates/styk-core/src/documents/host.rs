@@ -976,7 +976,9 @@ impl Documents {
         if let Some(mut host) = self.host.take() {
             if let Some(pending) = host.pending.take() { pending.cancel.cancel(); }
             if let Some(worker) = host.worker.take() {
-                worker.shutdown(Box::new((std::mem::take(&mut self.tabs), std::mem::take(&mut self.clipboards), std::mem::take(&mut host.retired), host.startup)));
+                // The options go too: the worker holds the other reference to them, so the services they own (the files service,
+                // whose drop may wait on its own work) are let go on the worker whichever of the two finishes last.
+                worker.shutdown(Box::new((std::mem::take(&mut self.tabs), std::mem::take(&mut self.clipboards), std::mem::take(&mut host.retired), host.startup, host.options)));
             }
         }
         self.active = None;
