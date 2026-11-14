@@ -53,7 +53,8 @@ import com.stykanimate.app.core.rememberCommand
 sealed interface MenuItem {
     data class Command(val id: String, val gesture: String = "", val number: Double = Double.NaN) : MenuItem
 
-    data class Action(val label: String, val icon: String, val onClick: () -> Unit, val gesture: String = "", val danger: Boolean = false) : MenuItem
+    /** [checked] marks one choice of several (an order, a folder): null for an action that is not a choice. */
+    data class Action(val label: String, val icon: String, val onClick: () -> Unit, val gesture: String = "", val danger: Boolean = false, val checked: Boolean? = null) : MenuItem
 
     data object Separator : MenuItem
 }
@@ -124,7 +125,7 @@ private fun MenuLine(item: MenuItem, close: () -> Unit) {
                 close()
             }
         }
-        is MenuItem.Action -> Line(item.icon, item.label, item.gesture, true, item.danger, null) { item.onClick(); close() }
+        is MenuItem.Action -> Line(item.icon, item.label, item.gesture, true, item.danger, item.checked) { item.onClick(); close() }
     }
 }
 

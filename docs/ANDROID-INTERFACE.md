@@ -144,9 +144,12 @@ generated from `styk-design`'s table into the library's resources).
 | `ValueChip` | `label, text, value, onEdit (ValueEdit: Begin, Preview, Commit, Cancel), onTap, step, compact, onLongPress, leading` | every number: drag sideways (finer as the finger rises: ×½, ×⅕, ×1/20), tap for the pad, hold for reset, copy, paste | `.vchip` |
 | `NumberPad` | `label, initial, onDone, okLabel, unit, presets, allowNegative` | a value typed | `.keypad` |
 | `ColorEntry`, `Swatch` | `label, color, text, onOpen, onLongPress, compact` | the colour picker's entry point (the picker is the panels task's) | `.vchip.swatch` |
+| `TextEntry` | `value, onValueChange, label, placeholder, icon, singleLine, maxLength, imeAction, onDone, focus, trailing` | a name, a search, a text figure's words: only what typing needs is checked | `.tinput` |
+| `Segmented` | `label, options (id to words), selected, onSelect, enabled` | one choice of a few, side by side (a size, a quality, a font) | `.seg` |
+| `SwitchRow` | `label, checked, onChange, icon, enabled, detail` | a setting that is on or off, the whole row its target | `.vtoggle` |
 | `StykSheet` | `visible, title, onDismiss, placement (BOTTOM, END, START), veil, height, sideWidth, actions, tabs, content` | a sheet at the bottom, or a side panel beside the stage; drag the grip down to close | `.sheet` |
 | `PanelSheet`, `PanelTabs` | `visible, title, tabs (PanelTab), selected, onSelect, onDismiss, placement, body(tab)` | the tabbed panel sheet | `.ptabs` |
-| `CommandMenu`, `CommandMenuList` | `visible, anchor, items (MenuItem.Command, Action, Separator), onDismiss, title` | the long-press menu where the finger pressed, built from command ids; the lines alone for a sheet's list | `.menu` |
+| `CommandMenu`, `CommandMenuList` | `visible, anchor, items (MenuItem.Command, Action (with `checked` for one choice of several), Separator), onDismiss, title` | the long-press menu where the finger pressed, built from command ids; the lines alone for a sheet's list | `.menu` |
 | `GestureLabel` | `text, at` | what a gesture does and by how much, beside the fingers | `.hud` |
 | `MessageBand` | `text, tone, action, onAction, onDismiss` | a message, with Undo where it offers one, in the band above the artboard | `.toast` |
 | `Hint` | `text, at, side` | a one-time hint beside its control (`shell/Hints.kt` decides when: one at a time, gone at the next touch, never twice) | `.tip` |
