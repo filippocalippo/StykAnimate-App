@@ -232,8 +232,11 @@ fn bounds_are_shown_only_for_the_state_they_were_made_for() {
     let first = core.inspector().shown().bounds.expect("the worker measured the selection");
     assert!(!model(&core).number(PropertyKey::GroupX).unwrap().pending);
 
-    // Sol's reproduction: the selection moves; the lane has not answered for it yet.
+    // Sol's reproduction: the selection moves; the lane has not answered for it yet. The gate keeps it so: any dispatch may
+    // adopt an answer that has arrived, and the lane can answer before the next event reaches the core.
+    let gate = testing::hold_facts(&mut core).unwrap();
     testing::call_unsettled(&mut core, "selectMany", "[[1,2]]").unwrap();
+    gate.entered();
     assert_eq!(core.inspector().shown().bounds, None, "bounds of another selection are not shown");
     let row = model(&core).number(PropertyKey::GroupX).unwrap().clone();
     assert!(row.pending, "the row is pending: {row:?}");
@@ -243,6 +246,7 @@ fn bounds_are_shown_only_for_the_state_they_were_made_for() {
     }
     assert!(core.inspector().field().is_none(), "a pending row never opens a gesture");
     assert_eq!(testing::undo_depth(&core), 0);
+    drop(gate);
     testing::settle_facts(&mut core).unwrap();
     let two = core.inspector().shown().bounds.expect("the worker measured the new selection");
     assert_ne!(two, first);
@@ -251,10 +255,12 @@ fn bounds_are_shown_only_for_the_state_they_were_made_for() {
     session(&mut core, "selectMany", "[[1,2,3]]");
     field(&mut core, PropertyKey::GroupX, FieldEvent::Focus);
     field(&mut core, PropertyKey::GroupX, FieldEvent::Input(format!("{}", first[0] + 50.0)));
+    let gate = testing::hold_facts(&mut core).unwrap();
     core.dispatch(Command::Inspector(Event::Field(PropertyKey::GroupX, FieldEvent::Blur)));
     core.refresh();
     assert_eq!(core.inspector().shown().bounds, None, "the old revision's bounds are not shown");
     assert!(model(&core).number(PropertyKey::GroupX).unwrap().pending);
+    drop(gate);
     testing::settle_facts(&mut core).unwrap();
     let moved = core.inspector().shown().bounds.unwrap();
     assert!((moved[0] - (first[0] + 50.0)).abs() < 1e-6, "{moved:?}");

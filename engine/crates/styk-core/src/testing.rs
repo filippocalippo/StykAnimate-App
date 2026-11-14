@@ -110,7 +110,9 @@ pub fn call(core: &mut Core, method: &str, args: &str) -> Result<(), String> {
     settle_facts(core)
 }
 
-/// Runs a session command and refreshes once, without letting the workers answer: the panel as it is right after.
+/// Runs a session command and refreshes once, without waiting for the workers: the panel as it is right after. A later
+/// dispatch or refresh adopts whatever they have answered by then; a test that needs them unanswered across several events
+/// holds them with `hold_facts`.
 pub fn call_unsettled(core: &mut Core, method: &str, args: &str) -> Result<(), String> {
     let id = core.documents.active().ok_or("no document is open")?.id();
     let args = styk_doc::json::parse(args.as_bytes()).map_err(|error| error.to_string())?;
