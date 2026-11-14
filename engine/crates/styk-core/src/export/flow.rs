@@ -41,10 +41,7 @@ pub fn run_video_export(
     on_start: &dyn Fn(&dyn VideoSession),
 ) -> Result<Committed, VideoError> {
     // The frame count is the request's: a caller cannot ask the encoder for one count and send another.
-    let frames = match request {
-        VideoRequest::Ffmpeg(r) => r.total_frames,
-        VideoRequest::Vfw(r) => r.total_frames,
-    };
+    let frames = request.total_frames;
     let mut session = service.begin(destination, request, cancel)?;
     on_start(&*session);
     let progress = session.progress();
@@ -146,10 +143,10 @@ impl ExportJobs {
 mod tests {
     use super::*;
     use styk_services::video::fake::FakeVideoService;
-    use styk_services::video::{Codec, Container, FfmpegRequest, Rate};
+    use styk_services::video::{Codec, Container, Rate};
 
     fn request() -> VideoRequest {
-        VideoRequest::Ffmpeg(FfmpegRequest { container: Container::Mp4, codec: Codec::H264, width: 3, height: 3, fps: 24.0, total_frames: 5, rate: Rate { quality: 0.8, bitrate: None }, max_bytes: 1 << 30, audio: false })
+        VideoRequest::new(Container::Mp4, Codec::H264, 3, 3, 24.0, 5, Rate { quality: 0.8, bitrate: None })
     }
 
     struct Numbers {

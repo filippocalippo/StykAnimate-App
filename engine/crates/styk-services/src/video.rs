@@ -2,7 +2,13 @@
 //!
 //! The types an export exchanges with the encoder (a request, the frame layout, progress, errors), the two traits that
 //! hide the encoder (`VideoService`, `VideoSession`) and a fake for tests. No OS code: `styk-platform::video` runs the
-//! bundled FFmpeg and the Video for Windows helper behind these traits. See `docs/native/video-export.md`.
+//! bundled FFmpeg and the Video for Windows helper behind these traits on Windows, `styk-platform::android::video` the
+//! phone's media codecs on Android. See `docs/native/video-export.md`.
+//!
+//! A [`VideoRequest`] says what to make in terms every platform reads (container, codec, size, frame rate, rate, alpha,
+//! sound); each service derives what its encoder needs from it ([`FfmpegRequest::from_request`],
+//! [`VfwRequest::from_request`] on Windows). What a service can make is its [`Capabilities`]: the export offers those and
+//! refuses the rest with their reasons (`video_limits::check_offered`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
@@ -82,7 +88,8 @@ impl Container {
         }
     }
 
-    /// The codecs the container offers, the default first.
+    /// The codecs the desktop's FFmpeg offers in the container, the default first (`videoExportArguments`). Another
+    /// service lists its own in its [`Capabilities`].
     pub fn codecs(self) -> &'static [Codec] {
         match self {
             Container::Webm => &[Codec::Vp9],
@@ -101,6 +108,8 @@ pub enum Codec {
     Wmv2,
     Ffv1,
     Rawvideo,
+    /// WebM's other codec, where a phone encodes VP8 but not VP9. The desktop's FFmpeg does not offer it.
+    Vp8,
 }
 
 impl Codec {
@@ -112,11 +121,12 @@ impl Codec {
             Codec::Wmv2 => "wmv2",
             Codec::Ffv1 => "ffv1",
             Codec::Rawvideo => "rawvideo",
+            Codec::Vp8 => "vp8",
         }
     }
 
     pub fn parse(id: &str) -> Option<Codec> {
-        [Codec::Vp9, Codec::H264, Codec::Mpeg4, Codec::Wmv2, Codec::Ffv1, Codec::Rawvideo].into_iter().find(|c| c.id() == id)
+        [Codec::Vp9, Codec::H264, Codec::Mpeg4, Codec::Wmv2, Codec::Ffv1, Codec::Rawvideo, Codec::Vp8].into_iter().find(|c| c.id() == id)
     }
 
     /// FFmpeg's encoder name.
@@ -128,19 +138,34 @@ impl Codec {
             Codec::Wmv2 => "wmv2",
             Codec::Ffv1 => "ffv1",
             Codec::Rawvideo => "rawvideo",
+            Codec::Vp8 => "libvpx",
         }
     }
 
+    /// FFmpeg's pixel format for the codec.
     pub fn pixel_format(self) -> &'static str {
         match self {
             Codec::Vp9 => "yuva420p",
-            Codec::H264 | Codec::Mpeg4 | Codec::Wmv2 => "yuv420p",
+            Codec::H264 | Codec::Mpeg4 | Codec::Wmv2 | Codec::Vp8 => "yuv420p",
             Codec::Ffv1 => "bgr0",
             Codec::Rawvideo => "bgr24",
         }
     }
 
-    /// Keeps the alpha plane (the engine's straight RGBA goes in; every other codec gets the black matte).
+    /// The media type a platform media framework names the codec by (Android's `MediaFormat.MIMETYPE_VIDEO_*`), for the
+    /// codecs a phone may encode.
+    pub fn media_type(self) -> Option<&'static str> {
+        match self {
+            Codec::H264 => Some("video/avc"),
+            Codec::Vp8 => Some("video/x-vnd.on2.vp8"),
+            Codec::Vp9 => Some("video/x-vnd.on2.vp9"),
+            Codec::Mpeg4 => Some("video/mp4v-es"),
+            Codec::Wmv2 | Codec::Ffv1 | Codec::Rawvideo => None,
+        }
+    }
+
+    /// FFmpeg keeps the alpha plane of this codec (the engine's straight RGBA goes in; every other codec gets the black
+    /// matte). A request says for itself whether its frames keep alpha ([`VideoRequest::alpha`]).
     pub fn alpha(self) -> bool {
         self == Codec::Vp9
     }
@@ -187,6 +212,20 @@ pub fn codec_dimensions(codec: Codec, width: u32, height: u32) -> (u32, u32, Opt
     (width + right as u32, height + bottom as u32, edge)
 }
 
+/// The size an encoder that takes widths and heights in multiples of `align` (its [`CodecLimits`]) encodes `width` by
+/// `height` at: padded with black on the right and bottom up to the next multiple, and the edge it padded.
+pub fn aligned_dimensions(width: u32, height: u32, align: (u32, u32)) -> (u32, u32, Option<Edge>) {
+    let up = |value: u32, step: u32| value.div_ceil(step.max(1)) * step.max(1);
+    let (w, h) = (up(width, align.0), up(height, align.1));
+    let edge = match (w != width, h != height) {
+        (true, true) => Some(Edge::Both),
+        (true, false) => Some(Edge::Right),
+        (false, true) => Some(Edge::Bottom),
+        (false, false) => None,
+    };
+    (w, h, edge)
+}
+
 /// What the encoder is asked for: a quality in 0..=1 kept beside an optional bitrate (VP9 with a bitrate still gets
 /// its CRF from the quality).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -196,6 +235,53 @@ pub struct Rate {
     pub bitrate: Option<f64>,
 }
 
+/// A video export, in terms every platform reads: what to make, at what size, rate and quality, with or without alpha
+/// and sound. The export plans it (`styk_core::export::plan_video`) from the person's choices and the service's
+/// [`Capabilities`]; each service derives its encoder's own request from it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoRequest {
+    pub container: Container,
+    pub codec: Codec,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub total_frames: u32,
+    pub rate: Rate,
+    /// The frames keep their alpha in the file (WebM with VP9 on the desktop). Otherwise the producer composites them
+    /// over black.
+    pub alpha: bool,
+    /// The most bytes the file may have.
+    pub max_bytes: u64,
+    /// A sound track follows (`VideoSession::write_audio` before the frames).
+    pub audio: bool,
+    /// A compressor installed on the computer that encodes instead of `codec` (Video for Windows, the format today's
+    /// app calls Windows AVI). Only the Windows codec service takes such a request; `codec` is then not used.
+    pub installed: Option<InstalledCodec>,
+}
+
+/// An installed Video for Windows compressor and the settings the person gave it (`desktop/vfw-export-service.cjs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct InstalledCodec {
+    pub arch: Arch,
+    pub handler: u32,
+    pub keyframe_every: u32,
+    pub supports_quality: bool,
+    pub supports_keyframes: bool,
+    pub supports_data_rate: bool,
+    /// An opaque codec configuration saved by the helper's `--configure`.
+    pub state_file: Option<PathBuf>,
+}
+
+impl VideoRequest {
+    /// The request for `codec` in `container` with FFmpeg's alpha for it and no installed codec: what today's desktop
+    /// export asks for.
+    pub fn new(container: Container, codec: Codec, width: u32, height: u32, fps: f64, total_frames: u32, rate: Rate) -> VideoRequest {
+        VideoRequest { container, codec, width, height, fps, total_frames, rate, alpha: codec.alpha(), max_bytes: MAX_OUTPUT_BYTES, audio: false, installed: None }
+    }
+}
+
+/// The desktop's FFmpeg request: the neutral request's fields, with the alpha FFmpeg's codec has
+/// ([`FfmpegRequest::from_request`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FfmpegRequest {
     pub container: Container,
@@ -237,10 +323,100 @@ pub struct VfwRequest {
     pub state_file: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum VideoRequest {
-    Ffmpeg(FfmpegRequest),
-    Vfw(VfwRequest),
+impl FfmpegRequest {
+    /// What FFmpeg is asked for a neutral request: the same fields. It refuses an installed codec (another service's)
+    /// and an alpha its codec does not have, which the plan never makes.
+    pub fn from_request(request: &VideoRequest) -> Result<FfmpegRequest, VideoError> {
+        if request.installed.is_some() {
+            return Err(VideoError::Unavailable("This service encodes with FFmpeg.".into()));
+        }
+        if request.alpha != request.codec.alpha() {
+            return Err(VideoError::Unavailable(format!("FFmpeg encodes {} {} transparency.", request.codec.id(), if request.codec.alpha() { "only with" } else { "without" })));
+        }
+        Ok(FfmpegRequest {
+            container: request.container,
+            codec: request.codec,
+            width: request.width,
+            height: request.height,
+            fps: request.fps,
+            total_frames: request.total_frames,
+            rate: request.rate,
+            max_bytes: request.max_bytes,
+            audio: request.audio,
+        })
+    }
+}
+
+impl From<FfmpegRequest> for VideoRequest {
+    /// The neutral request today's FFmpeg request was made from.
+    fn from(request: FfmpegRequest) -> VideoRequest {
+        VideoRequest {
+            container: request.container,
+            codec: request.codec,
+            width: request.width,
+            height: request.height,
+            fps: request.fps,
+            total_frames: request.total_frames,
+            rate: request.rate,
+            alpha: request.codec.alpha(),
+            max_bytes: request.max_bytes,
+            audio: request.audio,
+            installed: None,
+        }
+    }
+}
+
+impl VfwRequest {
+    /// What the Video for Windows helper is asked for a request naming an installed codec: its size, rate, frames and
+    /// quality, the bitrate rounded (0 without one), and the codec's own settings.
+    pub fn from_request(request: &VideoRequest) -> Result<VfwRequest, VideoError> {
+        let Some(codec) = &request.installed else {
+            return Err(VideoError::Unavailable("This service encodes with an installed Windows codec.".into()));
+        };
+        Ok(VfwRequest {
+            arch: codec.arch,
+            handler: codec.handler,
+            width: request.width,
+            height: request.height,
+            fps: request.fps,
+            total_frames: request.total_frames,
+            quality: request.rate.quality,
+            keyframe_every: codec.keyframe_every,
+            bitrate: request.rate.bitrate.map_or(0, |bitrate| js_round(bitrate).clamp(0.0, u32::MAX as f64) as u32),
+            supports_quality: codec.supports_quality,
+            supports_keyframes: codec.supports_keyframes,
+            supports_data_rate: codec.supports_data_rate,
+            state_file: codec.state_file.clone(),
+        })
+    }
+}
+
+impl From<VfwRequest> for VideoRequest {
+    /// The neutral request a Video for Windows request is derived from (an uncompressed AVI as far as the neutral fields
+    /// go; the installed codec decides).
+    fn from(request: VfwRequest) -> VideoRequest {
+        VideoRequest {
+            container: Container::Avi,
+            codec: Codec::Rawvideo,
+            width: request.width,
+            height: request.height,
+            fps: request.fps,
+            total_frames: request.total_frames,
+            rate: Rate { quality: request.quality, bitrate: (request.bitrate > 0).then_some(request.bitrate as f64) },
+            alpha: false,
+            max_bytes: VFW_MAX_OUTPUT_BYTES,
+            audio: false,
+            installed: Some(InstalledCodec {
+                arch: request.arch,
+                handler: request.handler,
+                keyframe_every: request.keyframe_every,
+                supports_quality: request.supports_quality,
+                supports_keyframes: request.supports_keyframes,
+                supports_data_rate: request.supports_data_rate,
+                state_file: request.state_file,
+            }),
+        }
+    }
 }
 
 /// What a frame handed to a session looks like: straight or black-matted RGBA, rows packed, of the input size.
@@ -428,20 +604,106 @@ pub struct Committed {
 }
 
 /// One format and codec and whether the encoder offers it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CodecSupport {
     pub container: Container,
     pub codec: Codec,
     pub supported: bool,
+    /// Why it is not offered: shown beside the choice.
+    pub reason: Option<String>,
+    /// The file keeps the frames' alpha (the desktop's VP9).
+    pub alpha: bool,
+    /// What the encoder takes, when it says (a phone's encoder); `None`: today's desktop limits (`video_limits`) are
+    /// the only ones.
+    pub limits: Option<CodecLimits>,
+}
+
+impl CodecSupport {
+    /// A supported codec without limits of its own, keeping FFmpeg's alpha for it.
+    pub fn offered(container: Container, codec: Codec) -> CodecSupport {
+        CodecSupport { container, codec, supported: true, reason: None, alpha: codec.alpha(), limits: None }
+    }
+
+    /// A codec that is not offered, and why.
+    pub fn refused(container: Container, codec: Codec, reason: impl Into<String>) -> CodecSupport {
+        CodecSupport { container, codec, supported: false, reason: Some(reason.into()), alpha: false, limits: None }
+    }
+}
+
+/// How an encoder keeps to a bitrate, where it says which it supports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BitrateModes {
+    /// Variable bitrate: a target the encoder averages to.
+    pub variable: bool,
+    /// Constant bitrate.
+    pub constant: bool,
+    /// Constant quality: no bitrate, a quality level.
+    pub quality: bool,
+}
+
+/// What one encoder of a device takes, found on the device at run time (the codec store on Android 16 and later, or by
+/// configuring the encoder). Every range is inclusive.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodecLimits {
+    /// The encoder's name on the device (`c2.exynos.h264.encoder`).
+    pub encoder: String,
+    /// A hardware encoder rather than one in software.
+    pub hardware: bool,
+    pub widths: (u32, u32),
+    pub heights: (u32, u32),
+    /// The encoded width and height are multiples of these: a frame is padded with black up to them
+    /// ([`aligned_dimensions`]).
+    pub alignment: (u32, u32),
+    /// The most pixels of a frame, when it is less than the largest width by the largest height.
+    pub max_pixels: Option<u64>,
+    pub frame_rates: (f64, f64),
+    /// bit/s.
+    pub bitrates: (u64, u64),
+    pub bitrate_modes: BitrateModes,
+    /// The colour formats of the encoder's input buffers the service can fill, by Android's `COLOR_Format*` number.
+    pub color_formats: Vec<i32>,
+}
+
+/// Whether the sound track of a container can be encoded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SoundSupport {
+    pub container: Container,
+    /// The sound codec's name, as messages name it (`aac`, `libopus`, `opus`).
+    pub codec: String,
+    pub supported: bool,
     pub reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Capabilities {
     pub available: bool,
     pub reason: Option<String>,
     pub version: String,
+    /// Every format and codec the service knows, offered or not, in the order it prefers them (the default of a
+    /// container is its first offered codec).
     pub codecs: Vec<CodecSupport>,
+    /// The sound track of each container, when the service says; a container that is not listed takes its sound as
+    /// today's desktop does (checked when the export begins).
+    pub sound: Vec<SoundSupport>,
+}
+
+impl Capabilities {
+    /// The row of `codec` in `container`.
+    pub fn codec(&self, container: Container, codec: Codec) -> Option<&CodecSupport> {
+        self.codecs.iter().find(|c| c.container == container && c.codec == codec)
+    }
+
+    /// The codec a request for `container` that names none gets: the first one offered. Without one, the first row (so
+    /// the refusal gives its reason).
+    pub fn default_codec(&self, container: Container) -> Option<&CodecSupport> {
+        let mut rows = self.codecs.iter().filter(|c| c.container == container);
+        let first = rows.clone().next();
+        rows.find(|c| c.supported).or(first)
+    }
+
+    pub fn sound(&self, container: Container) -> Option<&SoundSupport> {
+        self.sound.iter().find(|s| s.container == container)
+    }
 }
 
 pub trait VideoService: Send + Sync {
@@ -495,25 +757,34 @@ pub mod fake {
         pub aborted: bool,
     }
 
-    /// Records frames; fails once `fail_after` frames were recorded, when set.
+    /// Records frames; fails once `fail_after` frames were recorded, when set. `offer` is what its `capabilities`
+    /// answer (empty by default: available, with no codec rows).
     #[derive(Clone, Default)]
     pub struct FakeVideoService {
         pub recording: Arc<Mutex<Recording>>,
         pub fail_after: Option<usize>,
+        pub offer: Option<Capabilities>,
+        /// The requests `begin` was given.
+        pub begun: Arc<Mutex<Vec<VideoRequest>>>,
     }
 
     impl VideoService for FakeVideoService {
         fn capabilities(&self) -> Capabilities {
-            Capabilities { available: true, reason: None, version: "fake".into(), codecs: Vec::new() }
+            self.offer.clone().unwrap_or_else(|| Capabilities { available: true, reason: None, version: "fake".into(), codecs: Vec::new(), sound: Vec::new() })
         }
 
         fn begin(&self, _destination: &Path, request: &VideoRequest, cancel: &Cancel) -> Result<Box<dyn VideoSession>, VideoError> {
-            let (width, height, matte, legacy, encoded, edge) = match request {
-                VideoRequest::Ffmpeg(r) => {
-                    let (w, h, edge) = codec_dimensions(r.codec, r.width, r.height);
-                    (r.width, r.height, !r.codec.alpha(), r.codec.alpha(), (w, h), edge)
-                }
-                VideoRequest::Vfw(r) => (r.width, r.height, false, false, (r.width, r.height), None),
+            self.begun.lock().unwrap().push(request.clone());
+            let (width, height) = (request.width, request.height);
+            let (matte, legacy, encoded, edge) = if request.installed.is_some() {
+                (false, false, (width, height), None)
+            } else {
+                let align = self.offer.as_ref().and_then(|offer| offer.codec(request.container, request.codec)).and_then(|row| row.limits.as_ref()).map(|limits| limits.alignment);
+                let (w, h, edge) = match align {
+                    Some(align) => aligned_dimensions(width, height, align),
+                    None => codec_dimensions(request.codec, width, height),
+                };
+                (!request.alpha, request.alpha, (w, h), edge)
             };
             let layout = FrameLayout { width, height, bytes: width as usize * height as usize * 4, matte, legacy_canvas: legacy, encoded, edge };
             let pool = FramePool::new(3, layout.bytes, cancel);
@@ -619,6 +890,88 @@ mod tests {
         assert_eq!(waiting.join().unwrap(), Some(VideoError::Cancelled));
         drop(held);
         assert_eq!(pool.idle(), 1);
+    }
+
+    fn ffmpeg_request() -> FfmpegRequest {
+        FfmpegRequest { container: Container::Webm, codec: Codec::Vp9, width: 65, height: 33, fps: 29.97, total_frames: 12, rate: Rate { quality: 0.55, bitrate: Some(250_000.0) }, max_bytes: 1 << 20, audio: true }
+    }
+
+    #[test]
+    fn an_ffmpeg_request_survives_the_neutral_request_unchanged() {
+        for codec in [Codec::Vp9, Codec::H264, Codec::Mpeg4, Codec::Wmv2, Codec::Ffv1, Codec::Rawvideo] {
+            let request = FfmpegRequest { codec, ..ffmpeg_request() };
+            let neutral = VideoRequest::from(request.clone());
+            assert_eq!(neutral.alpha, codec == Codec::Vp9, "{codec:?}");
+            assert_eq!(FfmpegRequest::from_request(&neutral).unwrap(), request, "{codec:?}");
+        }
+    }
+
+    #[test]
+    fn ffmpeg_refuses_what_it_cannot_make_of_a_neutral_request() {
+        let mut opaque_vp9 = VideoRequest::from(ffmpeg_request());
+        opaque_vp9.alpha = false;
+        assert!(matches!(FfmpegRequest::from_request(&opaque_vp9), Err(VideoError::Unavailable(_))));
+        let installed = VideoRequest::from(vfw_request());
+        assert!(matches!(FfmpegRequest::from_request(&installed), Err(VideoError::Unavailable(_))));
+    }
+
+    fn vfw_request() -> VfwRequest {
+        VfwRequest {
+            arch: Arch::X86,
+            handler: 1668707181,
+            width: 161,
+            height: 91,
+            fps: 23.976,
+            total_frames: 10,
+            quality: 0.9,
+            keyframe_every: 5,
+            bitrate: 800_000,
+            supports_quality: true,
+            supports_keyframes: false,
+            supports_data_rate: true,
+            state_file: Some(PathBuf::from("codec.state")),
+        }
+    }
+
+    #[test]
+    fn a_vfw_request_survives_the_neutral_request_unchanged() {
+        for bitrate in [800_000, 0] {
+            let request = VfwRequest { bitrate, ..vfw_request() };
+            let neutral = VideoRequest::from(request.clone());
+            assert!(neutral.installed.is_some() && !neutral.alpha);
+            assert_eq!(VfwRequest::from_request(&neutral).unwrap(), request);
+        }
+        let plain = VideoRequest::from(ffmpeg_request());
+        assert!(matches!(VfwRequest::from_request(&plain), Err(VideoError::Unavailable(_))));
+    }
+
+    #[test]
+    fn a_vfw_bitrate_is_rounded_as_the_service_rounds_it() {
+        let mut neutral = VideoRequest::from(vfw_request());
+        neutral.rate.bitrate = Some(799_999.5);
+        assert_eq!(VfwRequest::from_request(&neutral).unwrap().bitrate, 800_000);
+    }
+
+    #[test]
+    fn alignment_pads_up_to_the_encoders_multiple() {
+        assert_eq!(aligned_dimensions(1280, 720, (2, 2)), (1280, 720, None));
+        assert_eq!(aligned_dimensions(65, 33, (2, 2)), (66, 34, Some(Edge::Both)));
+        assert_eq!(aligned_dimensions(1918, 1080, (16, 16)), (1920, 1088, Some(Edge::Both)));
+        assert_eq!(aligned_dimensions(64, 33, (2, 1)), (64, 33, None));
+        assert_eq!(aligned_dimensions(65, 33, (1, 2)), (65, 34, Some(Edge::Bottom)));
+        assert_eq!(aligned_dimensions(65, 33, (0, 0)), (65, 33, None), "no alignment is one");
+    }
+
+    #[test]
+    fn a_container_defaults_to_its_first_offered_codec() {
+        let caps = Capabilities {
+            available: true,
+            codecs: vec![CodecSupport::refused(Container::Webm, Codec::Vp9, "no VP9 here"), CodecSupport::offered(Container::Webm, Codec::Vp8), CodecSupport::refused(Container::Avi, Codec::Mpeg4, "no AVI")],
+            ..Capabilities::default()
+        };
+        assert_eq!(caps.default_codec(Container::Webm).map(|c| c.codec), Some(Codec::Vp8));
+        assert_eq!(caps.default_codec(Container::Avi).map(|c| (c.codec, c.supported)), Some((Codec::Mpeg4, false)));
+        assert!(caps.default_codec(Container::Mp4).is_none());
     }
 
     #[test]
