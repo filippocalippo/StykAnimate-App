@@ -47,23 +47,33 @@ fn direct_bytes(env: &mut JNIEnv, buffer: &JByteBuffer, length: usize) -> Result
     Ok(unsafe { std::slice::from_raw_parts(address, length) }.to_vec())
 }
 
-extern "system" fn core_start<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, data: JString<'local>, platform: jint, codes: JIntArray<'local>, language: JString<'local>, listener: JObject<'local>, documents: JObject<'local>) -> jlong {
+extern "system" fn core_start<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, data: JString<'local>, platform_code: jint, codes: JIntArray<'local>, language: JString<'local>, listener: JObject<'local>, bridge: JObject<'local>) -> jlong {
     call(&mut env, 0, |env| {
-        // The documents a person chooses, once per process, before a host can ask for one.
+        // The platform halves Kotlin holds: the documents a person chooses (once per process, before a host can ask for one),
+        // the clipboard and where an export goes.
         #[cfg(target_os = "android")]
-        if !documents.is_null() {
-            let provider = super::content::JniContentProvider::new(env, &documents)?;
-            let _ = styk_platform::android::content::register(Arc::new(provider));
-        }
+        let platform = if bridge.is_null() {
+            None
+        } else {
+            let bridge = super::platform::Bridge::new(env, &bridge)?;
+            let _ = styk_platform::android::content::register(Arc::new(super::platform::Documents(bridge.clone())));
+            Some(crate::app::PlatformHalves {
+                clipboard: Arc::new(super::platform::Clipboard(bridge.clone())),
+                export_destination: Arc::new(super::platform::Destination(bridge)),
+            })
+        };
         #[cfg(not(target_os = "android"))]
-        let _ = &documents;
+        let platform = {
+            let _ = &bridge;
+            None
+        };
         let data = std::path::PathBuf::from(string(env, &data)?);
-        let platform = Platform::from_code(platform)?;
+        let platform_kind = Platform::from_code(platform_code)?;
         let backends = backends(env, &codes)?;
         let language = string(env, &language)?;
         let listener = if listener.is_null() { None } else { Some(Arc::new(Listener::new(env, &listener)?)) };
         let notify = listener.clone().map(|listener| Arc::new(move |serial: u64| listener.facts(serial)) as crate::app::painter::Notify);
-        let core = Core::start(platform, data, language, &backends, notify)?;
+        let core = Core::start(platform_kind, data, language, &backends, notify, platform)?;
         if let Some(listener) = listener {
             core.stage.set_listener(Some(Arc::new(move |event| listener.send(event))));
         }

@@ -28,7 +28,7 @@ fn adapter_for(backend: Backend) -> Result<(), String> {
 
 fn start(backends: &[Backend]) -> Core {
     let folder = std::env::temp_dir().join(format!("styk-android-core-{}", std::process::id()));
-    Core::start(Platform::Test, folder, String::new(), backends, None).expect("the core starts")
+    Core::start(Platform::Test, folder, String::new(), backends, None, None).expect("the core starts")
 }
 
 /// Runs `question` on the core's thread and returns its answer.

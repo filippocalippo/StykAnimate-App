@@ -5,5 +5,7 @@
 -keep class com.stykanimate.engine.StykPanicException { <init>(java.lang.String); }
 -keep interface com.stykanimate.engine.StageListener { *; }
 -keep class com.stykanimate.engine.NativeCoreListener { void onFacts(long); void onStageEvent(int, java.lang.String); }
+-keep class com.stykanimate.engine.AndroidBridge { public <methods>; }
+-keep class com.stykanimate.engine.ClipboardTooLargeException
 # The library compares the schema's hash with this field when it loads.
 -keep class com.stykanimate.engine.generated.Wire { long SCHEMA_HASH; }

@@ -98,6 +98,9 @@ class StykCore private constructor(
         fun onStageEvent(event: StageEvent) {}
     }
 
+    /** The platform halves on Android (documents, clipboard, sharing), for [setActivity]. */
+    private var bridge: AndroidBridge? = null
+
     /** Playback's audio focus on Android: held while the core plays, and a loss pauses it (docs/ANDROID.md, "Sound"). */
     private var focus: AudioFocus? = null
     @Volatile
@@ -194,6 +197,14 @@ class StykCore private constructor(
 
     /** The interface's language: a catalogue locale, or empty for the system's. Labels in the facts follow it. */
     fun setLanguage(locale: String) = send { this.language(locale) }
+
+    /**
+     * The activity in front (`onResume`, and null at `onPause`): a finished export's share sheet opens over it. Without one
+     * it opens as a task of its own.
+     */
+    fun setActivity(activity: android.app.Activity?) {
+        bridge?.activity = activity?.let { java.lang.ref.WeakReference(it) }
+    }
 
     /** Switches the workspace; the `stage` facts say which is on. */
     fun setWorkspace(workspace: Workspace) = send { this.workspace(workspace.code) }
@@ -377,9 +388,10 @@ class StykCore private constructor(
             val context = config.context
             context?.let { NativeBridge.platformConfigure(it.resources.configuration.densityDpi, it.resources.configuration.locales.let { l -> if (l.isEmpty) "" else l[0].toLanguageTag() }) }
             val native = NativeCoreListener(listener)
-            val documents = context?.let { ContentBridge(it.contentResolver) }
-            val handle = NativeBridge.coreStart(config.dataDir.path, config.platform.code, config.backends.map { it.code }.toIntArray(), config.language, native, documents)
+            val bridge = context?.let { AndroidBridge(it) }
+            val handle = NativeBridge.coreStart(config.dataDir.path, config.platform.code, config.backends.map { it.code }.toIntArray(), config.language, native, bridge)
             val core = StykCore(handle, config.platform)
+            core.bridge = bridge
             native.core = core
             if (context != null) {
                 // Another app taking the sound, or headphones pulled out, pauses playback (the core's play toggles it).
