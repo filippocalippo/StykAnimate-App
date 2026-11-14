@@ -1,4 +1,11 @@
 use super::*;
+// The Windows calls these tests drive directly (the store keeps them in its `os` module).
+use std::fs::OpenOptions;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
+use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx};
+use windows_sys::Win32::System::IO::OVERLAPPED;
 use crate::files::{WRITE_FAILURE, WRITE_OBSERVER, WriteStep};
 use crate::spawn::ThreadSpawner;
 use crate::video::process::{self, ChildGuard, ChildPipes};
@@ -242,7 +249,7 @@ fn gated_replacements_keep_old_handles_and_every_read_complete() {
         let next = format!("[{generation},{}]", "9,".repeat(400).trim_end_matches(',')).into_bytes();
         let proposed = next.clone();
         // Keep this read handle alive across the rename, forcing Windows' open-reader case.
-        let old = File::open(target.path()).unwrap();
+        let old = File::open(target.path().unwrap()).unwrap();
         let cancel = Cancel::new();
         let mut write = writer.update(NAME, 8192, Box::new(move |_| Ok(proposed)), &cancel);
         assert!(poll(&mut write).is_pending());

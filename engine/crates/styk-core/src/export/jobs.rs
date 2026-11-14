@@ -4,14 +4,18 @@
 //! A job is handed the document as the person sees it (the session's tree, an `Arc` clone taken on the interface thread)
 //! and opens it in an export engine of its own, so the editor's engine, its frames and its stage are never waited on or
 //! disturbed. Frames are drawn by the CPU renderer (`styk_export::CpuExport`), the path that needs no GPU device, as
-//! `styk export --cpu` does. Progress is a number the interface reads; Cancel is a flag every frame looks at. A file is
-//! written staged and renamed, so a cancelled or failed export leaves what was there before.
+//! `styk export --cpu` does. Progress is a number the interface reads; Cancel is a flag every frame looks at. Every file
+//! is written through the platform's `Files` (`replace`: staged, flushed and committed), so a cancelled or failed export
+//! leaves what was there before, and the job runs on a task of the platform's `Spawner`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use styk_doc::Value;
+use styk_services::files::{FileTarget, Files};
+use styk_services::worker::run_future;
+use styk_services::{Cancel, Spawner};
 
 /// What an export makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,9 +45,19 @@ impl Kind {
 /// How a job ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Done(PathBuf),
+    /// The file written (a PNG sequence's first frame).
+    Done(FileTarget),
     Cancelled,
     Failed(String),
+}
+
+/// Where a job runs and what it writes through: the platform's spawner and files, and the app's folder an export to a
+/// provider's document is staged in (`file_actions::write_out`; `None`: such an export is refused).
+#[derive(Clone)]
+pub struct Place {
+    pub spawner: Arc<dyn Spawner>,
+    pub files: Arc<dyn Files>,
+    pub stage: Option<FileTarget>,
 }
 
 /// A running export.
@@ -60,53 +74,60 @@ pub struct Job {
 impl Job {
     /// Starts the export of `document` (the session's tree, `name` its project name) to `destination`. Returns at once;
     /// `wake` is called (from the worker) when the progress moves by a percent and when the job ends.
-    pub fn start(kind: Kind, document: Value, name: String, destination: PathBuf, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Job, String> {
+    pub fn start(kind: Kind, document: Value, name: String, destination: FileTarget, place: Place, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Job, String> {
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let outcome = Arc::new(Mutex::new(None));
         let (p, c, o, n) = (progress.clone(), cancel.clone(), outcome.clone(), name.clone());
-        std::thread::Builder::new()
-            .name("styk-export-job".into())
-            .spawn(move || {
-                let result = run(kind, &document, &n, &destination, &p, &c, &*wake);
-                let ended = match result {
-                    Ok(path) => Outcome::Done(path),
-                    Err(_) if c.load(Ordering::Relaxed) => Outcome::Cancelled,
-                    Err(message) => Outcome::Failed(message),
-                };
-                if let Ok(mut slot) = o.lock() {
-                    *slot = Some(ended);
-                }
-                wake();
-            })
+        let (files, stage) = (place.files, place.stage);
+        place
+            .spawner
+            .spawn(
+                "styk-export-job",
+                Box::new(move || {
+                    let result = run(kind, &document, &n, &destination, Writer { files: &*files, stage: stage.as_ref() }, &p, &c, &*wake);
+                    let ended = match result {
+                        Ok(target) => Outcome::Done(target),
+                        Err(_) if c.load(Ordering::Relaxed) => Outcome::Cancelled,
+                        Err(message) => Outcome::Failed(message),
+                    };
+                    if let Ok(mut slot) = o.lock() {
+                        *slot = Some(ended);
+                    }
+                    wake();
+                }),
+            )
             .map_err(|error| error.to_string())?;
         Ok(Job { kind, name, progress, cancel, outcome, supervisor: None })
     }
 
     /// Starts a video export of `document` with the dialog's choices (`video`) to `destination`, through `service`
-    /// (the platform's encoder). Frames are drawn on this job's worker by an export engine of its own; the sound is
-    /// mixed offline beside them (`decoder` reads the recordings; without one the video is silent). Cancel ends the
-    /// encoder at once and leaves what was at `destination` before.
-    pub fn start_video(video: Video, document: Value, name: String, destination: PathBuf, service: Arc<dyn styk_services::video::VideoService>, decoder: Option<Arc<dyn styk_services::audio::AudioDecoder>>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Job, String> {
+    /// (the platform's encoder, which stages beside the file and commits it). Frames are drawn on this job's worker by an
+    /// export engine of its own; the sound is mixed offline beside them (`decoder` reads the recordings; without one the
+    /// video is silent). Cancel ends the encoder at once and leaves what was at `destination` before.
+    #[allow(clippy::too_many_arguments)] // One export: what, of what, where, through which encoder and sound, and its reports.
+    pub fn start_video(video: Video, document: Value, name: String, destination: PathBuf, service: Arc<dyn styk_services::video::VideoService>, decoder: Option<Arc<dyn styk_services::audio::AudioDecoder>>, spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Job, String> {
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let outcome = Arc::new(Mutex::new(None));
         let supervisor = styk_services::Cancel::new();
         let (p, c, o, n, sup) = (progress.clone(), cancel.clone(), outcome.clone(), name.clone(), supervisor.clone());
-        std::thread::Builder::new()
-            .name("styk-video-export".into())
-            .spawn(move || {
-                let result = run_video(&video, &document, &n, &destination, &*service, decoder, &p, &sup, &wake);
-                let ended = match result {
-                    Ok(path) => Outcome::Done(path),
-                    Err(_) if c.load(Ordering::Relaxed) || sup.is_cancelled() => Outcome::Cancelled,
-                    Err(message) => Outcome::Failed(message),
-                };
-                if let Ok(mut slot) = o.lock() {
-                    *slot = Some(ended);
-                }
-                wake();
-            })
+        spawner
+            .spawn(
+                "styk-video-export",
+                Box::new(move || {
+                    let result = run_video(&video, &document, &n, &destination, &*service, decoder, &p, &sup, &wake);
+                    let ended = match result {
+                        Ok(path) => Outcome::Done(FileTarget::new(path)),
+                        Err(_) if c.load(Ordering::Relaxed) || sup.is_cancelled() => Outcome::Cancelled,
+                        Err(message) => Outcome::Failed(message),
+                    };
+                    if let Ok(mut slot) = o.lock() {
+                        *slot = Some(ended);
+                    }
+                    wake();
+                }),
+            )
             .map_err(|error| error.to_string())?;
         Ok(Job { kind: Kind::Video, name, progress, cancel, outcome, supervisor: Some(supervisor) })
     }
@@ -216,15 +237,14 @@ fn run_video(video: &Video, document: &Value, name: &str, destination: &Path, se
     };
     let mut context = crate::export::JobContext::new(ticks as f64, fps, name);
     context.audio_clips = clips;
+    // What the encoder offers decides what is planned (a phone's codecs and limits; the desktop's FFmpeg as probed).
+    context.offer = Some(service.capabilities());
     let job = crate::export::plan_video(&fields, &context).map_err(|error| format!("{error}"))?;
-    let request = styk_services::video::VideoRequest::Ffmpeg(job.encode.clone());
+    let request = job.encode.clone();
     let settings = styk_export::Settings::new(width, height, styk_export::Smoothing::parse("edges").unwrap_or_else(|| styk_export::Smoothing::parse("none").expect("a smoothing")), styk_export::settings::MAX_PIXELS)?;
     let mut renderer = styk_export::FrameRenderer::Cpu(styk_export::CpuExport::new(settings, styk_export::TILE_SIDE));
     renderer.load_images(&engine, &frames)?;
-    let count = match &request {
-        styk_services::video::VideoRequest::Ffmpeg(encode) => encode.total_frames,
-        styk_services::video::VideoRequest::Vfw(encode) => encode.total_frames,
-    };
+    let count = request.total_frames;
     let mut producer = Producer { engine: engine.clone(), frames, renderer, first: 0, count, progress: progress.clone(), wake: wake.clone(), cancel: cancel.clone(), last_percent: 0 };
     // The sound: the same mixer as playback, over the exported frames.
     let mut mixer = match (job.include_audio, &audio_state, decoder) {
@@ -248,7 +268,15 @@ fn clock() -> f64 {
     START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 
-fn run(kind: Kind, document: &Value, name: &str, destination: &Path, progress: &AtomicU32, cancel: &AtomicBool, wake: &dyn Fn()) -> Result<PathBuf, String> {
+/// What an export writes through: the files, and where an export to a provider's document is staged.
+#[derive(Clone, Copy)]
+struct Writer<'a> {
+    files: &'a dyn Files,
+    stage: Option<&'a FileTarget>,
+}
+
+#[allow(clippy::too_many_arguments)] // One export: what, of what, where, through which files, and its reports.
+fn run(kind: Kind, document: &Value, name: &str, destination: &FileTarget, files: Writer<'_>, progress: &AtomicU32, cancel: &AtomicBool, wake: &dyn Fn()) -> Result<FileTarget, String> {
     use styk_engine::{Budgets, Engine};
     let cancelled = || cancel.load(Ordering::Relaxed);
     let engine = Engine::for_export(clock, Budgets { picture_bytes: 32 << 20, ..Budgets::for_device(None) });
@@ -259,8 +287,8 @@ fn run(kind: Kind, document: &Value, name: &str, destination: &Path, progress: &
         let request = styk_edit::export::Request { format: styk_edit::export::Format::Piv, name: Some(name.to_string()), figure: Default::default() };
         let written = engine.export_document(1, &request, &styk_engine::document_export::Output::Pivot { format: "piv".into() }, &cancelled).map_err(|error| error.to_string())?;
         progress.store(1000, Ordering::Relaxed);
-        write_atomic(destination, &written.bytes)?;
-        return Ok(destination.to_path_buf());
+        write(files, destination, &written.bytes, cancel)?;
+        return Ok(destination.clone());
     }
     let mut text = Vec::new();
     styk_doc::json::write(document, &mut text);
@@ -277,16 +305,23 @@ fn run(kind: Kind, document: &Value, name: &str, destination: &Path, progress: &
     let ticks = frames.ticks();
     let fps = if doc.fps.is_finite() && doc.fps > 0.0 { doc.fps } else { 24.0 };
     let mut pixels = Vec::new();
-    let mut written: Vec<PathBuf> = Vec::new();
-    let stem = destination.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| name.to_string());
-    let folder = destination.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut written: Vec<FileTarget> = Vec::new();
+    let stem = Some(destination.stem()).filter(|stem| !stem.is_empty()).unwrap_or_else(|| name.to_string());
+    // One file per frame needs a folder: a provider's document has none the core can name.
+    if kind == Kind::PngSequence && destination.sibling(&stem).is_none() {
+        return Err("an image sequence is written into a folder on this device".into());
+    }
     let mut gif_frames: Vec<image::Frame> = Vec::new();
     let mut last_percent = 0;
+    // A cancelled or failed sequence keeps none of its frames: only files this job wrote are removed.
+    let discard = |written: &[FileTarget]| {
+        for file in written {
+            let _ = run_future(files.files.remove_own(file));
+        }
+    };
     for tick in 0..ticks {
         if cancelled() {
-            for file in &written {
-                let _ = std::fs::remove_file(file);
-            }
+            discard(&written);
             return Err("cancelled".into());
         }
         let frame = loop {
@@ -302,10 +337,13 @@ fn run(kind: Kind, document: &Value, name: &str, destination: &Path, progress: &
         renderer.frame_into(doc, &frame.list, frame.camera.as_ref(), kind == Kind::Gif, &mut pixels)?;
         match kind {
             Kind::PngSequence => {
-                let file = folder.join(format!("{stem}-{:05}.png", tick + 1));
+                let file = destination.sibling(&format!("{stem}-{:05}.png", tick + 1)).ok_or("an image sequence is written into a folder on this device")?;
                 let mut bytes = Vec::new();
                 image::codecs::png::PngEncoder::new(&mut bytes).write_image(&pixels, width, height, image::ExtendedColorType::Rgba8).map_err(|error| error.to_string())?;
-                write_atomic(&file, &bytes)?;
+                if let Err(error) = write(files, &file, &bytes, cancel) {
+                    discard(&written);
+                    return Err(error);
+                }
                 written.push(file);
             }
             Kind::Gif => {
@@ -334,11 +372,11 @@ fn run(kind: Kind, document: &Value, name: &str, destination: &Path, progress: &
                 encoder.encode_frame(frame).map_err(|error| error.to_string())?;
             }
         }
-        write_atomic(destination, &bytes)?;
+        write(files, destination, &bytes, cancel)?;
         progress.store(1000, Ordering::Relaxed);
-        return Ok(destination.to_path_buf());
+        return Ok(destination.clone());
     }
-    Ok(written.first().cloned().unwrap_or_else(|| destination.to_path_buf()))
+    Ok(written.first().cloned().unwrap_or_else(|| destination.clone()))
 }
 
 use image::ImageEncoder;
@@ -382,34 +420,48 @@ pub fn preview(document: &Value, name: &str, tick: u32) -> Result<(Vec<u8>, crat
     Ok((png, stats))
 }
 
-/// Staged, flushed and renamed: a failed write leaves the previous file whole.
-fn write_atomic(file: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-    let stage = file.with_extension(format!("{}.part", file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default()));
-    let result = (|| {
-        let mut out = std::fs::File::create(&stage)?;
-        out.write_all(bytes)?;
-        out.sync_all()?;
-        drop(out);
-        std::fs::rename(&stage, file)
-    })();
-    result.map_err(|error| {
-        let _ = std::fs::remove_file(&stage);
-        format!("{}: {error}", file.display())
-    })
+/// One file of an export through the platform, by the rule of `file_actions::write_out`: a path is replaced atomically
+/// (staged, flushed, then committed), so a failed write leaves the previous file whole; a provider's document is written
+/// from a copy staged in the app's folder and read back first, and the stage goes after. Each write has a commit
+/// boundary of its own, crossed only if the job was not cancelled first.
+fn write(files: Writer<'_>, target: &FileTarget, bytes: &[u8], cancelled: &AtomicBool) -> Result<(), String> {
+    let cancel = Cancel::new();
+    if cancelled.load(Ordering::Relaxed) {
+        cancel.cancel();
+    }
+    static STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stage = match (target.replaceable(), files.stage.and_then(FileTarget::path)) {
+        (false, Some(folder)) => Some(FileTarget::new(folder.join(".exports").join(format!("{}-{}", STAGED.fetch_add(1, Ordering::Relaxed), styk_services::recovery::display_name(&target.name()))))),
+        _ => None,
+    };
+    let result = crate::file_actions::write_out(files.files, stage.as_ref(), target, bytes, &cancel);
+    if let Some(stage) = &stage {
+        let _ = run_future(files.files.remove_own(stage));
+    }
+    result.map_err(|error| format!("{}: {error}", target.name()))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use styk_services::files::fake::{Failure, MemoryFiles};
 
     const STARTUP: &[u8] = include_bytes!("../../../../tests/edit/startup.document.json");
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("styk-export-jobs-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    /// Each job on a thread of its own.
+    pub(crate) struct Threads;
+    impl Spawner for Threads {
+        fn spawn(&self, name: &str, job: styk_services::Job) -> Result<(), styk_services::SpawnError> {
+            std::thread::Builder::new().name(name.into()).spawn(job).map(drop).map_err(|error| styk_services::SpawnError(error.to_string()))
+        }
+    }
+
+    fn place(files: &Arc<MemoryFiles>) -> Place {
+        Place { spawner: Arc::new(Threads), files: files.clone(), stage: None }
+    }
+
+    fn at(name: &str) -> FileTarget {
+        FileTarget::new(Path::new("/exports").join(name))
     }
 
     fn finish(job: &Job) -> Outcome {
@@ -425,37 +477,44 @@ mod tests {
 
     #[test]
     fn an_image_sequence_writes_one_png_per_frame_of_the_canvas_size() {
-        let dir = scratch("png");
+        let files = Arc::new(MemoryFiles::default());
         let document = styk_doc::json::parse(STARTUP).unwrap();
-        let job = Job::start(Kind::PngSequence, document, "Blue".into(), dir.join("Blue.png"), Arc::new(|| {})).unwrap();
-        assert!(matches!(finish(&job), Outcome::Done(_)));
-        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert!(files.iter().any(|f| f == "Blue-00001.png"), "{files:?}");
-        assert!(!files.iter().any(|f| f.ends_with(".part")));
-        let first = image::open(dir.join("Blue-00001.png")).unwrap();
+        let job = Job::start(Kind::PngSequence, document, "Blue".into(), at("Blue.png"), place(&files), Arc::new(|| {})).unwrap();
+        assert_eq!(finish(&job), Outcome::Done(at("Blue-00001.png")));
+        let first = image::load_from_memory(&files.get(&at("Blue-00001.png")).expect("the first frame was written through Files")).unwrap();
         assert_eq!((first.width(), first.height()), (960, 540));
+        assert!(files.snapshot(Path::new("/exports")).iter().all(|(path, _)| path.extension().is_some_and(|e| e == "png")), "nothing but the frames");
         assert_eq!(job.progress(), 1.0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_gif_and_a_pivot_file_are_written_whole_and_a_cancelled_job_keeps_nothing() {
-        let dir = scratch("gif");
+        let files = Arc::new(MemoryFiles::default());
         let document = styk_doc::json::parse(STARTUP).unwrap();
-        let gif = Job::start(Kind::Gif, document.clone(), "Blue".into(), dir.join("Blue.gif"), Arc::new(|| {})).unwrap();
+        let gif = Job::start(Kind::Gif, document.clone(), "Blue".into(), at("Blue.gif"), place(&files), Arc::new(|| {})).unwrap();
         assert!(matches!(finish(&gif), Outcome::Done(_)));
-        assert!(std::fs::read(dir.join("Blue.gif")).unwrap().starts_with(b"GIF89a"));
-        let piv = Job::start(Kind::Pivot, document.clone(), "Blue".into(), dir.join("Blue.piv"), Arc::new(|| {})).unwrap();
+        assert!(files.get(&at("Blue.gif")).unwrap().starts_with(b"GIF89a"));
+        let piv = Job::start(Kind::Pivot, document.clone(), "Blue".into(), at("Blue.piv"), place(&files), Arc::new(|| {})).unwrap();
         assert!(matches!(finish(&piv), Outcome::Done(_)), "{:?}", piv.outcome());
-        assert!(std::fs::metadata(dir.join("Blue.piv")).unwrap().len() > 0);
-        let cancelled = Job::start(Kind::PngSequence, document, "Gone".into(), dir.join("Gone.png"), Arc::new(|| {})).unwrap();
+        assert!(!files.get(&at("Blue.piv")).unwrap().is_empty());
+        let cancelled = Job::start(Kind::PngSequence, document, "Gone".into(), at("Gone.png"), place(&files), Arc::new(|| {})).unwrap();
         cancelled.cancel();
         let outcome = finish(&cancelled);
         assert!(matches!(outcome, Outcome::Cancelled | Outcome::Done(_)), "{outcome:?}");
         if outcome == Outcome::Cancelled {
-            assert!(!std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().starts_with("Gone")));
+            assert!(!files.snapshot(Path::new("/exports")).iter().any(|(path, _)| path.to_string_lossy().contains("Gone")));
         }
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_write_fails_the_export_and_leaves_the_file_that_was_there() {
+        let files = Arc::new(MemoryFiles::default());
+        files.put(at("Blue.gif"), Arc::from(b"the earlier export".as_slice()));
+        files.fail(Failure::Full);
+        let document = styk_doc::json::parse(STARTUP).unwrap();
+        let gif = Job::start(Kind::Gif, document, "Blue".into(), at("Blue.gif"), place(&files), Arc::new(|| {})).unwrap();
+        assert!(matches!(finish(&gif), Outcome::Failed(_)), "{:?}", gif.outcome());
+        assert_eq!(&*files.get(&at("Blue.gif")).unwrap(), b"the earlier export");
     }
 }
 
@@ -496,7 +555,7 @@ mod video_tests {
         let video = Video { format: "mp4".into(), quality: "recommended".into(), audio: true };
         let dir = std::env::temp_dir().join(format!("styk-video-job-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let job = Job::start_video(video, document, "Blue".into(), dir.join("Blue.mp4"), Arc::new(service), None, Arc::new(|| {})).unwrap();
+        let job = Job::start_video(video, document, "Blue".into(), dir.join("Blue.mp4"), Arc::new(service), None, &super::tests::Threads, Arc::new(|| {})).unwrap();
         assert!(matches!(finish(&job), Outcome::Done(_)), "{:?}", job.outcome());
         let recording = recording.lock().unwrap();
         assert!(!recording.frames.is_empty());
@@ -514,7 +573,7 @@ mod video_tests {
         let video = Video { format: "webm".into(), quality: "small".into(), audio: false };
         let dir = std::env::temp_dir().join(format!("styk-video-cancel-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let job = Job::start_video(video, document, "Gone".into(), dir.join("Gone.webm"), Arc::new(service), None, Arc::new(|| {})).unwrap();
+        let job = Job::start_video(video, document, "Gone".into(), dir.join("Gone.webm"), Arc::new(service), None, &super::tests::Threads, Arc::new(|| {})).unwrap();
         job.cancel();
         let outcome = finish(&job);
         assert!(matches!(outcome, Outcome::Cancelled | Outcome::Done(_)), "{outcome:?}");

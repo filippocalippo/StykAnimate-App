@@ -127,15 +127,17 @@ struct CallWork { session: Box<Session>, method: String, args: Vec<Value>, view:
 enum Input {
     Call(Box<CallWork>),
     Bytes(Arc<[u8]>, String), File(FileTarget), Tree(Value, String),
-    Save { snapshot: Box<dyn FnOnce() -> Value + Send>, name: String, original_first: bool, target: FileTarget },
+    Save { snapshot: Box<dyn FnOnce() -> Value + Send>, name: String, original_first: bool, to: SaveTo, copies: Option<FileTarget> },
     Publish { lineage: u64, tree: Value, revision: u64, views: Option<Arc<styk_eval::eval::Prepared>> },
     Leave { tree: Value },
     LibraryExport { revision: u64, figure: styk_edit::export::FigureRequest },
 }
+/// Where a save goes: a file (chosen in a picker, or the tab's own), or a new file in the app's projects folder.
+enum SaveTo { File(FileTarget), New { folder: FileTarget, stem: String } }
 struct Work { id: JobId, cancel: Cancel, input: Input }
 enum Output {
     Called { session: Box<Session>, answer: Result<CallAnswer, EditError>, changed: bool },
-    Open(PreparedDocument), Saved { repairs: usize },
+    Open(PreparedDocument), Saved { repairs: usize, target: FileTarget },
     Published(u64), Leave { document: Value, duration: f64 },
     LibraryAsset(Box<styk_engine::document_export::LibraryAsset>),
 }
@@ -143,7 +145,8 @@ struct Reply { id: JobId, result: Result<Output, HostError> }
 enum Action {
     Call(Stamp),
     Open { target: Option<FileTarget>, blank: bool, replace: Option<Stamp>, base: Option<Stamp> },
-    Save { stamp: Stamp, target: FileTarget }, Publish(Stamp), Enter { stamp: Stamp, type_id: f64 }, Leave(Stamp),
+    /// `rename`: the project takes the name of the file it lands in (Save as, a first save).
+    Save { stamp: Stamp, rename: bool }, Publish(Stamp), Enter { stamp: Stamp, type_id: f64 }, Leave(Stamp),
     LastClose(Stamp),
     Import(Stamp),
     /// A Library file opened for its insert.
@@ -177,6 +180,9 @@ pub(super) struct Host {
     pub(super) publication_needed: bool,
     published: Option<(Stamp, u64)>,
     clock: Arc<dyn Fn() -> f64 + Send + Sync>,
+    /// Where projects live when the platform keeps them in the app's own storage (Android): a first save lands there
+    /// without a picker, and the copy behind every save to a provider's document is kept there.
+    projects: Option<FileTarget>,
 }
 
 impl Host {
@@ -258,19 +264,20 @@ fn execute(options: &HostOptions, work: Work) -> Reply {
                 let reservation = styk_alloc::reserve(maximum * 2 + SCRATCH).map_err(|error| HostError::from(OpenError::out_of_memory(error)))?;
                 let bytes = run_future(options.files.read(&target, maximum, &work.cancel)).map_err(HostError::File)?;
                 drop(reservation);
+                let name = crate::file_actions::openable_name(&name, &bytes);
                 PreparedDocument::open_application(&options.engine, bytes, &name, cancel).map(Output::Open).map_err(HostError::from)
             }
             Input::Tree(document, name) => {
                 let opened = options.engine.open_document(OpenSource::Tree { document, name: &name }, OpenOptions { layer_timeline: true }, cancel).map_err(HostError::from)?;
                 PreparedDocument::prepare(opened, true, cancel).map(Output::Open).map_err(HostError::from)
             }
-            Input::Save { snapshot, name, original_first, target } => {
+            Input::Save { snapshot, name, original_first, to, copies } => {
                 let tree = snapshot();
                 // No helper is borrowed until an engine worker pool has explicitly supplied one.
                 let host = EngineHost { engine: Some(&options.engine), cancel, clock: || 0.0, helpers: 0, aside: false };
                 let written = save_project(&[tree], &[], ProjectRequest { reservation: None, name: Some(name), original_first }, &host).map_err(HostError::from)?;
-                run_future(options.files.replace(&target, &written.bytes, &work.cancel)).map_err(HostError::File)?;
-                Ok(Output::Saved { repairs: written.repairs })
+                let target = write_project(options.files.as_ref(), to, copies.as_ref(), &written.bytes, &work.cancel).map_err(HostError::File)?;
+                Ok(Output::Saved { repairs: written.repairs, target })
             }
             Input::Publish { lineage, tree, revision, views } => {
                 let committed = options.engine.activate_tree_with(lineage, tree, revision, views).map_err(HostError::from)?;
@@ -296,6 +303,38 @@ fn execute(options: &HostOptions, work: Work) -> Reply {
     Reply { id: work.id, result }
 }
 
+/// Writes a saved project where it goes, and answers the file it is in now. A provider's document is written from the
+/// copy kept in the projects folder (`file_actions::write_out`), and takes back the name the provider gives it. A new
+/// file in the projects folder never replaces another project: `Walk.styk`, else `Walk 2.styk`, and so on.
+fn write_project(files: &dyn Files, to: SaveTo, copies: Option<&FileTarget>, bytes: &[u8], cancel: &Cancel) -> Result<FileTarget, FileError> {
+    match to {
+        SaveTo::File(target) => {
+            let copy = copies.and_then(|folder| crate::file_actions::copy_for(folder, &target));
+            crate::file_actions::write_out(files, copy.as_ref(), &target, bytes, cancel)?;
+            if target.replaceable() { return Ok(target); }
+            // The provider says what the document is called now (a provider may rename what it creates).
+            let named = run_future(files.entry(&target, &Cancel::new())).ok().flatten().map(|entry| entry.name).filter(|name| !name.is_empty());
+            Ok(named.map_or(target.clone(), |name| target.named(&name)))
+        }
+        SaveTo::New { folder, stem } => {
+            let folder_path = folder.path().ok_or(FileError::Unsupported)?;
+            crate::file_actions::keep_folder(files, &FileTarget::new(folder_path.join("project.styk")));
+            for count in 1..=999 {
+                if cancel.is_cancelled() { return Err(FileError::Cancelled); }
+                let name = if count == 1 { format!("{stem}.styk") } else { format!("{stem} {count}.styk") };
+                let target = FileTarget::new(folder_path.join(name));
+                // Each attempt has its own commit: a name found taken is not the save's commit.
+                match run_future(files.create_new(&target, bytes, &Cancel::new())) {
+                    Ok(()) => return Ok(target),
+                    Err(FileError::Exists) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(FileError::Exists)
+        }
+    }
+}
+
 fn import_limit(name: &str) -> usize {
     if ["styk", "stkz", "stykmov", "json"].iter().any(|extension| name.rsplit('.').next().is_some_and(|value| value.eq_ignore_ascii_case(extension))) { 256 << 20 } else { 128 << 20 }
 }
@@ -308,6 +347,17 @@ impl Documents {
         Some(Arc::new(PublishedFrames { lifetime: host.lifetime.clone(), lineage }))
     }
     pub fn engine_now(&self) -> Option<f64> { self.host.as_ref().map(|host| host.options.engine.now()) }
+    /// Projects live in `folder` (a folder in the app's own storage, as on Android): a project's first save lands there
+    /// without a picker, and every save to a provider's document is backed by a copy kept there. Without it (the
+    /// desktop) a first save asks where, and a provider's document cannot be saved to. Needs the host attached.
+    pub fn set_projects(&mut self, folder: FileTarget) -> Result<(), HostError> {
+        if !folder.replaceable() { return Err(HostError::File(FileError::Unsupported)); }
+        self.host()?.projects = Some(folder);
+        Ok(())
+    }
+    /// The files service the documents are read and written through, for the parts that read a person's file of their
+    /// own (Import audio).
+    pub fn files(&self) -> Option<Arc<dyn Files>> { self.host.as_ref().map(|host| host.options.files.clone()) }
 
     /// Start the bounded document lane before accepting work; a refused spawn leaves this owner unchanged.
     pub fn attach_host(&mut self, options: HostOptions) -> Result<(), HostError> {
@@ -340,7 +390,7 @@ impl Documents {
             tab.prepared.set_clock_source(clock.clone());
             for scope in &mut tab.scopes { scope.parent.set_clock_source(clock.clone()); }
         }
-        self.host = Some(Host { options: saved_options, lifetime, worker: Some(worker), pending: None, prompt: None, after_save: None, save_return: None, quit_committed: false, continue_save: None, retired: Vec::new(), startup, serial: 0, publication_needed: self.active.is_some(), published: None, clock });
+        self.host = Some(Host { options: saved_options, lifetime, worker: Some(worker), pending: None, prompt: None, after_save: None, save_return: None, quit_committed: false, continue_save: None, retired: Vec::new(), startup, serial: 0, publication_needed: self.active.is_some(), published: None, clock, projects: None });
         Ok(())
     }
 
@@ -424,7 +474,8 @@ impl Documents {
                 let importing = figure && self.active.is_some();
                 if !importing && replace.is_none() && self.tabs.len() >= MAX_OPEN_PROJECTS { return Err((DocumentsError::TabLimit.into(), request)); }
                 let (input, target, blank) = match request {
-                    Request::OpenFile(target) => (Input::File(target.clone()), Some(target).filter(|target| target.path().extension().is_some_and(|s| s.eq_ignore_ascii_case("styk"))), false),
+                    // A project file keeps its file (a provider's document too: its saves go through a kept copy).
+                    Request::OpenFile(target) => (Input::File(target.clone()), Some(target).filter(|target| target.has_extension("styk")), false),
                     Request::OpenBytes { bytes, name } => {
                         if bytes.len() > import_limit(&name) { return Err((HostError::File(FileError::TooLarge), Request::OpenBytes { bytes, name })); }
                         (Input::Bytes(bytes, name), None, false)
@@ -589,6 +640,12 @@ impl Documents {
         }
         let tab = self.get(id).ok_or(DocumentsError::NotOpen)?;
         if tab.view()?.editing { return Err(DocumentsError::FinishEdit.into()); }
+        let projects = self.host.as_ref().and_then(|host| host.projects.clone());
+        if !save_as && tab.target.is_none() && let Some(folder) = projects {
+            // Where projects live in the app's own storage, a first save needs no picker: the project's name, in it.
+            let stem = styk_services::recovery::display_name(tab.project_name());
+            return self.save_to(id, SaveTo::New { folder, stem }, true);
+        }
         if save_as || tab.target.is_none() {
             let (stamp, name) = (Stamp::of(tab), format!("{}.styk", tab.project_name()));
             let host = self.host()?;
@@ -597,16 +654,17 @@ impl Documents {
             return Ok(Effect::SaveDialog { prompt, document: id, name });
         }
         let target = tab.target.clone().ok_or(HostError::Stale)?;
-        self.save_to(id, target)
+        self.save_to(id, SaveTo::File(target), false)
     }
 
-    fn save_to(&mut self, id: DocumentId, target: FileTarget) -> Result<Effect, HostError> {
+    fn save_to(&mut self, id: DocumentId, to: SaveTo, rename: bool) -> Result<Effect, HostError> {
         let tab = self.get(id).ok_or(DocumentsError::NotOpen)?;
         let stamp = Stamp::of(tab);
         if !tab.scopes.is_empty() || tab.view()?.editing { return Err(DocumentsError::FinishEdit.into()); }
-        let input = Input::Save { snapshot: Box::new(tab.prepared.session.get()?.native_save_snapshot()), name: tab.project_name().to_owned(), original_first: tab.original_first(), target: target.clone() };
+        let copies = self.host.as_ref().and_then(|host| host.projects.clone());
+        let input = Input::Save { snapshot: Box::new(tab.prepared.session.get()?.native_save_snapshot()), name: tab.project_name().to_owned(), original_first: tab.original_first(), to, copies };
         let host = self.host()?;
-        host.start(Action::Save { stamp, target }, input).map_err(|(error, input)| { host.retired.push(Box::new(input)); error })
+        host.start(Action::Save { stamp, rename }, input).map_err(|(error, input)| { host.retired.push(Box::new(input)); error })
     }
 
     fn save_target(&mut self, prompt: PromptId, target: Option<FileTarget>) -> Result<Effect, HostError> {
@@ -635,7 +693,8 @@ impl Documents {
                 _ => Effect::None,
             });
         };
-        let result = self.save_to(stamp.id, target);
+        // A file chosen in the picker: the project takes its name, as the provider gave it.
+        let result = self.save_to(stamp.id, SaveTo::File(target), true);
         if let Err(error) = &result {
             if matches!(error, HostError::Documents(DocumentsError::Busy)) { self.host()?.prompt = Some(Prompt::Save { id: prompt, stamp }); }
             else { self.host()?.after_save = None; }
@@ -776,10 +835,12 @@ impl Documents {
                 if let Some(host) = self.host.as_mut() { host.publication_needed = true; }
                 Ok(Effect::Opened(id))
             }
-            (Action::Save { stamp, target }, Output::Saved { repairs }) => {
+            (Action::Save { stamp, rename }, Output::Saved { repairs, target }) => {
                 let current = self.matches(stamp) && self.get(stamp.id).is_some_and(|tab| tab.view().is_ok_and(|view| !view.editing));
                 let saved_at = self.host.as_ref().map(|host| (host.clock)());
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == stamp.id) {
+                    // The tab shows the file it is in now (Save as, a first save; a provider's rename).
+                    if rename && !target.stem().is_empty() { tab.prepared.name = target.stem(); }
                     tab.target = Some(target);
                     if current { tab.prepared.session.get_mut().map_err(|error| (error.into(), Box::new(()) as Box<dyn Send>))?.call_native("@markSaved", &[], &Value::Null).result.map_err(|error| (error.into(), Box::new(()) as Box<dyn Send>))?; tab.saved_at = saved_at; }
                 }
@@ -1078,7 +1139,7 @@ mod close_wiring_regression {
             engine: Engine::new(|| 0.0, styk_engine::Budgets::for_device(None)), spawner: Arc::new(ManualSpawner::default()), files: files.clone(),
             startup: styk_doc::json::parse(include_bytes!("../../../../tests/edit/startup.document.json")).unwrap(), clock: Arc::new(|| 0.0), notify: Arc::new(|| {}),
         };
-        let work = Work { id: JobId(1), cancel: Cancel::new(), input: Input::Save { snapshot: Box::new(move || tree), name: "Project".into(), original_first: false, target: target.clone() } };
+        let work = Work { id: JobId(1), cancel: Cancel::new(), input: Input::Save { snapshot: Box::new(move || tree), name: "Project".into(), original_first: false, to: SaveTo::File(target.clone()), copies: None } };
         let reply = execute(&options, work);
         assert!(matches!(&reply.result, Err(HostError::Save(error)) if matches!(&**error, SaveError::Refused(key) if key.starts_with("errors.layerSheet."))), "{:?}", reply.result.as_ref().err());
         assert_eq!(&*files.get(&target).unwrap(), b"previous complete file", "nothing replaced the file");

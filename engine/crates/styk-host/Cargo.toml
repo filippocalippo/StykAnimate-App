@@ -1,6 +1,6 @@
 [package]
 name = "styk-host"
-description = "Starts the application core on the platform's services and pumps it. No toolkit: every front end sits on this."
+description = "Starts the application core on the platform's services and pumps it. No toolkit and no platform: every front end hands its services in."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -8,5 +8,9 @@ publish.workspace = true
 
 [dependencies]
 styk-core = { path = "../styk-core" }
-styk-platform = { path = "../styk-platform" }
 styk-services = { path = "../styk-services" }
+
+[dev-dependencies]
+# The host's own tests run on fakes (`styk_services::services::fake`); the carry-over test reads real settings files.
+styk-services = { path = "../styk-services", features = ["test-fakes"] }
+styk-platform = { path = "../styk-platform" }

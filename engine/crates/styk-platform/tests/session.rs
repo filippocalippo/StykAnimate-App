@@ -113,7 +113,7 @@ fn decoded_frames(ffmpeg: &Path, file: &Path, extra: &[&str]) -> (usize, String)
 }
 
 fn export(service: &FfmpegVideoService, dest: &Path, request: &FfmpegRequest, make: &dyn Fn(u32) -> Vec<u8>) -> Result<styk_services::video::Committed, VideoError> {
-    let mut session = service.begin(dest, &VideoRequest::Ffmpeg(request.clone()), &Cancel::new())?;
+    let mut session = service.begin(dest, &VideoRequest::from(request.clone()), &Cancel::new())?;
     if let Err(error) = fill(&mut *session, request.total_frames, make) {
         session.abort();
         return Err(error);
@@ -179,7 +179,7 @@ fn a_destination_that_cannot_be_written_is_refused_before_a_frame_and_leaves_not
     let Some(ffmpeg) = ffmpeg() else { return };
     let dir = scratch("denied");
     let service = FfmpegVideoService::new(&ffmpeg);
-    let req = VideoRequest::Ffmpeg(request(Container::Mp4, Codec::H264, 64, 36, 2));
+    let req = VideoRequest::from(request(Container::Mp4, Codec::H264, 64, 36, 2));
     // A folder the user may not write into (an ACL deny, as a read-only share or a protected folder gives).
     let user = std::env::var("USERNAME").unwrap();
     let denied = dir.join("locked");
@@ -226,7 +226,7 @@ fn a_failed_export_leaves_the_existing_destination_untouched() {
     let make = |i| frame(640, 360, i, 255, false);
 
     // The encoder is killed at half way.
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req.clone()), &Cancel::new()).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req.clone()), &Cancel::new()).unwrap();
     fill(&mut *session, 4, &make).unwrap();
     let pid = session.encoder_pid().unwrap();
     assert!(Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).output().unwrap().status.success());
@@ -247,7 +247,7 @@ fn a_failed_export_leaves_the_existing_destination_untouched() {
 
     // Cancelled at half way.
     let cancel = Cancel::new();
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req.clone()), &cancel).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req.clone()), &cancel).unwrap();
     fill(&mut *session, 4, &make).unwrap();
     cancel.cancel();
     assert_eq!(fill(&mut *session, 4, &make), Err(VideoError::Cancelled));
@@ -265,7 +265,7 @@ fn a_cancel_wakes_a_writer_blocked_on_a_suspended_encoder_and_the_producer_behin
     let dest = dir.join("out.mp4");
     let req = request(Container::Mp4, Codec::H264, 640, 360, 40);
     let cancel = Cancel::new();
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req), &cancel).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req), &cancel).unwrap();
     let pid = session.encoder_pid().unwrap();
     suspend(pid);
     let done = Arc::new(AtomicU32::new(0));
@@ -300,7 +300,7 @@ fn a_cancel_during_the_finish_ends_the_wait_for_the_encoder() {
     let dest = dir.join("out.mp4");
     let req = request(Container::Mp4, Codec::H264, 64, 36, 4);
     let cancel = Cancel::new();
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req), &cancel).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req), &cancel).unwrap();
     fill(&mut *session, 4, &|i| frame(64, 36, i, 255, false)).unwrap();
     let pid = session.encoder_pid().unwrap();
     suspend(pid);
@@ -333,7 +333,7 @@ fn a_cancel_during_the_audio_pass_ends_it_and_removes_the_files() {
     req.fps = 1.0;
     req.audio = true;
     let cancel = Cancel::new();
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req), &cancel).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req), &cancel).unwrap();
     fill(&mut *session, 4, &|i| frame(16, 16, i, 255, false)).unwrap();
     for _ in 0..4 { session.write_audio(&vec![0.25; 96_000]).unwrap(); }
     let (done, result) = std::sync::mpsc::channel();
@@ -366,7 +366,7 @@ fn quiet_gate_audio_pass() {
     req.fps = 1.0;
     req.audio = true;
     let cancel = Cancel::new();
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req.clone()), &cancel).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req.clone()), &cancel).unwrap();
     fill(&mut *session, 600, &|i| frame(16, 16, i, 255, false)).unwrap();
     let samples: Vec<f32> = (0..96_000).map(|n| ((n / 2) as f32 * 0.05).sin() * 0.5).collect();
     for _ in 0..600 {
@@ -401,7 +401,7 @@ fn sound_is_muxed_with_the_video_copied() {
     let dest = dir.join("out.mp4");
     let mut req = request(Container::Mp4, Codec::H264, 64, 36, 16);
     req.audio = true;
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req.clone()), &Cancel::new()).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req.clone()), &Cancel::new()).unwrap();
     fill(&mut *session, 16, &|i| frame(64, 36, i, 255, false)).unwrap();
     let samples: Vec<f32> = (0..48_000 * 2).map(|n| ((n / 2) as f32 * 0.05).sin() * 0.5).collect();
     session.write_audio(&samples).unwrap();
@@ -422,7 +422,7 @@ fn a_commit_that_loses_a_race_keeps_the_finished_video_for_another_try() {
     let dest = dir.join("out.mp4");
     fs::write(&dest, b"old").unwrap();
     let req = request(Container::Mp4, Codec::H264, 64, 36, 4);
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req), &Cancel::new()).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req), &Cancel::new()).unwrap();
     // The probe passed; now another program opens the destination without delete sharing.
     let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&dest).unwrap();
     fill(&mut *session, 4, &|i| frame(64, 36, i, 255, false)).unwrap();
@@ -455,7 +455,7 @@ fn an_encoder_suspended_for_a_while_ends_in_the_same_bytes() {
     let calm = dir.join("calm.mp4");
     export(&service, &calm, &req, &make).unwrap();
     let stalled = dir.join("stalled.mp4");
-    let mut session = service.begin(&stalled, &VideoRequest::Ffmpeg(req.clone()), &Cancel::new()).unwrap();
+    let mut session = service.begin(&stalled, &VideoRequest::from(req.clone()), &Cancel::new()).unwrap();
     let pid = session.encoder_pid().unwrap();
     fill(&mut *session, 6, &make).unwrap();
     suspend(pid);
@@ -610,7 +610,7 @@ fn a_slow_progress_reader_does_not_fail_a_good_export() {
     let service = FfmpegVideoService::new(&ffmpeg).with_progress_reader_gate(gate.clone());
     let dest = dir.join("out.mp4");
     let req = request(Container::Mp4, Codec::H264, 64, 36, 4);
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req), &Cancel::new()).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req), &Cancel::new()).unwrap();
     let pid = session.encoder_pid().unwrap();
     fill(&mut *session, 4, &|i| frame(64, 36, i, 255, false)).unwrap();
     let (sender, result) = std::sync::mpsc::channel();
@@ -636,7 +636,7 @@ fn a_finish_that_rejects_the_frame_count_does_not_hang_behind_a_blocked_writer()
     let service = FfmpegVideoService::new(&ffmpeg);
     let dest = dir.join("out.mp4");
     let req = request(Container::Mp4, Codec::H264, 640, 360, 40);
-    let mut session = service.begin(&dest, &VideoRequest::Ffmpeg(req), &Cancel::new()).unwrap();
+    let mut session = service.begin(&dest, &VideoRequest::from(req), &Cancel::new()).unwrap();
     let pid = session.encoder_pid().unwrap();
     suspend(pid);
     fill(&mut *session, 3, &|i| frame(640, 360, i, 255, false)).unwrap();
@@ -662,7 +662,7 @@ fn a_folder_that_takes_subfolders_but_not_files_is_refused_before_a_frame() {
     let Some(ffmpeg) = ffmpeg() else { return };
     let dir = scratch("no-files");
     let service = FfmpegVideoService::new(&ffmpeg);
-    let req = VideoRequest::Ffmpeg(request(Container::Mp4, Codec::H264, 64, 36, 2));
+    let req = VideoRequest::from(request(Container::Mp4, Codec::H264, 64, 36, 2));
     let user = std::env::var("USERNAME").unwrap();
     let folder = dir.join("folders-only");
     fs::create_dir(&folder).unwrap();
@@ -689,7 +689,7 @@ fn a_destination_name_of_226_characters_exports_and_a_name_too_long_is_refused_n
     export(&service, &long, &req, &|i| frame(64, 36, i, 255, false)).unwrap();
     assert_eq!(decoded_frames(&ffmpeg, &long, &[]).0, 3);
     let too_long = dir.join(format!("{}.mp4", "n".repeat(300)));
-    match service.begin(&too_long, &VideoRequest::Ffmpeg(req), &Cancel::new()).err() {
+    match service.begin(&too_long, &VideoRequest::from(req), &Cancel::new()).err() {
         Some(VideoError::Destination { path, message }) => {
             assert_eq!(path, too_long, "the error names the file");
             assert!(message.contains("too long"), "{message}");
@@ -708,7 +708,7 @@ fn hard_kill_driver_role() {
     let Some(ffmpeg) = ffmpeg() else { return };
     let service = FfmpegVideoService::new(&ffmpeg);
     let req = request(Container::Mp4, Codec::H264, 640, 360, 40);
-    let mut session = service.begin(&Path::new(&folder).join("out.mp4"), &VideoRequest::Ffmpeg(req), &Cancel::new()).unwrap();
+    let mut session = service.begin(&Path::new(&folder).join("out.mp4"), &VideoRequest::from(req), &Cancel::new()).unwrap();
     fill(&mut *session, 2, &|i| frame(640, 360, i, 255, false)).unwrap();
     // On a line of its own: the test harness prints "test … ... " in front of the first line it sees.
     println!("\nENCODER_PID={}", session.encoder_pid().unwrap());

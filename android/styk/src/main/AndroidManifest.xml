@@ -1,2 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<!-- What the library brings into an app's manifest (docs/ANDROID.md, "Sharing, the clipboard and the gallery"). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- ExportService: a foreground service keeps a long export running when the person switches apps. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Its type on Android 15 and later (media processing), and on Android 10 to 14 (data sync, the nearest type there). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Its progress notification on Android 13 and later; asked for by the interface, and the export runs without it. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- MediaStoreGallery on Android 8 and 9 only, which have no media store items of the app's own. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <!-- Declared so that the manifest merger does not add the read permission the write one implies, without its limit. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <application>
+        <service
+            android:name="com.stykanimate.engine.ExportService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing|dataSync" />
+
+        <!-- ExportProvider: the app's exports and clipboard packets, readable only through an address the app granted. -->
+        <provider
+            android:name="com.stykanimate.engine.ExportProvider"
+            android:authorities="${applicationId}.styk.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

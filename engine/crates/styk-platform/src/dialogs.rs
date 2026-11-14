@@ -180,6 +180,6 @@ mod tests {
 
     #[test]
     fn native_filter_preserves_labels_extensions_and_double_terminator() {
-        assert_eq!(filters(&[Filter { label: "Figure Pivot".into(), extensions: vec!["stk".into(), "stkz".into()] }]), wide("Figure Pivot\0*.stk;*.stkz\0"));
+        assert_eq!(filters(&[Filter::new("Figure Pivot".into(), &["stk", "stkz"])]), wide("Figure Pivot\0*.stk;*.stkz\0"));
     }
 }

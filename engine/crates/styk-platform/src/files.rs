@@ -38,6 +38,10 @@ pub(crate) fn io(error: std::io::Error) -> FileError {
         _ => FileError::Io(error.to_string()),
     }
 }
+/// The path of a target these files can open: a content address is another platform half's (`styk_services::files::Routed`).
+pub(crate) fn local(target: &FileTarget) -> Result<&Path, FileError> {
+    target.path().ok_or(FileError::Unsupported)
+}
 pub(crate) fn cancelled(cancel: &Cancel) -> Result<(), FileError> {
     if cancel.is_cancelled() { Err(FileError::Cancelled) } else { Ok(()) }
 }
@@ -72,7 +76,7 @@ impl Files for LocalFiles {
     fn read<'a>(&'a self, target: &'a FileTarget, maximum: usize, cancel: &'a Cancel) -> FileFuture<'a, Arc<[u8]>> {
         Box::pin(async move {
             cancelled(cancel)?;
-            read_bounded(File::open(target.path()).map_err(io)?, maximum, cancel)
+            read_bounded(File::open(local(target)?).map_err(io)?, maximum, cancel)
         })
     }
 
@@ -87,7 +91,7 @@ impl Files for LocalFiles {
         Box::pin(async move {
             cancelled(cancel)?;
             let mut entries = Vec::new();
-            for item in fs::read_dir(dir.path()).map_err(missing)? {
+            for item in fs::read_dir(local(dir)?).map_err(missing)? {
                 cancelled(cancel)?;
                 let item = item.map_err(io)?;
                 if entries.len() == maximum { return Err(FileError::TooLarge); }
@@ -106,7 +110,7 @@ impl Files for LocalFiles {
     fn entry<'a>(&'a self, target: &'a FileTarget, cancel: &'a Cancel) -> FileFuture<'a, Option<DirEntry>> {
         Box::pin(async move {
             cancelled(cancel)?;
-            match fs::symlink_metadata(target.path()) {
+            match fs::symlink_metadata(local(target)?) {
                 Ok(meta) => Ok(Some(dir_entry(target.name(), &meta))),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(io(error)),
@@ -115,17 +119,18 @@ impl Files for LocalFiles {
     }
 
     fn create_dir_new<'a>(&'a self, target: &'a FileTarget, cancel: &'a Cancel) -> FileFuture<'a, ()> {
-        Box::pin(async move { cancelled(cancel)?; fs::create_dir(target.path()).map_err(exclusive) })
+        Box::pin(async move { cancelled(cancel)?; fs::create_dir(local(target)?).map_err(exclusive) })
     }
 
     fn move_new<'a>(&'a self, from: &'a FileTarget, to: &'a FileTarget, cancel: &'a Cancel) -> FileFuture<'a, ()> {
-        Box::pin(async move { cancelled(cancel)?; crate::windows::library_files::move_no_replace(from.path(), to.path()).map_err(exclusive) })
+        Box::pin(async move { cancelled(cancel)?; move_no_replace(local(from)?, local(to)?).map_err(exclusive) })
     }
 
     fn create_new<'a>(&'a self, target: &'a FileTarget, bytes: &'a [u8], cancel: &'a Cancel) -> FileFuture<'a, ()> {
         Box::pin(async move {
             cancelled(cancel)?;
-            let parent = target.path().parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let destination = local(target)?;
+            let parent = destination.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
             let (stage, mut file) = loop {
                 cancelled(cancel)?;
                 let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
@@ -141,8 +146,9 @@ impl Files for LocalFiles {
             drop(file);
             if !cancel.begin_commit() { return Err(FileError::Cancelled); }
             // The commit: a link refuses an existing name, so nothing is ever replaced. The stage (Drop) goes either way.
-            fs::hard_link(&stage.path, target.path()).map_err(exclusive)?;
+            fs::hard_link(&stage.path, destination).map_err(exclusive)?;
             drop(stage);
+            sync_folder(parent);
             Ok(())
         })
     }
@@ -150,13 +156,14 @@ impl Files for LocalFiles {
     fn recycle<'a>(&'a self, target: &'a FileTarget, cancel: &'a Cancel) -> FileFuture<'a, ()> {
         Box::pin(async move {
             cancelled(cancel)?;
-            if fs::symlink_metadata(target.path()).is_err() { return Err(FileError::NotFound); }
-            crate::windows::library_files::recycle(target.path()).map_err(FileError::Io)
+            let path = local(target)?;
+            if fs::symlink_metadata(path).is_err() { return Err(FileError::NotFound); }
+            recycle(path)
         })
     }
 
     fn remove_own<'a>(&'a self, target: &'a FileTarget) -> FileFuture<'a, ()> {
-        Box::pin(async move { fs::remove_file(target.path()).map_err(missing) })
+        Box::pin(async move { fs::remove_file(local(target)?).map_err(missing) })
     }
 }
 
@@ -166,6 +173,30 @@ fn exclusive(error: std::io::Error) -> FileError {
 
 fn missing(error: std::io::Error) -> FileError {
     if error.kind() == std::io::ErrorKind::NotFound { FileError::NotFound } else { io(error) }
+}
+
+/// Moves without replacing: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`.
+#[cfg(windows)]
+fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    crate::windows::library_files::move_no_replace(from, to)
+}
+
+#[cfg(windows)]
+fn recycle(path: &Path) -> Result<(), FileError> {
+    crate::windows::library_files::recycle(path).map_err(FileError::Io)
+}
+
+/// A committed rename or link is durable without flushing its folder on Windows (NTFS journals the entry).
+#[cfg(windows)]
+fn sync_folder(_: &Path) {}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use crate::posix::{move_no_replace, sync_folder};
+
+/// POSIX has no bin the app may use: the file stays.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn recycle(_: &Path) -> Result<(), FileError> {
+    Err(FileError::Unsupported)
 }
 
 fn dir_entry(name: String, meta: &fs::Metadata) -> DirEntry {
@@ -178,7 +209,7 @@ fn dir_entry(name: String, meta: &fs::Metadata) -> DirEntry {
 // One atomic replacement implementation for document bytes and streamed tool exports.
 fn replace_body(target: &FileTarget, cancel: &Cancel, body: impl FnOnce(&mut File) -> Result<(), FileError>) -> Result<(), FileError> {
             cancelled(cancel)?;
-            let destination = target.path();
+            let destination = local(target)?;
             if destination.file_name().is_none() { return Err(FileError::Io("the destination has no file name".into())); }
             match fs::metadata(destination) {
                 Ok(meta) if meta.permissions().readonly() => return Err(FileError::ReadOnly),
@@ -211,6 +242,7 @@ fn replace_body(target: &FileTarget, cancel: &Cancel, body: impl FnOnce(&mut Fil
             // On Windows std::fs::rename uses a replacing move on the same volume. No copy/delete fallback.
             fs::rename(&stage.path, destination).map_err(io)?;
             stage.committed = true;
+            sync_folder(parent);
             observe(WriteStep::Renamed, destination, &stage.path)?;
             Ok(())
 }
@@ -261,7 +293,10 @@ mod listing_tests {
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("a.stkz"), b"abc").unwrap();
         fs::create_dir(folder.join("sub")).unwrap();
+        #[cfg(windows)]
         let linked = std::os::windows::fs::symlink_dir(folder.join("sub"), folder.join("link")).is_ok();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(folder.join("sub"), folder.join("link")).is_ok();
         let cancel = Cancel::new();
         let mut entries = run_future(LocalFiles.list(&FileTarget::new(&folder), 16, &cancel)).unwrap();
         entries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -273,7 +308,10 @@ mod listing_tests {
         assert_eq!(run_future(LocalFiles.list(&FileTarget::new(&folder), 1, &cancel)), Err(FileError::TooLarge), "refused, not truncated");
         assert_eq!(run_future(LocalFiles.list(&FileTarget::new(folder.join("gone")), 16, &cancel)), Err(FileError::NotFound));
         assert_eq!(run_future(LocalFiles.entry(&FileTarget::new(folder.join("gone")), &cancel)), Ok(None));
+        #[cfg(windows)]
         if linked { fs::remove_dir(folder.join("link")).unwrap(); }
+        #[cfg(unix)]
+        if linked { fs::remove_file(folder.join("link")).unwrap(); }
         fs::remove_file(folder.join("a.stkz")).unwrap();
         fs::remove_dir(folder.join("sub")).unwrap();
         fs::remove_dir(folder).unwrap();
@@ -298,10 +336,10 @@ mod library_write_tests {
         let (a, b) = (FileTarget::new(dir.join("a.stkz")), FileTarget::new(dir.join("b.stkz")));
         run_future(LocalFiles.create_new(&a, b"first", &cancel)).unwrap();
         assert_eq!(run_future(LocalFiles.create_new(&a, b"second", &Cancel::new())), Err(FileError::Exists));
-        assert_eq!(fs::read(a.path()).unwrap(), b"first", "the existing file is untouched");
-        fs::write(b.path(), b"other").unwrap();
+        assert_eq!(fs::read(a.path().unwrap()).unwrap(), b"first", "the existing file is untouched");
+        fs::write(b.path().unwrap(), b"other").unwrap();
         assert_eq!(run_future(LocalFiles.move_new(&a, &b, &cancel)), Err(FileError::Exists));
-        assert_eq!((fs::read(a.path()).unwrap(), fs::read(b.path()).unwrap()), (b"first".to_vec(), b"other".to_vec()));
+        assert_eq!((fs::read(a.path().unwrap()).unwrap(), fs::read(b.path().unwrap()).unwrap()), (b"first".to_vec(), b"other".to_vec()));
         let upper = FileTarget::new(dir.join("A.stkz"));
         run_future(LocalFiles.move_new(&a, &upper, &cancel)).unwrap();
         assert!(fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name() == "A.stkz"), "a case-only rename");
@@ -310,7 +348,7 @@ mod library_write_tests {
         assert_eq!(run_future(LocalFiles.create_dir_new(&sub, &cancel)), Err(FileError::Exists));
         let stages: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect();
         assert!(stages.is_empty(), "no stage is left: {stages:?}");
-        fs::remove_file(dir.join("A.stkz")).unwrap(); fs::remove_file(b.path()).unwrap(); fs::remove_dir(sub.path()).unwrap(); fs::remove_dir(dir).unwrap();
+        fs::remove_file(dir.join("A.stkz")).unwrap(); fs::remove_file(b.path().unwrap()).unwrap(); fs::remove_dir(sub.path().unwrap()).unwrap(); fs::remove_dir(dir).unwrap();
     }
 
     #[test]
@@ -329,16 +367,16 @@ mod library_write_tests {
     fn a_file_goes_to_the_recycle_bin_and_a_missing_one_is_not_found() {
         let dir = folder();
         let target = FileTarget::new(dir.join("bin-me.stkz"));
-        fs::write(target.path(), b"x").unwrap();
+        fs::write(target.path().unwrap(), b"x").unwrap();
         let cancel = Cancel::new();
         // The temporary folder is on a drive with a Recycle Bin on the build machines; if not, the call must refuse
         // and leave the file, never delete it.
         match run_future(LocalFiles.recycle(&target, &cancel)) {
-            Ok(()) => assert!(!target.path().exists()),
-            Err(_) => assert!(target.path().exists(), "a refused recycle keeps the file"),
+            Ok(()) => assert!(!target.path().unwrap().exists()),
+            Err(_) => assert!(target.path().unwrap().exists(), "a refused recycle keeps the file"),
         }
         assert_eq!(run_future(LocalFiles.recycle(&target, &cancel)), Err(FileError::NotFound));
-        let _ = fs::remove_file(target.path());
+        let _ = fs::remove_file(target.path().unwrap());
         fs::remove_dir(dir).unwrap();
     }
 }

@@ -11,9 +11,10 @@
 //! picker ([`Host::take_dialogs`], answered with [`Host::answer_dialog`]), a page or dialog of the shell
 //! ([`Host::take_asks`]), the window closing ([`Host::quit`]).
 //!
-//! Nothing here names a toolkit, and nothing here touches the person's folders unless the front end hands one in:
-//! [`Options::from_env`] attaches settings, recovery and the project list under `STYK_USER_DATA_DIR`, and nothing when
-//! it is not set.
+//! Nothing here names a toolkit or a platform, and nothing here touches the person's folders unless the front end hands
+//! one in. Every service arrives in [`Options::services`] (`styk_platform::services` builds the platform's own, a test
+//! builds fakes); [`Options::from_env`] adds the folders a run names (`STYK_USER_DATA_DIR`, `STYK_LIBRARY_DIR`), and
+//! nothing when none is set.
 
 pub mod library;
 pub mod migrate;
@@ -28,7 +29,7 @@ use styk_core::engine::{Budgets, Engine, json};
 use styk_core::shell::band::{Labels, Metrics};
 use styk_core::shell::{self, Shell, Window};
 use styk_core::stage::{Progress, Surface};
-use styk_services::Spawner;
+use styk_services::Services;
 use styk_services::clock::Clock;
 use styk_services::dialogs::Choice;
 use styk_services::files::FileTarget;
@@ -39,48 +40,68 @@ const STARTUP: &[u8] = include_bytes!("../../../tests/edit/startup.document.json
 /// The width of the band's words in Inter at today's sizes, until the front end measures them.
 const LABELS: Labels = Labels { animate: 52.140625, draw: 32.8125, build: 31.453125, export: 38.875, cancel: 40.9375, test_rig: 43.375, done: 31.03125 };
 
-/// The platform's preference store in `directory`, or none where the platform has none yet (`FileError::Unsupported`): what it
-/// would keep then lives for the run, as without a data folder.
-fn local_storage(directory: PathBuf, spawner: &dyn Spawner) -> Result<Option<Arc<dyn styk_services::storage::Storage>>, styk_services::files::FileError> {
-    match styk_platform::storage::LocalStorage::new(directory, spawner) {
-        Ok(storage) => Ok(Some(Arc::new(storage))),
-        Err(styk_services::files::FileError::Unsupported) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// What a front end may attach. The default attaches nothing that writes outside the documents the person opens.
-#[derive(Default)]
+/// What a front end starts the core on: the platform's services, and the folders it means the core to use. Nothing
+/// beyond the services writes outside the documents the person opens unless a folder is given here.
 pub struct Options {
-    /// Where this window keeps its recovery copies. `None`: no recovery.
-    pub recovery: Option<Arc<dyn styk_services::recovery::Recovery>>,
-    /// Where settings are kept. `None`: settings live for the run only.
-    pub storage: Option<Arc<dyn styk_services::storage::Storage>>,
-    /// The folder My library keeps its files in. `None`: no library (the Library panel says it is unavailable). A front
-    /// end passes the person's folder only when it means to; agents and tests pass a scratch folder.
+    /// Every platform service: files, settings and palette storage, recovery, randomness, clocks, workers, pictures,
+    /// sound, video, fonts. `styk_platform::services` builds this platform's; a test builds fakes.
+    pub services: Services,
+    /// The folder My library keeps its files in, opened through `services.files`. `None`: no library (the Library panel
+    /// says it is unavailable). A front end passes the person's folder only when it means to; agents and tests pass a
+    /// scratch folder.
     pub library: Option<PathBuf>,
-    /// The person's data folder: settings (`settings/`), recovery copies and the project list (`project-library/`)
-    /// are attached under it unless given above. `None`: none of them.
+    /// The app's data folder: the project list (`project-library/`) and an Electron carry-over go under it. `None`:
+    /// neither. (Settings, palettes and recovery copies are the services' own.)
     pub user_data: Option<PathBuf>,
+    /// Where projects live when the platform keeps them in the app's own storage (Android: a folder under
+    /// `Context.getFilesDir()`). A project's first save goes there without a picker, under its name, and every save or
+    /// export to a provider's document is written from a copy kept there first, so a content address is never the only
+    /// copy. `None` (the desktop): a first save asks where, and a provider's document cannot be saved to.
+    pub projects: Option<PathBuf>,
     /// An Electron data folder to carry over into `user_data` on the first start (`migrate`), and the Electron app's My
     /// library folder. Only ever a folder named explicitly (`STYK_ELECTRON_DIR`, `STYK_ELECTRON_LIBRARY_DIR`).
     pub electron: Option<PathBuf>,
     pub electron_library: Option<PathBuf>,
-    /// Play the project's sound on the system's output. Opened on a worker: start-up and the first picture never wait for
-    /// it, and a machine with no output device plays silently.
+    /// Play the project's sound on `services.audio`. Opened on a worker: start-up and the first picture never wait for
+    /// it, and a machine with no output device (or a platform with none) plays silently.
     pub audio: bool,
 }
 
 impl Options {
-    /// The folder named by `STYK_USER_DATA_DIR`, and nothing when it is not set (as today's app does for a run that
-    /// must not touch the person's profile).
-    pub fn from_env() -> Options {
+    /// The services alone: no library, no project list, no carry-over, no sound.
+    pub fn new(services: Services) -> Options {
+        Options { services, library: None, user_data: None, projects: None, electron: None, electron_library: None, audio: false }
+    }
+
+    /// The services with the folders named by `STYK_USER_DATA_DIR`, `STYK_LIBRARY_DIR`, `STYK_ELECTRON_DIR` and
+    /// `STYK_ELECTRON_LIBRARY_DIR`, and nothing for one that is not set (as today's app does for a run that must not
+    /// touch the person's profile). The services should be built for the same `STYK_USER_DATA_DIR`.
+    pub fn from_env(services: Services) -> Options {
         // A run kept off the person's desktop (`STYK_BACKGROUND_WINDOW`) makes no sound either, unless `STYK_AUDIO` asks for it.
         let audio = std::env::var_os("STYK_BACKGROUND_WINDOW").is_none() || std::env::var_os("STYK_AUDIO").is_some();
-        let library = std::env::var_os("STYK_LIBRARY_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from);
         let named = |name: &str| std::env::var_os(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
-        Options { library, user_data: named("STYK_USER_DATA_DIR"), electron: named("STYK_ELECTRON_DIR"), electron_library: named("STYK_ELECTRON_LIBRARY_DIR"), audio, ..Options::default() }
+        Options { library: named("STYK_LIBRARY_DIR"), user_data: named("STYK_USER_DATA_DIR"), electron: named("STYK_ELECTRON_DIR"), electron_library: named("STYK_ELECTRON_LIBRARY_DIR"), audio, ..Options::new(services) }
     }
+}
+
+/// Where a platform has no decoder for compressed recordings: WAV plays (the mixer reads it directly) and anything else
+/// is refused with the decoder's error, which the timeline reports as an unreadable recording.
+struct NoDecoder;
+impl styk_services::audio::AudioDecoder for NoDecoder {
+    fn decode(&self, _: &[u8], _: f64, _: &mut dyn FnMut(u64) -> Result<(), styk_services::audio::AudioError>, _: &styk_services::Cancel) -> Result<Vec<u8>, styk_services::audio::AudioError> {
+        Err(styk_services::audio::AudioError::Unavailable("no decoder for compressed recordings on this platform".into()))
+    }
+}
+
+/// The services a host keeps after start, for the work it starts later (exports) and the parts not wired yet.
+struct Kept {
+    spawner: Arc<dyn styk_services::Spawner>,
+    files: Arc<dyn styk_services::files::Files>,
+    projects: Option<FileTarget>,
+    audio_decoder: Option<Arc<dyn styk_services::audio::AudioDecoder>>,
+    video: Option<Arc<dyn styk_services::video::VideoService>>,
+    fonts: Option<Arc<dyn styk_services::fonts::FontService>>,
+    text_environment: Option<Arc<dyn styk_services::text_environment::TextEnvironment>>,
 }
 
 /// What the core asks of the window that is not a file picker: a page or a dialog of the shell. The front end shows it
@@ -114,44 +135,45 @@ pub struct Host {
     library: Option<library::Lane>,
     failure_serial: u64,
     /// The file the open running now was asked for (an imported Pivot file keeps no file of its own).
-    opening: Option<PathBuf>,
+    opening: Option<FileTarget>,
     export: Option<styk_core::export::jobs::Job>,
     /// The camera monitor's worker, while the camera's Preview section shows.
     monitor: Option<styk_core::inspector::monitor::Monitor>,
+    kept: Kept,
 }
 
 impl Host {
-    /// Starts the core: the document host and its worker, the frame scheduler, the timeline and the tools.
+    /// Starts the core on `options.services`: the document host and its worker, the frame scheduler, the timeline and
+    /// the tools, then each store and lane a service is given for.
     pub fn start(options: Options) -> Result<Host, String> {
-        let clock: Arc<dyn Clock> = Arc::new(styk_platform::clock::SystemClock::new());
-        let spawner: Arc<dyn Spawner> = Arc::new(styk_platform::spawn::ThreadSpawner);
+        let Options { services, library: library_folder, user_data, projects, electron, electron_library, audio } = options;
+        let Services { spawner, clock, wall_clock, random, files, images, reveal, settings, palettes, recovery, audio: output, audio_decoder, video, fonts, text_environment, memory } = services;
         let source = clock.clone();
         let engine_clock: Arc<dyn Fn() -> f64 + Send + Sync> = Arc::new(move || source.now().as_secs_f64() * 1000.0);
         let progress = Progress::new();
         let mut documents = Documents::new();
         let startup = json::parse(STARTUP).map_err(|error| format!("the startup document: {error:?}"))?;
+        // The machine's memory sizes the engine's caches (`Budgets::for_device`, in GiB as today's app reads it).
+        let gib = memory.map(|memory| memory.physical as f64 / f64::from(1u32 << 30));
         documents
             .attach_host(HostOptions {
-                engine: Engine::with_clock(engine_clock.clone(), Budgets::for_device(None)),
+                engine: Engine::with_clock(engine_clock.clone(), Budgets::for_device(gib)),
                 spawner: spawner.clone(),
-                files: Arc::new(styk_platform::files::LocalFiles),
+                files: files.clone(),
                 startup,
                 clock: engine_clock.clone(),
                 notify: progress.wake(),
             })
             .map_err(|error| format!("the document host did not start: {error}"))?;
-        let user_data = options.user_data.clone();
-        // An Electron user's data, carried over once before any store reads its folder. A failure is said and changes
-        // nothing: the next start tries again.
-        let carried = match (&options.electron, &user_data) {
-            (Some(electron), Some(native)) => migrate::carry_over(electron, native, options.electron_library.as_deref()),
+        let projects = projects.map(FileTarget::new);
+        if let Some(folder) = &projects {
+            documents.set_projects(folder.clone()).map_err(|error| format!("the projects folder: {error}"))?;
+        }
+        // An Electron user's data, carried over once before any store reads its folder (the stores read on their first
+        // load, after this). A failure is said and changes nothing: the next start tries again.
+        let carried = match (&electron, &user_data) {
+            (Some(electron), Some(native)) => migrate::carry_over(electron, native, electron_library.as_deref()),
             _ => Ok(migrate::Report::default()),
-        };
-        let recovery = options.recovery.or_else(|| user_data.as_ref().map(|dir| Arc::new(styk_platform::recovery::LocalRecovery::new(dir.clone())) as Arc<dyn styk_services::recovery::Recovery>));
-        let storage = match (options.storage, &user_data) {
-            (Some(storage), _) => Some(storage),
-            (None, Some(dir)) => local_storage(dir.join("settings"), spawner.as_ref()).map_err(|error| format!("settings storage: {error}"))?,
-            (None, None) => None,
         };
         if let Some(store) = recovery {
             documents.attach_recovery(store, clock.clone()).map_err(|error| format!("recovery did not start: {error}"))?;
@@ -160,43 +182,39 @@ impl Host {
         }
         let mut core = Core::new(documents);
         core.start_runtime(spawner.clone(), clock.clone(), progress.clone()).map_err(|error| error.to_string())?;
-        // The VFX panel's services: new effect identities and variations, and its presets (kept only where storage is
-        // attached; without it the presets live for the run).
-        core.start_vfx_services(spawner.as_ref(), Arc::new(styk_platform::random::PlatformRandom), storage.clone(), Arc::new(styk_platform::clock::SystemWallClock::default()), "en".to_string(), progress.wake())
-            .map_err(|error| error.to_string())?;
+        // The VFX panel's services: new effect identities and variations, and its presets (kept only where settings
+        // storage is attached; without it the presets live for the run).
+        core.start_vfx_services(spawner.as_ref(), random, settings.clone(), wall_clock, "en".to_string(), progress.wake()).map_err(|error| error.to_string())?;
         // My library: the folder named for this run, else the one the Electron app used (recorded by the carry-over).
-        if let Some(root) = options.library.clone().or_else(|| user_data.as_deref().and_then(migrate::library_root)) {
-            let services = styk_core::library::lanes::Services { root, files: Arc::new(styk_platform::files::LocalFiles), images: Arc::new(styk_platform::images::LocalImages), clock: engine_clock.clone(), reveal: Arc::new(styk_platform::shell::LocalReveal) };
+        if let Some(root) = library_folder.or_else(|| user_data.as_deref().and_then(migrate::library_root)) {
+            let services = styk_core::library::lanes::Services { root, files: files.clone(), images, clock: engine_clock.clone(), reveal };
             core.start_library(services).map_err(|error| error.to_string())?;
         }
-        // The colour pickers' palettes (My palettes, recent colours): a storage folder of their own beside the settings,
-        // so their lane never contends with the settings' for one folder's lock.
-        if let Some(dir) = &user_data
-            && let Some(palettes) = local_storage(dir.join("palettes"), spawner.as_ref()).map_err(|error| format!("palette storage: {error}"))?
-        {
+        // The colour pickers' palettes (My palettes, recent colours), in a store of their own.
+        if let Some(palettes) = palettes {
             core.start_palettes(spawner.as_ref(), palettes, progress.wake()).map_err(|error| error.to_string())?;
         }
-        if let Some(storage) = storage {
-            core.start_settings(spawner.as_ref(), storage, progress.wake()).map_err(|error| error.to_string())?;
+        if let Some(settings) = settings {
+            core.start_settings(spawner.as_ref(), settings, progress.wake()).map_err(|error| error.to_string())?;
         }
-        #[cfg(windows)]
-        if options.audio {
+        if audio && let Some(output) = output {
             let audio_spawner = spawner.clone();
             let audio_wake = progress.wake();
+            let decoder = audio_decoder.clone().unwrap_or_else(|| Arc::new(NoDecoder));
             core.start_audio(spawner.as_ref(), move || {
-                let output = styk_platform::audio::WasapiOutput::new().map_err(|error| error.to_string())?;
-                let decoder = styk_platform::audio::FfmpegAudioDecoder::native();
-                styk_core::audio::AudioTransport::new_notifying(audio_spawner, Box::new(output), Arc::new(styk_platform::audio::QpcClock::new()), Arc::new(decoder), styk_core::audio::CACHE_BYTES, audio_wake).map_err(|error| error.to_string())
+                let device = (output.open)()?;
+                styk_core::audio::AudioTransport::new_notifying(audio_spawner, device, output.clock, decoder, styk_core::audio::CACHE_BYTES, audio_wake).map_err(|error| error.to_string())
             }, progress.wake()).map_err(|error| error.to_string())?;
         }
+        let kept = Kept { spawner: spawner.clone(), files: files.clone(), projects, audio_decoder, video, fonts, text_environment };
         let library = match &user_data {
-            Some(dir) => Some(library::Lane::start(dir.join("project-library"), progress.wake())?),
+            Some(dir) => Some(library::Lane::start(dir.join("project-library"), files.clone(), spawner.clone(), progress.wake())?),
             None => None,
         };
         // The Electron app's recent files join the project list, oldest first, so the newest leads it.
         if let (Some(lane), Ok(report)) = (&library, &carried) {
             for path in &report.recent {
-                lane.change(library::Change::Remember(path.clone()));
+                lane.change(library::Change::Remember(FileTarget::new(path)));
             }
         }
         let shell = Shell::new(Window { width: 1440.0, height: 900.0, ui_scale: 1.0, controls: !cfg!(target_os = "macos") }, Metrics::TODAY, LABELS);
@@ -221,6 +239,7 @@ impl Host {
             opening: None,
             export: None,
             monitor: None,
+            kept,
         };
         if let Err(error) = carried {
             host.fail(error);
@@ -248,10 +267,16 @@ impl Host {
         self.user_data.as_deref()
     }
 
-    /// Queues a project file to open. Opens run one at a time, in order.
-    pub fn open(&mut self, file: PathBuf) {
-        self.requests.push_back(Request::OpenFile(FileTarget::new(file)));
+    /// Queues a project file to open (read through the platform's files). Opens run one at a time, in order.
+    pub fn open(&mut self, file: FileTarget) {
+        self.requests.push_back(Request::OpenFile(file));
         self.progress.notify();
+    }
+
+    /// The installed fonts and the text environment the platform gave, for the parts that will read them (the text
+    /// tool's font list); the core does not read them yet.
+    pub fn fonts(&self) -> (Option<&Arc<dyn styk_services::fonts::FontService>>, Option<&Arc<dyn styk_services::text_environment::TextEnvironment>>) {
+        (self.kept.fonts.as_ref(), self.kept.text_environment.as_ref())
     }
 
     /// Queues a new animation from this document tree (Home's Start on a canvas of its own).
@@ -305,8 +330,8 @@ impl Host {
     }
 
     /// A picker's answer: the file chosen, `None` when it was dismissed, or why it could not show.
-    pub fn answer_dialog(&mut self, id: u64, result: Result<Option<PathBuf>, String>) {
-        let result = result.map(|path| Choice::File(path.map(FileTarget::new)));
+    pub fn answer_dialog(&mut self, id: u64, result: Result<Option<FileTarget>, String>) {
+        let result = result.map(Choice::File);
         self.send(Command::DialogAnswer { id, result });
     }
 
@@ -329,6 +354,33 @@ impl Host {
     /// The project list, when the person's data folder is attached.
     pub fn library(&self) -> Option<&library::Lane> {
         self.library.as_ref()
+    }
+
+    /// Opens a project of the list by its id. One whose file is gone, or a provider's document the app may no longer
+    /// reach (its permission was withdrawn), is refused with today's message ("… was moved or deleted."), and stays
+    /// listed: the person removes it.
+    pub fn open_listed(&mut self, id: &str) {
+        let Some(lane) = &self.library else { return };
+        let snapshot = lane.latest();
+        let Some(project) = snapshot.library.projects.iter().find(|project| project.id == id) else {
+            let effects = self.core.show_notice(Notice { message: styk_core::i18n::Msg::new(styk_core::shell::library::Refusal::NoLongerListed.message_key()), severity: styk_core::commands::Severity::Error });
+            self.absorb(effects);
+            return;
+        };
+        if snapshot.facts.get(id).is_some_and(|facts| facts.missing) {
+            let name = project.file_name().to_string();
+            self.gone(&name);
+            return;
+        }
+        self.open(project.target());
+    }
+
+    /// Says that `name` was moved or deleted (or may no longer be reached), as today's project list does.
+    fn gone(&mut self, name: &str) {
+        let notice = Notice { message: styk_core::i18n::Msg::new("desktop.projectLibrary.errors.valueWasMovedOrDeleted").with("value", name.to_string()), severity: styk_core::commands::Severity::Error };
+        self.failures.push(self.core.presentation().text(&notice.message));
+        let effects = self.core.show_notice(notice);
+        self.absorb(effects);
     }
 
     /// A change to the project list (Home's pins, folders, removals). Ignored without a data folder.
@@ -482,7 +534,12 @@ impl Host {
                 }
                 Opened::Failed { error, .. } => {
                     self.busy = false;
-                    self.fail(error.to_string());
+                    let asked = self.opening.take();
+                    match (&error, asked) {
+                        // A file that is gone, or a provider's document the app may no longer reach: today's words.
+                        (HostError::File(styk_services::files::FileError::NotFound | styk_services::files::FileError::Denied), Some(target)) => self.gone(&target.name()),
+                        _ => self.fail(error.to_string()),
+                    }
                 }
                 Opened::Stale(_) | Opened::Cancelled(_) => self.busy = false,
                 _ => {}
@@ -494,7 +551,7 @@ impl Host {
             && let Some(request) = self.requests.pop_front()
         {
             let asked = match &request {
-                Request::OpenFile(target) => Some(target.path().to_path_buf()),
+                Request::OpenFile(target) => Some(target.clone()),
                 _ => None,
             };
             match self.core.dispatch_document(request) {
@@ -535,14 +592,14 @@ impl Host {
     }
 
     /// A project that opened or saved under a file of its own leads the project list.
-    fn remember(&mut self, id: DocumentId, asked: Option<PathBuf>) {
-        let path = self.core.documents.get(id).and_then(|document| document.target()).map(|target| target.path().to_path_buf()).or(asked);
-        if let (Some(lane), Some(path)) = (&self.library, path) {
-            lane.change(library::Change::Remember(path.clone()));
+    fn remember(&mut self, id: DocumentId, asked: Option<FileTarget>) {
+        let target = self.core.documents.get(id).and_then(|document| document.target()).cloned().or(asked);
+        if let (Some(lane), Some(target)) = (&self.library, target) {
+            lane.change(library::Change::Remember(target.clone()));
             // Home's picture and counts of the project, drawn off the interface thread from the document as it is now.
             if let Some(tree) = self.core.documents.get(id).and_then(|document| document.records().ok().cloned()) {
                 let name = self.core.documents.get(id).map(|document| document.project_name().to_string()).unwrap_or_default();
-                lane.preview(tree, name, path.clone());
+                lane.preview(tree, name, target);
             }
         }
     }
@@ -601,38 +658,35 @@ impl Host {
 
 /// Exports: one at a time, each a job on its own worker (`styk_core::export::jobs`).
 impl Host {
-    /// Starts exporting the project in front to `destination`. The document is the one on show, taken as it is now.
-    pub fn start_export(&mut self, kind: styk_core::export::jobs::Kind, destination: PathBuf) -> Result<(), String> {
+    /// Starts exporting the project in front to `destination`, written through the platform's files. The document is
+    /// the one on show, taken as it is now.
+    pub fn start_export(&mut self, kind: styk_core::export::jobs::Kind, destination: FileTarget) -> Result<(), String> {
+        let (tree, name) = self.export_source()?;
+        let place = styk_core::export::jobs::Place { spawner: self.kept.spawner.clone(), files: self.kept.files.clone(), stage: self.kept.projects.clone() };
+        self.export = Some(styk_core::export::jobs::Job::start(kind, tree, name, destination, place, self.progress.wake())?);
+        Ok(())
+    }
+
+    /// Starts a video export of the project in front (the containers the platform's encoder offers, with its sound)
+    /// through the platform's video service, on a worker. Nothing waits: progress and the ending arrive as with every
+    /// export. A platform without a video service says so and starts nothing.
+    pub fn start_video_export(&mut self, video: styk_core::export::jobs::Video, destination: FileTarget) -> Result<(), String> {
+        let service = self.kept.video.clone().ok_or("video export is not available on this platform yet")?;
+        let (tree, name) = self.export_source()?;
+        let decoder = self.kept.audio_decoder.clone();
+        // The encoder stages beside a path it writes; a provider's document would need a copy step the video service has not got yet.
+        let path = destination.path().ok_or("a video is exported to a file on this device for now")?.to_path_buf();
+        self.export = Some(styk_core::export::jobs::Job::start_video(video, tree, name, path, service, decoder, self.kept.spawner.as_ref(), self.progress.wake())?);
+        Ok(())
+    }
+
+    /// The project in front as it is now, when no export is running.
+    fn export_source(&self) -> Result<(styk_core::engine::Value, String), String> {
         if self.export.as_ref().is_some_and(|job| job.outcome().is_none()) {
             return Err("an export is running".into());
         }
         let document = self.core.documents.active().ok_or("no project is open")?;
-        let name = document.project_name().to_string();
-        let tree = document.records().map_err(|error| error.to_string())?.clone();
-        self.export = Some(styk_core::export::jobs::Job::start(kind, tree, name, destination, self.progress.wake())?);
-        Ok(())
-    }
-
-    /// Starts a video export of the project in front (MP4, WebM, AVI or WMV, with its sound) through the bundled
-    /// encoder, on a worker. Nothing waits: progress and the ending arrive as with every export.
-    #[cfg(windows)]
-    pub fn start_video_export(&mut self, video: styk_core::export::jobs::Video, destination: PathBuf) -> Result<(), String> {
-        if self.export.as_ref().is_some_and(|job| job.outcome().is_none()) {
-            return Err("an export is running".into());
-        }
-        let document = self.core.documents.active().ok_or("no project is open")?;
-        let name = document.project_name().to_string();
-        let tree = document.records().map_err(|error| error.to_string())?.clone();
-        let service: Arc<dyn styk_services::video::VideoService> = Arc::new(styk_platform::video::FfmpegVideoService::new(encoder()));
-        let decoder: Arc<dyn styk_services::audio::AudioDecoder> = Arc::new(styk_platform::audio::FfmpegAudioDecoder::native());
-        self.export = Some(styk_core::export::jobs::Job::start_video(video, tree, name, destination, service, Some(decoder), self.progress.wake())?);
-        Ok(())
-    }
-
-    /// Video export where the platform has no video service yet: it says so and starts nothing.
-    #[cfg(not(windows))]
-    pub fn start_video_export(&mut self, _video: styk_core::export::jobs::Video, _destination: PathBuf) -> Result<(), String> {
-        Err("video export is not available on this platform yet".into())
+        Ok((document.records().map_err(|error| error.to_string())?.clone(), document.project_name().to_string()))
     }
 
     /// The export running or just ended.
@@ -679,16 +733,6 @@ impl Host {
     pub fn camera_picture(&self) -> Option<styk_core::inspector::monitor::Picture> {
         self.monitor.as_ref().and_then(|monitor| monitor.latest())
     }
-}
-
-/// The bundled encoder: `STYK_FFMPEG`, else beside the program or in a development checkout's `build/video-encoder`,
-/// else `ffmpeg` on the path. No install or copy.
-#[cfg(windows)]
-fn encoder() -> PathBuf {
-    std::env::var_os("STYK_FFMPEG").map(PathBuf::from).or_else(|| {
-        let exe = std::env::current_exe().ok()?;
-        exe.ancestors().skip(1).flat_map(|dir| [dir.join("ffmpeg.exe"), dir.join("video-encoder/ffmpeg.exe"), dir.join("build/video-encoder/ffmpeg.exe")]).find(|path| path.is_file())
-    }).unwrap_or_else(|| PathBuf::from("ffmpeg.exe"))
 }
 
 impl Host {

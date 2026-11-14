@@ -128,7 +128,9 @@ pub struct Panel {
 }
 /// A recording to read into an audio asset (`audio-timeline.mjs` `importFile`).
 pub(super) struct ImportJob {
-    pub path: std::path::PathBuf,
+    /// The recording chosen, read through `files` (a path, or a provider's document).
+    pub path: styk_services::files::FileTarget,
+    pub files: Arc<dyn styk_services::files::Files>,
     pub id: String,
 }
 #[derive(Default)]

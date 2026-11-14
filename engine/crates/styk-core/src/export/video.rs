@@ -6,8 +6,8 @@
 //! `tests/fixtures/video-export-jobs.tsv` is generated from the JavaScript (`scripts/generate-video-export-fixtures.mjs`)
 //! and holds the native code to it for thousands of combinations, errors included.
 
-use styk_services::video::{codec_dimensions, Codec, Container, FfmpegRequest, VideoError};
-use styk_services::video_limits::{check_native, check_service, RawVideoConfig};
+use styk_services::video::{aligned_dimensions, codec_dimensions, Capabilities, Codec, Container, Edge, VideoError, VideoRequest};
+use styk_services::video_limits::{check_native, check_native_offered, check_offered, check_service, RawVideoConfig};
 
 /// The export dialog's video fields, as `buildExportRequest` holds them (numbers are what `Number()` made of the text).
 #[derive(Clone, Debug, PartialEq)]
@@ -49,11 +49,17 @@ pub struct JobContext {
     pub audio_clips: Vec<AudioClip>,
     /// The interface's per-frame pixel bound (67,108,864; 16,777,216 on Safari).
     pub max_pixels: f64,
+    /// What the video service offers (`VideoService::capabilities`). `None`: today's desktop checks alone, for the bundled
+    /// FFmpeg (what the recorded jobs hold the plan to). With it, the plan offers only what the encoder can make and
+    /// refuses the rest with its reasons (`video_limits::check_offered`): a phone's encoders, or the desktop's FFmpeg as
+    /// it was probed. An offer that lists no codec (a service that cannot be asked, an encoder that is missing) says nothing
+    /// about them: the plan is today's, and the service refuses at its start with its reason, as today.
+    pub offer: Option<Capabilities>,
 }
 
 impl JobContext {
     pub fn new(total_frames: f64, fps: f64, name: &str) -> JobContext {
-        JobContext { total_frames, fps, name: name.to_string(), audio_clips: Vec::new(), max_pixels: 67_108_864.0 }
+        JobContext { total_frames, fps, name: name.to_string(), audio_clips: Vec::new(), max_pixels: 67_108_864.0, offer: None }
     }
 }
 
@@ -117,8 +123,12 @@ pub struct VideoJob {
     /// The quality the encoder receives, beside the bitrate when one was typed.
     pub rate_quality: f64,
     pub rate_bitrate: Option<f64>,
-    /// The validated encoder request.
-    pub encode: FfmpegRequest,
+    /// The validated request, as every service reads it.
+    pub encode: VideoRequest,
+    /// The size the encoder writes (a padded black edge for an encoder that takes even or aligned sizes), and the edge
+    /// it pads when that differs from the frame's.
+    pub encoded: (u32, u32),
+    pub edge: Option<Edge>,
 }
 
 const MAX_SIDE: f64 = 16_384.0;
@@ -246,8 +256,24 @@ pub fn plan_video(fields: &VideoFields, context: &JobContext) -> Result<VideoJob
         bitrate: rate_bitrate,
         audio: include_audio,
     };
-    check_native(&raw, context.max_pixels).map_err(|e| video_error(Stage::Native, e))?;
-    let encode = check_service(&raw).map_err(|e| video_error(Stage::Service, e))?;
+    let (encode, (encoded_width, encoded_height, edge)) = match context.offer.as_ref().filter(|offer| !offer.codecs.is_empty()) {
+        None => {
+            check_native(&raw, context.max_pixels).map_err(|e| video_error(Stage::Native, e))?;
+            let encode = VideoRequest::from(check_service(&raw).map_err(|e| video_error(Stage::Service, e))?);
+            let encoded = codec_dimensions(encode.codec, encode.width, encode.height);
+            (encode, encoded)
+        }
+        Some(offer) => {
+            check_native_offered(&raw, context.max_pixels, offer).map_err(|e| video_error(Stage::Native, e))?;
+            let encode = check_offered(&raw, offer).map_err(|e| video_error(Stage::Service, e))?;
+            let limits = offer.codec(encode.container, encode.codec).and_then(|row| row.limits.as_ref());
+            let encoded = match limits {
+                Some(limits) => aligned_dimensions(encode.width, encode.height, limits.alignment),
+                None => codec_dimensions(encode.codec, encode.width, encode.height),
+            };
+            (encode, encoded)
+        }
+    };
     Ok(VideoJob {
         options,
         fps,
@@ -259,14 +285,16 @@ pub fn plan_video(fields: &VideoFields, context: &JobContext) -> Result<VideoJob
         rate_quality,
         rate_bitrate,
         encode,
+        encoded: (encoded_width, encoded_height),
+        edge,
     })
 }
 
 impl VideoJob {
-    /// The size the encoder writes: the frame's size plus a padded black edge for `yuv420p` codecs.
+    /// The size the encoder writes: the frame's size plus a padded black edge for `yuv420p` codecs, or up to a phone
+    /// encoder's alignment.
     pub fn encoded_size(&self) -> (u32, u32) {
-        let (w, h, _) = codec_dimensions(self.encode.codec, self.encode.width, self.encode.height);
-        (w, h)
+        self.encoded
     }
 
     pub fn codec(&self) -> Codec {
@@ -334,5 +362,112 @@ mod tests {
         assert!(!plan_video(&f, &ctx).unwrap().include_audio);
         ctx.audio_clips = vec![AudioClip { start: 0.5, duration: 1.0 }];
         assert!(plan_video(&f, &ctx).unwrap().include_audio);
+    }
+
+    use styk_services::video::{BitrateModes, CodecLimits, CodecSupport, SoundSupport};
+
+    /// A phone's offer: H.264 to 1920 by 1080 with AAC, VP8 but no VP9, nothing else.
+    fn phone() -> Capabilities {
+        let limits = CodecLimits {
+            encoder: "c2.test.h264.encoder".into(),
+            hardware: true,
+            widths: (32, 1920),
+            heights: (32, 1080),
+            alignment: (2, 2),
+            max_pixels: None,
+            frame_rates: (1.0, 60.0),
+            bitrates: (1, 20_000_000),
+            bitrate_modes: BitrateModes { variable: true, constant: false, quality: false },
+            color_formats: vec![21],
+        };
+        Capabilities {
+            available: true,
+            reason: None,
+            version: "test phone".into(),
+            codecs: vec![
+                CodecSupport { limits: Some(limits.clone()), ..CodecSupport::offered(Container::Mp4, Codec::H264) },
+                CodecSupport::refused(Container::Webm, Codec::Vp9, "No WebM encoder supports these export dimensions and frame rate."),
+                CodecSupport { alpha: false, limits: Some(CodecLimits { encoder: "c2.test.vp8.encoder".into(), ..limits }), ..CodecSupport::offered(Container::Webm, Codec::Vp8) },
+                CodecSupport::refused(Container::Avi, Codec::Mpeg4, "Available in the desktop app with its native video encoder."),
+                CodecSupport::refused(Container::Asf, Codec::Wmv2, "Available in the desktop app with its native video encoder."),
+            ],
+            sound: vec![
+                SoundSupport { container: Container::Mp4, codec: "aac".into(), supported: true, reason: None },
+                SoundSupport { container: Container::Webm, codec: "opus".into(), supported: false, reason: None },
+            ],
+        }
+    }
+
+    fn on_phone() -> JobContext {
+        JobContext { offer: Some(phone()), ..JobContext::new(48.0, 24.0, "Kick combo") }
+    }
+
+    #[test]
+    fn a_phone_plans_what_its_encoders_make() {
+        let job = plan_video(&fields(), &on_phone()).unwrap();
+        assert_eq!((job.encode.container, job.encode.codec, job.encode.alpha, job.encoded), (Container::Mp4, Codec::H264, false, (960, 540)));
+        let mut f = fields();
+        f.format = "webm".into();
+        f.width = 641.0;
+        let job = plan_video(&f, &on_phone()).unwrap();
+        assert_eq!((job.encode.codec, job.encode.alpha, job.filename.as_str()), (Codec::Vp8, false, "Kick combo.webm"), "no VP9 here: the first offered codec");
+        assert_eq!((job.encoded, job.edge), ((642, 540), Some(Edge::Right)), "without alpha, odd sizes are padded");
+    }
+
+    #[test]
+    fn a_phone_refuses_what_its_encoders_lack_with_their_reasons() {
+        let refused = |edit: &dyn Fn(&mut VideoFields)| {
+            let mut f = fields();
+            edit(&mut f);
+            plan_video(&f, &on_phone()).unwrap_err()
+        };
+        let avi = refused(&|f| f.format = "avi".into());
+        assert_eq!((avi.stage, avi.id.as_str()), (Stage::Service, "Available in the desktop app with its native video encoder."));
+        let wide = refused(&|f| f.width = 2560.0);
+        assert_eq!((wide.stage, wide.id.as_str()), (Stage::Service, "desktop.videoExportService.errors.nameMustBeAnIntegerBetweenMinAndMax"));
+        let fast = refused(&|f| {
+            f.bitrate_mode = "manual".into();
+            f.bitrate_mbps = 25.0;
+        });
+        assert_eq!(fast.id, "desktop.videoExportService.errors.nameMustBeBetweenMinAndMax", "25 Mbit/s is over the encoder's 20");
+        let mut f = fields();
+        f.format = "webm".into();
+        f.audio = true;
+        let mut sounding = on_phone();
+        sounding.audio_clips = vec![AudioClip { start: 0.0, duration: 1.0 }];
+        assert_eq!(plan_video(&f, &sounding).unwrap_err().id, "This encoder does not support opus audio.");
+        f.format = "mp4".into();
+        assert!(plan_video(&f, &sounding).unwrap().encode.audio, "AAC is there");
+        let mut context = on_phone();
+        context.offer.as_mut().unwrap().available = false;
+        assert_eq!(plan_video(&fields(), &context).unwrap_err().id, "This native video encoder is unavailable.");
+    }
+
+    #[test]
+    fn an_offer_that_lists_no_codec_leaves_the_plan_as_today() {
+        let silent = JobContext { offer: Some(Capabilities { available: false, reason: Some("No encoder.".into()), ..Capabilities::default() }), ..JobContext::new(48.0, 24.0, "x") };
+        assert_eq!(plan_video(&fields(), &silent), plan_video(&fields(), &JobContext::new(48.0, 24.0, "x")));
+    }
+
+    #[test]
+    fn without_an_offer_the_desktop_plan_is_todays() {
+        let job = plan_video(&fields(), &JobContext::new(48.0, 24.0, "x")).unwrap();
+        assert_eq!(job.encode, VideoRequest::from(check_service(&RawVideoConfig {
+            format: "mp4".into(),
+            codec: None,
+            width: 960.0,
+            height: 540.0,
+            fps: 24.0,
+            total_frames: 48.0,
+            quality: Some(0.8),
+            max_bytes: None,
+            bitrate: None,
+            audio: false,
+        }).unwrap()));
+        let mut f = fields();
+        f.format = "webm".into();
+        f.width = 641.0;
+        let job = plan_video(&f, &JobContext::new(48.0, 24.0, "x")).unwrap();
+        assert_eq!((job.encode.codec, job.encode.alpha, job.encoded, job.edge), (Codec::Vp9, true, (641, 540), None), "the desktop's VP9 keeps alpha and odd sizes");
     }
 }

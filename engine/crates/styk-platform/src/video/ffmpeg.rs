@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use styk_services::video::{
-    codec_dimensions, Capabilities, CodecSupport, Committed, Container, FfmpegRequest, FrameLayout, VideoError, VideoRequest, VideoService, VideoSession,
+    codec_dimensions, Capabilities, CodecSupport, Committed, Container, FfmpegRequest, FrameLayout, SoundSupport, VideoError, VideoRequest, VideoService, VideoSession,
 };
 use styk_services::video_limits::{check_service, RawVideoConfig};
 use styk_services::Cancel;
@@ -72,10 +72,15 @@ impl FfmpegVideoService {
                 for container in [Container::Webm, Container::Mp4, Container::Avi, Container::Asf] {
                     for &codec in container.codecs() {
                         let supported = has_word(&encoders, codec.encoder()) && has_word(&muxers, container.muxer());
-                        codecs.push(CodecSupport { container, codec, supported, reason: (!supported).then(|| format!("The native encoder does not support {} in this format.", codec.id())) });
+                        codecs.push(CodecSupport { container, codec, supported, reason: (!supported).then(|| format!("The native encoder does not support {} in this format.", codec.id())), alpha: codec.alpha(), limits: None });
                     }
                 }
-                (Capabilities { available: codecs.iter().any(|c| c.supported), reason: None, version: version.lines().next().unwrap_or("").to_string(), codecs }, encoders)
+                // The sound each container gets, as `begin` checks it.
+                let sound = [Container::Webm, Container::Mp4, Container::Avi, Container::Asf]
+                    .into_iter()
+                    .map(|container| SoundSupport { container, codec: container.audio_codec().into(), supported: has_word(&encoders, container.audio_codec()), reason: None })
+                    .collect();
+                (Capabilities { available: codecs.iter().any(|c| c.supported), reason: None, version: version.lines().next().unwrap_or("").to_string(), codecs, sound }, encoders)
             }
             _ => (
                 Capabilities {
@@ -83,6 +88,7 @@ impl FfmpegVideoService {
                     reason: Some("This desktop build does not include a working native video encoder. Export WebM or use a build with native video support.".into()),
                     version: String::new(),
                     codecs: Vec::new(),
+                    sound: Vec::new(),
                 },
                 String::new(),
             ),
@@ -98,21 +104,7 @@ impl FfmpegVideoService {
 }
 
 fn raw_config(request: &FfmpegRequest) -> RawVideoConfig {
-    RawVideoConfig {
-        format: match request.container {
-            Container::Asf => "wmv".into(),
-            other => other.muxer().into(),
-        },
-        codec: Some(request.codec.id().into()),
-        width: request.width as f64,
-        height: request.height as f64,
-        fps: request.fps,
-        total_frames: request.total_frames as f64,
-        quality: Some(request.rate.quality),
-        max_bytes: Some(request.max_bytes as f64),
-        bitrate: request.rate.bitrate,
-        audio: request.audio,
-    }
+    RawVideoConfig::from_request(&VideoRequest::from(request.clone()))
 }
 
 impl VideoService for FfmpegVideoService {
@@ -121,9 +113,7 @@ impl VideoService for FfmpegVideoService {
     }
 
     fn begin(&self, destination: &Path, request: &VideoRequest, cancel: &Cancel) -> Result<Box<dyn VideoSession>, VideoError> {
-        let VideoRequest::Ffmpeg(request) = request else {
-            return Err(VideoError::Unavailable("This service encodes with FFmpeg.".into()));
-        };
+        let request = &FfmpegRequest::from_request(request)?;
         check_service(&raw_config(request))?;
         // The destination first: a folder that cannot be written is refused before the encoder is even asked.
         let stage = Stage::create(destination)?;
@@ -150,19 +140,6 @@ impl VideoService for FfmpegVideoService {
     }
 
     fn retry_commit(&self, artifact: &Path, destination: &Path) -> Result<Committed, VideoError> {
-        commit_kept(artifact, destination)
+        staging::commit_kept(artifact, destination)
     }
-}
-
-/// Moves a finished video kept by a failed commit over `destination` and removes its stage. The retry claims the stage
-/// first (its marker names this process and is touched), so another instance's sweep leaves it alone while it flushes.
-pub(crate) fn commit_kept(artifact: &Path, destination: &Path) -> Result<Committed, VideoError> {
-    if let Some(stage) = artifact.parent() {
-        staging::claim(stage).map_err(|e| VideoError::Io(format!("The kept video could not be claimed for another try: {e}")))?;
-    }
-    let bytes = staging::commit(artifact, destination).map_err(|e| VideoError::CommitFailed { artifact: artifact.to_path_buf(), destination: destination.to_path_buf(), message: e.to_string() })?;
-    if let Some(stage) = artifact.parent() {
-        let _ = std::fs::remove_dir_all(stage);
-    }
-    Ok(Committed { path: destination.to_path_buf(), bytes, frames: 0 })
 }
