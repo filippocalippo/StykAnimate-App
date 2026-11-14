@@ -5,8 +5,9 @@ it reads them on the person's computer from the game's own files or from a resou
 them into a **catalogue** and a set of plain PNG pictures, kept in a store outside every project. This page is the
 contract for all of it: the reading (a worker: bytes in, catalogue and pictures out), the service the interface
 talks to ([The service](#the-service)), and where the art comes from and is kept on the desktop
-([Desktop](#desktop)) and in the browser ([Browser](#browser)). How the Library shows it and the settings are later
-parts (the end of this page).
+([Desktop](#desktop)) and in the browser ([Browser](#browser)). How a person connects it, browses it in the Library
+and manages it in Settings › Blocks is [BLOCKS.md](BLOCKS.md#in-the-library); that interface calls this service and
+nothing else.
 
 ## Sources and what is read from each
 
@@ -461,7 +462,6 @@ No file of the game is in any of them: the archives are bytes the tests make, an
 
 ## Not built yet
 
-- The Library's Blocks source, the settings, the consent text: they call the service and nothing else.
 - Mob shapes from Bedrock geometry and player skins (a separate part, `src/game-art/shapes*`, `skins*`), joined
   at `READ_SHAPES`.
 - The shapes download in the browser: GitHub's release host lets no page read it.
