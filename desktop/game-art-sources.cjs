@@ -25,16 +25,18 @@ const HOSTS = Object.freeze({
   textures: 'textures.minecraft.net',
 });
 const KiB = 1024, MiB = 1024 * KiB;
-const LIMITS = Object.freeze({ manifest: 4 * MiB, version: 2 * MiB, client: 128 * MiB, release: 512 * KiB, shapes: 64 * MiB, file: 256 * MiB,
+const LIMITS = Object.freeze({ manifest: 4 * MiB, version: 2 * MiB, client: 128 * MiB, release: 512 * KiB, shapes: 192 * MiB, file: 256 * MiB,
   profile: 16 * KiB, session: 64 * KiB, skin: 256 * KiB, versionFolders: 500 });
 const CHUNK_BYTES = 4 * MiB;
 const MAX_READS = 4;
-// The mob shapes come from Mojang's bedrock-samples, its latest release's small archive (shapes, textures, no
-// sounds or documentation: 14.6 MB against 170 MB for the full one, and one request against about a thousand raw
-// files). When GitHub's API cannot say which release is latest (it allows 60 requests an hour without signing in),
-// this release, measured on 2026-11-14, is read instead.
+// The mob shapes come from Mojang's bedrock-samples, its latest release's full archive: the small one (14.6 MB) holds
+// the shapes and entity files but none of the mobs' pictures (checked on 2026-11-14), so a mob could not be drawn
+// from it. One verified request of 170 MB, which continues where it broke off, against about 1,400 raw files.
+// When GitHub's API cannot say which release is latest (it allows 60 requests an hour without signing in), this
+// release, measured on 2026-11-14, is read instead.
 const SHAPES_REPOSITORY = 'Mojang/bedrock-samples';
-const PINNED_SHAPES = Object.freeze({ tag: 'v1.26.60.5', size: 14590018, sha256: 'bdc08469a284052b513784e49191a0590cc4c1aea019c40ea4159a4f51c021e5' });
+const PINNED_SHAPES = Object.freeze({ tag: 'v1.26.60.5', size: 169569258, sha256: 'd93dea9aa1fb241a3184cc9f9a074a2ff34bd1b3c00d859b09c24b4b9e4e9adf' });
+const shapesAsset = tag => `bedrock-samples-${tag}-full.zip`;
 const VANILLA_MAIN = 'net.minecraft.client.main.Main';
 const PLAYER_NAME = /^[A-Za-z0-9_]{1,16}$/;
 const SHA1 = /^[a-f0-9]{40}$/;
@@ -287,7 +289,7 @@ class GameArtSources {
         { headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' } });
       const tag = value?.tag_name;
       if (typeof tag !== 'string' || !/^v\d{1,4}(\.\d{1,6}){1,4}$/.test(tag)) return PINNED_SHAPES;
-      const asset = Array.isArray(value.assets) ? value.assets.find(item => item?.name === `bedrock-samples-${tag}-min.zip`) : null;
+      const asset = Array.isArray(value.assets) ? value.assets.find(item => item?.name === shapesAsset(tag)) : null;
       const digest = /^sha256:([a-f0-9]{64})$/.exec(asset?.digest ?? '')?.[1];
       if (!digest || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > this.limits.shapes) return PINNED_SHAPES;
       return { tag, size: asset.size, sha256: digest };
@@ -296,7 +298,7 @@ class GameArtSources {
 
   async beginShapesDownload() {
     const release = await this.latestShapes();
-    const url = new URL(`https://${HOSTS.github}/${SHAPES_REPOSITORY}/releases/download/${release.tag}/bedrock-samples-${release.tag}-min.zip`);
+    const url = new URL(`https://${HOSTS.github}/${SHAPES_REPOSITORY}/releases/download/${release.tag}/${shapesAsset(release.tag)}`);
     const read = await this.beginFetch({ slot: 'shapes', url, size: release.size, expected: { sha256: release.sha256 }, redirectHosts: HOSTS.assets });
     return { ...read, version: release.tag, sha256: release.sha256 };
   }

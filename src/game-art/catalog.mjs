@@ -5,6 +5,7 @@ import {messageError} from '../localized-error.mjs';
 export const CATALOG_VERSION = 1;
 export const BLOCK_CATEGORIES = Object.freeze(['Building', 'Natural', 'Wood', 'Stone', 'Ores', 'Plants', 'Coloured', 'Light', 'Redstone', 'Liquids']);
 export const ITEM_CATEGORIES = Object.freeze(['Tools', 'Weapons', 'Food', 'Materials', 'Other']);
+export const MOB_CATEGORIES = Object.freeze(['Animals', 'Monsters', 'Villagers', 'Water', 'Other']);
 
 // The game's files carry no categories, so these are rules on the shape of an id, written for this app and checked
 // against a real archive (docs/GAME-ART.md says how well they place it). Rules are tried in order and the first that
@@ -66,11 +67,24 @@ const ITEM_RULES = [
   ['Other', words(`music_disc banner_pattern potion ominous_bottle sign hanging_sign painting item_frame armor_stand`)],
   ['Other', /./],
 ];
-/** The category of a block or item id, and whether a rule placed it (rather than the fallback). An item that no item
- * rule matches but a block rule does is a block in the hand (a flower, a door): Other, and placed. */
+// Mobs: villagers and the mobs that share their shape, then those that live in water, then animals (a horse is one,
+// whatever has become of it), then monsters.
+const MOB_RULES = [
+  ['Villagers', words('villager wandering_trader pillager vindicator evocation_illager illusioner witch'), /illager$/],
+  ['Water', words('axolotl cod salmon pufferfish tropicalfish tropical_fish squid glow_squid dolphin turtle tadpole nautilus')],
+  ['Animals', words(`pig cow mooshroom sheep chicken horse donkey mule llama trader_llama camel cat ocelot wolf fox rabbit parrot bee
+    panda polar_bear goat frog armadillo sniffer strider bat happy_ghast`)],
+  ['Monsters', words(`zombie husk drowned skeleton stray bogged parched wither creeper spider cave_spider enderman endermite silverfish
+    slime magma_cube ghast blaze phantom vex ravager guardian elder_guardian shulker hoglin zoglin piglin piglin_brute zombie_pigman
+    warden ender_dragon breeze creaking`), /_cube$/],
+  ['Other', /./],
+];
+/** The category of a block, item or mob id, and whether a rule placed it (rather than the fallback). An item that no
+ * item rule matches but a block rule does is a block in the hand (a flower, a door): Other, and placed. */
 export function categorize(kind, id) {
   const first = rules => { for (let i = 0; i < rules.length - 1; i++) if (rules[i].slice(1).some(rule => rule.test(id))) return rules[i][0]; return null; };
   if (kind === 'block') { const category = first(BLOCK_RULES); return {category: category ?? 'Building', placed: Boolean(category)}; }
+  if (kind === 'mob') { const category = first(MOB_RULES); return {category: category ?? 'Other', placed: Boolean(category)}; }
   const category = first(ITEM_RULES);
   return category ? {category, placed: true} : {category: 'Other', placed: Boolean(first(BLOCK_RULES))};
 }
@@ -107,7 +121,7 @@ export const toHex = ([r, g, b]) => '#' + [r, g, b].map(v => Math.max(0, Math.mi
 
 /** Entries in the order a library lists them: kind, then category in its table's order, then name. */
 export function sortEntries(entries) {
-  const kindOrder = {block: 0, item: 1, ui: 2, effect: 3}, categoryOrder = new Map([...BLOCK_CATEGORIES, ...ITEM_CATEGORIES, 'Interface', 'Effects'].map((c, i) => [c, i]));
+  const kindOrder = {block: 0, item: 1, ui: 2, effect: 3, mob: 4}, categoryOrder = new Map([...BLOCK_CATEGORIES, ...ITEM_CATEGORIES, 'Interface', 'Effects', ...MOB_CATEGORIES].map((c, i) => [c, i]));
   return entries.sort((a, b) => (kindOrder[a.kind] - kindOrder[b.kind]) || ((categoryOrder.get(a.category) ?? 99) - (categoryOrder.get(b.category) ?? 99)) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.key < b.key ? -1 : 1));
 }
 
@@ -138,6 +152,9 @@ const ERROR_MESSAGES = {
   'no-room': 'errors.gameArt.thisBrowserNeedsMoreRoom',
   'not-in-this-build': 'errors.gameArt.onlyInTheDesktopApp',
   'unknown-source': 'errors.gameArt.thisIsNotAGameArtSource',
+  'not-a-character': 'errors.gameArt.thisIsNotACharacter',
+  'mobs-missing': 'errors.gameArt.theMobsCouldNotBeAdded',
+  failed: 'errors.gameArt.theGameArtStoppedUnexpectedly',
 };
 /** A job's failure, with one of the codes above (docs/GAME-ART.md). */
 export function gameArtError(code, params = {}) {

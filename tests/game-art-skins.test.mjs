@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readSkin, slimGaps, SKIN_MAX_WIDTH} from '../src/game-art/skins.mjs';
+import {readSkin, slimGaps, defaultSkin, SKIN_MAX_WIDTH} from '../src/game-art/skins.mjs';
 import {playerShape, PLAYER_ARMS} from '../src/game-art/player-shapes.mjs';
 import {boxFaceRects, FACE_NAMES} from '../src/game-art/shapes-space.mjs';
 
@@ -110,4 +110,17 @@ test('a skin worn on its shape: no first-layer face is clear, slim skins cover s
       }
     }
   }
+});
+
+test('the app makes its own plain skin: every first-layer face drawn, the second layer empty, classic arms', () => {
+  const skin = defaultSkin(), read = readSkin(skin);
+  assert.deepEqual([skin.width, skin.height, read.arms, read.legacy], [64, 64, 'classic', false]);
+  for (const part of playerShape('classic').parts) for (const cube of part.cubes) {
+    const rects = boxFaceRects(cube.uv, cube.size);
+    for (const face of FACE_NAMES) {
+      const [u, v, w, h] = rects[face];
+      for (let y = v; y < v + h; y++) for (let x = u; x < u + w; x++) assert.equal(at(skin, x, y)[3], cube.layer ? 0 : 255, `${part.id} ${face} ${x},${y}`);
+    }
+  }
+  assert.deepEqual(defaultSkin().data, skin.data, 'the same pixels every time');
 });

@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {WEB_CONNECT_SRC, markWebPolicy} from '../scripts/build-web.mjs';
 import {WEB_HOSTS} from '../src/game-art/web-download.mjs';
+import {SHAPES_HOSTS} from '../src/game-art/web-shapes.mjs';
 import {actionKeys, parseHtml, readActionSources} from './helpers/source-scan.mjs';
 
 export const SHELL_CONTRACT = Object.freeze({
@@ -313,10 +314,10 @@ test('The static accessible names that tests query still exist', () => {
   for (const name of SHELL_CONTRACT.accessibleNames) assert.ok(labels.has(name), `aria-label="${name}"`);
 });
 
-test('The browser build allows exactly the game art download hosts, in its page and its headers', () => {
-  const webCsp = SHELL_CONTRACT.csp.replace("connect-src 'self';", "connect-src 'self' https://piston-meta.mojang.com https://piston-data.mojang.com;");
+test('The browser build allows exactly the game art and mob shapes download hosts, in its page and its headers', () => {
+  const webCsp = SHELL_CONTRACT.csp.replace("connect-src 'self';", "connect-src 'self' https://piston-meta.mojang.com https://piston-data.mojang.com https://api.github.com https://raw.githubusercontent.com;");
   assert.notEqual(webCsp, SHELL_CONTRACT.csp);
-  assert.equal(WEB_CONNECT_SRC, `connect-src 'self' ${Object.values(WEB_HOSTS).map(host => `https://${host}`).join(' ')}`, 'the hosts the browser downloads from');
+  assert.equal(WEB_CONNECT_SRC, `connect-src 'self' ${[...Object.values(WEB_HOSTS), ...Object.values(SHAPES_HOSTS)].map(host => `https://${host}`).join(' ')}`, 'the hosts the browser downloads from');
   const built = parseHtml(markWebPolicy(html)).all.filter(element => element.tag === 'meta' && element.attrs['http-equiv']?.toLowerCase() === 'content-security-policy');
   assert.equal(built.length, 1);
   assert.equal(built[0].attrs.content, webCsp);

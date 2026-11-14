@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {readdirSync, readFileSync} from 'node:fs';
+import path from 'node:path';
 import {extractGameArt} from '../src/game-art/extract.mjs';
 import {decodeTGA} from '../src/game-art/tga.mjs';
 import {createGameArtService} from '../src/game-art/service.mjs';
@@ -9,11 +11,14 @@ import {desktopPlatform, webPlatform} from '../src/game-art/platforms.mjs';
 import {MemoryBackend, WebGameArtStore, entryName, LIMITS} from '../src/game-art/web-store.mjs';
 import {SHA256, blobSha256} from '../src/game-art/sha256.mjs';
 import {downloadClient} from '../src/game-art/web-download.mjs';
+import {downloadShapes, storedZip} from '../src/game-art/web-shapes.mjs';
+import {openZip} from '../src/zip-reader.mjs';
 import {decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
 import english from '../src/locales/en.mjs';
 import {rgbaPNG} from './support/zip-fixture.mjs';
-import {COLORS, javaGame, javaPack} from './support/game-art-fixture.mjs';
+import {COLORS, MOB_COLORS, javaGame, javaPack, mobShapes, mobShapesFiles} from './support/game-art-fixture.mjs';
 import {startGameArtServices} from './support/game-art-services.mjs';
+import {decodePNG as decodeGamePNG} from './support/png-decode.mjs';
 
 // The service (src/game-art/service.mjs) against the browser's store over memory (the same code as on IndexedDB, which
 // tests/game-art-service.browser.mjs runs), with jobs run in place instead of in a worker, and the made-up archives of
@@ -39,14 +44,20 @@ const failsWith = (promise, code) => assert.rejects(promise, error => {
   assert.ok(Object.hasOwn(english, error.messageKey), error.messageKey);
   return true;
 });
-const GAME = javaGame(), PACK = javaPack();
+const GAME = javaGame(), PACK = javaPack(), SHAPES = mobShapes();
 
-/** A browser platform whose download hands over `GAME` as the game's servers would, counting its calls. */
-function testPlatform({store = new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null}), download} = {}) {
+/** A browser platform whose download hands over `GAME` as the game's servers would, counting its calls, and the mob
+ * shapes as `shapes` (bytes of an archive the test made; without them GitHub cannot be reached). */
+function testPlatform({store = new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null}), download, shapes = null} = {}) {
   const downloads = [];
   const platform = webPlatform({store, download: download ?? (async (request, {signal, onProgress}) => {
-    downloads.push(request);
     signal?.throwIfAborted();
+    if (request.what === 'shapes') {
+      if (!shapes) throw Object.assign(new Error('Could not reach api.github.com.'), {code: 'failed'});
+      if (request.have === 'v-test') return {skipped: true, version: 'v-test'};
+      return {bytes: shapes.slice().buffer, size: shapes.length, sha256: sha256(shapes), version: 'v-test'};
+    }
+    downloads.push(request);
     onProgress({phase: 'downloading', done: GAME.length, total: GAME.length});
     return {bytes: GAME.slice().buffer, size: GAME.length, sha256: sha256(GAME), version: request.version ?? 'test-1', type: 'release'};
   })});
@@ -71,8 +82,9 @@ test('the game connects from a download, lists its catalogue and gives its pictu
   assert.deepEqual(status.packs.map(p => p.id), [pack.id]);
   assert.equal(status.bytes, pack.bytes.total);
   assert.deepEqual(status.limits, {total: LIMITS.total, pack: LIMITS.pack});
-  assert.deepEqual(status.can, {installed: false, download: {client: true, shapes: false}, skinByName: false, reveal: false, shapes: false});
-  assert.deepEqual(await service.sources(), [{type: 'download', what: 'client'}, {type: 'file', accept: ['.zip', '.mcpack', '.jar']}]);
+  assert.deepEqual(status.can, {installed: false, download: {client: true, shapes: true}, skinByName: false, reveal: false, shapes: true});
+  assert.deepEqual(status.mobs, {connected: false, pack: null, version: null, count: 0, current: false});
+  assert.deepEqual(await service.sources(), [{type: 'download', what: 'client'}, {type: 'download', what: 'shapes'}, {type: 'file', accept: ['.zip', '.mcpack', '.jar']}]);
 
   const view = await service.catalogue();
   assert.equal(view, await service.catalogue(), 'the merged view is kept until the store changes');
@@ -206,18 +218,19 @@ test('a job\'s shapes are written into the pack and listed (the seam the shapes 
   await failsWith(none.connect({type: 'download', what: 'shapes'}), 'not-a-shapes-archive');
 });
 
-test('on the desktop the service reads through the bridge in chunks and stops the read when cancelled', async () => {
+test('on the desktop the service reads through the bridge in chunks, stores in batches and stops the read when cancelled', async () => {
   const {store} = testPlatform();
-  const reads = new Map(), cancelled = [];
+  const reads = new Map(), cancelled = [], calls = {single: 0, batch: 0};
   let next = 0;
   const begin = (bytes, extra) => { const token = `t${next++}`; reads.set(token, {bytes, at: 0}); return {token, size: bytes.length, maxChunkBytes: 4096, ...extra}; };
   const bridge = {
-    gameArtStatus: () => store.status(), beginPackWrite: o => store.beginPackWrite(o), writePackEntry: (...a) => store.writePackEntry(...a),
+    gameArtStatus: () => store.status(), beginPackWrite: o => store.beginPackWrite(o),
+    writePackEntry: (...a) => { calls.single++; return store.writePackEntry(...a); }, writePackEntries: (...a) => { calls.batch++; return store.writePackEntries(...a); },
     finishPackWrite: t => store.finishPackWrite(t), cancelPackWrite: t => store.cancelPackWrite(t), readGameArt: (...a) => store.readGameArt(...a),
     setPackOrder: o => store.setPackOrder(o), removePack: id => store.removePack(id),
     findInstalledGame: async () => [{id: 'test-1', type: 'release', size: GAME.length, released: null}],
     beginGameRead: async version => begin(GAME, {version, type: 'release'}),
-    beginDownload: async () => begin(GAME, {version: 'test-1'}),
+    beginDownload: async ({kind}) => kind === 'shapes' ? begin(SHAPES, {version: 'v-test'}) : begin(GAME, {version: 'test-1'}),
     pickPack: async () => null,
     async readSourceChunk(token) {
       const read = reads.get(token);
@@ -230,17 +243,25 @@ test('on the desktop the service reads through the bridge in chunks and stops th
     async cancelSourceRead(token) { cancelled.push(token); reads.delete(token); return {cancelled: true}; },
     skinByName: async name => ({name, slim: false}),
   };
-  const service = createGameArtService({platform: desktopPlatform(bridge), runJob: inPlace()});
-  assert.deepEqual((await service.sources()).map(s => s.type + (s.version ?? s.what ?? '')), ['installedtest-1', 'downloadclient', 'file']);
+  const service = createGameArtService({platform: desktopPlatform(bridge), runJob: inPlace(), decodePicture: decode});
+  assert.deepEqual((await service.sources()).map(s => s.type + (s.version ?? s.what ?? '')), ['installedtest-1', 'downloadclient', 'downloadshapes', 'file']);
   const pack = await service.connect({type: 'installed', version: 'test-1'});
   assert.deepEqual({kind: pack.kind, origin: pack.origin, label: pack.label}, {kind: 'game', origin: 'installed', label: 'test-1'});
+  assert.deepEqual([pack.mobs.added, pack.mobs.pack.kind, pack.mobs.pack.version], [true, 'shapes', 'v-test'], 'the installed game brings its mobs');
+  assert.ok(calls.batch >= 2 && calls.single === 0, 'every file went in a batch');
+  const beast = (await service.catalogue()).get('mob/beast');
+  assert.deepEqual(await pixel((await service.character(beast, {'query.variant': 1})).picture.bytes, 0, 10), MOB_COLORS.brown);
+  // Connected again: the shapes release the store has is not downloaded again; its read is ended at once.
+  const again = await service.connect({type: 'installed', version: 'test-1'});
+  assert.deepEqual([again.mobs.added, again.mobs.pack.id], [false, pack.mobs.pack.id]);
+  assert.equal(cancelled.length, 1);
   assert.equal(await service.connect({type: 'file'}), null, 'a closed dialog connects nothing');
   assert.deepEqual(await service.skinByName('BlockBuilder'), {name: 'BlockBuilder', slim: false});
 
-  const controller = new AbortController(), running = service.connect({type: 'download', what: 'client'}, {signal: controller.signal, onProgress: ({phase, done}) => { if (phase === 'source' && done >= 8192) controller.abort(); }});
+  const controller = new AbortController(), running = service.connect({type: 'download', what: 'client'}, {mobs: false, signal: controller.signal, onProgress: ({phase, done}) => { if (phase === 'source' && done >= 8192) controller.abort(); }});
   await failsWith(running, 'cancelled');
-  assert.equal(cancelled.length, 1, 'the read was ended');
-  assert.equal((await service.status()).packs.length, 1);
+  assert.equal(cancelled.length, 2, 'the read was ended');
+  assert.equal((await service.status()).packs.length, 2);
 });
 
 test('the browser store keeps the desktop store\'s names, limits and rules', async () => {
@@ -369,4 +390,187 @@ test('a change another tab makes reaches this tab\'s view', async () => {
     const view = await service.catalogue();
     assert.deepEqual([view.packs.length, view.get('block/glimmer_stone')], [0, null]);
   } finally { await here.dispose(); await there.dispose(); }
+});
+
+// ---- Mobs and characters (docs/GAME-ART.md, "Characters"), with the made-up shapes of game-art-fixture.mjs.
+
+test('mobs connect from the shapes download and are given as characters, in any look a person picks', async () => {
+  const {platform} = testPlatform({shapes: SHAPES});
+  const service = createGameArtService({platform, runJob: inPlace(), decodePicture: decode});
+  const pack = await service.connect({type: 'download', what: 'shapes'});
+  assert.deepEqual({kind: pack.kind, label: pack.label, version: pack.version}, {kind: 'shapes', label: 'v-test', version: 'v-test'});
+  const view = await service.catalogue();
+  const beast = view.get('mob/beast');
+  assert.deepEqual([beast.kind, beast.name, beast.category, beast.shape, beast.looks, beast.pack], ['mob', 'Beast', 'Other', 'beast', 'beast.looks', pack.id]);
+  assert.equal(view.get('mob/dart'), null, 'what has no spawn egg is not a mob');
+  assert.deepEqual(await service.shapes(), [{id: 'beast', pack: pack.id}], 'the looks files are not listed as shapes');
+  assert.deepEqual(service.looks(beast).map(choice => [choice.id, choice.kind, choice.default, choice.options.length]),
+    [['query.is_baby', 'toggle', 0, 2], ['query.is_saddled', 'toggle', 0, 2], ['query.variant', 'list', 0, 2], ['tint.leather', 'colour', 0, 17]]);
+  assert.deepEqual(service.looks(beast)[2].options, [{value: 0, name: 'Grey'}, {value: 1, name: 'Brown'}]);
+  assert.deepEqual(service.looks(beast)[3].options[12], {value: 12, name: 'Blue', color: '#3c44aa'});
+  assert.deepEqual((await service.status()).mobs, {connected: true, pack: pack.id, version: 'v-test', count: 1, current: true});
+
+  // The default look is read as the store keeps it, its leather undyed.
+  const plain = await service.character(beast);
+  assert.deepEqual(plain.source, {pack: pack.id, key: 'mob/beast', look: {}, sha256: beast.picture});
+  assert.equal(plain.name, 'Beast');
+  assert.deepEqual(plain.model.parts.map(part => part.id), ['body', 'head', 'leg'], 'the saddle is hidden');
+  assert.deepEqual(plain.model.parts.find(part => part.id === 'leg').rest, [30, 0, 0], 'standing as its animation stands it');
+  assert.deepEqual(await pixel(plain.picture.bytes, 0, 10), MOB_COLORS.grey);
+  assert.deepEqual(await pixel(plain.picture.bytes, 1, 1), [125, 79, 50, 255], 'the leather multiplied by its undyed colour');
+  assert.deepEqual(await pixel(plain.picture.bytes, 40, 1), [250, 220, 40, 255], 'the buckle keeps its own colour, drawn opaque');
+  plain.model.parts.length = 0;
+  assert.equal((await service.character(beast)).model.parts.length, 3, 'each caller gets its own model');
+
+  // Any other look is made when it is picked: a coat from a TGA, the saddle shown, the leather dyed blue.
+  const look = {'query.variant': 1, 'query.is_saddled': 1, 'tint.leather': 12, 'query.not_a_choice': 3};
+  const brown = await service.character(beast, look);
+  assert.deepEqual(brown.source.look, {'query.is_saddled': 1, 'query.variant': 1, 'tint.leather': 12}, 'only the choices that differ, in order');
+  assert.equal(brown.source.sha256, sha256(brown.picture.bytes));
+  assert.deepEqual(brown.model.parts.map(part => part.id), ['body', 'head', 'leg', 'saddle']);
+  assert.deepEqual(await pixel(brown.picture.bytes, 0, 10), MOB_COLORS.brown);
+  assert.deepEqual(await pixel(brown.picture.bytes, 1, 1), [47, 53, 133, 255]);
+  assert.equal((await service.character(beast, {'tint.leather': 12, 'query.is_saddled': 1, 'query.variant': 1})).source.sha256, brown.source.sha256, 'the same look is the same picture');
+  assert.deepEqual(await pixel((await service.character(beast, {'tint.leather': '#ff0000'})).picture.bytes, 1, 1), [200, 0, 0, 255], 'any colour can be chosen');
+  const baby = await service.character(beast, {'query.is_baby': 1});
+  assert.deepEqual(baby.model.parts.map(part => part.id), ['body']);
+  assert.deepEqual(await pixel(baby.picture.bytes, 1, 1), [180, 180, 180, 255], 'the strap is not drawn on a baby');
+  await failsWith(service.character({kind: 'block', key: 'block/x', pack: pack.id}), 'not-a-character');
+});
+
+/** A 64 × 64 skin with slim arms: the columns a slim arm leaves unused are clear. */
+const slimSkin = () => rgbaPNG(64, 64, (x, y) => (x >= 54 && x < 56 && y >= 20 && y < 32) || (x >= 46 && x < 48 && y >= 52) ? [0, 0, 0, 0] : [90, 60, 30, 255]);
+
+test("a player character from a person's skin, or from the app's own plain skin, with no game art connected", async () => {
+  const service = createGameArtService({platform: testPlatform().platform, runJob: inPlace(), decodePicture: decode});
+  const plain = await service.playerCharacter();
+  assert.deepEqual({kind: plain.source.kind, default: plain.source.default, sha256: plain.source.sha256}, {kind: 'own-skin', default: true, sha256: sha256(plain.picture.bytes)});
+  assert.deepEqual([plain.picture.width, plain.picture.height, plain.name], [64, 64, 'Player']);
+  assert.equal(plain.model.parts.find(part => part.id === 'rightArm').cubes[0].size[0], 4, 'classic arms');
+  const own = await service.playerCharacter(slimSkin());
+  assert.deepEqual(own.source, {kind: 'own-skin', sha256: sha256(own.picture.bytes)});
+  assert.equal(own.model.parts.find(part => part.id === 'rightArm').cubes[0].size[0], 3, 'slim arms, as the skin shows them');
+  assert.equal((await service.playerCharacter(slimSkin(), {arms: 'classic'})).model.parts.find(part => part.id === 'rightArm').cubes[0].size[0], 4);
+  await assert.rejects(service.playerCharacter(rgbaPNG(16, 16, () => [1, 2, 3, 255])), error => error.messageKey === 'errors.skins.notASkinSize');
+  await assert.rejects(service.playerCharacter(new Uint8Array([1, 2, 3])), error => error.messageKey === 'errors.skins.notAPicture');
+});
+
+test('connecting the game brings its mobs in one connection; a failure there keeps the game and says what is missing', async () => {
+  const {platform} = testPlatform({shapes: SHAPES});
+  const service = createGameArtService({platform, runJob: inPlace(), decodePicture: decode});
+  const connected = [], updates = [];
+  service.on('connected', ({pack}) => connected.push(pack.kind));
+  const result = await service.connect({type: 'download', what: 'client'}, {onProgress: update => updates.push(update)});
+  assert.equal(result.kind, 'game');
+  assert.deepEqual({connected: result.mobs.connected, added: result.mobs.added, kind: result.mobs.pack.kind}, {connected: true, added: true, kind: 'shapes'});
+  assert.deepEqual(connected, ['game', 'shapes']);
+  const fractions = updates.map(update => update.fraction);
+  assert.ok(fractions.every((fraction, i) => fraction >= 0 && fraction <= 1 && (!i || fraction >= fractions[i - 1] - 1e-9)), 'one progress that never goes back');
+  assert.equal(fractions.at(-1), 1);
+  assert.ok(updates.findIndex(update => update.part === 'mobs') > updates.findLastIndex(update => update.part === 'game' && update.phase !== 'done'), 'the game, then its mobs');
+  // Connected again, the release the store has is not read again.
+  const again = await service.connect({type: 'download', what: 'client'});
+  assert.deepEqual([again.mobs.connected, again.mobs.added, again.mobs.pack.id], [true, false, result.mobs.pack.id]);
+  assert.equal((await service.connect({type: 'download', what: 'client'}, {mobs: false})).mobs, undefined);
+
+  // Without GitHub the game is added all the same.
+  const offline = testPlatform();
+  const other = createGameArtService({platform: offline.platform, runJob: inPlace()});
+  const kept = await other.connect({type: 'download', what: 'client'});
+  assert.deepEqual({connected: kept.mobs.connected, code: kept.mobs.error.code, cause: kept.mobs.error.cause, key: kept.mobs.error.messageKey},
+    {connected: false, code: 'mobs-missing', cause: 'failed', key: 'errors.gameArt.theMobsCouldNotBeAdded'});
+  assert.match(kept.mobs.error.message, /was added, but its mobs were not: Could not reach api\.github\.com\. Connect the game again/);
+  assert.deepEqual((await other.status()).packs.map(pack => pack.kind), ['game']);
+  assert.equal((await other.status()).mobs.connected, false);
+
+  // Stopped while the mobs are read: the game, already whole, stays.
+  const controller = new AbortController();
+  const slow = testPlatform({download: async (request, {signal}) => {
+    if (request.what === 'shapes') { controller.abort(); signal.throwIfAborted(); }
+    return {bytes: GAME.slice().buffer, size: GAME.length, sha256: sha256(GAME), version: 'test-1'};
+  }});
+  const third = createGameArtService({platform: slow.platform, runJob: inPlace()});
+  const stopped = await third.connect({type: 'download', what: 'client'}, {signal: controller.signal});
+  assert.deepEqual([stopped.kind, stopped.mobs.connected, stopped.mobs.error.cause], ['game', false, 'cancelled']);
+  assert.deepEqual((await third.status()).packs.map(pack => pack.kind), ['game']);
+  assert.equal(third.busy, false);
+});
+
+test("the browser reads the mob shapes from the release's tree, every listing and file checked against git", async () => {
+  const repository = [{path: 'README.md', bytes: new TextEncoder().encode('made by a test')},
+    ...mobShapesFiles().map(({name, data}) => ({path: name.replace(/^pack\//, 'resource_pack/'), bytes: typeof data === 'string' ? new TextEncoder().encode(data) : data}))];
+  const services = await startGameArtServices({repository});
+  try {
+    const progress = [];
+    const result = await downloadShapes({services: services.origin, onProgress: update => progress.push(update)});
+    assert.equal(result.version, services.tag);
+    assert.ok(services.requests.every(request => ['api.github.com', 'raw.githubusercontent.com'].includes(request.host)));
+    const archive = await openZip(new Uint8Array(result.bytes));
+    const names = archive.entries.map(entry => entry.name);
+    assert.ok(names.includes('resource_pack/entity/beast.entity.json') && names.includes('resource_pack/textures/entity/beast/brown.tga'));
+    assert.ok(!names.some(name => /README|manifest|texture_set/.test(name)), 'only what the mobs need');
+    assert.equal(progress.at(-1).done, result.files);
+    // The archive is read by the shapes job as the release's own would be.
+    const {catalogue} = await extractGameArt({source: new Uint8Array(result.bytes), expect: 'shapes'}, {decode});
+    assert.deepEqual(catalogue.entries.map(entry => entry.key), ['mob/beast']);
+    assert.equal(catalogue.source.sha256, result.sha256);
+
+    assert.deepEqual(await downloadShapes({services: services.origin, have: services.tag}), {skipped: true, version: services.tag});
+    services.state.tamper = 'resource_pack/entity/beast.entity.json';
+    await assert.rejects(downloadShapes({services: services.origin}), error => error.messageKey === 'desktop.gameArtSources.errors.theDownloadDidNotMatchGitHub');
+    services.state.tamper = null;
+    services.state.githubApi = 'limited';
+    await assert.rejects(downloadShapes({services: services.origin}), error => error.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait');
+  } finally { await services.close(); }
+});
+
+// The game's own sample pack, when a developer has it unpacked (the release folder that holds `resource_pack`): the
+// files a shapes download reads, packed as the browser packs them, connected through the service, and every mob taken
+// out as a character in its default look and in each look one choice gives. About a minute: it decodes some 600 of
+// the game's pictures and makes some 500 looks.
+const SAMPLES = process.env.STYK_GAME_ART_SAMPLES;
+test("the game's sample pack through the service: every mob in every look (STYK_GAME_ART_SAMPLES)", {skip: SAMPLES ? false : 'STYK_GAME_ART_SAMPLES is not set: the path of an unpacked Mojang/bedrock-samples release'}, async () => {
+  const root = path.join(SAMPLES, 'resource_pack'), files = [];
+  const walk = (folder, keep) => {
+    for (const entry of readdirSync(path.join(root, folder), {withFileTypes: true})) {
+      const name = `${folder}/${entry.name}`;
+      if (entry.isDirectory()) walk(name, keep); else if (keep(name)) files.push({name: `resource_pack/${name}`, bytes: new Uint8Array(readFileSync(path.join(root, name)))});
+    }
+  };
+  for (const folder of ['entity', 'models', 'render_controllers', 'animations', 'animation_controllers']) walk(folder, name => name.endsWith('.json'));
+  walk('textures/entity', name => /\.(png|tga)$/.test(name));
+  const archive = storedZip(files.sort((a, b) => a.name < b.name ? -1 : 1));
+  const {store} = testPlatform();
+  const platform = {...webPlatform({store}), open: async () => ({data: archive, size: archive.length, origin: 'download', expect: 'shapes', version: 'samples'})};
+  const readGamePicture = async (bytes, name) => /\.tga$/i.test(name) ? decodeTGA(bytes) : decodeGamePNG(bytes);
+  const runJob = async (job, {signal, onProgress}) => {
+    const {catalogue, pictures, shapes} = await extractGameArt(job, {decode: readGamePicture, signal, onProgress});
+    return {catalogue, pictures: [...pictures].map(([sha, bytes]) => ({sha256: sha, bytes})), shapes: [...shapes].map(([id, model]) => ({id, model}))};
+  };
+  const service = createGameArtService({platform, runJob, decodePicture: decode});
+  const pack = await service.connect({type: 'download', what: 'shapes'});
+  const mobs = (await service.catalogue()).entries.filter(entry => entry.kind === 'mob');
+  assert.equal(mobs.length, pack.counts.shapes / 2);
+  assert.ok(mobs.length >= 90, `${mobs.length} mobs`);
+  let looks = 0;
+  const characters = new Map();
+  for (const entry of mobs) {
+    const plain = await service.character(entry);
+    characters.set(entry.id, plain);
+    assert.ok(plain.model.parts.some(part => part.cubes.length) && plain.picture.width > 0, entry.key);
+    for (const choice of service.looks(entry)) for (const option of choice.options) {
+      if (option.value === choice.default) continue;
+      const made = await service.character(entry, {...choice.requires, [choice.id]: option.value});
+      assert.ok(made.model.parts.length && made.picture.width > 0, `${entry.key} ${choice.id}=${option.value}`);
+      looks++;
+    }
+  }
+  assert.ok(looks > 400, `${looks} looks`);
+  // The fixes the trial asked for: the dragon assembled, the cat's tail joined, the tropical fish coloured.
+  assert.ok(characters.get('ender_dragon').model.parts.some(part => part.id === 'neck5'));
+  assert.ok(characters.get('cat').model.parts.find(part => part.id === 'tail1').cubes[0].rotation);
+  const fish = await decode(characters.get('tropicalfish').picture.bytes);
+  let red = 0, blue = 0;
+  for (let i = 0; i < fish.data.length; i += 4) if (fish.data[i + 3]) { red += fish.data[i]; blue += fish.data[i + 2]; }
+  assert.ok(red > blue * 1.5, 'an orange fish, not an undyed white one');
 });

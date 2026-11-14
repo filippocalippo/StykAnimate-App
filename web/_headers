@@ -4,12 +4,13 @@
 #
 # This is the policy the built index.html declares in its own <meta> tag, plus the
 # directives a meta tag cannot carry (frame-ancestors, form-action). Its
-# connect-src adds the game's two download hosts for game art (docs/GAME-ART.md);
-# the build widens the page's tag to match (scripts/build-web.mjs). script-src
+# connect-src adds the game's two download hosts for game art and GitHub's API and
+# raw files for the mob shapes (docs/GAME-ART.md); the build widens the page's tag
+# to match (scripts/build-web.mjs). script-src
 # 'wasm-unsafe-eval' lets WebAssembly compile without permitting eval(); the
 # style-src 'unsafe-inline' is for the editor's inline style attributes.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://piston-meta.mojang.com https://piston-data.mojang.com; worker-src 'self' blob:; media-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://piston-meta.mojang.com https://piston-data.mojang.com https://api.github.com https://raw.githubusercontent.com; worker-src 'self' blob:; media-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()

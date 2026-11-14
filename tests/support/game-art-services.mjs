@@ -27,6 +27,39 @@ export function madeSkin(height = 64) {
   return Buffer.from(encodeRGBAPNG(pixels, 64, height));
 }
 
+/** A repository's files as git keeps them: every tree by its hash, each listing in git's order (a tree compares as its
+ * name and a slash), so a test can serve the API's tree listings and raw files of one tag with real git hashes. */
+export function gitRepository(files) {
+  const objects = new Map(), root = { entries: new Map() };
+  for (const { path, bytes } of files) {
+    const parts = path.split('/');
+    let dir = root;
+    for (const part of parts.slice(0, -1)) { if (!dir.entries.has(part)) dir.entries.set(part, { entries: new Map() }); dir = dir.entries.get(part); }
+    dir.entries.set(parts.at(-1), { bytes: Buffer.from(bytes) });
+  }
+  const hash = (kind, content) => sha('sha1', Buffer.concat([Buffer.from(`${kind} ${content.length}\0`), content]));
+  const write = dir => {
+    const listed = [...dir.entries].map(([name, node]) => node.entries ? { name, mode: '040000', type: 'tree', ...write(node) } : { name, mode: '100644', type: 'blob', sha: hash('blob', node.bytes), size: node.bytes.length });
+    listed.sort((a, b) => Buffer.compare(Buffer.from(a.type === 'tree' ? `${a.name}/` : a.name), Buffer.from(b.type === 'tree' ? `${b.name}/` : b.name)));
+    const content = Buffer.concat(listed.flatMap(entry => [Buffer.from(`${entry.mode.replace(/^0+/, '')} ${entry.name}\0`), Buffer.from(entry.sha, 'hex')]));
+    const treeSha = hash('tree', content);
+    objects.set(treeSha, listed);
+    return { sha: treeSha };
+  };
+  const top = write(root).sha;
+  /** The API's listing of a tree: its direct entries, or with `recursive` every entry below it, parents first. */
+  const listing = (treeSha, recursive) => {
+    const out = [];
+    const walk = (sha, prefix) => { for (const entry of objects.get(sha)) {
+      out.push({ path: prefix + entry.name, mode: entry.mode, type: entry.type, sha: entry.sha, ...(entry.type === 'blob' ? { size: entry.size } : {}) });
+      if (recursive && entry.type === 'tree') walk(entry.sha, `${prefix}${entry.name}/`);
+    } };
+    walk(treeSha, '');
+    return out;
+  };
+  return { root: top, has: treeSha => objects.has(treeSha), listing, file: path => files.find(item => item.path === path)?.bytes ?? null };
+}
+
 const PLAYER_ID = '0123456789abcdef0123456789abcdef';
 const SLIM_ID = 'fedcba9876543210fedcba9876543210';
 const SKIN_HASH = 'a'.repeat(64), SLIM_HASH = 'b'.repeat(64);
@@ -38,10 +71,11 @@ const SKIN_HASH = 'a'.repeat(64), SLIM_HASH = 'b'.repeat(64);
  * archive instead of made-up ones (a test's own archive, to unpack what it downloads). As on the real hosts, a page
  * may read every answer except GitHub's release download, so a browser test can download from the stand-in too.
  */
-export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize = 200 * 1024, client: clientBytes = null } = {}) {
-  const client = clientBytes ? Buffer.from(clientBytes) : madeBytes(clientSize, 7), shapes = madeBytes(shapesSize, 11), other = madeBytes(client.length, 13);
+export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize = 200 * 1024, client: clientBytes = null, shapes: shapesBytes = null, repository: repositoryFiles = null } = {}) {
+  const repository = repositoryFiles ? gitRepository(repositoryFiles) : null;
+  const client = clientBytes ? Buffer.from(clientBytes) : madeBytes(clientSize, 7), shapes = shapesBytes ? Buffer.from(shapesBytes) : madeBytes(shapesSize, 11), other = madeBytes(client.length, 13);
   const skin = madeSkin(64), slimSkin = madeSkin(64);
-  const tag = 'v9.8.7.6', assetName = `bedrock-samples-${tag}-min.zip`;
+  const tag = 'v9.8.7.6', assetName = `bedrock-samples-${tag}-full.zip`;
   const description = (id, bytes, sha1 = sha('sha1', bytes)) => Buffer.from(JSON.stringify({
     id, type: 'release', mainClass: 'net.minecraft.client.main.Main', releaseTime: '2030-01-02T03:04:05+00:00',
     downloads: { client: { sha1, size: bytes.length, url: `https://piston-data.mojang.com/v1/objects/${sha1}/client.jar` } },
@@ -59,7 +93,7 @@ export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize
     { id: '9.0-elsewhere', type: 'release', url: 'https://example.com/9.0.json', sha1: 'c'.repeat(40) },
   ] }));
 
-  const state = { clientMode: 'ok', githubApi: 'ok', shapesRedirect: null, profiles: 'ok', dropped: false };
+  const state = { clientMode: 'ok', githubApi: 'ok', shapesRedirect: null, profiles: 'ok', dropped: false, tamper: null };
   const requests = [], sockets = new Set();
   const send = (response, status, body, headers = {}) => response.writeHead(status, { 'content-length': body.length, ...headers }).end(body);
   const json = (response, value) => send(response, 200, Buffer.from(JSON.stringify(value)), { 'content-type': 'application/json' });
@@ -94,10 +128,23 @@ export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize
         return response.end(body);
       }
     }
+    if (host === 'api.github.com' && state.githubApi === 'limited')
+      return send(response, 403, Buffer.from('{"message":"API rate limit exceeded"}'), { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.ceil(Date.now() / 1000) + 600) });
+    // The tree of the release tag and its raw files, as GitHub's API and raw host serve them (with `repository`).
+    const tree = /^\/repos\/Mojang\/bedrock-samples\/git\/trees\/([^/]+)$/.exec(route)?.[1];
+    if (host === 'api.github.com' && repository && tree) {
+      const ref = decodeURIComponent(tree), treeSha = ref === tag ? repository.root : ref;
+      if (!repository.has(treeSha)) return send(response, 404, Buffer.from('{"message":"Not Found"}'));
+      // A tag answers with the commit it names, as GitHub's does; a tree with its own name.
+      return json(response, { sha: ref === tag ? 'c'.repeat(40) : treeSha, tree: repository.listing(treeSha, url.searchParams.get('recursive') === '1'), truncated: false });
+    }
+    if (host === 'raw.githubusercontent.com' && repository && route.startsWith(`/Mojang/bedrock-samples/${tag}/`)) {
+      const path = decodeURIComponent(route.slice(`/Mojang/bedrock-samples/${tag}/`.length)), bytes = repository.file(path);
+      if (bytes) return send(response, 200, path === state.tamper ? Buffer.concat([Buffer.from(bytes), Buffer.from(' ')]).subarray(1) : Buffer.from(bytes));
+    }
     if (host === 'api.github.com' && route === '/repos/Mojang/bedrock-samples/releases/latest') {
-      if (state.githubApi === 'limited') return send(response, 403, Buffer.from('{"message":"API rate limit exceeded"}'));
       return json(response, { tag_name: tag, assets: [
-        { name: `bedrock-samples-${tag}-full.zip`, size: 9e8, digest: `sha256:${'d'.repeat(64)}` },
+        { name: `bedrock-samples-${tag}-min.zip`, size: 1e6, digest: `sha256:${'d'.repeat(64)}` },
         { name: assetName, size: shapes.length, digest: `sha256:${sha('sha256', shapes)}` },
       ] });
     }

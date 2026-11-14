@@ -3,9 +3,9 @@ import {gameArtError} from './catalog.mjs';
 
 const CANCEL_GRACE_MS = 2000;
 
-/** Whether a job reads mob shapes: false until the shapes reader joins extract.mjs (`READ_SHAPES`); the service
- * offers the shapes download only when it is true. */
-export const readsShapes = false;
+/** Whether a job reads mob shapes (`READ_SHAPES` in extract.mjs is joined); the service offers the shapes download
+ * only when it is true. */
+export const readsShapes = true;
 
 /** Runs one game-art job in a new worker, which ends with the job (docs/GAME-ART.md). Resolves to
  * `{catalogue, pictures: [{sha256, bytes: ArrayBuffer}], shapes: [{id, model}]}`; rejects with the job's error (its

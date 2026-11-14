@@ -1481,5 +1481,8 @@ export default Object.freeze({
   "errors.blocks.theAreaToFillIsTooLarge": "The area to fill is larger than {cells} blocks. Fill a closed area, or draw a box.",
   "errors.blocks.chooseABlockToPlace": "Choose a block to place.",
   "errors.blocks.chooseABlockToReplace": "Choose a block to replace. Empty cells cannot be replaced.",
-  "errors.blocks.invalidBlockEdit": "This block edit is not valid."
+  "errors.blocks.invalidBlockEdit": "This block edit is not valid.",
+  "errors.gameArt.thisIsNotACharacter": "This is not a character.",
+  "errors.gameArt.theMobsCouldNotBeAdded": "The game art was added, but its mobs were not: {cause} Connect the game again to add them.",
+  "errors.gameArt.theGameArtStoppedUnexpectedly": "Something unexpected stopped the game art from being read."
 });

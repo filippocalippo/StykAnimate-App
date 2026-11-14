@@ -4,9 +4,9 @@ Blocks ([BLOCKS.md](BLOCKS.md)) draws with the pictures of the game a person own
 it reads them on the person's computer from the game's own files or from a resource pack they choose, and turns
 them into a **catalogue** and a set of plain PNG pictures, kept in a store outside every project. This page is the
 contract for all of it: the reading (a worker: bytes in, catalogue and pictures out), the service the interface
-talks to ([The service](#the-service)), and where the art comes from and is kept on the desktop
-([Desktop](#desktop)) and in the browser ([Browser](#browser)). How the Library shows it and the settings are later
-parts (the end of this page).
+talks to ([The service](#the-service)), the characters it makes from mobs and skins ([Characters](#characters)),
+and where the art comes from and is kept on the desktop ([Desktop](#desktop)) and in the browser
+([Browser](#browser)). How the Library shows it and the settings are later parts (the end of this page).
 
 ## Sources and what is read from each
 
@@ -45,9 +45,21 @@ pictures (a path, a list of paths of which the first is used, an object with a p
 `blocks.json` (when present) says which a block shows on which side, and `textures/flipbook_textures.json`
 animates them (`ticks_per_frame`, `frames`, `blend_frames`). JSON with comments and trailing commas is read.
 Pictures are PNG or TGA. Ids that the editions name differently are mapped onto the Java Edition's keys
-(`grass` is `block/grass_block`, `apple_golden` is `item/golden_apple`), so one pack can stand in for another by
-key. Bedrock packs carry ready-coloured pictures beside grey ones, so a picture is marked tinted only when it is
-grey and its block is one the game colours.
+(`grass` is `block/grass_block`, `apple_golden` is `item/golden_apple`, `bed_white` is `item/white_bed`, `silver` is
+`light_gray`), so one pack can stand in for another by key. An item record that names one picture per data value
+(`sword`: wooden to netherite) is one item per picture, each named by its file. An old block id that stands for a
+family by data value (`planks`, `wool`, `log`) is left out when two or more members named after it (`oak_planks`,
+`spruce_planks`) show its pictures (`skipped.family`). Bedrock packs carry ready-coloured pictures beside grey
+ones, so a picture is marked tinted only when it is grey and its block is one the game colours.
+
+Checked on 2026-11-14 against Mojang's own Bedrock resource pack (the `resource_pack` of `bedrock-samples`
+v1.26.60.5, read from the release archive): 1,300 blocks, 790 items, all 17 interface sprites (so the sprite names
+below are the game's), the 10 crack pictures, 33 animated and 17 tinted entries, no damaged or unreadable file, in
+31 to 37 s in Node with a JavaScript PNG decoder. Two faults were found and fixed: 287 items were missing (a
+record of several pictures gave only its first: every sword but the wooden one, every filled bucket, every bed
+colour), and 17 family ids were listed beside their members with their first member's picture. Left as they are:
+`log2` and `leaves2` (families of one member each), and some 90 ids of the Bedrock Edition only (`border_block`,
+`camera`, `chalkboard`), which keep their own keys and land in the last category of their kind.
 
 ## The catalogue
 
@@ -55,14 +67,14 @@ One object per job, JSON-safe:
 
 ```
 {version: 1,
- source: {edition: 'java'|'bedrock', kind: 'game'|'pack'|'shapes', version?, packFormat?, name?, base?, bytes, entries, sha256},
+ source: {edition: 'java'|'bedrock', kind: 'game'|'pack'|'shapes', version?, packFormat?, name?, base?, reader?, bytes, entries, sha256},
  tints: {grass: '#rrggbb', foliage: '#rrggbb', water: '#rrggbb'},
- counts: {block, item, ui, effect, animated, tinted, approximate, guessed, pictures, pictureBytes},
- entries: [Entry, …],             // blocks, then items, sprites, effects; each by category, then name
+ counts: {block, item, ui, effect, mob?, animated, tinted, approximate, guessed, pictures, pictureBytes},
+ entries: [Entry, …],             // blocks, then items, sprites, effects, mobs; each by category, then name
  atlas: {picture, cell: 16, columns: 64, rows, width, height, count} | null,
- shapes?: [id, …],                // a shapes job: the mob shapes the pack keeps as geo/<id>.json
+ shapes?: [id, …],                // a shapes job: the default box model of each mob, kept as geo/<id>.json
  unplaced: [key, …],              // entries no category rule placed (given the last category of their kind)
- skipped: {noPicture, damaged, tooLarge, unchanged, unreadable, unsafeNames},
+ skipped: {noPicture, damaged, tooLarge, unchanged, family?, unreadable, unsafeNames},
  problems: [{kind: 'damaged'|'too-large'|'unreadable', path}, …],
  timings: {extract_ms}}
 ```
@@ -82,6 +94,12 @@ An **entry**:
  atlas?: <cell index>}                         // blocks and items
 ```
 
+A **mob** entry (a shapes job, [Characters](#characters)) has the same `key`, `kind: 'mob'`, `id`, `name`, `category`,
+`picture` (its default look's one composed texture), `width`, `height`, `transparency` and `mean`, and:
+`shape` (its default look's box model, `geo/<shape>.json`), `looks` (what its other looks are made from,
+`geo/<looks>.json`) and `choices`, the looks a person can pick (`{id, name, kind: 'toggle'|'list'|'colour',
+default, options: [{value, name?, color?}], requires?}`).
+
 - `source.sha256` is the SHA-256 of the whole archive the job read, taken in the worker where its bytes pass (with
   Web Crypto on an archive read whole, in slices by `src/game-art/sha256.mjs` on a larger one). The store records it
   as the pack's `sourceHash`, and the service checks it against the hash the desktop's main process took.
@@ -90,7 +108,9 @@ An **entry**:
 - `name` is made from the id (`diamond_sword` → `Diamond Sword`). `category` comes from a rule table on the
   words of the id (`src/game-art/catalog.mjs`), written for this app: the game's files carry no categories.
   Blocks: Building, Natural, Wood, Stone, Ores, Plants, Coloured, Light, Redstone, Liquids. Items: Tools,
-  Weapons, Food, Materials, Other (a block in the hand, a flower or a door, is Other).
+  Weapons, Food, Materials, Other (a block in the hand, a flower or a door, is Other). Mobs: Animals, Monsters,
+  Villagers (and the mobs of their shape: illagers, the witch), Water, Other (golems, the allay); every mob of
+  release v1.26.60.5 is placed by a rule.
 - `tint` without `baked` means the picture is grey and is multiplied by `color` when drawn; with `baked`, several
   layers were composed and the colour is already in the picture.
 - The **atlas** holds every block and item at 16 pixels, in catalogue order (cell `i` at column `i % columns`, row
@@ -123,7 +143,7 @@ check what it is given.
 A job with no `base` may be given one later: `runGameArtJob(job, {base})` takes an async function that the worker
 asks (`{type: 'need-base'}`, answered with `{type: 'base', base}`) only when the source turns out to be a Java
 resource pack, so the game is read only when it is needed. The worker posts `{type: 'progress', phase, done, total}` (phases
-`reading`, `blocks`, `items`, `interface`, `atlas`, `done`; at most every 50 ms), then either
+`reading`, `blocks`, `items`, `interface`, `atlas`, `shapes`, `done`; at most every 50 ms), then either
 `{type: 'result', catalogue, pictures: [{sha256, bytes}], shapes: [{id, model}]}`, the bytes transferred, or
 `{type: 'error', code, message, messageKey, messageParams}`. `{type: 'cancel'}` stops it; the client also ends a
 worker that has not stopped two seconds after a cancel.
@@ -131,14 +151,21 @@ worker that has not stopped two seconds after a cancel.
 **Failures** carry a code and a message key: `not-a-game-archive` (not a ZIP, no block or item pictures, or a pack
 where the game was expected), `not-a-resource-pack`, `not-a-shapes-archive`, `too-large` (a budget ran out),
 `cancelled`, and `failed` for anything unexpected. The service adds `busy`, `source-changed`, `no-room`,
-`not-in-this-build` and `unknown-source` ([The service](#the-service)). A single damaged picture or file does not fail
+`not-in-this-build`, `unknown-source`, `not-a-character` and `mobs-missing` ([The service](#the-service)). A single damaged picture or file does not fail
 the job: it is skipped and listed in `problems`.
 
-**Mob shapes** join a job in one place: `READ_SHAPES` in `src/game-art/extract.mjs`, a reader that a job expecting
-`shapes` calls with the opened archive and that returns `{shapes: [{id, model}], entries?}`. Until the shapes
-reader (`src/game-art/shapes.mjs`) is joined there, it is `null`, a shapes job fails with `not-a-shapes-archive`,
-and `readsShapes` in `extract-client.mjs` is false, so the service does not offer the shapes download. Joining it
-is setting those two.
+**Mobs in a job.** A job expecting `shapes` reads the archive with `READ_SHAPES` in `src/game-art/extract.mjs`,
+which is `readMobArchive` (`src/game-art/mobs.mjs`); `readsShapes` in `extract-client.mjs` says the build reads
+them, so the service offers the shapes download. The reader finds the folder that holds client entity files and
+models (`resource_pack/` in the game's release), reads every JSON file of `entity/`, `models/`,
+`render_controllers/`, `animations/` and `animation_controllers/`, lists the mobs (Shapes, below) and, for each,
+decodes the pictures its entity file names (kept while mobs need them, at most 48 MB decoded), makes its default
+look, and returns: its catalogue entry, its default look's box model (`shapes`, kept as `geo/<id>.json` and listed
+in `catalogue.shapes`), what its other looks are made from (`looks`, kept as `geo/<id>.looks.json`, not listed),
+and every picture it can wear plus its default look's composed picture, each once, in the job's pictures. A mob
+whose look cannot be made is skipped and listed in `problems`; an archive with no mob fails with
+`not-a-shapes-archive`. The catalogue's `source.reader` is the reader's version (`MOBS_READER`), so a store read by an
+older one is read again with the next connection. Tests pass a reader of their own as `context.readShapes`.
 
 ## Limits
 
@@ -172,26 +199,30 @@ category rule. 87 blocks are approximate (heads, chests, beds, banners, shulker 
 
 `src/game-art/service.mjs` is the interface's one door to game art, the same on the desktop and in the browser: it
 **connects** a source (reads it, unpacks it on the worker, writes the pack into the store, with progress,
-cancellation and clear failures), **lists** what is connected, and **gives** catalogues, pictures and shapes to
-whoever shows or places them. `gameArtService()` is the app's one service: on the desktop's bridge when the page has
+cancellation and clear failures; the game and its mobs with one consent), **lists** what is connected, **gives**
+catalogues, pictures and shapes to whoever shows or places them, and **makes characters** of mobs and skins
+([Characters](#characters)). `gameArtService()` is the app's one service: on the desktop's bridge when the page has
 one, on the browser's store otherwise. Both platforms (`src/game-art/platforms.mjs`) are objects of one shape (a
 store, what the build can do, the installed versions, `open(source)` for a source's bytes), so the service has no
-branch beyond that choice; `createGameArtService({platform, runJob})` makes one for a test.
+branch beyond that choice; `createGameArtService({platform, runJob, decodePicture})` makes one for a test.
 
 | Call | Answer |
 | --- | --- |
-| `status()` | `{platform, packs, bytes, limits: {total, pack}, can, busy}`: the packs in priority order, first wins, each `{id, kind, origin, label, version, sourceHash, bytes, counts, created}`; `can` is `{installed, download: {client, shapes}, skinByName, reveal, shapes}` |
+| `status()` | `{platform, packs, bytes, limits: {total, pack}, can, mobs, busy}`: the packs in priority order, first wins, each `{id, kind, origin, label, version, sourceHash, bytes, counts, created}`; `can` is `{installed, download: {client, shapes}, skinByName, reveal, shapes}`; `mobs` is `{connected, pack, version, count, current}` (`current`: read by this version of the app) |
 | `sources()` | what a person can choose now: `{type: 'installed', version, versionType, size, released}` for each installed version, `{type: 'download', what: 'client'\|'shapes'}`, `{type: 'file', accept}` |
-| `connect(source, {onProgress, signal, base})` | the new pack, or null when the person closed the desktop's file dialog |
+| `connect(source, {onProgress, signal, base, mobs})` | the new pack, or null when the person closed the desktop's file dialog; for the game, with `mobs: {connected, pack, added, error?}` ([One consent](#one-consent)) |
 | `cancel()` | stops the connection that is running |
 | `catalogue()` | the merged view: `{packs: [{id, kind, label, version, atlas, tints}], entries, get(key), shapes}` |
 | `picture(entry, {as, top})` | a picture's PNG bytes, or with `{as: 'bitmap'}` a new `ImageBitmap` the caller closes; `top` for the entry's top picture |
 | `atlas(packId, {as})` | `{description, bitmap}`, decoded once and shared while the pack is in the store (not to be closed), or `{description, bytes}` |
 | `shapes()`, `shape(entry)` | the merged shapes `[{id, pack}]`, and one shape's model |
+| `looks(entry)` | a mob's choices of look, from its catalogue entry ([Characters](#characters)) |
+| `character(entry, look?)` | a mob as `{model, picture: {bytes, sha256, width, height}, name, source}` |
+| `playerCharacter(skin \| 'default', {arms?})` | a player from a skin file's bytes, or from the app's own plain skin, as `character` answers |
 | `setOrder(ids)`, `remove(id)` | the new order; the packs left |
 | `skinByName(name)` | desktop: `{name, slim, width, height, bytes}` ([A skin by player name](#a-skin-by-player-name)) |
 | `reveal()` | desktop: the store's folder in the file manager (`revealGameArt`) |
-| `on(type, listener)` | `progress` `{phase, done, total}`, `connected` `{pack}`, `removed` `{id}`, `order` `{order}`, and `changed` after each of those or when another tab changed the store; returns a function that stops listening |
+| `on(type, listener)` | `progress` `{phase, done, total, part, fraction}`, `connected` `{pack}`, `removed` `{id}`, `order` `{order}`, and `changed` after each of those or when another tab changed the store; returns a function that stops listening |
 
 **A source** is `{type: 'installed', version}`, `{type: 'download', what: 'client', version?}` (the latest release
 when no version is named), `{type: 'download', what: 'shapes'}`, or `{type: 'file', file?}`: a `File` the page has
@@ -210,11 +241,30 @@ when no version is named), `{type: 'download', what: 'shapes'}`, or `{type: 'fil
    its `version` the game's version or the release tag.
 4. What is to be written is counted first: the store is asked for the room (`prepare`; the browser compares it with
    its storage estimate) and the pack's limits are checked before a byte is written. Pictures and shapes are written
-   four at a time, the catalogue last, then the write is finished. A failure or a cancellation anywhere cancels the
-   write, so the store is as it was.
+   in batches of up to 64 files or 4 MB (`writePackEntries`: one bridge call each on the desktop, where a call per
+   file took about a second of a game's connection), four batches at a time, the catalogue last, then the write is
+   finished. A failure or a cancellation anywhere cancels the write, so the store is as it was.
 
 The progress phases are `source` (with `download: true` while downloading), `base`, the worker's `reading`,
-`blocks`, `items`, `interface`, `atlas` and `shapes`, then `storing` and `done`.
+`blocks`, `items`, `interface`, `atlas` and `shapes`, then `storing` and `done`. Each event also says which
+`part` of the connection it belongs to (`game` or `mobs`) and `fraction`, the whole connection's progress from 0
+to 1, which never goes back: a dialog shows one bar.
+
+**One consent.** Connecting the game, on a platform that can get the mob shapes (`status().can.shapes`), gets
+both in one connection: the game (installed, downloaded, or a picked version archive that turns out to be the game),
+then the shapes download, read and stored as a pack of its own (`kind: 'shapes'`, newest on top, so it lists above
+the game). `connect(source, {mobs: false})` leaves them out; a resource pack does not bring them. The bar gives the
+game 15 % of its length when it is read from the disk and 40 % when it is downloaded, and the mobs the rest.
+
+- The answer is the game's pack with `mobs: {connected, pack, added, error?}`. When the store already has the
+  latest shapes release read by this version of the app, nothing is downloaded again (`added: false`; on the
+  desktop the read the bridge began is ended at once).
+- A failure in the mobs part keeps the game, which is whole, and answers `mobs.error`: `{code: 'mobs-missing',
+  cause, message, messageKey, messageParams}`, the message "The game art was added, but its mobs were not: <the
+  cause> Connect the game again to add them." A stop while the mobs are read is answered the same way, with the
+  cause `cancelled`; a stop before the game is stored rejects with `cancelled` as before. `connected` is emitted
+  for each pack added.
+- `connect({type: 'download', what: 'shapes'})` adds the mobs alone (a retry).
 
 **One at a time.** A second `connect` while one runs is refused with `busy` ("Game art is already being added. Wait
 for it to finish."). Cancelling (the `signal`, or `cancel()`) stops the connection wherever it is: the source read
@@ -239,8 +289,55 @@ order needs no read; a removed pack's go. **Pictures** are read by pack and SHA-
 bitmap is decoded once and dropped with the pack.
 
 **Shapes** are written where the service writes a job's files (`shapeFiles` in `service.mjs`): each shape a job
-returns becomes `geo/<id>.json` in its pack, the catalogue lists the ids, and `shapes()` merges them by id, the
-first pack winning. `tests/game-art-service.test.mjs` passes a job a made-up shape through that seam.
+returns becomes `geo/<id>.json` in its pack (the mobs' looks files too), the catalogue lists the box models' ids,
+and `shapes()` merges them by id, the first pack winning.
+
+## Characters
+
+A character is what a figure is built from: a box model (docs/BLOCKS.md, `_stykBox`) and **one picture** that every
+box of it reads. The service makes one from a mob in any look, or from a player's skin with no game art connected.
+
+**What is stored at connect time, and what is made when a look is picked.** A mob can be drawn in some 230 looks
+one choice at a time (the 90 mobs of release v1.26.60.5) and in many more when choices combine (a villager's biome,
+profession and level), so looks are not stored ahead. The store keeps, per mob: its default look's box model and
+composed picture (read as they are, so the Library's card and the default character need no work), its looks
+file, and each picture it can wear, once (`readMobArchive`). For the whole release that is 1.7 MB: 576 pictures
+(0.72 MB), the default models (0.15 MB), the looks files (0.81 MB) and a 54 KB catalogue. Any other look is made in
+the page when it is picked (`makeLook` in `mobs.mjs`): the looks file is parsed (kept for the last 16 mobs), the
+look resolved by the same code as at connect time, its few layer pictures read and decoded, composed with their
+tints, encoded as a PNG and named by its SHA-256. In Chrome that took 25 ms for a mob's first look in the browser
+test. The last 16 characters made are kept (at most 4 MB of pictures), and dropped with their pack.
+
+- `looks(entry)` lists a mob's choices from its catalogue entry, without opening a file: `{id, name, kind, default,
+  options: [{value, name?, color?}], requires?}`. `kind` is `toggle` (a baby, saddled, tamed), `list` (a coat, a
+  profession; each option named after the picture it picks) or `colour` (a tint, below). `requires` names what must
+  be chosen for a choice to show (a collar needs `{"query.is_tamed": 1}`).
+- `character(entry, look?)`: `entry` is a merged catalogue entry of kind `mob` (anything else fails with
+  `not-a-character`); `look` maps choice ids to values, absent ones taking their defaults, unknown ones ignored.
+  The answer is `{model, picture: {bytes, sha256, width, height}, name, source}`. `source` is what a figure records:
+  `{pack, key, look, sha256}`, `look` holding only what differs from the defaults, keys in order, so the same look
+  is always the same record. The model is the caller's own copy; the picture's bytes are shared and not to be
+  changed.
+- `playerCharacter(skin, {arms})`: `skin` is a skin file's bytes (a PNG; `readSkin` checks it, and refuses what is
+  not a skin with its message) or `'default'`, the app's own plain skin (`defaultSkin` in `skins.mjs`, made pixel by
+  pixel: short dark hair, two eyes, a muted shirt, trousers and shoes; nothing of the game). Its arms are what the
+  skin shows unless `arms` says otherwise; the model is `playerShape`. `source` is `{kind: 'own-skin', sha256}`,
+  with `default: true` for the app's skin.
+
+**Tints.** The game multiplies a colour into some layers in its materials, which no pack file describes; the app's
+own table (`TINT_RULES` in `shapes-catalogue.mjs`) says where. Each such colour is a choice of kind `colour`, with
+the sixteen dye colours (and, for leather, its undyed brown) as options; any `#rrggbb` is accepted too.
+
+| Choice | Mobs | Layer | Default |
+| --- | --- | --- | --- |
+| `tint.wool` Wool colour | the sheep | where its alpha mask marks wool | white |
+| `tint.collar` Collar colour | the wolf and the cat, tamed | where its alpha mask marks the collar | red |
+| `tint.leather` Leather colour | a mob with a picture named for leather (a horse's armour) | where the mask marks leather | undyed |
+| `tint.body`, `tint.pattern` Body and Pattern colour | the tropical fish | its first and second layer, wholly | orange, white |
+
+A masked layer keeps an alpha of 255 where the colour goes and 16 or less where it does not: only the first is
+multiplied, then the layer is drawn opaque as before. This fixes the looks the trial found wrong for want of tints:
+the four tropical fish looks (almost white before), leather horse armour, collars and dyed wool.
 
 ## Browser
 
@@ -285,23 +382,43 @@ SHA-256) in the worker, and moved, not copied, to the page and on to the unpacki
 origin (`Access-Control-Allow-Origin: *`, checked on 2026-11-14), and their archives are cacheable for 14 days, so a
 pack's base downloaded again usually comes from the browser's cache.
 
+**The mob shapes** come another way. GitHub serves release files from `release-assets.githubusercontent.com`, which
+sends no `Access-Control-Allow-Origin`, so no page may read the release archive; `api.github.com` and
+`raw.githubusercontent.com` answer any origin (checked on 2026-11-14). So the browser reads the files of the
+release's tagged tree (`downloadShapes` in `src/game-art/web-shapes.mjs`, in the download worker):
+
+| What | From | Checked against |
+| --- | --- | --- |
+| Which release is latest | `api.github.com/repos/Mojang/bedrock-samples/releases/latest` (at most 512 KiB); the pinned release when it cannot say | |
+| The tree of the release, folder by folder | `api.github.com/repos/Mojang/bedrock-samples/git/trees/<tag or tree>` (about ten listings, each at most 8 MiB) | each listing rebuilt as git's tree object and hashed: the root against the tree recorded for the pinned release (`PINNED_SHAPES_TREE`), every folder against the hash its parent lists |
+| Every JSON file of `entity/`, `models/`, `render_controllers/`, `animations/`, `animation_controllers/`, then the pictures the mobs' entity files name | `raw.githubusercontent.com/Mojang/bedrock-samples/<tag>/resource_pack/<path>` (each at most 4 MiB, 4,000 files and 64 MiB in all, twelve at a time) | the size and git blob hash the listing states |
+
+The files are packed in one stored ZIP laid out as the release's own (`resource_pack/…`, in name order with fixed
+dates, so the same files are the same bytes), hashed, and handed to the unpacking worker as any download is: the
+shapes job cannot tell it from the release archive (both gave the same catalogue, byte for byte, for release
+v1.26.60.5). For that release it is 1,362 requests (10 to the API, 1,352 raw files) and a 4.0 MB archive, read in 46 s
+from Node on the development machine (HTTP/1.1; a browser's HTTP/2 shares its connections). GitHub allows 60 API
+requests an hour without signing in; a refusal for that reason says "GitHub allows only a few downloads an hour
+without signing in. Wait up to an hour, then try again." Given the release the store already has (`have`), only the
+first request is made. A release newer than the pinned one has no recorded root: its root listing is taken as
+GitHub's API gives it, and everything below it is checked against that.
+
 **Not in the browser**, answered with `not-in-this-build`: the installed game (a page cannot see the launcher's
-folder; pick the version's `.jar` instead), a skin by player name, Show in folder, and the shapes download. GitHub
-serves release files from `release-assets.githubusercontent.com`, which sends no `Access-Control-Allow-Origin`, so
-no page may read the shapes archive (checked on 2026-11-14); `api.github.com` and `raw.githubusercontent.com` do
-allow it, so reading the samples file by file would be the way if the browser is to have shapes.
+folder; pick the version's `.jar` instead), a skin by player name, and Show in folder.
 
 **The security policy** of the browser build allows exactly `connect-src 'self' https://piston-meta.mojang.com
-https://piston-data.mojang.com`, in the built page's tag and in `web/_headers` (a tag and a header both apply, so both
-must allow it). `index.html` keeps `connect-src 'self'`, which the desktop window uses: its downloads run in the main
+https://piston-data.mojang.com https://api.github.com https://raw.githubusercontent.com`, in the built page's tag and
+in `web/_headers` (a tag and a header both apply, so both must allow it). `index.html` keeps `connect-src 'self'`, which the desktop window uses: its downloads run in the main
 process. `scripts/build-web.mjs` widens the built page's tag (`markWebPolicy`), `tests/shell-contract.test.mjs`
 holds both texts, and `npm run web:verify` fails a site whose page and headers disagree or connect anywhere else.
 
 **Checks.** `tests/game-art-service.test.mjs`: the service on both platforms with jobs run in place, the browser's
 store over memory, and its download against the loopback stand-in (`tests/support/game-art-services.mjs`).
 `tests/game-art-service.browser.mjs` (`npm run test:game-art`): IndexedDB and both workers in Chrome, the game
-downloaded from the stand-in and a pack picked through a file input and read over it, a picture and the atlas read
-back, a cancelled connection, a new order, a removal, and a reload.
+downloaded from the stand-in with its mobs read from a made-up repository tree, a mob in a picked look and a player
+taken out as characters, a pack picked through a file input and read over the game, a picture and the atlas read
+back, a cancelled connection, a new order, a removal, and a reload. The stand-in serves GitHub's tree listings and
+raw files with real git hashes (`gitRepository`), and a unit test refuses a changed file and a "wait" answer.
 
 ## Desktop
 
@@ -332,13 +449,14 @@ no path crosses in either direction. A failure is an error whose message says th
 | `skinByName(name)` | `{name, slim, width, height, bytes}`: the player's skin as PNG bytes and whether the profile says slim arms |
 | `beginPackWrite({kind, origin, label, version, sourceHash})` | `{token, limits: {pack, available}}` |
 | `writePackEntry(token, name, bytes)` | `{written, bytes}`: one file of the pack (names below) |
+| `writePackEntries(token, [{name, bytes}])` | `{written, bytes}`: up to 256 files and 16 MiB in one call, each checked exactly as `writePackEntry` checks one; the first refusal is the call's answer, and the page then cancels the write |
 | `finishPackWrite(token)` | the new pack's description with its `id` |
 | `cancelPackWrite(token)` | `{cancelled}`; what the write stored is deleted |
 | `readGameArt(packId, name)` | the file's bytes |
 | `setPackOrder(ids)` / `removePack(id)` | the new status |
 | `revealGameArt()` | opens the store's folder in the file manager ("Show in folder"); the page learns no path |
 
-Three calls are beyond the list the plan named. A source must be read and stopped somehow, and the existing file
+Four calls are beyond the list the plan named; the fourth, `writePackEntries`, stores a connection's files in batches (a call per file was about a second of a connection). A source must be read and stopped somehow, and the existing file
 reads (`readFileChunk`) cannot wait for a download that is still arriving: hence `readSourceChunk` and
 `cancelSourceRead`. `revealGameArt` is what the service's `reveal()` needs to show the store without a path.
 
@@ -377,12 +495,14 @@ the person or their projects. Redirects are refused, except GitHub's one redirec
 asset host. Answers are size-bounded before and while they are read. A host that does not answer within 20
 seconds, or stops sending for 30, is given up on with a message.
 
-The shapes come from the release's small archive: 14.6 MB with every mob shape and texture, against 170 MB for
-the full archive, and one request against about a thousand raw files (193 shape files and 929 entity pictures in
-release v1.26.60.5, measured 2026-11-14). GitHub's API allows 60 requests an hour without signing in; when it
-cannot say which release is latest, the app asks for the release pinned in `game-art-sources.cjs`
-(v1.26.60.5, 14,590,018 bytes, its SHA-256 recorded there). The tag is given to the page as `version`, for the
-pack's description.
+The shapes come from the release's full archive (`bedrock-samples-<tag>-full.zip`, 169.6 MB for v1.26.60.5). The small
+one (`-min.zip`, 14.6 MB), which this page named until 2026-11-14, holds the shapes and entity files but none of the
+mobs' pictures: a mob could not be drawn from it. One verified request that continues where it broke off was kept
+over the file-by-file read the browser makes ([Browser](#browser)), which is about twice as fast here but has no
+progress through the bridge yet. GitHub's API allows 60 requests an hour without signing in; when it cannot say
+which release is latest, the app asks for the release pinned in `game-art-sources.cjs` (v1.26.60.5, 169,569,258
+bytes, its SHA-256 recorded there). The tag is given to the page as `version`, for the pack's description; when it
+is the release the store already has, the page ends the read at once ([One consent](#one-consent)).
 
 A download is written to `<store>/downloads/<kind>.part` as it arrives (one per kind) and deleted once the page has
 read it to the end. A download that broke off or was cancelled keeps what arrived: the next attempt at the same
@@ -390,8 +510,8 @@ file hashes it again and asks only for the rest (both hosts answer byte ranges).
 hash is deleted.
 
 Measured on 2026-11-14 against the real services: the 26.3 client (41,483,720 bytes) downloaded and was verified
-in 12.6 s; the shapes archive in 17.9 s; reading the installed 1.21.5 archive (29 MB) through the bridge took
-49 ms.
+in 12.6 s; the small shapes archive in 17.9 s; reading the installed 1.21.5 archive (29 MB) through the bridge took
+49 ms. The full shapes archive arrived at about 2.3 MB/s from GitHub's asset host (a 50 s sample).
 
 ### A skin by player name
 
@@ -413,7 +533,7 @@ index.json                    {"version": 1, "order": [packId, ...]}   first win
 packs/<id>/pack.json          kind, origin, label, version, sourceHash, bytes, counts, created
 packs/<id>/catalog.json       the catalogue the page wrote
 packs/<id>/t/<sha256>.png     each picture, named by its SHA-256
-packs/<id>/geo/<shape>.json   each shape
+packs/<id>/geo/<shape>.json   each shape: a mob's default box model, and what its looks are made from (<mob>.looks.json)
 staging/<token>/              a pack being written
 trash/                        a pack on its way out
 downloads/                    downloads in progress
@@ -442,12 +562,12 @@ Limits: 200 MiB a pack and 512 MiB for the whole store (pictures, shapes and cat
 pack, 32 packs, two writes at a time. A write that would pass a limit is refused with a message that names it
 ("This pack needs more than 200 MB, the limit for one pack.", "Game art is limited to 512 MB in all. Remove a pack
 to make room."); a full disk says so too. Downloads in progress are not counted: at most one client (128 MiB) and
-one shapes archive (64 MiB) exist at a time.
+one shapes archive (192 MiB) exist at a time.
 
 ### Checks
 
 - `tests/game-art-store.test.mjs`: staging, cancelling, limits, order, replacing, removal, cleaning after a crash,
-  and refusal of every name that is not the store's own.
+  refusal of every name that is not the store's own, and writing in batches.
 - `tests/game-art-sources.test.mjs`: against `tests/support/game-art-services.mjs`, a loopback stand-in for every
   host (`STYK_GAME_ART_SERVICES=http://127.0.0.1:<port>` serves `https://<host>/<path>` as `/<host>/<path>`, and
   only a loopback address is accepted): a verified download, a wrong hash, a redirect to another host, a stall,
@@ -455,21 +575,18 @@ one shapes archive (64 MiB) exist at a time.
 - `npm run test:game-art:desktop` (`scripts/smoke-game-art.mjs`): every call above in a real window against the
   stand-in, an installed game the script makes and a scratch store, and a check that the window itself still
   cannot reach the network; then one whole connection through the service: the stand-in serves a made-up client
-  archive, which is downloaded, unpacked, stored and read back.
+  archive and a made-up mob shapes archive, which are downloaded, unpacked, stored in batches and read back, and a
+  mob in a picked look and a player come out as characters.
 
 No file of the game is in any of them: the archives are bytes the tests make, and the skin is a generated picture.
 
 ## Not built yet
 
 - The Library's Blocks source, the settings, the consent text: they call the service and nothing else.
-- Reading shapes inside a connect job: the shapes reader ([Shapes](#shapes)) is built and is joined at `READ_SHAPES`
-  by a later change.
-- The shapes download in the browser: GitHub's release host lets no page read it.
 - Item tints (leather armour, potions) are not read: those items show their grey picture.
-- No real Bedrock pack was available to check against: the Bedrock reader is checked on packs the tests build,
-  and its sprite names (`textures/ui/heart`, `hunger_full`, …) and id renames are unconfirmed.
-
-<!-- The "Shapes" section of docs/GAME-ART.md, written beside it while that page was being started; join it there. -->
+- The desktop downloads the shapes' full release archive (170 MB) where the browser reads 4 MB of it file by file;
+  moving the desktop to the file-by-file read needs the bridge to report the progress of a download it assembles.
+- Mobs of a Bedrock resource pack a person picks are not read: only the shapes download brings mobs.
 
 ## Shapes
 
@@ -485,7 +602,9 @@ worker; nothing reads a file, decodes a picture or touches the network.
 | `src/game-art/shapes.mjs` | geometry files to box models: `collectGeometries`, `resolveGeometry`, `geometryToBoxModel`, `convertGeometry` |
 | `src/game-art/shapes-space.mjs` | the box model's space: rotations (`composeRotation`, `decomposeRotation`), the box layout (`boxFaceRects`) |
 | `src/game-art/shapes-molang.mjs` | the part of the game's expression language its entity files use (`evaluate`, `namesIn`) |
-| `src/game-art/shapes-catalogue.mjs` | mobs: names, choices, looks, standing pose, one picture per look (`readMobShapes`, `mobLook`, `composeLook`) |
+| `src/game-art/shapes-catalogue.mjs` | mobs: names, choices, looks, tints, standing pose, one picture per look, what a mob's looks are made from (`readMobShapes`, `mobLook`, `composeLook`, `mobLookData`, `mobFromLookData`) |
+| `src/game-art/shapes-poses.mjs` | shapes the game assembles in its code, put together by hand (`assembledShape`: the ender dragon) |
+| `src/game-art/mobs.mjs` | mobs of a shapes archive read in a job (`readMobArchive`), a look made from the store (`makeLook`), the selection a figure records (`normalLook`) |
 | `src/game-art/player-shapes.mjs` | the classic and slim player shapes (`playerShape`) |
 | `src/game-art/skins.mjs` | a skin picture checked, brought to the current layout and read for its arms (`readSkin`) |
 
@@ -545,6 +664,10 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
   A root body with legs standing below it and a head centred on its top or arms at both sides of its upper half
   (none taller than it) takes the head and arms as its children and turns about the centre of its lower face, so
   a figure bends at the waist (`rigged`). The current mobs already have a hierarchy; only older shapes need this.
+- **Joined segments.** A segment whose box hangs from its pivot, with its one child hanging a segment's length away
+  from that pivot, outside its box, in the plane it turns in (a cat's and an ocelot's tail: the game lays the first
+  segment in its code), has its boxes turned about X at its pivot until its far end meets the child (`joined`). In
+  release v1.26.60.5 this touches exactly the cat's and the ocelot's first tail segment.
 - **Standing bodies.** Some newer four-legged shapes (the trial found four) keep their body box on end, with the
   head in front of it, and the game lays it down in its own code, which no file records. A part whose unturned
   boxes are together tallest along Y, with a child's box beyond its front (beside its lower three quarters) and
@@ -572,13 +695,13 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
 - **Warnings** come with every model, one object per finding: `textureMeshes` and `polyMesh` (what the model
   cannot hold, left out per bone: only the bow, crossbow and spear items use them), `badCube`, `cubeWithoutUV`,
   `faceOutsideTexture`, `unnamedBone`, `duplicateBone`, `missingParent`, `parentLoop`, `textureSizeAssumed`,
-  `rigged`, `laidDown`.
+  `rigged`, `laidDown`, `joined`; and from a look, `assembled` and `scrollingLeftOut`.
 
 ### Mobs and their looks
 
 `readMobShapes({entities, renderControllers, animations, animationControllers, geometries})` lists the mobs of a
-pack. A mob is listed once under `mob/<id>` (the id without its namespace), from the entity file with the newest
-`min_engine_version`; an id ending in `_v2` replaces the id without it. Its `name` is made from the id as the catalogue
+pack. A mob is listed once under `mob/<id>` (the id without its namespace and without a `_v2`), from the entity file
+with the newest `min_engine_version`; an id ending in `_v2` replaces the id without it, and takes its key. Its `name` is made from the id as the catalogue
 names blocks and items ("Zombie Villager"); its `kind` is `mob` when the game gives it a spawn egg and `other` for the rest (projectiles,
 vehicles, the armour stand). The entity file names the mob's pictures and shapes; its **render controllers** say
 which it draws, through the game's expressions:
@@ -589,9 +712,14 @@ which it draws, through the game's expressions:
   the warm and cold variants). Each list option is named after the picture it picks ("Farmer", "Warm"). A value
   that draws the same as the default, or nothing (a spectator, a mob drawn in a menu), is not offered. A choice
   is `{id, name, kind: 'toggle' | 'list', default, options: [{value, name?}]}`: `default` is the value a look
-  has when nothing is chosen (a query's resting answer, or what the entity's scripts make a variable).
+  has when nothing is chosen (a query's resting answer, or what the entity's scripts make a variable). The colours
+  the game multiplies in follow as choices of kind `colour` ([Characters](#characters), Tints).
 - **A look** (`resolveLook`, `mobLook(mob, context, selection)`) evaluates the controllers with the selection,
-  every other query at rest (0, except full health, alive, on the ground), the entity's own scripts first. An array
+  every other query at rest (0, except full health, alive, on the ground, and the angle the game gives a tail:
+  `query.tail_angle` is π/5 at rest, 0.55π tamed, 1.54 angry, which stands a wolf's tail down and back), the
+  entity's own scripts first. A controller that scrolls its picture across its shape every frame (`uv_anim`: a
+  breeze's wind, a charged creeper's and the wither's glow) is left out (`scrollingLeftOut`): drawn still it reads as
+  something else. An array
   index the scripts work out from the entity's properties (a climate, which only the game's server knows) starts
   at its array's first picture. The mob is the first controller that draws a whole shape, its own
   (`Geometry.default` or the baby's) before another. Controllers over the same shape add their pictures on top,
@@ -608,8 +736,8 @@ which it draws, through the game's expressions:
   brought to the size of the largest by nearest texel. Some of the game's pictures keep a tint mask in their
   alpha instead of transparency (a sheep's wool 255 to be dyed, its skin 1 to 16; a tamed cat or wolf; dyed
   leather armour): a picture with a twentieth or more of its visible pixels at alpha 16 or less and almost none
-  between 17 and 254 is drawn opaque wherever it is not clear. Tints themselves (dyed wool, leather, a tropical
-  fish's colours) are not applied: those parts show their undyed picture.
+  between 17 and 254 is drawn opaque wherever it is not clear. Each layer is first given the tint its look chooses
+  (`mobLook` puts `tints` beside a region's layers: wholly, or only where the mask marks the dyed part).
 - **Standing pose.** The animations the mob always plays (its `animate` scripts, and the state its animation
   controllers settle in from their first, following each transition the resting state allows) are evaluated at
   their start; their **rotations** are added to the bones' (`this` is the geometry's value, so `"45 - this"`
@@ -622,6 +750,20 @@ The Molang reader understands numbers, strings, `query.*`/`q.*`, `variable.*`/`v
 wraps), `! - * / + - < <= > >= == != && || ?? ?:`, assignments, blocks and `return`. A query or function it is
 not given is 0. Sources longer than 4,096 characters or nested deeper than 64 are refused; parsed forms are kept
 in a cache of 512.
+
+### Poses written by hand
+
+The ender dragon's geometry file holds its parts, not the creature: one neck box that the game draws five times for
+the neck and twelve for the tail, a head and limbs stored as if each stood at the origin, and one wing that the game
+mirrors for the other side; each frame the game places them in code. `assembledShape` (`shapes-poses.mjs`) puts it
+together with the app's own numbers, using the geometry's own boxes and texture coordinates: neck segments `neck1`
+to `neck5` from the body's front, a little below its middle, rising at 26°, 20°, 12°, 4° and 0° to a level head (and
+its jaw) where a sixth would be; tail segments `tail1` to `tail12` from the body's back, drooping 8° and lifting to
+8° at the tip; the stored wing swept back 10° and raised 6°, its tip hung from its far end and drooping 14°, and the
+second wing the stored one mirrored about its own pivot; each leg's tip and foot hung from it at their stored offsets,
+the legs tucked back as in flight (front 70°, −30°, 40°; rear 55°, 30°, 40°). It is a flying rest pose, so the whole
+dragon reads as one creature at every turn; its standing animations do not apply. A geometry of that name that lacks
+any of these parts is drawn as its file has it.
 
 ### Player shapes and skins
 
@@ -662,16 +804,18 @@ the downloaded samples (nothing of the game is committed); `report.md` there hol
 
 ### What is not right yet
 
-- **Poses the game sets in code.** The ender dragon's neck and tail are placed by the game each frame, so its head
-  stands apart from its body (wrong); the cat's and ocelot's second tail segment floats behind them (the game
-  raises the first at run time); the wolf's tail stands straight up. Nothing in the files records these.
-- **Tints.** A tropical fish's colours (wrong: almost white), dyed wool, leather armour and collars show undyed.
+Fixed since the trial (pictures in the review folder beside the trial): the ender dragon is assembled by hand (above);
+the cat's and ocelot's tails are joined; the wolf's tail takes the game's resting angle; the tropical fish, dyed wool,
+collars and leather armour take their colours; the breeze's wind and the charged creeper's and the wither's glow are
+left out instead of drawn as still streaks.
+
 - **Blocks the game draws on a mob in code**: the snow golem's pumpkin, the mooshroom's mushrooms.
-- **Glowing and animated pictures** are drawn as plain pictures (a spider's eyes, an enderman's; the breeze's wind
-  is a still, faint streak; the charged creeper's energy is a choice that draws only its shape).
+- **Glowing pictures** are drawn as plain pictures (a spider's eyes, an enderman's).
+- **Names** come from ids, so a few read as the files spell them: "Tropicalfish", "Npc", "Evocation Illager",
+  "Zombie Pigman". Writing the game's own names into the app would be copying a name list.
 - Shapes made of a single textured quad (`texture_meshes`) are left out; the mobs do not use them.
 
 ### Not built yet
 
-Where the box models and composed pictures are stored, the Library's Blocks source, building a figure from a box
-model (the engine's command), and the skin dialog are later packages (docs/BLOCKS.md).
+The Library's Blocks source, building a figure from a character (the engine's command), and the skin dialog are later
+packages (docs/BLOCKS.md). Where the box models and pictures are stored is [Characters](#characters).

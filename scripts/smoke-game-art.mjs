@@ -3,8 +3,9 @@
 // (tests/support/game-art-services.mjs), an installed game made by the script and a scratch store. The page finds the
 // game, reads it, downloads the client and the shapes, opens a resource pack, looks up a skin, and writes, orders,
 // reads and removes packs, all through window.stykDesktop; the window itself still cannot reach the network. Then the
-// page's game art service (src/game-art/service.mjs) connects the downloaded client from start to finish: the
-// stand-in serves a made-up client archive, the worker unpacks it, and the pack lands in the scratch store.
+// page's game art service (src/game-art/service.mjs) connects the downloaded client from start to finish, and its mobs
+// with it: the stand-in serves a made-up client archive and a made-up mob shapes archive, the worker unpacks them,
+// the packs land in the scratch store, and a mob and a player come out as characters.
 // Nothing of the game is used and nothing leaves the machine.
 import { _electron as electron } from '../tests/support/playwright.mjs';
 import assert from 'node:assert/strict';
@@ -13,7 +14,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { madeBytes, startGameArtServices } from '../tests/support/game-art-services.mjs';
 import { buildZip } from '../tests/support/zip-fixture.mjs';
-import { COLORS, javaGameFiles } from '../tests/support/game-art-fixture.mjs';
+import { COLORS, MOB_COLORS, javaGameFiles, mobShapes } from '../tests/support/game-art-fixture.mjs';
 
 const root = process.cwd();
 const run = path.join(root, 'artifacts', `game-art-${Date.now()}`);
@@ -33,7 +34,7 @@ await writeFile(packFile, packBytes);
 
 // The client is a made-up archive of the game's layout, stored with a few MB of padding so it arrives in several chunks.
 const clientArchive = buildZip([...javaGameFiles(), { name: 'padding.bin', data: madeBytes(5 * 1024 * 1024 + 123, 7), method: 'store' }]);
-const services = await startGameArtServices({ client: clientArchive, shapesSize: 300 * 1024 });
+const services = await startGameArtServices({ client: clientArchive, shapes: mobShapes() });
 const checks = [], errors = [], check = (name, value = true) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
 let app, page;
 try {
@@ -108,7 +109,7 @@ try {
     const addPack = async (label, sourceHash, kind) => {
       const { token } = await desktop.beginPackWrite({ kind, origin: 'download', label, version: '9.1', sourceHash });
       await desktop.writePackEntry(token, 'catalog.json', json({ entries: pictures.map((picture, i) => ({ key: `block/test_${i}`, file: picture.name })) }));
-      for (const picture of pictures) await desktop.writePackEntry(token, picture.name, picture.bytes);
+      await desktop.writePackEntries(token, pictures.map(picture => ({ name: picture.name, bytes: picture.bytes })));
       await desktop.writePackEntry(token, 'geo/test_box.json', json({ bones: [] }));
       return desktop.finishPackWrite(token);
     };
@@ -127,6 +128,8 @@ try {
         window.__failure((async () => { const { token } = await desktop.beginPackWrite({ kind: 'pack', origin: 'file', label: 'Named badly', sourceHash: 'd'.repeat(64) });
           try { return await desktop.writePackEntry(token, `t/${'0'.repeat(64)}.png`, pictures[0].bytes); } finally { await desktop.cancelPackWrite(token); } })()),
         window.__failure(desktop.beginPackWrite({ kind: 'pack', origin: 'file', label: 'x', sourceHash: '../../' })),
+        window.__failure((async () => { const { token } = await desktop.beginPackWrite({ kind: 'pack', origin: 'file', label: 'Batched badly', sourceHash: 'e'.repeat(64) });
+          try { return await desktop.writePackEntries(token, [{ name: 'catalog.json' }]); } finally { await desktop.cancelPackWrite(token); } })()),
       ]),
       pictures: pictures.map(picture => picture.name),
     };
@@ -134,7 +137,8 @@ try {
   check('finished packs are listed newest on top', JSON.stringify(written.order) === JSON.stringify([written.second.id, written.first.id]));
   check('a picture and a catalogue read back as written', written.readBack && written.catalog === 3);
   check('names outside the store and wrong hashes are refused with messages', /not a name the game art store uses/.test(written.refusals[0]) && /not in the game art store/.test(written.refusals[1])
-    && /no longer being stored/.test(written.refusals[2]) && /named by its SHA-256/.test(written.refusals[3]) && /description of this game art is not valid/.test(written.refusals[4]));
+    && /no longer being stored/.test(written.refusals[2]) && /named by its SHA-256/.test(written.refusals[3]) && /description of this game art is not valid/.test(written.refusals[4])
+    && /stored up to 256 at a time/.test(written.refusals[5]));
   const onDisk = async () => ({ packs: (await readdir(path.join(store, 'packs'))).sort(), staging: await readdir(path.join(store, 'staging')),
     index: JSON.parse(await readFile(path.join(store, 'index.json'), 'utf8')).order });
   const disk = await onDisk();
@@ -155,16 +159,28 @@ try {
     const service = createGameArtService({ platform: desktopPlatform(window.stykDesktop) }), phases = new Set();
     const pack = await service.connect({ type: 'download', what: 'client' }, { onProgress: ({ phase }) => phases.add(phase) });
     const status = await service.status(), view = await service.catalogue(), stone = view.get('block/glimmer_stone');
-    const bitmap = await service.picture(stone, { as: 'bitmap' }), canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
-    context.drawImage(bitmap, 0, 0);
-    return { pack, phases: [...phases], platform: status.platform, can: status.can, top: status.packs[0].id, sources: (await service.sources()).map(source => source.type),
-      entries: view.entries.length, stonePack: stone.pack, stone: [...context.getImageData(1, 1, 1, 1).data] };
+    const pixel = async (bytes, x, y) => {
+      const bitmap = bytes instanceof ImageBitmap ? bytes : await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      return [...context.getImageData(x, y, 1, 1).data];
+    };
+    // A mob in a look made in the page when it is picked, and a player from the app's own skin.
+    const beast = view.get('mob/beast'), brown = await service.character(beast, { 'query.variant': 1, 'query.is_saddled': 1 }), player = await service.playerCharacter();
+    return { pack, phases: [...phases], platform: status.platform, can: status.can, mobs: status.mobs, top: status.packs.slice(0, 2).map(other => other.id), sources: (await service.sources()).map(source => source.type),
+      entries: view.entries.length, stonePack: stone.pack, stone: await pixel(await service.picture(stone, { as: 'bitmap' }), 1, 1),
+      character: { parts: brown.model.parts.map(part => part.id), look: brown.source.look, coat: await pixel(brown.picture.bytes, 0, 10) },
+      player: { kind: player.source.kind, width: player.picture.width, parts: player.model.parts.length } };
   });
   check('the service connects the downloaded game from start to finish', connected.platform === 'desktop' && connected.pack.kind === 'game' && connected.pack.origin === 'download'
-    && connected.pack.label === '9.1' && connected.pack.sourceHash === services.clientSha256 && connected.top === connected.pack.id);
+    && connected.pack.label === '9.1' && connected.pack.sourceHash === services.clientSha256 && connected.top.join() === [connected.pack.mobs?.pack?.id, connected.pack.id].join());
   check('it reported reading, unpacking and storing', ['source', 'blocks', 'atlas', 'storing', 'done'].every(phase => connected.phases.includes(phase)));
   check("the merged catalogue lists the new pack's entries and its pictures read back", connected.entries > 0 && connected.stonePack === connected.pack.id && JSON.stringify(connected.stone) === JSON.stringify(COLORS.stone));
-  check('on the desktop the service offers the installed game, the download and a pack', connected.sources.join() === 'installed,download,file' && connected.can.installed && connected.can.skinByName && connected.can.reveal);
+  check('on the desktop the service offers the installed game, the downloads and a pack', connected.sources.join() === 'installed,download,download,file' && connected.can.installed && connected.can.skinByName && connected.can.reveal && connected.can.shapes);
+  check('the game brought its mobs in the same connection', connected.pack.mobs.added && connected.pack.mobs.pack.kind === 'shapes' && connected.mobs.connected && connected.mobs.count === 1);
+  check('a mob comes out as a character in a look picked in the page', connected.character.parts.join() === 'body,head,leg,saddle' && JSON.stringify(connected.character.look) === JSON.stringify({ 'query.is_saddled': 1, 'query.variant': 1 })
+    && JSON.stringify(connected.character.coat) === JSON.stringify(MOB_COLORS.brown));
+  check("a player comes out as a character from the app's own skin", connected.player.kind === 'own-skin' && connected.player.width === 64 && connected.player.parts === 8);
   const packFolder = path.join(store, 'packs', connected.pack.id);
   check('the pack is on disk: its catalogue and one file per picture', (await readdir(packFolder)).includes('catalog.json')
     && (await readdir(path.join(packFolder, 't'))).length === connected.pack.counts.pictures && (await readdir(path.join(store, 'staging'))).length === 0);

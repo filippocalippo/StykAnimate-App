@@ -164,8 +164,10 @@ Before a pack is written the store compares its size with the browser's storage 
 needed when it does not fit, and the first connection asks the browser to keep the site's storage. It comes from a
 file the person picks (the game's version archive or a resource pack) or from the game's own download, fetched by a
 worker from `piston-meta.mojang.com` and `piston-data.mojang.com` and checked against the size and SHA-1 the
-game's description states (at most 128 MiB). The installed game, the mob shapes download and skins by player name
-are desktop only: a page cannot see the launcher's folder, and GitHub's release files cannot be read by a page.
+game's description states (at most 128 MiB). The mobs come with the game: GitHub's release files cannot be read by a
+page, so the worker reads the files of the release's tree from `api.github.com` and `raw.githubusercontent.com`,
+each checked against its git hash (about 1,400 requests and 4 MB). The installed game and skins by player name are
+desktop only: a page cannot see the launcher's folder or ask for a skin.
 
 **Community library** (`src/community-library.mjs`) is the browser twin of `desktop/public-library.cjs`
 with the same rules and messages; `tests/community-library.test.mjs` runs both against the same
@@ -232,9 +234,9 @@ engine of every iOS browser), are not part of the automated checks.
 ## Security
 
 `_headers` sends the policy the built `index.html` declares in its own tag, plus the
-directives a tag cannot carry. The site connects to itself and to exactly two other hosts,
-`piston-meta.mojang.com` and `piston-data.mojang.com`, for the game art download; the build widens the page's
-tag for them (`index.html` itself keeps `connect-src 'self'` for the desktop window), and `npm run web:verify`
+directives a tag cannot carry. The site connects to itself and to exactly four other hosts,
+`piston-meta.mojang.com` and `piston-data.mojang.com` for the game art download, and `api.github.com` and
+`raw.githubusercontent.com` for the mob shapes; the build widens the page's tag for them (`index.html` itself keeps `connect-src 'self'` for the desktop window), and `npm run web:verify`
 fails a site whose page and headers disagree or connect anywhere else. Further: `script-src 'self' 'wasm-unsafe-eval'` (WebAssembly
 compiles; `eval` does not), `worker-src 'self' blob:`, `object-src 'none'`,
 `frame-ancestors 'none'`, `nosniff`, `no-referrer`, and a Permissions-Policy with

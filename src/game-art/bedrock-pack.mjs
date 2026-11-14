@@ -37,6 +37,13 @@ const ITEM_ALIASES = Object.freeze({
   minecart_normal: 'minecart', boat: 'oak_boat', sign: 'oak_sign', melon: 'melon_slice',
   bow_standby: 'bow', clock_item: 'clock', compass_item: 'compass',
 });
+// Item pictures Bedrock names by kind first (`bed_white`, `boat_oak`, `bucket_cod`): the Java Edition puts the kind
+// last, and calls light grey "light_gray" where Bedrock says "silver". Tried after ITEM_ALIASES.
+const KIND_FIRST = /^(bed|boat|chest_boat|bucket|dye_powder)_(\w+)$/;
+function javaItemId(file) {
+  const match = KIND_FIRST.exec(file);
+  return match ? `${match[2]}_${match[1] === 'dye_powder' ? 'dye' : match[1]}`.replace(/(^|_)silver(?=_|$)/, '$1light_gray') : null;
+}
 const BEDROCK_SPRITES = Object.freeze({
   heart_full: ['textures/ui/heart'], heart_half: ['textures/ui/heart_half'], heart_empty: ['textures/ui/heart_background'],
   heart_hardcore_full: ['textures/ui/hardcore/heart'], heart_hardcore_half: ['textures/ui/hardcore/heart_half'],
@@ -55,6 +62,11 @@ const pathWithExtension = (layers, base) => {
   const clean = base.replace(/^\.?\/+/, '').replace(/\.(?:png|tga)$/i, '');
   return ['.png', '.tga'].map(extension => clean + extension).find(path => layers.has(path)) ?? null;
 };
+/** Every picture a texture_data record names, in order: one, or one per data value (an item's tiers, a bed's colours). */
+function allPaths(record) {
+  const value = record?.textures;
+  return (Array.isArray(value) ? value : [value]).map(item => firstPath({textures: item})).filter(path => typeof path === 'string');
+}
 /** The first picture a texture_data record names: a path, an array of them (one per data value), an object with a
  * path, or variations. */
 function firstPath(record) {
@@ -105,12 +117,24 @@ export async function readBedrockPack(layers, {decode, pictures, signal, progres
   if (what.blocks !== false) {
     if (blocks && typeof blocks === 'object') {
       const ids = Object.keys(blocks).filter(id => id !== 'format_version').sort();
+      const sideOf = id => { const textures = blocks[id]?.textures; return typeof textures === 'string' ? textures : textures?.side ?? textures?.south ?? textures?.north ?? textures?.east ?? textures?.west; };
+      const faces = id => {
+        const textures = blocks[id]?.textures;
+        return [terrainPath(sideOf(id)), terrainPath(typeof textures === 'string' ? textures : textures?.up)];
+      };
+      // An old id that stands for a family by data value (`planks`, `wool`, `log`) names one picture per member and
+      // shows the first, while the pack lists the members under their own ids (`oak_planks`, `spruce_planks`): such an
+      // id, with two or more members named after it that show its pictures, is left out for its members.
+      const sides = new Map(ids.map(id => [id, faces(id)[0]]));
+      const family = id => {
+        if (BLOCK_ALIASES[id]) return false;
+        const own = new Set(allPaths(terrain[sideOf(id)]).map(base => pathWithExtension(layers, base)).filter(Boolean));
+        return own.size > 1 && ids.filter(other => other !== id && other.endsWith(`_${id}`) && own.has(sides.get(other))).length >= 2;
+      };
       for (let i = 0; i < ids.length; i++) {
         progress({phase: 'blocks', done: i, total: ids.length});
-        const textures = blocks[ids[i]]?.textures;
-        const sideShort = typeof textures === 'string' ? textures : textures?.side ?? textures?.south ?? textures?.north ?? textures?.east ?? textures?.west;
-        const topShort = typeof textures === 'string' ? textures : textures?.up;
-        await addBlock(ids[i], terrainPath(sideShort), terrainPath(topShort));
+        if (family(ids[i])) { builder.skipped.family = (builder.skipped.family ?? 0) + 1; continue; }
+        await addBlock(ids[i], ...faces(ids[i]));
       }
     } else {
       const shorts = Object.keys(terrain).sort();
@@ -128,11 +152,15 @@ export async function readBedrockPack(layers, {decode, pictures, signal, progres
     const shorts = Object.keys(items).sort();
     for (let i = 0; i < shorts.length; i++) {
       progress({phase: 'items', done: i, total: shorts.length});
-      const path = pathWithExtension(layers, firstPath(items[shorts[i]]));
-      if (!path) { builder.skipped.noPicture++; continue; }
-      const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.(?:png|tga)$/i, '');
-      const id = ITEM_ALIASES[file] ?? ITEM_ALIASES[shorts[i]] ?? (validId(shorts[i]) ? shorts[i] : file);
-      if (validId(id)) await builder.add({key: `item/${id}`, kind: 'item', id, side: [{path, tint: null}]});
+      // A record with one picture per data value (`sword`: wooden to netherite) is one item per picture, each named by
+      // its file; a record with one picture keeps its own name.
+      const paths = allPaths(items[shorts[i]]).map(base => pathWithExtension(layers, base)).filter(Boolean);
+      if (!paths.length) { builder.skipped.noPicture++; continue; }
+      for (const path of paths) {
+        const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.(?:png|tga)$/i, '');
+        const id = ITEM_ALIASES[file] ?? javaItemId(file) ?? (paths.length === 1 ? ITEM_ALIASES[shorts[i]] ?? (validId(shorts[i]) ? shorts[i] : file) : file);
+        if (validId(id)) await builder.add({key: `item/${id}`, kind: 'item', id, side: [{path, tint: null}]});
+      }
     }
   }
   if (what.ui !== false) {

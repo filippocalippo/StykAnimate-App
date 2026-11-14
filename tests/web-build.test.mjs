@@ -41,10 +41,10 @@ test('the built site passes verification, and each kind of mistake is caught', a
   await rm(path.join(built, 'src', 'codec-request.mjs'));
   assert.ok((await verifyWeb(built)).problems.some(problem => /codec-request\.mjs, which is not in the site/.test(problem)), 'a missing module');
 
-  // The page and its headers may connect only to the site and the game art hosts, and must say the same.
+  // The page and its headers may connect only to the site and the game art and mob shapes hosts, and must say the same.
   const page = await readFile(path.join(built, 'index.html'), 'utf8'), headers = await readFile(path.join(built, '_headers'), 'utf8');
   await writeFile(path.join(built, 'index.html'), page.replace('https://piston-data.mojang.com', 'https://example.com'));
-  assert.match((await verifyWeb(built)).problems.join('\n'), /index\.html allows connect-src 'self' https:\/\/piston-meta\.mojang\.com https:\/\/example\.com;/);
+  assert.match((await verifyWeb(built)).problems.join('\n'), /index\.html allows connect-src 'self' https:\/\/piston-meta\.mojang\.com https:\/\/example\.com https:\/\/api\.github\.com https:\/\/raw\.githubusercontent\.com;/);
   await writeFile(path.join(built, 'index.html'), page);
   await writeFile(path.join(built, '_headers'), headers.replace("img-src 'self' data: blob:", 'img-src *'));
   assert.match((await verifyWeb(built)).problems.join('\n'), /_headers is not the one index\.html declares/);

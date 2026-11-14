@@ -7889,6 +7889,12 @@
     ],
     "context": "[\"font limit\", {messageKey:\"desktop.fontService.labels.limit\", diagnosticValue:\"font limit\"}],"
   },
+  "desktop.gameArtSources.errors.gitHubAsksToWait": {
+    "locations": [
+      "src/game-art/web-shapes.mjs:122"
+    ],
+    "context": "} catch (error) { if (options.signal?.aborted || error?.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait') throw error; }"
+  },
   "desktop.libraryStore.errors.aFolderCannotBeMovedIntoItself": {
     "locations": [
       "desktop/library-store.cjs:133"
@@ -14148,31 +14154,45 @@
       "src/game-art/build.mjs:34",
       "src/game-art/build.mjs:35",
       "src/game-art/pictures.mjs:18",
+      "src/game-art/service.mjs:450",
       "src/game-art/tga.mjs:13"
     ],
     "context": "if (error?.messageKey === 'errors.gameArt.aPictureIsLargerThanAllowed') this.skipped.tooLarge++; else this.skipped.damaged++;"
   },
   "errors.gameArt.gameArtIsAlreadyBeingAdded": {
     "locations": [
-      "src/game-art/catalog.mjs:136"
+      "src/game-art/catalog.mjs:150"
     ],
     "context": "busy: 'errors.gameArt.gameArtIsAlreadyBeingAdded',"
   },
   "errors.gameArt.onlyInTheDesktopApp": {
     "locations": [
-      "src/game-art/catalog.mjs:139"
+      "src/game-art/catalog.mjs:153"
     ],
     "context": "'not-in-this-build': 'errors.gameArt.onlyInTheDesktopApp',"
   },
   "errors.gameArt.readingTheGameArtWasCancelled": {
     "locations": [
-      "src/game-art/catalog.mjs:134"
+      "src/game-art/catalog.mjs:148"
     ],
     "context": "cancelled: 'errors.gameArt.readingTheGameArtWasCancelled',"
   },
+  "errors.gameArt.theGameArtStoppedUnexpectedly": {
+    "locations": [
+      "src/game-art/catalog.mjs:157",
+      "src/game-art/service.mjs:233"
+    ],
+    "context": "failed: 'errors.gameArt.theGameArtStoppedUnexpectedly',"
+  },
+  "errors.gameArt.theMobsCouldNotBeAdded": {
+    "locations": [
+      "src/game-art/catalog.mjs:156"
+    ],
+    "context": "'mobs-missing': 'errors.gameArt.theMobsCouldNotBeAdded',"
+  },
   "errors.gameArt.theSourceChangedWhileItWasRead": {
     "locations": [
-      "src/game-art/catalog.mjs:137"
+      "src/game-art/catalog.mjs:151"
     ],
     "context": "'source-changed': 'errors.gameArt.theSourceChangedWhileItWasRead',"
   },
@@ -14184,37 +14204,43 @@
   },
   "errors.gameArt.thisBrowserNeedsMoreRoom": {
     "locations": [
-      "src/game-art/catalog.mjs:138"
+      "src/game-art/catalog.mjs:152"
     ],
     "context": "'no-room': 'errors.gameArt.thisBrowserNeedsMoreRoom',"
   },
   "errors.gameArt.thisFileHoldsNoMobShapes": {
     "locations": [
-      "src/game-art/catalog.mjs:135"
+      "src/game-art/catalog.mjs:149"
     ],
     "context": "'not-a-shapes-archive': 'errors.gameArt.thisFileHoldsNoMobShapes',"
   },
   "errors.gameArt.thisFileIsNotAGameArchive": {
     "locations": [
-      "src/game-art/catalog.mjs:131"
+      "src/game-art/catalog.mjs:145"
     ],
     "context": "'not-a-game-archive': 'errors.gameArt.thisFileIsNotAGameArchive',"
   },
   "errors.gameArt.thisFileIsNotAResourcePack": {
     "locations": [
-      "src/game-art/catalog.mjs:132"
+      "src/game-art/catalog.mjs:146"
     ],
     "context": "'not-a-resource-pack': 'errors.gameArt.thisFileIsNotAResourcePack',"
   },
   "errors.gameArt.thisGameArtIsLargerThanTheAppReads": {
     "locations": [
-      "src/game-art/catalog.mjs:133"
+      "src/game-art/catalog.mjs:147"
     ],
     "context": "'too-large': 'errors.gameArt.thisGameArtIsLargerThanTheAppReads',"
   },
+  "errors.gameArt.thisIsNotACharacter": {
+    "locations": [
+      "src/game-art/catalog.mjs:155"
+    ],
+    "context": "'not-a-character': 'errors.gameArt.thisIsNotACharacter',"
+  },
   "errors.gameArt.thisIsNotAGameArtSource": {
     "locations": [
-      "src/game-art/catalog.mjs:140"
+      "src/game-art/catalog.mjs:154"
     ],
     "context": "'unknown-source': 'errors.gameArt.thisIsNotAGameArtSource',"
   },
@@ -16525,25 +16551,27 @@
   },
   "errors.skins.emptySkin": {
     "locations": [
-      "src/game-art/skins.mjs:37"
+      "src/game-art/skins.mjs:39"
     ],
     "context": "if (!FIRST_LAYER.slice(0, 2).some(rect => hasInk(out, rect, scale))) throw messageError(new Error('Empty skin'), 'errors.skins.emptySkin');"
   },
   "errors.skins.notAPicture": {
     "locations": [
-      "src/game-art/skins.mjs:31"
+      "src/game-art/service.mjs:448",
+      "src/game-art/service.mjs:450",
+      "src/game-art/skins.mjs:33"
     ],
-    "context": "if (!Number.isInteger(width) || !Number.isInteger(height) || !data || data.length !== width * height * 4) throw messageError(new Error('Not a picture'), 'errors"
+    "context": "if (!bytes?.byteLength) throw messageError(new Error('Not a picture'), 'errors.skins.notAPicture');"
   },
   "errors.skins.notASkinSize": {
     "locations": [
-      "src/game-art/skins.mjs:33"
+      "src/game-art/skins.mjs:35"
     ],
     "context": "if (width < 64 || !Number.isInteger(scale) || (height !== width && !legacy)) throw messageError(new Error(`Not a skin: ${width}x${height}`), 'errors.skins.notAS"
   },
   "errors.skins.skinTooLarge": {
     "locations": [
-      "src/game-art/skins.mjs:34"
+      "src/game-art/skins.mjs:36"
     ],
     "context": "if (width > SKIN_MAX_WIDTH) throw messageError(new Error(`Skin too large: ${width}`), 'errors.skins.skinTooLarge', {width, max: SKIN_MAX_WIDTH});"
   },

@@ -117,12 +117,13 @@ export function markCodecMode(html) {
 }
 
 /**
- * Where the browser build's page may connect besides its own origin: the game's two download hosts, which the
- * browser's game art reads in a worker (docs/GAME-ART.md, "Browser"; src/game-art/web-download.mjs). The desktop
+ * Where the browser build's page may connect besides its own origin: the game's two download hosts and GitHub's API
+ * and raw files of Mojang's bedrock-samples, which the browser's game art reads in a worker (docs/GAME-ART.md,
+ * "Browser"; src/game-art/web-download.mjs, web-shapes.mjs). The desktop
  * window keeps `connect-src 'self'` from index.html, because its downloads run in the main process; the built page
  * and `web/_headers` both carry this list (a meta policy and a header policy both apply, so both must allow it).
  */
-export const WEB_CONNECT_SRC = "connect-src 'self' https://piston-meta.mojang.com https://piston-data.mojang.com";
+export const WEB_CONNECT_SRC = "connect-src 'self' https://piston-meta.mojang.com https://piston-data.mojang.com https://api.github.com https://raw.githubusercontent.com";
 
 /** The page's own policy, widened for the web build by exactly `WEB_CONNECT_SRC`. */
 export function markWebPolicy(html) {
