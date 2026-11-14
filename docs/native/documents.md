@@ -220,8 +220,10 @@ The save rule (`file_actions::write_out`, `documents/host.rs` `write_project`):
 - `Documents::set_projects(folder)` (`styk_host::Options::projects`) says that projects live in the app's own storage,
   as on Android: a project's first Save lands there under its name (`Walk.styk`, else `Walk 2.styk`, never replacing),
   with no picker, and the copies behind content addresses are kept in its `.copies/` folder, one per address.
-- After Save as or a first save the project takes the name of the file it is in. A provider may rename a document it
-  creates (`Walk (1).styk`): the core asks the provider after the write and the tab shows that name.
+- A project saved to a provider's document chosen in a picker takes that document's name. A provider may rename a
+  document it creates (`Walk (1).styk`): the core asks the provider after the write and the tab shows that name, which
+  is where the person finds it. A path keeps the project's name, as today's app does after Save as (the first save in
+  app storage too, even as `Walk 2.styk`).
 
 Pickers that filter by type get `Filter::mime_types` beside the extensions; the app's own files have no registered
 type and are offered as `application/octet-stream`, so an opened file whose name lacks a known extension is told by its

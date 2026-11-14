@@ -14,4 +14,5 @@ styk-alloc = { path = "../styk-alloc" }
 styk-doc = { path = "../styk-doc" }
 styk-formats = { path = "../styk-formats" }
 styk-piv = { path = "../styk-piv" }
+styk-sticknodes = { path = "../styk-sticknodes" }
 wasm-bindgen = "0.2"

@@ -31,7 +31,11 @@ const nice = windows ? [] : ['nice', '-n', '10'];
 const styk = path.join(process.env.CARGO_TARGET_DIR ?? 'engine/target', 'release', `styk${windows ? '.exe' : ''}`);
 /** Whether `paths` are as committed: no changed file and no new one (`git diff` misses new files). */
 const unchanged = (...paths) => spawnSync('git', ['status', '--porcelain', '--untracked-files=all', '--', ...paths], {cwd: root, encoding: 'utf8'}).stdout.trim() === '';
-const cargo = (...rest) => [nice[0] ?? 'cargo', [...nice.slice(1), ...(nice.length ? ['cargo'] : []), ...rest, '--manifest-path', 'engine/Cargo.toml']];
+// The manifest goes before a `--`: what follows it belongs to the program `cargo run` starts.
+const cargo = (...rest) => {
+  const at = rest.includes('--') ? rest.indexOf('--') : rest.length;
+  return [nice[0] ?? 'cargo', [...nice.slice(1), ...(nice.length ? ['cargo'] : []), ...rest.slice(0, at), '--manifest-path', 'engine/Cargo.toml', ...rest.slice(at)]];
+};
 
 // Fixture suites (fast: a few seconds once built).
 run('Rust fixture suites', ...cargo('test', '--release', '-p', 'styk-doc', '-p', 'styk-formats', '-p', 'styk-draw', '-p', 'styk-eval', '-p', 'styk-engine', '-p', 'styk-render', '-p', 'styk-raster', '-p', 'styk-export', '-p', 'styk-piv', '-p', 'styk-edit', '-p', 'styk-math', '-p', 'styk-drawing'));

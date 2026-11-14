@@ -1,7 +1,15 @@
 /** Imported shapes use the common geometry path (GPU, Canvas, SVG and clips).
  * Handles keep their native chord endpoints; artwork may extend past them. */
-import {segmentCurve} from './decoder/geometry.mjs';
-
+const TAU=Math.PI*2,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+/** Arc centerline from the native sagitta/circulization convention. Not a quadratic Bezier. */
+function segmentCurve(length,sagitta,circular=false,samples=48){
+ const L=Math.max(0,length),h=Math.abs(sagitta),sign=Math.sign(sagitta)||1,n=clamp(Math.ceil(samples),8,256);
+ if(h<1e-7)return {kind:'line',points:[{x:0,y:0},{x:L,y:0}]};
+ if(L<1e-7){const r=h/2;return {kind:'circle',radius:r,center:{x:0,y:-sign*r},largeArc:true,points:Array.from({length:n+1},(_,i)=>{const a=sign*(Math.PI/2+TAU*i/n);return {x:r*Math.cos(a),y:-sign*r+r*Math.sin(a)}})};}
+ if(!circular&&h<L/2){return {kind:'ellipse',rx:L/2,ry:h,largeArc:false,points:Array.from({length:n+1},(_,i)=>{const a=Math.PI-Math.PI*i/n;return {x:L/2+L/2*Math.cos(a),y:-sign*h*Math.sin(a)}})};}
+ const r=(L*L/4+h*h)/(2*h),cy=sign*(r-h),a0=Math.atan2(-cy,-L/2),sweep=sign*4*Math.atan2(h,L/2);
+ return {kind:'arc',radius:r,center:{x:L/2,y:cy},largeArc:h>L/2,points:Array.from({length:n+1},(_,i)=>{const a=a0+sweep*i/n;return {x:L/2+r*Math.cos(a),y:cy+r*Math.sin(a)}})};
+}
 export function sticknodesShape(seg,obj){const shape=obj._sticknodesShapes?.[seg.segment_id]??seg._sticknodes;if(!shape)return null;const primitive=shape.kind==='rounded-segment'?0:shape.kind==='segment'?6:3;return Number(seg.primitive_code??primitive)===primitive?shape:null;}
 export function sticknodesCurve(shape,start,angle,length,scale){
  const c=Math.cos(angle),s=Math.sin(angle);

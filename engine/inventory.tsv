@@ -405,6 +405,7 @@ src/playback-vector-cache.mjs	engine	styk-engine::playback	removed	deleted: only
 src/playback-window.mjs	engine	styk-engine::playback	js	scheduling, budgets
 src/playback-worker.mjs	engine	styk-engine::playback	removed	deleted: the engine prepares frames on its worker threads (styk-engine frames)
 src/playback.mjs	engine	styk-engine::playback	removed	deleted: the engine prepares playback on its worker threads and the app reads its tickets (src/engine/engine-playback.mjs)
+src/png-portable.mjs	engine	styk-drawing	js	crc32 and the CompressionStream PNG encoder drawing-png.mjs uses; from the former Stick Nodes decoder
 src/polygon-draft.mjs	engine	styk-edit	js	
 src/polygon-preview.mjs	engine	styk-eval::picking	js	handles, picking, snapping geometry (drawn by the JS overlay)
 src/pose-property-split.mjs	engine	styk-edit	removed	deleted: only the editor's authored pose and range bodies used it (6996 bytes)
@@ -491,17 +492,17 @@ src/stats/problems.mjs	app	-	stays	statistics
 src/stats/schema.mjs	app	-	stays	statistics
 src/stats/session.mjs	app	-	stays	statistics
 src/stats/stack.mjs	app	-	stays	statistics
-src/sticknodes/adapter.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/archive.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/binary.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/decoder.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/geometry.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/png-browser.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/project-layout.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/project.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/decoder/renderer.mjs	engine	styk-formats::sticknodes	js	
-src/sticknodes/geometry.mjs	engine	styk-formats::sticknodes	partial	Rust: curved segments, shaped drawables, sprites (sticknodesSpriteAsset, sticknodes.rs); import still JS
-src/sticknodes/validation.mjs	engine	styk-formats::sticknodes	js	
+src/sticknodes/adapter.mjs	engine	styk-sticknodes	verified	the app runs styk-sticknodes in the codec module (styk-codec-wasm); this module calls it and compiles text figures with the text tool
+src/sticknodes/decoder/archive.mjs	engine	styk-sticknodes	removed	Deleted: the ZIP reader is styk-sticknodes archive.rs; crc32 moved to src/png-portable.mjs (4865 bytes)
+src/sticknodes/decoder/binary.mjs	engine	styk-sticknodes	removed	Deleted: styk-sticknodes binary.rs (2407 bytes)
+src/sticknodes/decoder/decoder.mjs	engine	styk-sticknodes	removed	Deleted: styk-sticknodes nodes.rs, container.rs and inflate.rs over styk-zlib (25927 bytes)
+src/sticknodes/decoder/geometry.mjs	engine	styk-sticknodes	removed	Deleted: segmentCurve moved into src/sticknodes/geometry.mjs, its one user; the rest served the decoder (2149 bytes)
+src/sticknodes/decoder/png-browser.mjs	engine	styk-sticknodes	removed	Deleted: Stick Nodes pictures are styk-sticknodes png.rs (the same bytes); encodePNGPortable moved to src/png-portable.mjs for drawings (1577 bytes)
+src/sticknodes/decoder/project-layout.mjs	engine	styk-sticknodes	removed	Deleted: styk-sticknodes layout.rs (12554 bytes)
+src/sticknodes/decoder/project.mjs	engine	styk-sticknodes	removed	Deleted: styk-sticknodes project.rs (33501 bytes)
+src/sticknodes/decoder/renderer.mjs	engine	styk-sticknodes	removed	Deleted: layoutFigure is styk-sticknodes geometry.rs; renderSVG, the lab's preview, had no caller (13885 bytes)
+src/sticknodes/geometry.mjs	engine	styk-formats::sticknodes	partial	Rust: curved segments, shaped drawables, sprites (sticknodesSpriteAsset, sticknodes.rs); engine-shown.mjs still draws them in JS
+src/sticknodes/validation.mjs	engine	styk-edit::load	ported	Rust: validateSticknodesShape and validateSticknodesObject (styk-edit load/object.rs); pivot/model.mjs still calls the JavaScript
 src/structural-equality.mjs	engine	styk-eval	removed	deleted: the retained-geometry and tween caches that compared poses with it are gone (the session sends the groups that changed)
 src/studio-shell.mjs	ui	-	stays	
 src/support-center.mjs	app	-	stays	support, updates
