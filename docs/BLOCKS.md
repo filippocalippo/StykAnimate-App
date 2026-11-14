@@ -57,7 +57,9 @@ figure's own order. Trigonometry that reaches a stored value uses `styk-math`.
 
 **Drawn.** Each visible face is one image record with `F_FACE`, whose face rectangle is a row of the list's
 paints while the record keeps naming the whole picture, so the atlas, residency and the picture table do not
-change. Both renderers clamp sampling inside the face rectangle, so faces need no gutter between them.
+change. Both renderers clamp sampling inside the face rectangle, so faces need no gutter between them. Faces of
+a part are written so that the corners they share are the same points in both records (styk-draw `F_FACE`):
+they then meet without a gap or a seam and nothing is drawn twice, so no edge is ever extended under a neighbour.
 
 **Edited.** `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are session commands, one history step
 each, part of an open gesture when there is one; a swing is today's pose edit. A figure joined to a node of a

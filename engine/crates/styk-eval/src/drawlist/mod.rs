@@ -887,15 +887,13 @@ impl Out {
         for glyph in &mut self.glyphs {
             glyph.mask.origin = [glyph.mask.origin[0] + d[0], glyph.mask.origin[1] + d[1]];
         }
-        // The table also holds drawing-parent and generator rows, which are
+        // The table also holds drawing-parent, face and generator rows, which are
         // atlas/parameter data rather than world geometry. Follow actual paint
         // references and translate each shared gradient only once.
         let mut translated = HashSet::new();
         for p in &self.prims {
-            if p.paint == NO_PAINT || p.kind & F_DRAWING != 0 || matches!(p.kind & 255, K_PARTICLE | K_BEAM) || !translated.insert(p.paint) {
-                continue;
-            }
-            let at = p.paint as usize;
+            let Some(at) = p.paint_record().filter(|&at| translated.insert(at)) else { continue };
+            let at = at as usize;
             let kind = self.paints[at][0];
             let g = &mut self.paints[at + 1];
             g[0] += dx;
@@ -2333,6 +2331,10 @@ mod tests {
         for paint in 0..parents.len() as u32 {
             out.prims.push(prim(K_IMAGE | F_DRAWING, 0, paint, [0.0; 4], [0.0; 4], [0.0; 4]));
         }
+        // A face's rectangle, in texels of its picture, followed by a row a gradient would treat as its geometry.
+        let face = out.paints.len() as u32;
+        out.paints.extend([[8.0, 8.0, 16.0, 16.0], [0.0, 8.0, 8.0, 16.0]]);
+        out.prims.push(prim(K_IMAGE | styk_draw::F_FACE, 0, face, [0.0; 4], [0.0; 4], [0.0; 4]));
         for paint in [linear, radial, linear, radial] {
             out.prims.push(prim(K_TRI, 0, paint, [0.0; 4], [0.0; 4], [0.0; 4]));
         }
@@ -2340,7 +2342,7 @@ mod tests {
         expected[linear as usize + 1] = [27.25, 11.5, 47.25, 31.5];
         expected[radial as usize + 1] = [67.25, 51.5, 70.0, 80.0];
         out.translate([17.25, -8.5]);
-        assert_eq!(out.paints, expected, "only gradient geometry moves; atlas references, stops and parameters stay unchanged");
+        assert_eq!(out.paints, expected, "only gradient geometry moves; atlas references, face rectangles, stops and parameters stay unchanged");
     }
 
     /// A frame placed by the short way (no levels to open) is placed as the general walk places it, whatever the frame holds.

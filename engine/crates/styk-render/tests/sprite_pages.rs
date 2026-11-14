@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use styk_draw::{DrawList, Group, Pass, Prim, K_IMAGE, NO_LAYER};
+use styk_draw::{DrawList, Group, Pass, Prim, F_FACE, K_IMAGE, NO_LAYER};
 use styk_eval::assets::{soft_rect, Assets, AtlasEntry, DecodedImage};
 use styk_render::{read_frame, wgpu, Renderer, ViewParams};
 
@@ -272,6 +272,53 @@ fn the_picture_table_finds_every_picture_of_a_crowded_page() {
         let pixel: [u8; 4] = frame[at..at + 4].try_into().unwrap();
         assert!(close(pixel, color(i, i % 3 == 0)), "picture {i}: {pixel:?}");
     }
+}
+
+/// A face of a picture (styk-draw `F_FACE`: one rectangle of it, named by a paint row) whose picture is not in the sprite
+/// texture draws its own part of the soft copy, not the whole picture's, and its own texels once the picture is in.
+#[test]
+fn a_face_draws_its_part_of_the_soft_copy_until_its_picture_is_in() {
+    let Some((device, queue)) = device() else { return };
+    let assets = assets();
+    let e = assets.atlas[1];
+    // The picture's halves differ. Its soft copy has three columns of texels, eight of the page's each from the page's
+    // edge: the first covers the left half's texels but its last, the other two the right half's and that one.
+    let (left, right) = ([200, 40, 40, 255], [40, 40, 200, 255]);
+    let (soft_left, soft_right) = ([220, 220, 20, 255], [20, 200, 220, 255]);
+    let mut full = sharp(&assets, 1, right);
+    for gy in 0..(e.h + 2) as usize {
+        for gx in 0..(1 + PICTURE / 2) as usize {
+            full.rgba[(gy * (e.w + 2) as usize + gx) * 4..][..4].copy_from_slice(&left);
+        }
+    }
+    let mut soft_copy = soft(&assets, 1, soft_right);
+    let (_, _, sw, sh) = soft_rect(&e);
+    for sy in 0..sh as usize {
+        soft_copy.rgba[sy * sw as usize * 4..][..4].copy_from_slice(&soft_left);
+    }
+    // The right half, and the same half mirrored.
+    let face = |at: f32, row: u32| Prim { kind: K_IMAGE | F_FACE, paint: row, ..sprite(&assets, 1, [at, at]) };
+    let list = Arc::new(DrawList { paints: vec![[8.0, 0.0, 16.0, 16.0], [16.0, 0.0, 8.0, 16.0]], ..(*list(vec![face(4.0, 0), face(36.0, 1)])).clone() });
+    let every = |frame: &[u8], color: [u8; 4], what: &str| {
+        for at in [4, 36] {
+            for y in at + 1..at + PICTURE - 1 {
+                for x in at + 1..at + PICTURE - 1 {
+                    let pixel: [u8; 4] = frame[((y * SIZE[0] + x) * 4) as usize..][..4].try_into().unwrap();
+                    assert!(close(pixel, color), "{what}: ({x}, {y}) is {pixel:?}, not {color:?}");
+                }
+            }
+        }
+    };
+    let mut kept = renderer(&device, &queue);
+    kept.prepare_sprites_resident(&assets, 0, 2);
+    kept.upload_images(&assets, [&soft_copy]);
+    every(&draw(&mut kept, &device, &queue, &list), soft_right, "the face's part of the soft copy");
+    kept.map_sprite_page(1, Some(1));
+    kept.flush_sprite_map();
+    kept.upload_images(&assets, [&full]);
+    kept.set_picture(&e, Some(1));
+    kept.flush_pictures();
+    every(&draw(&mut kept, &device, &queue, &list), right, "the face's own texels");
 }
 
 /// A page the table has no row for draws nothing, and never another page's picture.
