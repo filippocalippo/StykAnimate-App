@@ -341,7 +341,7 @@ function stopEmulator(pid) {
  */
 const DEVICE_MODULES = {
   shell: {gradle: 'shell', packages: ['com.stykanimate.shell.test', 'com.stykanimate.shell'], storage: '/sdcard/Android/data/com.stykanimate.shell/files', pulls: [['parity', 'parity']]},
-  app: {gradle: 'app', packages: ['com.stykanimate.app.test', 'com.stykanimate.app'], storage: '/sdcard/Android/data/com.stykanimate.app/files', pulls: [['shots', 'device-shots']]},
+  app: {gradle: 'app', packages: ['com.stykanimate.app.test', 'com.stykanimate.app'], storage: '/sdcard/Android/data/com.stykanimate.app/files', pulls: [['shots', 'device-shots']], launch: 'com.stykanimate.app/.MainActivity'},
 };
 
 /** The settings a test run changes, in the order it sets them, and what it sets them to for the run. */
@@ -439,6 +439,7 @@ async function testOnDevice(module = DEVICE_MODULES.shell) {
           mkdirSync(path.join(androidDir, module.gradle, 'build'), {recursive: true});
           writeFileSync(path.join(androidDir, module.gradle, 'build', `measurements-${round}.txt`), lines.join('\n') + '\n');
           for (const line of lines) console.log(`  ${line.slice(line.indexOf('StykMeasure'))}`);
+          if (module.launch) coldStarts(device, module.launch);
           for (const [remote, local] of module.pulls) {
             const pictures = path.join(androidDir, module.gradle, 'build', `${local}-${round}`);
             rmSync(pictures, {recursive: true, force: true});
@@ -455,6 +456,23 @@ async function testOnDevice(module = DEVICE_MODULES.shell) {
   } finally {
     if (started && !keep) stopEmulator(started);
   }
+}
+
+/**
+ * The app's cold start, three times: its process stopped (only this app's), then started by the activity manager, which
+ * waits for its first frame and says how long it took (`am start -W`: TotalTime, from the launch to the first frame drawn).
+ */
+function coldStarts(device, activity) {
+  const pkg = activity.split('/')[0];
+  const times = [];
+  for (let i = 0; i < 3; i++) {
+    adb(device, ['shell', 'am', 'force-stop', pkg]);
+    const started = adb(device, ['shell', 'am', 'start', '-W', '-n', activity])?.stdout ?? '';
+    const total = started.match(/TotalTime:\s*(\d+)/)?.[1];
+    if (total) times.push(Number(total));
+  }
+  adb(device, ['shell', 'am', 'force-stop', pkg]);
+  if (times.length) console.log(`  StykMeasure: cold start to the first frame: ${times.join(', ')} ms (am start -W, TotalTime)`);
 }
 
 /** One argument for the device's shell, quoted. */
