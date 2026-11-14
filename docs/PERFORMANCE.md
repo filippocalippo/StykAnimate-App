@@ -274,8 +274,9 @@ measure the same document. Every figure moves on every frame, the worst honest c
 Feature workloads (`perf/workload-features.mjs`) are the busy scene with one feature added, so the difference from
 `medium` is that feature's cost: `sprites` (pictures on the limbs), `effects` (glow, shadow, outline, tint and blur),
 `movieclips` (the figures inside clips two deep), `camera` (a camera that pans, zooms and turns on every frame), `text`
-(a label on every figure), `shapes` (half-transparent filled polygons), and `long` (the small scene over 4,001 frames:
-what a long timeline costs). `npm run perf -- list` describes each.
+(a label on every figure), `shapes` (half-transparent filled polygons), `blocks-characters` (200 box characters of
+twelve parts walking in their own views, eight generated skins: what box figures cost, [engine/boxes.md](engine/boxes.md#speed)),
+and `long` (the small scene over 4,001 frames: what a long timeline costs). `npm run perf -- list` describes each.
 
 ## Scenarios
 

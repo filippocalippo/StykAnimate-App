@@ -3,8 +3,9 @@
 A box figure is a character whose parts are boxes with pictures on their faces, drawn flat in one of a fixed number of
 turned views ([BLOCKS.md](../BLOCKS.md) is the contract of the whole feature). This page is the engine's side: the
 exact meaning of what a document stores, the typed views `styk_eval::boxes` reads it into, what is refused and the
-limits. Built so far: reading, validating and keeping the records (this page). Not built yet: everything a box
-figure does on the stage ([below](#not-built-yet)).
+limits, and how a pose of one is evaluated and drawn. Built so far: reading, validating and keeping the records,
+evaluation, drawing, what the interface reads of it, and a tool that draws a model at every view. Not built yet: the
+commands, joins, the Pivot export's refusal and the interface ([below](#not-built-yet)).
 
 ## Contract
 
@@ -121,8 +122,12 @@ the parts before they are segments.
 `id` is unique and not empty; `name` is shown (absent: the id); `parent` names a part before it, or is `null` (or
 absent) for one that hangs from the root, so parts come parent before child and cannot form a ring. Everything else a
 part holds is exactly what its segment stores in `_stykBox`. `boxes::parse_model` reads it into `Model` (the parts as
-`Part`s, the same type a figure's segments hold) or refuses it with the reason; the command that builds a figure from
-one is not written yet.
+`Part`s, the same type a figure's segments hold) or refuses it with the reason. `boxes::figure_from_model` makes a
+figure's definition of one: part `i` is segment `i + 1`, hanging from its parent's segment, stacked in the model's
+order; a part with cubes is an image segment drawing the texture, a node an invisible line; each segment's `_stykBox` is
+its part's record without `id`, `name` and `parent`, every other field kept; its stored angle and length are its
+rest direction and handle seen from the front. `Model::rest_angles(pose, k, mirror)` gives the angles of a pose with
+every part at rest. The command that inserts such a figure into a document is not written yet.
 
 ## Typed views
 
@@ -135,6 +140,7 @@ one is not written yet.
 - `parent`: for each part in `order`, the position of its parent part in `order`, or `u32::MAX` at the root;
 - `cube_start`: where each part's cubes start in the ink list, one more entry than parts;
 - `asset`: the image asset (`Segment::asset`) every part with cubes draws, the figure's texture;
+- `position`: by segment index, the segment's position in `order` (`u32::MAX` for a segment that is not a part);
 - the **ink** of every face, once known ([below](#ink)).
 
 ### A part
@@ -167,7 +173,10 @@ pixel's alpha: a face has ink when a pixel whose centre lies in its picture is n
 the texture is scaled). It is worked out once per definition and shared by every view of it (a style overlay
 included); `BoxFigure::ink()` answers it after, `Ink::faces(figure, position, cube)` one cube's mask of `Face::bit`s.
 Until a decode has called it, every face counts as inked: a face without ink draws nothing either way, so ink only
-saves records. Nothing calls the hook yet: the package that draws box figures places it where the texture is decoded.
+saves records. The hook is called where a picture of the document is decoded for the atlas
+(`assets::decode_image`, through `boxes::resolve_ink_of`, on whichever thread decodes: the workers, an export, the CPU
+rasterizer), for every box figure whose texture the picture is. A definition read again later (an edited figure) has no
+ink until its picture is decoded again, and draws every face meanwhile.
 
 ## What is left out
 
@@ -203,17 +212,126 @@ Stated in `styk_eval::boxes`:
 The game's own shapes stay well inside them: the largest has 39 bones, a bone at most 7 cubes, a geometry at most 39
 cubes, and the largest texture is 256 texels a side.
 
+## Evaluation
+
+A pose of a box figure is evaluated part by part, parent before child, by `geometry::build_object` with the helpers of
+`styk_eval::boxes`. Everything below is in texels of the model about a part's pivot, drawn `k = unit × the pose's scale`
+scene units a texel, mirrored when the pose is (`image_text_flags`).
+
+**The view.** A part's view (`boxes::View`) is its turn and its tilt in whole steps of the pose's step count: the facing,
+the turn of every part above it and its own turn, each rounded to a step (`step_index`) and added; its own tilt,
+rounded. Tilt does not add down the chain. Sines and cosines of a step come from a table (`step_trig`): a quarter turn
+and its multiples exact, the others `styk-math`'s.
+
+**The orientation** (`boxes::orientation`): `O = Ry(turn) · Rx(−tilt) · rest`, the rest orientation tilted (a positive
+tilt raises the part's front), then turned about the upright axis. `O` takes the model to the view: X to the viewer's
+right, Y up, Z toward the viewer (larger is nearer). The view is flat: no perspective.
+
+**Where a part starts.** A part hangs from its parent part (the closest part above its segment) at its pivot: it starts
+where its pivot falls under its parent's orientation and swing, `start = parent.start + parent.linear · (O_parent ·
+(pivot − parent.pivot)).xy`, so a shoulder moves when the body turns. A part that hangs from the root is placed by the
+**model's origin** (between the feet, on the ground) at the object's root, turned by the facing. Starts are rounded to
+`f32` as joints are, and the segment's row says where it starts (`START`).
+
+**A swing.** The stored angle of a part's segment is the app's ordinary angle: a handle drag, inverse kinematics, a flip
+and a tween keep working on it. Its **rest direction** in a view (`boxes::rest`) is the direction its bone `end −
+pivot` is drawn in with no swing, `(k·m·(O·b).x, −k·(O·b).y)` with `m` −1 when mirrored; its **swing** is the stored
+angle minus the rest direction's angle, a turn in the picture plane that takes the rest direction onto the stored angle.
+The part is drawn with `linear = S(swing) · diag(k·m, −k)` (`boxes::Picture`). A bone that has no direction in the
+picture (it points at the viewer, or it has no length) takes the direction of the model's axis most across it (up, then
+the character's left, then its front), so its swing is still defined. Rest angles are worked out with `styk-math`: a
+command that changes a view keeps a pose's swings with them (`boxes::rest_angles(figure, pose, scale, mirror, out)`,
+by segment index, 0 for a segment that is not a part; `boxes::rest_of` for one part).
+
+**The joint.** A part's handle is along its stored angle at the length its bone is drawn, but at least `LEVER` (0.4) of
+the bone's full length: a bone seen end-on is still grabbed, and its handle turns with its angle without a jump. Its
+segment's length is that handle length, its bend 0; the stored length and bend of a part are not drawn. A node's joint
+is its start.
+
+**Between keys.** Facing, turns, tilts and steps are held (the earlier key's `_stykBox`); what tweens is each part's
+swing. When the keys an interval reads are seen in different views, the typed tween (`eval::tween_object`, whose angles
+the record tween writes) tweens each key's angles less that key's rest angles, then adds the rest angles of the view on
+show. So a part keyed in two views never sweeps through the difference of its two rest directions: a head pointing
+forward, at rest facing right and at rest facing left, is at rest in every frame between. Keys seen in the same views
+tween their angles as any figure's do.
+
+**The order of the parts.** Parts are ordered by the depth of their centres (the middle of their cubes of layer 0, the
+pivot without any), farther first, then by the figure's own stacking: the parts take the figure's own stacking values,
+sorted, the nearest part the highest, so a part stacks with the figure's other segments as it did. A part whose
+stacking the pose sets (its style's `zIndex`) keeps it.
+
+**What the geometry keeps** (`ObjectGeometry::boxes`, by position in `order`, `boxes::PartGeometry`): each part's view,
+rest direction, picture, the depth of its pivot from the root, of its bone's end (where a figure joined to a node hangs)
+and of its centre: what joins and the commands read. A part's item is an image item flagged `ITEM_BOX` carrying its
+view in `faces.0` (`View::pack`), so the item alone says how to draw it (`geometry::box_picture`), inside a movieclip
+too, whose placement its start, angle, scale and mirror already carry.
+
+## Drawing
+
+Each part with cubes is drawn by the encoder (`drawlist`, `Ctx::box_faces`) as one `K_IMAGE | F_FACE` record per face
+that points at the viewer and has ink ([rendering.md](rendering.md), styk-draw `F_FACE`):
+
+- **Faces pointing at the viewer** (`boxes::facing_faces`): a face whose outward normal has a depth above 0 under the
+  part's orientation; a face seen edge-on has no area and is left out. The bottom's picture lies on it mirrored (as the
+  game's layout places it), so its winding is the other way round.
+- **Back to front.** Cubes of a part are drawn by the depth of their centres, farther first; a second layer after the
+  cube under it. The faces of one cube that point at the viewer never overlap.
+- **Shared corners** (`boxes::face_quads`): every face of a cube is written from the one corner they all have (on each
+  axis, the side whose face points at the viewer), with the cube's three edges from it as `f32` vectors. A corner two
+  faces share is then the same `f32` sum in both records, so they meet without a gap or a line and nothing is drawn
+  twice. A second layer has the corners of the cube under it and the same faces pointing at the viewer, so it covers
+  exactly what that cube covers, only where its picture has ink.
+- **The record.** `c` names the whole texture's atlas rectangle; `paint` names a row of the object's paints with the
+  face's rectangle in pixels of the picture as the atlas holds it (texels scaled by the atlas size over the texture size),
+  a reversed pair where the picture is flipped. Rows are the object's own (an object's tables are merged into the list
+  as they are); one row a face record. White in the item's opacity, an onion skin's tint with `F_TINT`, never smoothed:
+  no shading, no tint, nothing larger than the part.
+- **Everything else is a picture's.** Opacity and isolation groups, the object's scale and mirror, onion skins, effects,
+  the encoding kept for an object whose build was kept and the list written over the one before last
+  (`encode_composed_shared`) treat face records as the image records they are. An SVG export draws a frame holding any
+  as one picture ([image-exports.md](../image-exports.md)).
+
+A document without box figures is evaluated, built and drawn byte for byte as before: nothing above runs for a figure
+that is not a box figure, and its tween's arithmetic is unchanged.
+
+## What the interface reads
+
+- **Handles**: a part's joint and its start, as for any segment (the segment row's `START`), so a box figure is posed by
+  its handles today.
+- **Bounds** (`drawlist::app_bounds`, `vfx::layers::item_extent`, a follow camera's extent): a part covers its cubes'
+  corners, not its picture laid along its segment.
+- **Picking**: the artwork pick draws the figure's faces, so a click on a face selects the figure; `picking::pick_segment`
+  finds the part whose faces are under the point (with ink, pointing at the viewer), the nearest of a figure's parts there.
+
+## Judging a model: `styk boxsheet`
+
+`styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--turn PART=D] [--tilt PART=D]
+[--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH]` draws a box model through the
+engine's own evaluation, draw list and CPU rasterizer at every view, as one contact sheet: left to right, then top to
+bottom, facing 0 then a step more each, turning the front toward the viewer's right. `--walk N` draws N frames of a walk
+instead, each `--swing` an amplitude. `--document` writes the document it drew, for `styk render` (the GPU) or the app.
+The model is read by `boxes::parse_model` and made a figure by `boxes::figure_from_model`, as the app will.
+
+## Speed
+
+Measured by the `blocks-characters` workload ([PERFORMANCE.md](../PERFORMANCE.md)): 200 characters of twelve parts.
+Per part a frame costs a view, a 3 × 3 product, a rest direction (an `atan2`, a `hypot`, a square root) and the
+stored angle's sine and cosine; the encoder reuses the picture the geometry placed and adds, per cube, its faces' normals
+and four corners. A walk in one view costs its tween what any figure's tween costs. A steady frame allocates nothing for
+box figures: the per-part geometry lives in the object's buffers, which a build over the last reuses, and the order of the
+parts uses the thread's own lists.
+
 ## Not built yet
 
-Evaluation and drawing build on these types: a part's orientation from its rest, tilt, turn and swing, where it starts
-under its parent, the joint at its end, faces pointing away left out, the depth order of parts, and the face records
-(`F_FACE`, [rendering.md](rendering.md)); the commands that set facing, turns, tilts and steps and build a figure from a
-box model; joins to a node; the Pivot export's refusal; the interface. Until then a box figure is drawn as its image
-segments.
+The commands that set facing, turns, tilts and steps and insert a figure made from a box model; joins to a node
+(`apply_box_holds`, an item that adds the node's turn); the Pivot export's refusal; the interface.
 
 ## Testing
 
-`cargo test -p styk-eval --test suite -- boxes::` (`tests/boxes.rs`, its document made by the test in
-`tests/support/boxes.rs`: nothing of any game); `cargo test -p styk-edit --test suite -- load:: load_robust::` (a box
+`cargo test -p styk-eval --test suite -- boxes:: box_geometry::` (`tests/boxes.rs` reading; `tests/box_geometry.rs`
+evaluation, the swing a tween interpolates, faces, shared corners, second layers, ink, mirror, bounds and picking; their
+documents made by the tests and `tests/support/boxes.rs`: nothing of any game); `cargo test -p styk-eval --test suite --
+build_memory::box_figures` (a steady frame built and encoded over the one before last);
+`cargo test -p styk-export --test svg -- box` (a frame with faces is exported as one picture); `cargo test -p styk-edit --test suite -- load:: load_robust::` (a box
 figure opens as stored; damaged copies are refused or noted, never a panic); `cargo test -p styk-engine --test save --
 box` (saved twice, the same bytes).
