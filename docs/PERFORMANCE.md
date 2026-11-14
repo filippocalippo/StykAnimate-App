@@ -303,7 +303,7 @@ One file per area under `perf/scenarios/`:
 | Selection | click, a selection rectangle, move many figures, select all |
 | Interface | drag an inspector value, switch workspace, fold and close a panel, focus mode, a panel tab, a divider, the window's size, onion skins, the main menu, the command palette |
 | Drawing | a brush stroke, a large soft brush, the eraser, a stroke on a painted cel, fill, undo, lasso and move |
-| Blocks | pan over a whole world of blocks zoomed out until it fits (every chunk on show, a cell about a pixel, drawn in its mean colour); on `blocks-world` only, with play, scrub, save and open on it |
+| Blocks | pan over a whole world of blocks zoomed out until it fits (every chunk on show, a cell about a pixel, drawn in its mean colour); a Place stroke, one paint step a frame drawn from the session's draft, then its commit (the editor's calls: the tool is not built yet); on `blocks-world` only, with play, scrub, save and open on it |
 | Export | PNG, GIF, WebM, MP4, Pivot |
 
 A scenario is a `gesture` (continuous input on a clock, judged on its frames and its input delay) or an `action`

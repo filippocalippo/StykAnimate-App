@@ -1832,7 +1832,12 @@ pub fn encode_composed_shared(doc: &Document, assets: &Assets, scene: &Scene, ov
         _ => assembled.into_list(),
     };
     let list = Arc::new(list);
-    let changes = memory.lists.last().filter(|(_, held)| held.same_shape(&layout)).map(|(last, held)| ListChanges { since: last.clone(), prims: layout.changed_since(held, &list.prims, &last.prims) });
+    let changes = memory.lists.last().filter(|(_, held)| held.same_shape(&layout)).map(|(last, held)| {
+        let mut prims = layout.changed_since(held, &list.prims, &last.prims);
+        // A chunk record that is byte for byte the one before can name another chunk or palette rows of another frame.
+        blocks::changed(&list, last, &mut prims);
+        ListChanges { since: last.clone(), prims }
+    });
     memory.lists.push((list.clone(), layout));
     (list, changes)
 }

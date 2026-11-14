@@ -454,3 +454,32 @@ fn a_draft_is_drawn_in_the_frame_being_edited_and_not_in_its_onion_skins() {
     assert_eq!(at(false), [[0.0, 0.0], [3.0, 0.0], [-1.0, 2.0]], "the frame draws the draft");
     assert_eq!(at(true), [[0.0, 0.0], [-1.0, 2.0]], "its onion skin draws the stored world");
 }
+
+#[test]
+fn a_list_written_over_the_last_says_a_record_changed_when_its_chunk_or_palette_did() {
+    // The stage redraws only the parts of a frame whose records changed: a draft's step and an animated block's next frame change
+    // what a chunk record draws without changing its bytes.
+    let (prepared, assets) = prepared();
+    let mut memory = styk_eval::drawlist::EncodeMemory::default();
+    let mut build = styk_eval::geometry::BuildMemory::default();
+    let mut draft = world(&prepared.doc, "world-1").clone();
+    let mut encode = |tick: f64, worlds: &[(&str, &styk_blocks::World)]| {
+        let frame = prepared.evaluate(tick);
+        let scene = styk_eval::geometry::build_remembering_plain(&prepared.doc, &frame, &mut build);
+        styk_eval::drawlist::encode_composed_shared(&prepared.doc, &assets, &scene, &Overrides { block_worlds: worlds, tick, ..Default::default() }, &[], None, &mut memory)
+    };
+    let covered = |changes: &Option<styk_eval::drawlist::ListChanges>, index: usize| changes.as_ref().is_some_and(|c| c.prims.iter().any(|&(a, b)| (a as usize..b as usize).contains(&index)));
+    let (first, _) = encode(0.0, &[]);
+    let chunk_00 = blocks_of(&first).iter().find(|(_, b, _)| b.at == [0.0, 0.0]).unwrap().0;
+    // The same tick again: nothing changed.
+    let (_, same) = encode(0.0, &[]);
+    assert!(same.as_ref().is_some_and(|c| c.prims.is_empty()), "an unchanged frame reports no change");
+    // A draft's step: the record is the same bytes, its chunk another.
+    draft.set_cell(Cell::new(7, 7), 1).unwrap();
+    let (stepped, changes) = encode(0.0, &[("world-1", &draft)]);
+    assert_eq!(stepped.prims[chunk_00], first.prims[chunk_00], "the record's bytes are the same");
+    assert!(covered(&changes, chunk_00), "the record of the chunk the step changed is reported");
+    // The water's next frame (a tenth of a second later at 24 frames a second: tick 3): its rows changed.
+    let (_, animated) = encode(3.0, &[("world-1", &draft)]);
+    assert!(covered(&animated, chunk_00), "a record whose palette rows changed is reported");
+}

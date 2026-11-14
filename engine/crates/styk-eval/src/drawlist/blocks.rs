@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use styk_blocks::World;
 use styk_draw::{BlockCells, BlockRow, Blocks, BLOCK_CHUNK, BLOCK_LIST_CHUNKS, BLOCK_MEAN_BELOW, F_TINT, K_BLOCKS};
 
-use super::{rgba8, Out, Prim};
+use super::{rgba8, DrawList, Out, Prim};
 use crate::assets::Assets;
 use crate::blocks::{BlockDef, BlockLayer, Placement};
 use crate::doc::{Document, Figure};
@@ -226,3 +226,43 @@ pub(super) fn is_blocks(p: &Prim) -> bool {
     p.kind & 255 == K_BLOCKS
 }
 
+
+/// Adds to `ranges` (sorted, each `start..end` of `list.prims`) the chunk records of `list` that draw something else than the
+/// same record of `since` although their bytes are the same: a record names its chunk by an index into the list's chunks and
+/// its palette by a row of the list's paints, so a draft's step (another chunk behind the same index) or an animated block's
+/// next frame (other rows at the same place) changes what it draws, not the record. A renderer redrawing the parts of the frame
+/// whose records changed redraws these too.
+pub(super) fn changed(list: &DrawList, since: &DrawList, ranges: &mut Vec<(u32, u32)>) {
+    if list.blocks.is_empty() && since.blocks.is_empty() {
+        return;
+    }
+    let chunk_differs = |at: u32| list.blocks.get(at as usize).map(BlockCells::key) != since.blocks.get(at as usize).map(BlockCells::key);
+    let mut palettes: HashMap<(u32, u32), bool> = HashMap::new();
+    let mut added = Vec::new();
+    for (index, (p, before)) in list.prims.iter().zip(&since.prims).enumerate() {
+        let Some(b) = p.blocks() else { continue };
+        if p != before {
+            continue;
+        }
+        let rows = *palettes.entry((b.palette, b.count)).or_insert_with(|| {
+            let range = b.palette as usize..(b.palette + b.count * styk_draw::BLOCK_ROWS) as usize;
+            list.paints.get(range.clone()) != since.paints.get(range)
+        });
+        if rows || chunk_differs(b.chunk) {
+            added.push((index as u32, index as u32 + 1));
+        }
+    }
+    if added.is_empty() {
+        return;
+    }
+    ranges.extend(added);
+    ranges.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
+    for &(start, end) in ranges.iter() {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    *ranges = merged;
+}

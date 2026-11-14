@@ -1,6 +1,7 @@
 // A block layer in the real stage (docs/BLOCKS.md "Block layers", docs/engine/blocks.md "Drawn"): a world of three blocks made by the
 // test, drawn by the engine's renderer in the app, read back as pixels in a few cells: each cell shows its block's picture, the layer's
-// darkening multiplies it, an empty cell shows what is behind, and far out a cell shows its block's mean colour. Nothing of any game.
+// darkening multiplies it, an empty cell shows what is behind, and far out a cell shows its block's mean colour; a paint stroke is drawn
+// from the session's draft while it goes on, without a publication, then lands, and a cancelled one leaves nothing. Nothing of any game.
 //   npm run test:browser -- blocks-stage
 import {chromium} from './support/playwright.mjs';
 import assert from 'node:assert/strict';
@@ -73,7 +74,7 @@ async function view(scale, points, test, what) {
   for (;;) {
     const pixels = await stagePixels(points);
     if (test(pixels)) return pixels;
-    if (Date.now() > deadline) throw new Error(`${what}: ${JSON.stringify(pixels)}`);
+    if (Date.now() > deadline) throw new Error(`${what}: ${JSON.stringify(pixels)} ${JSON.stringify(await page.evaluate(() => { const e = styk.state.renderer.stats.engine; return {prims: e.prims, chunks: e.blockChunks, view: styk.state.view, tick: styk.editor.tick, layer: styk.editor.activeLayerId}; }))}`);
     await page.waitForTimeout(100);
   }
 }
@@ -100,6 +101,36 @@ try {
   const dark = await view(1, points, pixels => near(pixels[0], [110, 20, 20], 16), 'the darkening never showed');
   check('the layer\'s darkening multiplies its blocks', near(dark[0], [110, 20, 20], 16) && near(dark[1], [20, 30, 110], 16), JSON.stringify(dark.slice(0, 2)));
   await page.evaluate(() => styk.editor.undo());
+
+  // A paint stroke (the Place tool's calls) is drawn from the session's draft while the pointer is down, with nothing published
+  // per move; the commit lands it. Points are in the layer's own space (scene units before parallax).
+  const middle = (x, y) => [ORIGIN + (x + .5) * CELL, ORIGIN + (y + .5) * CELL];
+  const row8 = [centre(2, 8, 1), centre(4, 8, 1), centre(6, 8, 1), centre(8, 8, 1)];
+  const before = await page.evaluate(([a, b]) => {
+    const editor = styk.editor, revision = editor.revision;
+    editor.beginBlockPaint({layer: 'layer-2', tool: 'place', block: 2});
+    editor.updateBlockPaint({points: [a, b]});
+    styk.requestRender();
+    return revision;
+  }, [middle(2, 8), middle(4, 8)]);
+  const drafted = await view(1, row8, pixels => near(pixels[0], BLUE) && near(pixels[1], BLUE), 'the draft never showed');
+  check('a paint stroke shows its cells while the pointer is down', near(drafted[0], BLUE) && near(drafted[1], BLUE) && !near(drafted[2], BLUE), JSON.stringify(drafted));
+  await page.evaluate(([b, c]) => { styk.editor.updateBlockPaint({points: [b, c]}); styk.requestRender(); }, [middle(4, 8), middle(6, 8)]);
+  const longer = await view(1, row8, pixels => near(pixels[2], BLUE), 'the next step never showed');
+  const unpublished = await page.evaluate(revision => styk.editor.revision === revision, before);
+  check('each step is drawn and nothing is published while the stroke goes on', near(longer[2], BLUE) && !near(longer[3], BLUE) && unpublished, JSON.stringify(longer));
+  await page.locator('#viewport').screenshot({path: `${output}/paint-draft.png`});
+  const committed = await page.evaluate(revision => { const landed = styk.editor.commitBlockPaint(); styk.requestRender(); return {landed, published: styk.editor.revision !== revision, label: styk.editor.undoLabel}; }, before);
+  const after = await view(1, row8, pixels => near(pixels[0], BLUE) && near(pixels[2], BLUE), 'the committed world never showed');
+  check('the commit lands the stroke as one entry and the stage shows the committed world', committed.published && committed.label === 'Place blocks' && near(after[1], BLUE), JSON.stringify({committed, after}));
+
+  // A cancelled stroke shows while drawn and leaves nothing.
+  const row9 = [centre(2, 9, 1), centre(3, 9, 1)];
+  await page.evaluate(([a, b]) => { styk.editor.beginBlockPaint({layer: 'layer-2', tool: 'place', block: 1}); styk.editor.updateBlockPaint({points: [a, b]}); styk.requestRender(); }, [middle(2, 9), middle(3, 9)]);
+  const open = await view(1, row9, pixels => near(pixels[0], RED), 'the cancelled stroke never showed');
+  const depth = await page.evaluate(() => { const depth = styk.editor._undo.length; styk.editor.cancelBlockPaint(); styk.requestRender(); return depth; });
+  const gone = await view(1, row9, pixels => !near(pixels[0], RED) && !near(pixels[1], RED), 'the cancelled stroke never went');
+  check('a cancelled stroke is drawn while open and leaves no cell and no entry', near(open[0], RED) && await page.evaluate(depth => styk.editor._undo.length === depth, depth), JSON.stringify({open, gone}));
 
   // Far out a cell is 1.6 pixels: the checker is drawn in its mean colour (green), not as black and white texels.
   const far = [centre(20, 3, .05)];
