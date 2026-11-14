@@ -2,9 +2,11 @@
 
 Blocks ([BLOCKS.md](BLOCKS.md)) draws with the pictures of the game a person owns. The app ships none of them:
 it reads them on the person's computer from the game's own files or from a resource pack they choose, and turns
-them into a **catalogue** and a set of plain PNG pictures. This page is the contract for that reading. What is
-built today is the reading itself, in a worker: bytes in, catalogue and pictures out. Where the results are
-stored, how a person connects the game and how the Library shows them are later parts (the end of this page).
+them into a **catalogue** and a set of plain PNG pictures, kept in a store outside every project. This page is the
+contract for all of it: the reading (a worker: bytes in, catalogue and pictures out), the service the interface
+talks to ([The service](#the-service)), and where the art comes from and is kept on the desktop
+([Desktop](#desktop)) and in the browser ([Browser](#browser)). How the Library shows it and the settings are later
+parts (the end of this page).
 
 ## Sources and what is read from each
 
@@ -53,11 +55,12 @@ One object per job, JSON-safe:
 
 ```
 {version: 1,
- source: {edition: 'java'|'bedrock', kind: 'game'|'pack', version?, packFormat?, name?, base?, bytes, entries},
+ source: {edition: 'java'|'bedrock', kind: 'game'|'pack'|'shapes', version?, packFormat?, name?, base?, bytes, entries, sha256},
  tints: {grass: '#rrggbb', foliage: '#rrggbb', water: '#rrggbb'},
  counts: {block, item, ui, effect, animated, tinted, approximate, guessed, pictures, pictureBytes},
  entries: [Entry, …],             // blocks, then items, sprites, effects; each by category, then name
  atlas: {picture, cell: 16, columns: 64, rows, width, height, count} | null,
+ shapes?: [id, …],                // a shapes job: the mob shapes the pack keeps as geo/<id>.json
  unplaced: [key, …],              // entries no category rule placed (given the last category of their kind)
  skipped: {noPicture, damaged, tooLarge, unchanged, unreadable, unsafeNames},
  problems: [{kind: 'damaged'|'too-large'|'unreadable', path}, …],
@@ -79,6 +82,9 @@ An **entry**:
  atlas?: <cell index>}                         // blocks and items
 ```
 
+- `source.sha256` is the SHA-256 of the whole archive the job read, taken in the worker where its bytes pass (with
+  Web Crypto on an archive read whole, in slices by `src/game-art/sha256.mjs` on a larger one). The store records it
+  as the pack's `sourceHash`, and the service checks it against the hash the desktop's main process took.
 - `key` is stable across versions and packs: it is how a document records which picture it took (BLOCKS.md) and
   how one pack overlays another.
 - `name` is made from the id (`diamond_sword` → `Diamond Sword`). `category` comes from a rule table on the
@@ -112,17 +118,27 @@ check what it is given.
   per worker, which ends itself afterwards; `src/game-art/extract-client.mjs` (`runGameArtJob`) starts the worker
   and returns a promise.
 
-**The job** is `{source, base?, expect: 'game'|'pack'|'any', what?: {blocks, items, ui, atlas}, budgets?}`.
-`source` and `base` are `Blob`s or bytes. The worker posts `{type: 'progress', phase, done, total}` (phases
+**The job** is `{source, base?, expect: 'game'|'pack'|'shapes'|'any', what?: {blocks, items, ui, atlas}, budgets?}`.
+`source` and `base` are `Blob`s or bytes; a source given as an `ArrayBuffer` is moved to the worker, not copied.
+A job with no `base` may be given one later: `runGameArtJob(job, {base})` takes an async function that the worker
+asks (`{type: 'need-base'}`, answered with `{type: 'base', base}`) only when the source turns out to be a Java
+resource pack, so the game is read only when it is needed. The worker posts `{type: 'progress', phase, done, total}` (phases
 `reading`, `blocks`, `items`, `interface`, `atlas`, `done`; at most every 50 ms), then either
-`{type: 'result', catalogue, pictures: [{sha256, bytes}]}`, the bytes transferred, or
+`{type: 'result', catalogue, pictures: [{sha256, bytes}], shapes: [{id, model}]}`, the bytes transferred, or
 `{type: 'error', code, message, messageKey, messageParams}`. `{type: 'cancel'}` stops it; the client also ends a
 worker that has not stopped two seconds after a cancel.
 
 **Failures** carry a code and a message key: `not-a-game-archive` (not a ZIP, no block or item pictures, or a pack
-where the game was expected), `not-a-resource-pack`, `too-large` (a budget ran out), `cancelled`, and `failed` for
-anything unexpected. A single damaged picture or file does not fail the job: it is skipped and listed in
-`problems`.
+where the game was expected), `not-a-resource-pack`, `not-a-shapes-archive`, `too-large` (a budget ran out),
+`cancelled`, and `failed` for anything unexpected. The service adds `busy`, `source-changed`, `no-room`,
+`not-in-this-build` and `unknown-source` ([The service](#the-service)). A single damaged picture or file does not fail
+the job: it is skipped and listed in `problems`.
+
+**Mob shapes** join a job in one place: `READ_SHAPES` in `src/game-art/extract.mjs`, a reader that a job expecting
+`shapes` calls with the opened archive and that returns `{shapes: [{id, model}], entries?}`. Until the shapes
+reader (`src/game-art/shapes.mjs`) is joined there, it is `null`, a shapes job fails with `not-a-shapes-archive`,
+and `readsShapes` in `extract-client.mjs` is false, so the service does not offer the shapes download. Joining it
+is setting those two.
 
 ## Limits
 
@@ -152,14 +168,303 @@ category rule. 87 blocks are approximate (heads, chests, beds, banners, shulker 
 757 items or blocks have no flat picture of their own (block items, air) and are not listed. Set
 `STYK_GAME_ART_JAVA` to a client archive to repeat this; the tests skip it otherwise.
 
+## The service
+
+`src/game-art/service.mjs` is the interface's one door to game art, the same on the desktop and in the browser: it
+**connects** a source (reads it, unpacks it on the worker, writes the pack into the store, with progress,
+cancellation and clear failures), **lists** what is connected, and **gives** catalogues, pictures and shapes to
+whoever shows or places them. `gameArtService()` is the app's one service: on the desktop's bridge when the page has
+one, on the browser's store otherwise. Both platforms (`src/game-art/platforms.mjs`) are objects of one shape (a
+store, what the build can do, the installed versions, `open(source)` for a source's bytes), so the service has no
+branch beyond that choice; `createGameArtService({platform, runJob})` makes one for a test.
+
+| Call | Answer |
+| --- | --- |
+| `status()` | `{platform, packs, bytes, limits: {total, pack}, can, busy}`: the packs in priority order, first wins, each `{id, kind, origin, label, version, sourceHash, bytes, counts, created}`; `can` is `{installed, download: {client, shapes}, skinByName, reveal, shapes}` |
+| `sources()` | what a person can choose now: `{type: 'installed', version, versionType, size, released}` for each installed version, `{type: 'download', what: 'client'\|'shapes'}`, `{type: 'file', accept}` |
+| `connect(source, {onProgress, signal, base})` | the new pack, or null when the person closed the desktop's file dialog |
+| `cancel()` | stops the connection that is running |
+| `catalogue()` | the merged view: `{packs: [{id, kind, label, version, atlas, tints}], entries, get(key), shapes}` |
+| `picture(entry, {as, top})` | a picture's PNG bytes, or with `{as: 'bitmap'}` a new `ImageBitmap` the caller closes; `top` for the entry's top picture |
+| `atlas(packId, {as})` | `{description, bitmap}`, decoded once and shared while the pack is in the store (not to be closed), or `{description, bytes}` |
+| `shapes()`, `shape(entry)` | the merged shapes `[{id, pack}]`, and one shape's model |
+| `setOrder(ids)`, `remove(id)` | the new order; the packs left |
+| `skinByName(name)` | desktop: `{name, slim, width, height, bytes}` ([A skin by player name](#a-skin-by-player-name)) |
+| `reveal()` | desktop: the store's folder in the file manager (`revealGameArt`) |
+| `on(type, listener)` | `progress` `{phase, done, total}`, `connected` `{pack}`, `removed` `{id}`, `order` `{order}`, and `changed` after each of those or when another tab changed the store; returns a function that stops listening |
+
+**A source** is `{type: 'installed', version}`, `{type: 'download', what: 'client', version?}` (the latest release
+when no version is named), `{type: 'download', what: 'shapes'}`, or `{type: 'file', file?}`: a `File` the page has
+(from a file input or a drop), or on the desktop, without one, the native dialog for a pack.
+
+**A connection** is one job from the choice to a finished pack:
+
+1. The platform reads the source. The desktop reads the bridge's chunks into one `Blob`, asking for each when the
+   last has arrived (a download's progress is how much of it has arrived); the browser takes a picked `File` as it
+   is, or runs its download worker ([Browser](#browser)).
+2. The unpacking worker reads it (`expect` is `game` for an installed or downloaded game, `shapes` for the shapes,
+   `any` for a file) and names it by its SHA-256. Where the platform hashed the bytes too (the desktop's main
+   process, the browser's download worker), the two must be equal, or the connection fails with `source-changed`.
+3. The pack's `kind` is `shapes` for the shapes download, `game` when the worker found the game's client, else
+   `pack`; its `label` is the game's version, a Bedrock pack's own name or the file's name without its extension;
+   its `version` the game's version or the release tag.
+4. What is to be written is counted first: the store is asked for the room (`prepare`; the browser compares it with
+   its storage estimate) and the pack's limits are checked before a byte is written. Pictures and shapes are written
+   four at a time, the catalogue last, then the write is finished. A failure or a cancellation anywhere cancels the
+   write, so the store is as it was.
+
+The progress phases are `source` (with `download: true` while downloading), `base`, the worker's `reading`,
+`blocks`, `items`, `interface`, `atlas` and `shapes`, then `storing` and `done`.
+
+**One at a time.** A second `connect` while one runs is refused with `busy` ("Game art is already being added. Wait
+for it to finish."). Cancelling (the `signal`, or `cancel()`) stops the connection wherever it is: the source read
+(on the desktop the main process ends the read and stops its download; in the browser the download worker is
+stopped), the job or the write, and `connect` rejects with `cancelled`. Nothing is left of it but a desktop
+download's partial file, kept on purpose for the next attempt to continue ([Downloads](#downloads)).
+
+**A pack read over its game.** When the worker finds a Java resource pack and asks for its game, the service takes
+the first game pack in the order and reads that game again without asking the person: the installed version of
+that id where the desktop has it, else, for a game that came from a download, the same version downloaded again
+(in the browser the HTTP cache usually answers; the desktop downloads it). It is used only when its SHA-256 is the
+game pack's `sourceHash`. Without a game pack, for a game that was a picked file (a page cannot open a file again
+by itself), or with `connect(source, {base: false})`, the pack is read alone and its pictures are matched by file
+name (`guessed`).
+
+**The merged view** holds every pack's entries in the order, the first pack winning by key, each entry a copy with
+`pack`, the id of the pack it came from, sorted as a catalogue is. It is built from the catalogues alone (no picture
+is opened) and kept until the store changes: a connection, a new order, a removal, or another tab's change in the
+browser. The parsed catalogues of the packs in the store are kept with it (at most 32, the store's limit), so a new
+order needs no read; a removed pack's go. **Pictures** are read by pack and SHA-256 and kept in a cache of at most
+8 MB and 512 pictures, least recently used first; one larger than a quarter of that is not kept. A pack's atlas
+bitmap is decoded once and dropped with the pack.
+
+**Shapes** are written where the service writes a job's files (`shapeFiles` in `service.mjs`): each shape a job
+returns becomes `geo/<id>.json` in its pack, the catalogue lists the ids, and `shapes()` merges them by id, the
+first pack winning. `tests/game-art-service.test.mjs` passes a job a made-up shape through that seam.
+
+## Browser
+
+The browser build runs the same service on its own store and sources (`webPlatform` in `src/game-art/platforms.mjs`).
+
+**The store** (`src/game-art/web-store.mjs`) is the desktop store's contract on IndexedDB, in a database of its own,
+`stykanimate-game-art`, as My library has its own: the same calls, the same names (`catalog.json`,
+`t/<sha256>.png`, `geo/<shape>.json`, checked by the same rules), the same limits (512 MiB in all, 200 MiB and
+50,000 files a pack, 32 packs, two writes at a time) and the same messages; a unit test holds both stores to the
+same answers on names and limits. Its stores are `meta` (the order), `packs` (each pack's description), `files`
+(`<pack id>/<name>`, each an `ArrayBuffer`, which every engine keeps) and `writes` (the writes under way).
+
+- A write puts its files under the id its pack will have, which no index names until it finishes. Finishing writes
+  the description, the new order and, for a pack of the same kind and source, the removal of the one it replaces,
+  in one transaction: a pack is whole or absent. Pictures are written in batches of 128 (or 8 MB), one transaction
+  each.
+- A cancelled or failed write deletes what it wrote. One a closed tab left behind is deleted the next time the store
+  opens, ten minutes after its last write.
+- Another tab's change reaches the service through a `BroadcastChannel`, and its merged view is rebuilt.
+- **Room.** Before a pack is written the store compares its size with `navigator.storage.estimate()`, and refuses a
+  pack that does not fit: "This game art needs 2 MB of browser storage, and 1 MB is free. Free up space, then try
+  again." (`no-room`). The first time, it asks the browser to keep the site's storage (`navigator.storage.persist()`)
+  where the browser offers that; whether it does is the browser's decision. As for My library, a browser may still
+  clear a site's storage ([WEB.md](WEB.md#autosave-and-the-libraries-in-the-browser)): the game art is then connected
+  again.
+
+**Sources.** A file the person picks (the game's version archive, `<version>.jar` from the launcher's
+`versions/<version>/` folder, or a pack, `.zip` or `.mcpack`), and the download of the game's client. The download
+runs in a worker (`src/game-art/web-download.mjs`, `web-download-worker.mjs`) with the care the desktop takes:
+
+| What | From | Checked against |
+| --- | --- | --- |
+| The launcher's version list | `piston-meta.mojang.com/mc/game/version_manifest_v2.json` (at most 4 MiB) | |
+| A version's description | the address the list gives, on `piston-meta.mojang.com` (at most 2 MiB) | the SHA-1 the list states |
+| The client archive | the address the description gives, on `piston-data.mojang.com` (at most 128 MiB) | the size and SHA-1 the description states |
+
+Every request is a GET over HTTPS to one of these two hosts, with no credentials and no referrer; a redirect is
+refused; answers are size-bounded before and while they are read; a host that does not answer within 20 seconds,
+or stops sending for 30, is given up on with a message; cancelling stops the fetch, and nothing of a stopped
+download is kept. The archive is read into one buffer of the size its description states, hashed (SHA-1 and
+SHA-256) in the worker, and moved, not copied, to the page and on to the unpacking worker. Both hosts answer any
+origin (`Access-Control-Allow-Origin: *`, checked on 2026-11-14), and their archives are cacheable for 14 days, so a
+pack's base downloaded again usually comes from the browser's cache.
+
+**Not in the browser**, answered with `not-in-this-build`: the installed game (a page cannot see the launcher's
+folder; pick the version's `.jar` instead), a skin by player name, Show in folder, and the shapes download. GitHub
+serves release files from `release-assets.githubusercontent.com`, which sends no `Access-Control-Allow-Origin`, so
+no page may read the shapes archive (checked on 2026-11-14); `api.github.com` and `raw.githubusercontent.com` do
+allow it, so reading the samples file by file would be the way if the browser is to have shapes.
+
+**The security policy** of the browser build allows exactly `connect-src 'self' https://piston-meta.mojang.com
+https://piston-data.mojang.com`, in the built page's tag and in `web/_headers` (a tag and a header both apply, so both
+must allow it). `index.html` keeps `connect-src 'self'`, which the desktop window uses: its downloads run in the main
+process. `scripts/build-web.mjs` widens the built page's tag (`markWebPolicy`), `tests/shell-contract.test.mjs`
+holds both texts, and `npm run web:verify` fails a site whose page and headers disagree or connect anywhere else.
+
+**Checks.** `tests/game-art-service.test.mjs`: the service on both platforms with jobs run in place, the browser's
+store over memory, and its download against the loopback stand-in (`tests/support/game-art-services.mjs`).
+`tests/game-art-service.browser.mjs` (`npm run test:game-art`): IndexedDB and both workers in Chrome, the game
+downloaded from the stand-in and a pack picked through a file input and read over it, a picture and the atlas read
+back, a cancelled connection, a new order, a removal, and a reload.
+
+## Desktop
+
+The desktop app finds the game a person installed, downloads what Blocks needs from the game's own servers, hands
+those bytes to the page in chunks, and keeps what the page unpacked in a store outside every project. The main
+process does all of it: `desktop/game-art-sources.cjs` (where the art comes from) and `desktop/game-art-store.cjs`
+(where it is kept), reached through the calls below. The page's worker does the unpacking; nothing here reads an
+archive's contents. The page reaches these calls only through the service ([The service](#the-service);
+`desktopPlatform` in `src/game-art/platforms.mjs`).
+
+### The bridge
+
+`window.stykDesktop` gains these calls (`desktop/preload.cjs`, handlers in `desktop/main.cjs`). Each is checked
+in the main process; a version is named by its id, a pack by its store id, a file in a pack by its fixed name, and
+no path crosses in either direction. A failure is an error whose message says the cause in the interface language
+(message keys `desktop.gameArtSources.errors.*` and `desktop.gameArtStore.errors.*`).
+
+| Call | Answer |
+| --- | --- |
+| `gameArtStatus()` | `{packs, bytes, limits: {total, pack}}`: the packs in priority order, first wins, each with its description |
+| `findInstalledGame()` | `[{id, type, size, released, modified, sha1}]`, newest release first (below) |
+| `beginGameRead(versionId)` | a read of that version's archive: `{token, size, maxChunkBytes, version, type, sha1}` |
+| `beginDownload({kind: 'client', version?})` | a read of the client archive (the latest release when no version is named): `{token, size, maxChunkBytes, resumedFrom, version, type, sha1}` |
+| `beginDownload({kind: 'shapes'})` | a read of the mob shapes archive: `{token, size, maxChunkBytes, resumedFrom, version, sha256}` (`version` is the release tag) |
+| `pickPack()` | a native dialog for a `.zip` or `.mcpack`; `null` when cancelled, else a read: `{token, size, maxChunkBytes, name}` |
+| `readSourceChunk(token)` | `{bytes, done, read, total, received}`; the last chunk also has `sha256`, the whole source's |
+| `cancelSourceRead(token)` | `{cancelled}`; ends a read, and stops a download |
+| `skinByName(name)` | `{name, slim, width, height, bytes}`: the player's skin as PNG bytes and whether the profile says slim arms |
+| `beginPackWrite({kind, origin, label, version, sourceHash})` | `{token, limits: {pack, available}}` |
+| `writePackEntry(token, name, bytes)` | `{written, bytes}`: one file of the pack (names below) |
+| `finishPackWrite(token)` | the new pack's description with its `id` |
+| `cancelPackWrite(token)` | `{cancelled}`; what the write stored is deleted |
+| `readGameArt(packId, name)` | the file's bytes |
+| `setPackOrder(ids)` / `removePack(id)` | the new status |
+| `revealGameArt()` | opens the store's folder in the file manager ("Show in folder"); the page learns no path |
+
+Three calls are beyond the list the plan named. A source must be read and stopped somehow, and the existing file
+reads (`readFileChunk`) cannot wait for a download that is still arriving: hence `readSourceChunk` and
+`cancelSourceRead`. `revealGameArt` is what the service's `reveal()` needs to show the store without a path.
+
+A read is acknowledged: the page asks for the next chunk (4 MiB at most) when it has handled the last. While a
+download is still arriving, the call waits for the bytes; `received` is how much has arrived, the progress to show.
+The last chunk is given only after the whole source matched its expected hash (the description's SHA-1 for the
+game's archive, installed or downloaded; GitHub's SHA-256 for the shapes), so a page that reaches `done` holds
+verified bytes. A read the page leaves alone for five minutes is closed.
+
+### Finding the installed game
+
+The standard launcher's folder: `%APPDATA%\.minecraft` on Windows; `~/.minecraft` and the Flatpak's
+`~/.var/app/com.mojang.Minecraft/.minecraft` on Linux; `~/Library/Application Support/minecraft` on macOS
+(untested). `STYK_GAME_INSTALL_DIR` replaces them (scripts and tests).
+
+A version is a folder `versions/<id>/` with `<id>.json` and `<id>.jar`, and it is listed only when the archive has
+exactly the size its description states for the game's client, so a modded launcher's patched archive is not
+taken for the game's art. Each client is listed once (by its SHA-1), in this order: releases, snapshots, old
+versions, then `modded` (a launcher or loader other than the game's own, or a version that inherits from
+another), newest first within each. On the owner's computer this listed 1.21.5 and four modpacks whose folders
+hold a client of their own, skipped a modpack's byte-identical copy of 1.21.5 and a folder holding only
+`natives/`, and took 9 ms.
+
+### Downloads
+
+| What | From | Checked against |
+| --- | --- | --- |
+| The launcher's version list | `piston-meta.mojang.com/mc/game/version_manifest_v2.json` (at most 4 MiB) | |
+| A version's description | the address the list gives, on `piston-meta.mojang.com` (at most 2 MiB) | the SHA-1 the list states |
+| The client archive | the address the description gives, on `piston-data.mojang.com` (at most 128 MiB) | the size and SHA-1 the description states |
+| Which shapes release is latest | `api.github.com/repos/Mojang/bedrock-samples/releases/latest` (at most 512 KiB) | |
+| The shapes archive | `github.com/Mojang/bedrock-samples/releases/download/<tag>/bedrock-samples-<tag>-min.zip`, which GitHub answers with one redirect to `release-assets.githubusercontent.com` (or `objects.githubusercontent.com`) (at most 64 MiB) | the size and SHA-256 GitHub states for the file |
+
+Every request is a GET over HTTPS to one of these fixed hosts, with the user agent `StykAnimate` and nothing about
+the person or their projects. Redirects are refused, except GitHub's one redirect from a release download to its
+asset host. Answers are size-bounded before and while they are read. A host that does not answer within 20
+seconds, or stops sending for 30, is given up on with a message.
+
+The shapes come from the release's small archive: 14.6 MB with every mob shape and texture, against 170 MB for
+the full archive, and one request against about a thousand raw files (193 shape files and 929 entity pictures in
+release v1.26.60.5, measured 2026-11-14). GitHub's API allows 60 requests an hour without signing in; when it
+cannot say which release is latest, the app asks for the release pinned in `game-art-sources.cjs`
+(v1.26.60.5, 14,590,018 bytes, its SHA-256 recorded there). The tag is given to the page as `version`, for the
+pack's description.
+
+A download is written to `<store>/downloads/<kind>.part` as it arrives (one per kind) and deleted once the page has
+read it to the end. A download that broke off or was cancelled keeps what arrived: the next attempt at the same
+file hashes it again and asks only for the rest (both hosts answer byte ranges). A file that does not match its
+hash is deleted.
+
+Measured on 2026-11-14 against the real services: the 26.3 client (41,483,720 bytes) downloaded and was verified
+in 12.6 s; the shapes archive in 17.9 s; reading the installed 1.21.5 archive (29 MB) through the bridge took
+49 ms.
+
+### A skin by player name
+
+Desktop only. The typed name, and nothing else, goes to `api.mojang.com/users/profiles/minecraft/<name>`; the
+answer's profile id to `sessionserver.mojang.com/session/minecraft/profile/<id>`; the skin address that profile
+gives must be on `textures.minecraft.net` and is asked over HTTPS. The answer is the PNG (64×64, or the older
+64×32) and whether the profile says slim arms. A name is 1 to 16 letters, digits or underscores. Lookups run one
+at a time and at most one a second; a name looked up in the last ten minutes is answered again without asking (16
+names at most); a "too many requests" answer stops lookups for as long as the service asks (a minute when it does
+not say).
+
+### The store
+
+`<user data>/game-art/` (`STYK_GAME_ART_DIR` replaces it for tests and scripts), outside Documents so it is never
+synced, and outside every project:
+
+```
+index.json                    {"version": 1, "order": [packId, ...]}   first wins
+packs/<id>/pack.json          kind, origin, label, version, sourceHash, bytes, counts, created
+packs/<id>/catalog.json       the catalogue the page wrote
+packs/<id>/t/<sha256>.png     each picture, named by its SHA-256
+packs/<id>/geo/<shape>.json   each shape
+staging/<token>/              a pack being written
+trash/                        a pack on its way out
+downloads/                    downloads in progress
+```
+
+A pack's description: `kind` is `game` (the game's own art), `shapes` (the mob shapes) or `pack` (a resource
+pack); `origin` is `installed`, `download` or `file`; `label` is what the person sees (1 to 120 characters);
+`version` the game version or release tag, or `null`; `sourceHash` the SHA-256 of the source the pack was
+unpacked from (the last chunk's `sha256`). The store adds `bytes` (`total`, `pictures`, `shapes`, `catalog`),
+`counts` (`pictures`, `shapes`) and `created`.
+
+`writePackEntry` accepts exactly three kinds of name: `catalog.json` (JSON, at most 32 MiB), `t/<64 hex>.png` (a
+PNG whose SHA-256 is its name, at most 4 MiB; the same picture written twice is kept once), and
+`geo/<shape>.json` (JSON, at most 4 MiB; a shape id is lower-case letters, digits, `_`, `.` and `-`, starts with a
+letter, digit or `_`, and is not a name Windows reserves). `readGameArt` accepts the same names and checks a
+picture against its name as it reads it, so a damaged pack says so.
+
+A write goes to `staging/<token>/`. Finishing it needs the catalogue, writes `pack.json`, renames the folder into
+`packs/` and then writes the index, so a cancelled, failed or interrupted unpacking leaves no half pack; what an
+interrupted one leaves in `staging/` or `trash/`, and a pack folder the index does not name, is removed when the
+store next opens. A new pack goes to the top of the order. A pack of the same kind and source as one in the store
+replaces it in its place when it finishes (under a new id), and the old folder is deleted. `removePack` takes the
+pack out of the index, then deletes its folder. A write left without a call for ten minutes is cancelled.
+
+Limits: 200 MiB a pack and 512 MiB for the whole store (pictures, shapes and catalogue as written), 50,000 files a
+pack, 32 packs, two writes at a time. A write that would pass a limit is refused with a message that names it
+("This pack needs more than 200 MB, the limit for one pack.", "Game art is limited to 512 MB in all. Remove a pack
+to make room."); a full disk says so too. Downloads in progress are not counted: at most one client (128 MiB) and
+one shapes archive (64 MiB) exist at a time.
+
+### Checks
+
+- `tests/game-art-store.test.mjs`: staging, cancelling, limits, order, replacing, removal, cleaning after a crash,
+  and refusal of every name that is not the store's own.
+- `tests/game-art-sources.test.mjs`: against `tests/support/game-art-services.mjs`, a loopback stand-in for every
+  host (`STYK_GAME_ART_SERVICES=http://127.0.0.1:<port>` serves `https://<host>/<path>` as `/<host>/<path>`, and
+  only a loopback address is accepted): a verified download, a wrong hash, a redirect to another host, a stall,
+  continuing a broken download, cancelling, the installed game (made by the test), a chosen pack, and skin lookups.
+- `npm run test:game-art:desktop` (`scripts/smoke-game-art.mjs`): every call above in a real window against the
+  stand-in, an installed game the script makes and a scratch store, and a check that the window itself still
+  cannot reach the network; then one whole connection through the service: the stand-in serves a made-up client
+  archive, which is downloaded, unpacked, stored and read back.
+
+No file of the game is in any of them: the archives are bytes the tests make, and the skin is a generated picture.
+
 ## Not built yet
 
-- Where a catalogue and its pictures are stored (desktop: under user data; browser: IndexedDB), pack order and
-  overlay by key, removing a pack.
-- Finding the installed game, downloading it from the game's servers after consent, picking a pack.
-- The Library's Blocks source, the settings, the consent text.
-- Mob shapes from Bedrock geometry and player skins (a separate part, `src/game-art/shapes*`, `skins*`).
-- The SHA-256 of a whole source archive (the store will need it to recognise a source it has read).
+- The Library's Blocks source, the settings, the consent text: they call the service and nothing else.
+- Mob shapes from Bedrock geometry and player skins (a separate part, `src/game-art/shapes*`, `skins*`), joined
+  at `READ_SHAPES`.
+- The shapes download in the browser: GitHub's release host lets no page read it.
 - Item tints (leather armour, potions) are not read: those items show their grey picture.
 - No real Bedrock pack was available to check against: the Bedrock reader is checked on packs the tests build,
   and its sprite names (`textures/ui/heart`, `hunger_full`, …) and id renames are unconfirmed.

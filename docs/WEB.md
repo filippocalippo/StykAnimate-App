@@ -158,6 +158,15 @@ pressure: an installed app asks the browser to keep it (`navigator.storage.persi
 not, and Safari removes a website's script-written data after 7 days without a visit unless the
 site is added to the Home Screen. Export what matters (Save downloads a project).
 
+**Game art** for Blocks ([GAME-ART.md](GAME-ART.md#browser)) is kept in a database of its own,
+`stykanimate-game-art`, with the desktop store's limits: 512 MiB in all, 200 MiB and 50,000 files a pack, 32 packs.
+Before a pack is written the store compares its size with the browser's storage estimate and says how much is
+needed when it does not fit, and the first connection asks the browser to keep the site's storage. It comes from a
+file the person picks (the game's version archive or a resource pack) or from the game's own download, fetched by a
+worker from `piston-meta.mojang.com` and `piston-data.mojang.com` and checked against the size and SHA-1 the
+game's description states (at most 128 MiB). The installed game, the mob shapes download and skins by player name
+are desktop only: a page cannot see the launcher's folder, and GitHub's release files cannot be read by a page.
+
 **Community library** (`src/community-library.mjs`) is the browser twin of `desktop/public-library.cjs`
 with the same rules and messages; `tests/community-library.test.mjs` runs both against the same
 indexes and requires the same answers.
@@ -222,8 +231,11 @@ engine of every iOS browser), are not part of the automated checks.
 
 ## Security
 
-`_headers` sends the policy `index.html` already declares in its own tag, plus the
-directives a tag cannot carry: `script-src 'self' 'wasm-unsafe-eval'` (WebAssembly
+`_headers` sends the policy the built `index.html` declares in its own tag, plus the
+directives a tag cannot carry. The site connects to itself and to exactly two other hosts,
+`piston-meta.mojang.com` and `piston-data.mojang.com`, for the game art download; the build widens the page's
+tag for them (`index.html` itself keeps `connect-src 'self'` for the desktop window), and `npm run web:verify`
+fails a site whose page and headers disagree or connect anywhere else. Further: `script-src 'self' 'wasm-unsafe-eval'` (WebAssembly
 compiles; `eval` does not), `worker-src 'self' blob:`, `object-src 'none'`,
 `frame-ancestors 'none'`, `nosniff`, `no-referrer`, and a Permissions-Policy with
 camera, microphone, geolocation and payment off. The browser build sends no
@@ -287,6 +299,7 @@ else's request is lost.
 | Autosave and crash recovery | Yes, IndexedDB (see [below](#autosave-and-the-libraries-in-the-browser)) |
 | My library | Yes, in the browser's own storage (IndexedDB) |
 | Community library | Yes, through the editor's own origin |
+| Game art for Blocks | Yes, from a picked file or the game's download, kept in the browser's storage; the installed game, the mob shapes and skins by name are desktop only |
 | System fonts | Where the browser offers local fonts (Chromium); otherwise open a font file |
 | Feedback, statistics, updates | Not present |
 | Phones and tablets | The touch interface: layouts, gestures and sheets made for fingers and pens ([docs/TOUCH.md](TOUCH.md)) |
