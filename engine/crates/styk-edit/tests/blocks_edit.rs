@@ -142,6 +142,11 @@ impl Editor {
     fn drawn(&mut self, id: &str) -> Option<World> {
         let view = self.view();
         let shown = self.session.show(&view, false).unwrap();
+        // The worlds the encoder is lent (`Overrides::block_worlds`) are the ones the frame answers for by id.
+        for (world, cells) in shown.block_worlds() {
+            assert!(shown.block_world(world).is_some_and(|drawn| std::ptr::eq(drawn, cells)));
+        }
+        assert!(shown.block_worlds().count() <= 1, "a gesture draws one world in place of its own");
         shown.block_world(id).cloned()
     }
 }
@@ -579,4 +584,30 @@ fn measured_a_million_cells_over_twenty_keys() {
         steps[steps.len() - 1],
         packed.len()
     );
+}
+
+#[test]
+fn a_gesture_begun_over_an_open_one_lands_it_first_and_a_refused_box_keeps_its_corners() {
+    let mut editor = Editor::new();
+    let depth = editor.depth();
+    editor.ok("beginBlockPaint", r#"[{"block":1}]"#);
+    editor.ok("updateBlockPaint", &format!(r#"[{{"points":[{}]}}]"#, at(6, 6)));
+    // The pointer went up without a commit: the next press lands the stroke first, and draws over what it left.
+    editor.ok("beginBlockPaint", r#"[{"block":2}]"#);
+    assert_eq!(editor.depth(), depth + 1);
+    assert_eq!(editor.cell("world-1", 6, 6), 1);
+    editor.ok("updateBlockPaint", &format!(r#"[{{"points":[{}]}}]"#, at(7, 6)));
+    let drawn = editor.drawn("world-1").unwrap();
+    assert_eq!((drawn.get(Cell::new(6, 6)), drawn.get(Cell::new(7, 6))), (1, 2));
+    editor.ok("cancelBlockPaint", "[]");
+    // A box the grid refuses (spread over more chunks than a key holds) leaves the box as it was.
+    editor.ok("beginBlockPaint", r#"[{"tool":"box","block":1}]"#);
+    let small = format!(r#"[{{"corners":[{},{}]}}]"#, at(0, 0), at(2, 2));
+    editor.ok("updateBlockPaint", &small);
+    assert_eq!(editor.refused("updateBlockPaint", &format!(r#"[{{"corners":[{},{}]}}]"#, at(0, 0), at(64 * 40, 64 * 40))), "errors.blocks.tooManyBlocksInAKey");
+    let again = editor.ok("updateBlockPaint", &small);
+    assert_eq!(again.path(&["blockGesture", "rect"]).map(text).as_deref(), Some(r#"{"x0":0,"y0":0,"x1":2,"y1":2}"#));
+    assert_eq!(editor.drawn("world-1").unwrap().get(Cell::new(2, 2)), 1);
+    editor.ok("commitBlockPaint", "[]");
+    assert_eq!(editor.cell("world-1", 2, 2), 1);
 }

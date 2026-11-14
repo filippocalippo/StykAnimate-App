@@ -155,12 +155,12 @@ impl Editor {
         }
     }
 
-    /// Opens `gesture`, landing any block gesture still open first (its pointer went up without a commit).
-    fn open_block_gesture(&mut self, gesture: Gesture) -> Result<(), EditError> {
+    /// Lands a block gesture still open when another begins (its pointer went up without a commit), before the new one reads the
+    /// world it starts from.
+    fn land_open_block_gesture(&mut self) -> Result<(), EditError> {
         if self.block_gesture.is_some() {
             self.end_block_gesture(true)?;
         }
-        self.block_gesture = Some(gesture);
         Ok(())
     }
 
@@ -196,9 +196,15 @@ impl Editor {
         if tool == Tool::Place && value == 0 {
             return Err(EditError::Invalid("errors.blocks.chooseABlockToPlace".into()));
         }
+        self.land_open_block_gesture()?;
         let target = self.block_target(args.get("layer").unwrap_or(&Value::Null), args.get("tick").unwrap_or(&Value::Null), self.auto_key)?;
+        // A block the palette lacks takes the place after the palette as it is now (a gesture landed just now may have added one).
+        let (value, definition) = match definition {
+            Some(_) => self.block_value(args.get("block").unwrap_or(&Value::Null))?,
+            None => (value, None),
+        };
         let auto_key = self.auto_key;
-        self.open_block_gesture(Gesture::new(Kind::Paint { tool, value, last: None, rect: None }, target, auto_key, definition))?;
+        self.block_gesture = Some(Gesture::new(Kind::Paint { tool, value, last: None, rect: None }, target, auto_key, definition));
         Ok(true)
     }
 
@@ -213,8 +219,12 @@ impl Editor {
             if *rect == Some(corners) {
                 return Ok(false);
             }
-            *rect = Some(corners);
-            return gesture.remake(|draft| draft.fill_rect(corners, value));
+            // The corners are the box's once the grid took them: a refused box leaves the gesture as it was.
+            let changed = gesture.remake(|draft| draft.fill_rect(corners, value))?;
+            if let Kind::Paint { rect, .. } = &mut gesture.kind {
+                *rect = Some(corners);
+            }
+            return Ok(changed);
         }
         let given: Vec<(f64, f64)> = match args.get("points").and_then(|points| points.elements().map(|items| items.iter().collect::<Vec<_>>())) {
             Some(items) => items.iter().map(point).collect::<Option<_>>().ok_or_else(invalid)?,
@@ -253,6 +263,7 @@ impl Editor {
     /// `beginBlockMove({layer, tick, cells | corners, copy, whole, flip: {x, y}})`: a gesture that moves the selected rectangle of cells
     /// (`copy`: leaves the source; `whole`: its empty cells clear what they land on; `flip`: mirrored as it lands). Answers the rectangle.
     pub(crate) fn begin_block_move(&mut self, args: &Value) -> Result<Value, EditError> {
+        self.land_open_block_gesture()?;
         let target = self.block_target(args.get("layer").unwrap_or(&Value::Null), args.get("tick").unwrap_or(&Value::Null), self.auto_key)?;
         let from = cell_rect(args, &target.grid)?;
         let flag = |key: &str| args.get(key).is_some_and(Value::truthy);
@@ -260,7 +271,7 @@ impl Editor {
         let auto_key = self.auto_key;
         let mut gesture = Gesture::new(Kind::Move { from, dx: 0, dy: 0, copy: flag("copy"), whole: flag("whole"), flip }, target, auto_key, None);
         gesture.redo_move()?;
-        self.open_block_gesture(gesture)?;
+        self.block_gesture = Some(gesture);
         Ok(rect_value(from))
     }
 

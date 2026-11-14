@@ -2,8 +2,9 @@
 
 The engine's side of block layers ([BLOCKS.md](../BLOCKS.md) is the feature's contract). Built so far: the grid,
 `engine/crates/styk-blocks`, a pure crate with no dependencies that owns the cells of a block layer and every
-algorithm on them, and [the document's side](#the-documents-side): what a document stores, the checks on opening, the
-typed views and the structure commands. The grid knows nothing of documents, drawing or the interface; the typed view
+algorithm on them, [the document's side](#the-documents-side): what a document stores, the checks on opening, the
+typed views and the structure commands, and [editing](#editing) the cells: the paint and move gestures, fill, clear,
+replace and bringing in a world. The grid knows nothing of documents, drawing or the interface; the typed view
 (`styk-eval`), the commands (`styk-edit`), the paint gesture and bringing in a build call it.
 
 ## The grid
@@ -52,11 +53,16 @@ so a history entry and a patch are built from it without scanning the world):
 - `flood_fill(start, value, cap)`: the cells joined to `start` by their sides that hold its value. An area larger than
   the cap changes nothing and returns `FillTooLarge`, so a fill never stops half done. Filling empty cells is bounded
   by the cap and the edges of the world.
-- `move_rect(Move { from, dx, dy, copy, overlay })`: move or copy a rectangle by whole cells. `Overlay::Blocks` (the
+- `move_rect(Move { from, dx, dy, copy, overlay, flip })`: move or copy a rectangle by whole cells. `Overlay::Blocks` (the
   default) lands only the rectangle's blocks, leaving what is under its empty cells; `Overlay::Whole` clears under
-  them too. A rectangle that would land outside the world is refused.
+  them too. `Flip { x, y }` mirrors it within itself as it lands (a flip in place is a move by 0, 0). A rectangle that
+  would land outside the world is refused.
 - `replace_value(from, to)`: one value by another everywhere (`to` = 0 removes a block); chunks without it keep their
   identity. Replacing empty cells is refused.
+- `paste(&other)`: another world's blocks laid over this one (bringing in a build): its empty cells leave what is under
+  them, and where this world has no chunk the other's chunk itself is taken, shared.
+- `map_values(table)` (not an edit: it answers a new world): every value `v` read as `table[v − 1]`, a build's own palette
+  turned into a document's; a table that changes nothing shares every chunk.
 - `Edit::merge` joins the steps of a gesture into one edit, `Edit::inverse` swaps it, and `World::apply` and
   `World::revert` put a world in the state after or before an edit (redo and undo, by chunk handles).
 
@@ -84,6 +90,12 @@ a time: `stored_keys(at)` reads the coordinates, `Chunk::from_stored(numbers, ma
 `World::from_chunks` puts chunks together keeping their identity, which is how the loader reads a chunk several worlds store
 once. The crate takes plain numbers rather than `styk-doc` values: the loader passes a `Nums` array's `iter()`, and the grid
 stays free of the store.
+
+**The packed form.** A world as bytes, for handing a whole build from one thread to another (`packed.rs`; `to_packed`,
+`from_packed(bytes, max_value)`, `packed_len(chunks)`), little-endian: `SBW1`, the count of chunks `n` (`u32`), each chunk's `cx`
+and `cy` (`i16` each) in the stored order, then each chunk's 4,096 cells (`u16` each), row-major, and nothing after: 8 + 8,196 `n`
+bytes, two megabytes for a million cells. Reading refuses another length or start, more than 1,024 chunks, a chunk out of order,
+listed twice or outside the world, and a value above `max_value`; a chunk packed all empty is dropped.
 
 ## Geometry
 
@@ -198,6 +210,140 @@ on the development machine (2026-11-14, a debug build with optimization, other j
 opening the file 33 ms, the typed views 12 ms and a second save 25 ms, to the same bytes; the file is 57,312 bytes, every shared chunk
 written once and read back shared. What a world costs in memory is in [memory.md](memory.md).
 
+## Editing
+
+What changes the cells of a block layer: `styk-edit/src/blocks/` (`gesture.rs` the gestures, `commands.rs` the single calls,
+`landing.rs` where an edit lands, `worlds.rs` what it writes and its history entry), every call listed in
+`src/engine/engine-commands.mjs`. Every call takes one object of arguments; `layer` is the active layer and `tick` the playhead
+when not given.
+
+- **Points** are in the scene units of the layer's grid (`Grid`), before the parallax the stage may draw the layer with: the
+  interface takes the layer's parallax offset off a pointer it shows through the camera. A rectangle of cells is
+  `cells: {x0, y0, x1, y1}` (corners included, either order) or `corners: [a, b]` (the cells under two points).
+- **A block** is a palette value (`null` or 0 for empty) or a block's record (`{id, name, data_url, …}` as
+  `addBlockDefinitions` takes it): one the palette has is its value by id; one it lacks is added by the edit in the same entry,
+  and the cells the edit places take the value the palette gives it.
+
+### The gestures
+
+- **Paint.** `beginBlockPaint({layer, tick, tool, block})` (`tool` `place`, the default, `break` or `box`) opens it and changes
+  nothing. `updateBlockPaint({points})` (Place, Break: the points since the last update, joined to the last one by the grid's
+  path walk, `World::paint_path`) or `updateBlockPaint({corners: [a, b]})` (Box: the rectangle between them, made again over
+  the world the gesture started from at each update) changes the draft alone and answers whether it did. `commitBlockPaint()`
+  lands it as one entry; `cancelBlockPaint()` drops it.
+- **Move.** `beginBlockMove({layer, tick, cells | corners, copy, whole, flip: {x, y}})` (a copy leaves its source; `whole` lands
+  the rectangle's empty cells too, clearing what they cover), `updateBlockMove({dx, dy, copy, whole, flip})` (scene units from
+  where it began, rounded to whole cells; the options change when given), `commitBlockMove()`, `cancelBlockMove()`. Begin and
+  update answer the rectangle where it lands; an update the grid refuses leaves the move where it was.
+- **The draft.** The session holds the gesture (`Editor::block_gesture`): the world on show at its tick, the draft (an
+  `Arc<World>`, the world on show with the gesture so far) and the `Edit` from one to the other, a paint stroke's steps
+  merged into one (`Edit::merge`). A paint step costs the chunks it crosses: the draft's list of chunk handles (at most
+  1,024) is copied when something still holds the previous draft (the stage, the call's rollback snapshot), and of the
+  cells only the chunks the step writes (8 KiB each). Nothing is stored, published
+  or patched until the commit: the answer to an update carries an empty patch.
+- **What the stage draws.** `ShownScene::blocks` holds the draft as a `BlockOverlay {world, cells}` and
+  `ShownScene::block_world(id)` answers the cells to draw for a world id: the draft for the world on show, `None` (the stored
+  world) for every other, and `ShownScene::block_worlds()` lists them by id as the encoder's `Overrides::block_worlds`
+  (`&[(&str, &World)]`) takes them: the stage that shows the session's frame (`Stage::edit_session`) keeps them and lends them
+  to each draw. A frame whose only change is the draft is the frame and scene held before, with the new draft: nothing is
+  converted or built again.
+- **What the interface is told.** Every answer with a patch carries `blockGesture`: `null` between gestures, else
+  `{kind: 'paint' | 'move', layer, tick, world, tool, rect}` (`world` the world its draft is drawn over, `rect` a box's or a
+  move's rectangle where it lands).
+- **Ends.** Undo and redo drop an open gesture first (its draft was made over the world the entry changes); a gesture begun
+  while another is open lands the other first (its pointer went up without a commit); a commit that is refused (the
+  document would hold too many chunks) drops the gesture, nothing changed. A block the palette lacks has no
+  picture until the commit adds it, so the stage draws nothing for it during the first stroke: the interface adds a block
+  when a person chooses it.
+
+### Where an edit lands
+
+Every edit, a gesture's or a single call's, lands one way (`Editor::land`):
+
+- **Auto key on.** An edit at a tick that is not a key of the layer makes a key there, the timeline's own copy of the key on
+  show (`Editor::content_key`), whose world shares every chunk with the world on show; at a key's tick it edits that key's
+  world. Past the layer's end the new key copies the last one.
+- **Auto key off.** The edit changes the world on show, for its whole hold. Where nothing is on show (past the layer's end,
+  before its first key) it is refused (`errors.blocks.noBlocksHereToEdit`).
+- **Carried forward.** Then the edit goes into every later key of the layer (`World::carry_edit`): each cell the edit changed
+  takes the edit's value in a later key wherever that key still held the cell's old value, and keeps its own where it
+  differs; a later key's chunk that was the edited key's own chunk becomes the edited chunk itself, so keys go on sharing
+  chunks wherever nothing else changed them. A blank key is an empty world: a block placed on an empty cell carries into
+  it, a block broken does not reach it.
+- **Landed on the world as it is.** The target is resolved again when the edit lands and the edit carried onto the world as
+  the document holds it then, so a gesture over a world another call changed meanwhile changes each cell only where it
+  still held what the gesture found.
+- **One entry.** The palette's new blocks (`block-palette`), the new key (`layer-sheet`, with its world) and the worlds
+  (`block-worlds`) are one batch; an edit that needs neither is the `block-worlds` entry alone. Before it writes, the
+  document's distinct chunks are counted: an edit that would take it past 4,096 is refused (`tooManyBlockChunks`), so no
+  edit makes a file that would not open.
+
+### The single calls
+
+- `fillBlocks({layer, tick, x, y, block, mode})`: the cells joined by their sides to the cell under `x`, `y` that hold its
+  value take `block` (`mode` `same`, the default); `mode` `air` fills only empty cells, so a fill started on a block changes
+  nothing (`false`). An area larger than `FILL_CAP` (65,536 cells) changes nothing and is refused naming the cap
+  (`theAreaToFillIsTooLarge`, `{cells}`).
+- `clearBlocks({layer, tick, cells | corners | all})`: a rectangle, or every cell of the key with `all`.
+- `replaceBlocks({layer, tick, from, to, scope})`: every cell of block `from` (one the palette has, by value or id) takes `to`
+  (`null` removes it; a block the palette lacks is added): in the key at `tick` by the rules above (`scope` `key`, the
+  default), or in every key of the layer (`scope` `layer`), where a chunk keys share is replaced once and stays shared, and
+  nothing is carried (every key is edited).
+- `importBlockWorld({layer, tick, world, blocks, replace})`: a world built elsewhere lands over the key by the rules above:
+  its blocks land and its empty cells leave what is under them (`World::paste`, which takes a chunk the key lacks as it is),
+  or with `replace` the key holds the build alone. `world` is the stored form (`{at, cells}`), or the packed form beside the
+  arguments (below). `blocks`, when given, is the build's own palette, cell value `v` meaning `blocks[v − 1]`: the blocks the
+  document lacks are added and the cells renumbered (`World::map_values`); without it the values are the document's own,
+  and one beyond the palette is refused (`aCellHoldsABlockThePaletteLacks`).
+
+### A world from JavaScript
+
+A build is made on a worker (the grid's `Builder`, or any writer of the packed form) and handed over as bytes, never as a
+number per cell in text. The packed form ([The grid](#operations)) of a million cells is two megabytes; a worker hands its
+buffer over by transfer, without a copy, and the call copies it once into the module's memory.
+`editor.importBlockWorld({world: bytes, …})` with a `Uint8Array` or an `ArrayBuffer` crosses through
+`EditSession.call_with_world(method, args, view, bytes)` (`styk-wasm`), the arguments carrying `world: null`; the owner
+(`src/engine/engine-owner.mjs`) routes it. `Session::call_with_world` reads the form with its limits checked
+(`World::from_packed`: a damaged form answers `invalidBlockWorld`, more than 1,024 chunks `tooManyBlocksInAKey`) and hands
+the world to the call in progress alone; the command checks its values against the palette. The call reserves four times the
+packed size of working memory, what reading it and writing it into the document's arrays take.
+
+### History
+
+`CommandKind::BlockWorlds {worlds}` (`kind: 'block-worlds'`) holds each world it changed by id with its record before and
+after. `worlds::written` writes an edit into a record: every chunk array the edit did not touch is the array it was, a chunk
+the edit made is one array however many worlds take it (a commit carried into twenty keys shares its new chunk in all of
+them, and a file writes it once), a chunk the edit emptied goes, and `at` is kept when no chunk came or went. Undo and redo
+put the records back as they were. The entry weighs the arrays of the chunks that differ between before and after, each once
+across the entry at its size in memory (16 KiB for the store's 4,096 single-precision numbers), the `at` arrays and the ids;
+an unchanged chunk is the document's and costs the entry nothing. It counts in the history's shared budget (48 MiB by
+default), and the oldest entries go when it is spent (`tests/blocks_edit.rs`). In the read view a world is a lazy record
+named by its id: a patch names a changed world's record whole (`styk_edit::patch` stops there rather than naming each changed
+chunk inside it) and the lazy table turns that into the world's name (`lz`), so the view never holds cells and nothing
+writes it in place; verify mode, which fetches every record to compare it, holds them as the session does.
+
+### Refusals
+
+With their message keys (`errors.blocks.*`, `src/locales/en-features/errors.mjs`): a layer that is not a block layer
+(`chooseABlockLayer`), hidden or locked (`showAndUnlockBeforeEditingBlocks`, with its name), nothing on show to edit without
+Auto key (`noBlocksHereToEdit`), a cell beyond the world's edge (`outsideTheWorld`), a key spread over more than 1,024 chunks
+(`tooManyBlocksInAKey`), a document past 4,096 distinct chunks (`tooManyBlockChunks`), a fill beyond its cap
+(`theAreaToFillIsTooLarge`), Place without a block (`chooseABlockToPlace`), replacing empty cells (`chooseABlockToReplace`), a
+block not in the palette (`blockNotInPalette`) or not valid to add (`invalidBlock`), a full palette (`thePaletteIsFull`), a
+world that is not one (`invalidBlockWorld`), and arguments that are not an edit at all (`invalidBlockEdit`). A refused call
+changes nothing; a refused gesture update leaves the gesture as it was.
+
+### Measured
+
+`cargo test -p styk-edit --test suite -- blocks_edit::measured --nocapture` prints, and asserts nothing about speed, editing the
+million-cell world above over twenty keys through `Session::call` (the view read, the command and the answer, as the
+interface's thread pays for them past the module's boundary). On the development machine (2026-11-14, the workspace's test
+build with optimization, other jobs running): a paint step 0.08 ms (median of 200, slowest 0.23 ms), its commit, carried into
+nineteen keys, 1.4 ms with a patch of 952 bytes; a 10,000-cell fill 5.2 ms, its undo 0.8 ms and redo 1.2 ms; a million cells
+brought in (2,098,184 bytes packed) 29 ms, its undo 0.6 ms. Against [BLOCKS.md](../BLOCKS.md): a paint step within 0.3 ms, a
+commit within 5 ms with a patch under 2 KB, a fill or its undo within 100 ms. The engine's publication of the change and the
+stage's draw of it are not in these numbers.
+
 ## Drawn
 
 A chunk is drawn by one `K_BLOCKS` record of the draw list ([rendering.md](rendering.md#blocks) has the whole of it). What
@@ -221,7 +367,7 @@ the grid hands the encoder, and what the encoder must keep to:
 
 ## Not built yet
 
-The encoding of `K_BLOCKS` records from a document's worlds (the record and both renderers are built: *Drawn*); the paint
-gesture (`beginBlockPaint` and the rest), `fillBlocks`, `clearBlocks`, the move gesture, `importBlockWorld` and their history
-entries; the `blockAt` and `blockChanges` queries; the interface; breaking, placing and drops. Each is written into this page by
-the change that builds it.
+The encoding of `K_BLOCKS` records from a document's worlds (the record and both renderers are built: *Drawn*), and with it
+the stage's use of a gesture's draft (`ShownScene::block_world` is there for it, *Editing*); the `blockAt` and `blockChanges`
+queries; reading a build from a schematic or structure file into the packed form on a worker; the interface; breaking,
+placing and drops. Each is written into this page by the change that builds it.

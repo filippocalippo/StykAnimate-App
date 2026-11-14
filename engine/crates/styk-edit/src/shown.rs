@@ -54,6 +54,12 @@ impl ShownScene {
         self.blocks.as_ref().filter(|overlay| &*overlay.world == id).map(|overlay| &*overlay.cells)
     }
 
+    /// Every world drawn in place of the stored one, by id, as the encoder's `Overrides::block_worlds` lists them: the stage that shows this
+    /// frame keeps them (`Stage::block_worlds`) and lends them to each draw.
+    pub fn block_worlds(&self) -> impl Iterator<Item = (&str, &styk_blocks::World)> {
+        self.blocks.iter().map(|overlay| (&*overlay.world, &*overlay.cells))
+    }
+
     /// This frame and scene with the block gesture's draft `blocks` (nothing is built again: only the draft changed).
     fn with_blocks(&self, blocks: Option<crate::BlockOverlay>) -> ShownScene {
         ShownScene {

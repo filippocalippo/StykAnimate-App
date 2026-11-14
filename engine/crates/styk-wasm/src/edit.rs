@@ -251,20 +251,8 @@ impl EditSession {
         let base = if matches!(method, "undo" | "redo") { HISTORY_WORKING_BYTES } else { CALL_WORKING_BYTES };
         // A redo needs what the call it redoes took.
         let redoing = if method == "redo" { self.costs.redo() } else { 0 };
-        let Ok(_working) = styk_alloc::reserve(base.max(self.working.get(method).copied().unwrap_or(0)).max(redoing)) else { return out_of_memory_answer() };
-        styk_alloc::reset_peak();
-        let began = styk_alloc::live_bytes();
-        let depths = self.session().history_marks();
-        let answer = self.session.as_mut().expect("a session is open until it is dropped").call(method, args, view);
-        self.publish();
-        // What this call took (and whatever the workers took meanwhile) is what the next may need.
-        let took = styk_alloc::peak_bytes().saturating_sub(began);
-        let wanted = (took + took / 4).min(styk_alloc::ceiling() / 2);
-        let learned = self.working.entry(method.to_string()).or_default();
-        *learned = (*learned).max(wanted);
-        let after = self.session().history_marks();
-        self.costs.note(method, depths, after, wanted);
-        answer
+        let Ok(_working) = styk_alloc::reserve(self.reservation(method, base).max(redoing)) else { return out_of_memory_answer() };
+        self.measured(method, |session| session.call(method, args, view))
     }
 
     /// [`EditSession::call`] of a command whose second argument is the document of another session: `args` has a placeholder there, and
@@ -277,15 +265,39 @@ impl EditSession {
         // project it was made from is hundreds of megabytes.
         let copy = document.session().report().unshared_cost();
         let copy = copy.saturating_add(copy / 4);
-        let Ok(_working) = styk_alloc::reserve(CALL_WORKING_BYTES.max(self.working.get(method).copied().unwrap_or(0)).max(copy)) else { return out_of_memory_answer() };
+        let Ok(_working) = styk_alloc::reserve(self.reservation(method, CALL_WORKING_BYTES).max(copy)) else { return out_of_memory_answer() };
         // The tree as text would give it: a pose array the clip's records share is one array in each place it sits, as a file saves it.
         list[1] = document.session().report().unshared();
         args = Value::array(list);
+        self.measured(method, |session| json::to_string(&session.call_values(method, &args, &view)))
+    }
+
+    /// [`EditSession::call`] of a command that takes a world (`importBlockWorld`) whose cells come beside its arguments in the packed form
+    /// (`styk_blocks`'s packed form: `SBW1`, a count of chunks, their places and their cells as 16-bit numbers, little-endian): a build a
+    /// worker made crosses as bytes, a million cells in two megabytes, never as a number per cell in text. The bytes are read and their limits
+    /// checked by the session (`styk_edit::session::Session::call_with_world`).
+    pub fn call_with_world(&mut self, method: &str, args: &str, view: &str, packed: &[u8]) -> String {
+        // The world is read into the session's typed form and written into the document's arrays: about four times its packed size.
+        let Ok(_working) = styk_alloc::reserve(self.reservation(method, CALL_WORKING_BYTES).max(packed.len().saturating_mul(4))) else { return out_of_memory_answer() };
+        self.measured(method, |session| session.call_with_world(method, args, view, packed))
+    }
+}
+
+impl EditSession {
+    /// The memory a call of `method` asks for before it begins: `base`, or the most a call of that name has taken in this session.
+    fn reservation(&self, method: &str, base: usize) -> usize {
+        base.max(self.working.get(method).copied().unwrap_or(0))
+    }
+
+    /// Runs `body` on the session as the call `method` (its working memory reserved by the caller): publishes what it changed, and learns
+    /// what it took, for the next call of that name and for the history entry it made (a redo of it needs as much).
+    fn measured(&mut self, method: &str, body: impl FnOnce(&mut styk_edit::session::Session) -> String) -> String {
         styk_alloc::reset_peak();
         let began = styk_alloc::live_bytes();
         let depths = self.session().history_marks();
-        let answer = json::to_string(&self.session.as_mut().expect("a session is open until it is dropped").call_values(method, &args, &view));
+        let answer = body(self.session.as_mut().expect("a session is open until it is dropped"));
         self.publish();
+        // What this call took (and whatever the workers took meanwhile) is what the next may need.
         let took = styk_alloc::peak_bytes().saturating_sub(began);
         let wanted = (took + took / 4).min(styk_alloc::ceiling() / 2);
         let learned = self.working.entry(method.to_string()).or_default();

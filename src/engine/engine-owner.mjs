@@ -50,10 +50,11 @@ import {SESSION_COMMANDS, VIEW_CALLS} from './engine-commands.mjs';
 import {yieldLoadTask} from '../yield-task.mjs';
 import {drawingFigures} from '../figure-types.mjs';
 
-/** One call of an edit session, with or without another session's document (`clip`): the span the profiler shows per method. */
-function sessionCall(live, method, args, view, clip) {
+/** One call of an edit session, with or without another session's document (`clip`) or a block world's bytes (`packed`): the span the
+ * profiler shows per method. */
+function sessionCall(live, method, args, view, clip, packed) {
   const span = traceBegin('edit session call');
-  try { return clip ? live.call_with_document(method, args, view, clip) : live.call(method, args, view); }
+  try { return clip ? live.call_with_document(method, args, view, clip) : packed ? live.call_with_world(method, args, view, packed) : live.call(method, args, view); }
   // The span's arguments are built only for the developer tools; statistics hear its name and duration (src/trace.mjs).
   finally { if (span !== 0) traceEnd(span, tracing ? {method} : undefined); }
 }
@@ -635,14 +636,17 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
       if (handed.status !== 'ok') throw new Error(`The engine did not take the ${kind} clipboard: ${handed.reason}`);
     }, readClipboard);
     // A document of another session crosses as that session's tree: its place among the arguments is empty here.
-    const payload = sessionPayload(clipSession ? args.map((value, at) => at === 1 ? null : value) : args);
+    // A block world brought in in the packed form (bytes a worker built, docs/engine/blocks.md) crosses beside the arguments, never as JSON.
+    const world = name === 'importBlockWorld' ? args[0]?.world : null;
+    const packed = world instanceof Uint8Array ? world : world instanceof ArrayBuffer ? new Uint8Array(world) : null;
+    const payload = sessionPayload(clipSession ? args.map((value, at) => at === 1 ? null : value) : packed ? [{...args[0], world: null}, ...args.slice(1)] : args);
     if (payload === null) throw refuse(name, 'arguments that are not plain data');
     report.calls++;
     // A paste says how often the figures were pasted, which sets where the next paste lands.
     const pastes = name === 'pasteSelection' ? {figureClipboardPastes: true} : {};
     const encoded = payload.encoded ? {encoded: true} : {};
     const viewText = more => JSON.stringify({...view(), patch: true, changesOnly: true, draws: pool(more), drawPool: true, ...pastes, ...encoded});
-    const run = more => clipSession ? sessionCall(live, name, payload.text, viewText(more), clipSession) : sessionCall(live, name, payload.text, viewText(more));
+    const run = more => sessionCall(live, name, payload.text, viewText(more), clipSession, packed);
     let text = run();
     // A call that makes more identities than the pool holds (rippling the audio cuts many clips) changed nothing: it asks again with enough.
     if (text.includes('"unported"') && JSON.parse(text).reason?.startsWith('a call that draws more than the pool')) text = run(MANY_DRAWS);
