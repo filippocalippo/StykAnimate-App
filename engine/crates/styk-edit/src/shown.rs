@@ -40,9 +40,45 @@ pub struct ShownScene {
     /// whose number is above that of a read has changed since the read.
     pub serial: u64,
     pub built_in: Vec<u64>,
+    /// The draft of a block gesture in progress, drawn in place of the world it stands for ([`ShownScene::block_world`]).
+    pub blocks: Option<crate::BlockOverlay>,
     flavor: Flavor,
     /// The document has no effects to change it: both flavors of the frame are this one.
     plain: bool,
+}
+
+impl ShownScene {
+    /// The cells the stage draws for the world `id` in place of the ones the document stores: the draft of a block gesture in progress
+    /// over the world on show, else `None` (draw the stored world). What `Overrides::block_worlds` of the encoder is filled from.
+    pub fn block_world(&self, id: &str) -> Option<&styk_blocks::World> {
+        self.blocks.as_ref().filter(|overlay| &*overlay.world == id).map(|overlay| &*overlay.cells)
+    }
+
+    /// This frame and scene with the block gesture's draft `blocks` (nothing is built again: only the draft changed).
+    fn with_blocks(&self, blocks: Option<crate::BlockOverlay>) -> ShownScene {
+        ShownScene {
+            prepared: self.prepared.clone(),
+            record: self.record.clone(),
+            tick: self.tick,
+            frame: self.frame.clone(),
+            scene: self.scene.clone(),
+            times: self.times,
+            serial: self.serial,
+            built_in: self.built_in.clone(),
+            blocks,
+            flavor: self.flavor,
+            plain: self.plain,
+        }
+    }
+}
+
+/// Whether two drafts are the same draft (both none, or the same cells for the same world).
+fn same_blocks(a: Option<&crate::BlockOverlay>, b: Option<&crate::BlockOverlay>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.world == b.world && Arc::ptr_eq(&a.cells, &b.cells),
+        _ => false,
+    }
 }
 
 /// What the editor keeps of its shown frames: the memory their builds share and the last of each flavor.
@@ -86,8 +122,21 @@ impl Editor {
             self.shown_frame()?
         };
         let prepared = self.prepared()?;
-        if let Some(held) = self.shown.borrow()[usize::from(motion)].scenes.find(&source, self.tick, &prepared, flavor) {
-            return Ok(Some(held));
+        let blocks = self.block_overlay();
+        let held = self.shown.borrow()[usize::from(motion)].scenes.find(&source, self.tick, &prepared, flavor);
+        if let Some(held) = held {
+            if same_blocks(held.blocks.as_ref(), blocks.as_ref()) {
+                return Ok(Some(held));
+            }
+            // Only a block gesture's draft changed: the frame and its scene are the ones held.
+            let shown = Arc::new(held.with_blocks(blocks));
+            let mut caches = self.shown.borrow_mut();
+            let scenes = &mut caches[usize::from(motion)].scenes;
+            if shown.plain {
+                scenes.held = [None, None];
+            }
+            scenes.held[usize::from(flavor == Flavor::Sampled)] = Some(shown.clone());
+            return Ok(Some(shown));
         }
         let convert = crate::prof::scope("shown::convert");
         let mut frame = self.eval.borrow_mut().edit_frame(&source, &prepared).map_err(|error| EditError::Invalid(error.to_string()))?;
@@ -117,7 +166,7 @@ impl Editor {
         let times = (source.get("_vfxTimelineTick").and_then(Value::as_f64), moving_camera.then_some(self.tick));
         let built_in = (0..frame.objects.len()).map(|slot| scenes.memory.built_in(slot)).collect();
         let shown = Arc::new(ShownScene {
-            prepared, record: source, tick: self.tick, frame: Arc::new(frame), scene, times, serial: scenes.memory.serial(), built_in, flavor, plain,
+            prepared, record: source, tick: self.tick, frame: Arc::new(frame), scene, times, serial: scenes.memory.serial(), built_in, blocks, flavor, plain,
         });
         // A frame with no effects is both flavors: an older one of the other flavor would only keep its scene from being built over.
         if plain {

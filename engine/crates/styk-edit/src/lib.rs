@@ -147,6 +147,7 @@ pub use recolor::{attached_palette_rows, attached_palette_rows_resolved};
 pub use layer_focus::FocusLock;
 pub use select::Selection;
 pub use shown::{Flavor, ShownScene};
+pub use blocks::BlockOverlay;
 
 /// What a failed call says. `Unported` means "run this in JavaScript": the call
 /// changed nothing.
@@ -288,6 +289,10 @@ pub struct Editor {
     pub(crate) drag: Option<Drag>,
     /// The serial of the last gesture opened (`Drag::serial`); it only grows.
     pub(crate) drag_serial: u64,
+    /// A paint or move gesture on a block layer, with the draft the stage draws (`blocks/gesture.rs`).
+    pub(crate) block_gesture: Option<blocks::Gesture>,
+    /// A world handed to the call in progress in the packed form, beside its arguments (`Session::call_with_world`).
+    pub(crate) incoming_world: Option<styk_blocks::World>,
     pub(crate) authored: Option<Authored>,
     /// The draft of the last committed gesture, which the editor goes on showing as
     /// the evaluated frame until a seek, an edit or history invalidates it
@@ -452,6 +457,7 @@ struct Snapshot {
     native_token_serial: u64,
     preview: Option<preview::Preview>,
     drag_serial: u64,
+    block_gesture: Option<blocks::Gesture>,
 }
 
 impl Editor {
@@ -469,6 +475,8 @@ impl Editor {
             selection_metadata: select::SelectionMetadata::default(),
             drag: None,
             drag_serial: 0,
+            block_gesture: None,
+            incoming_world: None,
             authored: None,
             retained: None,
             undo: Arc::new(Vec::new()),
@@ -825,6 +833,7 @@ impl Editor {
             native_token_serial: self.native_token_serial,
             preview: self.preview.clone(),
             drag_serial: self.drag_serial,
+            block_gesture: self.block_gesture.clone(),
         }
     }
 
@@ -845,7 +854,7 @@ impl Editor {
             layer_event_pending, sheet_clipboard, figure_clipboard,
             segment_values_clipboard, camera_clipboard, audio_clipboard, camera_motion_clipboard,
             vfx_clip_clipboard, vfx_edit, batch, sheet_selection, property_edit,
-            native_token, native_token_serial, preview, drag_serial);
+            native_token, native_token_serial, preview, drag_serial, block_gesture);
         for (actual, captured) in [
             &mut self.revision, &mut self.saved_revision,
             &mut self.revision_serial, &mut self.layer_revision,
@@ -1021,6 +1030,18 @@ impl Editor {
             "setBlockLayer" => self.set_block_layer(&arg(0), &arg(1)).map(Value::Bool),
             "addBlockDefinitions" => self.add_block_definitions(&arg(0)),
             "replaceBlockPictures" => self.replace_block_pictures(&arg(0)).map(Value::Bool),
+            "beginBlockPaint" => self.begin_block_paint(&arg(0)).map(Value::Bool),
+            "updateBlockPaint" => self.update_block_paint(&arg(0)).map(Value::Bool),
+            "commitBlockPaint" => self.commit_block_paint().map(Value::Bool),
+            "cancelBlockPaint" => Ok(Value::Bool(self.cancel_block_paint())),
+            "beginBlockMove" => self.begin_block_move(&arg(0)),
+            "updateBlockMove" => self.update_block_move(&arg(0)),
+            "commitBlockMove" => self.commit_block_move().map(Value::Bool),
+            "cancelBlockMove" => Ok(Value::Bool(self.cancel_block_move())),
+            "fillBlocks" => self.fill_blocks(&arg(0)).map(Value::Bool),
+            "clearBlocks" => self.clear_blocks(&arg(0)).map(Value::Bool),
+            "replaceBlocks" => self.replace_blocks(&arg(0)).map(Value::Bool),
+            "importBlockWorld" => self.import_block_world(&arg(0)).map(Value::Bool),
             "addDrawingFrame" => self.add_drawing_frame(&arg(0), &arg(1)),
             "nextDrawing" => self.next_drawing(&arg(0), &arg(1)).map(Value::Bool),
             "extendDrawing" => self.extend_drawing(&arg(0), &arg(1)).map(Value::Bool),

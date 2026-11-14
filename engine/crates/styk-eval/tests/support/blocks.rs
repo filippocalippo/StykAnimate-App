@@ -113,3 +113,80 @@ pub fn edit<'a>(tree: &'a mut Value, path: &[&str]) -> &'a mut styk_doc::Obj {
     }
     at.make_obj().unwrap()
 }
+
+/// The test document with its block layer holding a world of a thousand by a thousand cells over `keys` keys, five ticks apart, each
+/// key's world sharing all but one chunk with the key before (that chunk has one cell more): terrain-like, empty sky over an uneven
+/// surface of grass, then stone with pockets of water scattered by a hash. Answers the document and how many cells the first key fills.
+pub fn million_cells(keys: usize) -> (Value, u64) {
+    const SIDE: i32 = 1000;
+    let mut tree = tree();
+    let hash = |x: i32, y: i32| (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77).rotate_left(13);
+    let mut filled = 0u64;
+    let mut chunks: Vec<((i32, i32), Vec<f64>)> = Vec::new();
+    let side_chunks = (SIDE + 63) / 64;
+    for cy in 0..side_chunks {
+        for cx in 0..side_chunks {
+            let mut cells = vec![0.0; 4096];
+            for ly in 0..64 {
+                for lx in 0..64 {
+                    let (x, y) = (cx * 64 + lx, cy * 64 + ly);
+                    let surface = 300 + (x / 9 % 7) * 6 + (hash(x / 5, 0) % 5) as i32;
+                    if x < SIDE && y < SIDE && y >= surface {
+                        let value = if y == surface { 3 } else if hash(x, y) % 23 == 0 { 2 } else { 1 };
+                        cells[(ly * 64 + lx) as usize] = value as f64;
+                        filled += 1;
+                    }
+                }
+            }
+            chunks.push(((cx, cy), cells));
+        }
+    }
+    let mut arrays: Vec<Value> = chunks.iter().map(|(_, cells)| Value::nums(cells)).collect();
+    let at: Vec<f64> = chunks.iter().flat_map(|((cx, cy), _)| [*cx as f64, *cy as f64]).collect();
+    let mut worlds = styk_doc::Obj::new();
+    let mut figures: Vec<Value> = tree.get("figure_types").unwrap().elements().unwrap().iter().take(1).collect();
+    let mut sources = styk_doc::Obj::new();
+    let mut track_keys = Vec::new();
+    let carrier_template = tree.get("figure_types").unwrap().item(1).unwrap();
+    let source_template = tree.path(&["_styk", "frameSources", "frame-2"]).cloned().unwrap();
+    for key in 0..keys {
+        if key > 0 {
+            let at = key % chunks.len();
+            chunks[at].1[4095] = (1 + key % 3) as f64;
+            arrays[at] = Value::nums(&chunks[at].1);
+        }
+        let world = format!("world-{}", key + 1);
+        let mut record = styk_doc::Obj::new();
+        record.set("version", Value::Num(1.0));
+        record.set("layer", Value::str(BLOCK_LAYER));
+        record.set("at", Value::nums(&at));
+        record.set("cells", Value::array(arrays.clone()));
+        worlds.set(&world, Value::object(record));
+        let type_id = 100 + key;
+        let mut carrier = carrier_template.as_obj().cloned().unwrap();
+        carrier.set("figure_type_id", Value::Num(type_id as f64));
+        carrier.set("_styk", styk_doc::json::parse(format!(r#"{{"blocks":{{"version":1,"world":"{world}"}}}}"#).as_bytes()).unwrap());
+        figures.push(Value::object(carrier));
+        let frame = format!("frame-b{key}");
+        let mut source = source_template.as_obj().cloned().unwrap();
+        let mut object = source.get("objects").unwrap().item(0).unwrap().as_obj().cloned().unwrap();
+        object.set("figure_type_id", Value::Num(type_id as f64));
+        source.set("objects", Value::array(vec![Value::object(object)]));
+        source.set("_styk", styk_doc::json::parse(format!(r#"{{"frameId":"{frame}"}}"#).as_bytes()).unwrap());
+        sources.set(&frame, Value::object(source));
+        track_keys.push(styk_doc::json::parse(format!(r#"{{"id":"cell-{}","tick":{},"interpolation":"constant","value":{{"frameId":"{frame}"}},"empty":false}}"#, 10 + key, key * 5).as_bytes()).unwrap());
+    }
+    let length = (keys * 5).max(20) as f64;
+    let root = tree.make_obj().unwrap();
+    root.set("figure_types", Value::array(figures));
+    let styk = root.get_mut("_styk").unwrap().make_obj().unwrap();
+    styk.set("blockWorlds", Value::object(worlds));
+    styk.set("frameSources", Value::object(sources));
+    let sheet = styk.get_mut("layerSheet").unwrap().make_obj().unwrap();
+    sheet.set("duration", Value::Num(length));
+    sheet.set("nextId", Value::Num(10.0 + keys as f64 + 1.0));
+    let track = sheet.get_mut("tracks").unwrap().make_obj().unwrap().get_mut(BLOCK_LAYER).unwrap().make_obj().unwrap();
+    track.set("end", Value::Num(length));
+    track.set("keys", Value::array(track_keys));
+    (tree, filled)
+}
