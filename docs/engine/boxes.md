@@ -3,9 +3,10 @@
 A box figure is a character whose parts are boxes with pictures on their faces, drawn flat in one of a fixed number of
 turned views ([BLOCKS.md](../BLOCKS.md) is the contract of the whole feature). This page is the engine's side: the
 exact meaning of what a document stores, the typed views `styk_eval::boxes` reads it into, what is refused and the
-limits, and how a pose of one is evaluated and drawn. Built so far: reading, validating and keeping the records,
-evaluation, drawing, what the interface reads of it, and a tool that draws a model at every view. Not built yet: the
-commands, joins, the Pivot export's refusal and the interface ([below](#not-built-yet)).
+limits, how a pose of one is evaluated and drawn, how figures joined to one are placed and ordered, and items. Built so
+far: reading, validating and keeping the records, evaluation, drawing, joins, items as box models, what the interface
+reads of it, and a tool that draws a model at every view. Not built yet: the commands, the Pivot export's refusal and
+the interface ([below](#not-built-yet)).
 
 ## Contract
 
@@ -39,7 +40,7 @@ commands, joins, the Pivot export's refusal and the interface ([below](#not-buil
 arm is at negative X). The feet stand on Y = 0, the figure is centred on X = 0 and Z = 0. Every coordinate and size
 is within ±100,000 texels and finite; angles are finite degrees.
 
-**The figure**, `_styk.box = {version, unit, steps, texture: {w, h}, source?}`:
+**The figure**, `_styk.box = {version, unit, steps, texture: {w, h}, inherit?, source?}`:
 
 | Field | Meaning |
 | --- | --- |
@@ -47,6 +48,7 @@ is within ±100,000 texels and finite; angles are finite degrees.
 | `unit` | Scene units per texel, above 0. |
 | `steps` | 8 or 16: the views a full turn has, the default of the figure's poses. |
 | `texture` | Width and height of the texture in texels, whole numbers from 1 to 1,024. `uv` is measured in them; the picture itself may be finer (a multiple). |
+| `inherit` | `true`: joined to a part of a box figure, the figure takes that part's orientation before its own facing ([Joins](#joins)); an item's does. Absent false; anything but true or false leaves the boxes out. |
 | `source` | Where the pictures came from (Game art in [BLOCKS.md](../BLOCKS.md)); not read by the engine. |
 
 **A part**, a segment's `_stykBox = {pivot, end, rest?, node?, cubes}`:
@@ -120,7 +122,8 @@ the parts before they are segments.
 ```
 
 `id` is unique and not empty; `name` is shown (absent: the id); `parent` names a part before it, or is `null` (or
-absent) for one that hangs from the root, so parts come parent before child and cannot form a ring. Everything else a
+absent) for one that hangs from the root, so parts come parent before child and cannot form a ring; the model's `inherit`
+(absent false) is the figure's. Everything else a
 part holds is exactly what its segment stores in `_stykBox`. `boxes::parse_model` reads it into `Model` (the parts as
 `Part`s, the same type a figure's segments hold) or refuses it with the reason. `boxes::figure_from_model` makes a
 figure's definition of one: part `i` is segment `i + 1`, hanging from its parent's segment, stacked in the model's
@@ -182,7 +185,7 @@ ink until its picture is decoded again, and draws every face meanwhile.
 
 A figure's boxes are left out, and noted as `figure <id>: its boxes are left out: <reason>`, when:
 
-- `_styk.box` is not a record, is of another version, or its `unit`, `steps` or `texture` are not as above;
+- `_styk.box` is not a record, is of another version, or its `unit`, `steps`, `texture` or `inherit` are not as above;
 - a segment has `_stykBox` and the figure has no `_styk.box`, or a `_stykBox` is not a record;
 - a part's `pivot`, `end`, `rest` or a cube's `origin`, `size`, `rotation`, `pivot` or `uv` are not finite numbers in
   range, a size is negative, `mirror` or `node` is not true or false, `layer` is not 0 or 1, or `uv` is neither form;
@@ -310,6 +313,84 @@ that points at the viewer and has ink ([rendering.md](rendering.md), styk-draw `
 A document without box figures is evaluated, built and drawn byte for byte as before: nothing above runs for a figure
 that is not a box figure, and its tween's arithmetic is unchanged.
 
+## Joins
+
+A figure is joined to a box figure with the app's ordinary Join ([FIGURE-JOINING.md](../FIGURE-JOINING.md)): its
+origin goes to a handle of the box figure, any part's handle. A node part (a hand) is a handle that exists for this: its
+joint is its start, where its pivot falls, so what is joined to it stays at the hand in every view. Nothing is stored
+beyond the ordinary join; what follows is worked out when a frame is evaluated and built.
+
+**Where it starts.** At the handle's joint as the pose evaluates it (`ObjectGeometry::joint`), in every view: a hand moves
+with the arm's swing, the body's turn and every rest, turn and tilt above it, and the held figure with it. Chains work as
+any joins do: a figure joined to a joined figure is built after it.
+
+**In front or behind** (`eval::apply_box_holds`). A figure joined to a part of a box figure is drawn just in front of its
+holder when the end of that part (`boxes::Located::end_depth`, the hand for a node) is nearer the viewer than the
+holder's root, the model's origin on its upright axis, and just behind it when farther. Level with the axis (a hand at the
+side seen from the front or the back), a held box figure goes the way its first part points (a sword held forward is in
+front seen from the front and behind seen from the back); anything else level is in front. Figures one holder holds are
+ordered among themselves farther first, then as their key lists them, and a held figure brings what it holds with it, so a
+sword in the hand of a rider on a horse stays with the rider. A held stick figure (a rider, a figure carried) follows the
+same rule; what a stick figure holds keeps the order its key gives, as it always did.
+
+It is a step of the frame's evaluation, after `eval::apply_layer_order`: that groups the objects by layer, back to front,
+and sorts each group by stacking order (`_stykZIndex`), stably; then a held figure moves next to its holder only while
+both are on the same layer with the same stacking order. Moving it there keeps both sorts, and a person who wants a held
+figure always in front or always behind gives it another stacking order (the inspector's Order), which wins. The frame's
+draw order is what the geometry splices, the encoder draws and both pickers walk, so drawing and picking agree. It is
+never stored: a key keeps the order a person gave it. A frame without a figure joined to a box figure is left exactly as
+it was (one pass over the objects' joins finds none).
+
+**Inherited orientation.** A box figure whose `_styk.box` has `inherit: true` (an item's has) takes the orientation of the
+part it is joined to (`PartGeometry::orientation`, the part's whole orientation: its rest, turn and tilt and everything
+above it) and turns by its own facing within it: its root is `O_part · Ry(facing)` (`boxes::root_of`). So a sword in a hand
+turns with the arm's view, its tilt included, and a person still turns it in the hand with its own facing and swings it
+with its handle. Joined to a stick figure, or to nothing, or not asking to inherit, a box figure has only its own facing.
+The mirror of the pose is each figure's own: a held item is drawn mirrored when its own pose is.
+
+The geometry builds a held figure after its holder (joins are built level by level) and reads the part's orientation from
+the holder's built geometry. A build kept for the next frame (`BuildMemory`) is reused only when the orientation it
+inherited is the one it inherited then, as well as its object, figure and root: a hand that turns about its own pivot does
+not move, and the item in it is built again all the same. `boxes::locate` finds the same orientation and depths along one
+part's chain without placing anything, which is what the frame's order uses; both make a part's orientation with
+`boxes::Orientation::carry`, and a test holds them equal at every view.
+
+**Between keys.** An item's turn holds as every turn does. Its swing tweens as its stored angle; the rest directions a
+tween subtracts are its own pose's (`boxes::rest_angles`), not the ones its inherited orientation gives
+(`boxes::rest_angles_held`, which a command that keeps an item's swing across a change of its holder's view can call).
+
+## Items
+
+An item is a box figure made from a flat picture (`src/game-art/item-shapes.mjs`, `itemShape(picture, {kind, grip,
+name})`): one part one texel deep, `inherit: true`, and a node at its tip.
+
+- **The part is the picture cut into slabs** (`slabsOf`): each column's runs of texels with ink, side by side columns
+  with the same run joined into one box, every slab one texel deep and centred on the picture's plane. A picture whose
+  ink is one rectangle (a block) is one box. Over 64 slabs (the cubes a part may have), the columns are taken two at a
+  time, then four, until it fits. The texture is the picture cropped to its ink, nothing added.
+- **What each slab shows.** Its front is its piece of the picture; its back the same piece flipped (`size: [-w, h]`), the
+  mirror image a sheet shows from behind; each edge the texels at that edge (the right edge, the character's right, the
+  slab's first column; the left its last; the top its first row; the bottom its last). So every face shows the texels
+  where it stands, as a picture cut out of a board one texel thick would, and nothing is shaded.
+- **Edge-on.** Turned a quarter, the slabs' edges lie behind one another and the nearest of each row is drawn last
+  (faces within a part are ordered by their own depths): the item is a line one texel wide in the colours of its outline,
+  as tall as its ink, never nothing. Between, its sides show a strip under a texel wide beside each column, where that
+  column stands. Its drawn width is never less than a texel at any view. (One box with the outline on its edges was tried
+  first: at 45° its edge stood where the box ends, not where the ink is, and read as a second blade.)
+- **The grip** is the model's origin and the part's pivot, so the item turns and swings about the hand: a tool at the
+  lower left end of its handle (the inked texel nearest the picture's lower left corner, then a sixteenth of the picture
+  along the diagonal while that is ink), a block and any other item at the middle of its ink. It is the figure's origin, an
+  ordinary thing a person moves; `grip` overrides it.
+- **The tip.** The part's bone runs from the grip to the inked texel farthest from it for a tool (its blade's tip), and
+  straight up to the top of the ink for anything else; a node part sits there, a place to join another figure to.
+- **A held block** is the same thing with a block's picture: a flat tile in the hand, one box.
+
+A picture without ink, of an unknown kind or more than 1,024 texels a side is refused. The model is read by
+`boxes::parse_model` and made a figure by `boxes::figure_from_model` as any box model; its `inherit` is written into the
+figure's `_styk.box`. The player shapes' hands have no rest, so an item at facing 0 in a hand shows its picture the way the
+character faces; one held as a sword is held, in the holder's side plane, is given facing 270 in a right hand and 90 in a
+left one when it is joined.
+
 ## What the interface reads
 
 - **Handles**: a part's joint and its start, as for any segment (the segment row's `START`), so a box figure is posed by
@@ -322,18 +403,22 @@ that is not a box figure, and its tween's arithmetic is unchanged.
 ## Judging a model: `styk boxsheet`
 
 `styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--turn PART=D] [--tilt PART=D]
-[--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH]` draws a box model through the
+[--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json ITEM.png PART]
+[--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick]` draws a box model through the
 engine's own evaluation, draw list and CPU rasterizer at every view, as one contact sheet: left to right, then top to
 bottom, facing 0 then a step more each, turning the front toward the viewer's right. `--walk N` draws N frames of a walk
 instead, each `--swing` an amplitude. `--document` writes the document it drew, for `styk render` (the GPU) or the app.
-The model is read by `boxes::parse_model` and made a figure by `boxes::figure_from_model`, as the app will.
+The model is read by `boxes::parse_model` and made a figure by `boxes::figure_from_model`, as the app will. `--hold`
+joins an item (a box model as `item-shapes.mjs` makes one) to PART in each cell as Join joins it, at rest in the
+orientation it inherits plus `--hold-swing`, its own facing `--hold-facing`, its texels `--hold-unit` of the model's;
+`--held-by-stick` draws the model as an item a made-up stick figure holds.
 
 ## Speed
 
 Measured by the `blocks-characters` workload ([PERFORMANCE.md](../PERFORMANCE.md)): 200 characters of twelve parts.
-Per part a frame costs a view, a 3 × 3 product, a rest direction (an `atan2`, a `hypot`, a square root) and the
-stored angle's sine and cosine; the encoder reuses the picture the geometry placed and adds, per cube, its faces' normals
-and four corners. A walk in one view costs its tween what any figure's tween costs. A steady frame allocates nothing for
+Per part a frame costs a view, a 3 × 3 product (two below a rest or a tilt, which carry down the chain), a rest
+direction (an `atan2`, a `hypot`, a square root) and the stored angle's sine and cosine; the encoder reuses the
+picture the geometry placed and adds, per cube, its faces' normals and four corners. A walk in one view costs its tween what any figure's tween costs. A steady frame allocates nothing for
 box figures: the per-part geometry lives in the object's buffers, which a build over the last reuses, and the order of the
 parts uses the thread's own lists.
 
@@ -349,14 +434,19 @@ is graded good on the graphics card; without one, scrubbing and panning are fair
 
 ## Not built yet
 
-The commands that set facing, turns, tilts and steps and insert a figure made from a box model; joins to a node
-(`apply_box_holds`, an item that adds the node's turn); the Pivot export's refusal; the interface.
+The commands that set facing, turns, tilts and steps and insert a figure made from a box model (an item's facing when it
+is dropped on a hand among them); the Pivot export's refusal; the interface, with the drop of an item from the library
+onto a joint.
 
 ## Testing
 
-`cargo test -p styk-eval --test suite -- boxes:: box_geometry::` (`tests/boxes.rs` reading; `tests/box_geometry.rs`
-evaluation, the swing a tween interpolates, faces, shared corners, second layers, ink, mirror, bounds and picking; their
-documents made by the tests and `tests/support/boxes.rs`: nothing of any game); `cargo test -p styk-eval --test suite --
+`cargo test -p styk-eval --test suite -- boxes:: box_geometry:: box_joins::` (`tests/boxes.rs` reading;
+`tests/box_geometry.rs` evaluation, a part carrying what hangs from it, the swing a tween interpolates, faces and their order
+within a part, shared corners, second layers, ink, mirror, bounds and picking; `tests/box_joins.rs` where a held figure starts,
+its order beside its holder, the orientation an item inherits, chains, stick figures and a kept build across a view change;
+their documents made by the tests and `tests/support/boxes.rs`: nothing of any game); `node --test
+tests/game-art-item-shapes.test.mjs` (an item's model: grip, tip, slabs and what each face shows); `node --import
+./tests/support/register-engine.mjs --test tests/box-joins.test.mjs` (Join on an owned editor, undo and redo); `cargo test -p styk-eval --test suite --
 build_memory::box_figures` (a steady frame built and encoded over the one before last);
 `cargo test -p styk-export --test svg -- box` (a frame with faces is exported as one picture); `cargo test -p styk-edit --test suite -- load:: load_robust::` (a box
 figure opens as stored; damaged copies are refused or noted, never a panic); `cargo test -p styk-engine --test save --

@@ -15,6 +15,14 @@
 //!   --zoom Z            pixels a texel (default 4)
 //!   --cell T            a cell's side in texels (default: what the model reaches, every way, twice, and a margin)
 //!   --document PATH     also write the document drawn (JSON), for `styk render` (the GPU) or the app
+//!   --hold ITEM.json ITEM.png PART
+//!                       in each cell, an item (a box model, as `src/game-art/item-shapes.mjs` makes one) joined to PART of the
+//!                       model as Join joins it: it starts at PART's handle, takes PART's orientation when it inherits, and is
+//!                       drawn in front of or behind the model by PART's depth (docs/engine/boxes.md, Joins)
+//!   --hold-facing D     the held item's own facing, degrees (default 0)
+//!   --hold-swing D      the held item's swing from its rest direction, degrees (default 0)
+//!   --hold-unit U       the held item's texels in the model's (default 1)
+//!   --held-by-stick     the model is held by the hand of a made-up stick figure in each cell, as an item a stick figure holds
 
 use styk_eval::boxes::{self, Pose};
 
@@ -29,10 +37,16 @@ struct Options {
     zoom: f64,
     cell: Option<f64>,
     document: Option<String>,
+    /// An item's model, its picture and the part of the sheet's model that holds it.
+    hold: Option<(String, String, String)>,
+    hold_facing: f64,
+    hold_swing: f64,
+    hold_unit: f64,
+    held_by_stick: bool,
 }
 
 fn options(rest: &[String]) -> Result<Options, String> {
-    let mut options = Options { steps: None, facing: None, turns: Vec::new(), tilts: Vec::new(), swings: Vec::new(), walk: None, columns: 8, zoom: 4.0, cell: None, document: None };
+    let mut options = Options { steps: None, facing: None, turns: Vec::new(), tilts: Vec::new(), swings: Vec::new(), walk: None, columns: 8, zoom: 4.0, cell: None, document: None, hold: None, hold_facing: 0.0, hold_swing: 0.0, hold_unit: 1.0, held_by_stick: false };
     let mut args = rest.iter();
     let number = |value: Option<&String>, name: &str| -> Result<f64, String> { value.and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).ok_or(format!("{name} needs a number")) };
     let pair = |value: Option<&String>, name: &str| -> Result<(String, f64), String> {
@@ -51,18 +65,29 @@ fn options(rest: &[String]) -> Result<Options, String> {
             "--zoom" => options.zoom = number(args.next(), "--zoom")?,
             "--cell" => options.cell = Some(number(args.next(), "--cell")?),
             "--document" => options.document = Some(args.next().ok_or("--document needs a path")?.clone()),
+            "--hold" => {
+                let mut next = || args.next().cloned().ok_or("--hold needs ITEM.json ITEM.png PART");
+                options.hold = Some((next()?, next()?, next()?));
+            }
+            "--hold-facing" => options.hold_facing = number(args.next(), "--hold-facing")?,
+            "--hold-swing" => options.hold_swing = number(args.next(), "--hold-swing")?,
+            "--hold-unit" => options.hold_unit = number(args.next(), "--hold-unit")?.max(0.01),
+            "--held-by-stick" => options.held_by_stick = true,
             other => return Err(format!("unknown option {other}")),
         }
     }
     if options.steps.is_some_and(|steps| !boxes::STEPS.contains(&steps)) {
         return Err("--steps is 8 or 16".into());
     }
+    if options.hold.is_some() && options.held_by_stick {
+        return Err("--hold and --held-by-stick are one or the other".into());
+    }
     Ok(options)
 }
 
 pub fn run(args: &[String]) -> i32 {
     let [model_path, texture_path, out, rest @ ..] = args else {
-        eprintln!("usage: styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--turn PART=D] [--tilt PART=D] [--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH]");
+        eprintln!("usage: styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--turn PART=D] [--tilt PART=D] [--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json ITEM.png PART] [--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick]");
         return 2;
     };
     match sheet(model_path, texture_path, out, rest) {
@@ -77,18 +102,70 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Result<String, String> {
-    let options = options(rest)?;
+/// A box model read from a file, with its picture as a data URL.
+struct Loaded {
+    record: styk_doc::Value,
+    model: boxes::Model,
+    url: String,
+}
+
+fn load(model_path: &str, texture_path: &str) -> Result<Loaded, String> {
     let record = styk_doc::json::parse(&std::fs::read(model_path).map_err(|e| format!("{model_path}: {e}"))?).map_err(|e| format!("{model_path}: {e}"))?;
     let model = boxes::parse_model(&record).map_err(|e| format!("{model_path}: {e}"))?;
     let png = std::fs::read(texture_path).map_err(|e| format!("{texture_path}: {e}"))?;
     let mut url = b"data:image/png;base64,".to_vec();
     styk_doc::json::base64_into(&png, &mut url);
-    let url = String::from_utf8(url).expect("base64 is text");
+    Ok(Loaded { record, model, url: String::from_utf8(url).expect("base64 is text") })
+}
+
+/// How far a model reaches from its middle height every way, and that middle height.
+fn reach(model: &boxes::Model) -> (f64, f64) {
+    let points: Vec<[f64; 3]> = model.parts.iter().flat_map(|part| part.part.cubes.iter().flat_map(|cube| cube.corners).chain([part.part.pivot, part.part.end])).collect();
+    let (low, high) = points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), p| (low.min(p[1]), high.max(p[1])));
+    let middle = if low.is_finite() { (low + high) / 2.0 } else { 0.0 };
+    (points.iter().map(|p| (p[0] * p[0] + (p[1] - middle) * (p[1] - middle) + p[2] * p[2]).sqrt()).fold(1.0f64, f64::max), middle)
+}
+
+/// The figures of a sheet's document: the model (figure 1), a held item (2) and the stick figure that holds the model (3).
+const MODEL_FIGURE: u32 = 1;
+const ITEM_FIGURE: u32 = 2;
+const STICK_FIGURE: u32 = 3;
+/// The stick figure's hand, where it holds the model: the end of its arm (segment 2), 12 texels out from its shoulder.
+const STICK_HAND: u32 = 2;
+
+/// A made-up stick figure: a body standing up from its root, and an arm reaching out level from the top of it.
+fn stick_figure() -> String {
+    let segment = |id: u32, parent: u32, length: f64, angle: f64| {
+        format!(r#"{{"segment_id":{id},"parent_id":{parent},"length":{length},"angle_rad":{angle},"thickness":2,"bend_rad":0,"primitive_code":0,"segment_type":"line","segment_kind":"line","aux_code":0,"flags":0,"color_rgb":[20,20,20],"transparency":0,"visible":true,"z_order":{id},"name":"Stick {id}"}}"#)
+    };
+    format!(r#"{{"figure_type_id":{STICK_FIGURE},"name":"Stick","segment_count":2,"segments":[{},{}]}}"#, segment(1, 0, 24.0, -std::f64::consts::FRAC_PI_2), segment(2, 1, 12.0, 0.0))
+}
+
+/// One object of a sheet: its figure, where it stands, its angles, its box pose and what it is joined to (a slot and a handle).
+struct Placed {
+    figure: u32,
+    root: [f64; 2],
+    angles: Vec<f64>,
+    pose: Option<Pose>,
+    join: Option<(usize, u32)>,
+}
+
+fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Result<String, String> {
+    let options = options(rest)?;
+    let main = load(model_path, texture_path)?;
+    let model = &main.model;
+    let held = match &options.hold {
+        Some((item_model, item_picture, part)) => Some((load(item_model, item_picture)?, part.clone())),
+        None => None,
+    };
     let part_of = |id: &str| -> Result<usize, String> { model.parts.iter().position(|part| part.id == id).ok_or(format!("the model has no part {id:?}")) };
     for (id, _) in options.turns.iter().chain(&options.tilts).chain(&options.swings) {
         part_of(id)?;
     }
+    let hand = match &held {
+        Some((_, part)) => Some(part_of(part)? as u32 + 1),
+        None => None,
+    };
     let steps = options.steps.unwrap_or(model.steps);
     // Every cell: its facing and how far through a walk it is.
     let cells: Vec<(f64, f64)> = match (options.walk, options.facing) {
@@ -96,17 +173,29 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
         (None, Some(facing)) => vec![(facing, 0.0)],
         (None, None) => (0..steps).map(|step| (step as f64 * 360.0 / steps as f64, 0.0)).collect(),
     };
-    // A cell holds the model however it turns: centred on its middle height, as far as any corner or end of it reaches from there.
-    let points: Vec<[f64; 3]> = model.parts.iter().flat_map(|part| part.part.cubes.iter().flat_map(|cube| cube.corners).chain([part.part.pivot, part.part.end])).collect();
-    let (low, high) = points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), p| (low.min(p[1]), high.max(p[1])));
-    let middle = if low.is_finite() { (low + high) / 2.0 } else { 0.0 };
-    let reach = points.iter().map(|p| (p[0] * p[0] + (p[1] - middle) * (p[1] - middle) + p[2] * p[2]).sqrt()).fold(1.0f64, f64::max);
-    let cell = options.cell.unwrap_or((reach * 2.0 + 8.0).ceil());
+    // A cell holds the model however it turns: centred on its middle height, as far as any corner or end of it reaches from there, and
+    // as far again as a held item reaches from its grip; a model a stick figure holds is centred on the hand.
+    let (mut reach_of, mut middle) = reach(model);
+    if let Some((item, _)) = &held {
+        let (item_reach, item_middle) = reach(&item.model);
+        reach_of += (item_reach + item_middle.abs()) * options.hold_unit;
+    }
+    if options.held_by_stick {
+        reach_of = reach_of.max(30.0) + 6.0;
+        middle = 0.0;
+    }
+    let cell = options.cell.unwrap_or((reach_of * 2.0 + 8.0).ceil());
     let columns = options.columns.min(cells.len()).max(1);
     let rows = cells.len().div_ceil(columns);
     let canvas = [cell * columns as f64, cell * rows as f64];
-    let figure = boxes::figure_from_model(&record, &model, 1, &url, 1.0);
-    let mut objects = Vec::new();
+    let mut figures = vec![styk_doc::json::to_string(&boxes::figure_from_model(&main.record, model, MODEL_FIGURE, &main.url, 1.0))];
+    if let Some((item, _)) = &held {
+        figures.push(styk_doc::json::to_string(&boxes::figure_from_model(&item.record, &item.model, ITEM_FIGURE, &item.url, options.hold_unit)));
+    }
+    if options.held_by_stick {
+        figures.push(stick_figure());
+    }
+    let mut objects: Vec<Placed> = Vec::new();
     for (at, &(facing, phase)) in cells.iter().enumerate() {
         let mut pose = Pose { facing, steps: Some(steps), parts: Default::default() };
         for (id, degrees) in &options.turns {
@@ -132,28 +221,41 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
         }
         let (column, row) = (at % columns, at / columns);
         let root = [(column as f64 + 0.5) * cell, (row as f64 + 0.5) * cell + middle];
-        objects.push(object(at, root, &angles, &pose));
+        if options.held_by_stick {
+            // The stick figure stands left of the cell's middle, its hand at the middle.
+            objects.push(Placed { figure: STICK_FIGURE, root: [root[0] - 12.0, root[1] + 24.0], angles: vec![-std::f64::consts::FRAC_PI_2, 0.0], pose: None, join: None });
+            let slot = objects.len() - 1;
+            objects.push(Placed { figure: MODEL_FIGURE, root, angles, pose: Some(pose), join: Some((slot, STICK_HAND)) });
+            continue;
+        }
+        objects.push(Placed { figure: MODEL_FIGURE, root, angles, pose: Some(pose), join: None });
+        if let (Some((item, _)), Some(hand)) = (&held, hand) {
+            // Its angles are set once the hand's orientation is known (below).
+            let pose = Pose { facing: options.hold_facing, steps: None, parts: Default::default() };
+            objects.push(Placed { figure: ITEM_FIGURE, root, angles: vec![0.0; item.model.parts.len()], pose: Some(pose), join: Some((objects.len() - 1, hand)) });
+        }
     }
-    let document = format!(
-        r#"{{"version":5,"canvas_width":{},"canvas_height":{},"fps":24,"auto_easing":true,"backgrounds":[],"figure_types":[{}],"keyframes":[{{"duration_raw":1,"background_id":0,"background_id_b":0,"background_mix":0,"_stykBackgroundColor":{},"camera":{{"is_default":true,"x":0,"y":0,"scale":1,"angle_rad":0}},"objects":[{}],"object_count":{},"object_draw_order":[{}],"object_draw_order_unique_ids":[{}],"_styk":{{"frameId":"sheet"}}}}]}}"#,
-        canvas[0],
-        canvas[1],
-        styk_doc::json::to_string(&figure),
-        0xff_8a_8f_96u32,
-        objects.join(","),
-        objects.len(),
-        (0..objects.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
-        (1..=objects.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
-    );
+    let mut document = document(canvas, &figures, &objects);
+    // A held item rests in the orientation it inherits from the hand (its swing is measured from there), which the hand's own figure
+    // gives: the document is read once to find it.
+    if let (Some((item, _)), Some(hand)) = (&held, hand) {
+        let doc = read(&document)?;
+        let holder = doc.figure(MODEL_FIGURE).ok_or("the sheet has no model")?;
+        let figure = doc.figure(ITEM_FIGURE).ok_or("the sheet has no item")?;
+        let index = *holder.plan.index_of.get(&hand).ok_or("the model has no such part")? as usize;
+        for at in 0..objects.len() {
+            let Some((slot, _)) = objects[at].join else { continue };
+            let found = boxes::locate(holder, objects[slot].pose.as_ref(), None, index).ok_or("the part that holds is not a part of the model")?;
+            let mut angles = vec![0.0; item.model.parts.len()];
+            boxes::rest_angles_held(figure, objects[at].pose.as_ref(), Some(&found.orientation), 1.0, false, &mut angles);
+            objects[at].angles = angles.iter().map(|angle| angle + options.hold_swing.to_radians()).collect();
+        }
+        document = self::document(canvas, &figures, &objects);
+    }
     if let Some(path) = &options.document {
         std::fs::write(path, &document).map_err(|e| format!("{path}: {e}"))?;
     }
-    let tree = styk_doc::json::parse(document.as_bytes()).map_err(|e| format!("the sheet's document: {e}"))?;
-    let doc = styk_eval::from_value(&tree, "boxsheet").map_err(|e| format!("the sheet's document: {e}"))?;
-    if let Some(note) = doc.notes.iter().find(|note| note.contains("box")) {
-        return Err(format!("the figure was not read as a box figure: {note}"));
-    }
-    let prepared = styk_eval::prepare(doc);
+    let prepared = styk_eval::prepare(read(&document)?);
     let assets = styk_eval::assets::Assets::build(&prepared.doc);
     // Decoding the texture tells the figure which faces have ink, as the app's decode does.
     let images = styk_raster::decode_all(&prepared.doc, &assets);
@@ -179,18 +281,47 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
     Ok(format!("{}: {} cells ({} views a turn), {} face records, {}×{} px → {out}", model.name, cells.len(), steps, faces, size[0], size[1]))
 }
 
-/// One posed object of the sheet's figure.
-fn object(at: usize, root: [f64; 2], angles: &[f64], pose: &Pose) -> String {
-    let parts: Vec<String> = pose.parts.iter().map(|(id, part)| format!(r#""{id}":{{"turn":{},"tilt":{}}}"#, part.turn, part.tilt)).collect();
-    let angles: Vec<String> = angles.iter().map(|a| format!("{a:?}")).collect();
+/// The sheet's document read, refused when a box figure of it was not read as one.
+fn read(document: &str) -> Result<styk_eval::doc::Document, String> {
+    let tree = styk_doc::json::parse(document.as_bytes()).map_err(|e| format!("the sheet's document: {e}"))?;
+    let doc = styk_eval::from_value(&tree, "boxsheet").map_err(|e| format!("the sheet's document: {e}"))?;
+    if let Some(note) = doc.notes.iter().find(|note| note.contains("box")) {
+        return Err(format!("a figure was not read as a box figure: {note}"));
+    }
+    Ok(doc)
+}
+
+/// The sheet's document: one key holding every object, in the order given.
+fn document(canvas: [f64; 2], figures: &[String], objects: &[Placed]) -> String {
+    let records: Vec<String> = objects.iter().enumerate().map(|(at, placed)| object(at, placed)).collect();
     format!(
-        r#"{{"object_slot":{at},"unique_id":{},"figure_type_id":1,"root_x":{},"root_y":{},"scale":1,"color_override_raw":0,"field28":0,"angles":[{}],"len_flag":0,"lengths":[],"bend_flag":0,"bends":[],"join":null,"_stykBox":{{"facing":{},"steps":{},"parts":{{{}}}}}}}"#,
+        r#"{{"version":5,"canvas_width":{},"canvas_height":{},"fps":24,"auto_easing":true,"backgrounds":[],"figure_types":[{}],"keyframes":[{{"duration_raw":1,"background_id":0,"background_id_b":0,"background_mix":0,"_stykBackgroundColor":{},"camera":{{"is_default":true,"x":0,"y":0,"scale":1,"angle_rad":0}},"objects":[{}],"object_count":{},"object_draw_order":[{}],"object_draw_order_unique_ids":[{}],"_styk":{{"frameId":"sheet"}}}}]}}"#,
+        canvas[0],
+        canvas[1],
+        figures.join(","),
+        0xff_8a_8f_96u32,
+        records.join(","),
+        records.len(),
+        (0..records.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
+        (1..=records.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
+    )
+}
+
+/// One object of the sheet.
+fn object(at: usize, placed: &Placed) -> String {
+    let angles: Vec<String> = placed.angles.iter().map(|a| format!("{a:?}")).collect();
+    let pose = placed.pose.as_ref().map_or(String::new(), |pose| {
+        let parts: Vec<String> = pose.parts.iter().map(|(id, part)| format!(r#""{id}":{{"turn":{},"tilt":{}}}"#, part.turn, part.tilt)).collect();
+        let steps = pose.steps.map_or(String::new(), |steps| format!(r#","steps":{steps}"#));
+        format!(r#","_stykBox":{{"facing":{}{steps},"parts":{{{}}}}}"#, pose.facing, parts.join(","))
+    });
+    let join = placed.join.map_or("null".to_string(), |(slot, handle)| format!(r#"{{"target_object_slot":{slot},"target_unique_id":{},"target_handle_id":{handle}}}"#, slot + 1));
+    format!(
+        r#"{{"object_slot":{at},"unique_id":{},"figure_type_id":{},"root_x":{},"root_y":{},"scale":1,"color_override_raw":0,"field28":0,"angles":[{}],"len_flag":0,"lengths":[],"bend_flag":0,"bends":[],"join":{join}{pose}}}"#,
         at + 1,
-        root[0],
-        root[1],
-        angles.join(","),
-        pose.facing,
-        pose.steps.unwrap_or(8),
-        parts.join(",")
+        placed.figure,
+        placed.root[0],
+        placed.root[1],
+        angles.join(",")
     )
 }

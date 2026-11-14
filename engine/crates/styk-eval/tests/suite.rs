@@ -3,6 +3,7 @@
 //! allocator, a measurement) stays a binary of its own in Cargo.toml.
 mod blocks;
 mod box_geometry;
+mod box_joins;
 mod boxes;
 mod build_memory;
 mod build_memory_stale;

@@ -100,6 +100,22 @@ copy with a fixed noon clock (all 11 telemetry cases passed). No telemetry sourc
 or tests were changed. The final full-suite log retains the failure rather than
 claiming a fully green rerun.
 
+## Joining to a box figure
+
+A box figure ([BLOCKS.md](BLOCKS.md), [engine/boxes.md](engine/boxes.md#joins)) is joined to with the same J and
+the same targets: any part's handle, and its nodes (a hand), which are static handles that exist to hold things. The
+join itself is stored as any join is; three things follow from it when a frame is evaluated, none of them stored:
+
+- The joined figure starts at the handle as the box figure's pose places it in every view, so it moves with the
+  turn and tilt of every part above the hand, not only with swings.
+- It is drawn just in front of its holder or just behind it, by the depth of the part it is joined to (a sword in the
+  right hand is in front seen from the right and behind seen from the left), as long as both have the same Order; a
+  different Order, or another layer, keeps the place the person gave it.
+- A box figure that inherits (an item does) turns with the part it is joined to: its own facing is made in the
+  hand's orientation.
+
+Unjoining keeps the visible position as for any figure; the held figure then has its own facing alone again.
+
 ## Disconnecting a segment
 
 In Animate, a joint's canvas context menu (and the command palette) offers
