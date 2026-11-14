@@ -42,7 +42,9 @@ Build is a bounded session on one figure definition, as in today's app (`src/bui
   The connector and Smart Stretch guides are facts by joint (`rig::Guides`).
 - **Test rig** (`builder::rig_test`). The bound figure's `figureDocument` opened as a document of its own on an engine of
   its own: presses on the stage pose the copy (`poseJoint`, Ctrl stretches), the chosen joint's length or slide and angle
-  are fields, Fit and Reset; nothing reaches the project. The stage draws the copy's frame while the test is open.
+  are fields, Fit and Reset; nothing reaches the project. The stage draws the copy's frame while the test is open. Outside
+  Build, `rig-test` opens it on the selected figure (the figure's ⋯ menu), and the other `rig-*` commands open Build on the
+  selected figure first.
 - **Fills** (`builder::fill`). The geometry is `styk_edit::fill` (the desktop app's too), read from the bound instance's
   evaluated outline: Shift with the Polygon tool fills the smallest closed region under the press in the selected part's
   colour, a press on a fill selects it, and on a phone a tap inside a closed outline with no joint under it fills it.
