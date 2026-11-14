@@ -132,6 +132,11 @@ test('a Bedrock pack maps onto the same keys, with flipbooks and TGA pictures', 
   assert.deepEqual([stone.frames, stone.frametime, stone.interpolate, stone.width, stone.height], [2, 3, true, 16, 16]);
   assert.deepEqual(await pixel(pictures, stone.picture, 0, 20), COLORS.frames[1], 'TGA rows run from the bottom');
   assert.deepEqual(['item/golden_apple', 'item/ruby_sword', 'ui/heart_full'].map(key => Boolean(entry(key))), [true, true, true]);
+  // Checked against the game's own Bedrock pack: a record of several pictures is one item each, named the Java way.
+  assert.deepEqual(['item/wooden_sword', 'item/golden_sword', 'item/white_bed', 'item/light_gray_bed', 'item/blade', 'item/bed'].map(key => Boolean(entry(key))), [true, true, true, true, false, false]);
+  // A family id that stands for its members is left out; the members are listed with their own pictures.
+  assert.deepEqual([entry('block/planks'), catalogue.skipped.family], [undefined, 1]);
+  assert.notEqual(entry('block/oak_planks').picture, entry('block/spruce_planks').picture);
 });
 
 test('a job fails clearly: not the game, not a pack, too large, cancelled', async () => {

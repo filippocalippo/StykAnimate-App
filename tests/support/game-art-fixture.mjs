@@ -126,7 +126,9 @@ export const javaPack = () => buildZip([
 /** A made-up Bedrock resource pack: comments in its JSON, a TGA flipbook, renamed ids. */
 export const bedrockPack = () => buildZip([
   {name: 'manifest.json', data: json({format_version: 2, header: {name: 'Test Pack', version: [1, 2, 3]}, modules: [{type: 'resources'}]})},
-  {name: 'blocks.json', data: json({format_version: [1, 1, 0], grass: {textures: {up: 'grass_top', down: 'dirt', side: 'grass_side'}}, glimmer_stone: {textures: 'glimmer_stone'}})},
+  // `planks` stands for a family by data value whose members are listed under their own ids too.
+  {name: 'blocks.json', data: json({format_version: [1, 1, 0], grass: {textures: {up: 'grass_top', down: 'dirt', side: 'grass_side'}}, glimmer_stone: {textures: 'glimmer_stone'},
+    planks: {textures: 'planks'}, oak_planks: {textures: 'oak_planks'}, spruce_planks: {textures: 'spruce_planks'}})},
   {name: 'textures/terrain_texture.json', data: `{
     // Comments are common in these files.
     "texture_name": "atlas.terrain",
@@ -135,10 +137,18 @@ export const bedrockPack = () => buildZip([
       "grass_side": {"textures": ["textures/blocks/grass_side_carried", "textures/blocks/grass_side"]},
       "dirt": {"textures": "textures/blocks/dirt"},
       "glimmer_stone": {"textures": {"path": "textures/blocks/glimmer_stone"}},
+      "planks": {"textures": ["textures/blocks/planks_oak", "textures/blocks/planks_spruce"]},
+      "oak_planks": {"textures": "textures/blocks/planks_oak"},
+      "spruce_planks": {"textures": "textures/blocks/planks_spruce"},
     }
   }`},
   {name: 'textures/flipbook_textures.json', data: json([{flipbook_texture: 'textures/blocks/glimmer_stone', atlas_tile: 'glimmer_stone', ticks_per_frame: 3}])},
-  {name: 'textures/item_texture.json', data: json({texture_data: {apple_golden: {textures: 'textures/items/apple_golden'}, ruby_sword: {textures: 'textures/items/ruby_sword'}}})},
+  // One record with a picture per data value is one item per picture.
+  {name: 'textures/item_texture.json', data: json({texture_data: {apple_golden: {textures: 'textures/items/apple_golden'}, ruby_sword: {textures: 'textures/items/ruby_sword'},
+    blade: {textures: ['textures/items/wood_sword', 'textures/items/gold_sword']}, bed: {textures: ['textures/items/bed_white', 'textures/items/bed_silver']}}})},
+  ...['wood_sword', 'gold_sword', 'bed_white', 'bed_silver'].map((name, i) => ({name: `textures/items/${name}.png`, data: solid([40 * i, 90, 90, 255])})),
+  {name: 'textures/blocks/planks_oak.png', data: solid([160, 120, 70, 255])},
+  {name: 'textures/blocks/planks_spruce.png', data: solid([100, 70, 40, 255])},
   {name: 'textures/blocks/grass_top.png', data: solid(COLORS.grassGrey)},
   {name: 'textures/blocks/grass_side_carried.png', data: solid([90, 140, 60, 255])},
   {name: 'textures/blocks/grass_side.png', data: solid(COLORS.dirtSide)},
