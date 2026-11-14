@@ -1,0 +1,147 @@
+// Desktop check of the game art bridge (desktop/game-art-sources.cjs, desktop/game-art-store.cjs, the game art calls of
+// desktop/preload.cjs; docs/GAME-ART-desktop.md) in a real window, against a stand-in for the game's services on loopback
+// (tests/support/game-art-services.mjs), an installed game made by the script and a scratch store. The page finds the
+// game, reads it, downloads the client and the shapes, opens a resource pack, looks up a skin, and writes, orders,
+// reads and removes packs, all through window.stykDesktop; the window itself still cannot reach the network.
+// Nothing of the game is used and nothing leaves the machine.
+import { _electron as electron } from '../tests/support/playwright.mjs';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { madeBytes, startGameArtServices } from '../tests/support/game-art-services.mjs';
+
+const root = process.cwd();
+const run = path.join(root, 'artifacts', `game-art-${Date.now()}`);
+const profile = path.join(run, 'profile'), library = path.join(run, 'library'), store = path.join(run, 'game-art'), game = path.join(run, 'game');
+await mkdir(profile, { recursive: true });
+// Statistics off (docs/STATISTICS.md): a script's runs are not counted and nothing waits to be sent.
+await writeFile(path.join(profile, 'stats-state.json'), JSON.stringify({ v: 1, enabled: false, noticeSeen: true }));
+
+// An installed game: one version whose archive is the size and SHA-1 its description states.
+const archive = madeBytes(600 * 1024, 31), sha = (algorithm, bytes) => createHash(algorithm).update(bytes).digest('hex');
+await mkdir(path.join(game, 'versions', '4.5.6'), { recursive: true });
+await writeFile(path.join(game, 'versions', '4.5.6', '4.5.6.jar'), archive);
+await writeFile(path.join(game, 'versions', '4.5.6', '4.5.6.json'), JSON.stringify({ id: '4.5.6', type: 'release', mainClass: 'net.minecraft.client.main.Main',
+  releaseTime: '2031-01-01T00:00:00+00:00', downloads: { client: { sha1: sha('sha1', archive), size: archive.length, url: 'https://piston-data.mojang.com/v1/objects/x/client.jar' } } }));
+const packFile = path.join(run, 'Bright Pack.zip'), packBytes = madeBytes(90 * 1024, 41);
+await writeFile(packFile, packBytes);
+
+const services = await startGameArtServices({ clientSize: 5 * 1024 * 1024 + 123, shapesSize: 300 * 1024 });
+const checks = [], errors = [], check = (name, value = true) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
+let app, page;
+try {
+  app = await electron.launch({ args: [root], cwd: root, timeout: 45000, env: { ...process.env, STYK_BACKGROUND_WINDOW: '1', STYK_USER_DATA_DIR: profile, STYK_LIBRARY_DIR: library,
+    STYK_GAME_ART_DIR: store, STYK_GAME_INSTALL_DIR: game, STYK_GAME_ART_SERVICES: services.origin } });
+  page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message));
+  await page.waitForFunction(() => window.styk?.ready);
+  // The page's side of a read, as the unpacking worker will do it: chunks until done, then the bytes' SHA-256.
+  await page.evaluate(() => {
+    window.__gameArtRead = async (token, total) => {
+      const parts = [], progress = [];
+      for (;;) {
+        const reply = await window.stykDesktop.readSourceChunk(token);
+        parts.push(new Uint8Array(reply.bytes)); progress.push(reply.received);
+        if (reply.done) {
+          const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+          let offset = 0; for (const part of parts) { bytes.set(part, offset); offset += part.length; }
+          const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+          return { size: bytes.length, hex, reported: reply.sha256, chunks: parts.length, total, progress };
+        }
+      }
+    };
+    window.__failure = promise => promise.then(() => null, error => String(error?.message ?? error));
+  });
+
+  const empty = await page.evaluate(() => window.stykDesktop.gameArtStatus());
+  check('an empty store reports no packs and its limits', empty.packs.length === 0 && empty.limits.total === 512 * 1024 * 1024 && empty.limits.pack === 200 * 1024 * 1024);
+
+  const installed = await page.evaluate(() => window.stykDesktop.findInstalledGame());
+  check('the installed game is found by version, without a path', installed.length === 1 && installed[0].id === '4.5.6' && installed[0].size === archive.length
+    && !JSON.stringify(installed).includes(run.split(path.sep).join('/')) && !JSON.stringify(installed).includes(run.replaceAll('\\', '\\\\')));
+  const gameRead = await page.evaluate(async () => { const read = await window.stykDesktop.beginGameRead('4.5.6'); return window.__gameArtRead(read.token, read.size); });
+  check('the installed archive reaches the page whole, in chunks, with its hash', gameRead.size === archive.length && gameRead.hex === sha('sha256', archive) && gameRead.reported === gameRead.hex);
+  check('a version that is not installed cannot be read', /no longer installed/.test(await page.evaluate(() => window.__failure(window.stykDesktop.beginGameRead('../4.5.6')))));
+
+  const client = await page.evaluate(async () => { const read = await window.stykDesktop.beginDownload({ kind: 'client' }); return { version: read.version, ...await window.__gameArtRead(read.token, read.size) }; });
+  check('the client downloads through the main process and arrives whole', client.version === '9.1' && client.size === services.client.length && client.hex === services.clientSha256 && client.chunks > 1);
+  check('each chunk says how much has arrived', client.progress.every((received, i) => received >= Math.min(client.size, (i + 1) * 4 * 1024 * 1024)));
+  const shapes = await page.evaluate(async () => { const read = await window.stykDesktop.beginDownload({ kind: 'shapes' }); return { version: read.version, ...await window.__gameArtRead(read.token, read.size) }; });
+  check('the shapes download through GitHub\'s redirect and arrive whole', shapes.version === services.tag && shapes.hex === services.shapesSha256);
+  check('the page asked only the stand-in hosts it is allowed', services.requests.every(request => ['piston-meta.mojang.com', 'piston-data.mojang.com', 'api.github.com', 'github.com', 'release-assets.githubusercontent.com'].includes(request.host)));
+  const wrong = await page.evaluate(async () => { const read = await window.stykDesktop.beginDownload({ kind: 'client', version: '9.0-wrong' }); return window.__failure(window.__gameArtRead(read.token, read.size)); });
+  check('a download that does not match its hash is refused with a message', /did not match/.test(wrong));
+
+  await app.evaluate(({ dialog }) => { dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] }); });
+  check('a cancelled pack choice returns nothing', await page.evaluate(() => window.stykDesktop.pickPack()) === null);
+  await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, packFile);
+  const picked = await page.evaluate(async () => { const read = await window.stykDesktop.pickPack(); return { name: read.name, keys: Object.keys(read).sort(), ...await window.__gameArtRead(read.token, read.size) }; });
+  check('a chosen pack is read with its display name and no path', picked.name === 'Bright Pack' && picked.hex === sha('sha256', packBytes) && !picked.keys.some(name => /path|file/i.test(name)));
+
+  const skin = await page.evaluate(async () => { const skin = await window.stykDesktop.skinByName('BlockBuilder'); return { name: skin.name, slim: skin.slim, size: skin.bytes.byteLength, width: skin.width }; });
+  check('a skin is found by player name', skin.name === 'BlockBuilder' && skin.slim === false && skin.size === services.skin.length && skin.width === 64);
+  check('a name that is not a player name is refused', /letters, digits or underscores/.test(await page.evaluate(() => window.__failure(window.stykDesktop.skinByName('../x')))));
+
+  // The window's own security policy is unchanged: the page cannot reach any of these hosts itself.
+  check('the window still cannot reach the network', await page.evaluate(async origin => {
+    try { await fetch(`${origin}/piston-meta.mojang.com/mc/game/version_manifest_v2.json`); return false; } catch { return true; }
+  }, services.origin));
+
+  // Writing packs, as the unpacking worker will: pictures named by their SHA-256, a catalogue, a shape.
+  const written = await page.evaluate(async () => {
+    const desktop = window.stykDesktop, hex = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+    const canvas = new OffscreenCanvas(16, 16), context = canvas.getContext('2d');
+    const pictures = [];
+    for (const colour of ['#c33', '#3c3', '#33c']) {
+      context.fillStyle = colour; context.fillRect(0, 0, 16, 16);
+      const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+      pictures.push({ name: `t/${await hex(bytes)}.png`, bytes });
+    }
+    const json = value => new TextEncoder().encode(JSON.stringify(value));
+    const addPack = async (label, sourceHash, kind) => {
+      const { token } = await desktop.beginPackWrite({ kind, origin: 'download', label, version: '9.1', sourceHash });
+      await desktop.writePackEntry(token, 'catalog.json', json({ entries: pictures.map((picture, i) => ({ key: `block/test_${i}`, file: picture.name })) }));
+      for (const picture of pictures) await desktop.writePackEntry(token, picture.name, picture.bytes);
+      await desktop.writePackEntry(token, 'geo/test_box.json', json({ bones: [] }));
+      return desktop.finishPackWrite(token);
+    };
+    const first = await addPack('Game art', 'a'.repeat(64), 'game'), second = await addPack('Shapes', 'b'.repeat(64), 'shapes');
+    const back = new Uint8Array(await desktop.readGameArt(first.id, pictures[1].name));
+    const cancelled = await desktop.beginPackWrite({ kind: 'pack', origin: 'file', label: 'Left unfinished', sourceHash: 'c'.repeat(64) });
+    await desktop.writePackEntry(cancelled.token, pictures[0].name, pictures[0].bytes);
+    await desktop.cancelPackWrite(cancelled.token);
+    return {
+      first, second, order: (await desktop.gameArtStatus()).packs.map(pack => pack.id),
+      readBack: back.length === pictures[1].bytes.length && back.every((byte, i) => byte === pictures[1].bytes[i]),
+      catalog: JSON.parse(new TextDecoder().decode(await desktop.readGameArt(second.id, 'catalog.json'))).entries.length,
+      refusals: await Promise.all([
+        window.__failure(desktop.readGameArt(first.id, '../index.json')), window.__failure(desktop.readGameArt('../packs', 'catalog.json')),
+        window.__failure(desktop.writePackEntry(cancelled.token, pictures[0].name, pictures[0].bytes)),
+        window.__failure((async () => { const { token } = await desktop.beginPackWrite({ kind: 'pack', origin: 'file', label: 'Named badly', sourceHash: 'd'.repeat(64) });
+          try { return await desktop.writePackEntry(token, `t/${'0'.repeat(64)}.png`, pictures[0].bytes); } finally { await desktop.cancelPackWrite(token); } })()),
+        window.__failure(desktop.beginPackWrite({ kind: 'pack', origin: 'file', label: 'x', sourceHash: '../../' })),
+      ]),
+      pictures: pictures.map(picture => picture.name),
+    };
+  });
+  check('finished packs are listed newest on top', JSON.stringify(written.order) === JSON.stringify([written.second.id, written.first.id]));
+  check('a picture and a catalogue read back as written', written.readBack && written.catalog === 3);
+  check('names outside the store and wrong hashes are refused with messages', /not a name the game art store uses/.test(written.refusals[0]) && /not in the game art store/.test(written.refusals[1])
+    && /no longer being stored/.test(written.refusals[2]) && /named by its SHA-256/.test(written.refusals[3]) && /description of this game art is not valid/.test(written.refusals[4]));
+  const onDisk = async () => ({ packs: (await readdir(path.join(store, 'packs'))).sort(), staging: await readdir(path.join(store, 'staging')),
+    index: JSON.parse(await readFile(path.join(store, 'index.json'), 'utf8')).order });
+  const disk = await onDisk();
+  check('the store on disk holds the two finished packs and nothing of the cancelled one', JSON.stringify(disk.packs) === JSON.stringify([written.first.id, written.second.id].sort()) && disk.staging.length === 0
+    && JSON.stringify((await readdir(path.join(store, 'packs', written.first.id, 't'))).sort()) === JSON.stringify(written.pictures.map(name => name.slice(2)).sort()));
+
+  const reordered = await page.evaluate(ids => window.stykDesktop.setPackOrder(ids), [written.first.id, written.second.id]);
+  check('the pack order can be changed', reordered.packs.map(pack => pack.id).join() === [written.first.id, written.second.id].join() && (await onDisk()).index.join() === [written.first.id, written.second.id].join());
+  check('an order that leaves a pack out is refused', /name every pack once/.test(await page.evaluate(id => window.__failure(window.stykDesktop.setPackOrder([id])), written.first.id)));
+  const removed = await page.evaluate(id => window.stykDesktop.removePack(id), written.second.id);
+  check('removing a pack deletes its folder', removed.packs.length === 1 && JSON.stringify((await onDisk()).packs) === JSON.stringify([written.first.id]));
+  check('nothing of the downloads is left behind once read', (await readdir(path.join(store, 'downloads'))).length === 0);
+  assert.deepEqual(errors, []); check('no browser errors');
+  await writeFile(path.join(run, 'evidence.json'), JSON.stringify({ checks, requests: services.requests.length, errors }, null, 2));
+  console.log(JSON.stringify({ run, checks: checks.length }, null, 2));
+} catch (error) { await page?.screenshot({ path: path.join(run, 'failure.png') }).catch(() => {}); throw error; }
+finally { if (app) await app.evaluate(({ app }) => app.exit(0)).catch(() => {}); await services.close(); }
