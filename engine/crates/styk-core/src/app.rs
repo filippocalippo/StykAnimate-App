@@ -917,6 +917,7 @@ impl Core {
                 self.build_event(crate::builder::Event::Select { index, toggle: true })
             }
             Command::Build(event) => self.build_event(event),
+            Command::Figures(event) => crate::figures::event(self, event),
         };
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         effects.extend(self.refresh());
@@ -961,6 +962,8 @@ impl Core {
         let mut effects = self.refresh();
         if let Some(answer) = self.audio_open.as_ref().and_then(|worker| worker.take()) { self.audio_open = None; self.set_audio(answer); }
         effects.extend(self.stage_event(crate::stage::Event::Progress));
+        // The frame on show became dense: once a stage, the person is told why other figures show their origin only.
+        if self.stage().is_some_and(|stage| stage.take_dense_notice()) { effects.push(Effect::Notice(Notice { message: Msg::new("app.denseFrameShowsOrigins"), severity: Severity::Info })); }
         let stage = self.stage();
         if let Some(tools) = &mut self.tools {
             match tools.progress(&mut self.documents, stage.as_deref(), &mut self.session, &self.view) {
@@ -968,8 +971,16 @@ impl Core {
                 Ok(false) => {}
                 Err(message) => effects.push(warn(message)),
             }
+            if let Some(message) = tools.take_notice() { effects.push(Effect::Notice(Notice { message, severity: Severity::Info })); }
         }
-        if let Some((window, hit)) = self.tools.as_mut().and_then(crate::tools::Tools::take_menu) { effects.extend(self.open_stage_menu(window, hit)); }
+        if let Some((window, hit)) = self.tools.as_mut().and_then(crate::tools::Tools::take_menu) {
+            // What applies where the press landed, for a front end that composes its own menu (`crate::actions`).
+            if let Some(pressed) = self.tools.as_mut().and_then(crate::tools::Tools::take_pressed) {
+                let actions = self.actions_for(pressed);
+                self.touch.actions = Some(crate::actions::Actions { at: window, pressed, actions });
+            }
+            effects.extend(self.open_stage_menu(window, hit));
+        }
         // A double click on a movieclip enters it (today's `movieclip-edit` on a double click).
         if let Some(Some((uid, _))) = self.tools.as_mut().and_then(crate::tools::Tools::take_twice)
             && self.movieclip_of(uid).is_some() && let Some(document) = self.documents.active().map(|d| d.id()) {
@@ -1741,6 +1752,19 @@ impl Core {
         let unique = self.settings.value(S::AltDragDuplicate).as_str() == Some("unique");
         if let Some(tools) = &mut self.tools { tools.set_marquee_bounds(bounds); tools.set_unique_duplicates(unique); }
         let Some(stage) = self.stage() else { return; };
+        // The joints follow Show unselected, Auto size and Handle radius; the wheel follows the zoom gesture and smooth zoom.
+        let look = crate::stage::HandleLook {
+            show_unselected: on(S::ShowUnselectedHandles),
+            auto_size: on(S::AutoSizeHandles),
+            size: self.settings.value(S::HandleSize).as_f64().map_or(5, |size| size.round().clamp(3.0, 10.0) as u16),
+        };
+        if stage.handle_look() != Some(look) { stage.set_handle_look(look); }
+        let gestures = crate::stage::Gestures {
+            scroll_zooms: self.settings.value(S::CanvasZoomGesture).as_str() == Some("scroll"),
+            smooth: self.settings.value(S::SmoothZoom).as_str() != Some("off"),
+            ..crate::stage::Gestures::default()
+        };
+        if stage.gestures() != Some(gestures) { stage.set_gestures(gestures); }
         // When the interface is not steering the playhead (no playback, scrub or seek on its way), the stage shows the
         // document's: an open, an undo or any edit that moved it is on show at once, not when the playhead next moves.
         if !self.timeline.steering() && let Some(tick) = self.documents.active().and_then(|doc| doc.view().ok()).map(|view| view.tick)

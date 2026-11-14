@@ -199,8 +199,8 @@ pub enum DockTool {
 /// The buttons a tool offers, in order (today's `MODIFIER_SETS`; Pan offers none). `spatial`: the selected figure has
 /// 3D parts, which Animate's posing tool can move in depth.
 ///
-/// Bend is today's right-button drag: the core's stage has no bend drag yet (the stage-editing package lands it), so it
-/// is listed here as today's set has it and [`ModifierDock`] does not offer it until [`BEND_LANDED`] says so.
+/// Bend is today's right-button drag: the core's tools bend with Select and pose ([`bends`]); Build's own tools do not
+/// take the right button yet, so [`ModifierDock`] offers Bend only where it does something.
 pub fn modifiers_for(tool: DockTool, spatial: bool) -> Vec<Modifier> {
     use Modifier as M;
     let mut names: Vec<Modifier> = match tool {
@@ -221,8 +221,8 @@ pub fn modifiers_for(tool: DockTool, spatial: bool) -> Vec<Modifier> {
     names
 }
 
-/// Whether the stage's drags read the right button as a bend. Until they do, the dock does not offer Bend.
-pub const BEND_LANDED: bool = false;
+/// Whether a tool's drags read the right button as a bend (Select and pose, in Animate and in Build): the dock offers Bend there.
+pub const fn bends(tool: DockTool) -> bool { matches!(tool, DockTool::Select | DockTool::BuildSelect) }
 
 /// How a dock button was used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,7 +258,7 @@ impl ModifierDock {
         if self.tool == Some((tool, spatial)) { return; }
         if self.tool.is_some() { self.latched.clear(); self.held.clear(); }
         self.tool = Some((tool, spatial));
-        self.offered = modifiers_for(tool, spatial).into_iter().filter(|m| BEND_LANDED || *m != Modifier::Bend).collect();
+        self.offered = modifiers_for(tool, spatial).into_iter().filter(|m| *m != Modifier::Bend || bends(tool)).collect();
     }
     /// The buttons the tool offers, in order (none: the dock is hidden).
     pub fn offered(&self) -> &[Modifier] { &self.offered }
@@ -465,6 +465,8 @@ pub struct Touch {
     pub(crate) finger_stroke: Option<u32>,
     /// Whether the selected figure has 3D parts, for the document's revision and selection it was read for.
     pub(crate) spatial: Option<((crate::identity::DocumentId, u64, Option<u32>), bool)>,
+    /// What applies to the last thing a long press (or a right press) landed on (`crate::actions`).
+    pub(crate) actions: Option<crate::actions::Actions>,
 }
 
 impl Touch {
@@ -847,7 +849,9 @@ mod tests {
         assert!(!modifiers_for(DockTool::Brush, true).contains(&M::Depth));
         let mut dock = ModifierDock::default();
         dock.sync(DockTool::Select, false);
-        assert_eq!(dock.offered(), [M::Stretch, M::Add, M::Transform, M::Handles], "Bend waits for the stage's bend drag");
+        assert_eq!(dock.offered(), [M::Bend, M::Stretch, M::Add, M::Transform, M::Handles], "Select and pose bends with the right button");
+        dock.sync(DockTool::Line, false);
+        assert_eq!(dock.offered(), [M::Add], "Build's drawing tools do not bend yet");
         for modifier in M::ALL { assert!(modifier.label().starts_with("modifierDock.") && modifier.hint().starts_with("modifierDock.")); }
     }
 

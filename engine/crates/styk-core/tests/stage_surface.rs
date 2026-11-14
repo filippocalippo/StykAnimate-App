@@ -806,3 +806,47 @@ fn in_build_the_docks_add_a_held_finger_and_structure_select_several_parts() {
     assert_eq!(parts(&core), sorted(vec![index(a), index(b), index(c)]), "Structure's row was added");
     assert!(core.builder().model().tree.rows.iter().filter(|row| row.selected).count() >= 3, "Structure marks every selected part");
 }
+
+/// The canvas settings that did nothing take effect: Show unselected, Handle radius and the zoom gesture.
+#[test]
+fn the_canvas_settings_shape_the_joints_on_show_and_the_wheel() {
+    use styk_core::engine::Value;
+    use styk_core::settings::{Event as Set, SettingId};
+    let Some(gpu) = gpu() else { return };
+    let clock = Arc::new(FixedClock::new());
+    let mut core = core_with(Arc::new(platform_spawn::ThreadSpawner), clock);
+    let surface = core.stage().expect("a stage");
+    let size = [960, 540];
+    let target = target(&gpu, size);
+    let marks = |core: &mut Core, ready: &dyn Fn(&[styk_core::stage::Mark]) -> bool| {
+        let until = std::time::Instant::now() + Duration::from_secs(45);
+        loop {
+            while core.poll_document().is_some() {}
+            core.dispatch(Command::Wake { now: 0 });
+            settle(&gpu, &surface, 1, &target, size);
+            let marks = surface.marks();
+            if ready(&marks) { return marks; }
+            assert!(std::time::Instant::now() < until, "the joints on show never matched: {marks:?}");
+        }
+    };
+    let set = |core: &mut Core, id, value| { core.dispatch(Command::Settings(Set::Set { id, value, now: 0 })); };
+    // Nothing selected: with Show unselected on the figure shows its joints, off only its origin.
+    let id = core.documents.active().unwrap().id();
+    core.documents.call(id, "select", &[Value::Null, Value::Num(-1.0), Value::Null], &Value::Null).unwrap().result.unwrap();
+    let all = marks(&mut core, &|marks| marks.len() > 1).len();
+    set(&mut core, SettingId::ShowUnselectedHandles, Value::Bool(false));
+    marks(&mut core, &|marks| marks.len() == 1);
+    set(&mut core, SettingId::ShowUnselectedHandles, Value::Bool(true));
+    let joints = marks(&mut core, &|marks| marks.len() == all);
+    // Handle radius: the joints may grow to the setting (5 by default, 10 here).
+    assert!(joints.iter().all(|mark| mark.radius <= 5.0 + 1e-3));
+    set(&mut core, SettingId::HandleSize, Value::Num(10.0));
+    marks(&mut core, &|marks| marks.iter().any(|mark| mark.radius > 5.5));
+    // The zoom gesture: Scroll to zoom makes a plain wheel zoom (the surface's gestures follow the setting).
+    set(&mut core, SettingId::CanvasZoomGesture, Value::str("scroll"));
+    core.dispatch(Command::Wake { now: 0 });
+    assert!(surface.gestures().is_some_and(|gestures| gestures.scroll_zooms));
+    set(&mut core, SettingId::SmoothZoom, Value::str("off"));
+    core.dispatch(Command::Wake { now: 0 });
+    assert!(surface.gestures().is_some_and(|gestures| !gestures.smooth));
+}

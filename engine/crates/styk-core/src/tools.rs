@@ -31,6 +31,8 @@ enum Job {
     Twice,
     /// A finger's tap while another finger stays down: the figure under it joins the selection, or leaves it.
     Toggle,
+    /// The attach pick: the joint of one of these figures under the press (`Core::attaching`).
+    Attach(Vec<u32>),
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Answer { Hit(Option<Hit>), Ids(Vec<u32>), Bounds(Option<[f64; 4]>) }
@@ -40,7 +42,8 @@ enum Answer { Hit(Option<Hit>), Ids(Vec<u32>), Bounds(Option<[f64; 4]>) }
 /// handle's; for a segment's body the joint it poses; for artwork the figure's origin).
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// `root`: its figure's origin, which a two-finger turn of the figure pivots on (document units).
-struct Hit { uid: u32, joint: i32, kind: HitKind, select_only: bool, point: [f64; 2], root: [f64; 2] }
+/// `id`: the handle's id (`segment_id`, 0 for an origin or artwork), which a join names.
+struct Hit { uid: u32, joint: i32, kind: HitKind, select_only: bool, point: [f64; 2], root: [f64; 2], id: u32 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HitKind { Origin, Joint, Body, Artwork }
 impl Hit { fn pair(self) -> (u32, i32) { (self.uid, self.joint) } }
@@ -66,11 +69,14 @@ struct Gesture { pointer: u32, start: [f64; 2], last: [f64; 2], held: bool, drag
     /// What the press's pick named, once it answered (a second finger's gesture reads it).
     hit: Option<Hit>,
     /// A second finger is down on this joint's drag: the segment stretches to follow it, as Ctrl makes it.
-    stretch: bool }
+    stretch: bool,
+    /// A right press (or a finger with the dock'"'"'s Bend): a joint'"'"'s drag bends it.
+    bend: bool }
 /// Ctrl, or Shift on a figure, toggles the figure on a release that did not travel, else drags it; Alt on a figure's
 /// origin duplicates the figure once the pointer travels. `moved`: the press travelled past the slop.
 #[derive(Clone, Copy, Debug)]
-enum Wait { Toggle { hit: Hit, modifiers: Modifiers, moved: bool }, Duplicate { hit: Hit, modifiers: Modifiers } }
+/// A right press on a joint bends it once the pointer travels 4 points (today's `maybe-bend`).
+enum Wait { Toggle { hit: Hit, modifiers: Modifiers, moved: bool }, Duplicate { hit: Hit, modifiers: Modifiers }, Bend { hit: Hit, modifiers: Modifiers } }
 /// Every drag is edited by the session on every move, and the stage draws the session's frame of that move (joined
 /// figures, IK chains and all). Each is one history entry, from its begin call to `commitDrag`.
 struct Drag { document: DocumentId, kind: DragKind, start: [f64; 2], moved: bool,
@@ -88,10 +94,13 @@ struct Drag { document: DocumentId, kind: DragKind, start: [f64; 2], moved: bool
 enum Axis { X, Y }
 /// A joint posed, figures moved, a figure rotated and scaled by a joint (Alt), a handle's position edited (R held), and
 /// the Tweener's drag: the tween's value and the pointer's x it was last moved from (stage pixels).
-enum DragKind { Joint, Figures, Transform, HandleEdit, Tween { value: f64, last_x: f64 } }
+/// `Bend`: a joint bent with the right button (`bendJoint`); `HandleEdit` bends the handle with it (`bend`).
+enum DragKind { Joint, Bend, Figures, Transform, HandleEdit { bend: bool }, Tween { value: f64, last_x: f64 } }
 
 /// How far a waiting press travels, in stage points, before it drags (`Math.max(3, dragSlop(press))` for a mouse).
 const WAIT_SLOP: f64 = 3.0;
+/// How far a right press travels before it bends (today'"'"'s 4 pixels).
+const BEND_SLOP: f64 = 4.0;
 
 /// The Tweener's types (today's `tweener-controls.mjs` `TYPES`), in its menu's order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -134,6 +143,11 @@ pub struct Tools {
     isolate_held: bool, isolate_mode: bool, depth_held: bool, handle_edit_held: bool,
     /// Two fingers turning and spreading a figure (`crate::stage::touch`).
     twist: Option<Twist>,
+    /// The attach pick of Join (`crate::figures`), and a status a finished edit of the tools leaves for the core to show.
+    attach: Option<Attach>,
+    notice: Option<Msg>,
+    /// What the last menu press landed on, until the core takes it.
+    pressed: Option<crate::actions::Pressed>,
     /// Alt+drag on a figure's origin duplicates it as an independent copy rather than a linked instance (`altDragDuplicate`).
     unique_duplicates: bool,
     /// The kind of pointer that pressed last: its pick's reach (`PointerKind::reach`).
@@ -157,7 +171,11 @@ impl Tools {
 
     /// The rail's tool. Only Select and pose picks and drags; Pan is the stage's navigation; the Tweener's drag is not built.
     pub fn tool(&self) -> crate::stage::Tool { self.tool }
-    pub fn set_tool(&mut self, tool: crate::stage::Tool) { self.tool = tool; }
+    pub fn set_tool(&mut self, tool: crate::stage::Tool) {
+        // Another tool ends the attach pick, as today'"'"'s `setTool` does.
+        if tool != self.tool { self.attach = None; }
+        self.tool = tool;
+    }
     /// Rectangle selects: Bounds (`true`) or Origins.
     pub fn set_marquee_bounds(&mut self, bounds: bool) { self.bounds = bounds; }
 
@@ -203,7 +221,7 @@ impl Tools {
     }
     fn start_query(spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>, query: impl FnMut(Request) -> Reply + Send + 'static) -> Result<Self, SpawnError> {
         Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None, twice: None, tween: TweenType::Breakdown,
-            isolate_held: false, isolate_mode: false, depth_held: false, handle_edit_held: false, unique_duplicates: false, twist: None, kind: crate::stage::input::PointerKind::Mouse })
+            isolate_held: false, isolate_mode: false, depth_held: false, handle_edit_held: false, unique_duplicates: false, twist: None, kind: crate::stage::input::PointerKind::Mouse, attach: None, notice: None, pressed: None })
     }
     pub fn cancel(&mut self) {
         if let Some((_, cancel)) = self.current.take() { cancel.cancel(); }
@@ -253,6 +271,11 @@ impl Tools {
                         return Ok(());
                     }
                     Wait::Duplicate { hit, modifiers } => { gesture.wait = None; return self.begin_figure(hit, modifiers, true, documents, surface, session); }
+                    Wait::Bend { hit, modifiers } if (gesture.last[0] - gesture.start[0]).hypot(gesture.last[1] - gesture.start[1]) >= BEND_SLOP.max(gesture.slop) => {
+                        gesture.wait = None;
+                        return self.begin_figure(hit, modifiers, false, documents, surface, session);
+                    }
+                    Wait::Bend { .. } => {}
                     Wait::Toggle { .. } => {}
                 }
             }
@@ -275,10 +298,25 @@ impl Tools {
             }
             return result;
         }
-        if pointer.phase != PointerPhase::Down || pointer.button != Button::Left || !matches!(self.tool, crate::stage::Tool::Select | crate::stage::Tool::Tweener) { return Ok(()); }
+        if pointer.phase != PointerPhase::Down { return Ok(()); }
+        // The attach pick: the press names the joint of another figure the selected one joins (`crate::figures`).
+        if pointer.button == Button::Left && let Some(targets) = self.attach.as_ref().map(|attach| attach.targets.clone()) {
+            self.cancel();
+            if self.gesture.is_some() { self.abort(documents, surface, session); }
+            self.pointer = Some(pointer.id);
+            self.kind = pointer.kind;
+            return self.submit_job(Job::Attach(targets), pointer.point, pointer.modifiers, documents, surface, view_state);
+        }
+        // The left button selects and drags with Select and pose and the Tweener; the right one bends with Select and pose.
+        let takes = match pointer.button {
+            Button::Left => matches!(self.tool, crate::stage::Tool::Select | crate::stage::Tool::Tweener),
+            Button::Right => self.tool == crate::stage::Tool::Select,
+            Button::Middle => false,
+        };
+        if !takes { return Ok(()); }
         self.cancel();
         if self.gesture.is_some() { self.abort(documents, surface, session); }
-        self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None, slop: pointer.kind.slop(), past: pointer.kind.slop() == 0.0, toggle: None, modifiers: pointer.modifiers, wait: None, hit: None, stretch: false });
+        self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None, slop: pointer.kind.slop(), past: pointer.kind.slop() == 0.0, toggle: None, modifiers: pointer.modifiers, wait: None, hit: None, stretch: false, bend: pointer.button == Button::Right });
         self.pointer = Some(pointer.id);
         self.kind = pointer.kind;
         self.submit_job(Job::Press, pointer.point, pointer.modifiers, documents, surface, view_state)
@@ -313,6 +351,10 @@ impl Tools {
         }
     }
     pub fn progress(&mut self, documents: &mut Documents, surface: Option<&Surface>, session: &mut answers::Session, view_state: &crate::view_state::ViewState) -> Result<bool, Msg> {
+        // The attach pick ends when its document changed under it (an edit, an undo, another tab), as today's does.
+        if self.attach.as_ref().is_some_and(|attach| documents.active().is_none_or(|doc| doc.id() != attach.document || doc.revision() != attach.revision)) {
+            self.attach = None;
+        }
         if let Some(reply) = self.lane.as_ref().and_then(Worker::take) { self.submitted = false; self.ready = Some(reply); }
         if self.current.as_ref().is_some_and(|(key, _)| {
             documents.active().is_none_or(|doc| doc.id() != key.document || doc.lineage() != key.lineage || doc.revision() != key.revision || doc.view().is_ok_and(|view| view.tick != key.tick))
@@ -348,11 +390,29 @@ impl Tools {
             }
             (Job::Bounds(_), Answer::Bounds(bounds)) => { self.fit = Some(bounds); return Ok(true); }
             (Job::Twice, Answer::Hit(hit)) => { self.twice = Some(hit.map(Hit::pair)); return Ok(true); }
+            (Job::Attach(_), Answer::Hit(hit)) => {
+                let Some(attach) = self.attach.take() else { return Ok(false) };
+                // Today's `joinFiguresInFrames(target, handle, frames, {uids, atPlayhead})`: one history entry.
+                let Some(hit) = hit else { self.attach = Some(attach); return Err(Msg::new("app.clickAJointOnTheParentFigure")) };
+                let options = object(&[("uids", Value::array(vec![Value::Num(f64::from(attach.uid))])), ("atPlayhead", Value::Bool(attach.range.is_null()))]);
+                answers::call(documents, id, "joinFiguresInFrames", &[Value::Num(f64::from(hit.uid)), Value::Num(f64::from(hit.id)), attach.range.clone(), options], session)?;
+                self.notice = Some(Msg::new("app.figuresAttached"));
+                return Ok(true);
+            }
             (Job::Toggle, Answer::Hit(hit)) => {
                 if let Some(hit) = hit { select(documents, id, Some(hit.uid), -1, true, false, session)?; }
                 return Ok(true);
             }
             (Job::Menu(window), Answer::Hit(hit)) => {
+                // What the press landed on, for the commands that apply there (`crate::actions`).
+                let several = hit.is_some_and(|hit| view.selection.uids.len() > 1 && view.selection.uids.contains(&hit.uid));
+                self.pressed = Some(match hit {
+                    None => crate::actions::Pressed::Empty,
+                    Some(_) if several => crate::actions::Pressed::Several,
+                    Some(Hit { uid, joint, kind: HitKind::Joint, .. }) => crate::actions::Pressed::Joint { uid, joint },
+                    Some(Hit { uid, joint, kind: HitKind::Body, .. }) => crate::actions::Pressed::Part { uid, joint },
+                    Some(Hit { uid, .. }) => crate::actions::Pressed::Figure { uid },
+                });
                 let hit = hit.map(Hit::pair);
                 // Today's canvas menu selects the figure under it first, unless it is part of a selection of several.
                 if let Some((uid, joint)) = hit && (!view.selection.uids.contains(&uid) || view.selection.uids.len() <= 1) {
@@ -381,6 +441,25 @@ impl Tools {
             return Ok(true);
         }
         if let (Some(hit), Some(gesture)) = (hit, self.gesture.as_mut()) { gesture.hit = Some(hit); }
+        // A right press (`maybe-bend`): nothing changes until it is known. On a joint it bends once it travels 4 points; with
+        // Shift at once; with R held it bends the joint's handle. Elsewhere (empty canvas, a handle that only selects, an
+        // origin) it does nothing: the front end's context menu is its own event.
+        if self.gesture.as_ref().is_some_and(|gesture| gesture.bend) {
+            let Some(hit) = hit.filter(|hit| hit.joint >= 0 && !hit.select_only) else {
+                if self.gesture.as_ref().is_some_and(|gesture| !gesture.held) { self.gesture = None; }
+                return Ok(false);
+            };
+            let Some(surface) = surface else { return Ok(false) };
+            if shift || self.handle_edit_held {
+                self.begin_figure(hit, modifiers, false, documents, surface, session)?;
+                return Ok(true);
+            }
+            let Some(gesture) = self.gesture.as_mut() else { return Ok(false) };
+            if !gesture.held { self.gesture = None; return Ok(false); }
+            let travelled = (gesture.last[0] - gesture.start[0]).hypot(gesture.last[1] - gesture.start[1]) >= BEND_SLOP.max(gesture.slop);
+            if travelled { self.begin_figure(hit, modifiers, false, documents, surface, session)?; } else { gesture.wait = Some(Wait::Bend { hit, modifiers }); }
+            return Ok(true);
+        }
         let Some(hit) = hit else {
             // Empty canvas: Shift or Ctrl draws a marquee that toggles against the selection as it is; a plain press
             // clears the selection and, held, draws one that replaces it.
@@ -453,19 +532,21 @@ impl Tools {
         // A static or 3D joint's handle and a figure's artwork only select.
         if hit.select_only && !transform { return Ok(()); }
         let Some(start) = document_point(surface, gesture.start) else { return Ok(()) };
+        // The right button (or the dock'"'"'s Bend): the joint'"'"'s drag bends it, and R'"'"'s handle drag bends the handle.
+        let bend = gesture.bend;
         let (kind, begun) = if duplicate {
             let options = object(&[("pasteMode", Value::str(if self.unique_duplicates { "unique" } else { "instance" }))]);
             (DragKind::Figures, answers::call(documents, id, "beginDuplicateDrag", &[options], session)?.truthy())
         } else if handle_edit {
-            answers::call(documents, id, "beginHandleEditDrag", &[object(&[("bend", Value::Bool(false))])], session)?;
-            (DragKind::HandleEdit, true)
+            answers::call(documents, id, "beginHandleEditDrag", &[object(&[("bend", Value::Bool(bend))])], session)?;
+            (DragKind::HandleEdit { bend }, true)
         } else if transform {
             let options = object(&[("rotate", Value::Bool(true)), ("scale", Value::Bool(true)), ("joint", Value::Num(f64::from(hit.joint)))]);
             answers::call(documents, id, "beginFigureHandleDrag", &[Value::Num(start[0]), Value::Num(start[1]), options], session)?;
             (DragKind::Transform, true)
         } else if hit.joint >= 0 {
             answers::call(documents, id, "beginDrag", &[Value::str("Pose joint")], session)?;
-            (DragKind::Joint, true)
+            (if bend { DragKind::Bend } else { DragKind::Joint }, true)
         } else {
             answers::call(documents, id, "beginTranslationDrag", &[Value::str("Move connected figures")], session)?;
             (DragKind::Figures, true)
@@ -551,6 +632,15 @@ impl Tools {
         drag.moved = true;
         let document = drag.document;
         match drag.kind {
+            // Today's `bendJoint(p + offset, {stretch, isolate, snapTolerance, pixel})` on every move.
+            DragKind::Bend => {
+                let offset = drag.offset.unwrap_or([0.0; 2]);
+                let options = object(&[
+                    ("stretch", Value::Bool(ctrl || gesture.stretch)), ("isolate", Value::Bool(pose.0)),
+                    ("snapTolerance", Value::Num(6.0 / view.zoom)), ("pixel", Value::Num(1.0 / view.zoom)),
+                ]);
+                answers::call(documents, document, "bendJoint", &[Value::Num(point[0] + offset[0]), Value::Num(point[1] + offset[1]), options], session)?;
+            }
             DragKind::Joint => {
                 let offset = drag.offset.unwrap_or([0.0; 2]);
                 let anchor = drag.offset.map_or(drag.start, |offset| [drag.start[0] + offset[0], drag.start[1] + offset[1]]);
@@ -569,8 +659,8 @@ impl Tools {
                 let options = object(&[("fromStart", Value::Bool(true)), ("movePins", Value::Bool(shift))]);
                 answers::call(documents, document, "moveSelection", &[Value::Num(drag.delta[0]), Value::Num(drag.delta[1]), options], session)?;
             }
-            DragKind::HandleEdit => {
-                answers::call(documents, document, "editHandlePosition", &[Value::Num(point[0]), Value::Num(point[1]), object(&[("bend", Value::Bool(false))])], session)?;
+            DragKind::HandleEdit { bend } => {
+                answers::call(documents, document, "editHandlePosition", &[Value::Num(point[0]), Value::Num(point[1]), object(&[("bend", Value::Bool(bend))])], session)?;
             }
             DragKind::Transform => {
                 answers::call(documents, document, "transformFigureHandle", &[Value::Num(point[0]), Value::Num(point[1]), object(&[("ctrlKey", Value::Bool(ctrl)), ("shiftKey", Value::Bool(shift))])], session)?;
@@ -699,6 +789,32 @@ impl Tools {
     }
 }
 
+/// Join's attach pick (`crate::figures`): the figure to join, the figures it may join, Edit together's frames (`null`: the
+/// playhead's), and the document and revision it began on (any change ends it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attach {
+    pub document: DocumentId,
+    pub revision: u64,
+    pub uid: u32,
+    pub targets: Vec<u32>,
+    pub range: Value,
+}
+
+impl Tools {
+    /// The attach pick begins: the next left press on a joint of a target joins `attach.uid` there.
+    pub fn begin_attach(&mut self, attach: Attach) {
+        self.cancel();
+        self.attach = Some(attach);
+    }
+    pub fn end_attach(&mut self) { self.attach = None; }
+    /// The figure the attach pick joins, while it is on.
+    pub fn attaching(&self) -> Option<u32> { self.attach.as_ref().map(|attach| attach.uid) }
+    /// A status a finished edit of the tools left (today's "Figures attached"), once.
+    pub fn take_notice(&mut self) -> Option<Msg> { self.notice.take() }
+    /// What the last menu press landed on, once.
+    pub fn take_pressed(&mut self) -> Option<crate::actions::Pressed> { self.pressed.take() }
+}
+
 /// Two fingers on a figure: the selected figures (and what is joined below them) turn and scale about its origin.
 #[derive(Clone, Copy, Debug)]
 struct Twist { document: DocumentId, joint: i32, root: [f64; 2], begun: bool }
@@ -736,7 +852,7 @@ fn unavailable() -> Msg { Msg::new("errors.editorSessions.finishTheCurrentOperat
 
 fn pick(request: Request) -> Reply {
     let answer = match &request.job {
-        Job::Press | Job::Menu(_) | Job::Twice | Job::Toggle => query(&request).map(Answer::Hit),
+        Job::Press | Job::Menu(_) | Job::Twice | Job::Toggle | Job::Attach(_) => query(&request).map(Answer::Hit),
         Job::Marquee { rect, bounds, .. } => marquee(&request, *rect, *bounds).map(Answer::Ids),
         Job::Bounds(uids) => selection_bounds(&request, uids).map(Answer::Bounds),
     };
@@ -817,7 +933,9 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
     let canvas = doc.canvas;
     let matrix = request.key.view.matrix(canvas, None);
     let world = request.key.view.stage_to_document(request.point, canvas, None);
-    let options = picking::HandleOptions { selected_uid: request.selected, selected_joint: request.joint as i32,
+    // The attach pick shows, and takes, only the joints of the figures the selected one may join (today's `attaching`).
+    let targets: Option<HashSet<u32>> = match &request.job { Job::Attach(targets) => Some(targets.iter().copied().collect()), _ => None };
+    let options = picking::HandleOptions { selected_uid: request.selected, selected_joint: request.joint as i32, attaching: targets.is_some(), join_target_uids: targets.as_ref(),
         hidden_uids: Some(&hidden), locked_uids: Some(&locked), view_scale: request.key.view.zoom, ..Default::default() };
     let handles = picking::handles(&scene, &frame, &options).map_err(|_| ())?;
     let prepared = crate::stage::picking::Prepared { scene: &scene, frame: &frame, handles: &handles.handles };
@@ -825,9 +943,12 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
     // hidden static endpoints, then the artwork (a segment's body before the figure's).
     let preferred = (request.modifiers.contains(Modifiers::ALT) && !request.handle_edit).then_some(request.selected).flatten();
     let root = |uid: u32| scene.objects.iter().find(|object| object.uid == uid).map_or([f64::NAN; 2], |object| object.root);
-    let handle_hit = |handle: &picking::Handle| Hit { uid: handle.uid, joint: handle.joint, root: root(handle.uid),
+    let handle_hit = |handle: &picking::Handle| Hit { uid: handle.uid, joint: handle.joint, root: root(handle.uid), id: handle.id,
         kind: if handle.kind == picking::Kind::Origin { HitKind::Origin } else { HitKind::Joint },
         select_only: handle.action == picking::Action::Select, point: handle.point };
+    if targets.is_some() {
+        return Ok(prepared.hover(world, matrix, None, request.kind.reach()).map(|hit| handle_hit(&handles.handles[hit.handle])));
+    }
     if request.handles {
         if let Some(hit) = prepared.hover(world, matrix, preferred, request.kind.reach()) { return Ok(Some(handle_hit(&handles.handles[hit.handle]))); }
         let static_handles = picking::handles(&scene, &frame, &picking::HandleOptions { select_static: true, ..options }).map_err(|_| ())?;
@@ -847,7 +968,7 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
         return Ok(Some(Hit { kind: HitKind::Body, ..handle_hit(handle) }));
     }
     // The figure's artwork only selects it.
-    Ok(body.map(|hit| Hit { uid: hit.uid, joint: -1, kind: HitKind::Artwork, select_only: true, root: root(hit.uid),
+    Ok(body.map(|hit| Hit { uid: hit.uid, joint: -1, kind: HitKind::Artwork, select_only: true, root: root(hit.uid), id: 0,
         point: root(hit.uid) }))
 }
 

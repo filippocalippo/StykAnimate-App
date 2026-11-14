@@ -329,8 +329,13 @@ chosen, a figure move (not a duplicate) is `cancelDrag` and then `moveSelectionI
 A lost pointer or a blurred window is `cancelDrag`. The holds come from the registry's `handle-edit-hold` (R),
 `isolate-hold` (CapsLock) and `depth-hold` (D); `toggle-isolate` is the Isolate switch.
 
-**Not built yet** (today's gestures with no native path): a right-button drag bends a joint (`maybe-bend`, `bendJoint`;
-the Rune stage sends only the left and middle buttons to `on_drag`), the 3D rig's rotation gizmo (`spatial`), the Rig
+**Bend** (`maybe-bend`): a right press on a joint changes nothing until it travels 4 points (a pen's or a finger's slop if
+larger), then `select(uid, joint)`, `beginDrag("Pose joint")` and on every move `bendJoint(p + offset, {stretch, isolate,
+snapTolerance, pixel})`, `commitDrag`; Shift bends at once; with R held `beginHandleEditDrag({bend: true})` and
+`editHandlePosition(…, {bend: true})`. A still right press does nothing: the context menu is its own event.
+
+**Not built yet** (today's gestures with no native path): Build's own tools bending while they create parts
+(`beginRigDrag({bend: true})`), the 3D rig's rotation gizmo (`spatial`), the Rig
 tool's drags (`beginRigDrag`), motion-path point drags, camera handle drags, a Shift press or release during a figure
 move re-applying it (`refreshOriginDragModifiers`), and keeping a drag across Add frame (`addFrameKeepingDrag`). The
 Electron editor coalesces non-IK pose moves to one per display frame (and flushes at a quarter turn of travel to keep
@@ -384,8 +389,8 @@ Transform, Handles in Animate's Select and pose; Add for the Tweener; Stretch an
 its drawing tools; Line, Pick, Size for Draw's brush and so on). A quick tap (under 350 ms, steering nothing) latches a
 button until it is tapped again or the tool changes; a button held while another finger works is a one-off. While a
 button is on, a pen's or a finger's events carry its key (Ctrl, Shift, Alt) and the drags read it as the keyboard's;
-Handles and Depth set the R and D holds. Bend (the right button) is listed but not offered until the stage has a bend
-drag (`BEND_LANDED`). Depth is offered while the selected figure has 3D parts (the inspector's `spatial_origin`, read
+Handles and Depth set the R and D holds. Bend (the right button) is offered where the tools bend (`stage::touch::bends`:
+Select and pose, in Animate and in Build). Depth is offered while the selected figure has 3D parts (the inspector's `spatial_origin`, read
 again when the document's revision or the selection changes). In Build the parts selected together are
 `builder::Model::selected_parts` (the session's `selected_segment_ids`), and Structure marks each row; with the dock's
 Add on, a Structure row joins the selection instead of replacing it.
@@ -401,3 +406,42 @@ finger is held, the box, the long press, finger drawing, a fingertip's reach and
 handle's drag ended by a lost or a second finger; `tests/stage_surface.rs` (with a GPU) Build's parts selected several
 at a time; `stage::touch`'s unit tests state today's gesture rules and
 the dock's sets.
+
+## Figures, canvas settings and what applies here (2026-11-14, branch `android/touch`)
+
+**Figures** (`styk-core/src/figures.rs`, the `Figures` row of the routing table): today's handlers in `src/app.mjs`.
+
+- Join (J, and Attach): on a joined figure, `detachFiguresInFrames(frames, {uids, atPlayhead})` at once, "Figure
+  unjoined"; on a figure with another to join to, the attach pick (`Core::attaching()`): the next left press (any
+  pointer, a finger's reach) takes a joint of one of the figures it may join (today's `joinTargetUids`: not itself or what
+  hangs below it, not hidden or locked) and `joinFiguresInFrames(target, handle, frames, {uids, atPlayhead})`, "Figures
+  attached". Escape, Join again, another tool or any change of the document ends the pick. Detach only unjoins.
+- Combine: the selection's one connected group, `combineJoinedFigure(root)`; another selection says
+  `errors.app.selectFiguresInOneConnectedGroup`.
+- Disconnect segment: the selected joint of a visible, unlocked figure, outside Build: `disconnectSegment()`, "Segment
+  disconnected"; a locked figure says so.
+- Exact values (I): `Effect::ShellCommand(SegmentValues)` with a joint selected; the sheet reads
+  `Core::segment_values(relative)` and sends `Command::Figures(figures::Event::{SetSegmentValues, CopySegmentValues,
+  PasteSegmentValues})` (`setSegmentValues`, the session's values clipboard, or text as `Angle:Bend:Length`).
+- Locate previous and next (L, Shift+L): `locateHandle(direction, {uid, jointIndex, editMode: R held})`.
+
+Each edit is one history entry (`tests/stage_drags.rs` states each with its undo).
+
+**Canvas settings** that did nothing take effect. `Core::sync_stage_settings` gives the stage a `HandleLook` (Show
+unselected, Auto size, Handle radius) and its `Gestures` (Zoom gesture: Scroll to zoom makes a plain wheel zoom; Smooth
+zooming off makes notches zoom at once). The handle request carries them to the frame builder (`HandleRequest::
+auto_size`, `min_diameter`, `max_diameter`), and the painter draws each joint within the request's diameters.
+
+**Dense frames** (today's `denseHandles`): the frame builder counts the frame's joints as today's `frameHandleCount`
+(`styk_eval::picking::joint_count`); above 12,000 the figures not selected show their origin only, until the frame holds
+fewer than 9,000 (`DenseRule`, `Handles::dense`); the first time on a stage the person is told so
+(`app.denseFrameShowsOrigins`). The desktop app asks the frame builder for no handles, so its frames are unchanged.
+`styk-engine/tests/frame_builder.rs` states the rule and the sizes.
+
+**What applies here** (`styk-core/src/actions.rs`): for a pressed thing (`Pressed::Empty`, `Figure`, `Joint`, `Part`,
+`Several`) the commands that apply, in the registry's order, each with its catalogue label, glyph and whether it is
+enabled now (the registry's requirements, whether the core answers it, and each command's rule: Join or Unjoin or Cancel
+joining, Combine on a joined group, Disconnect on a joint, Edit in Build for one figure). The commands are today's canvas
+menu's, its submenus flattened; the layout is the front end's. A long press (or a right press) fills
+`Core::stage_actions()` once its pick answered; `Core::actions_for(pressed)` answers for anything, a selection toolbar
+included.

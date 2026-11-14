@@ -37,6 +37,8 @@ pub(crate) const STEPS: &[Step] = &[
     Step::Claim(draw_studio),
     // Escape discards the stroke in progress.
     Step::Claim(draw_discard),
+    // Escape ends Join's attach pick.
+    Step::Claim(attach_cancel),
     // Isolate (`toggle-isolate`): every joint drag after it poses the joint alone, until it is turned off.
     Step::Claim(isolate),
     // The mark opens its menu at once, as today's `showMenu`: it finishes nothing, the command a row runs does.
@@ -102,7 +104,7 @@ pub(crate) const STEPS: &[Step] = &[
     // Sharing with other applications.
     Step::Owner(Owner::Share, None),
     // Join, attach, combine, disconnect, the segment values, Locate.
-    Step::Owner(Owner::Figures, None),
+    Step::Owner(Owner::Figures, Some(crate::figures::route)),
     // Motion paths.
     Step::Owner(Owner::MotionPaths, None),
     // Rigs.
@@ -130,6 +132,19 @@ pub(crate) enum Answer {
 
 /// Runs a registry command: the first step of [`STEPS`] that answers it.
 pub(super) fn run(core: &mut Core, id: CommandId) -> Vec<Effect> { walk(core, id).1 }
+
+/// Whether the core answers `id` at all (its owner has a route, or a claim takes it in some context): a front end shows
+/// it enabled only then. Static: it asks no feature's state.
+pub(crate) fn answered(id: CommandId) -> bool {
+    let owner = id.info().owner;
+    STEPS.iter().any(|step| matches!(step, Step::Owner(row, Some(_)) if *row == owner))
+        || crate::drawing::studio::Studio::handles(id)
+        || crate::builder::handles(crate::builder::in_build(id))
+        || Core::stage_command(id, None, None).is_some()
+        || Core::stage_setting(id).is_some()
+        || matches!(id, CommandId::SceneSettings | CommandId::ZoomSelection | CommandId::ToggleIsolate | CommandId::EditInBuildMode
+            | CommandId::MovieclipEdit | CommandId::MovieclipDone | CommandId::MovieclipCancel | CommandId::Cancel)
+}
 
 pub(crate) fn walk(core: &mut Core, id: CommandId) -> (Answer, Vec<Effect>) {
     let owner = id.info().owner;
@@ -165,6 +180,12 @@ fn draw_studio(core: &mut Core, id: CommandId) -> Option<Vec<Effect>> {
 
 fn draw_discard(core: &mut Core, id: CommandId) -> Option<Vec<Effect>> {
     (id == CommandId::Cancel && core.draw.discard()).then(|| vec![Effect::RequestFrame])
+}
+
+fn attach_cancel(core: &mut Core, id: CommandId) -> Option<Vec<Effect>> {
+    if id != CommandId::Cancel || core.tools.as_ref().is_none_or(|tools| tools.attaching().is_none()) { return None; }
+    if let Some(tools) = &mut core.tools { tools.end_attach(); }
+    Some(vec![Effect::RequestFrame])
 }
 
 fn isolate(core: &mut Core, id: CommandId) -> Option<Vec<Effect>> {
