@@ -14152,17 +14152,47 @@
     ],
     "context": "if (error?.messageKey === 'errors.gameArt.aPictureIsLargerThanAllowed') this.skipped.tooLarge++; else this.skipped.damaged++;"
   },
+  "errors.gameArt.gameArtIsAlreadyBeingAdded": {
+    "locations": [
+      "src/game-art/catalog.mjs:136"
+    ],
+    "context": "busy: 'errors.gameArt.gameArtIsAlreadyBeingAdded',"
+  },
+  "errors.gameArt.onlyInTheDesktopApp": {
+    "locations": [
+      "src/game-art/catalog.mjs:139"
+    ],
+    "context": "'not-in-this-build': 'errors.gameArt.onlyInTheDesktopApp',"
+  },
   "errors.gameArt.readingTheGameArtWasCancelled": {
     "locations": [
       "src/game-art/catalog.mjs:134"
     ],
     "context": "cancelled: 'errors.gameArt.readingTheGameArtWasCancelled',"
   },
+  "errors.gameArt.theSourceChangedWhileItWasRead": {
+    "locations": [
+      "src/game-art/catalog.mjs:137"
+    ],
+    "context": "'source-changed': 'errors.gameArt.theSourceChangedWhileItWasRead',"
+  },
   "errors.gameArt.theTgaPictureIsNotSupportedOrIsDamaged": {
     "locations": [
       "src/game-art/tga.mjs:7"
     ],
     "context": "const fail = () => messageError(new Error(''), 'errors.gameArt.theTgaPictureIsNotSupportedOrIsDamaged', {});"
+  },
+  "errors.gameArt.thisBrowserNeedsMoreRoom": {
+    "locations": [
+      "src/game-art/catalog.mjs:138"
+    ],
+    "context": "'no-room': 'errors.gameArt.thisBrowserNeedsMoreRoom',"
+  },
+  "errors.gameArt.thisFileHoldsNoMobShapes": {
+    "locations": [
+      "src/game-art/catalog.mjs:135"
+    ],
+    "context": "'not-a-shapes-archive': 'errors.gameArt.thisFileHoldsNoMobShapes',"
   },
   "errors.gameArt.thisFileIsNotAGameArchive": {
     "locations": [
@@ -14181,6 +14211,12 @@
       "src/game-art/catalog.mjs:133"
     ],
     "context": "'too-large': 'errors.gameArt.thisGameArtIsLargerThanTheAppReads',"
+  },
+  "errors.gameArt.thisIsNotAGameArtSource": {
+    "locations": [
+      "src/game-art/catalog.mjs:140"
+    ],
+    "context": "'unknown-source': 'errors.gameArt.thisIsNotAGameArtSource',"
   },
   "errors.gifOptions.gifDitheringMustBeEnabledOrDisabled": {
     "locations": [

@@ -437,9 +437,15 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `src/game-art/extract.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/java-assets.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/pictures.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/platforms.mjs` |  | stays | where game art comes from and is kept, on the desktop (the bridge) and in the browser, behind one shape (docs/GAME-ART.md) |
+| `src/game-art/service.mjs` |  | stays | the interface's one door to game art: connect, list, merged catalogue, pictures (docs/GAME-ART.md) |
+| `src/game-art/sha256.mjs` |  | stays | SHA-256 of a large game-art source read in slices in the worker (docs/GAME-ART.md) |
 | `src/game-art/sources.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/sprites.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
 | `src/game-art/tga.mjs` |  | stays | game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md) |
+| `src/game-art/web-download-worker.mjs` |  | stays | the browser's download of the game, verified, in a worker (docs/GAME-ART.md) |
+| `src/game-art/web-download.mjs` |  | stays | the browser's download of the game, verified, in a worker (docs/GAME-ART.md) |
+| `src/game-art/web-store.mjs` |  | stays | the browser's game-art store on IndexedDB, the desktop store's contract (docs/GAME-ART.md) |
 | `src/library-files.mjs` |  | stays | file, storage and network services |
 | `src/native-files.mjs` |  | stays | file, storage and network services |
 | `src/svg-export.mjs` |  | removed | removed; styk_export::svg writes the frame's draw list as vector SVG (a picture of the frame where it has no vector form) |
