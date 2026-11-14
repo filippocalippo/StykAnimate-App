@@ -5,8 +5,8 @@
 //! - **Replacing a file** is `rename(2)` of a flushed stage beside it, then an `fsync` of the folder so the new name
 //!   survives a power cut (`sync_folder`).
 //! - **Creating without replacing** is `link(2)` of a flushed stage, which refuses an existing name (`files.rs`).
-//! - **Moving without replacing** is `renameat2(RENAME_NOREPLACE)`; on a file system without it, a file is linked to its
-//!   new name and unlinked from the old (both refuse to replace), and a folder is refused.
+//! - **Moving without replacing** is `renameat2(RENAME_NOREPLACE)` (Android from API 30); without it, a file is linked to its
+//!   new name and unlinked from the old (both refuse to replace), and a folder moves when nothing is at its new name.
 //! - **Locks** are `flock(LOCK_EX | LOCK_NB)` on a file opened without following links. The kernel releases them when
 //!   the holder dies, so a killed app's settings lock and recovery leases are free again; nothing reads a process id.
 //! - **The bin**: POSIX has none the app may use; `recycle` answers `Unsupported` and the file stays.
@@ -29,22 +29,52 @@ const RENAME_NOREPLACE: libc::c_uint = 1;
 
 /// Moves `from` to `to` without ever replacing `to` (`AlreadyExists` when it is taken).
 pub(crate) fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    let (source, destination) = (c_path(from)?, c_path(to)?);
-    // SAFETY: two NUL-terminated paths that outlive the call; the flag is a plain integer.
-    let moved = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, source.as_ptr(), libc::AT_FDCWD, destination.as_ptr(), RENAME_NOREPLACE) };
-    if moved == 0 {
-        sync_parent(to);
-        return Ok(());
+    if renameat2_allowed() {
+        let (source, destination) = (c_path(from)?, c_path(to)?);
+        // SAFETY: two NUL-terminated paths that outlive the call; the flag is a plain integer.
+        let moved = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, source.as_ptr(), libc::AT_FDCWD, destination.as_ptr(), RENAME_NOREPLACE) };
+        if moved == 0 {
+            sync_parent(to);
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if !matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP)) {
+            return Err(error);
+        }
     }
-    let error = io::Error::last_os_error();
-    // A kernel or file system without the flag: a file still moves without replacing, by a link and an unlink.
-    if matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP)) && std::fs::symlink_metadata(from)?.is_file() {
+    // Without the flag (an older Android, a kernel or file system without it): a file moves by a link, which refuses an
+    // existing name, and an unlink of the old one. A folder has no such step: it moves when nothing is at `to`, checked
+    // just before (the app's own folders have no other writer).
+    if std::fs::symlink_metadata(from)?.is_file() {
         std::fs::hard_link(from, to)?;
         std::fs::remove_file(from)?;
-        sync_parent(to);
-        return Ok(());
+    } else {
+        if std::fs::symlink_metadata(to).is_ok() {
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        std::fs::rename(from, to)?;
     }
-    Err(error)
+    sync_parent(to);
+    Ok(())
+}
+
+/// Whether `renameat2` may be called. Android lets an app make it from Android 11 (API 30) on; before that the app's
+/// system-call filter ends the process on it instead of failing the call. Linux always may (a kernel without it fails).
+#[cfg(target_os = "android")]
+fn renameat2_allowed() -> bool {
+    static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALLOWED.get_or_init(|| {
+        let mut value = [0 as libc::c_char; 92];
+        // SAFETY: a NUL-terminated name and a buffer of PROP_VALUE_MAX (92) bytes, which the call never exceeds.
+        let length = unsafe { libc::__system_property_get(c"ro.build.version.sdk".as_ptr(), value.as_mut_ptr()) };
+        let text: String = value[..length.clamp(0, 91) as usize].iter().map(|byte| *byte as u8 as char).collect();
+        text.trim().parse::<u32>().is_ok_and(|level| level >= 30)
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+fn renameat2_allowed() -> bool {
+    true
 }
 
 fn sync_parent(path: &Path) {

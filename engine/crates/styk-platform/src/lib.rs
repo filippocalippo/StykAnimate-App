@@ -98,9 +98,8 @@ use std::sync::Arc;
 /// never names a platform's service. The settings (`settings/`), the palettes (`palettes/`) and the recovery copies are
 /// kept under `user_data`; without it none of them is attached and what they would keep lives for the run.
 ///
-/// `files` reaches paths only. A front end whose person chooses documents of a provider (Android's `content://`) wraps
-/// it with the provider it implements: `services.files = Arc::new(Routed::new(services.files, provider))`
-/// (`styk_services::files::Routed`, `ContentProvider`).
+/// On Android `files` also reaches the documents a person chooses (`content://` addresses), through the provider the
+/// binding registers with `android::content::register` before it starts a host. Elsewhere `files` reaches paths only.
 pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, String> {
     let spawner: Arc<dyn styk_services::Spawner> = Arc::new(spawn::ThreadSpawner);
     let store = |folder: &str| match user_data {
@@ -136,6 +135,11 @@ pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, Str
     media(&mut services);
     #[cfg(target_os = "android")]
     android::install(&mut services);
+    // The documents a person chooses (content:// addresses) go to the provider the binding registered.
+    #[cfg(target_os = "android")]
+    {
+        services.files = Arc::new(styk_services::files::Routed::new(services.files.clone(), Arc::new(android::content::Registered)));
+    }
     Ok(services)
 }
 

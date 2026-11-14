@@ -19,11 +19,13 @@ use styk_services::Cancel;
 const PROJECT: &[u8] = include_bytes!("../../../../tests/containers/project-channels.styk");
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
-/// A folder of this test's own, removed with what is in it.
+/// A folder of this test's own, removed with what is in it: under the folder a device run gives the tests
+/// (`STYK_NATIVE_TEST_DIR`, `scripts/android.mjs native-test`), else under the system's temporary folder.
 struct Folder(std::path::PathBuf);
 impl Folder {
     fn new(label: &str) -> Folder {
-        let path = std::env::temp_dir().join(format!("styk-posix-{label}-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
+        let base = std::env::var_os("STYK_NATIVE_TEST_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let path = base.join(format!("styk-posix-{label}-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir(&path).unwrap();
         Folder(path)
     }
@@ -89,6 +91,67 @@ fn hold_the_storage_lock_for_the_parent() {
     println!("HELD");
     std::thread::sleep(Duration::from_secs(120));
     drop(lock);
+}
+
+#[test]
+#[ignore = "a helper the lock tests run in a process of its own"]
+fn stop_a_save_between_its_stage_and_the_rename() {
+    let Some(folder) = held_folder() else { return };
+    crate::files::WRITE_OBSERVER.with(|observer| {
+        *observer.borrow_mut() = Some(Box::new(|step, _, _| {
+            if step == crate::files::WriteStep::Commit {
+                // The stage is written and flushed; the rename has not happened. The parent kills us here.
+                println!("HELD");
+                std::thread::sleep(Duration::from_secs(120));
+            }
+        }));
+    });
+    let _ = run_future(crate::files::LocalFiles.replace(&FileTarget::new(folder.join("Walk.styk")), &[7u8; 300_000], &Cancel::new()));
+}
+
+#[test]
+fn a_save_failing_at_each_step_before_its_commit_keeps_the_old_bytes_and_leaves_no_stage() {
+    let folder = Folder::new("steps");
+    let target = FileTarget::new(folder.0.join("Walk.styk"));
+    std::fs::write(target.path().unwrap(), b"the saved project").unwrap();
+    for step in [crate::files::WriteStep::Created, crate::files::WriteStep::Written, crate::files::WriteStep::Flushed] {
+        crate::files::WRITE_FAILURE.with(|failure| failure.set(Some(step)));
+        let result = run_future(crate::files::LocalFiles.replace(&target, &[1u8; 300_000], &Cancel::new()));
+        crate::files::WRITE_FAILURE.with(|failure| failure.set(None));
+        assert_eq!(result, Err(FileError::Full), "{step:?}");
+        assert_eq!(std::fs::read(target.path().unwrap()).unwrap(), b"the saved project", "{step:?}");
+        let names: Vec<_> = std::fs::read_dir(&folder.0).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["Walk.styk"], "{step:?}: only the project, no stage");
+    }
+    // Atomic replace: the new bytes whole, read back, and nothing beside them.
+    run_future(crate::files::LocalFiles.replace(&target, &[2u8; 300_000], &Cancel::new())).unwrap();
+    assert_eq!(std::fs::read(target.path().unwrap()).unwrap(), vec![2u8; 300_000]);
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_process_killed_between_its_stage_and_the_rename_leaves_the_old_file_whole() {
+    let folder = Folder::new("killed");
+    let target = FileTarget::new(folder.0.join("Walk.styk"));
+    std::fs::write(target.path().unwrap(), b"the saved project").unwrap();
+    let holder = Holder::start("posix::tests::stop_a_save_between_its_stage_and_the_rename", &folder.0);
+    assert_eq!(std::fs::read(target.path().unwrap()).unwrap(), b"the saved project", "nothing replaced before the rename");
+    holder.kill();
+    assert_eq!(std::fs::read(target.path().unwrap()).unwrap(), b"the saved project", "a killed save leaves the old file");
+    // The next save goes through; what the killed one staged is a stray file beside it, never the project.
+    run_future(crate::files::LocalFiles.replace(&target, b"saved again", &Cancel::new())).unwrap();
+    assert_eq!(std::fs::read(target.path().unwrap()).unwrap(), b"saved again");
+}
+
+#[test]
+fn a_full_disk_is_said_as_full() {
+    use std::io::Write;
+    let Ok(mut full) = std::fs::OpenOptions::new().write(true).open("/dev/full") else {
+        eprintln!("skipped: this system has no /dev/full");
+        return;
+    };
+    let error = full.write_all(&[0u8; 4096]).and_then(|()| full.sync_all()).unwrap_err();
+    assert_eq!(crate::files::io(error), FileError::Full);
 }
 
 #[test]
