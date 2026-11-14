@@ -38,7 +38,8 @@ const stateCompound = text => {
 export function sponge({size, palette, cells}, {version = 2, wrap = 'gzip', pad = false} = {}) {
   const ids = palette.map((_, i) => (pad && i ? i + 1 : i));
   const paletteTag = nbt.compound(Object.fromEntries(palette.map((state, i) => [state, nbt.int(ids[i])])));
-  const data = nbt.byteArray(varints(cells.map(c => ids[c])));
+  // Ids below 128 are one byte each: a large build's data is written straight from its cells.
+  const data = nbt.byteArray(Math.max(...ids) < 128 ? Uint8Array.from(cells, c => ids[c]) : varints(Array.from(cells, c => ids[c])));
   const dims = {Width: nbt.short(size.x), Height: nbt.short(size.y), Length: nbt.short(size.z)};
   if (version === 3) {
     return writeNbt({Schematic: nbt.compound({Version: nbt.int(3), DataVersion: nbt.int(3700), ...dims, Offset: nbt.intArray([0, 0, 0]),
@@ -121,6 +122,37 @@ export const logsAndSlabs = () => grid({x: 8, y: 1, z: 2}, (x, y, z) => z === 0 
   'minecraft:pale_rock_stairs[facing=east,half=bottom,shape=straight]', 'minecraft:pale_rock_stairs[facing=west,half=top,shape=straight]',
 ][x]);
 
+/** A large landscape for measuring (`size` 256 × 128 × 256 by default, 8,388,608 cells): rolling ground of rock,
+ * earth and turf over a height field, tunnels through the rock, flecks of ore and a few trees, with logs lying
+ * each way. Cells are a `Uint8Array` (the palette has fewer than 128 states). */
+export function terrain(size = {x: 256, y: 128, z: 256}) {
+  const palette = ['minecraft:air', 'minecraft:pale_rock', 'minecraft:test_earth', 'minecraft:meadow_turf', 'minecraft:test_ore',
+    'minecraft:test_log[axis=y]', 'minecraft:test_log[axis=x]', 'minecraft:test_log[axis=z]', 'minecraft:test_leaves', 'minecraft:clear_pane'];
+  const cells = new Uint8Array(size.x * size.y * size.z);
+  const hash = (x, y, z) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647); h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
+  for (let z = 0; z < size.z; z++) {
+    for (let x = 0; x < size.x; x++) {
+      const ground = Math.floor(size.y * 0.5 + 14 * Math.sin(x / 23) * Math.cos(z / 31) + 6 * Math.sin((x + z) / 11));
+      const tree = hash(x, 0, z) % 211 === 0 && x > 2 && z > 2 && x < size.x - 3 && z < size.z - 3;
+      for (let y = 0; y < size.y; y++) {
+        let state = 0;
+        if (y < ground - 4) state = hash(x, y, z) % 97 === 0 ? 4 : 1;
+        else if (y < ground) state = 2;
+        else if (y === ground) state = 3;
+        else if (tree && y <= ground + 5) state = 5;
+        if (state && y < ground - 6 && Math.sin(x / 9 + y / 7) * Math.cos(z / 8 - y / 13) > 0.55) state = 0;
+        if (state === 1 && hash(x, y, z) % 401 === 0) state = 6 + (hash(z, y, x) % 2);
+        cells[(y * size.z + z) * size.x + x] = state;
+      }
+      if (tree) for (let y = ground + 4; y <= Math.min(size.y - 1, ground + 7); y++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+        const at = (y * size.z + z + dz) * size.x + x + dx;
+        if (!cells[at]) cells[at] = 8;
+      }
+    }
+  }
+  return {size, palette, cells};
+}
+
 // Pictures and the game-art stand-in.
 
 export const COLORS = Object.freeze({
@@ -133,7 +165,7 @@ const hex = ([r, g, b]) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '
 /** A catalogue of the made-up blocks (some opaque, a see-through pane, an animated lamp in two frames side by side, a
  * log with a top, a tinted grey block) and their pictures, keyed as the service keys them. The test blocks
  * `test_boards` and `glow_lamp` are in it; `no_picture_block` is not. */
-export function testGameArt({missing = []} = {}) {
+export function testGameArtParts({missing = []} = {}) {
   const solid = color => picture(16, 16, () => color);
   const pictures = new Map([
     ['rock', solid(COLORS.rock)], ['boards', solid(COLORS.boards)], ['pane', solid(COLORS.pane)],
@@ -151,6 +183,13 @@ export function testGameArt({missing = []} = {}) {
     entry('meadow_turf', 'grass', {tint: {map: 'grass', color: '#55aa33'}}),
     {key: 'item/test_stick', kind: 'item', id: 'test_stick', name: 'test stick', picture: 'rock', width: 16, height: 16, mean: '#000000', pack: 'test-pack'},
   ].filter(e => !missing.includes(e.id));
+  return {entries, pictures};
+}
+
+/** A stand-in for the game-art service (its `catalogue()` and `picture(entry, {top})`) over `testGameArtParts`; `reads`
+ * lists the pictures asked for. A page builds the same from the parts. */
+export function testGameArt(options) {
+  const {entries, pictures} = testGameArtParts(options);
   const byKey = new Map(entries.map(e => [e.key, e]));
   const reads = [];
   return {

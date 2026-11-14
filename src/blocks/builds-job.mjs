@@ -27,18 +27,23 @@ async function sourceBytes(source, limits, signal) {
 }
 
 /** Runs `job`. Answers `{format, version, dataVersion, size, view, slice, depths, width, height, left, ground, world,
- * wall, blocks, counts, missing, preview}` (docs/BUILDS.md, "What comes out"). */
+ * wall, blocks, counts, missing, preview, timings}` (docs/BUILDS.md, "What comes out"). */
 export async function readBuildJob(job, {decode, signal, onProgress = () => {}, pictures: askPictures = null} = {}) {
   const limits = buildLimits(job?.limits);
+  const timings = {};
+  let last = performance.now();
+  const lap = name => { const now = performance.now(); timings[name] = Math.round((now - last) * 10) / 10; last = now; };
   onProgress({phase: 'reading', done: 0, total: 1});
   const bytes = await sourceBytes(job?.source, limits, signal);
   const build = await readStructure(bytes, {limits, signal, onProgress});
+  lap('read_ms');
   const view = VIEWS.includes(job.view) ? job.view : 'front';
   const catalogue = new Map((Array.isArray(job.catalogue) ? job.catalogue : []).filter(entry => typeof entry?.key === 'string').map(entry => [entry.key, entry]));
   const mapping = mapStates(build.palette, view, catalogue);
   onProgress({phase: 'slicing', done: 0, total: 1});
   const sliced = await sliceBuild(build, mapping, {view, slice: job.slice, wall: Boolean(job.wall), signal});
   const counts = blockCounts(sliced, mapping.blocks.length);
+  lap('slice_ms');
 
   // The blocks the slice uses, in the order of the build's palette, numbered from 1 for the worlds.
   const used = [], table = new Uint16Array(mapping.blocks.length + 1);
@@ -55,6 +60,7 @@ export async function readBuildJob(job, {decode, signal, onProgress = () => {}, 
     counts: {cells: sliced.main ? countFilled(sliced.main) : 0, wallCells: sliced.wall ? countFilled(sliced.wall) : 0, blocks: used.length},
     missing: [],
     preview: previewRaster(sliced, mapping.blocks),
+    timings,
   };
   if (job.preview) return withMissing(result, missingByName);
 
@@ -86,9 +92,11 @@ export async function readBuildJob(job, {decode, signal, onProgress = () => {}, 
     if (signal?.aborted) throw buildError('cancelled');
   }
   result.blocks = blocks;
+  lap('pictures_ms');
   onProgress({phase: 'packing', done: 0, total: 1});
   result.world = packWorld(sliced.main, sliced.width, sliced.height, {left, top, table});
   result.wall = sliced.wall ? packWorld(sliced.wall, sliced.width, sliced.height, {left, top, table}) : null;
+  lap('pack_ms');
   onProgress({phase: 'done', done: 1, total: 1});
   return withMissing(result, missingByName);
 }
