@@ -31,6 +31,7 @@ mod figure_clipboard;
 mod figure_discard;
 mod figure_transform;
 pub mod export;
+pub mod fill;
 mod args;
 mod owner;
 mod preview;

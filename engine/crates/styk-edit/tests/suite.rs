@@ -10,6 +10,7 @@ mod connector_position;
 mod draw_new_figure;
 mod draw_order_easing;
 mod duplicate_drag;
+mod fill;
 mod follow_sessions;
 mod gesture_origins;
 mod group_property_edit;
