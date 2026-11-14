@@ -97,6 +97,36 @@ enum Axis { X, Y }
 /// `Bend`: a joint bent with the right button (`bendJoint`); `HandleEdit` bends the handle with it (`bend`).
 enum DragKind { Joint, Bend, Figures, Transform, HandleEdit { bend: bool }, Tween { value: f64, last_x: f64 } }
 
+/// What a drag under way does, for the label beside the finger (the phone's gesture label): a joint turned, stretched or
+/// bent, figures moved, a figure turned and scaled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragReadout { Rotate, Stretch, Bend, Move, Transform }
+
+/// The label beside the finger while a drag is under way: what it does, the value the joint's Properties row shows for it
+/// (Angle and Bend in degrees, Length in pixels; none for a move), and where the pointer is, in stage points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Readout {
+    pub kind: DragReadout,
+    pub value: Option<f64>,
+    pub at: [f64; 2],
+}
+
+impl crate::app::Core {
+    /// What the drag under way does and by how much, read from the frame on show (the session's, the drag included), or
+    /// `None` when nothing is dragged. The same numbers as the joint's Properties rows.
+    pub fn readout(&self) -> Option<Readout> {
+        let (kind, at) = self.tools.as_ref()?.drag_readout()?;
+        let joint = || self.documents.active().and_then(crate::inspector::facts::joint_of_selection);
+        let value = match kind {
+            DragReadout::Rotate => joint().map(|values| values.angle),
+            DragReadout::Stretch => joint().map(|values| values.length),
+            DragReadout::Bend => joint().map(|values| values.bend),
+            DragReadout::Move | DragReadout::Transform => None,
+        };
+        Some(Readout { kind, value, at })
+    }
+}
+
 /// How far a waiting press travels, in stage points, before it drags (`Math.max(3, dragSlop(press))` for a mouse).
 const WAIT_SLOP: f64 = 3.0;
 /// How far a right press travels before it bends (today'"'"'s 4 pixels).
@@ -232,6 +262,22 @@ impl Tools {
 
     /// Whether a press is dragging a joint or figures now.
     pub fn dragging(&self) -> bool { self.gesture.as_ref().is_some_and(|gesture| gesture.drag.is_some()) }
+
+    /// The drag under way once it has moved, and where its pointer is (stage points): what the label beside the finger
+    /// names. `None` before the press leaves its slop, for a marquee, a tween and a handle's edit.
+    pub fn drag_readout(&self) -> Option<(DragReadout, [f64; 2])> {
+        let gesture = self.gesture.as_ref()?;
+        let drag = gesture.drag.as_ref().filter(|drag| drag.moved)?;
+        let kind = match drag.kind {
+            DragKind::Joint if gesture.stretch || gesture.modifiers.contains(Modifiers::CTRL) => DragReadout::Stretch,
+            DragKind::Joint => DragReadout::Rotate,
+            DragKind::Bend => DragReadout::Bend,
+            DragKind::Figures => DragReadout::Move,
+            DragKind::Transform => DragReadout::Transform,
+            DragKind::HandleEdit { .. } | DragKind::Tween { .. } => return None,
+        };
+        Some((kind, gesture.last))
+    }
 
     pub fn pointer(&mut self, pointer: Pointer, documents: &mut Documents, surface: &Surface, view_state: &crate::view_state::ViewState, session: &mut answers::Session) -> Result<(), Msg> {
         if pointer.phase == PointerPhase::Cancel {

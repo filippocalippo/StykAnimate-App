@@ -8,10 +8,10 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = -8526726470137235214L
+    const val SCHEMA_HASH: Long = 1095010800320361620L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
-    const val SECTION_COUNT = 10
+    const val SECTION_COUNT = 21
 }
 
 /** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
@@ -137,6 +137,8 @@ class Facts internal constructor(
     val jobs: Jobs,
     /** The stage's view; what fingers, pens and the mouse do on it. */
     val stage: Stage,
+    /** What the editor shows around the stage: whether Undo and Redo have something to do, the label beside the fingers while a drag acts, and the Simple timeline's frame on show. */
+    val editor: Editor,
 ) {
     /** The revision of section [index] (`<Part>Part.SECTION`): it changes when the section's bytes do. */
     fun revision(index: Int): Long = revisions[index]
@@ -147,7 +149,7 @@ class Facts internal constructor(
     companion object {
         /** Before the core published anything. */
         @JvmField
-        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY)
+        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Editor.EMPTY)
     }
 }
 
@@ -176,6 +178,7 @@ class FactsDecoder {
             if (changed.getOrNull(7) != null) Dialogs.decode(buffers[7]) else old.dialogs,
             if (changed.getOrNull(8) != null) Jobs.decode(buffers[8]) else old.jobs,
             if (changed.getOrNull(9) != null) Stage.decode(buffers[9]) else old.stage,
+            if (changed.getOrNull(20) != null) Editor.decode(buffers[20]) else old.editor,
         )
         return facts
     }
