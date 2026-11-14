@@ -154,15 +154,79 @@ itself leaves at the key the clip ends on, made in the same history step.
 
 Described in [GAME-ART.md](GAME-ART.md). Built: reading a game archive or a resource pack into a catalogue of
 pictures, the store outside any project (desktop and browser), the sources (the installed game, the downloads, a
-chosen pack) and the service the interface will call to connect, list and read them; every mob of the game read
-with the game in one connection, and characters (a box model and one picture) made by the service from a mob in any
-look or from a player's skin, with `source` `{pack, key, look, sha256}` or `{kind: 'own-skin', sha256}`
-([GAME-ART.md](GAME-ART.md#characters)). The rest of this section is planned. In short: one consent gives the app the game a person owns (the
-installed copy, a download from the game's own servers, or a resource pack they choose); a worker unpacks it into
-a store outside any project; the Library's Blocks source lists characters, mobs, items and blocks from the
-store's index; placing one copies the pictures it uses into the project and records `source = {pack, key,
-sha256}` so a person can change pack later. The interface calls the feature Blocks, and shows "Not an official
-Minecraft product. Not approved by or associated with Mojang or Microsoft." where game art is connected.
+chosen pack), the service the interface calls to connect, list and read them, every mob of the game read with the
+game in one connection, characters (a box model and one picture) made by the service from a mob in any look or from
+a player's skin, with `source` `{pack, key, look, sha256}` or `{kind: 'own-skin', sha256}`
+([GAME-ART.md](GAME-ART.md#characters)), and the interface that connects, lists and manages them
+([In the Library](#in-the-library)). The rest of this section is planned: placing a
+character, a mob, an item or a block copies the pictures it uses into the project and records `source = {pack,
+key, sha256}` so a person can change pack later.
+
+## In the Library
+
+The Library (`src/user-library.mjs`, [asset-library.md](asset-library.md)) has a third source, **Blocks**, after My
+library and Community; its modules are `src/blocks/`, its styles `src/styles/features/blocks.css`.
+
+**The source** lists, from the service's merged catalogue and without opening a picture but each pack's atlas, the
+character cards, the mobs (the merged shapes), the items, the blocks and the interface pictures, in that order, each
+group under its category's label (Building 126, Tools 99…); the crack pictures are not listed, the Break effect uses
+them. Search keeps the entries that hold every word typed, in any order, by name, group or id; Show offers All and
+the kinds that exist. The location row names the pack in use and the count; the ⋯ menu has **Game art…** (Settings
+› Blocks) and the preview background. The not-official line ends the list. With nothing connected the source shows
+one card: what it is, **Connect game art…**, *Use your skin…* (once the characters register it, below) and the
+not-official line.
+
+**The cards** are one listbox with one tab stop (`aria-activedescendant`; arrows, Home, End, Page Up and Down move
+the selection; Enter activates; Shift+F10 opens a card's menu), three columns at the inspector's widths. A card's
+picture is its cell of its pack's atlas, drawn at a whole number of device pixels per texel and never smoothed; an
+interface picture is read on its own (64 kept). Only the rows in sight and a margin exist (`src/ui/virtual-window.mjs`,
+which Build's Structure uses too), in a pool of cards that only grows: a card keeps its entry while the entry stays
+in view, and scrolling or typing rewrites cards and inserts none. An insertion makes the browser re-check every
+`:has()` rule of the app's stylesheets and restyle much of the window, 4 to 14 ms a time, which a list of
+thousands cannot pay on every step. Each option says its place in the whole list (`aria-posinset`, `aria-setsize`);
+a card out of sight names nothing.
+
+**What a card does** is its kind's: `registerCardKind(kind, {activate, drag, menu})` in `src/blocks/card-kinds.mjs`
+(kinds `character`, `mob`, `item`, `block`, `ui`) says what a double-click or Enter does, what a drag to the stage
+carries (`{name, insert(point)}`; the Library's drag recognises the card and calls `insert`) and which rows its ⋯
+and right-click menu hold (a row without `run` is never offered). A kind nobody registered is quiet: selectable and
+named, nothing on Enter, no drag, no ⋯. Two cards that need no game art open the Characters kind, **Your skin…** and,
+where the build can look one up (`can.skinByName`), **Player name…**; they are listed once the `character` kind is
+registered, and the character package says what they open.
+
+**Connecting** is one medium dialog (`src/blocks/game-art-dialog.mjs`): the service's sources, one chosen (the game
+installed on this computer when the desktop finds one, with a select when it finds several versions; otherwise the
+download), the tick "I own Minecraft and want StykAnimate to use its art on this computer.", which Connect waits
+for, and the not-official line. The browser cannot find the installed game, so that choice asks for the version's
+`.jar` and says where it is. The progress shows in the foot with Cancel (which stops it); closing the dialog while it
+runs moves it to the stage header's message slot as a task message with Cancel, and the result is said there
+("1.21.5 is connected", with *Show* when the Library is not on Blocks). A failure says the service's cause and turns
+Connect into its one way forward: *Choose another file…* when a file was not what it should be, *Game art settings…*
+when the store is full, *Try again* otherwise. One connection runs at a time for the whole app
+(`src/blocks/connection.mjs`), whoever started it.
+
+**Settings › Blocks** (`src/blocks/blocks-settings.mjs`, built with Settings' row builders) lists the packs in
+priority order, the top one winning where packs share a picture, each with its source and size; a pack moves by
+dragging its handle or with Up and Down on it, and **Remove** asks first. *Add pack…* opens the dialog on a resource
+pack; *Update from game* reads the newest installed version again (else downloads it again; a game from a picked
+file is chosen again in the dialog), with its progress in the tab; *Show in folder* where the build can. **Turn
+step** is the editor setting `blocksTurnSteps`, 8 (45°) or 16 (22.5°), the `steps` a new box figure starts with;
+the character and turning packages read it. Then the storage used and its limit (the browser adds that it may clear
+what it keeps) and the not-official line.
+
+**Words.** The feature is called Blocks; "Minecraft" and "Mojang" appear only in the tick and the not-official line
+(and in a host name a download failure reports).
+
+**Measured** on the 1.21.5 game art (1,762 entries) in the desktop app on a 144 Hz screen: the source's first paint
+130 to 180 ms from a cold start (reading the catalogue and the atlas), a keystroke in Search 2.5 to 6.5 ms of script
+and its result in the next frame, and scrolling 120 px a frame through the whole list at 7.0 ms a frame (median; two
+of 657 frames over 20 ms), drawing 0.75 ms a step.
+
+**Checks.** `tests/blocks-library.test.mjs` (the registry, the list's order, Show and Search, the layout and the
+arrow keys, the pack order, the connection's words, hand-off and ways forward), `tests/virtual-window.test.mjs`, and
+`npm run test:blocks-library` (`tests/blocks-library.browser.mjs`): a made-up game file connected through the dialog
+after a failure, browsing, Show, Search, a registered kind, 2,000 entries, and Settings' add, reorder, turn step
+and remove. Nothing of the game is used.
 
 ## Measured against
 

@@ -6,7 +6,8 @@ them into a **catalogue** and a set of plain PNG pictures, kept in a store outsi
 contract for all of it: the reading (a worker: bytes in, catalogue and pictures out), the service the interface
 talks to ([The service](#the-service)), the characters it makes from mobs and skins ([Characters](#characters)),
 and where the art comes from and is kept on the desktop ([Desktop](#desktop)) and in the browser
-([Browser](#browser)). How the Library shows it and the settings are later parts (the end of this page).
+([Browser](#browser)). How a person connects it, browses it in the Library and manages it in Settings › Blocks is
+[BLOCKS.md](BLOCKS.md#in-the-library); that interface calls this service and nothing else.
 
 ## Sources and what is read from each
 
@@ -582,7 +583,6 @@ No file of the game is in any of them: the archives are bytes the tests make, an
 
 ## Not built yet
 
-- The Library's Blocks source, the settings, the consent text: they call the service and nothing else.
 - Item tints (leather armour, potions) are not read: those items show their grey picture.
 - The desktop downloads the shapes' full release archive (170 MB) where the browser reads 4 MB of it file by file;
   moving the desktop to the file-by-file read needs the bridge to report the progress of a download it assembles.

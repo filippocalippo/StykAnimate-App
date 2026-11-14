@@ -168,6 +168,9 @@ game's description states (at most 128 MiB). The mobs come with the game: GitHub
 page, so the worker reads the files of the release's tree from `api.github.com` and `raw.githubusercontent.com`,
 each checked against its git hash (about 1,400 requests and 4 MB). The installed game and skins by player name are
 desktop only: a page cannot see the launcher's folder or ask for a skin.
+The Library's Blocks source, Connect game art and Settings › Blocks are the desktop's ([BLOCKS.md](BLOCKS.md#in-the-library)),
+except where the browser cannot: the dialog's first choice asks for the version's `.jar` and says where it is, Show in
+folder is not offered, and Settings says once that the browser may clear what it keeps.
 
 **Community library** (`src/community-library.mjs`) is the browser twin of `desktop/public-library.cjs`
 with the same rules and messages; `tests/community-library.test.mjs` runs both against the same
@@ -301,7 +304,7 @@ else's request is lost.
 | Autosave and crash recovery | Yes, IndexedDB (see [below](#autosave-and-the-libraries-in-the-browser)) |
 | My library | Yes, in the browser's own storage (IndexedDB) |
 | Community library | Yes, through the editor's own origin |
-| Game art for Blocks | Yes, from a picked file or the game's download, kept in the browser's storage; the installed game, the mob shapes and skins by name are desktop only |
+| Game art for Blocks | Yes: Library › Blocks and Settings › Blocks, from a picked file or the game's download, kept in the browser's storage; the installed game, the mob shapes, skins by name and Show in folder are desktop only |
 | System fonts | Where the browser offers local fonts (Chromium); otherwise open a font file |
 | Feedback, statistics, updates | Not present |
 | Phones and tablets | The touch interface: layouts, gestures and sheets made for fingers and pens ([docs/TOUCH.md](TOUCH.md)) |

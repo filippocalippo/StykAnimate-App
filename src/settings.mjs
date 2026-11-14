@@ -16,6 +16,7 @@ import { normalizeSectionMemory } from './inspector-kit.mjs';
 import {normalizeExportPreferences} from './export-request.mjs';
 
 import { normalizeFingerDraw, normalizeTouchSetting } from './touch/touch-mode.mjs';
+import { createBlocksSettings, normalizeTurnSteps } from './blocks/blocks-settings.mjs';
 
 export const EDITOR_SETTINGS_KEY = "stykanimate.editor.settings.v1";
 export const DEFAULT_EDITOR_SETTINGS = Object.freeze({
@@ -100,6 +101,8 @@ export const DEFAULT_EDITOR_SETTINGS = Object.freeze({
   homeSort: "recent",
   // The tutorials a person finished (docs/TUTORIALS.md), by id.
   tutorialsDone: Object.freeze([]),
+  // Blocks (docs/BLOCKS.md): the views a new block character or part turns through, 8 (45°) or 16 (22.5°).
+  blocksTurnSteps: 8,
 });
 const TUTORIAL_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** The finished tutorials as a short list of well-formed ids, each once. */
@@ -195,6 +198,7 @@ export function normalizeEditorSettings(value = {}) {
   if (['grid', 'list'].includes(value?.homeLayout)) result.homeLayout = value.homeLayout;
   if (['recent', 'name', 'modified'].includes(value?.homeSort)) result.homeSort = value.homeSort;
   result.tutorialsDone = normalizeTutorialsDone(value?.tutorialsDone);
+  result.blocksTurnSteps = normalizeTurnSteps(value?.blocksTurnSteps);
   return result;
 }
 const escape = (value) =>
@@ -216,6 +220,8 @@ const TABS = [
 const FEEDBACK_TAB = ["feedback", "message", "draw"];
 /** Privacy (src/privacy-settings.mjs): the desktop app's statistics, in a quiet ink rather than a concept hue. */
 const PRIVACY_TAB = ["privacy", "lock", "quiet"];
+/** Blocks (src/blocks/blocks-settings.mjs): the connected game art and the turn step, beside the Library it fills. */
+const BLOCKS_TAB = ["blocks", "tiles", "library"];
 /** The tabs the sidebar search looks through (Shortcuts has its own search). */
 const SEARCH_TABS = ["interface", "canvas", "animation"];
 const SYMBOL_URL = new URL("../symbol.svg", import.meta.url).href;
@@ -277,6 +283,7 @@ export class EditorSettings {
     privacy,
     onFeedback,
     onDonate,
+    blocks = createBlocksSettings(),
   } = {}) {
     if (value === undefined) value = storedEditorSettings();
     this.value = normalizeEditorSettings(value);
@@ -298,13 +305,14 @@ export class EditorSettings {
     this.privacy = privacy?.available ? privacy : null;
     this.onFeedback = onFeedback;
     this.onDonate = onDonate;
+    this.blocks = blocks;
     this.tab = "interface";
     this.query = "";
     this.chain = Promise.resolve();
     this.pending = null;
     this.timer = null;
     this.error = null;
-    this.tabs = [...TABS, ...(onFeedback ? [FEEDBACK_TAB] : []), ...(this.privacy ? [PRIVACY_TAB] : [])];
+    this.tabs = [...TABS, ...(this.blocks ? [BLOCKS_TAB] : []), ...(onFeedback ? [FEEDBACK_TAB] : []), ...(this.privacy ? [PRIVACY_TAB] : [])];
     this.dialog = document.createElement("dialog");
     this.dialog.className = "styk-settings";
     localizedAttribute(this.dialog, "aria-label", "settings.editorLabel", {});
@@ -323,6 +331,7 @@ export class EditorSettings {
     this.compactLayout.addEventListener('change', this.syncTabOrientation);
     this.syncTabOrientation();
     this.hotkeySettings = new HotkeySettings(this);
+    this.blocks?.install(this);
     const actions = this.dialog.querySelector('.styk-settings-actions');
     // The Privacy section follows the statistics' state while it shows.
     this.unsubscribePrivacy = this.privacy?.subscribe(() => { if (this.dialog.open && this.tab === 'privacy' && !this.query.trim()) this.render({retain: true}); });
@@ -379,6 +388,7 @@ export class EditorSettings {
       const tab = event.target.closest("[role=tab]");
       if (tab) this.selectTab(tab.dataset.tab);
       if (this.privacy?.handle(event, error => this.showError(error))) return;
+      if (this.blocks?.handle(event, error => this.showError(error))) return;
       const feedback = event.target.closest('[data-settings-feedback]');
       if (feedback) { this.close(); this.onFeedback?.(feedback.dataset.settingsFeedback === 'inbox' ? {view: 'inbox'} : {category: feedback.dataset.settingsFeedback}); }
       if (event.target.closest("[data-scale-reset]")) {
@@ -676,6 +686,7 @@ export class EditorSettings {
         ['shiftSpaceDrag', 'shiftSpaceDragResult'],
       ].map(([gesture, result]) => `<div class="styk-settings-row"><dt ${messageAttributes('settings.gesture.' + gesture, {})}>${escape(say('settings.gesture.' + gesture))}</dt><dd ${messageAttributes('settings.gesture.' + result, {})}>${escape(say('settings.gesture.' + result))}</dd></div>`).join("")}</dl>`, 'settings-pen-gestures');
     if (tab === 'privacy') return this.privacy?.sectionHTML(this) ?? '';
+    if (tab === 'blocks') return this.blocks?.sectionHTML(this) ?? '';
     if (tab === 'feedback')
       return `<div class="settings-feedback-actions">${[
         ['bug', 'bug', 'draw'],
