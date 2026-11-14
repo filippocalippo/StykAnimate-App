@@ -787,3 +787,304 @@ fn a_finger_in_draw_follows_draw_with_a_finger_and_pans_when_it_does_not_draw() 
     finger(&mut core, 2, PointerPhase::Up, plus(centre, [40.0, 20.0]), 1040);
     until(&mut core, &progress, |c| !c.draw().busy());
 }
+
+/// A finger's tap at a stage point: down, the pick's answer, up.
+fn finger_tap(core: &mut Core, progress: &Progress, at: [f64; 2], time: u64) {
+    finger(core, 1, PointerPhase::Down, at, time);
+    until(core, progress, |c| !c.tools_pending());
+    finger(core, 1, PointerPhase::Up, at, time + 40);
+    settle(core, progress);
+}
+fn between(a: [f64; 2], b: [f64; 2], t: f64) -> [f64; 2] { [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] }
+fn apart(a: [f64; 2], b: [f64; 2]) -> f64 { (b[0] - a[0]).hypot(b[1] - a[1]) }
+
+#[test]
+fn a_finger_takes_a_joint_from_a_few_millimetres_off_and_the_nearer_of_two_close_joints() {
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let joints: Vec<(i32, [f64; 2])> = (0..10).map(|joint| (joint, on_stage(&core, reference.joint(1, joint)))).collect();
+    // The two joints nearest each other on the stage, closer than two fingertips' reach.
+    let (a, b) = joints.iter().flat_map(|a| joints.iter().map(move |b| (*a, *b)))
+        .filter(|(a, b)| a.0 < b.0 && apart(a.1, b.1) > 4.0)
+        .min_by(|x, y| apart(x.0.1, x.1.1).total_cmp(&apart(y.0.1, y.1.1))).unwrap();
+    assert!(apart(a.1, b.1) < 48.0, "the fixture has two joints within a finger's reach of each other");
+    finger_tap(&mut core, &progress, between(a.1, b.1, 0.3), 0);
+    assert_eq!(selection(&core).1, i64::from(a.0), "the nearer joint wins");
+    finger_tap(&mut core, &progress, between(a.1, b.1, 0.7), 500);
+    assert_eq!(selection(&core).1, i64::from(b.0), "the nearer joint wins");
+    // The joint farthest from every other, pressed 17 points off (about 2.7 mm at Android's 160 dp an inch), away from its
+    // nearest neighbour: a fingertip still takes it.
+    let (joint, at, nearest) = joints.iter().map(|&(joint, at)| {
+        let nearest = joints.iter().filter(|other| other.0 != joint).map(|other| other.1).min_by(|x, y| apart(at, *x).total_cmp(&apart(at, *y))).unwrap();
+        (joint, at, nearest)
+    }).max_by(|x, y| apart(x.1, x.2).total_cmp(&apart(y.1, y.2))).unwrap();
+    let away = [at[0] - nearest[0], at[1] - nearest[1]];
+    let length = away[0].hypot(away[1]);
+    let off = [at[0] + away[0] / length * 17.0, at[1] + away[1] / length * 17.0];
+    finger_tap(&mut core, &progress, off, 1000);
+    assert_eq!(selection(&core).1, i64::from(joint), "a fingertip 17 points off still takes the joint");
+}
+
+#[test]
+fn the_dock_offers_depth_while_the_selected_figure_has_3d_parts() {
+    const SPATIAL: &[u8] = include_bytes!("../../../tests/edit/ik-spatial-free.document.json");
+    for (bytes, spatial) in [(SPATIAL, true), (STARTUP, false)] {
+        let (mut core, progress) = opened(bytes);
+        let mut reference = Reference::new(bytes);
+        preselect(&mut core, &progress, &mut reference, &[1]);
+        // Any stage event brings the dock up to date.
+        send(&mut core, Command::Stage(Event::Device(Device { coarse: true, width: 844.0, height: 390.0 })));
+        assert_eq!(core.touch().dock().offered().contains(&Modifier::Depth), spatial, "Depth with 3D parts only");
+        if spatial {
+            send(&mut core, Command::Stage(Event::Modifier { modifier: Modifier::Depth, press: DockPress::Toggle }));
+            assert!(core.touch().dock().active().contains(&Modifier::Depth), "and it latches like the others");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The stage's editing commands (`styk_core::figures`, `styk_core::actions`) and bend.
+
+use styk_core::actions::Pressed;
+use styk_core::commands::CommandId;
+
+fn run(core: &mut Core, progress: &Progress, id: CommandId) -> Vec<Effect> {
+    let effects = send(core, Command::Run(id));
+    settle(core, progress);
+    effects
+}
+fn objects(core: &Core) -> Vec<Value> { frame(core).get("objects").and_then(Value::as_arr).map(<[Value]>::to_vec).unwrap_or_default() }
+fn figure_record(core: &Core, uid: u32) -> Value { objects(core).into_iter().find(|o| o.get("unique_id").and_then(Value::as_f64) == Some(f64::from(uid))).unwrap() }
+fn joined_to(core: &Core, uid: u32) -> Option<f64> {
+    figure_record(core, uid).get("join").filter(|join| join.truthy()).and_then(|join| join.get("target_object_slot")).and_then(Value::as_f64)
+}
+fn select_joint(core: &mut Core, progress: &Progress, reference: &mut Reference, uid: u32, joint: i32) {
+    let id = core.documents.active().unwrap().id();
+    core.documents.call(id, "select", &select_args(uid, joint, false, false), &Value::Null).unwrap().result.unwrap();
+    reference.call("select", &select_args(uid, joint, false, false));
+    send(core, Command::Wake { now: 0 });
+    settle(core, progress);
+}
+fn undo(core: &mut Core, progress: &Progress) { run(core, progress, CommandId::Undo); }
+
+#[test]
+fn join_unjoins_a_joined_figure_and_joins_one_to_the_joint_a_finger_picks_each_one_entry() {
+    let (mut core, progress) = opened(JOINED);
+    let mut reference = Reference::new(JOINED);
+    preselect(&mut core, &progress, &mut reference, &[2]);
+    let (before, depth) = (records(&core), undo_depth(&core));
+    assert!(joined_to(&core, 2).is_some(), "the fixture's figure 2 hangs from figure 1");
+    // Unjoin: Join on a joined figure detaches it at once.
+    run(&mut core, &progress, CommandId::JoinFigure);
+    assert_eq!(joined_to(&core, 2), None, "figure 2 is on its own");
+    assert_eq!(undo_depth(&core), depth + 1, "one history entry");
+    undo(&mut core, &progress);
+    assert_eq!(records(&core), before, "undo joins it again");
+    run(&mut core, &progress, CommandId::JoinFigure);
+    // Join: the attach pick begins; Escape ends it, Join again begins it.
+    run(&mut core, &progress, CommandId::JoinFigure);
+    assert_eq!(core.attaching(), Some(2), "the attach pick is on for figure 2");
+    run(&mut core, &progress, CommandId::Cancel);
+    assert_eq!(core.attaching(), None, "Escape ends the pick");
+    run(&mut core, &progress, CommandId::JoinFigure);
+    let detached = undo_depth(&core);
+    // A fingertip a little off figure 1's joint 3 picks it.
+    let joint = on_stage(&core, reference.joint(1, 3));
+    finger(&mut core, 5, PointerPhase::Down, plus(joint, [8.0, 6.0]), 0);
+    until(&mut core, &progress, |c| !c.tools_pending() && c.attaching().is_none());
+    finger(&mut core, 5, PointerPhase::Up, plus(joint, [8.0, 6.0]), 40);
+    settle(&mut core, &progress);
+    assert_eq!(joined_to(&core, 2), Some(0.0), "figure 2 hangs from figure 1 (slot 0) again");
+    assert!(figure_record(&core, 2).get("join").and_then(|join| join.get("target_handle_id")).and_then(Value::as_f64).is_some(), "at the joint picked");
+    assert_eq!(undo_depth(&core), detached + 1, "the join is one history entry");
+}
+
+#[test]
+fn combine_makes_a_joined_group_one_figure_and_disconnect_makes_a_branch_its_own_each_one_entry() {
+    let (mut core, progress) = opened(JOINED);
+    let mut reference = Reference::new(JOINED);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let (before, depth) = (records(&core), undo_depth(&core));
+    assert_eq!(objects(&core).len(), 3);
+    run(&mut core, &progress, CommandId::CombineFigures);
+    assert_eq!(objects(&core).len(), 1, "the joined chain is one figure");
+    assert_eq!(undo_depth(&core), depth + 1);
+    undo(&mut core, &progress);
+    assert_eq!(records(&core), before);
+    // Disconnect: the selected segment and what hangs from it become a figure of their own.
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    select_joint(&mut core, &progress, &mut reference, 1, 3);
+    let (before, depth) = (records(&core), undo_depth(&core));
+    run(&mut core, &progress, CommandId::DisconnectSegment);
+    assert_eq!(objects(&core).len(), 2, "a new figure");
+    assert_eq!(undo_depth(&core), depth + 1);
+    undo(&mut core, &progress);
+    assert_eq!(records(&core), before);
+}
+
+/// One pointer event of the right button (or a finger with the dock's Bend) at a document point.
+fn right(core: &mut Core, phase: PointerPhase, at: [f64; 2], modifiers: Modifiers) -> [f64; 2] {
+    let stage = core.stage().unwrap();
+    let stage_point = stage.view().unwrap().document_to_stage(at, stage.canvas().unwrap(), None);
+    let back = stage.stage_to_document(stage_point).unwrap();
+    send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point: stage_point, button: Button::Right, modifiers, kind: PointerKind::Mouse, time: 0 })));
+    back
+}
+
+#[test]
+fn a_right_drag_bends_a_joint_as_today_and_a_finger_bends_with_the_docks_bend() {
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    let at = reference.joint(1, 3);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let depth = undo_depth(&core);
+    let before = records(&core);
+    right(&mut core, PointerPhase::Down, at, Modifiers::NONE);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    // Inside 4 points nothing changes, not even the selection (a still right press is the menu's).
+    right(&mut core, PointerPhase::Move, [at[0] + 0.5, at[1] + 0.5], Modifiers::NONE);
+    assert_eq!(records(&core), before);
+    let zoom = zoom(&core);
+    for (step, to) in line(at, [5.0, -3.0], 6).into_iter().enumerate() {
+        let p = right(&mut core, PointerPhase::Move, to, Modifiers::NONE);
+        if step == 0 {
+            reference.call("select", &select_args(1, 3, false, false));
+            reference.call("beginDrag", &[Value::str("Pose joint")]);
+        }
+        reference.call("bendJoint", &[num(p[0]), num(p[1]), object_of(&[("stretch", Value::Bool(false)), ("isolate", Value::Bool(false)), ("snapTolerance", num(6.0 / zoom)), ("pixel", num(1.0 / zoom))])]);
+        assert_eq!(frame(&core), reference.frame(), "move {step}: the bend is today's");
+    }
+    right(&mut core, PointerPhase::Up, [at[0] + 30.0, at[1] - 18.0], Modifiers::NONE);
+    reference.call("commitDrag", &[]);
+    settle(&mut core, &progress);
+    assert_eq!(records(&core), reference.records());
+    assert_eq!(undo_depth(&core), depth + 1, "one history entry");
+    // A finger with the dock's Bend latched bends too.
+    send(&mut core, Command::Stage(Event::Device(Device { coarse: true, width: 844.0, height: 390.0 })));
+    assert!(core.touch().dock().offered().contains(&Modifier::Bend), "Select and pose offers Bend");
+    send(&mut core, Command::Stage(Event::Modifier { modifier: Modifier::Bend, press: DockPress::Toggle }));
+    let bent = records(&core);
+    let joint = on_stage(&core, reference.joint(1, 2));
+    finger(&mut core, 1, PointerPhase::Down, joint, 0);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    for step in 1..=5u32 { finger(&mut core, 1, PointerPhase::Move, plus(joint, [0.0, 8.0 * f64::from(step)]), u64::from(step) * 20); }
+    finger(&mut core, 1, PointerPhase::Up, plus(joint, [0.0, 40.0]), 200);
+    settle(&mut core, &progress);
+    assert_ne!(records(&core), bent, "the finger bent the joint");
+    assert_eq!(undo_depth(&core), depth + 2, "one more history entry");
+}
+fn object_of(fields: &[(&str, Value)]) -> Value { object(fields) }
+
+#[test]
+fn segment_values_show_apply_copy_and_paste_with_one_entry_each() {
+    use styk_core::figures::Event as Figures;
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    // Without a joint the sheet does not open.
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let effects = run(&mut core, &progress, CommandId::SegmentValues);
+    assert!(!effects.contains(&Effect::ShellCommand(CommandId::SegmentValues)), "{effects:?}");
+    select_joint(&mut core, &progress, &mut reference, 1, 3);
+    let effects = run(&mut core, &progress, CommandId::SegmentValues);
+    assert!(effects.contains(&Effect::ShellCommand(CommandId::SegmentValues)), "the front end shows its sheet: {effects:?}");
+    let values = core.segment_values(false).expect("joint 3's values");
+    let depth = undo_depth(&core);
+    send(&mut core, Command::Figures(Figures::SetSegmentValues { angle: None, bend: None, length: Some(values.length * 1.5), relative: false }));
+    settle(&mut core, &progress);
+    let changed = core.segment_values(false).unwrap();
+    assert!((changed.length - values.length * 1.5).abs() < 1e-9, "{changed:?}");
+    assert_eq!(undo_depth(&core), depth + 1, "one history entry");
+    // Copy joint 3's values and paste them on joint 4.
+    send(&mut core, Command::Figures(Figures::CopySegmentValues));
+    select_joint(&mut core, &progress, &mut reference, 1, 4);
+    send(&mut core, Command::Figures(Figures::PasteSegmentValues(None)));
+    settle(&mut core, &progress);
+    let pasted = core.segment_values(false).unwrap();
+    assert!((pasted.length - changed.length).abs() < 1e-9 && (pasted.bend - changed.bend).abs() < 1e-9, "{pasted:?} {changed:?}");
+    assert_eq!(undo_depth(&core), depth + 2);
+}
+
+#[test]
+fn locate_puts_the_joint_where_the_neighbouring_key_has_it_in_one_entry() {
+    let (mut core, progress) = opened(JOINED);
+    let mut reference = Reference::new(JOINED);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let first = joint_of(&mut core.documents, 1, 3);
+    // The second key, its joint 3 posed elsewhere.
+    send(&mut core, Command::Stage(Event::Frame(6.0)));
+    until(&mut core, &progress, |c| c.documents.active().unwrap().view().is_ok_and(|v| v.tick == 6.0));
+    let shown = joint_of(&mut core.documents, 1, 3);
+    let joint = on_stage(&core, shown);
+    let at = |core: &Core, offset: f64| core.stage().unwrap().stage_to_document(plus(joint, [offset, 0.0])).unwrap();
+    let start = at(&core, 0.0);
+    pointer(&mut core, PointerPhase::Down, start, Modifiers::NONE);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    for step in 1..=4 { let to = at(&core, 12.0 * f64::from(step)); pointer(&mut core, PointerPhase::Move, to, Modifiers::NONE); }
+    let end = at(&core, 48.0);
+    pointer(&mut core, PointerPhase::Up, end, Modifiers::NONE);
+    settle(&mut core, &progress);
+    assert_ne!(joint_of(&mut core.documents, 1, 3), first, "posed away from the first key's place");
+    let depth = undo_depth(&core);
+    run(&mut core, &progress, CommandId::LocatePrevious);
+    let located = joint_of(&mut core.documents, 1, 3);
+    assert!((located[0] - first[0]).abs() < 1e-6 && (located[1] - first[1]).abs() < 1e-6, "the joint is where the first key has it: {located:?} {first:?}");
+    assert_eq!(undo_depth(&core), depth + 1, "one history entry");
+}
+
+#[test]
+fn what_applies_lists_each_kind_of_target_in_the_registrys_order_with_its_enabled_state() {
+    let ids = |actions: &[styk_core::actions::Action]| actions.iter().map(|action| action.id).collect::<Vec<_>>();
+    let enabled = |actions: &[styk_core::actions::Action], id| actions.iter().find(|action| action.id == id).is_some_and(|action| action.enabled);
+    let position = |id: &CommandId| CommandId::ALL.iter().position(|other| other == id).unwrap();
+    let (mut core, progress) = opened(JOINED);
+    let mut reference = Reference::new(JOINED);
+    // A long press on empty canvas: the paste kinds, Select all, the scene's properties, Fit canvas.
+    let corner = [6.0, 6.0];
+    finger(&mut core, 1, PointerPhase::Down, corner, 0);
+    send(&mut core, Command::Stage(Event::ContextMenu { point: corner, window: corner }));
+    until(&mut core, &progress, |c| c.stage_actions().is_some());
+    finger(&mut core, 1, PointerPhase::Up, corner, 600);
+    let actions = core.stage_actions().unwrap().clone();
+    assert_eq!(actions.pressed, Pressed::Empty);
+    assert!(ids(&actions.actions).contains(&CommandId::SelectAll) && ids(&actions.actions).contains(&CommandId::SceneSettings));
+    assert!(!ids(&actions.actions).contains(&CommandId::Delete), "nothing to delete there");
+    // Every list is in the registry's order.
+    for pressed in [Pressed::Empty, Pressed::Figure { uid: 1 }, Pressed::Joint { uid: 1, joint: 3 }, Pressed::Part { uid: 1, joint: 3 }, Pressed::Several] {
+        let list = ids(&core.actions_for(pressed));
+        let mut sorted = list.clone();
+        sorted.sort_by_key(position);
+        assert_eq!(list, sorted, "{pressed:?}");
+    }
+    // A long press on a joint of figure 2 (joined): it is selected, and the joint's own commands apply.
+    let joint = on_stage(&core, reference.joint(2, 1));
+    finger(&mut core, 2, PointerPhase::Down, joint, 1000);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    send(&mut core, Command::Stage(Event::ContextMenu { point: joint, window: joint }));
+    until(&mut core, &progress, |c| c.stage_actions().is_some_and(|a| a.pressed != Pressed::Empty));
+    finger(&mut core, 2, PointerPhase::Up, joint, 1600);
+    let actions = core.stage_actions().unwrap().clone();
+    assert_eq!(actions.pressed, Pressed::Joint { uid: 2, joint: 1 });
+    let join = actions.actions.iter().find(|action| action.id == CommandId::JoinFigure).unwrap();
+    assert_eq!((join.label, join.enabled), ("app.unjoinFigure", true), "a joined figure offers Unjoin");
+    for id in [CommandId::DisconnectSegment, CommandId::SegmentValues, CommandId::Copy, CommandId::Delete, CommandId::Mirror, CommandId::CombineFigures] {
+        assert!(enabled(&actions.actions, id), "{} applies to a joint of a joined figure", id.id());
+    }
+    // A figure on its own (selected by its origin): no joint's commands, nothing to combine, Join enabled.
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let figure = core.actions_for(Pressed::Figure { uid: 1 });
+    assert!(!ids(&figure).contains(&CommandId::DisconnectSegment) && !ids(&figure).contains(&CommandId::SegmentValues));
+    assert!(!enabled(&figure, CommandId::CombineFigures), "nothing joined to combine");
+    assert!(!enabled(&figure, CommandId::JoinFigure), "no other figure to join to in this document");
+    assert!(enabled(&figure, CommandId::Duplicate) && enabled(&figure, CommandId::EditInBuildMode));
+    // Several selected figures: Build edits one figure, so it is shown but not enabled.
+    let (mut core, progress) = opened(CAMERA_FIGURES);
+    let mut reference = Reference::new(CAMERA_FIGURES);
+    preselect(&mut core, &progress, &mut reference, &[1, 2]);
+    let several = core.actions_for(Pressed::Several);
+    assert!(ids(&several).contains(&CommandId::EditInBuildMode) && !enabled(&several, CommandId::EditInBuildMode));
+    assert!(enabled(&several, CommandId::Delete) && enabled(&several, CommandId::Copy));
+}

@@ -56,6 +56,24 @@ impl PointerKind {
         }
     }
 
+    /// How near a press must be to a joint to take it, in logical pixels (at least; a larger handle reaches further).
+    /// A mouse and a pen keep today's 8. A fingertip covers far more: half of the 48 dp touch target Android asks for,
+    /// so a finger three millimetres off a joint still takes it, and between two joints the nearer one wins.
+    pub const fn reach(self) -> f64 {
+        match self {
+            PointerKind::Mouse | PointerKind::Pen => 8.0,
+            PointerKind::Finger => 24.0,
+        }
+    }
+
+    /// How far beside a segment's line a press still takes its body, in logical pixels (today's 8 for a mouse).
+    pub const fn segment_reach(self) -> f64 {
+        match self {
+            PointerKind::Mouse | PointerKind::Pen => 8.0,
+            PointerKind::Finger => 20.0,
+        }
+    }
+
     /// The kind of a platform sample's device.
     pub const fn of(tool: styk_services::input::Tool) -> PointerKind {
         match tool {

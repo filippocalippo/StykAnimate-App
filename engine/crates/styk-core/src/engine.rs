@@ -7,7 +7,7 @@ pub use styk_doc::json;
 pub use styk_engine::{Budgets, Engine};
 pub use styk_eval::doc::Document as TypedDocument;
 pub use styk_eval::eval::Prepared;
-pub use styk_engine::frame_builder::{HandleRequest, Onion, Options as SceneOptions, Shown};
+pub use styk_engine::frame_builder::{DenseRule, HandleRequest, Onion, Options as SceneOptions, Shown};
 #[cfg(not(target_arch = "wasm32"))]
 pub use styk_alloc::Counting;
 pub use styk_alloc::set_limit as set_memory_limit;

@@ -35,7 +35,7 @@ fn segments(documents: &Documents) -> usize {
 fn shown(count: usize) -> Shown {
     let mut joints = vec![Joint { joint: -1, at: [480.0, 280.0] }];
     joints.extend((0..count).map(|index| Joint { joint: index as i32, at: [480.0 + 40.0 * (index as f64 + 1.0), 280.0] }));
-    Shown { uid: Some(1), joints, zoom: 1.0 }
+    Shown { uid: Some(1), joints, zoom: 1.0, reach: 8.0 }
 }
 
 fn entered() -> (Builder, Documents) {
@@ -79,7 +79,7 @@ fn entering_with_nothing_selected_creates_and_the_first_stroke_is_adopted() {
     assert_eq!(builder.model().tool, Tool::Line);
     assert_eq!(builder.model().empty, Some(Msg::new("builderOutliner.pickLineOrCircleInTheToolBar")));
     let before = undo_depth(&documents);
-    let nothing = Shown { uid: None, joints: Vec::new(), zoom: 1.0 };
+    let nothing = Shown { uid: None, joints: Vec::new(), zoom: 1.0, reach: 8.0 };
     builder.pointer(Phase::Down, [100.0, 100.0], Modifiers::NONE, &nothing, &mut documents, &mut session).unwrap();
     builder.pointer(Phase::Move, [160.0, 100.0], Modifiers::ALT, &nothing, &mut documents, &mut session).unwrap();
     builder.refresh(&documents);

@@ -78,6 +78,20 @@ pub struct Group {
 pub struct Handles {
     pub handles: Vec<Handle>,
     pub groups: Vec<Group>,
+    /// The frame was dense: figures not selected show their origin only (set by the caller that applied the rule).
+    pub dense: bool,
+}
+
+/// The joints a frame shows with every figure's handles shown (today's `frameHandleCount`): each figure that is not hidden
+/// or locked counts its moving joints, and its origin unless it is joined to another figure.
+pub fn joint_count(scene: &Scene, frame: &Frame, hidden: Option<&HashSet<u32>>, locked: Option<&HashSet<u32>>) -> usize {
+    frame.objects.iter().enumerate()
+        .filter(|(_, object)| !contains(hidden, object.uid) && !contains(locked, object.uid))
+        .map(|(slot, object)| {
+            let moving = ready(scene, frame, slot).map_or(0, |(_, figure)| (0..figure.segments.len()).filter(|&index| !is_static(figure, index)).count());
+            usize::from(object.join.is_none()) + moving
+        })
+        .sum()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

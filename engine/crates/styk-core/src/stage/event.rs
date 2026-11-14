@@ -151,6 +151,23 @@ impl Switches {
     }
 }
 
+/// The canvas settings the joints are drawn with (Settings › Canvas: Show unselected, Auto size, Handle radius).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandleLook {
+    /// Figures that are not selected show their joints too (else their origin only).
+    pub show_unselected: bool,
+    /// A joint's size follows its segment's length alone (on), or its thickness too (off).
+    pub auto_size: bool,
+    /// The Handle radius setting: the largest a joint is drawn, in logical pixels (3 to 10).
+    pub size: u16,
+}
+
+impl Default for HandleLook {
+    fn default() -> HandleLook {
+        HandleLook { show_unselected: true, auto_size: true, size: 5 }
+    }
+}
+
 /// A joint handle over the picture on show, placed at that picture's view (logical stage pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark {
