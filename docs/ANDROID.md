@@ -16,6 +16,7 @@ Nothing here changes the desktop or browser app: `styk-android` is a crate of it
 | `android/` | The Gradle project (Kotlin DSL, `gradle/libs.versions.toml`, the wrapper). |
 | `android/styk/` | The library module `com.stykanimate.engine`: `StykCore.kt` (the application core), `generated/` (what crosses, written by `cargo xtask android generate`: never edited by hand), `Motion.kt` (a `MotionEvent` as samples), `StykText.kt` (the catalogue's texts, the icons), `NativeBridge.kt` (the native methods), `StykStage.kt` (a stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`, `AudioFocus.kt` (playback's audio focus, [Sound](#sound)); the Android halves of the core's services ([below](#video-export-the-clipboard-sharing-and-the-gallery)): `SystemClipboard.kt`, `ExportProvider.kt`, `ExportShare.kt`, `Gallery.kt`, `ExportService.kt`. No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`; instrumented tests of what needs the framework but not the engine in `src/androidTest/`. |
 | `engine/crates/styk-platform/src/android/` | The platform services on Android ([Platform services](#platform-services)): `audio/` (AAudio output, media-codec decoder, resampler), `fonts.rs`, `environment.rs`, and `install`, which `styk_platform::services` calls. Their device tests: `engine/crates/styk-platform/tests/android.rs` and `engine/crates/styk-host/tests/android.rs`. |
+| `android/app/` | The app `com.stykanimate.app`: the Kotlin interface (Jetpack Compose) over `android/styk`. Its contract is [ANDROID-INTERFACE.md](ANDROID-INTERFACE.md). |
 | `android/shell/` | The test host `com.stykanimate.shell`: one activity with a `SurfaceView`. **Not the product's interface** ([README](../android/shell/README.md)). Instrumented tests in `src/androidTest/`. |
 | `scripts/android.mjs` | Builds the library, runs Gradle, runs the instrumented tests on a device. |
 | `.github/workflows/android.yml` | The CI job. |
@@ -23,15 +24,18 @@ Nothing here changes the desktop or browser app: `styk-android` is a crate of it
 ## Commands
 
 From the repository root. They need the Android SDK (`ANDROID_HOME` or `ANDROID_SDK_ROOT`) with the pinned NDK (or
-`ANDROID_NDK_HOME` pointing at that version), rustup, and a JDK 17 or newer for Gradle; nothing depends on Android Studio or
+`ANDROID_NDK_HOME` pointing at that version), rustup, and a JDK 21 for Gradle (the app's screenshot plugin is built for it); nothing depends on Android Studio or
 on where these are on a machine, and each says what to install when something is missing.
 
 | Command | Does |
 | --- | --- |
 | `npm run android:engine` | `libstyk_android.so` for `arm64-v8a` and `x86_64` (`-- --abi x86_64` for one): `cargo rustc --crate-type cdylib` of `styk-android` with the `android` profile, linked by the NDK's clang for API 26 with 16 KB pages, then checked: the script reads every LOAD segment's alignment and fails below 16 KB. Adds the Rust targets to the pinned toolchain when they are missing. Output: `engine/target/android/jniLibs/<abi>/` (stripped, what Gradle packages) and `engine/target/android/symbols/<abi>/` (with debug information, for symbolizing a crash). |
-| `npm run android:build` | The library, the binding built for this computer (`cargo rustc --crate-type cdylib --features jni`, the dev profile, into `engine/target/debug/`), then Gradle: the debug library (`styk-debug.aar`), the test host (`shell-debug.apk`), the instrumented tests' package, and the JVM tests, which load that binding. `-- --skip-engine` reuses the Android libraries. |
+| `npm run android:build` | The library, the binding built for this computer (`cargo rustc --crate-type cdylib --features jni`, the dev profile, into `engine/target/debug/`), then Gradle: the debug library (`styk-debug.aar`), the app (`app-debug.apk`), the test host (`shell-debug.apk`), the instrumented tests' packages, and the JVM tests (not the app's screenshots), which load that binding; it prints the app's size and the engine's share of it. `-- --skip-engine` reuses the Android libraries. |
 | `npm run android:test` | The instrumented tests on a device (below). `-- --repeat 3`, `--serial <id>`, `--keep`, `--gpu host`, `--skip-build`. |
-| `npm run android:jvm` | The binding for this computer, then every module's JVM tests: the application core runs in them, no device (`-- --tests '*CoreTest*'` for some). |
+| `npm run android:jvm` | The binding for this computer, then every module's JVM tests but the app's screenshots: the application core runs in them, no device (`-- --tests '*CoreTest*'` for some). |
+| `npm run android:ui-test` | The app's JVM tests on the real core (its presenters and flows): [ANDROID-INTERFACE.md](ANDROID-INTERFACE.md), "Testing". |
+| `npm run android:shots` | The app's screenshots at every size and theme, into `android/app/build/shots/` (`-- --record`, `-- --compare`). |
+| `npm run android:app-test` | The app's instrumented tests on a device, with the options of `android:test`; its screenshots come back to `android/app/build/device-shots-N/`. |
 | `cargo xtask android generate` (from `engine/`) | The Kotlin side of the schema (`android/styk/.../generated/`); `check` fails when it is stale. |
 | `node scripts/android.mjs gradle <tasks>` | The project's Gradle wrapper with the SDK set. |
 | `node scripts/android.mjs native-test -p <crate> [--test <name>] [--lib] --serial <id>` | A crate's Rust tests on a device, without the app or Gradle: `cargo test --no-run` for the device's ABI (`--abi`, `arm64-v8a` by default) with the NDK's linker, each test executable (and every `--file`) pushed into a folder of its own under `/data/local/tmp`, run there through adb (arguments after `--` go to the test harness), and the folder removed afterwards whatever happened. It never starts an emulator. |
@@ -47,7 +51,9 @@ Gradle refuses to package the library or the test host when `npm run android:eng
 | NDK | 28.2.13676358 (r28c) | `android/gradle/libs.versions.toml` (`ndk`), read by `scripts/android.mjs` and Gradle |
 | API levels | `minSdk` 26, `compileSdk` 36, `targetSdk` 36 | `libs.versions.toml` |
 | Gradle | 8.14.3, distribution checksum checked | `android/gradle/wrapper/gradle-wrapper.properties` |
-| Android Gradle Plugin, Kotlin | 8.13.1, 2.2.21 | `libs.versions.toml` |
+| Android Gradle Plugin, Kotlin | 8.13.2, 2.2.21 | `libs.versions.toml` |
+| The app's interface | Compose BOM 2026.06.01 (Compose 1.11.4, Material 3 1.4.0), activity-compose 1.13.0, Lifecycle 2.10.0, core-ktx 1.18.0: the newest that AGP 8.13 and compileSdk 36 build (Compose 1.12 and Lifecycle 2.11 ask for compileSdk 37) | `libs.versions.toml` |
+| Screenshot tests | Paparazzi 2.0.0-alpha05 (test only; its tests need Java 21) | `libs.versions.toml` |
 | JVM target | 17 | each module's `build.gradle.kts` |
 | AndroidX Test, JUnit | core, runner, rules 1.7.0, ext-junit 1.3.0; JUnit 4.13.2 | `libs.versions.toml` |
 | Rust crates | `jni` 0.21.1, `ndk-sys` 0.6.0 (exact), `log` 0.4 | `engine/crates/styk-android/Cargo.toml`, `engine/Cargo.lock` |

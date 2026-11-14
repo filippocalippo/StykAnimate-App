@@ -87,6 +87,12 @@ try {
     const figure = editor.report.figure_types.find(f => f.figure_type_id === object?.figure_type_id);
     return figure ? {name: figure.name, thickness: figure.segments[0].thickness, color: figure.segments[0].color_rgb} : null;
   }, uid);
+  /** The limbs of the definition of the figure `uid` shows. */
+  const limbs = uid => page.evaluate(uid => {
+    const editor = window.styk.editor, object = editor.evaluatedFrame.objects.find(o => o.unique_id === uid);
+    const figure = editor.report.figure_types.find(f => f.figure_type_id === object?.figure_type_id);
+    return figure ? figure.segments.map(s => ({thickness: s.thickness, color: s.color_rgb})) : null;
+  }, uid);
   const DEFINITION = {thickness: 7.5, color_rgb: [12, 200, 34]};
   for (const [kind, source] of Object.entries(sources)) {
     // The tick the edit is made at: a file opened again starts elsewhere, so checks seek back.
@@ -163,8 +169,12 @@ try {
         // The figure is added to the animation again, as a new figure with its definition.
         const again = (await shown()).find(uid => !previous.includes(uid));
         assert.ok(again !== undefined, 'opening the exported figure added it');
-        const definition = await segment(again);
-        assert.deepEqual([definition.thickness, definition.color], [DEFINITION.thickness, DEFINITION.color_rgb], `the segment change survived: ${JSON.stringify(definition)}`);
+        // A Pivot figure file stores limbs parent first with dense ids, so the edited limb may come back at another place
+        // in the list (styk-piv's formats test states it): it is found by its values.
+        const reopened = await limbs(again), original = await limbs(added);
+        assert.equal(reopened.length, original.length, 'the figure keeps its limbs');
+        const edited = reopened.filter(limb => limb.thickness === DEFINITION.thickness && JSON.stringify(limb.color) === JSON.stringify(DEFINITION.color_rgb));
+        assert.equal(edited.length, 1, `the segment change survived: ${JSON.stringify(reopened)}`);
         return;
       }
       if (kind === 'stk') {

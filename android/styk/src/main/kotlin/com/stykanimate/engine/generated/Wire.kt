@@ -8,10 +8,10 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = 8233660042836669224L
+    const val SCHEMA_HASH: Long = -7205455501647367992L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
-    const val SECTION_COUNT = 13
+    const val SECTION_COUNT = 22
 }
 
 /** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
@@ -139,6 +139,10 @@ class Facts internal constructor(
     val stage: Stage,
     /** Build: making and changing a figure's parts, its rig and its fills. The workspace switch (the core part's `Workspace` 2) opens it on the selected figure (edit) or on the next figure drawn (create); switching away, or Done, leaves at once when nothing changed, else `question` asks. Everything a Build screen shows is here; its commands (split, delete, the rig's Connect, Test rig, the aids) run by id through the registry part's `Run`. */
     val build: Build,
+    /** What the editor shows around the stage: whether Undo and Redo have something to do, the label beside the fingers while a drag acts, and the Simple timeline's frame on show. */
+    val editor: Editor,
+    /** The frames strip: the Simple timeline's cards (the scene's frames) that reach into the timeline window's frames. */
+    val strip: Strip,
 ) {
     /** The revision of section [index] (`<Part>Part.SECTION`): it changes when the section's bytes do. */
     fun revision(index: Int): Long = revisions[index]
@@ -149,7 +153,7 @@ class Facts internal constructor(
     companion object {
         /** Before the core published anything. */
         @JvmField
-        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Build.EMPTY)
+        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Build.EMPTY, Editor.EMPTY, Strip.EMPTY)
     }
 }
 
@@ -179,6 +183,8 @@ class FactsDecoder {
             if (changed.getOrNull(8) != null) Jobs.decode(buffers[8]) else old.jobs,
             if (changed.getOrNull(9) != null) Stage.decode(buffers[9]) else old.stage,
             if (changed.getOrNull(12) != null) Build.decode(buffers[12]) else old.build,
+            if (changed.getOrNull(20) != null) Editor.decode(buffers[20]) else old.editor,
+            if (changed.getOrNull(21) != null) Strip.decode(buffers[21]) else old.strip,
         )
         return facts
     }
