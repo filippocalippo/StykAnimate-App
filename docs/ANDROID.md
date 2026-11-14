@@ -15,6 +15,7 @@ Nothing here changes the desktop or browser app: `styk-android` is a crate of it
 | `engine/crates/styk-android/` | The library. `app/` (the application core on its thread: `painter.rs` the host as the stage's painter, `facts/` one encoder per section, `incoming/` one handler per part, `state.rs`), `schema/` (what crosses, one file per part) and `wire.rs` (its writer and reader), `failure.rs` (errors and panics), `registry.rs` (objects Kotlin holds), `stage.rs` (the render thread and the surface lifecycle), `binding/` (the `jni` feature: `glue.rs` the JNI plumbing, `exports.rs` the library's and the stages' functions, `app.rs` the core's) and `android/` (Android only: `window.rs` the `ANativeWindow`, `log.rs` logcat). `document.rs`, `painter.rs` and `parity.rs` are [the proof](#the-proof), kept for the stage's tests. Without the `jni` feature only the plain-Rust parts compile (what `npm run engine:test` builds); with it on the desktop, the binding is the library the Kotlin JVM tests load. |
 | `android/` | The Gradle project (Kotlin DSL, `gradle/libs.versions.toml`, the wrapper). |
 | `android/styk/` | The library module `com.stykanimate.engine`: `StykCore.kt` (the application core), `generated/` (what crosses, written by `cargo xtask android generate`: never edited by hand), `Motion.kt` (a `MotionEvent` as samples), `StykText.kt` (the catalogue's texts, the icons), `NativeBridge.kt` (the native methods), `StykStage.kt` (a stage, a `SurfaceHolder.Callback`), `StykDocument.kt`, `StageRecords.kt` (status, events, backends), `StykException.kt`, `Threads.kt`. No interface toolkit: no Compose, no view but the `Surface` it is handed. JVM tests in `src/test/`. |
+| `android/app/` | The app `com.stykanimate.app`: the Kotlin interface (Jetpack Compose) over `android/styk`. Its contract is [ANDROID-INTERFACE.md](ANDROID-INTERFACE.md). |
 | `android/shell/` | The test host `com.stykanimate.shell`: one activity with a `SurfaceView`. **Not the product's interface** ([README](../android/shell/README.md)). Instrumented tests in `src/androidTest/`. |
 | `scripts/android.mjs` | Builds the library, runs Gradle, runs the instrumented tests on a device. |
 | `.github/workflows/android.yml` | The CI job. |
@@ -45,7 +46,9 @@ Gradle refuses to package the library or the test host when `npm run android:eng
 | NDK | 28.2.13676358 (r28c) | `android/gradle/libs.versions.toml` (`ndk`), read by `scripts/android.mjs` and Gradle |
 | API levels | `minSdk` 26, `compileSdk` 36, `targetSdk` 36 | `libs.versions.toml` |
 | Gradle | 8.14.3, distribution checksum checked | `android/gradle/wrapper/gradle-wrapper.properties` |
-| Android Gradle Plugin, Kotlin | 8.13.1, 2.2.21 | `libs.versions.toml` |
+| Android Gradle Plugin, Kotlin | 8.13.2, 2.2.21 | `libs.versions.toml` |
+| The app's interface | Compose BOM 2026.06.01 (Compose 1.11.4, Material 3 1.4.0), activity-compose 1.13.0, Lifecycle 2.10.0, core-ktx 1.18.0: the newest that AGP 8.13 and compileSdk 36 build (Compose 1.12 and Lifecycle 2.11 ask for compileSdk 37) | `libs.versions.toml` |
+| Screenshot tests | Paparazzi 2.0.0-alpha05 (test only; its tests need Java 21) | `libs.versions.toml` |
 | JVM target | 17 | each module's `build.gradle.kts` |
 | AndroidX Test, JUnit | core, runner, rules 1.7.0, ext-junit 1.3.0; JUnit 4.13.2 | `libs.versions.toml` |
 | Rust crates | `jni` 0.21.1, `ndk-sys` 0.6.0 (exact), `log` 0.4 | `engine/crates/styk-android/Cargo.toml`, `engine/Cargo.lock` |

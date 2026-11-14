@@ -38,16 +38,20 @@ The application core for native front ends (`engine/crates/styk-core` and the cr
 | [Electron](https://www.electronjs.org) and Chromium | Desktop runtime | MIT and Chromium's licenses | Shipped as `LICENSE.electron.txt` and `LICENSES.chromium.html` in every desktop build |
 | Python and the packages in [`backend/requirements-fast.txt`](backend/requirements-fast.txt) | The local codec service, packaged with PyInstaller | PSF and each package's license | Included in the packaged codec service |
 
-## Bundled in the Android library and its test host
+## Bundled in the Android app, its library and its test host
 
 | Component | Use | License | License text |
 | --- | --- | --- | --- |
 | [jni](https://github.com/jni-rs/jni-rs) and jni-sys (Rust crates), with what jni uses: cesu8 (MIT or Apache-2.0), combine, bytes (MIT), memchr (MIT or Unlicense), thiserror 1 (MIT or Apache-2.0) | The JNI binding of `libstyk_android.so` | MIT or Apache-2.0 | In each crate's package |
 | [ndk-sys](https://github.com/rust-mobile/ndk) (Rust crate) | The NDK's window functions (`ANativeWindow`) | MIT or Apache-2.0 | In the crate's package |
 | [log](https://github.com/rust-lang/log) (Rust crate) | wgpu's warnings sent to logcat | MIT or Apache-2.0 | In the crate's package |
-| [Kotlin standard library](https://kotlinlang.org) | The Kotlin library module and test host | Apache-2.0 | [kotlinlang.org](https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt) |
+| [Kotlin standard library](https://kotlinlang.org) | The Kotlin library module, the app and the test host | Apache-2.0 | [kotlinlang.org](https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt) |
+| [Jetpack Compose](https://developer.android.com/jetpack/compose) (`androidx.compose` runtime, ui, foundation, animation, material3 and what they use: AndroidX collection, annotation, emoji2, profileinstaller, savedstate, graphics) | The app's interface (`android/app`) | Apache-2.0 | [android.googlesource.com](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/LICENSE.txt) |
+| AndroidX [Activity](https://developer.android.com/jetpack/androidx/releases/activity) (activity-compose), [Lifecycle](https://developer.android.com/jetpack/androidx/releases/lifecycle) (runtime, runtime-compose, viewmodel), [Core](https://developer.android.com/jetpack/androidx/releases/core) (core-ktx) | The app's activity, its lifecycle and back handling | Apache-2.0 | [android.googlesource.com](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/LICENSE.txt) |
+| [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | Compose's and the app's work off the main thread | Apache-2.0 | [github.com](https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt) |
+| [Inter and Inter Tight](https://rsms.me/inter/) (`engine/crates/styk-design/fonts/`, copied into the app's font resources at build time) | The app's interface fonts | SIL OFL 1.1 | [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt), [assets/fonts/OFL-InterTight.txt](assets/fonts/OFL-InterTight.txt) |
 
-The other Rust crates compiled into `libstyk_android.so` are the engine's own dependencies, those of the WebAssembly modules (`engine/Cargo.lock`, MIT, Apache-2.0 and compatible licenses). The instrumented tests' package also holds AndroidX Test and JUnit (Apache-2.0, EPL-1.0); it is never shipped.
+The other Rust crates compiled into `libstyk_android.so` are the engine's own dependencies, those of the WebAssembly modules (`engine/Cargo.lock`, MIT, Apache-2.0 and compatible licenses). The instrumented tests' packages also hold AndroidX Test, Compose's test libraries and JUnit (Apache-2.0, EPL-1.0), and the app's tests on the computer use [Paparazzi](https://github.com/cashapp/paparazzi) and the layout library it runs (Apache-2.0); none of them is shipped.
 
 npm dependencies are listed with their licenses in [package-lock.json](package-lock.json).
 
