@@ -92,6 +92,7 @@ test('the two player shapes: parts parent first, a second layer on every box, ha
     for (const side of ['right', 'left']) {
       const arm = shape.parts.find(p => p.id === `${side}Arm`), hand = shape.parts.find(p => p.id === `${side}Hand`);
       assert.deepEqual([hand.node, hand.parent, hand.pivot, hand.end], [true, arm.id, arm.end, arm.end]);
+      assert.deepEqual(hand.rest, [0, -90, 0], 'what the hand holds lies in the plane the arm swings in');
       const [x0, y0] = arm.cubes[0].origin, [w] = arm.cubes[0].size;
       assert.deepEqual(arm.end, [x0 + w / 2, y0, 0], 'the hand is the centre of the arm\'s lower face');
     }

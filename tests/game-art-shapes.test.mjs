@@ -137,7 +137,10 @@ test('holding points become nodes; the trunk takes the loose head and arms and b
   assert.deepEqual(part(model, 'body').end, [0, 24, 0]);
   assert.deepEqual(part(model, 'head').end, [0, 32, 0]);
   assert.deepEqual(part(model, 'rightArm').end, [-6, 12, 0]);
-  assert.deepEqual(part(model, 'rightHand'), {id: 'rightHand', name: 'Right hand', parent: 'rightArm', pivot: [-6, 15, -1], end: [-6, 15, -1], node: true, cubes: []});
+  // A hand holds what is joined to it as a held tool lies: a quarter turn within the hand (HAND_REST), so an item with no
+  // facing of its own lies in the plane the arm swings in.
+  assert.deepEqual(part(model, 'rightHand'), {id: 'rightHand', name: 'Right hand', parent: 'rightArm', pivot: [-6, 15, -1], end: [-6, 15, -1], rest: [0, -90, 0], node: true, cubes: []});
+  assert.deepEqual(part(model, 'leftHand').rest, [0, -90, 0], 'a hand from a locator too');
   assert.equal(part(model, 'leftHand').name, 'Left hand');
   assert.deepEqual(model.parts.map(p => p.name).slice(-2), ['Right leg', 'Left leg']);
   assert.ok(warnings.some(w => w.code === 'rigged' && w.trunk === 'body'));

@@ -663,7 +663,10 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
   (`faceOutsideTexture`), with the cube written face by face. A face that covers no texel (a plane's edge) is kept
   as it is.
 - **Nodes.** Bones that hold items (`rightItem`, `leftItem`, `held_item`, …) become nodes named `Right hand`,
-  `Left hand`, `Held item`, with ids `rightHand`, `leftHand`, `heldItem`. Locators that are places to join a
+  `Left hand`, `Held item`, with ids `rightHand`, `leftHand`, `heldItem`. A right or left hand gets the rest a hand holds
+  a tool with (`HAND_REST`, after its bone's own; docs/engine/boxes.md, Items), so an item joined there with no facing lies
+  in the plane the arm swings in, blade forward and up; a held item (in a mouth, in crossed arms) keeps its bone's rest.
+  Locators that are places to join a
   figure (hands, seats) become nodes; the game's other locators (leash points, particle emitters, camera roots)
   are left out.
 - **Hidden parts.** A look may hide bones (a saddle, a chest); their cubes and their children's are left out.
@@ -785,7 +788,8 @@ compared: these two were the only ones apart. Reader version 2 (`MOBS_READER`) h
 ### Player shapes and skins
 
 `playerShape('classic' | 'slim')` is the player as a box model written here from the skin layout: Body (turning
-about the waist), Head and the two arms as its children, a hand node at the centre of each arm's lower face, the
+about the waist), Head and the two arms as its children, a hand node at the centre of each arm's lower face (with the
+hand's rest, `HAND_REST`, so a sword joined there lies as it is held), the
 two legs from the hips, and a second layer over every box (`layer: 1`). Slim arms are three texels wide and half a
 texel lower, as in the game.
 
