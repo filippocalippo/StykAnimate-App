@@ -258,6 +258,22 @@ A vector drawable has no dashes: the five dashed glyphs are drawn solid.
 named as the platform's (`FROM_PLATFORM`). Where the phone's mockup keeps a value of its own, the interface keeps it on
 top of these (`docs/native/design-system.md`, "The Kotlin form").
 
+### Settings and the front-end preferences
+
+The `settings` facts list every front-end preference with its value (`docs/native/settings.md`, "Front-end
+preferences"): the hand, the bar, the quick tools per kind of selection, each gesture's switch, haptics, teaching and the
+hints seen, the timeline at start, dimming at night. Read one with its typed key and write it with the generated message
+writers, never with storage of the interface's own:
+
+```kotlin
+val left = Preferences.HAND.of(facts.settings) == "left"
+core.send { set(Preferences.QUICK_FIGURE, listOf("mirror", "copy")); addWord(Preferences.HINTS_SEEN, "pose") }
+```
+
+`setSetting(key, value)` sets any setting of Settings by its key in the text form a `SettingValue` carries; a value the
+setting cannot hold is refused with a notice. `resetSetting(key)` puts one back to its default. `SettingsTest` is the
+pattern.
+
 ### Tests on a computer
 
 `npm run android:jvm` (`node scripts/android.mjs jvm [--tests PATTERN]`) builds the binding for this computer and runs every

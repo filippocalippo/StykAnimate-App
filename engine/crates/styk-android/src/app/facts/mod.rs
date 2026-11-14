@@ -14,6 +14,7 @@ mod notices;
 mod playhead;
 mod registry;
 mod selection;
+mod settings;
 mod stage;
 mod timeline;
 
@@ -46,6 +47,7 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("dialogs", dialogs::encode),
     ("jobs", jobs::encode),
     ("stage", stage::encode),
+    ("settings", settings::encode),
 ];
 
 /// One section as published: its revision (it changes when its bytes do) and its bytes.

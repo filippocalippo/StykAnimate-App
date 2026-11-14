@@ -1,5 +1,6 @@
 //! Settings owns preferences; documents never contain them. Controls and transport use this same owner.
 //! The schema and mutation path are independent of the engine and toolkit.
+pub mod frontend;
 pub mod persistence;
 use styk_doc::{Obj, Value};
 
@@ -77,6 +78,22 @@ settings! {
     CanvasGrid => ("canvasGrid", "values"), CanvasGuideVertical => ("canvasGuideVertical", "values"), CanvasGuideHorizontal => ("canvasGuideHorizontal", "values"),
     CanvasGuidesLocked => ("canvasGuidesLocked", "values"), CanvasGridSpacing => ("canvasGridSpacing", "values"), CanvasGridOpacity => ("canvasGridOpacity", "values"),
     CanvasGuideX => ("canvasGuideX", "values"), CanvasGuideY => ("canvasGuideY", "values"),
+    // Front-end preferences (`frontend::KEYS`, in the same order).
+    Hand => ("hand", "frontend"), Bar => ("bar", "frontend"), QuickFigure => ("quickFigure", "frontend"), QuickJoint => ("quickJoint", "frontend"),
+    QuickSeveral => ("quickSeveral", "frontend"), GestureMultiTap => ("gestureMultiTap", "frontend"), GestureDoubleTapFit => ("gestureDoubleTapFit", "frontend"),
+    GestureTapCycle => ("gestureTapCycle", "frontend"), GestureFourFingerTap => ("gestureFourFingerTap", "frontend"), GestureFlick => ("gestureFlick", "frontend"),
+    Haptics => ("haptics", "frontend"), Teach => ("teach", "frontend"), HintsSeen => ("hintsSeen", "frontend"), TimelineRows => ("timelineRows", "frontend"),
+    DimAtNight => ("dimAtNight", "frontend"),
+}
+impl SettingId {
+    /// The setting stored under `key` (its name in `settings.json` and in what crosses to an interface).
+    pub fn from_key(key: &str) -> Option<SettingId> {
+        Self::ALL.iter().copied().find(|id| id.key() == key)
+    }
+    /// The front-end preferences (`frontend::KEYS`), in their order.
+    pub fn frontend() -> impl Iterator<Item = SettingId> {
+        Self::ALL.iter().copied().filter(|id| id.section() == frontend::SECTION)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -188,6 +205,21 @@ impl Settings {
             mutation,
         })
     }
+    /// A list setting with `word` added at its end (already there: unchanged; full: the oldest gives way), as `set` takes
+    /// it: the teaching hints seen grow so.
+    pub fn with_word(&self, id: SettingId, word: &str) -> Result<Value, Error> {
+        let Schema::Words { max, .. } = schema(id) else { return Err(Error::Invalid) };
+        if !frontend::word_ok(word) {
+            return Err(Error::Invalid);
+        }
+        let current = self.value(id);
+        let mut words: Vec<Value> = current.as_arr().map(<[Value]>::to_vec).unwrap_or_default();
+        if !words.iter().any(|seen| seen.as_str() == Some(word)) {
+            words.push(string(word));
+        }
+        let start = words.len().saturating_sub(max);
+        Ok(Value::array(words.split_off(start)))
+    }
     pub fn revert(&mut self, change: &Change) -> Result<Change, Error> {
         // A late failed apply cannot revert a more recent user choice.
         if !self.mutations.get(&change.id).is_some_and(|current| std::sync::Arc::ptr_eq(current, &change.mutation)) {
@@ -291,6 +323,8 @@ pub enum Schema {
     Color(&'static str),
     /// A language of the catalogue (`i18n::locales`).
     Language,
+    /// An ordered list of short ids (`frontend::word_ok`), at most `max`, none twice.
+    Words { max: usize, default: &'static [&'static str] },
 }
 
 impl Schema {
@@ -302,6 +336,7 @@ impl Schema {
             Schema::Number { default, .. } => Value::Num(default),
             Schema::Color(default) => string(default),
             Schema::Language => string("en"),
+            Schema::Words { default, .. } => Value::array(default.iter().map(|word| string(word)).collect()),
         }
     }
 
@@ -314,7 +349,65 @@ impl Schema {
             Schema::Number { min, max, step, .. } => value.as_f64().filter(|n| n.is_finite()).map(|n| Value::Num(((n.clamp(min, max) - min) / step).round() * step + min)),
             Schema::Color(_) => value.as_str().filter(|text| text.len() == 7 && text.starts_with('#') && text[1..].chars().all(|c| c.is_ascii_hexdigit())).map(|text| string(&text.to_ascii_lowercase())),
             Schema::Language => value.as_str().filter(|id| crate::i18n::locales().iter().any(|(locale, _)| locale == id)).map(string),
+            Schema::Words { max, .. } => {
+                let words = if value.array_len() == Some(0) { &[][..] } else { value.as_arr()? };
+                let mut kept: Vec<&str> = Vec::with_capacity(words.len());
+                for word in words.iter() {
+                    let word = word.as_str().filter(|word| frontend::word_ok(word))?;
+                    if !kept.contains(&word) {
+                        kept.push(word);
+                    }
+                }
+                (kept.len() <= max).then(|| Value::array(kept.into_iter().map(string).collect()))
+            }
         }
+    }
+
+    /// A value in the text form an interface sends (`SetSetting`): `true` or `false`, a word, a number, `#rrggbb`,
+    /// a language, or a list's ids joined by commas (empty for none). `None` when it is not one this setting can hold.
+    pub fn parse(self, text: &str) -> Option<Value> {
+        let value = match self {
+            Schema::Owned => return None,
+            Schema::Switch(_) => Value::Bool(match text { "true" => true, "false" => false, _ => return None }),
+            Schema::Number { .. } => Value::Num(text.trim().parse::<f64>().ok()?),
+            Schema::Words { .. } => Value::array(text.split(',').filter(|word| !word.is_empty()).map(string).collect()),
+            Schema::Choice(..) | Schema::Color(_) | Schema::Language => string(text),
+        };
+        self.normalize(&value)
+    }
+}
+
+/// A setting's value from the text form an interface sends (see [`Schema::parse`]); the settings with a typed owner take
+/// `true`/`false` or their word. `None` when the setting cannot hold it.
+pub fn parse(id: SettingId, text: &str) -> Option<Value> {
+    use SettingId::*;
+    match id {
+        TimelineMode => ["simple", "advanced"].contains(&text).then(|| string(text)),
+        PlaybackQuality => ["low", "medium", "draft", "auto", "normal"].contains(&text).then(|| string(text)),
+        LoopPlayback | FitViewOnPlayback | ReplaceKeyframesOnDrop | AutoKey => Schema::Switch(false).parse(text),
+        id => schema(id).parse(text),
+    }
+}
+
+/// A setting's value in the text form [`Schema::parse`] reads: what crosses to an interface. A switch or a word is
+/// borrowed; a number or a list is written out.
+pub fn text(value: &Value) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    match value {
+        Value::Bool(true) => Cow::Borrowed("true"),
+        Value::Bool(false) => Cow::Borrowed("false"),
+        Value::Num(n) => Cow::Owned(if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", *n as i64) } else { n.to_string() }),
+        Value::Str(text) => Cow::Borrowed(text),
+        Value::Arr(words) => Cow::Owned(words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(",")),
+        _ => Cow::Borrowed(""),
+    }
+}
+
+/// A setting's default: what it holds until the person changes it.
+pub fn default_value(id: SettingId) -> Value {
+    match schema(id) {
+        Schema::Owned => Settings::default().value(id),
+        schema => schema.default_value(),
     }
 }
 
@@ -344,6 +437,12 @@ pub fn schema(id: SettingId) -> Schema {
         HandleSize => Schema::Number { min: 3.0, max: 10.0, step: 1.0, default: 5.0 },
         BuilderCanvasColor => Schema::Color("#ffffff"),
         AutosaveSeconds => Schema::Number { min: 0.0, max: 600.0, step: 0.5, default: 2.5 },
+        id => match frontend::key(id.key()).map(|key| key.kind) {
+            Some(frontend::Kind::Switch(on)) => Schema::Switch(on),
+            Some(frontend::Kind::Choice(words, default)) => Schema::Choice(words, default),
+            Some(frontend::Kind::Words { max, default }) => Schema::Words { max, default },
+            None => unreachable!("{} is a front-end preference without its key in frontend::KEYS", id.key()),
+        },
     }
 }
 
@@ -367,6 +466,43 @@ mod preference_tests {
         assert!(settings.set(SettingId::Locale, string("xx")).is_err());
         let reverted = settings.revert(&change).unwrap();
         assert_eq!(reverted.new, string("system"));
+    }
+
+    #[test]
+    fn front_end_preferences_are_typed_settings_with_defaults_in_their_own_section() {
+        let mut settings = Settings::default();
+        let keys: Vec<&str> = SettingId::frontend().map(SettingId::key).collect();
+        assert_eq!(keys, frontend::KEYS.iter().map(|key| key.key).collect::<Vec<_>>(), "one variant per key, in order");
+        assert!(SettingId::frontend().all(|id| id.section() == "frontend" && SettingId::from_key(id.key()) == Some(id)));
+        assert_eq!(settings.value(SettingId::Hand), string("right"));
+        assert_eq!(text(&settings.value(SettingId::Bar)), "undo,toggle-onion,timeline-tall,previous-frame,play,next-frame,add-frame");
+        assert_eq!(settings.value(SettingId::GestureMultiTap), Value::Bool(true));
+        assert_eq!(text(&settings.value(SettingId::HintsSeen)), "");
+        // The text form an interface sends, refused when the key cannot hold it.
+        assert_eq!(schema(SettingId::Hand).parse("left"), Some(string("left")));
+        assert_eq!(schema(SettingId::Hand).parse("middle"), None);
+        assert_eq!(schema(SettingId::Haptics).parse("false"), Some(Value::Bool(false)));
+        assert_eq!(schema(SettingId::Haptics).parse("no"), None);
+        assert_eq!(schema(SettingId::QuickFigure).parse("flip,copy,flip"), Some(Value::array(vec![string("flip"), string("copy")])), "a word once");
+        assert_eq!(schema(SettingId::QuickFigure).parse("a,b,c,d,e"), None, "at most four");
+        assert_eq!(schema(SettingId::QuickFigure).parse("two words"), None);
+        assert_eq!(schema(SettingId::QuickFigure).parse(""), Some(Value::array(Vec::new())), "none is a value");
+        assert_eq!(schema(SettingId::UiScale).parse("120"), Some(Value::Num(120.0)));
+        let change = settings.set(SettingId::Bar, schema(SettingId::Bar).parse("undo,redo,play").unwrap()).unwrap();
+        assert_eq!(change.effects, [Effect::Persist]);
+        assert_eq!(text(&settings.value(SettingId::Bar)), "undo,redo,play");
+        assert_eq!(settings.set(SettingId::Bar, string("undo")), Err(Error::Invalid));
+        // The hints seen grow one at a time, never twice, the oldest giving way when full.
+        for index in 0..70 {
+            let value = settings.with_word(SettingId::HintsSeen, &format!("hint{index}")).unwrap();
+            settings.set(SettingId::HintsSeen, value).unwrap();
+        }
+        let seen = text(&settings.value(SettingId::HintsSeen)).into_owned();
+        assert!(seen.starts_with("hint6,hint7,") && seen.ends_with(",hint69"), "{seen}");
+        assert_eq!(settings.with_word(SettingId::HintsSeen, "hint69").unwrap(), settings.value(SettingId::HintsSeen));
+        assert_eq!(settings.with_word(SettingId::Hand, "x"), Err(Error::Invalid));
+        assert_eq!(text(&Value::Num(2.5)), "2.5");
+        assert_eq!(text(&Value::Num(100.0)), "100");
     }
 
     #[test]

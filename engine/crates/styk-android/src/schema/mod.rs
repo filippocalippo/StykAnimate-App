@@ -30,6 +30,7 @@
 //! | 9     | `stage`      | `stage`    | the stage's view; pointers, touch, pinch, the modifier dock  |
 //! | 10    | `lifecycle`  | —          | the app in the background, memory pressure                   |
 //! | 11–19 | reserved     |            | Draw 11, Build 12, Export 13, Import 14, Home 15, Settings 16, Text 17, Sound 18, Effects 19 |
+//! | 16    | `settings`   | `settings` | the front-end preferences; setting any setting               |
 //!
 //! **Layout.** A record is its fields one after the other, little-endian, unaligned, with no padding; a string is its UTF-8
 //! bytes elsewhere in the same buffer, a list its records one after the other there, each a `u32` offset and a `u32` count
@@ -45,6 +46,7 @@ pub mod notices;
 pub mod playhead;
 pub mod registry;
 pub mod selection;
+pub mod settings;
 pub mod stage;
 pub mod timeline;
 
@@ -61,6 +63,7 @@ pub const PARTS: &[&Part] = &[
     &jobs::PART,
     &stage::PART,
     &lifecycle::PART,
+    &settings::PART,
 ];
 
 /// A field's type.

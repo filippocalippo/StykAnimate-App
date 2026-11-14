@@ -55,3 +55,17 @@ touch, canvas navigation, pasting, duplication, joint handles, overlays, Build, 
 (`settings::schema`) and today's default. They are set through the same `Settings::set` and stored in `values`; the
 language follows `Locale` (the host calls `Core::set_locale`). An older file's tutorial progress and telemetry keys are
 read and dropped on import: the native app has no tutorials and collects nothing.
+
+## Front-end preferences (2026-11-14)
+
+What a phone's or a tablet's interface adds to Settings (the hand, the bar, the quick tools per kind of selection, each
+gesture's switch, haptics, teaching and the hints already seen, the timeline at start, dimming at night) is stored by this
+same owner in `settings.json`'s own `frontend` section, so an interface invents no storage: the keys are typed once, with
+their defaults, in `settings/frontend.rs` (`KEYS`), each a `SettingId` whose section is `frontend`, set through
+`Settings::set` like any other and saved, coalesced and recovered with the rest. A list key (`Schema::Words`) holds short
+ids, at most its maximum, none twice; `Settings::with_word` adds one (a hint seen). Unknown keys of the section survive a
+save. The core reads the switches it acts on (`gestureMultiTap`: the two- and three-finger taps); the interface applies
+the others. Kotlin reads and writes them through the binding's `settings` part (block 16) and the typed keys
+`cargo xtask android generate` writes from the same table (`generated/Preferences.kt`; `docs/ANDROID.md`, "Settings and
+the front-end preferences"). A setting crosses in a text form (`settings::text`, `settings::parse`): `true`/`false`, a
+word, a number, `#rrggbb`, a language, or a list's ids joined by commas.
