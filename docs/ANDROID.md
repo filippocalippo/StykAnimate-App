@@ -153,7 +153,7 @@ activity), the `testing` waits, and any loop that polls `facts()` waiting for a 
 ### Reading facts
 
 `facts()` returns a `Facts`: every section of the core as an immutable Kotlin value (data classes, generated), each section a
-property (`registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`). A section that
+property (`registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `build`). A section that
 did not change since the previous `Facts` is **the same object**, so a screen compares by reference and skips its work:
 
 ```kotlin
@@ -215,6 +215,21 @@ read the samples with their pressure, and the stage draws the result on its own 
 itself (a pinch on the stage) sends the result instead: `zoom(factor, x, y)`, `pan(dx, dy)`, in logical pixels; the modifier
 dock's buttons send `modifier(DockModifier.ADD, Press.DOWN, time)`. Nothing waits: the main thread spends a copy of the
 event's samples, nothing else.
+
+### Build
+
+`facts.build` is the whole Build workspace (`docs/native/build.md`): the session (`active`, `mode`, the exit `question`
+answered with `buildAnswer`), Structure as the window the screen asked for (`structureWindow(firstRow, rows)`; a row's
+`index` is what `structureSelect`, `structureBranch`, `structureFold` and `structureMove` name), the tool and aids
+(`buildTool`, `buildToggle`), the stage header's message (`hintTitle`, `hintMessage`, `hintCancel` → `buildDraft(1)`), and
+what Build draws over the stage's picture in stage points (`path`, `band`, `circle_*`, `markers`, `highlightLines`, the rig
+guides `connector`, `rings`, `driven`, the parts selected together `marks`, Test rig's `testHandles`): draw it on a canvas
+over the surface, nothing else computes it. Properties' `rig` section is a slot row (`selection` part, kind 16) whose rows
+are `facts.build.rig`, edited with `rigEdit(id, kind, number, choice, on)`; its pick buttons and Link's buttons run their
+command with `run(...)`. A long press answers `facts.build.menu` (what applies to the joint, part, fill or canvas under it,
+`menuOn`, at `menuX`, `menuY`): run the chosen row's `command`. While `test` is on, the stage shows the copy Test rig poses;
+`rigTest(action, number)` sets its joint, length and angle, resets, fits and closes it. Build's commands (split, delete, the
+order, the rig's, `rig-test`) run by id like any other.
 
 ### The lifecycle
 

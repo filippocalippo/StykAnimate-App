@@ -30,12 +30,14 @@
 //! | 9     | `stage`      | `stage`    | the stage's view; pointers, touch, pinch, the modifier dock  |
 //! | 10    | `lifecycle`  | —          | the app in the background, memory pressure                   |
 //! | 11–19 | reserved     |            | Draw 11, Build 12, Export 13, Import 14, Home 15, Settings 16, Text 17, Sound 18, Effects 19 |
+//! | 12    | `build`      | `build`    | Build: Structure, tools, aids, the overlay, the rig, the menu, Test rig |
 //!
 //! **Layout.** A record is its fields one after the other, little-endian, unaligned, with no padding; a string is its UTF-8
 //! bytes elsewhere in the same buffer, a list its records one after the other there, each a `u32` offset and a `u32` count
 //! in the record. A section is one buffer whose root record starts at offset 0; the core publishes each section anew only
 //! when its bytes changed. A message is one record Kotlin sends, preceded by its code and length ([`MESSAGE_HEADER`]).
 
+pub mod build;
 pub mod core;
 pub mod dialogs;
 pub mod documents;
@@ -61,6 +63,7 @@ pub const PARTS: &[&Part] = &[
     &jobs::PART,
     &stage::PART,
     &lifecycle::PART,
+    &build::PART,
 ];
 
 /// A field's type.

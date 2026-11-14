@@ -23,6 +23,19 @@ impl Default for Window {
     }
 }
 
+/// The rows of Build's Structure the screen shows, as `StructureWindow` set it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rows {
+    pub first_row: u32,
+    pub rows: u32,
+}
+
+impl Default for Rows {
+    fn default() -> Rows {
+        Rows { first_row: 0, rows: 64 }
+    }
+}
+
 /// What a core started for tests on a computer holds instead of the platform's stores (`Platform.TEST`).
 pub struct TestHooks {
     /// The core's files: a file a test opens by path is read from disk into these first; saves stay here.
@@ -33,6 +46,8 @@ pub struct TestHooks {
 
 pub struct State {
     pub window: Window,
+    /// Build's Structure window.
+    pub structure: Rows,
     pub dialogs: Vec<(u64, DialogRequest)>,
     /// Physical pixels per logical pixel of the stage's surface.
     pub dpr: f64,
@@ -45,6 +60,6 @@ pub struct State {
 
 impl State {
     pub fn new(test: Option<TestHooks>) -> State {
-        State { window: Window::default(), dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test }
+        State { window: Window::default(), structure: Rows::default(), dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test }
     }
 }

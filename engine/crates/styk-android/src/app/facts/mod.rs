@@ -7,6 +7,7 @@
 //! snapshot with one `try_lock` and never wait: while the core's thread swaps it (a pointer exchange) a reader keeps the one
 //! it holds. Long lists cross as the window a screen asked for (the timeline's rows and frames), never whole.
 
+mod build;
 mod dialogs;
 mod documents;
 mod jobs;
@@ -46,6 +47,7 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("dialogs", dialogs::encode),
     ("jobs", jobs::encode),
     ("stage", stage::encode),
+    ("build", build::encode),
 ];
 
 /// One section as published: its revision (it changes when its bytes do) and its bytes.

@@ -363,6 +363,38 @@ pub struct Preview {
     pub closed: bool,
 }
 
+/// What Build draws over the stage's picture, in stage points (the stage's logical pixels), for a front end to draw on
+/// top of it: the construction preview, Highlight part's guides, the rig guides, the parts selected together and the Test
+/// rig's handles. Made by [`crate::app::Core::build_overlay`] from the model and the stage's view.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    /// The chain's or polygon's points so far, joined; `closed` joins the last to the first (a polygon of three or more).
+    pub path: Vec<[f64; 2]>,
+    pub closed: bool,
+    /// The rubber band from the last point (or a line's start) to the pointer.
+    pub band: Option<[[f64; 2]; 2]>,
+    /// A circle being drawn: its centre and radius.
+    pub circle: Option<([f64; 2], f64)>,
+    /// A dot at each point of a chain or polygon.
+    pub markers: Vec<[f64; 2]>,
+    /// The new part's colour and width (stage points; 0 draws a hairline, dashed).
+    pub stroke: Option<([u8; 3], f64)>,
+    /// Where the pointer snapped and to what (`Joint`, `Midpoint`, `Align`, `Length`, today's words).
+    pub snapped: Option<([f64; 2], &'static str)>,
+    /// Highlight part (F12): a guide over the selected part or its branch, each from its parent's joint to its own.
+    pub highlight: Vec<[[f64; 2]; 2]>,
+    /// The selected connector's anchor A, its sliding joint and its anchor B (dashed, A and B labelled).
+    pub connector: Option<[[f64; 2]; 3]>,
+    /// Rings on the joints a legacy follow is driven by.
+    pub rings: Vec<[f64; 2]>,
+    /// The parts the selected part's Smart Stretch drives (a translucent line each).
+    pub driven: Vec<[[f64; 2]; 2]>,
+    /// The joints of every part selected together, beyond the one the stage marks.
+    pub selected: Vec<[f64; 2]>,
+    /// The Test rig's handles, the selected one marked.
+    pub test: Vec<([f64; 2], bool)>,
+}
+
 /// The stage header's message while a tool or draft is active (`modeMessage`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hint {

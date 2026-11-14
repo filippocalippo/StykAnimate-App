@@ -2,6 +2,7 @@
 //! thread in order. One file here per part with messages: its handler, listed in [`HANDLERS`]. The main thread only copies
 //! the bytes it wrote; decoding and running happen here.
 
+mod build;
 mod core;
 mod dialogs;
 mod documents;
@@ -41,6 +42,7 @@ const HANDLERS: &[(&str, Handle)] = &[
     ("jobs", jobs::handle),
     ("stage", stage::handle),
     ("lifecycle", lifecycle::handle),
+    ("build", build::handle),
 ];
 
 /// Runs the messages of a batch in order. One that cannot be read or run ends the batch with its reason (the messages

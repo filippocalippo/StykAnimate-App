@@ -1639,6 +1639,38 @@ impl Core {
         self.builder.highlight(joint).into_iter().filter_map(|(child, parent)| Some([at(parent)?, at(child)?])).collect()
     }
 
+    /// What Build draws over the stage now, in stage points (`crate::builder::Overlay`): empty outside Build or with no stage.
+    pub fn build_overlay(&self) -> crate::builder::Overlay {
+        let mut overlay = crate::builder::Overlay::default();
+        if !self.builder.active() { return overlay; }
+        let Some(stage) = self.stage() else { return overlay };
+        let (Some(view), Some(canvas)) = (stage.view(), stage.canvas()) else { return overlay };
+        let to_stage = |p: [f64; 2]| view.document_to_stage(p, canvas, None);
+        let model = self.builder.model();
+        let preview = &model.preview;
+        overlay.path = preview.path.iter().copied().map(to_stage).collect();
+        overlay.closed = preview.closed;
+        overlay.band = preview.band.map(|(a, b)| [to_stage(a), to_stage(b)]);
+        overlay.circle = preview.circle.map(|(centre, radius)| (to_stage(centre), radius * view.zoom));
+        overlay.markers = preview.markers.iter().copied().map(to_stage).collect();
+        overlay.stroke = preview.stroke.map(|stroke| (stroke.color, stroke.width * view.zoom));
+        overlay.snapped = preview.snapped.and_then(|snapped| snapped.kind.map(|kind| (to_stage(snapped.at), kind.words())));
+        overlay.highlight = self.build_highlight();
+        let marks = self.build_marks(&stage);
+        let at = |joint: i32| marks.iter().find(|(j, _)| *j == joint).map(|(_, p)| *p);
+        let guides = &model.guides;
+        overlay.connector = guides.connector.and_then(|[a, h, b]| Some([at(a)?, at(h)?, at(b)?]));
+        overlay.rings = guides.rings.iter().filter_map(|joint| at(*joint)).collect();
+        overlay.driven = guides.driven.iter().filter_map(|[from, to]| Some([at(*from)?, at(*to)?])).collect();
+        if model.selected_parts.len() > 1 {
+            overlay.selected = model.selected_parts.iter().filter(|part| Some(**part) != model.selected).filter_map(|part| at(*part as i32)).collect();
+        }
+        if let Some(test) = &model.test {
+            overlay.test = test.handles.iter().map(|handle| (to_stage(handle.at), handle.selected)).collect();
+        }
+        overlay
+    }
+
     /// Fit figure (Shift+2, Structure's Fit): the bound instance's handles fill the stage with a margin.
     fn build_fit(&mut self) -> Vec<Effect> {
         let Some(stage) = self.stage() else { return Vec::new() };

@@ -8,10 +8,10 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = -577171050073426822L
+    const val SCHEMA_HASH: Long = 8233660042836669224L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
-    const val SECTION_COUNT = 10
+    const val SECTION_COUNT = 13
 }
 
 /** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
@@ -137,6 +137,8 @@ class Facts internal constructor(
     val jobs: Jobs,
     /** The stage's view; what fingers, pens and the mouse do on it. */
     val stage: Stage,
+    /** Build: making and changing a figure's parts, its rig and its fills. The workspace switch (the core part's `Workspace` 2) opens it on the selected figure (edit) or on the next figure drawn (create); switching away, or Done, leaves at once when nothing changed, else `question` asks. Everything a Build screen shows is here; its commands (split, delete, the rig's Connect, Test rig, the aids) run by id through the registry part's `Run`. */
+    val build: Build,
 ) {
     /** The revision of section [index] (`<Part>Part.SECTION`): it changes when the section's bytes do. */
     fun revision(index: Int): Long = revisions[index]
@@ -147,7 +149,7 @@ class Facts internal constructor(
     companion object {
         /** Before the core published anything. */
         @JvmField
-        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY)
+        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Build.EMPTY)
     }
 }
 
@@ -176,6 +178,7 @@ class FactsDecoder {
             if (changed.getOrNull(7) != null) Dialogs.decode(buffers[7]) else old.dialogs,
             if (changed.getOrNull(8) != null) Jobs.decode(buffers[8]) else old.jobs,
             if (changed.getOrNull(9) != null) Stage.decode(buffers[9]) else old.stage,
+            if (changed.getOrNull(12) != null) Build.decode(buffers[12]) else old.build,
         )
         return facts
     }
