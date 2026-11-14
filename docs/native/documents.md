@@ -200,6 +200,33 @@ unwinds). Recovery presents this as an unavailable operation with that reason;
 `NoHost` is reserved for document services that were never attached. Publishing
 another document does not cancel either lane's queued jobs.
 
+## Files are targets, and where a project lives
+
+A file is a `styk_services::files::FileTarget`: an opaque target only the platform opens, with the name a person sees
+and, when known, its MIME type. A platform backs it by a **path** (a file it can replace atomically) or by a **content
+address** (a document of a provider the person chose: Android's `content://`, read and written whole, never replaced
+atomically). Two targets are the same file when they name the same path or address. `Host::open`, `Host::answer_dialog`,
+`Request::OpenFile` and `SaveTarget`, the exports, Import audio and the project list all take targets; a platform with
+both kinds hands the core `styk_services::files::Routed` (paths to its local files, addresses to its
+`ContentProvider`, the trait Android's Kotlin half implements).
+
+The save rule (`file_actions::write_out`, `documents/host.rs` `write_project`):
+
+- A path is replaced by the platform: staged beside it, flushed, committed. A failure leaves the old file.
+- A content address is written only from a copy kept in the app's own storage: the copy is replaced atomically, read
+  back and compared, and only then is the provider's document written. A failure while the provider writes can cut its
+  document short, never the copy, and the save fails: the tab stays unsaved and its recovery copy stays. Without a
+  projects folder (the desktop) a content address is refused.
+- `Documents::set_projects(folder)` (`styk_host::Options::projects`) says that projects live in the app's own storage,
+  as on Android: a project's first Save lands there under its name (`Walk.styk`, else `Walk 2.styk`, never replacing),
+  with no picker, and the copies behind content addresses are kept in its `.copies/` folder, one per address.
+- After Save as or a first save the project takes the name of the file it is in. A provider may rename a document it
+  creates (`Walk (1).styk`): the core asks the provider after the write and the tab shows that name.
+
+Pickers that filter by type get `Filter::mime_types` beside the extensions; the app's own files have no registered
+type and are offered as `application/octet-stream`, so an opened file whose name lacks a known extension is told by its
+content (`file_actions::openable_name`: the containers' magic, or JSON text).
+
 ## The band's use of it (K-shell)
 
 The top band (`styk_core::shell`; its iced view, `shell-band.md`, on the `native-next` branch) reads tab order and recency from this owner

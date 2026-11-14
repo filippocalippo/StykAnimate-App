@@ -51,11 +51,13 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Where a job runs and what it writes through: the platform's spawner and files.
+/// Where a job runs and what it writes through: the platform's spawner and files, and the app's folder an export to a
+/// provider's document is staged in (`file_actions::write_out`; `None`: such an export is refused).
 #[derive(Clone)]
 pub struct Place {
     pub spawner: Arc<dyn Spawner>,
     pub files: Arc<dyn Files>,
+    pub stage: Option<FileTarget>,
 }
 
 /// A running export.
@@ -77,13 +79,13 @@ impl Job {
         let cancel = Arc::new(AtomicBool::new(false));
         let outcome = Arc::new(Mutex::new(None));
         let (p, c, o, n) = (progress.clone(), cancel.clone(), outcome.clone(), name.clone());
-        let files = place.files;
+        let (files, stage) = (place.files, place.stage);
         place
             .spawner
             .spawn(
                 "styk-export-job",
                 Box::new(move || {
-                    let result = run(kind, &document, &n, &destination, &*files, &p, &c, &*wake);
+                    let result = run(kind, &document, &n, &destination, Writer { files: &*files, stage: stage.as_ref() }, &p, &c, &*wake);
                     let ended = match result {
                         Ok(target) => Outcome::Done(target),
                         Err(_) if c.load(Ordering::Relaxed) => Outcome::Cancelled,
@@ -267,8 +269,15 @@ fn clock() -> f64 {
     START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 
+/// What an export writes through: the files, and where an export to a provider's document is staged.
+#[derive(Clone, Copy)]
+struct Writer<'a> {
+    files: &'a dyn Files,
+    stage: Option<&'a FileTarget>,
+}
+
 #[allow(clippy::too_many_arguments)] // One export: what, of what, where, through which files, and its reports.
-fn run(kind: Kind, document: &Value, name: &str, destination: &FileTarget, files: &dyn Files, progress: &AtomicU32, cancel: &AtomicBool, wake: &dyn Fn()) -> Result<FileTarget, String> {
+fn run(kind: Kind, document: &Value, name: &str, destination: &FileTarget, files: Writer<'_>, progress: &AtomicU32, cancel: &AtomicBool, wake: &dyn Fn()) -> Result<FileTarget, String> {
     use styk_engine::{Budgets, Engine};
     let cancelled = || cancel.load(Ordering::Relaxed);
     let engine = Engine::for_export(clock, Budgets { picture_bytes: 32 << 20, ..Budgets::for_device(None) });
@@ -298,14 +307,17 @@ fn run(kind: Kind, document: &Value, name: &str, destination: &FileTarget, files
     let fps = if doc.fps.is_finite() && doc.fps > 0.0 { doc.fps } else { 24.0 };
     let mut pixels = Vec::new();
     let mut written: Vec<FileTarget> = Vec::new();
-    let stem = destination.path().file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| name.to_string());
-    let folder = destination.path().parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = Some(destination.stem()).filter(|stem| !stem.is_empty()).unwrap_or_else(|| name.to_string());
+    // One file per frame needs a folder: a provider's document has none the core can name.
+    if kind == Kind::PngSequence && destination.sibling(&stem).is_none() {
+        return Err("an image sequence is written into a folder on this device".into());
+    }
     let mut gif_frames: Vec<image::Frame> = Vec::new();
     let mut last_percent = 0;
     // A cancelled or failed sequence keeps none of its frames: only files this job wrote are removed.
     let discard = |written: &[FileTarget]| {
         for file in written {
-            let _ = run_future(files.remove_own(file));
+            let _ = run_future(files.files.remove_own(file));
         }
     };
     for tick in 0..ticks {
@@ -326,7 +338,7 @@ fn run(kind: Kind, document: &Value, name: &str, destination: &FileTarget, files
         renderer.frame_into(doc, &frame.list, frame.camera.as_ref(), kind == Kind::Gif, &mut pixels)?;
         match kind {
             Kind::PngSequence => {
-                let file = FileTarget::new(folder.join(format!("{stem}-{:05}.png", tick + 1)));
+                let file = destination.sibling(&format!("{stem}-{:05}.png", tick + 1)).ok_or("an image sequence is written into a folder on this device")?;
                 let mut bytes = Vec::new();
                 image::codecs::png::PngEncoder::new(&mut bytes).write_image(&pixels, width, height, image::ExtendedColorType::Rgba8).map_err(|error| error.to_string())?;
                 if let Err(error) = write(files, &file, &bytes, cancel) {
@@ -409,15 +421,25 @@ pub fn preview(document: &Value, name: &str, tick: u32) -> Result<(Vec<u8>, crat
     Ok((png, stats))
 }
 
-/// One file of an export through the platform (`Files::replace`: staged, flushed, then committed), so a failed write
-/// leaves the previous file whole. Each write has a commit boundary of its own, crossed only if the job was not
-/// cancelled first.
-fn write(files: &dyn Files, target: &FileTarget, bytes: &[u8], cancelled: &AtomicBool) -> Result<(), String> {
+/// One file of an export through the platform, by the rule of `file_actions::write_out`: a path is replaced atomically
+/// (staged, flushed, then committed), so a failed write leaves the previous file whole; a provider's document is written
+/// from a copy staged in the app's folder and read back first, and the stage goes after. Each write has a commit
+/// boundary of its own, crossed only if the job was not cancelled first.
+fn write(files: Writer<'_>, target: &FileTarget, bytes: &[u8], cancelled: &AtomicBool) -> Result<(), String> {
     let cancel = Cancel::new();
     if cancelled.load(Ordering::Relaxed) {
         cancel.cancel();
     }
-    run_future(files.replace(target, bytes, &cancel)).map_err(|error| format!("{}: {error}", target.name()))
+    static STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stage = match (target.replaceable(), files.stage.and_then(FileTarget::path)) {
+        (false, Some(folder)) => Some(FileTarget::new(folder.join(".exports").join(format!("{}-{}", STAGED.fetch_add(1, Ordering::Relaxed), styk_services::recovery::display_name(&target.name()))))),
+        _ => None,
+    };
+    let result = crate::file_actions::write_out(files.files, stage.as_ref(), target, bytes, &cancel);
+    if let Some(stage) = &stage {
+        let _ = run_future(files.files.remove_own(stage));
+    }
+    result.map_err(|error| format!("{}: {error}", target.name()))
 }
 
 #[cfg(test)]
@@ -436,7 +458,7 @@ pub(crate) mod tests {
     }
 
     fn place(files: &Arc<MemoryFiles>) -> Place {
-        Place { spawner: Arc::new(Threads), files: files.clone() }
+        Place { spawner: Arc::new(Threads), files: files.clone(), stage: None }
     }
 
     fn at(name: &str) -> FileTarget {

@@ -161,7 +161,7 @@ impl Panel {
                 self.model.audio.scrub_sound = on;
                 Ok(())
             }
-            Edit::Audio(super::super::audio::Edit::Import { path: Some(path), track, start }) => self.import(path, track, start),
+            Edit::Audio(super::super::audio::Edit::Import { path: Some(path), track, start }) => self.import(path, documents.files(), track, start),
             Edit::Onion { before, after } => {
                 self.model.onion.before = before.min(99);
                 self.model.onion.after = after.min(99);

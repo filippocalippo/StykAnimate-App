@@ -17,10 +17,13 @@ impl styk_services::Spawner for Threads {
 struct Rig {
     core: Core,
     wake: mpsc::Receiver<()>,
+    /// The files the documents host reads and writes through (Import audio reads a recording from them).
+    files: Arc<styk_services::files::fake::MemoryFiles>,
 }
 impl Rig {
     fn new() -> Self {
         let mut core = Core::default();
+        let files = Arc::new(styk_services::files::fake::MemoryFiles::default());
         let (send, wake) = mpsc::channel();
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = send.send(());
@@ -29,7 +32,7 @@ impl Rig {
             .attach_host(styk_core::documents::HostOptions {
                 engine: styk_core::engine::Engine::new(|| 0., styk_core::engine::Budgets::for_device(None)),
                 spawner: Arc::new(Threads),
-                files: Arc::new(styk_services::files::fake::MemoryFiles::default()),
+                files: files.clone(),
                 startup: styk_doc::json::parse(include_bytes!("../../../tests/edit/startup.document.json")).unwrap(),
                 clock: Arc::new(|| 0.),
                 notify: notify.clone(),
@@ -46,7 +49,7 @@ impl Rig {
             }
         }
         core.start_timeline(&Threads, notify).unwrap();
-        let mut rig = Self { core, wake };
+        let mut rig = Self { core, wake, files };
         rig.settle();
         rig
     }
@@ -213,10 +216,9 @@ fn a_drag_at_the_sheets_edge_scrolls_it_and_grows_the_range() {
 fn sound_is_imported_shown_with_its_waveform_and_changed_by_the_session() {
     use styk_core::timeline::audio::Edit as A;
     let mut rig = Rig::new();
-    let dir = std::env::temp_dir().join(format!("styk-timeline-audio-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("clicks.wav");
-    std::fs::write(&path, click_track(3)).unwrap();
+    // The recording is read through the documents' files, as a picked file would be.
+    let path = styk_services::files::FileTarget::new(std::path::Path::new("/recordings").join("clicks.wav"));
+    rig.files.put(path.clone(), Arc::from(click_track(3)));
     let effects = rig.edit(Edit::Audio(A::Import { path: Some(path), track: None, start: Some(0.5) }));
     assert!(notices(&effects).is_empty(), "{effects:?}");
     let until = std::time::Instant::now() + Duration::from_secs(20);
@@ -262,7 +264,6 @@ fn sound_is_imported_shown_with_its_waveform_and_changed_by_the_session() {
     assert_eq!(rig.core.timeline().model().audio.tracks.len(), 2);
     rig.edit(Edit::Audio(A::DeleteTrack { id: track }));
     assert_eq!(rig.core.timeline().model().audio.tracks.len(), 1);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 enum Step {
