@@ -50,9 +50,11 @@ In a pose, on the object: `_stykBox = {facing, steps?, parts: {"<segment id>": {
 degrees, keys ascending, an absent value 0. Values are stored as given and rounded to the step when evaluated,
 so changing the step count never invalidates a key.
 
-**Evaluated.** A part's turn is the figure's facing plus the turn of every part above it plus its own; its tilt
-is its own. Its orientation is its rest orientation, tilted, turned about the upright axis, then swung in the
-picture plane by its joint angle relative to its rest direction (the direction its bone is drawn in with no swing).
+**Evaluated.** A part carries everything that hangs from it: its orientation is its parent's orientation, then its
+own rest (stated relative to its parent, as the game's shapes state it), its turn and its tilt, and the figure's
+facing turns the root. So turning or tilting a body turns or tilts its head and arms with it, and a part's own turn
+and tilt are about its own axes. The part is then swung in the picture plane by its joint angle relative to its
+rest direction (the direction its bone is drawn in with no swing).
 A part starts where its pivot falls under its parent's orientation, which is how a shoulder moves when the body
 turns; the parts that hang from the root are placed by the model's origin, between the feet, at the figure's root.
 A part's handle is along its joint angle, at least four tenths of its bone's length from its start, so a bone seen
