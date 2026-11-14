@@ -381,7 +381,7 @@ function registerIpc() {
     return library.saveBytes({folder: typeof options?.folder === 'string' ? options.folder : '', name: item.name, extension, kind: item.kind, thumbnail: options?.thumbnail, bytes});
   });
   handle('styk:public-library-page', (event, id) => { trusted(event); return shell.openExternal(publicLibrary.pageFor(id)); });
-  // Game art (docs/GAME-ART-desktop.md): the store of unpacked packs under user data, and where packs come from. The page
+  // Game art (docs/GAME-ART.md, "Desktop"): the store of unpacked packs under user data, and where packs come from. The page
   // names versions and packs by id and store files by their fixed names; no path crosses, and the network is this process's.
   const gameArtRoot = process.env.STYK_GAME_ART_DIR || path.join(app.getPath('userData'), 'game-art');
   gameArt = new GameArtStore(gameArtRoot);
@@ -393,6 +393,8 @@ function registerIpc() {
   for (const [channel, method] of [['installed', 'findInstalledGame'], ['game-read', 'beginGameRead'], ['download', 'beginDownload'], ['skin', 'skinByName'],
     ['source-read', 'readSourceChunk'], ['source-cancel', 'cancelSourceRead']])
     handle(`styk:game-art-${channel}`, (event, ...args) => { trusted(event); return gameArtSources[method](...args); });
+  // The store's folder in the file manager ("Show in folder"); the page learns no path.
+  handle('styk:game-art-reveal', async event => { trusted(event); await gameArt.init(); const error = await shell.openPath(gameArtRoot); if (error) throw new Error(error); });
   handle('styk:game-art-pick-pack', async event => {
     trusted(event);
     const result = await dialog.showOpenDialog(window, { title: t('desktop.main.chooseAResourcePack'), properties: ['openFile'], filters: [{ name: t('desktop.main.resourcePacks'), extensions: ['zip', 'mcpack'] }] });

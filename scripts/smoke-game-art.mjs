@@ -1,5 +1,5 @@
 // Desktop check of the game art bridge (desktop/game-art-sources.cjs, desktop/game-art-store.cjs, the game art calls of
-// desktop/preload.cjs; docs/GAME-ART-desktop.md) in a real window, against a stand-in for the game's services on loopback
+// desktop/preload.cjs; docs/GAME-ART.md, "Desktop") in a real window, against a stand-in for the game's services on loopback
 // (tests/support/game-art-services.mjs), an installed game made by the script and a scratch store. The page finds the
 // game, reads it, downloads the client and the shapes, opens a resource pack, looks up a skin, and writes, orders,
 // reads and removes packs, all through window.stykDesktop; the window itself still cannot reach the network.

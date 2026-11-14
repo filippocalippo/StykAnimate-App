@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 
-// Where the game art comes from (docs/GAME-ART-desktop.md): the game a person installed, a download from the game's
+// Where the game art comes from (docs/GAME-ART.md, "Desktop"): the game a person installed, a download from the game's
 // own servers, a resource pack they choose, and a player's skin by name. Everything here runs in the main process;
 // the page receives version ids, display names and bytes, never a path, and reads a source in acknowledged chunks
 // through a token, as native files are streamed (file-streams.cjs).

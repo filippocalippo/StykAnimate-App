@@ -8,7 +8,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CODEC_FILES, precacheList } from './build-web.mjs';
+import { CODEC_FILES, WEB_CONNECT_SRC, precacheList } from './build-web.mjs';
 import { headersFor, parseHeaders } from './serve-web.mjs';
 import { isDeveloperPath } from './check-devtools-shipping.mjs';
 
@@ -71,6 +71,22 @@ async function verifyServiceWorker(root, fail) {
   else if (JSON.stringify(precache) !== JSON.stringify(await precacheList(root))) fail('sw.js lists files that differ from the site; rebuild it with npm run web:build.');
 }
 
+const directives = (policy) => (policy ?? '').split(';').map((part) => part.trim().replace(/\s+/g, ' ')).filter(Boolean);
+// What only a header can say; the rest of the header's policy is the page's own.
+const HEADER_ONLY = /^(frame-ancestors|base-uri|form-action)\b/;
+
+/** The page's policy and the header's must agree, and the page may connect only to itself and the game art hosts. */
+function verifyPolicy(pagePolicy, headerPolicy, fail) {
+  for (const [where, policy] of [['index.html', pagePolicy], ['_headers', headerPolicy]]) {
+    if (policy === undefined) continue;
+    const connect = directives(policy).find((directive) => directive.startsWith('connect-src')) ?? 'none';
+    if (connect !== WEB_CONNECT_SRC) fail(`${where} allows ${connect}; the site connects to exactly "${WEB_CONNECT_SRC}".`);
+  }
+  if (pagePolicy !== undefined && headerPolicy !== undefined
+    && directives(headerPolicy).filter((directive) => !HEADER_ONLY.test(directive)).join('; ') !== directives(pagePolicy).join('; '))
+    fail('The content security policy of _headers is not the one index.html declares.');
+}
+
 export async function verifyWeb(root = path.join(appRoot, 'build', 'web')) {
   const problems = [];
   const files = await listFiles(root);
@@ -83,8 +99,11 @@ export async function verifyWeb(root = path.join(appRoot, 'build', 'web')) {
     if (PRIVATE.test(name)) fail(`${name} must not be part of the public site.`);
   }
 
+  let pagePolicy, headerPolicy;
   if (files.has('index.html')) {
     const html = await readFile(path.join(root, 'index.html'), 'utf8');
+    pagePolicy = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i.exec(html)?.[1];
+    if (pagePolicy === undefined) fail('index.html declares no content security policy.');
     if (!/<meta name="styk-codec" content="browser"\s*\/?>/.test(html)) fail('index.html does not select the in-browser codec.');
     if (!/<link rel="manifest" href="\.\/manifest\.webmanifest"/.test(html)) fail('index.html does not link the install manifest.');
     if (!/<link rel="apple-touch-icon" href="\.\/icons\//.test(html)) fail('index.html has no Apple touch icon.');
@@ -116,6 +135,7 @@ export async function verifyWeb(root = path.join(appRoot, 'build', 'web')) {
     } catch (error) { fail(error.message); }
     for (const line of text.split(/\r?\n/)) if (line.length > LIMITS.headerLine) fail(`A _headers line is ${line.length} characters; Cloudflare accepts ${LIMITS.headerLine}.`);
     if (!/^\s*Content-Security-Policy:.*script-src 'self'/m.test(text)) fail('_headers has no Content-Security-Policy that restricts scripts.');
+    headerPolicy = /^\s*Content-Security-Policy:\s*(.+)$/m.exec(text)?.[1];
     // A cached worker or manifest would keep an installed app on an old version.
     const rules = (() => { try { return parseHeaders(text); } catch { return []; } })();
     for (const name of ['/sw.js', '/manifest.webmanifest']) {
@@ -124,6 +144,7 @@ export async function verifyWeb(root = path.join(appRoot, 'build', 'web')) {
     }
   }
 
+  verifyPolicy(pagePolicy, headerPolicy, fail);
   if (files.has('manifest.webmanifest')) await verifyManifest(root, files, fail);
   if (files.has('sw.js')) await verifyServiceWorker(root, fail);
 

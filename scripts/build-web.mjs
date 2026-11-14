@@ -116,6 +116,22 @@ export function markCodecMode(html) {
   return `${html.slice(0, head + 6)}\n    ${tag}${html.slice(head + 6)}`;
 }
 
+/**
+ * Where the browser build's page may connect besides its own origin: the game's two download hosts, which the
+ * browser's game art reads in a worker (docs/GAME-ART.md, "Browser"; src/game-art/web-download.mjs). The desktop
+ * window keeps `connect-src 'self'` from index.html, because its downloads run in the main process; the built page
+ * and `web/_headers` both carry this list (a meta policy and a header policy both apply, so both must allow it).
+ */
+export const WEB_CONNECT_SRC = "connect-src 'self' https://piston-meta.mojang.com https://piston-data.mojang.com";
+
+/** The page's own policy, widened for the web build by exactly `WEB_CONNECT_SRC`. */
+export function markWebPolicy(html) {
+  const policy = /(<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*?)connect-src 'self'(;|")/;
+  if (html.includes(WEB_CONNECT_SRC)) return html;
+  if (!policy.test(html)) throw new Error("index.html has no content security policy with connect-src 'self' to widen.");
+  return html.replace(policy, `$1${WEB_CONNECT_SRC}$2`);
+}
+
 export async function buildWeb({ root = appRoot, output = path.join(root, 'build', 'web') } = {}) {
   const { filter, version } = await webFilter(root);
   await rm(output, { recursive: true, force: true });
@@ -125,7 +141,7 @@ export async function buildWeb({ root = appRoot, output = path.join(root, 'build
   for (const relative of files) {
     const target = path.join(output, relative);
     await mkdir(path.dirname(target), { recursive: true });
-    if (relative === 'index.html') await writeFile(target, markInstallable(markCodecMode(await readFile(path.join(root, relative), 'utf8'))));
+    if (relative === 'index.html') await writeFile(target, markInstallable(markWebPolicy(markCodecMode(await readFile(path.join(root, relative), 'utf8')))));
     else await copyFile(path.join(root, relative), target);
   }
 

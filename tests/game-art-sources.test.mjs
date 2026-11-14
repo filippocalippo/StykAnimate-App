@@ -1,4 +1,4 @@
-// Where the desktop's game art comes from (desktop/game-art-sources.cjs, docs/GAME-ART-desktop.md), against a stand-in
+// Where the desktop's game art comes from (desktop/game-art-sources.cjs, docs/GAME-ART.md, "Desktop"), against a stand-in
 // for every host on loopback (tests/support/game-art-services.mjs) and an installed game the test makes: downloads are
 // checked against the size and hash the services state, redirects to other hosts are refused, a stalled download
 // stops, a broken one continues where it stopped, the installed game is listed without paths, and a skin is looked up
