@@ -11,6 +11,7 @@
 //! The stage hands it the joints on show of the bound instance ([`Shown`], from the picture's handles, in document
 //! units), so a press is answered on the frame it happens with no pick worker in between.
 
+pub mod fill;
 pub mod rig;
 pub mod rig_test;
 pub mod snap;
@@ -280,6 +281,8 @@ enum Gesture {
     Stroke { circle: bool, start: [f64; 2], current: [f64; 2], snapped: Option<snap::Snapped>, index: snap::Index },
     /// Edit joints: the joint follows the pointer through `editRigJoint`; `begun` once it moved.
     Rig { joint: usize, begun: bool, start: [f64; 2], origin: [f64; 2], index: snap::Index },
+    /// Edit joints with the right button: the selected joint bends through `bendJoint`; `begun` once it travelled 4 points.
+    Bend { begun: bool, start: [f64; 2] },
 }
 
 /// The chain pen's points.
@@ -497,9 +500,10 @@ impl Builder {
     pub fn aids(&self) -> Aids {
         self.aids
     }
-    /// The whole-branch scope Properties' style edits follow.
+    /// The scope Properties' style edits follow: the whole branch, or every part selected together (`usesBuilderBranch() ||
+    /// editor.selectedSegmentIds.size > 1`).
     pub fn branch(&self) -> bool {
-        self.bound.is_some() && self.aids.branch
+        self.bound.is_some() && (self.aids.branch || self.parts.len() > 1)
     }
     pub fn model(&self) -> &Arc<Model> {
         &self.model
@@ -582,11 +586,7 @@ impl Builder {
                 self.selected_fill = None;
                 self.call(documents, "selectBranch", &[Value::Num(f64::from(uid)), Value::Num(index as f64)], session)?;
             }
-            Event::SelectFill(index) => {
-                let uid = self.instance(documents)?;
-                self.call(documents, "selectPolygon", &[Value::Num(f64::from(uid)), Value::Num(index as f64)], session)?;
-                self.selected_fill = Some(index);
-            }
+            Event::SelectFill(index) => self.choose_fill(index as u32, documents, session)?,
             Event::Fold(index) => {
                 if let Some(row) = self.tree.rows.iter().find(|row| row.index == index) {
                     let id = row.id.to_bits();
@@ -821,6 +821,7 @@ impl Builder {
         let mut outcome = Outcome::default();
         let branch = self.aids.branch || shift;
         let joint = documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
+        let selected_ids = documents.active().map(|document| document.selected_segment_ids()).unwrap_or_default();
         let need_joint = || if joint < 0 { Err(Msg::new("app.selectASegmentOrBranchToDelete")) } else { Ok(()) };
         let edit = |builder: &Self, documents: &mut Documents, session: &mut answers::Session, method: &str, args: &[Value]| -> Result<(), Msg> {
             builder.instance(documents)?;
@@ -839,9 +840,21 @@ impl Builder {
             C::FinishPolygon => return self.event(Event::Finish, documents, session),
             C::SplitSegment => { need_joint()?; edit(self, documents, session, "splitBuilderSegments", &[object(&[("branch", Value::Bool(branch)), ("fraction", Value::Num(0.5))])])?; }
             C::UnsplitSegment => { need_joint()?; edit(self, documents, session, "unsplitSegment", &[])?; }
+            // Delete with a fill selected deletes the fill (`delete` in Build).
+            C::DeleteSingleSegment | C::DeleteSegment if self.selected_fill.is_some() => {
+                let index = self.selected_fill.unwrap_or_default();
+                edit(self, documents, session, "removePolygon", &[Value::Num(index as f64)])?;
+            }
             C::DeleteSingleSegment if branch => return self.run(C::DeleteSegment, false, documents, session),
+            // Several parts selected together go together (`delete-single-segment` with more than one selected).
+            C::DeleteSingleSegment if selected_ids.len() > 1 => { need_joint()?; edit(self, documents, session, "deleteSegment", &[object(&[("handleIds", Value::array(selected_ids.clone())), ("branch", Value::Bool(false))])])?; }
             C::DeleteSingleSegment => { need_joint()?; edit(self, documents, session, "deleteSingleSegment", &[])?; }
-            C::DeleteSegment => { need_joint()?; edit(self, documents, session, "deleteSegment", &[object(&[("branch", Value::Bool(true))])])?; }
+            C::DeleteSegment => {
+                need_joint()?;
+                let mut options = vec![("branch", Value::Bool(true))];
+                if !selected_ids.is_empty() { options.push(("handleIds", Value::array(selected_ids.clone()))); }
+                edit(self, documents, session, "deleteSegment", &[object(&options)])?;
+            }
             C::MirrorSegment | C::MirrorSegmentVertical | C::MirrorBranch | C::MirrorBranchVertical => {
                 need_joint()?;
                 let axis = Value::str(if matches!(id, C::MirrorSegmentVertical | C::MirrorBranchVertical) { "vertical" } else { "horizontal" });
@@ -924,6 +937,20 @@ impl Builder {
                         if let Some(Gesture::Rig { .. }) = &self.gesture { self.preview_snap(snap); }
                         outcome.picture = Picture::Session;
                     }
+                    Some(Gesture::Bend { begun, start }) => {
+                        let travelled = ((at[0] - start[0]).powi(2) + (at[1] - start[1]).powi(2)).sqrt() >= shown.radius(4.0);
+                        if !*begun && travelled {
+                            self.call(documents, "beginDrag", &[Value::str("Pose joint")], session)?;
+                            if let Some(Gesture::Bend { begun, .. }) = &mut self.gesture { *begun = true; }
+                        }
+                        if matches!(self.gesture, Some(Gesture::Bend { begun: true, .. })) {
+                            let zoom = if shown.zoom > 0.0 { shown.zoom } else { 1.0 };
+                            let stretch = modifiers.contains(Modifiers::CTRL) || modifiers.contains(Modifiers::META);
+                            let options = object(&[("stretch", Value::Bool(stretch)), ("isolate", Value::Bool(false)), ("snapTolerance", Value::Num(6.0 / zoom)), ("pixel", Value::Num(1.0 / zoom))]);
+                            self.call(documents, "bendJoint", &[Value::Num(at[0]), Value::Num(at[1]), options], session)?;
+                            outcome.picture = Picture::Session;
+                        }
+                    }
                     None => {
                         if let Some(chain) = &mut self.chain {
                             let last = *chain.points.last().expect("a chain has its start");
@@ -968,9 +995,12 @@ impl Builder {
         match self.tool {
             Tool::Rig => {
                 let Some(uid) = uid else { return Ok(()) };
-                // A joint under the press, else the part whose body is under it.
+                // A joint under the press, else the part whose body is under it, else the fill under it.
                 let hit = shown.nearest(at, shown.radius(shown.reach), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown));
-                let Some(joint) = hit else { return Ok(()) };
+                let Some(joint) = hit else {
+                    if let Some(fill) = self.fill_at(documents, at) { self.choose_fill(fill, documents, session)?; }
+                    return Ok(());
+                };
                 self.selected_fill = None;
                 let toggle = modifiers.contains(Modifiers::SHIFT);
                 if toggle {
@@ -1006,9 +1036,14 @@ impl Builder {
                 }
             }
             Tool::Polygon => {
+                // Shift (the dock's Add on a phone): the paint bucket.
+                if modifiers.contains(Modifiers::SHIFT) && uid.is_some() { return self.bucket(at, documents, session, outcome); }
                 let hit = uid.and(shown.nearest(at, shown.radius(shown.reach.max(10.0)), false));
                 let Some(hit) = hit else {
-                    if self.polygon.is_none() { return Err(Msg::new("app.chooseAFigureJointToBeginAPolygon")); }
+                    if self.polygon.is_none() {
+                        if uid.is_some() { return self.polygon_miss(at, documents, session, outcome); }
+                        return Err(Msg::new("app.chooseAFigureJointToBeginAPolygon"));
+                    }
                     return Ok(());
                 };
                 let id = if hit.joint < 0 { 0.0 } else { self.segment_id(documents, hit.joint as usize) };
@@ -1025,6 +1060,43 @@ impl Builder {
             Tool::Select | Tool::Hand => {}
         }
         Ok(())
+    }
+
+    /// What a long press (or a right press) in Build landed on, selected as Build's menu selects it (`showContextMenu`): a
+    /// joint or a part is selected (one of several parts selected together keeps them), a fill under it is selected, else
+    /// it is the canvas. Joints first, then parts, then fills, as a press picks.
+    pub fn menu_target(&mut self, at: [f64; 2], shown: &Shown, documents: &mut Documents, session: &mut answers::Session) -> Result<crate::actions::Pressed, Msg> {
+        use crate::actions::Pressed;
+        self.dirty();
+        let Some(uid) = shown.uid.filter(|uid| Some(*uid) == self.bound_uid()) else { return Ok(Pressed::Empty) };
+        let joint = shown.nearest(at, shown.radius(shown.reach), true).map(|joint| (joint.joint as usize, true)).or_else(|| self.part_at(at, shown).map(|part| (part, false)));
+        if let Some((joint, on_joint)) = joint {
+            let ids: Vec<f64> = documents.active().map(|document| document.selected_segment_ids().iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+            if ids.len() > 1 && ids.contains(&self.segment_id(documents, joint)) { return Ok(Pressed::Several); }
+            self.selected_fill = None;
+            self.call(documents, "select", &[Value::Num(f64::from(uid)), Value::Num(joint as f64), object(&[])], session)?;
+            let joint = joint as i32;
+            return Ok(if on_joint { Pressed::Joint { uid, joint } } else { Pressed::Part { uid, joint } });
+        }
+        if let Some(index) = self.fill_at(documents, at) {
+            self.choose_fill(index, documents, session)?;
+            return Ok(Pressed::Fill { uid, index });
+        }
+        Ok(Pressed::Empty)
+    }
+
+    /// A right press (the dock's Bend on a phone) with Edit joints: the joint or part under it bends once the pointer travels
+    /// 4 points (`maybe-bend`, `bendJoint`), one history entry for the drag.
+    pub fn press_bend(&mut self, at: [f64; 2], shown: &Shown, documents: &mut Documents, session: &mut answers::Session) -> Result<Outcome, Msg> {
+        let outcome = Outcome::default();
+        if self.bound.is_none() || self.tool != Tool::Rig || self.gesture.is_some() || self.pick.is_some() || !at.iter().all(|v| v.is_finite()) { return Ok(outcome); }
+        let Some(uid) = shown.uid.filter(|uid| Some(*uid) == self.bound_uid()) else { return Ok(outcome) };
+        let Some(joint) = shown.nearest(at, shown.radius(shown.reach), true).map(|joint| joint.joint as usize).or_else(|| self.part_at(at, shown)) else { return Ok(outcome) };
+        self.selected_fill = None;
+        self.call(documents, "select", &[Value::Num(f64::from(uid)), Value::Num(joint as f64), object(&[])], session)?;
+        self.gesture = Some(Gesture::Bend { begun: false, start: at });
+        self.dirty();
+        Ok(outcome)
     }
 
     /// The part whose drawn line passes within 6 screen pixels of `at` (its end joint is what a drag moves).
@@ -1079,7 +1151,7 @@ impl Builder {
                     outcome.edited = true;
                 }
             }
-            Some(Gesture::Rig { begun, .. }) => {
+            Some(Gesture::Rig { begun, .. } | Gesture::Bend { begun, .. }) => {
                 if begun {
                     outcome.picture = Picture::Release;
                     self.call(documents, "commitDrag", &[], session)?;
@@ -1093,7 +1165,7 @@ impl Builder {
 
     /// The press ended without a release, or a call failed: the drag is undone.
     pub fn abort(&mut self, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) {
-        if let Some(Gesture::Rig { begun: true, .. }) = self.gesture.take() {
+        if let Some(Gesture::Rig { begun: true, .. } | Gesture::Bend { begun: true, .. }) = self.gesture.take() {
             let _ = self.call(documents, "cancelDrag", &[], session);
             outcome.picture = Picture::Drop;
         }
@@ -1260,7 +1332,7 @@ impl Builder {
                 preview.stroke = Some(self.stroke(documents));
                 preview.snapped = *snapped;
             }
-            Some(Gesture::Rig { .. }) | None => {}
+            Some(Gesture::Rig { .. } | Gesture::Bend { .. }) | None => {}
         }
         if let Some(chain) = &self.chain {
             preview.path = chain.points.clone();

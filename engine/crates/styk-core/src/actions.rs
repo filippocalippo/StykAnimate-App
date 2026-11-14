@@ -3,6 +3,9 @@
 //! A front end composes its own menu or sheet from it, without knowing the rules (`docs/native/stage.md`, "What applies
 //! here"). The commands are those of today's canvas menu (`src/canvas-context-menu.mjs`), its submenus flattened; its
 //! layout is the desktop's and is not part of the fact.
+//!
+//! In Build the lists are Build's own (`src/builder-context-menu.mjs`): a part, several parts selected together, a fill,
+//! empty canvas, in the order and with the words of Build's menu, its submenus flattened.
 
 #[cfg(feature = "engine")]
 use crate::app::Core;
@@ -21,8 +24,10 @@ pub enum Pressed {
     Joint { uid: u32, joint: i32 },
     /// A part's line (it poses the joint it ends in).
     Part { uid: u32, joint: i32 },
-    /// One of several selected figures.
+    /// One of several selected figures (in Build: one of several parts selected together).
     Several,
+    /// A fill of the figure being built (Build), by its index among the figure's fills.
+    Fill { uid: u32, index: u32 },
 }
 
 /// One command that applies.
@@ -56,12 +61,107 @@ const JOINT: &[C] = &[C::DisconnectSegment, C::SegmentValues];
 #[cfg(feature = "engine")]
 const EMPTY: &[C] = &[C::Paste, C::PasteInPlace, C::PasteInstance, C::PasteUnique, C::SelectAll, C::SceneSettings, C::ZoomReset];
 
+/// Build's menu for a part (`builderContextItems`'s `joint` rows, its Arrange, Branch and Rig submenus flattened, in the
+/// menu's order), each with the menu's own label. Rows that run no registry command (Select branch, the chain tool, the
+/// timeline) are not here.
+#[cfg(feature = "engine")]
+const BUILD_PART: &[(C, &str)] = &[
+    (C::SplitSegment, "builderContextMenu.split"),
+    (C::DuplicateSegment, "builderContextMenu.duplicate"),
+    (C::MirrorSegment, "builderContextMenu.flipHorizontally"),
+    (C::MirrorSegmentVertical, "builderContextMenu.flipVertically"),
+    (C::SegmentValues, "builderContextMenu.exactValues"),
+    (C::CopyBuilderAppearance, "builderContextMenu.copyAppearance"),
+    (C::PasteBuilderAppearance, "builderContextMenu.pasteAppearance"),
+    (C::SegmentOrderFront, "builderContextMenu.bringToFront"),
+    (C::SegmentOrderUp, "builderContextMenu.bringForward"),
+    (C::SegmentOrderDown, "builderContextMenu.sendBackward"),
+    (C::SegmentOrderBack, "builderContextMenu.sendToBack"),
+    (C::DuplicateBranch, "builderContextMenu.duplicateBranch"),
+    (C::MirrorBranch, "builderContextMenu.flipBranchHorizontally"),
+    (C::MirrorBranchVertical, "builderContextMenu.flipBranchVertically"),
+    (C::DeleteSegment, "builderContextMenu.deleteBranch"),
+    (C::RigConnect, "builderContextMenu.connectToAnotherJoint"),
+    (C::RigWeighted, "builderContextMenu.addWeightedJoint"),
+    (C::RigTest, "builderContextMenu.testRig"),
+    (C::OriginSegment, "builderContextMenu.setAsOrigin"),
+    (C::UnsplitSegment, "builderContextMenu.removeJointKeepEnds"),
+    (C::DeleteSingleSegment, "builderContextMenu.deletePart"),
+];
+/// Build's menu for several parts selected together: what acts on all of them (and Connect, which links two).
+#[cfg(feature = "engine")]
+const BUILD_SEVERAL: &[(C, &str)] = &[
+    (C::CopyBuilderAppearance, "builderContextMenu.copyAppearance"),
+    (C::PasteBuilderAppearance, "builderContextMenu.pasteAppearance"),
+    (C::RigConnect, "builderContextMenu.connectToAnotherJoint"),
+    (C::DeleteSingleSegment, "builderContextMenu.deletePart"),
+];
+/// Build's menu for a fill (`builderContextItems`'s `polygon` rows): Build's order and Delete act on the selected fill.
+#[cfg(feature = "engine")]
+const BUILD_FILL: &[(C, &str)] = &[
+    (C::SegmentOrderFront, "builderContextMenu.bringFillToFront"),
+    (C::SegmentOrderBack, "builderContextMenu.sendFillToBack"),
+    (C::DeleteSingleSegment, "builderContextMenu.deleteFill"),
+];
+/// Build's menu on empty canvas: the drawing tools, the fits and the view switches.
+#[cfg(feature = "engine")]
+const BUILD_CANVAS: &[(C, &str)] = &[
+    (C::ToolLine, "builderContextMenu.line"),
+    (C::ToolCircle, "builderContextMenu.circle"),
+    (C::ToolPolygon, "builderContextMenu.fillShape"),
+    (C::ToolRig, "builderContextMenu.editJoints"),
+    (C::ZoomSelection, "builderContextMenu.fitFigure"),
+    (C::ZoomReset, "builderContextMenu.fitCanvas"),
+    (C::BuilderStaticHandles, "builderContextMenu.staticHandles"),
+    (C::BuilderHighlight, "builderContextMenu.highlightPart"),
+    (C::ToggleIsolate, "builderContextMenu.isolateJoint"),
+    (C::BuilderCanvasColor, "builderContextMenu.constructionBackground"),
+];
+
 #[cfg(feature = "engine")]
 impl Core {
-    /// The commands that apply to `pressed` now, in the registry's order (see the module).
+    /// Build's commands for `pressed` (`builderContextItems`), in its menu's order. With Whole branch on, a part's rows are
+    /// its branch's (Split branch parts, Duplicate branch, the branch flips, Paste appearance to branch).
+    fn build_actions(&self, pressed: Pressed) -> Vec<Action> {
+        let gates = self.gates();
+        let model = self.builder.model();
+        let started = model.mode.is_some() && !model.tree.rows.is_empty();
+        let branch = model.aids.branch;
+        let rows: Vec<(C, &'static str)> = match pressed {
+            Pressed::Joint { .. } | Pressed::Part { .. } => BUILD_PART.iter().map(|&(id, label)| match (id, branch) {
+                (C::SplitSegment, true) => (id, "builderContextMenu.splitBranchParts"),
+                (C::DuplicateSegment, true) => (C::DuplicateBranch, "builderContextMenu.duplicateBranch"),
+                (C::MirrorSegment, true) => (C::MirrorBranch, "builderContextMenu.flipHorizontally"),
+                (C::MirrorSegmentVertical, true) => (C::MirrorBranchVertical, "builderContextMenu.flipVertically"),
+                (C::PasteBuilderAppearance, true) => (id, "builderContextMenu.pasteAppearanceToBranch"),
+                _ => (id, label),
+            }).collect(),
+            Pressed::Several => BUILD_SEVERAL.to_vec(),
+            Pressed::Fill { .. } => BUILD_FILL.to_vec(),
+            Pressed::Empty | Pressed::Figure { .. } => BUILD_CANVAS.to_vec(),
+        };
+        let mut seen = Vec::new();
+        rows.into_iter().filter(|(id, _)| { let first = !seen.contains(id); seen.push(*id); first }).map(|(id, label)| {
+            let info = id.info();
+            let mut enabled = info.availability(&gates, crate::app::routes::answered(id)).disabled.is_none();
+            match (pressed, id) {
+                // A fill's rows act on the selected fill, whatever joint is selected.
+                (Pressed::Fill { .. }, _) => enabled = true,
+                (_, C::PasteBuilderAppearance) => enabled &= model.can_paste,
+                (Pressed::Several, C::RigConnect) => enabled = model.selected_parts.len() == 2,
+                (Pressed::Several, _) => enabled = true,
+                (_, C::ToolPolygon | C::ToolRig | C::ZoomSelection) => enabled &= started,
+                _ => {}
+            }
+            Action { id, label, icon: info.icon, enabled }
+        }).collect()
+    }
+
+    /// The commands that apply to `pressed` now, in the registry's order (see the module); in Build, Build's.
     pub fn actions_for(&self, pressed: Pressed) -> Vec<Action> {
+        if self.builder.active() { return self.build_actions(pressed); }
         let mut ids: Vec<C> = match pressed {
-            Pressed::Empty => EMPTY.to_vec(),
+            Pressed::Empty | Pressed::Fill { .. } => EMPTY.to_vec(),
             Pressed::Figure { .. } | Pressed::Several => FIGURE.to_vec(),
             Pressed::Joint { .. } | Pressed::Part { .. } => FIGURE.iter().chain(JOINT).copied().collect(),
         };

@@ -1295,8 +1295,12 @@ impl Core {
             if tools.dragging() { return Vec::new(); }
             tools.set_tool(tool);
         }
-        // Animate's canvas menu and its double click into a movieclip are not Build's or a paint tool's (today Build has a
-        // menu of its own, and a paint tool takes no right press): there they do nothing.
+        // Build has a menu of its own: what applies to the joint, part or fill under the press (`crate::actions`).
+        if let crate::stage::Event::ContextMenu { point, window } = event && self.builder.active() && !self.builder.testing() {
+            return self.build_menu(point, window);
+        }
+        // Animate's canvas menu and its double click into a movieclip are not Build's or a paint tool's (a paint tool takes no
+        // right press): there they do nothing.
         if matches!(event, crate::stage::Event::ContextMenu { .. } | crate::stage::Event::DoubleClick { .. }) && (self.builder.active() || self.painting()) {
             return Vec::new();
         }
@@ -1509,6 +1513,12 @@ impl Core {
             PointerPhase::Up => crate::builder::Phase::Up,
             PointerPhase::Cancel => crate::builder::Phase::Cancel,
         };
+        // A right press (the dock's Bend under a finger) bends with Edit joints; the other buttons do nothing in Build.
+        if pointer.phase == PointerPhase::Down && pointer.button == crate::stage::input::Button::Right && !self.builder.testing() {
+            let result = self.builder.press_bend(to_document(pointer.point), &shown, &mut self.documents, &mut self.session);
+            self.build_outcome(result, effects);
+            return;
+        }
         if pointer.phase == PointerPhase::Down && pointer.button != crate::stage::input::Button::Left { return; }
         // The Test rig poses its copy: 14 stage points reach a joint (a finger's reach when that is wider), Ctrl stretches.
         if self.builder.testing() {
@@ -1520,6 +1530,33 @@ impl Core {
         }
         let result = self.builder.pointer(phase, to_document(pointer.point), pointer.modifiers, &shown, &mut self.documents, &mut self.session);
         self.build_outcome(result, effects);
+    }
+
+    /// A long press (or a right press) in Build: the joint, part or fill under it is selected and what applies to it becomes
+    /// the stage's actions ([`Core::stage_actions`]), Build's lists (`crate::actions`). Answered on the turn of the press from
+    /// the bound instance's handles on show, as Build's presses are.
+    fn build_menu(&mut self, point: [f64; 2], window: [f64; 2]) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if !self.finish_panels(&mut effects) || self.documents.active().is_some_and(|document| document.view().is_err()) {
+            effects.extend(self.defer(Command::Stage(crate::stage::Event::ContextMenu { point, window })));
+            return effects;
+        }
+        let Some(stage) = self.stage() else { return effects };
+        let (Some(view), Some(canvas)) = (stage.view(), stage.canvas()) else { return effects };
+        let uid = self.builder.bound_uid();
+        let joints = stage.marks().into_iter().filter(|mark| Some(mark.uid) == uid)
+            .map(|mark| crate::builder::Joint { joint: mark.joint, at: view.stage_to_document([f64::from(mark.at[0]), f64::from(mark.at[1])], canvas, None) }).collect();
+        let shown = crate::builder::Shown { uid, joints, zoom: view.zoom, reach: crate::stage::input::PointerKind::Finger.reach() };
+        let at = view.stage_to_document(point, canvas, None);
+        match self.builder.menu_target(at, &shown, &mut self.documents, &mut self.session) {
+            Ok(pressed) => {
+                let actions = self.actions_for(pressed);
+                self.touch.actions = Some(crate::actions::Actions { at: window, pressed, actions });
+            }
+            Err(message) => effects.push(warn(message)),
+        }
+        effects.push(Effect::RequestFrame);
+        effects
     }
 
     /// A rig command (`rig-*`, the rig route's): Build's, while Build is active.

@@ -817,3 +817,275 @@ impl ConstructionIndex {
         result
     }
 }
+
+// ---- Build's fills (`src/builder-fill.mjs`) ----------------------------------------------------------------------------
+//
+// Geometry-keyed face discovery: no document change and no raster flood buffer. What the paint bucket fills is the smallest
+// closed region of a figure's outline under the press, found on the edges of its drawn lines; what a press on a fill picks is
+// the topmost filled polygon under it. The arithmetic and the order of every step are those of `builder-fill.mjs` (V8's
+// `atan2` and `hypot` through `styk-math`, stable sorts), so the joints a region names come in the same order and a fill made
+// from them is the same record.
+
+/// One edge of a figure's outline as the paint bucket reads it (a row of the interface's geometry): where it starts and
+/// ends, the points it is drawn through (its two ends for a straight line), and the handles it joins: its parent's and its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FillEdge {
+    pub start: [f64; 2],
+    pub end: [f64; 2],
+    pub points: Vec<[f64; 2]>,
+    pub start_id: u32,
+    pub end_id: u32,
+}
+
+/// A closed region of an outline: the handles around it in order, the points of its boundary and its area.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FillRegion {
+    pub ids: Vec<u32>,
+    pub points: Vec<[f64; 2]>,
+    pub area: f64,
+}
+
+/// A filled polygon of a figure as drawn: its index among the figure's fills, its outline, its depth, its alpha and whether
+/// it is turned away from the view.
+#[derive(Clone, Copy, Debug)]
+pub struct FillShape<'a> {
+    pub index: u32,
+    pub points: &'a [[f64; 2]],
+    pub z: f64,
+    pub alpha: f64,
+    pub culled: bool,
+}
+
+/// The measured primitives of the object at `slot` in the interface geometry's order (`interface::pack_groups_with`).
+fn object_items(scene: &Scene, slot: usize) -> Vec<&crate::geometry::Item> {
+    if scene.spanned() {
+        scene.measured_of(slot).map(|items| items.iter().collect()).unwrap_or_default()
+    } else {
+        scene.measured_items().filter(|item| item.slot as usize == slot).collect()
+    }
+}
+
+/// The rows of the interface's geometry for `slot`: its drawn segments in the order of their place in the figure.
+fn object_rows(scene: &Scene, slot: usize) -> Vec<&crate::geometry::Item> {
+    let mut rows: Vec<&crate::geometry::Item> =
+        object_items(scene, slot).into_iter().filter(|item| !matches!(item.kind, crate::geometry::ItemKind::Poly | crate::geometry::ItemKind::Mesh)).collect();
+    rows.sort_by_key(|item| item.index);
+    rows
+}
+
+/// The edges the paint bucket reads of the figure at `slot`: its visible lines (round or square, `primitive_code` 0 or 6) as
+/// drawn, curves through their points.
+pub fn fill_edges(scene: &Scene, slot: usize) -> Vec<FillEdge> {
+    let Some(figure) = scene.figure_for(slot) else { return Vec::new() };
+    object_rows(scene, slot)
+        .into_iter()
+        .filter_map(|item| {
+            let segment = figure.segments.get(item.index as usize)?;
+            if !segment.visible || !matches!(segment.prim, crate::doc::Prim::Line | crate::doc::Prim::SquareLine) {
+                return None;
+            }
+            let points = scene.points_of(item);
+            let points = if points.is_empty() { vec![item.start, item.end] } else { points.to_vec() };
+            Some(FillEdge { start: item.start, end: item.end, points, start_id: segment.parent, end_id: segment.id })
+        })
+        .collect()
+}
+
+/// The colour of the row at `position` of the figure's geometry (`g.segments[position].rgb`): what a bucket fill takes from
+/// the selected joint.
+pub fn row_rgb(scene: &Scene, slot: usize, position: usize) -> Option<[u8; 3]> {
+    object_rows(scene, slot).get(position).map(|item| item.rgb)
+}
+
+/// The filled polygons of the figure at `slot` as drawn, in its painter order.
+pub fn fill_shapes(scene: &Scene, slot: usize) -> Vec<FillShape<'_>> {
+    object_items(scene, slot)
+        .into_iter()
+        .filter(|item| item.kind == crate::geometry::ItemKind::Poly)
+        .map(|item| FillShape { index: item.index, points: scene.points_of(item), z: item.z, alpha: item.alpha, culled: item.flags & crate::geometry::ITEM_CULLED != 0 })
+        .collect()
+}
+
+/// `pointInFill`: the even-odd rule.
+pub fn point_in_fill(points: &[[f64; 2]], point: [f64; 2]) -> bool {
+    let mut inside = false;
+    let n = points.len();
+    let mut j = n.wrapping_sub(1);
+    for i in 0..n {
+        let (a, b) = (points[i], points[j]);
+        if (a[1] > point[1]) != (b[1] > point[1]) && point[0] < (b[0] - a[0]) * (point[1] - a[1]) / (b[1] - a[1]) + a[0] {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// `pickFigureFill`: the topmost fill under `point` (the last of equal depth), one that is drawn and not transparent.
+pub fn pick_fill(shapes: &[FillShape<'_>], point: [f64; 2]) -> Option<u32> {
+    let mut best: Option<&FillShape<'_>> = None;
+    for shape in shapes {
+        if !shape.culled && shape.alpha > 0.0 && point_in_fill(shape.points, point) && best.is_none_or(|best| shape.z >= best.z) {
+            best = Some(shape);
+        }
+    }
+    best.map(|shape| shape.index)
+}
+
+/// `Math.round`: the nearest integer, a half rounded up.
+fn js_round(value: f64) -> f64 {
+    let floor = value.floor();
+    if value - floor >= 0.5 { floor + 1.0 } else { floor }
+}
+
+/// The order of two numbers as `(a, b) => a - b` gives it to a stable sort (`NaN` reads as equal).
+fn ascending(a: f64, b: f64) -> std::cmp::Ordering {
+    (a - b).partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// `enclosedRegions`: the closed regions of an outline, smallest first. Ends closer than a thousandth meet; strokes that end
+/// in the open bound nothing and are left out; each face of the rest, walked keeping it on the left, is a region when it goes
+/// round at least three distinct handles and encloses an area.
+pub fn enclosed_regions(edges: &[FillEdge]) -> Vec<FillRegion> {
+    const EPSILON: f64 = 0.001;
+    struct Vertex {
+        point: [f64; 2],
+        out: Vec<usize>,
+    }
+    struct HalfEdge {
+        to: usize,
+        start_id: u32,
+        end_id: u32,
+        points: Vec<[f64; 2]>,
+        twin: usize,
+        removed: bool,
+        order: usize,
+        angle: f64,
+        next: Option<usize>,
+    }
+    let mut vertices: Vec<Vertex> = Vec::new();
+    let mut cells: std::collections::HashMap<(i64, i64), usize> = std::collections::HashMap::new();
+    let mut vertex = |point: [f64; 2], vertices: &mut Vec<Vertex>| -> usize {
+        let (x, y) = (js_round(point[0] / EPSILON) as i64, js_round(point[1] / EPSILON) as i64);
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if let Some(&v) = cells.get(&(x + dx, y + dy))
+                    && styk_math::hypot(vertices[v].point[0] - point[0], vertices[v].point[1] - point[1]) <= EPSILON
+                {
+                    return v;
+                }
+            }
+        }
+        vertices.push(Vertex { point, out: Vec::new() });
+        cells.insert((x, y), vertices.len() - 1);
+        vertices.len() - 1
+    };
+    let mut halves: Vec<HalfEdge> = Vec::new();
+    for edge in edges {
+        let from = vertex(edge.start, &mut vertices);
+        let to = vertex(edge.end, &mut vertices);
+        if from == to {
+            continue;
+        }
+        let (a, b) = (halves.len(), halves.len() + 1);
+        let mut reversed = edge.points.clone();
+        reversed.reverse();
+        halves.push(HalfEdge { to, start_id: edge.start_id, end_id: edge.end_id, points: edge.points.clone(), twin: b, removed: false, order: 0, angle: 0.0, next: None });
+        halves.push(HalfEdge { to: from, start_id: edge.end_id, end_id: edge.start_id, points: reversed, twin: a, removed: false, order: 0, angle: 0.0, next: None });
+        vertices[from].out.push(a);
+        vertices[to].out.push(b);
+    }
+    // Strokes that end in the open bound no fillable area.
+    let mut leaves: Vec<usize> = (0..vertices.len()).filter(|&v| vertices[v].out.len() < 2).collect();
+    let mut i = 0;
+    while i < leaves.len() {
+        let out = vertices[leaves[i]].out.clone();
+        for edge in out {
+            if halves[edge].removed {
+                continue;
+            }
+            halves[edge].removed = true;
+            let twin = halves[edge].twin;
+            halves[twin].removed = true;
+            let v = halves[edge].to;
+            let kept: Vec<usize> = vertices[v].out.iter().copied().filter(|&e| !halves[e].removed).collect();
+            vertices[v].out = kept;
+            if vertices[v].out.len() == 1 {
+                leaves.push(v);
+            }
+        }
+        i += 1;
+    }
+    for e in 0..halves.len() {
+        let p = halves[e].points[0];
+        let q = halves[e].points.get(1).copied().unwrap_or(vertices[halves[e].to].point);
+        halves[e].angle = styk_math::atan2(q[1] - p[1], q[0] - p[0]);
+    }
+    for vertex in &mut vertices {
+        let mut out: Vec<usize> = vertex.out.iter().copied().filter(|&e| !halves[e].removed).collect();
+        out.sort_by(|&a, &b| ascending(halves[a].angle, halves[b].angle));
+        for (order, &e) in out.iter().enumerate() {
+            halves[e].order = order;
+        }
+        vertex.out = out;
+    }
+    for e in 0..halves.len() {
+        if halves[e].removed {
+            continue;
+        }
+        let out = &vertices[halves[e].to].out;
+        if out.is_empty() {
+            continue;
+        }
+        let twin_order = halves[halves[e].twin].order;
+        halves[e].next = Some(out[(twin_order + out.len() - 1) % out.len()]);
+    }
+    let mut visited = vec![false; halves.len()];
+    let mut regions = Vec::new();
+    for start in 0..halves.len() {
+        if halves[start].removed || visited[start] {
+            continue;
+        }
+        let (mut ids, mut points): (Vec<u32>, Vec<[f64; 2]>) = (Vec::new(), Vec::new());
+        let mut edge = Some(start);
+        while let Some(e) = edge.filter(|&e| !visited[e]) {
+            visited[e] = true;
+            for id in [halves[e].start_id, halves[e].end_id] {
+                if ids.last() != Some(&id) {
+                    ids.push(id);
+                }
+            }
+            let drawn = &halves[e].points;
+            points.extend_from_slice(&drawn[..drawn.len().saturating_sub(1)]);
+            edge = halves[e].next;
+        }
+        if edge != Some(start) {
+            continue;
+        }
+        if ids.first() == ids.last() {
+            ids.pop();
+        }
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        if ids.len() < 3 || unique.len() != ids.len() {
+            continue;
+        }
+        let mut area = 0.0;
+        for i in 0..points.len() {
+            let (a, b) = (points[i], points[(i + 1) % points.len()]);
+            area += a[0] * b[1] - b[0] * a[1];
+        }
+        if area <= EPSILON {
+            continue;
+        }
+        regions.push(FillRegion { ids, points, area: area / 2.0 });
+    }
+    regions.sort_by(|a, b| ascending(a.area, b.area));
+    regions
+}
+
+/// `bucketRegion`: the smallest closed region under `point`.
+pub fn bucket_region(regions: &[FillRegion], point: [f64; 2]) -> Option<&FillRegion> {
+    regions.iter().find(|region| point_in_fill(&region.points, point))
+}

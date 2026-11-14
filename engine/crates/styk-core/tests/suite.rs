@@ -4,6 +4,7 @@
 mod audio_goldens;
 mod audio_nonblocking;
 mod audio_transport;
+mod build_fill;
 mod color_picker;
 mod command_owners;
 mod command_queue_order;
