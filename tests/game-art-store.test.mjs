@@ -1,4 +1,4 @@
-// The desktop game art store (desktop/game-art-store.cjs, docs/GAME-ART-desktop.md): packs are written into staging
+// The desktop game art store (desktop/game-art-store.cjs, docs/GAME-ART.md, "Desktop"): packs are written into staging
 // and appear only when finished, the limits refuse with a message key, the order is kept, removal deletes, and no
 // name the page gives can reach outside the store. Everything here is made by the test: no game file is involved.
 import test from 'node:test';

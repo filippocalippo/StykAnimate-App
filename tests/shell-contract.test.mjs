@@ -10,6 +10,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
+import {WEB_CONNECT_SRC, markWebPolicy} from '../scripts/build-web.mjs';
+import {WEB_HOSTS} from '../src/game-art/web-download.mjs';
 import {actionKeys, parseHtml, readActionSources} from './helpers/source-scan.mjs';
 
 export const SHELL_CONTRACT = Object.freeze({
@@ -104,7 +106,8 @@ export const SHELL_CONTRACT = Object.freeze({
   timelineModes: ['simple', 'advanced'],
   // Static accessible names that tests query with getByRole.
   accessibleNames: ['Onion skin settings', 'Audio', 'Timeline zoom', 'Undo', 'Redo', 'Play'],
-  // Changing the policy is a security review, never a side effect of a redesign.
+  // Changing the policy is a security review, never a side effect of a redesign. This is the desktop window's and the
+  // development page's; the browser build widens connect-src for game art and nothing else (webCsp below).
   csp: "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob: data:; object-src 'none'",
 });
 
@@ -308,6 +311,17 @@ test('Structural hooks that modules dereference without null checks are intact',
 test('The static accessible names that tests query still exist', () => {
   const labels = new Set(values('aria-label'));
   for (const name of SHELL_CONTRACT.accessibleNames) assert.ok(labels.has(name), `aria-label="${name}"`);
+});
+
+test('The browser build allows exactly the game art download hosts, in its page and its headers', () => {
+  const webCsp = SHELL_CONTRACT.csp.replace("connect-src 'self';", "connect-src 'self' https://piston-meta.mojang.com https://piston-data.mojang.com;");
+  assert.notEqual(webCsp, SHELL_CONTRACT.csp);
+  assert.equal(WEB_CONNECT_SRC, `connect-src 'self' ${Object.values(WEB_HOSTS).map(host => `https://${host}`).join(' ')}`, 'the hosts the browser downloads from');
+  const built = parseHtml(markWebPolicy(html)).all.filter(element => element.tag === 'meta' && element.attrs['http-equiv']?.toLowerCase() === 'content-security-policy');
+  assert.equal(built.length, 1);
+  assert.equal(built[0].attrs.content, webCsp);
+  const header = /^\s*Content-Security-Policy:\s*(.+)$/m.exec(readFileSync(new URL('../web/_headers', import.meta.url), 'utf8'))?.[1];
+  assert.equal(header, `${webCsp}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`);
 });
 
 test('The content security policy is unchanged and the markup needs no inline code', () => {

@@ -290,9 +290,15 @@ src/game-art/extract-worker.mjs	platform	-	stays	game art read on the person's m
 src/game-art/extract.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/java-assets.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/pictures.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/platforms.mjs	platform	-	stays	where game art comes from and is kept, on the desktop (the bridge) and in the browser, behind one shape (docs/GAME-ART.md)
+src/game-art/service.mjs	platform	-	stays	the interface's one door to game art: connect, list, merged catalogue, pictures (docs/GAME-ART.md)
+src/game-art/sha256.mjs	platform	-	stays	SHA-256 of a large game-art source read in slices in the worker (docs/GAME-ART.md)
 src/game-art/sources.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/sprites.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/tga.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
+src/game-art/web-download-worker.mjs	platform	-	stays	the browser's download of the game, verified, in a worker (docs/GAME-ART.md)
+src/game-art/web-download.mjs	platform	-	stays	the browser's download of the game, verified, in a worker (docs/GAME-ART.md)
+src/game-art/web-store.mjs	platform	-	stays	the browser's game-art store on IndexedDB, the desktop store's contract (docs/GAME-ART.md)
 src/gif-options.mjs	engine	styk-export	js	
 src/gif-encode-worker.mjs	engine	styk-export	js	
 src/gif-frames.mjs	engine	styk-export	js	

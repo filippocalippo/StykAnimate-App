@@ -1,10 +1,11 @@
 import {openZip, ZipError} from '../zip-reader.mjs';
-import {CATALOG_VERSION, gameArtError, sortEntries} from './catalog.mjs';
+import {CATALOG_VERSION, DEFAULT_TINTS, gameArtError, sortEntries, validId} from './catalog.mjs';
 import {ArchiveLayers, findRoot} from './sources.mjs';
 import {PictureSet} from './pictures.mjs';
 import {JAVA_MARKER, describeJava, readJavaAssets} from './java-assets.mjs';
 import {BEDROCK_MARKERS, describeBedrock, readBedrockPack} from './bedrock-pack.mjs';
 import {buildAtlas} from './atlas.mjs';
+import {blobSha256, sha256Hex} from './sha256.mjs';
 
 /** One extraction job: an archive a person owns in, the catalogue and its pictures out (docs/GAME-ART.md). Pure
  * apart from the picture decoder it is given, so the worker runs it with the browser's decoder and the unit tests
@@ -24,6 +25,15 @@ export const EXTRACT_LIMITS = Object.freeze({
 const WHOLE_READ_BYTES = 64 * 1024 * 1024;
 const TOO_LARGE = new Set(['ZIP_SIZE', 'ZIP_COUNT', 'ZIP_ENTRY_LIMIT', 'ZIP_OUTPUT_LIMIT']);
 
+/**
+ * Where mob shapes join a job (docs/GAME-ART.md, "The service"). A job that expects `shapes` (the mob shapes
+ * archive) calls this reader with the opened archive; it returns `{shapes: [{id, model}], entries?: [Entry]}`, each
+ * shape a JSON-safe box model that the store keeps as `geo/<id>.json`, and may add the pictures its entries name to
+ * `pictures`. The shapes reader (src/game-art/shapes.mjs) is not joined yet: until it is, no shapes are read and
+ * `readsShapes` in extract-client.mjs says so. Tests pass a reader of their own as `context.readShapes`.
+ */
+export const READ_SHAPES = null;
+
 export function extractLimits(budgets = {}) {
   const limits = {...EXTRACT_LIMITS};
   for (const [name, value] of Object.entries(budgets ?? {}))
@@ -31,11 +41,23 @@ export function extractLimits(budgets = {}) {
   return limits;
 }
 
-async function open(source, limits, signal, notThis) {
+// The SHA-256 of a job's source archive, a promise per opened archive: taken where its bytes pass (the whole read),
+// or from slices of a large Blob alongside the job.
+const sourceHashes = new WeakMap();
+
+/** Opens the job's archive; with `hash`, its SHA-256 is taken too (`sourceHashes`). */
+async function open(source, limits, signal, notThis, {hash = false} = {}) {
   try {
-    if (typeof Blob !== 'undefined' && source instanceof Blob && source.size <= Math.min(WHOLE_READ_BYTES, limits.maxSourceBytes)) source = new Uint8Array(await source.arrayBuffer());
-    return await openZip(source, {signal, unsafeNames: 'skip', maxSourceBytes: limits.maxSourceBytes, maxEntries: limits.maxEntries, maxEntryBytes: limits.maxEntryBytes, maxTotalBytes: limits.maxReadBytes});
+    let sha256 = null;
+    if (typeof Blob !== 'undefined' && source instanceof Blob && source.size > limits.maxSourceBytes) throw gameArtError('too-large');
+    if (typeof Blob !== 'undefined' && source instanceof Blob && source.size <= WHOLE_READ_BYTES) source = new Uint8Array(await source.arrayBuffer());
+    if (hash) sha256 = typeof Blob !== 'undefined' && source instanceof Blob ? blobSha256(source, {signal}) : source ? sha256Hex(source) : null;
+    sha256?.catch(() => {});
+    const archive = await openZip(source, {signal, unsafeNames: 'skip', maxSourceBytes: limits.maxSourceBytes, maxEntries: limits.maxEntries, maxEntryBytes: limits.maxEntryBytes, maxTotalBytes: limits.maxReadBytes});
+    if (sha256) sourceHashes.set(archive, sha256);
+    return archive;
   } catch (error) {
+    if (error?.code === 'too-large') throw error;
     if (signal?.aborted) throw gameArtError('cancelled');
     if (error instanceof ZipError) throw gameArtError(TOO_LARGE.has(error.code) ? 'too-large' : notThis);
     throw error;
@@ -48,17 +70,22 @@ async function open(source, limits, signal, notThis) {
  *   game a Java resource pack changes: with it the pack's catalogue lists exactly what the pack changes, under the
  *   game's own keys.
  * @param {{decode: (bytes: Uint8Array, name: string) => Promise<{width, height, data}>, signal?: AbortSignal,
- *   onProgress?: (progress: {phase: string, done: number, total: number}) => void}} context
- * @returns {Promise<{catalogue: object, pictures: Map<string, Uint8Array>}>}
+ *   onProgress?: (progress: {phase: string, done: number, total: number}) => void,
+ *   base?: () => Promise<Blob|Uint8Array|ArrayBuffer|null>, readShapes?: Function}} context `base` is asked for
+ *   the game only when the job has none and its source turns out to be a Java resource pack, so a caller can fetch
+ *   the game lazily (the service reads it again from where it came). `readShapes` replaces `READ_SHAPES`.
+ * @returns {Promise<{catalogue: object, pictures: Map<string, Uint8Array>, shapes: Map<string, object>}>}
+ *   `catalogue.source.sha256` is the SHA-256 of the job's source archive.
  */
-export async function extractGameArt(job, {decode, signal, onProgress = () => {}}) {
+export async function extractGameArt(job, {decode, signal, onProgress = () => {}, base: askBase = null, readShapes = READ_SHAPES}) {
   const expect = job?.expect ?? 'any', what = job?.what ?? {}, limits = extractLimits(job?.budgets);
-  const notThis = expect === 'pack' ? 'not-a-resource-pack' : 'not-a-game-archive';
+  const notThis = {pack: 'not-a-resource-pack', shapes: 'not-a-shapes-archive'}[expect] ?? 'not-a-game-archive';
   const started = performance.now();
   try {
     onProgress({phase: 'reading', done: 0, total: 1});
-    const archive = await open(job?.source, limits, signal, notThis);
+    const archive = await open(job?.source, limits, signal, notThis, {hash: true});
     const pictures = new PictureSet({maxPictures: limits.maxPictures, maxBytes: limits.maxPictureBytes});
+    if (expect === 'shapes') return await extractShapes(archive, {decode, pictures, signal, onProgress, readShapes, started});
     const javaRoot = findRoot(archive, JAVA_MARKER);
     const bedrockRoot = javaRoot === null ? BEDROCK_MARKERS.map(marker => findRoot(archive, marker)).find(root => root !== null) ?? null : null;
     let source, result;
@@ -67,8 +94,10 @@ export async function extractGameArt(job, {decode, signal, onProgress = () => {}
       source = await describeJava(own);
       if ((expect === 'game' && source.kind !== 'game') || (expect === 'pack' && source.kind !== 'pack')) throw gameArtError(notThis);
       let layers = own, changedOnly = false;
-      if (job.base && source.kind === 'pack') {
-        const base = await open(job.base, limits, signal, 'not-a-game-archive'), baseRoot = findRoot(base, JAVA_MARKER);
+      const baseSource = source.kind === 'pack' ? job.base ?? (askBase ? await askBase() : null) : null;
+      signal?.throwIfAborted();
+      if (baseSource) {
+        const base = await open(baseSource, limits, signal, 'not-a-game-archive'), baseRoot = findRoot(base, JAVA_MARKER);
         if (baseRoot === null) throw gameArtError('not-a-game-archive');
         layers = new ArchiveLayers([{archive, root: javaRoot}, {archive: base, root: baseRoot}], {signal});
         changedOnly = true; source.base = (await describeJava(new ArchiveLayers([{archive: base, root: baseRoot}]))).version;
@@ -89,7 +118,7 @@ export async function extractGameArt(job, {decode, signal, onProgress = () => {}
     const count = predicate => entries.filter(predicate).length;
     const catalogue = {
       version: CATALOG_VERSION,
-      source: {...source, bytes: archive.sourceBytes, entries: archive.entries.length},
+      source: {...source, bytes: archive.sourceBytes, entries: archive.entries.length, sha256: await sourceHashes.get(archive)},
       tints,
       counts: {
         block: count(e => e.kind === 'block'), item: count(e => e.kind === 'item'), ui: count(e => e.kind === 'ui'), effect: count(e => e.kind === 'effect'),
@@ -101,10 +130,31 @@ export async function extractGameArt(job, {decode, signal, onProgress = () => {}
       timings: {extract_ms: Math.round(performance.now() - started)},
     };
     onProgress({phase: 'done', done: 1, total: 1});
-    return {catalogue, pictures: pictures.files};
+    return {catalogue, pictures: pictures.files, shapes: new Map()};
   } catch (error) {
     if (signal?.aborted) throw gameArtError('cancelled');
     if (error instanceof ZipError) throw gameArtError(TOO_LARGE.has(error.code) ? 'too-large' : notThis);
     throw error;
   }
+}
+
+/** A job over the mob shapes archive: its shapes through the joined reader, and the entries it lists (docs/GAME-ART.md). */
+async function extractShapes(archive, {decode, pictures, signal, onProgress, readShapes, started}) {
+  if (!readShapes) throw gameArtError('not-a-shapes-archive');
+  onProgress({phase: 'shapes', done: 0, total: 1});
+  const read = await readShapes(archive, {decode, pictures, signal, progress: onProgress});
+  const shapes = new Map();
+  for (const {id, model} of read?.shapes ?? []) if (validId(id) && model && typeof model === 'object' && !shapes.has(id)) shapes.set(id, model);
+  if (!shapes.size) throw gameArtError('not-a-shapes-archive');
+  const entries = sortEntries(read.entries ?? []);
+  const catalogue = {
+    version: CATALOG_VERSION,
+    source: {edition: 'bedrock', kind: 'shapes', bytes: archive.sourceBytes, entries: archive.entries.length, sha256: await sourceHashes.get(archive)},
+    tints: {...DEFAULT_TINTS},
+    counts: {block: 0, item: 0, ui: 0, effect: 0, animated: 0, tinted: 0, approximate: 0, guessed: 0, shapes: shapes.size, entries: entries.length, pictures: pictures.files.size, pictureBytes: pictures.bytes},
+    entries, atlas: null, shapes: [...shapes.keys()].sort(), unplaced: [], skipped: {unsafeNames: archive.skipped}, problems: [],
+    timings: {extract_ms: Math.round(performance.now() - started)},
+  };
+  onProgress({phase: 'done', done: 1, total: 1});
+  return {catalogue, pictures: pictures.files, shapes};
 }

@@ -131,7 +131,7 @@ contextBridge.exposeInMainWorld('stykDesktop', Object.freeze({
   savePublicLibraryAsset: options => ipcRenderer.invoke('styk:public-library-save', options),
   openPublicLibraryPage: id => ipcRenderer.invoke('styk:public-library-page', id),
   takePublicLibraryLink: () => ipcRenderer.invoke('styk:public-library-link'),
-  // Game art (docs/GAME-ART-desktop.md). Versions and packs are named by id, store files by their fixed names; a source
+  // Game art (docs/GAME-ART.md, "Desktop"). Versions and packs are named by id, store files by their fixed names; a source
   // (the installed game, a download, a chosen pack) is read in chunks through the token its begin call returns.
   gameArtStatus: () => ipcRenderer.invoke('styk:game-art-status'),
   findInstalledGame: () => ipcRenderer.invoke('styk:game-art-installed'),
@@ -148,6 +148,7 @@ contextBridge.exposeInMainWorld('stykDesktop', Object.freeze({
   readGameArt: (pack, name) => ipcRenderer.invoke('styk:game-art-read', pack, name),
   setPackOrder: order => ipcRenderer.invoke('styk:game-art-order', order),
   removePack: pack => ipcRenderer.invoke('styk:game-art-remove', pack),
+  revealGameArt: () => ipcRenderer.invoke('styk:game-art-reveal'),
   // The page's listeners for what the main process pushes (menu actions, the launch file) are on.
   pageListening: () => ipcRenderer.invoke('styk:page-listening'),
   onPublicLibraryLink: callback => subscribe('styk:public-library-link', callback),

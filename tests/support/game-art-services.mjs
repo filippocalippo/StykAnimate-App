@@ -34,10 +34,12 @@ const SKIN_HASH = 'a'.repeat(64), SLIM_HASH = 'b'.repeat(64);
 /**
  * Starts the stand-in. `state` can be changed while it runs: `clientMode` ('ok', 'stall' sends half the archive and
  * then nothing, 'drop' sends half and closes the connection once), `githubApi` ('ok' or 'limited'), `shapesRedirect`
- * (where GitHub's download redirects to), `profiles` ('ok' or 'limited').
+ * (where GitHub's download redirects to), `profiles` ('ok' or 'limited'). `client` serves those bytes as the client
+ * archive instead of made-up ones (a test's own archive, to unpack what it downloads). As on the real hosts, a page
+ * may read every answer except GitHub's release download, so a browser test can download from the stand-in too.
  */
-export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize = 200 * 1024 } = {}) {
-  const client = madeBytes(clientSize, 7), shapes = madeBytes(shapesSize, 11), other = madeBytes(clientSize, 13);
+export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize = 200 * 1024, client: clientBytes = null } = {}) {
+  const client = clientBytes ? Buffer.from(clientBytes) : madeBytes(clientSize, 7), shapes = madeBytes(shapesSize, 11), other = madeBytes(client.length, 13);
   const skin = madeSkin(64), slimSkin = madeSkin(64);
   const tag = 'v9.8.7.6', assetName = `bedrock-samples-${tag}-min.zip`;
   const description = (id, bytes, sha1 = sha('sha1', bytes)) => Buffer.from(JSON.stringify({
@@ -74,6 +76,8 @@ export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize
   }
 
   const server = createServer((request, response) => {
+    // As the real hosts: the game's and GitHub's API let a page read them; GitHub's release download does not.
+    if (!/^\/(github\.com|release-assets\.githubusercontent\.com)\//.test(request.url)) response.setHeader('access-control-allow-origin', '*');
     const url = new URL(request.url, 'http://x'), [, host, ...rest] = url.pathname.split('/'), route = `/${rest.join('/')}`;
     requests.push({ host, route, range: request.headers.range ?? null, userAgent: request.headers['user-agent'] ?? null });
     if (host === 'piston-meta.mojang.com') {

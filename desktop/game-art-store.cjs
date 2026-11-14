@@ -6,7 +6,7 @@ const path = require('node:path');
 const { createHash, randomUUID, randomBytes } = require('node:crypto');
 const { renameWithRetry } = require('./rename-retry.cjs');
 
-// The game art a person connected (docs/GAME-ART-desktop.md): unpacked pictures, shapes and a catalogue per pack,
+// The game art a person connected (docs/GAME-ART.md, "Desktop"): unpacked pictures, shapes and a catalogue per pack,
 // kept under user data and outside every project. The page's worker unpacks; this store only keeps what it is
 // given, under fixed names, and never takes or gives a path.
 //

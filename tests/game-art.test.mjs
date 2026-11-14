@@ -18,6 +18,7 @@ const decode = async (bytes, name) => {
   return {width, height, data: pixels};
 };
 const extract = (job, options = {}) => extractGameArt(job, {decode, ...options});
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const pixel = async (pictures, sha, x = 0, y = 0) => {
   const {width, pixels} = await decodeDrawingPNGBytes(pictures.get(sha));
   return [...pixels.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)];
@@ -30,9 +31,11 @@ const failsWith = (promise, code) => assert.rejects(promise, error => {
 
 test('a client archive becomes a catalogue of blocks, items, sprites and one atlas', async () => {
   const progress = [];
-  const {catalogue, pictures} = await extract({source: new Blob([javaGame()]), expect: 'game'}, {onProgress: p => progress.push(p.phase)});
+  const game = javaGame();
+  const {catalogue, pictures} = await extract({source: new Blob([game]), expect: 'game'}, {onProgress: p => progress.push(p.phase)});
   const entry = key => catalogue.entries.find(e => e.key === key);
-  assert.deepEqual(catalogue.source, {edition: 'java', kind: 'game', version: 'test-1', packFormat: 1, bytes: catalogue.source.bytes, entries: catalogue.source.entries});
+  // The source is named by the SHA-256 of its bytes, which the store records for the pack.
+  assert.deepEqual(catalogue.source, {edition: 'java', kind: 'game', version: 'test-1', packFormat: 1, bytes: game.length, entries: catalogue.source.entries, sha256: sha256(game)});
   assert.deepEqual(catalogue.tints, {grass: '#64c832', foliage: '#1e8c1e', water: '#3f76e4'}, 'tints come from the colour maps');
   assert.deepEqual(new Set(progress), new Set(['reading', 'blocks', 'items', 'interface', 'atlas', 'done']));
 
@@ -106,8 +109,8 @@ test('older versions keep the interface on shared sheets, cut by position', asyn
 });
 
 test('a resource pack read over its game lists what it changes under the game\'s keys', async () => {
-  const {catalogue, pictures} = await extract({source: javaPack(), base: new Blob([javaGame()]), expect: 'pack'});
-  assert.deepEqual(catalogue.source, {edition: 'java', kind: 'pack', packFormat: 46, base: 'test-1', version: undefined, bytes: catalogue.source.bytes, entries: 5});
+  const pack = javaPack(), {catalogue, pictures} = await extract({source: pack, base: new Blob([javaGame()]), expect: 'pack'});
+  assert.deepEqual(catalogue.source, {edition: 'java', kind: 'pack', packFormat: 46, base: 'test-1', version: undefined, bytes: catalogue.source.bytes, entries: 5, sha256: sha256(pack)});
   assert.deepEqual(catalogue.entries.map(e => e.key), ['block/glimmer_stone', 'item/ruby_sword']);
   assert.deepEqual(await pixel(pictures, catalogue.entries[0].picture), COLORS.packStone);
   assert.ok(catalogue.skipped.unchanged > 0);
@@ -118,9 +121,9 @@ test('a resource pack read over its game lists what it changes under the game\'s
 });
 
 test('a Bedrock pack maps onto the same keys, with flipbooks and TGA pictures', async () => {
-  const {catalogue, pictures} = await extract({source: bedrockPack(), expect: 'pack'});
+  const pack = bedrockPack(), {catalogue, pictures} = await extract({source: pack, expect: 'pack'});
   const entry = key => catalogue.entries.find(e => e.key === key);
-  assert.deepEqual(catalogue.source, {edition: 'bedrock', kind: 'pack', version: '1.2.3', name: 'Test Pack', bytes: catalogue.source.bytes, entries: catalogue.source.entries});
+  assert.deepEqual(catalogue.source, {edition: 'bedrock', kind: 'pack', version: '1.2.3', name: 'Test Pack', bytes: catalogue.source.bytes, entries: catalogue.source.entries, sha256: sha256(pack)});
   const grass = entry('block/grass_block');
   assert.deepEqual(await pixel(pictures, grass.picture), [90, 140, 60, 255], 'the first (ready-coloured) side picture');
   assert.equal(grass.tint, undefined, 'a coloured picture is not tinted again');

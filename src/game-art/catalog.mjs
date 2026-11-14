@@ -132,6 +132,12 @@ const ERROR_MESSAGES = {
   'not-a-resource-pack': 'errors.gameArt.thisFileIsNotAResourcePack',
   'too-large': 'errors.gameArt.thisGameArtIsLargerThanTheAppReads',
   cancelled: 'errors.gameArt.readingTheGameArtWasCancelled',
+  'not-a-shapes-archive': 'errors.gameArt.thisFileHoldsNoMobShapes',
+  busy: 'errors.gameArt.gameArtIsAlreadyBeingAdded',
+  'source-changed': 'errors.gameArt.theSourceChangedWhileItWasRead',
+  'no-room': 'errors.gameArt.thisBrowserNeedsMoreRoom',
+  'not-in-this-build': 'errors.gameArt.onlyInTheDesktopApp',
+  'unknown-source': 'errors.gameArt.thisIsNotAGameArtSource',
 };
 /** A job's failure, with one of the codes above (docs/GAME-ART.md). */
 export function gameArtError(code, params = {}) {
