@@ -39,11 +39,11 @@ A box figure is an ordinary figure whose segments carry a box. What it stores, h
 how figures joined to it are placed and ordered are built ([engine/boxes.md](engine/boxes.md)); its editing, its
 refusal by the Pivot export and its interface are planned.
 
-**Stored.** On the figure: `_styk.box = {version: 1, unit, steps, texture: {w, h}, inherit?, source?}` (`unit`: scene
-units per texel; `steps`: 8 or 16, the default for its poses; `inherit: true`: joined to a part of a box figure it
-takes that part's orientation, as an item does; `source`: where its pictures came from, below). On a
-segment: `_stykBox = {pivot: [x, y, z], end: [x, y, z], rest?: [rx, ry, rz], node?: true, cubes: [{origin, size,
-uv, mirror?, rotation?, pivot?, layer?}]}` in texels, Y up, the front of the character toward +Z; `uv` is `[u, v]`
+**Stored.** On the figure: `_styk.box = {version: 1, unit, steps, texture: {w, h}, inherit?, item?, source?}`
+(`unit`: scene units per texel; `steps`: 8 or 16, the default for its poses; `inherit: true`: joined to a part of a box
+figure it takes that part's orientation, as an item does; `item: true` marks an item; `source`: where its pictures came
+from, below). On a segment: `_stykBox = {pivot: [x, y, z], end: [x, y, z], rest?: [rx, ry, rz], node?: true,
+cubes: [{origin, size, uv, mirror?, rotation?, pivot?, layer?}]}` in texels, Y up, the front of the character toward +Z; `uv` is `[u, v]`
 (the box layout) or one rectangle per face; `layer: 1` marks a skin's second layer; a `node` has no box and is a
 place to join to (a hand). The segment's primitive stays the image segment and names the figure's texture, so a
 build that does not know boxes still opens, saves and draws the document (wrongly, as one picture per part).

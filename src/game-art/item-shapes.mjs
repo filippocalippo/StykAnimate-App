@@ -105,8 +105,8 @@ export function slabsOf(picture, [x0, y0, w, h]) {
 
 /** A box model of the item `picture` ({width, height, data}, RGBA) and the texture it draws: `{model, texture}`.
  * `kind` is 'tool', 'item' or 'block' (absent: `guessKind`), `grip` overrides the default grip ([x, y] in texels of
- * the picture), `name` names it. The model inherits: joined to a part of a box figure, it takes that part's
- * orientation (an item in a hand turns with the hand). A picture without ink, or larger than `ITEM_MAX_SIDE`, is
+ * the picture), `name` names it. The model is marked an item (`item`, which the figure list tells items apart by) and
+ * inherits: joined to a part of a box figure, it takes that part's orientation (an item in a hand turns with the hand). A picture without ink, or larger than `ITEM_MAX_SIDE`, is
  * refused with a RangeError. */
 export function itemShape(picture, {name = 'Item', kind, grip, steps = 8} = {}) {
   if (!picture || !(picture.width > 0) || !(picture.height > 0) || picture.data?.length !== picture.width * picture.height * 4) throw new RangeError('An item picture needs a width, a height and RGBA data');
@@ -138,7 +138,7 @@ export function itemShape(picture, {name = 'Item', kind, grip, steps = 8} = {}) 
   const end = point(tip);
   return {
     model: {
-      version: BOX_MODEL_VERSION, name, texture: {w, h}, steps, inherit: true,
+      version: BOX_MODEL_VERSION, name, texture: {w, h}, steps, item: true, inherit: true,
       parts: [
         {id: 'item', name, parent: null, pivot: [0, 0, 0], end, cubes},
         {id: 'tip', name: 'Tip', parent: 'item', node: true, pivot: end, end, cubes: []},

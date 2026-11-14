@@ -34,6 +34,7 @@ test('a tool is held at the lower left end of its handle and its bone runs to it
   const {model} = itemShape(p, {name: 'Test sword', kind: 'tool'});
   const [item, tip] = model.parts;
   assert.equal(model.inherit, true);
+  assert.equal(model.item, true, 'marked an item');
   assert.deepEqual(item.pivot, [0, 0, 0], 'the grip is the origin and the pivot');
   // The farthest texel with ink from the grip is the blade's tip at (14, 1): 12 texels right and 12 up.
   assert.deepEqual(item.end, [12, 12, 0]);

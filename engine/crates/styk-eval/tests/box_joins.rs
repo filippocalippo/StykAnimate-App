@@ -17,7 +17,7 @@ mod support;
 /// A made-up sword shaped as the item builder (`src/game-art/item-shapes.mjs`) shapes one, with its picture's ink taken as one slab:
 /// one part a texel deep, the picture on the front and mirrored on the back, the grip at the origin and a node at the tip. It
 /// inherits.
-const SWORD: &str = r#"{"version":1,"name":"Test sword","texture":{"w":14,"h":14},"steps":8,"inherit":true,"parts":[
+const SWORD: &str = r#"{"version":1,"name":"Test sword","texture":{"w":14,"h":14},"steps":8,"item":true,"inherit":true,"parts":[
  {"id":"item","name":"Test sword","parent":null,"pivot":[0,0,0],"end":[12,12,0],"cubes":[{"origin":[-1.5,-1.5,-0.5],"size":[14,14,1],
   "uv":{"front":{"uv":[0,0],"size":[14,14]},"back":{"uv":[14,0],"size":[-14,14]},"right":{"uv":[0,0],"size":[1,14]},
    "left":{"uv":[13,0],"size":[1,14]},"top":{"uv":[0,0],"size":[14,1]},"bottom":{"uv":[0,13],"size":[14,1]}}}]},
@@ -304,6 +304,17 @@ fn a_kept_build_follows_the_holders_view() {
     assert_ne!(after.objects[1].boxes[0].orientation, before.objects[1].boxes[0].orientation);
     // Built from scratch, the frame gives the same scene.
     assert_eq!(geometry::build(&prepared.doc, &turned).objects[1].boxes[0].orientation, after.objects[1].boxes[0].orientation);
+}
+
+/// A figure made from an item's model asks to inherit and keeps the model's mark of an item, which the engine does not read.
+#[test]
+fn an_items_figure_inherits_and_is_marked_an_item() {
+    let figure = json(&sword_figure());
+    assert_eq!(figure.path(&["_styk", "box", "inherit"]), Some(&Value::Bool(true)));
+    assert_eq!(figure.path(&["_styk", "box", "item"]), Some(&Value::Bool(true)));
+    let prepared = styk_eval::prepare(load(&document(&[vec![placed(2, SWORD_FIGURE, SWORD_ANGLES, SWORD_POSE)]], None)));
+    assert!(prepared.doc.figure(SWORD_FIGURE).unwrap().box_figure.as_ref().unwrap().inherit);
+    assert!(!prepared.doc.figure(support::FIGURE).unwrap().box_figure.as_ref().unwrap().inherit, "absent, a box figure does not inherit");
 }
 
 /// Stick figures joined to stick figures keep the order their key gives: nothing moves without a box part to hold.

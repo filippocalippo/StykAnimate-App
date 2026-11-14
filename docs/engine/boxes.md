@@ -40,7 +40,7 @@ the interface ([below](#not-built-yet)).
 arm is at negative X). The feet stand on Y = 0, the figure is centred on X = 0 and Z = 0. Every coordinate and size
 is within ±100,000 texels and finite; angles are finite degrees.
 
-**The figure**, `_styk.box = {version, unit, steps, texture: {w, h}, inherit?, source?}`:
+**The figure**, `_styk.box = {version, unit, steps, texture: {w, h}, inherit?, item?, source?}`:
 
 | Field | Meaning |
 | --- | --- |
@@ -49,6 +49,7 @@ is within ±100,000 texels and finite; angles are finite degrees.
 | `steps` | 8 or 16: the views a full turn has, the default of the figure's poses. |
 | `texture` | Width and height of the texture in texels, whole numbers from 1 to 1,024. `uv` is measured in them; the picture itself may be finer (a multiple). |
 | `inherit` | `true`: joined to a part of a box figure, the figure takes that part's orientation before its own facing ([Joins](#joins)); an item's does. Absent false; anything but true or false leaves the boxes out. |
+| `item` | `true` marks an item (the figure list and the library tell items apart by it); not read by the engine. |
 | `source` | Where the pictures came from (Game art in [BLOCKS.md](../BLOCKS.md)); not read by the engine. |
 
 **A part**, a segment's `_stykBox = {pivot, end, rest?, node?, cubes}`:
@@ -123,7 +124,7 @@ the parts before they are segments.
 
 `id` is unique and not empty; `name` is shown (absent: the id); `parent` names a part before it, or is `null` (or
 absent) for one that hangs from the root, so parts come parent before child and cannot form a ring; the model's `inherit`
-(absent false) is the figure's. Everything else a
+(absent false) is the figure's, and so is its `item` mark. Everything else a
 part holds is exactly what its segment stores in `_stykBox`. `boxes::parse_model` reads it into `Model` (the parts as
 `Part`s, the same type a figure's segments hold) or refuses it with the reason. `boxes::figure_from_model` makes a
 figure's definition of one: part `i` is segment `i + 1`, hanging from its parent's segment, stacked in the model's
@@ -364,7 +365,7 @@ tween subtracts are its own pose's (`boxes::rest_angles`), not the ones its inhe
 ## Items
 
 An item is a box figure made from a flat picture (`src/game-art/item-shapes.mjs`, `itemShape(picture, {kind, grip,
-name})`): one part one texel deep, `inherit: true`, and a node at its tip.
+name})`): one part one texel deep, marked `item: true` and `inherit: true`, and a node at its tip.
 
 - **The part is the picture cut into slabs** (`slabsOf`): each column's runs of texels with ink, side by side columns
   with the same run joined into one box, every slab one texel deep and centred on the picture's plane. A picture whose

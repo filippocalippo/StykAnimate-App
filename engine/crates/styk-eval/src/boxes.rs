@@ -1335,6 +1335,10 @@ pub fn figure_from_model(record: &Value, model: &Model, id: u32, data_url: &str,
     if model.inherit {
         header.set("inherit", Value::Bool(true));
     }
+    // An item's mark, which the engine does not read: the figure list tells items apart by it.
+    if record.get("item") == Some(&Value::Bool(true)) {
+        header.set("item", Value::Bool(true));
+    }
     let mut styk = Obj::new();
     styk.set("box", Value::object(header));
     let mut figure = Obj::new();
