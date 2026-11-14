@@ -359,6 +359,9 @@ pub struct Model {
     pub draft: Option<Draft>,
     pub preview: Preview,
     pub question: Option<Question>,
+    /// Every part selected together (Shift on the canvas or in Structure, the dock's Add, a tap while a finger is held), the
+    /// active one among them. Structure's rows mark each.
+    pub selected_parts: Vec<usize>,
     /// The selected part, if one.
     pub selected: Option<usize>,
     pub can_paste: bool,
@@ -372,6 +375,8 @@ struct Key {
     folds: u64,
     fill: Option<usize>,
     bound: Option<Option<u32>>,
+    /// The session's selected parts (their segment ids' bits).
+    parts: Vec<u64>,
 }
 
 /// The Build workspace's state. One per application: Build is one session at a time.
@@ -391,6 +396,8 @@ pub struct Builder {
     question: Option<Mode>,
     /// The figure as the last model saw it: its name, tree and the bound instance's scale.
     tree: Tree,
+    /// The parts selected together, by their place in the definition.
+    parts: Vec<usize>,
     name: String,
     scale: f64,
     parents: Vec<Option<usize>>,
@@ -1080,9 +1087,11 @@ impl Builder {
             folds: self.folds,
             fill: self.selected_fill,
             bound: self.bound.as_ref().map(|bound| bound.uid),
+            // Read from the session only while Build is bound: the parts are Build's.
+            parts: document.filter(|_| self.bound.is_some()).map(|document| document.selected_segment_ids().iter().filter_map(|id| id.as_f64().map(f64::to_bits)).collect()).unwrap_or_default(),
         };
         if key == self.key && self.model.active == self.bound.is_some() && !self.preview_changed() { return; }
-        let figure_changed = key.document != self.key.document || key.folds != self.key.folds || key.selection != self.key.selection || key.fill != self.key.fill || key.bound != self.key.bound;
+        let figure_changed = key.document != self.key.document || key.folds != self.key.folds || key.selection != self.key.selection || key.fill != self.key.fill || key.bound != self.key.bound || key.parts != self.key.parts;
         self.key = key;
         let selected = view.as_ref().map_or(-1, |view| view.selection.joint);
         let selected = usize::try_from(selected).ok();
@@ -1090,13 +1099,15 @@ impl Builder {
             let figure = self.bound.as_ref().and_then(|bound| bound.type_id).and_then(|type_id| document.and_then(|document| document.records().ok()).and_then(|records| definition(records, type_id)));
             match &figure {
                 Some(figure) => {
-                    self.tree = structure::tree(figure, &self.folded, selected, self.selected_fill);
+                    self.parts = structure::parts_of(figure, &self.key.parts, selected);
+                    self.tree = structure::tree(figure, &self.folded, &self.parts, self.selected_fill);
                     self.name = figure.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
                     let segments: Vec<Value> = figure.get("segments").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
                     self.parents = structure::parents(&segments);
                 }
                 None => {
                     self.tree = Tree::default();
+                    self.parts.clear();
                     self.name.clear();
                     self.parents.clear();
                 }
@@ -1158,6 +1169,7 @@ impl Builder {
             draft,
             preview: self.preview(selected, documents),
             question: self.question.map(|mode| Question { mode, name: if self.name.is_empty() { Label::Msg(Msg::new("vfxInspector.figure")) } else { Label::plain(self.name.as_str()) } }),
+            selected_parts: self.parts.clone(),
             selected,
             can_paste: self.appearance.is_some(),
         }

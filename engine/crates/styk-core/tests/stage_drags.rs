@@ -787,3 +787,58 @@ fn a_finger_in_draw_follows_draw_with_a_finger_and_pans_when_it_does_not_draw() 
     finger(&mut core, 2, PointerPhase::Up, plus(centre, [40.0, 20.0]), 1040);
     until(&mut core, &progress, |c| !c.draw().busy());
 }
+
+/// A finger's tap at a stage point: down, the pick's answer, up.
+fn finger_tap(core: &mut Core, progress: &Progress, at: [f64; 2], time: u64) {
+    finger(core, 1, PointerPhase::Down, at, time);
+    until(core, progress, |c| !c.tools_pending());
+    finger(core, 1, PointerPhase::Up, at, time + 40);
+    settle(core, progress);
+}
+fn between(a: [f64; 2], b: [f64; 2], t: f64) -> [f64; 2] { [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] }
+fn apart(a: [f64; 2], b: [f64; 2]) -> f64 { (b[0] - a[0]).hypot(b[1] - a[1]) }
+
+#[test]
+fn a_finger_takes_a_joint_from_a_few_millimetres_off_and_the_nearer_of_two_close_joints() {
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let joints: Vec<(i32, [f64; 2])> = (0..10).map(|joint| (joint, on_stage(&core, reference.joint(1, joint)))).collect();
+    // The two joints nearest each other on the stage, closer than two fingertips' reach.
+    let (a, b) = joints.iter().flat_map(|a| joints.iter().map(move |b| (*a, *b)))
+        .filter(|(a, b)| a.0 < b.0 && apart(a.1, b.1) > 4.0)
+        .min_by(|x, y| apart(x.0.1, x.1.1).total_cmp(&apart(y.0.1, y.1.1))).unwrap();
+    assert!(apart(a.1, b.1) < 48.0, "the fixture has two joints within a finger's reach of each other");
+    finger_tap(&mut core, &progress, between(a.1, b.1, 0.3), 0);
+    assert_eq!(selection(&core).1, i64::from(a.0), "the nearer joint wins");
+    finger_tap(&mut core, &progress, between(a.1, b.1, 0.7), 500);
+    assert_eq!(selection(&core).1, i64::from(b.0), "the nearer joint wins");
+    // The joint farthest from every other, pressed 17 points off (about 2.7 mm at Android's 160 dp an inch), away from its
+    // nearest neighbour: a fingertip still takes it.
+    let (joint, at, nearest) = joints.iter().map(|&(joint, at)| {
+        let nearest = joints.iter().filter(|other| other.0 != joint).map(|other| other.1).min_by(|x, y| apart(at, *x).total_cmp(&apart(at, *y))).unwrap();
+        (joint, at, nearest)
+    }).max_by(|x, y| apart(x.1, x.2).total_cmp(&apart(y.1, y.2))).unwrap();
+    let away = [at[0] - nearest[0], at[1] - nearest[1]];
+    let length = away[0].hypot(away[1]);
+    let off = [at[0] + away[0] / length * 17.0, at[1] + away[1] / length * 17.0];
+    finger_tap(&mut core, &progress, off, 1000);
+    assert_eq!(selection(&core).1, i64::from(joint), "a fingertip 17 points off still takes the joint");
+}
+
+#[test]
+fn the_dock_offers_depth_while_the_selected_figure_has_3d_parts() {
+    const SPATIAL: &[u8] = include_bytes!("../../../tests/edit/ik-spatial-free.document.json");
+    for (bytes, spatial) in [(SPATIAL, true), (STARTUP, false)] {
+        let (mut core, progress) = opened(bytes);
+        let mut reference = Reference::new(bytes);
+        preselect(&mut core, &progress, &mut reference, &[1]);
+        // Any stage event brings the dock up to date.
+        send(&mut core, Command::Stage(Event::Device(Device { coarse: true, width: 844.0, height: 390.0 })));
+        assert_eq!(core.touch().dock().offered().contains(&Modifier::Depth), spatial, "Depth with 3D parts only");
+        if spatial {
+            send(&mut core, Command::Stage(Event::Modifier { modifier: Modifier::Depth, press: DockPress::Toggle }));
+            assert!(core.touch().dock().active().contains(&Modifier::Depth), "and it latches like the others");
+        }
+    }
+}

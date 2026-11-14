@@ -912,6 +912,10 @@ impl Core {
                 self.dock_effects(effects)
             }
             Command::Library(event) => self.library_event(event),
+            // A Structure row chosen while the dock's Add (Shift for a finger) is on toggles the part, as Shift and a click do.
+            Command::Build(crate::builder::Event::Select { index, toggle: false }) if self.touch.dock().active().contains(&crate::stage::touch::Modifier::Add) => {
+                self.build_event(crate::builder::Event::Select { index, toggle: true })
+            }
             Command::Build(event) => self.build_event(event),
         };
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }

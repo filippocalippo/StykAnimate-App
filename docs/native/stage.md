@@ -354,6 +354,10 @@ controls for (44 px on a phone, 40 and 42 on a tablet).
 **One finger** is the tool, as the mouse's left button. A press edits nothing until it leaves its slop (5 points for a
 pen, 10 for a finger, none for a mouse), and a release inside the slop applies nothing: a tap on a joint selects it and
 moves nothing. Waiting presses (a toggle, a duplicate) and the Tweener use `max(3, slop)`, a marquee needs its slop too.
+A press takes the nearest joint within its reach (`PointerKind::reach`): 8 points for a mouse and a pen, as today, and
+24 for a finger (half the 48 dp touch target Android asks for), so a fingertip a few millimetres off a joint still takes it
+and between two close joints the nearer one wins; a segment's body within 8 points (20 for a finger) of its line. Build's
+presses and the effect handles use the same reach. The drawn handles keep the Handle radius setting.
 
 **A second finger** ends what the first began, unless the pair is a gesture of its own. Fingers that land and lift
 within 360 ms without wandering 15 points are a two-finger tap (Undo) or a three-finger tap (Redo), not while playing
@@ -366,13 +370,14 @@ and not while a stroke is down. Otherwise the first finger's press decides:
 | Anything else (empty canvas, a pick not answered yet, the Tweener, Build, Draw) | The first finger's edit is undone (a Draw stroke the finger began is taken back, never a pen's); the fingers are ignored until they lift and the front end's pinch moves the view | None |
 
 While the first finger stays down, another finger's quick, still tap toggles the figure under it in the selection
-(Shift's click): once the 360 ms of a two-finger tap have passed, or at the first finger's lift. A finger dragged on empty
+(Shift's click; in Build, Shift's click on the part under it): once the 360 ms of a two-finger tap have passed, or at the
+first finger's lift. A finger dragged on empty
 canvas draws the marquee that selects the figures in its box.
 
 **A long press** of a lone finger (not in Draw, not while playing, not while a polygon is drafted) undoes the edit its
 press began, so nothing moves, then opens the menu of what is under it; the finger is ignored until it lifts. A
 pointer the platform cancels (`PointerPhase::Cancel`: a palm, a gesture the system took) undoes its press's edit, the
-tools' and Build's alike.
+tools', Build's and an effect handle's alike.
 
 **The modifier dock** is today's `MODIFIER_SETS`: per workspace and tool the buttons a front end shows (Stretch, Add,
 Transform, Handles in Animate's Select and pose; Add for the Tweener; Stretch and Add in Build's Select and Rig, Add for
@@ -380,7 +385,10 @@ its drawing tools; Line, Pick, Size for Draw's brush and so on). A quick tap (un
 button until it is tapped again or the tool changes; a button held while another finger works is a one-off. While a
 button is on, a pen's or a finger's events carry its key (Ctrl, Shift, Alt) and the drags read it as the keyboard's;
 Handles and Depth set the R and D holds. Bend (the right button) is listed but not offered until the stage has a bend
-drag (`BEND_LANDED`), and Depth waits for a fact that the selection has 3D parts.
+drag (`BEND_LANDED`). Depth is offered while the selected figure has 3D parts (the inspector's `spatial_origin`, read
+again when the document's revision or the selection changes). In Build the parts selected together are
+`builder::Model::selected_parts` (the session's `selected_segment_ids`), and Structure marks each row; with the dock's
+Add on, a Structure row joins the selection instead of replacing it.
 
 **Draw with a finger** (`fingerDraw`): Until a pen is used draws with a finger in the touch interface until a pen has
 drawn or posed; Always draws; Never, and Until a pen is used outside the touch interface, leave a finger to pan the
@@ -389,5 +397,7 @@ view (the middle button's pan). `Draw::set_finger` gives the platform's queued s
 `tests/stage_drags.rs` ("Fingers and pens") states each gesture on a real document: the tap that moves nothing, a
 figure moved, a segment stretched by the dock and by a resting finger, a figure turned and scaled by two fingers, two
 and three fingers undoing and redoing but not during a pen's stroke, the dock's Add as Shift, the tap that adds while a
-finger is held, the box, the long press and finger drawing; `stage::touch`'s unit tests state today's gesture rules and
+finger is held, the box, the long press, finger drawing, a fingertip's reach and Depth; `tests/vfx_panel.rs` an effect
+handle's drag ended by a lost or a second finger; `tests/stage_surface.rs` (with a GPU) Build's parts selected several
+at a time; `stage::touch`'s unit tests state today's gesture rules and
 the dock's sets.
