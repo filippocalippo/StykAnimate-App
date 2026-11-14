@@ -121,7 +121,7 @@ export class BlocksLibrarySource {
         this.stale = false;
         const status = await service.status();
         const catalogue = status.packs.length ? await service.catalogue() : null;
-        if (catalogue) await this.prepareAtlases(service, catalogue);
+        await this.prepareAtlases(service, catalogue);
         this.status = status; this.catalogue = catalogue; this.failure = null;
         this.timings.load = Math.round(performance.now() - started);
       } catch (error) {
@@ -135,10 +135,11 @@ export class BlocksLibrarySource {
     })();
     return this.loading;
   }
-  /** Each pack's atlas as a URL the cards draw from: made once while the pack is in the store, released with it. */
+  /** Each pack's atlas as a URL the cards draw from: made once while the pack is in the store, released with it (all of
+   * them, and the interface pictures, when no pack is left: `catalogue` null). */
   async prepareAtlases(service, catalogue) {
     const keep = new Set();
-    for (const pack of catalogue.packs) {
+    for (const pack of catalogue?.packs ?? []) {
       if (!pack.atlas) continue;
       const id = `${pack.id}/${pack.atlas.picture}`;
       keep.add(id);
@@ -147,7 +148,7 @@ export class BlocksLibrarySource {
       this.atlases.set(id, {pack: pack.id, description, url: URL.createObjectURL(new Blob([bytes], {type: 'image/png'}))});
     }
     for (const [id, atlas] of this.atlases) if (!keep.has(id)) { URL.revokeObjectURL(atlas.url); this.atlases.delete(id); }
-    for (const [key, sprite] of this.sprites) if (!catalogue.get(key)) { URL.revokeObjectURL(sprite.url); this.sprites.delete(key); }
+    for (const [key, sprite] of this.sprites) if (!catalogue?.get(key)) { URL.revokeObjectURL(sprite.url); this.sprites.delete(key); }
   }
   atlasOf(packId) { for (const atlas of this.atlases.values()) if (atlas.pack === packId) return atlas; return null; }
   /** The entries, the Show choices and the location after a load or a new registration of a kind. */
@@ -184,10 +185,13 @@ export class BlocksLibrarySource {
       this.library.renderLocation(0);
       return;
     }
-    setAttr(this.grid, 'aria-busy', null); setAttr(this.rows, 'class', 'blocks-rows');
+    // The loading cards leave with the loading state, whatever comes next.
+    if (this.rows.classList.contains('blocks-skeletons')) { this.forget(); setAttr(this.rows, 'class', 'blocks-rows'); }
+    setAttr(this.grid, 'aria-busy', null);
     setHidden(this.grid, state !== 'cards');
     if (state === 'cards') return;
-    this.forget();
+    // A search without matches keeps the pool for the next keystroke; nothing connected, or a failure, lets it go.
+    if (state !== 'none') this.forget();
     const button = (key, data, variant = 'outline') => `<button type="button" class="ui-button" data-variant="${variant}" data-size="sm" ${data}>${messageHTML(key)}</button>`;
     if (state === 'empty') {
       const skin = cardKind('character').registered ? button('blocks.empty.skin', 'data-blocks-skin', 'ghost') : '';

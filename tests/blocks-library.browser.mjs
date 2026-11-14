@@ -40,6 +40,16 @@ try {
   check('nothing connected: no search, no count and no Use your skin… while nothing makes a character',
     !(await page.getByLabel('Search library').isVisible()) && !(await page.locator('.library-count').isVisible()) && await page.getByRole('button', {name: 'Use your skin…'}).count() === 0);
 
+  // Once the characters register their kind, the card offers Use your skin…, which asks them.
+  await page.evaluate(async () => {
+    const {registerCardKind} = await import('/src/blocks/card-kinds.mjs');
+    window.__skin = []; window.__unregisterSkin = registerCardKind('character', {activate: entry => window.__skin.push(entry.id)});
+  });
+  await page.getByRole('button', {name: 'Use your skin…'}).click();
+  check('Use your skin… shows once the characters register, and asks them for the skin', JSON.stringify(await page.evaluate(() => window.__skin)) === '["skin"]');
+  await page.evaluate(() => window.__unregisterSkin());
+  check('and leaves with their registration', await page.getByRole('button', {name: 'Use your skin…'}).count() === 0);
+
   // ---- Connect game art ----
   await page.getByRole('button', {name: 'Connect game art…'}).click();
   const dialog = page.locator('#blocks-connect');
@@ -188,6 +198,16 @@ try {
   check('Remove asks first, then the pack goes', JSON.stringify(await servicesOrder()) === JSON.stringify(['test-1']) && await settings.locator('.blocks-pack-grip').count() === 0);
   check('the browser says once that it may clear what it keeps', await settings.getByText('This browser may clear what it keeps.', {exact: false}).isVisible());
   await settings.locator('.styk-settings-close').click();
+
+  // ---- Reloaded with the art connected: it is still there, and the loading cards leave once it is shown ----
+  await page.reload();
+  await page.waitForFunction(() => window.styk?.ready);
+  await page.keyboard.press('Escape');
+  await page.locator('#library-tab').click();
+  await page.getByRole('button', {name: 'Blocks', exact: true}).click();
+  await page.locator('.blocks-card:visible').first().waitFor();
+  check('after a reload the art is still connected, and no loading card is left among the cards',
+    await count() === `${expected.listed} items` && await page.locator('.blocks-rows .is-skeleton').count() === 0);
 
   assert.deepEqual(errors, []);
   console.log(`blocks library: ${checks.length} checks`);
