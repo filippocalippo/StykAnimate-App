@@ -157,7 +157,7 @@ impl LibraryPreview {
             styk_eval::vfx::generated::build(prepared, &frame, &scene, Some(tick), Some(&sampler), 1.0)
         });
         // Every layer shown; by default no background: the artwork alone, on transparency.
-        let overrides = Overrides { background, generators: batch.as_ref(), ..Default::default() };
+        let overrides = Overrides { background, generators: batch.as_ref(), tick, ..Default::default() };
         let list = Arc::new(encode_with(doc, &self.assets, &scene, &overrides));
         // `objectBounds` of the artwork (with its effects' reach), joined with what the
         // generated effects cover.

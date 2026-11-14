@@ -197,6 +197,8 @@ struct ListKey {
     camera: bool,
     /// Per onion skin: its frame and scene, opacity, tint, whether it is drawn on top and its hidden slots.
     ghosts: Vec<(Arc<Frame>, Arc<Scene>, u64, Option<[u8; 3]>, bool, Vec<u32>)>,
+    /// The worlds drawn in place of stored ones (their chunks are shared: a copy costs a handle a chunk).
+    block_worlds: Vec<(String, styk_eval::blocks::World)>,
 }
 
 impl ListKey {
@@ -219,6 +221,8 @@ impl ListKey {
             && self.camera == other.camera
             && self.ghosts.len() == other.ghosts.len()
             && self.ghosts.iter().zip(&other.ghosts).all(|(a, b)| Arc::ptr_eq(&a.0, &b.0) && Arc::ptr_eq(&a.1, &b.1) && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5)
+            // Worlds compare chunk by chunk, by identity first: a draft's step costs the chunks it changed.
+            && self.block_worlds == other.block_worlds
     }
 }
 
@@ -258,6 +262,8 @@ pub struct EditOptions<'a> {
     pub anchor_budget_ms: f64,
     /// Drawing cels the interface holds live ([`styk_eval::live`]), drawn in place of their published tiles.
     pub live: Option<&'a styk_eval::live::LiveCels>,
+    /// Worlds drawn in place of the stored ones, by world id (a gesture's draft: `Overrides::block_worlds`).
+    pub block_worlds: &'a [(&'a str, &'a styk_eval::blocks::World)],
 }
 
 /// A clock for hosts that give none: anchors are then always evaluated.
@@ -494,7 +500,7 @@ impl EditScene {
                 });
             }
         }
-        let overrides = Overrides { hidden: &hidden, translations, background: options.background, bypass_effects: options.bypass_effects, generators: batch.as_deref(), live: options.live.map(|cels| styk_eval::live::LiveView { cels, base: generation.assets.pages }) };
+        let overrides = Overrides { hidden: &hidden, translations, background: options.background, bypass_effects: options.bypass_effects, generators: batch.as_deref(), live: options.live.map(|cels| styk_eval::live::LiveView { cels, base: generation.assets.pages }), block_worlds: options.block_worlds, tick: current.frame.tick };
         let frame = current.frame.clone();
         let mut scenes = Vec::with_capacity(options.onions.len());
         let mut ghost_keys = Vec::with_capacity(options.onions.len());
@@ -520,6 +526,7 @@ impl EditScene {
             bypass_effects: options.bypass_effects,
             camera: options.camera,
             ghosts: ghost_keys,
+            block_worlds: options.block_worlds.iter().map(|(id, world)| (id.to_string(), (*world).clone())).collect(),
         });
         if let (Some(key), Some((held, list))) = (&key, &self.last)
             && key.same(held)

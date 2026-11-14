@@ -109,6 +109,9 @@ pub struct Stage {
     pick_prep: Option<(Arc<styk_eval::eval::Frame>, Arc<std::sync::Mutex<Option<styk_export::pick::PickFrame>>>)>,
     /// The onion skins drawn behind the frame ([`Stage::set_onions`]): the set the session planned and how each is drawn.
     skins: Option<(Arc<styk_edit::OnionSet>, Vec<Skin>)>,
+    /// Worlds of block layers drawn in place of the stored ones, by world id: a gesture's draft, set by whatever shows the
+    /// session's frame and lent to every edit frame ([`styk_eval::drawlist::Overrides::block_worlds`]). Empty: the stored worlds.
+    pub(crate) block_worlds: Vec<(String, styk_eval::blocks::World)>,
     /// Effects are drawn (the editor's effects preview is on).
     pub(crate) effects: bool,
     /// The workspace view's rotation (radians) and mirroring, applied to every frame drawn
@@ -241,6 +244,7 @@ impl Stage {
             picker: Default::default(),
             pick_prep: None,
             skins: None,
+            block_worlds: Vec::new(),
             effects: true,
             rotation: 0.0,
             flip: false,
@@ -635,7 +639,8 @@ impl Stage {
             .collect();
         // Generated effects evaluate earlier anchors for at most 6 ms a frame, as the editor does
         // (`INTERACTIVE_SAMPLING_MS`); the rest refine over the next frames (`refining`).
-        let options = EditOptions { hidden, translations: &translations, background: (background >= 0.0).then_some(background as u32), onions: &onion_list, bypass_effects: !self.effects, camera, prepare_camera: false, clock: Some(crate::clock), anchor_budget_ms: 6.0, live: (!self.live.is_empty()).then_some(&self.live) };
+        let block_worlds: Vec<(&str, &styk_eval::blocks::World)> = self.block_worlds.iter().map(|(id, world)| (id.as_str(), world)).collect();
+        let options = EditOptions { hidden, translations: &translations, background: (background >= 0.0).then_some(background as u32), onions: &onion_list, bypass_effects: !self.effects, camera, prepare_camera: false, clock: Some(crate::clock), anchor_budget_ms: 6.0, live: (!self.live.is_empty()).then_some(&self.live), block_worlds: &block_worlds };
         let Some(list) = self.edit.draw_list(&generation, &options).map_err(js_error)? else {
             if let Some(tick) = self.edit.camera_pending()
                 && !generation.prepared.doc.keyframes.is_empty()

@@ -158,3 +158,14 @@ fn edits_apply_revert_invert_and_merge() {
     redone.apply(&edit);
     assert_eq!(redone, gesture);
 }
+
+#[test]
+fn a_chunk_hands_its_own_cells_to_whoever_draws_it() {
+    let mut world = World::new();
+    world.set_cell(Cell::new(65, 2), 7).unwrap();
+    let chunk = world.chunk(ChunkKey::new(1, 0)).unwrap();
+    let cells: &[u16] = chunk.as_ref().as_ref();
+    assert_eq!(cells.len(), styk_blocks::CHUNK_CELLS);
+    assert_eq!(cells[2 * 64 + 1], 7);
+    assert!(std::ptr::eq(cells.as_ptr(), chunk.cells().as_ptr()), "the chunk's own array, not a copy");
+}

@@ -15,6 +15,12 @@ use crate::geometry::{Item, ItemKind, Scene};
 /// renderer, or the image header of a reader of geometry that never decodes pixels.
 pub trait ImageSizes {
     fn image_size(&self, index: u32) -> Option<[f64; 2]>;
+
+    /// What a block layer's carrier item covers: its world's filled cells, placed (`crate::blocks::carrier_bounds`), where the
+    /// measure knows the document; `None` measures its transparent pixel.
+    fn carrier_bounds(&self, _figure: &std::sync::Arc<crate::doc::Figure>, _it: &Item) -> Option<[f64; 4]> {
+        None
+    }
 }
 
 impl ImageSizes for Assets {
@@ -27,6 +33,10 @@ impl ImageSizes for Document {
     fn image_size(&self, index: u32) -> Option<[f64; 2]> {
         let (width, height) = crate::assets::dimensions(self.images.get(index as usize)?)?;
         Some([width as f64, height as f64])
+    }
+
+    fn carrier_bounds(&self, figure: &std::sync::Arc<crate::doc::Figure>, it: &Item) -> Option<[f64; 4]> {
+        crate::blocks::carrier_bounds(self, figure, it)
     }
 }
 
@@ -103,6 +113,11 @@ pub fn item_extent(scene: &Scene, images: &impl ImageSizes, it: &Item) -> Option
                 add([b[0] as f64, b[1] as f64]);
                 add([b[2] as f64, b[3] as f64]);
             }
+        }
+        // A block layer's carrier covers its world's cells, where the measure knows them (not its segment's ends).
+        ItemKind::Image if let Some([x0, y0, x1, y1]) = fig.block_world.as_ref().and_then(|_| images.carrier_bounds(fig, it)) => {
+            add([x0, y0]);
+            add([x1, y1]);
         }
         _ => {
             // A segment's points: its sampled arc, or its two ends.

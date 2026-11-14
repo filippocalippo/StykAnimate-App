@@ -216,7 +216,7 @@ impl ExportFrames {
         let frame = prepared.evaluate(tick as f64);
         let scene = styk_eval::geometry::build(&prepared.doc, &frame);
         let hidden = crate::frames::hidden_slots(&self.generation, &frame, &[]);
-        let overrides = styk_eval::drawlist::Overrides { hidden: &hidden, background: Some(0), bypass_effects: true, ..Default::default() };
+        let overrides = styk_eval::drawlist::Overrides { hidden: &hidden, background: Some(0), bypass_effects: true, tick: tick as f64, ..Default::default() };
         Arc::new(styk_eval::drawlist::encode_with(&prepared.doc, &self.generation.assets, &scene, &overrides))
     }
 

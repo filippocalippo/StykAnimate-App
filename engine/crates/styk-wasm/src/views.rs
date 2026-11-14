@@ -289,7 +289,7 @@ impl Stage {
                 match self.views.monitor_list.as_ref().filter(|(known, _, _)| *known == key) {
                     Some((_, list, camera)) => (list.clone(), *camera),
                     None => {
-                        let options = EditOptions { hidden: &key.hidden, translations: &key.translations, background: None, onions: &[], bypass_effects: !effects, camera: true, prepare_camera: true, clock: Some(crate::clock), anchor_budget_ms: 6.0, live: None };
+                        let options = EditOptions { hidden: &key.hidden, translations: &key.translations, background: None, onions: &[], bypass_effects: !effects, camera: true, prepare_camera: true, clock: Some(crate::clock), anchor_budget_ms: 6.0, live: None, block_worlds: &[] };
                         let mut scene = scene.snapshot();
                         let Some(list) = scene.draw_list(&generation, &options).map_err(js_error)? else { return Ok(false) };
                         let camera = scene.camera();

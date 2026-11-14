@@ -257,6 +257,7 @@ impl FrameBuilder {
             background: options.background,
             bypass_effects: !options.effects,
             generators: batch.as_ref(),
+            tick,
             ..Default::default()
         };
         let mut list = if reuse {
