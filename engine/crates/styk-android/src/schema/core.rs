@@ -11,7 +11,7 @@ pub const PART: Part = Part {
     records: &[
         Record {
             name: "Language",
-            doc: "The interface's language: a catalogue locale (\"en\", \"it\"), or empty for the system's. Labels in the facts follow it.",
+            doc: "The interface's language: a catalogue locale (\"en\", \"it\"), or the system's tags (`LocaleList.getDefault().toLanguageTags()`, \"pt-PT,fr-FR\"): the first a pack serves, never across a region or a script (pt-PT is not pt-BR), else English. Labels in the facts follow it.",
             fields: &[f("locale", Str, "")],
         },
         Record {

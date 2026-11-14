@@ -40,9 +40,9 @@ fn registry_is_appendix_a_plus_the_native_layout_undo_command() {
     let appendix = include_str!("../../../../docs/native/INVENTORY.md").split("## Appendix A:").nth(1).unwrap().split("## Appendix B:").next().unwrap();
     let mut expected: BTreeSet<_> = appendix.lines().filter(|line| line.starts_with("| CMD-")).map(|line| line.split('`').nth(1).unwrap()).collect();
     expected.insert("layout-undo"); // Design 3.12 adds independent layout history to the native command set.
-    // The native app has no tutorials and collects nothing, so it has no Tutorials, leave-the-tutorial or Privacy command.
-    for absent in ["tutorials", "tutorial-leave", "privacy"] {
-        assert!(expected.remove(absent), "Appendix A lists {absent}");
+    // Tutorials, leave-the-tutorial and Privacy are listed as today's; on a phone they answer as not on this device yet.
+    for listed in ["tutorials", "tutorial-leave", "privacy"] {
+        assert!(expected.contains(listed), "Appendix A lists {listed}");
     }
     // The VFX and Library panels' own actions (rows, popups, menus) and what the device reports of the app's life (`styk_core::lifecycle`)
     // are native registry entries Appendix A does not list.
@@ -50,7 +50,7 @@ fn registry_is_appendix_a_plus_the_native_layout_undo_command() {
     let actual: BTreeSet<_> = product_commands().iter().map(|id| id.id()).collect();
     assert_eq!(actual, expected);
     assert_eq!(actual.len(), product_commands().len());
-    assert_eq!(actual.len(), 334); // 34 VFX panel actions, nine Library panel actions and seven lifecycle commands extend the native registry.
+    assert_eq!(actual.len(), 337); // 34 VFX panel actions, nine Library panel actions and seven lifecycle commands extend the native registry.
     for entry in CommandId::ALL.iter().map(|id| id.info()) {
         assert_eq!(CommandId::from_id(entry.id.id()), Some(entry.id));
         assert!(!entry.label.is_empty(), "{}", entry.id.id());
@@ -117,18 +117,13 @@ fn executable_reference_matches_metadata_every_shortcut_and_both_polygon_gates()
     let reference = json::parse(&output.stdout).unwrap();
     let commands = reference.get("commands").unwrap().as_arr().unwrap();
     assert_eq!(commands.len(), 276, "the executable reference still covers every legacy command");
-    // Today's Tutorials, leave-the-tutorial and Privacy commands have no native counterpart (no tutorials, nothing collected).
-    assert_eq!(product_commands().len(), commands.len() + 61 - 3, "ten timeline actions, 34 VFX actions, layout undo, nine Library panel actions (the menu rows and keys today's panel runs directly) and seven lifecycle commands extend the registry");
+    assert_eq!(product_commands().len(), commands.len() + 61, "ten timeline actions, 34 VFX actions, layout undo, nine Library panel actions (the menu rows and keys today's panel runs directly) and seven lifecycle commands extend the registry");
     let safe = strings(&reference, "polygonActions");
     let keys = strings(&reference, "polygonKeys");
     let home = strings(&reference, "homeActions");
     let field_keys = strings(&reference, "fieldCommands");
     for command in commands {
         let id = text(command, "id");
-        if matches!(id, "tutorials" | "tutorial-leave" | "privacy") {
-            assert!(CommandId::from_id(id).is_none(), "{id} has no native counterpart");
-            continue;
-        }
         let native = entry(id);
         if !id.starts_with("zoom-") || !id[5..].bytes().all(|c| c.is_ascii_digit()) {
             assert_eq!(native.label, text(command, "labelKey"), "{id}: label");
@@ -136,9 +131,9 @@ fn executable_reference_matches_metadata_every_shortcut_and_both_polygon_gates()
         assert_eq!(native.icon, command.get("icon").and_then(Value::as_str), "{id}: icon");
         assert_eq!(native.category, text(command, "category"), "{id}: category");
         assert_eq!(native.keywords, strings(command, "keywords"), "{id}: keywords");
-        // Today's website row needs the statistics capability it shares a group with (`desktop:stats`); the native app collects
-        // nothing and shows the website everywhere (`menus` tests).
-        let requires = if id == "website" { Vec::new() } else { strings(command, "requires") };
+        // Today's Privacy and website rows need the statistics capability (`desktop:stats`), which the registry has no gate for:
+        // the menus show them only with `Desktop::statistics` (`menus` tests), and a phone lists them as not on this device.
+        let requires = if matches!(id, "website" | "privacy") { Vec::new() } else { strings(command, "requires") };
         assert_eq!(native.requires.iter().map(|r| r.name()).collect::<Vec<_>>(), requires, "{id}: requirements");
         let modes: Vec<_> = strings(command, "modes").iter().map(|m| match m.as_str() { "draw" => Mode::Draw, "rig" => Mode::Build, "animate" => Mode::Animate, _ => panic!("unknown mode") }).collect();
         assert_eq!(native.modes, modes, "{id}: modes");

@@ -16,6 +16,7 @@
 
 mod android;
 mod android_icons;
+mod android_preferences;
 mod css;
 mod design;
 mod expr;

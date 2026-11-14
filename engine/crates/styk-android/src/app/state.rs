@@ -41,10 +41,12 @@ pub struct State {
     /// The pen queue Draw's strokes read (`Core::set_pen_queue`).
     pub input: InputQueue,
     pub test: Option<TestHooks>,
+    /// Settings, All tools and Home: what each shows (`app/screens.rs`).
+    pub screens: super::screens::Screens,
 }
 
 impl State {
     pub fn new(test: Option<TestHooks>) -> State {
-        State { window: Window::default(), dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test }
+        State { window: Window::default(), dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test, screens: Default::default() }
     }
 }

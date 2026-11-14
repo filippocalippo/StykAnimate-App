@@ -50,15 +50,9 @@ fn same(path: &str, native: &[Entry], today: &[Value]) {
     }
 }
 
-/// One menu against today's. Help is not compared, and says so: today's has Tutorials and Privacy rows and shows the website
-/// only beside Privacy (a desktop with statistics), while the native app was built with no tutorials, collecting nothing and the
-/// website everywhere (`menus::tests::the_desktop_decides_new_window_recent_files_and_the_help_groups`). Which of the two
-/// Android keeps is the menus' own task; until it is decided the comparison would only state one side.
-fn compare(path: &str, menu: AppMenu, native: &[Entry], today: &[Value]) {
-    if menu == AppMenu::Help {
-        eprintln!("skipped {path}: Help differs from today's on purpose (no Tutorials, no Privacy, the website everywhere) until the menus' task decides");
-        return;
-    }
+/// One menu against today's, Help included: its Tutorials and Privacy rows are today's; on a phone their commands answer that
+/// they are not on this device yet (`palette::absent_on_phone`), as the product decisions for them are still open.
+fn compare(path: &str, _menu: AppMenu, native: &[Entry], today: &[Value]) {
     same(path, native, today);
 }
 
