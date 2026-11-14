@@ -31,6 +31,9 @@ data class WindowLayout(val form: Form, val width: Dp, val height: Dp, val leftH
     val tablet: Boolean get() = !phone
     val upright: Boolean get() = form == Form.PHONE_UPRIGHT || form == Form.TABLET_UPRIGHT
 
+    /** The stage has its message band above the artboard and its pill band below it: everywhere but a phone on its side. */
+    val bands: Boolean get() = form != Form.PHONE_SIDE
+
     /** Where sheets and panels open: at the bottom upright on a phone, beside the stage on the thumb side elsewhere. */
     val sheetPlacement: SheetPlacement
         get() = when {

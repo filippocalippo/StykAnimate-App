@@ -47,6 +47,12 @@ private fun device(width: Int, height: Int, dpi: Int, orientation: ScreenOrienta
     released = "2026",
 )
 
+/** Physical pixels per logical pixel at this size. */
+val ShotSize.density: Float get() = config.density.dpiValue / 160f
+
+/** The stage's size in pixels at each size, as the last screenshot there laid it out: where a test's fingers go. */
+val stageSizes = mutableMapOf<ShotSize, Pair<Int, Int>>()
+
 /** [ShotSize] in the dark theme. */
 fun ShotSize.dark(): DeviceConfig = config.let { device(it.screenWidth, it.screenHeight, it.xdpi, it.orientation, it.size, night = true) }
 
@@ -126,36 +132,23 @@ fun shots(size: ShotSize = ShotSize.PHONE): Paparazzi = Paparazzi(
 
 /**
  * Shoots [content] at [size] in [dark] or light, named `<name>-<size>-<theme>`, with the stage's place painted from
- * [core]'s frame on show (the core's CPU painter; until the library paints, a flat artboard of the canvas's shape).
+ * [core]'s frame on show by the core's CPU painter.
  */
 fun Paparazzi.shoot(name: String, size: ShotSize, dark: Boolean, core: CoreConnection?, content: @Composable () -> Unit) {
     unsafeUpdateConfig(deviceConfig = if (dark) size.dark() else size.config)
     snapshot("$name-${size.id}-${if (dark) "dark" else "light"}") {
-        CompositionLocalProvider(LocalStagePicture provides core?.let { stagePicture(it, dark, size.config.density.dpiValue / 160f) }) {
+        CompositionLocalProvider(LocalStagePicture provides core?.let { stagePicture(it, size.density, size) }) {
             StykTheme(dark = dark) { content() }
         }
     }
 }
 
 /**
- * The stage's picture at a size in pixels: the core's CPU painter when the library paints, else a white artboard of the
- * canvas's shape, fitted as the core fits it (its viewport's margins: 28 at the sides, 24 above and below, in dp), on the
- * stage's colour of the theme. Test-only: the interface itself never draws the artboard.
+ * The stage's picture at a size in pixels, painted by the core's CPU painter: the stage gets a surface in memory of that
+ * size and density (as the phone's surface view gives it), fits the artboard to it, and paints the frame it shows.
  */
-fun stagePicture(core: CoreConnection, dark: Boolean, density: Float): (Int, Int) -> ImageBitmap = { width, height ->
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val painted = runCatching { core.testing.paint(width, height) }.getOrNull()
-    val pixels = painted ?: run {
-        val stage = core.stage.value
-        val (cw, ch) = if (stage.canvasWidth > 0) stage.canvasWidth to stage.canvasHeight else 960 to 540
-        val scale = minOf((width - 56f * density) / cw, (height - 48f * density) / ch)
-        val w = (cw * scale).toInt()
-        val h = (ch * scale).toInt()
-        val x0 = (width - w) / 2
-        val y0 = (height - h) / 2
-        val ground = if (dark) 0xFF111217.toInt() else 0xFFF5F6F9.toInt()
-        IntArray(width * height) { index -> if (index % width - x0 in 0 until w && index / width - y0 in 0 until h) 0xFFFFFFFF.toInt() else ground }
-    }
-    bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-    bitmap.asImageBitmap()
+fun stagePicture(core: CoreConnection, density: Float, size: ShotSize? = null): (Int, Int) -> ImageBitmap = { width, height ->
+    if (size != null) stageSizes[size] = width to height
+    val pixels = core.stageAt(width, height, density)
+    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { setPixels(pixels, 0, width, 0, 0, width, height) }.asImageBitmap()
 }

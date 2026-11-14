@@ -168,7 +168,7 @@ private fun StageAndTimeline(modifier: Modifier, split: Split, stagePreferred: (
 @Composable
 fun rememberSplit(layout: WindowLayout): Split = remember(layout.form) {
     when (layout.form) {
-        Form.PHONE_SIDE -> Split(StykSize.timelineRowCompact, StykSize.timelineRuler)
+        Form.PHONE_SIDE -> Split(StykSize.timelineRowCompact, StykSize.timelineRulerCompact)
         else -> Split(StykSize.timelineRow, StykSize.timelineRuler)
     }
 }

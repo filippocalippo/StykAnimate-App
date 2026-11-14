@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import com.stykanimate.app.core.CoreConnection
 import com.stykanimate.app.core.LocalCore
@@ -23,6 +24,9 @@ import com.stykanimate.app.core.LocalCore
  * CPU painter here (docs/ANDROID-INTERFACE.md, "Testing"), so the screenshot shows the real animation at the stage's size
  * in pixels. Null in the app: the stage is the engine's own surface.
  */
+/** The stage's test tag: the instrumented tests put their fingers on it. */
+const val STAGE_TAG = "stage"
+
 val LocalStagePicture = staticCompositionLocalOf<((width: Int, height: Int) -> ImageBitmap)?> { null }
 
 /**
@@ -35,7 +39,7 @@ val LocalStagePicture = staticCompositionLocalOf<((width: Int, height: Int) -> I
 fun StageHost(modifier: Modifier = Modifier) {
     val picture = LocalStagePicture.current
     if (picture != null) {
-        BoxWithConstraints(modifier) {
+        BoxWithConstraints(modifier.testTag(STAGE_TAG)) {
             val density = LocalDensity.current
             val width = with(density) { maxWidth.roundToPx() }
             val height = with(density) { maxHeight.roundToPx() }
@@ -45,7 +49,7 @@ fun StageHost(modifier: Modifier = Modifier) {
         return
     }
     val core = LocalCore.current
-    AndroidView(factory = { context -> StageView(context, core) }, modifier = modifier)
+    AndroidView(factory = { context -> StageView(context, core) }, modifier = modifier.testTag(STAGE_TAG))
 }
 
 /**

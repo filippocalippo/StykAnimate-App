@@ -81,8 +81,8 @@ dependencies {
 
 val repository = rootProject.file("..")
 
-/** The sample project Home offers until the Home task brings the real list: a repository project with two figures and keys. */
-val sample = "engine/crates/styk-eval/tests/fixtures/vfx/pose-native.json"
+/** The sample project Home offers until the Home task brings the real list: a repository project, three figures posed on six keys. */
+val sample = "engine/tests/edit/motion-path.document.json"
 
 /**
  * Files of the repository the app ships, copied at build time (never kept twice in the repository): the design system's
@@ -150,6 +150,12 @@ tasks.withType<Test>().configureEach {
     systemProperty("styk.shotsDir", layout.buildDirectory.dir("shots").get().asFile.absolutePath)
     systemProperty("styk.shotsRecorded", layout.buildDirectory.dir("shots-recorded").get().asFile.absolutePath)
     inputs.files(provider { listOf(jvmLibrary).filter { it.exists() } }).withPropertyName("jvmLibrary")
+    // `-Pstyk.tests=flows`: every JVM test but the screenshots (`npm run android:ui-test`); `shots`: the screenshots alone
+    // (`npm run android:shots`); neither: all of them (`npm run android:jvm`, CI).
+    when (providers.gradleProperty("styk.tests").orNull) {
+        "flows" -> filter.excludeTestsMatching("*Shots")
+        "shots" -> filter.includeTestsMatching("*Shots")
+    }
     // At most 3 GB of heap between Gradle and the tests on a shared machine; the core and layoutlib need about one.
     maxHeapSize = "1g"
     maxParallelForks = 1

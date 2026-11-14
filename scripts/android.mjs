@@ -15,6 +15,13 @@
  *   node scripts/android.mjs native-test -p CRATE [--test NAME] [--lib] [--serial ID] [--abi ABI] [--file PATH]… [-- ARGS…]
  *                                                               a crate's Rust tests built for the device and run on it through adb
  *   node scripts/android.mjs gradle TASK…                       the project's Gradle wrapper, with the SDK set
+ *   node scripts/android.mjs ui-test [--tests PATTERN]          the app's interface on the computer with the real core: its presenter and
+ *                                                               flow tests (npm run android:ui-test; docs/ANDROID-INTERFACE.md, level 1)
+ *   node scripts/android.mjs shots [--record | --compare]       the app's screenshots, every screen at every size and theme, written to
+ *                                                               android/app/build/shots/ (npm run android:shots; level 2); --record keeps
+ *                                                               them as the pictures --compare compares with
+ *   node scripts/android.mjs app-test [--serial ID] …           the app's instrumented tests on a device, with the options of `test`
+ *                                                               (npm run android:app-test; level 3)
  *
  * Needs the Android SDK (ANDROID_HOME or ANDROID_SDK_ROOT) with the NDK this file reads from android/gradle/libs.versions.toml
  * (or ANDROID_NDK_HOME pointing at that version), rustup with the toolchain rust-toolchain.toml pins, and a JDK 17 or newer
@@ -32,7 +39,7 @@
  * ends, fails or is interrupted; it never wakes or unlocks a device, and says so when the screen is off or locked.
  */
 import {spawn, spawnSync} from 'node:child_process';
-import {copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync} from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -328,8 +335,14 @@ function stopEmulator(pid) {
   console.log(`android: stopped the emulator it started (process ${pid})`);
 }
 
-/** The test app's own external storage, where a failing comparison leaves its pictures (no permission needed to read it). */
-const TEST_STORAGE = '/sdcard/Android/data/com.stykanimate.shell/files';
+/**
+ * What the instrumented tests of each module install, and what they leave in the test app's own external storage (no
+ * permission needed to read it) to be taken back: the test host's failing comparisons, the app's screenshots.
+ */
+const DEVICE_MODULES = {
+  shell: {gradle: 'shell', packages: ['com.stykanimate.shell.test', 'com.stykanimate.shell'], storage: '/sdcard/Android/data/com.stykanimate.shell/files', pulls: [['parity', 'parity']]},
+  app: {gradle: 'app', packages: ['com.stykanimate.app.test', 'com.stykanimate.app'], storage: '/sdcard/Android/data/com.stykanimate.app/files', pulls: [['shots', 'device-shots']]},
+};
 
 /** The settings a test run changes, in the order it sets them, and what it sets them to for the run. */
 const RUN_SETTINGS = [
@@ -366,7 +379,7 @@ function screenReady(device) {
   return {awake, locked};
 }
 
-async function testOnDevice() {
+async function testOnDevice(module = DEVICE_MODULES.shell) {
   const serial = option('--serial') ?? process.env.ANDROID_SERIAL;
   const repeat = Number(option('--repeat') ?? 1);
   const keep = process.argv.includes('--keep');
@@ -390,10 +403,10 @@ async function testOnDevice() {
     // Only the device's own ABI is built and packaged (a phone: arm64-v8a).
     const abi = adb(device, ['shell', 'getprop', 'ro.product.cpu.abi'])?.stdout.trim();
     if (!TARGETS[abi]) fail(`${device} runs ${abi || 'an unknown ABI'}, which this build does not make (${Object.keys(TARGETS).join(', ')}).`);
-    await testDocuments();
+    if (module === DEVICE_MODULES.shell) await testDocuments();
     if (!process.argv.includes('--skip-build')) {
       if (!process.argv.includes('--skip-engine')) buildEngine([abi]);
-      gradle(['--console=plain', `-Pstyk.abis=${abi}`, ':shell:assembleDebug', ':shell:assembleDebugAndroidTest']);
+      gradle(['--console=plain', `-Pstyk.abis=${abi}`, `:${module.gradle}:assembleDebug`, `:${module.gradle}:assembleDebugAndroidTest`]);
     }
     const {awake, locked} = screenReady(device);
     if (!awake || locked) fail(`${device}'s screen is ${awake ? 'locked' : 'off'}: the stage's tests need it on and unlocked. Wake and unlock it, then run again (the script never does it itself).`);
@@ -417,23 +430,26 @@ async function testOnDevice() {
         const filter = option('--tests');
         // The packages stay installed until the pictures a failing comparison left are taken (they live in the test
         // app's own storage); the script uninstalls them itself below.
-        const instrument = () => gradle(['--console=plain', `-Pstyk.abis=${abi}`, '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true', ':shell:connectedDebugAndroidTest', ...(filter ? [`-Pandroid.testInstrumentationRunnerArguments.class=${filter}`] : [])], {ANDROID_SERIAL: device});
+        const instrument = () => gradle(['--console=plain', `-Pstyk.abis=${abi}`, '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true', `:${module.gradle}:connectedDebugAndroidTest`, ...(filter ? [`-Pandroid.testInstrumentationRunnerArguments.class=${filter}`] : [])], {ANDROID_SERIAL: device});
         try {
           instrument();
         } finally {
           const measured = adb(device, ['logcat', '-d', '-s', 'StykMeasure:I'])?.stdout ?? '';
           const lines = measured.split(/\r?\n/).filter(line => line.includes('StykMeasure'));
-          writeFileSync(path.join(androidDir, 'shell', 'build', `measurements-${round}.txt`), lines.join('\n') + '\n');
+          mkdirSync(path.join(androidDir, module.gradle, 'build'), {recursive: true});
+          writeFileSync(path.join(androidDir, module.gradle, 'build', `measurements-${round}.txt`), lines.join('\n') + '\n');
           for (const line of lines) console.log(`  ${line.slice(line.indexOf('StykMeasure'))}`);
-          const pictures = path.join(androidDir, 'shell', 'build', `parity-${round}`);
-          rmSync(pictures, {recursive: true, force: true});
-          if (adb(device, ['pull', `${TEST_STORAGE}/parity`, pictures])?.status === 0) console.log(`android: the pictures of failing comparisons are in ${path.relative(root, pictures)}`);
+          for (const [remote, local] of module.pulls) {
+            const pictures = path.join(androidDir, module.gradle, 'build', `${local}-${round}`);
+            rmSync(pictures, {recursive: true, force: true});
+            if (adb(device, ['pull', `${module.storage}/${remote}`, pictures])?.status === 0) console.log(`android: the test's pictures (${remote}) are in ${path.relative(root, pictures)}`);
+          }
         }
       }
     } finally {
       process.removeListener('SIGINT', interrupted);
       process.removeListener('SIGTERM', interrupted);
-      for (const pkg of ['com.stykanimate.shell.test', 'com.stykanimate.shell']) adb(device, ['uninstall', pkg]);
+      for (const pkg of module.packages) adb(device, ['uninstall', pkg]);
       restoreSettings(device, saved);
     }
   } finally {
@@ -531,11 +547,14 @@ if (command === 'engine') {
   if (!process.argv.includes('--skip-engine')) buildEngine(abis);
   buildJvmLibrary();
   // Gradle packages, and checks for, the ABIs asked for: one phone's (--abi arm64-v8a) is a whole build.
-  gradle(['--console=plain', `-Pstyk.abis=${abis.join(',')}`, ':styk:assembleDebug', ':shell:assembleDebug', ':shell:assembleDebugAndroidTest', 'testDebugUnitTest']);
-  for (const apk of ['shell/build/outputs/apk/debug/shell-debug.apk', 'styk/build/outputs/aar/styk-debug.aar']) {
+  gradle(['--console=plain', `-Pstyk.abis=${abis.join(',')}`, ':styk:assembleDebug', ':shell:assembleDebug', ':shell:assembleDebugAndroidTest', ':app:assembleDebug', ':app:assembleDebugAndroidTest', 'testDebugUnitTest', '-Pstyk.tests=flows']);
+  for (const apk of ['app/build/outputs/apk/debug/app-debug.apk', 'shell/build/outputs/apk/debug/shell-debug.apk', 'styk/build/outputs/aar/styk-debug.aar']) {
     const file = path.join(androidDir, apk);
     if (existsSync(file)) console.log(`android: ${apk}: ${mib(statSync(file).size)}`);
   }
+  // The engine's share of the app: its library, stored uncompressed (16 KB pages), one per ABI.
+  const engine = abis.map(abi => path.join(outDir, 'jniLibs', abi, 'libstyk_android.so')).filter(existsSync).reduce((sum, file) => sum + statSync(file).size, 0);
+  if (engine) console.log(`android: of the app, the engine (${abis.join(', ')}): ${mib(engine)}`);
 } else if (command === 'test') {
   await testOnDevice();
 } else if (command === 'jvm') {
@@ -543,12 +562,32 @@ if (command === 'engine') {
   // The measurement of the main thread's cost per frame (CoreCostTest) opens these, the stress scene among them.
   await testDocuments(path.join(androidDir, 'styk', 'build', 'test-documents'), ['small', 'large', 'stress']);
   const tests = option('--tests');
-  gradle(['--console=plain', 'testDebugUnitTest', ...(tests ? ['--tests', tests] : [])]);
+  // The app's screenshots have a command of their own (shots): every JVM test but them.
+  gradle(['--console=plain', 'testDebugUnitTest', '-Pstyk.tests=flows', ...(tests ? ['--tests', tests] : [])]);
+} else if (command === 'ui-test') {
+  buildJvmLibrary();
+  const tests = option('--tests');
+  gradle(['--console=plain', ':app:testDebugUnitTest', '-Pstyk.tests=flows', ...(tests ? ['--tests', tests] : [])]);
+} else if (command === 'shots') {
+  buildJvmLibrary();
+  const mode = process.argv.includes('--record') ? 'record' : process.argv.includes('--compare') ? 'compare' : 'write';
+  const tests = option('--tests');
+  const shots = path.join(androidDir, 'app', 'build', 'shots');
+  rmSync(shots, {recursive: true, force: true});
+  try {
+    gradle(['--console=plain', ':app:testDebugUnitTest', '-Pstyk.tests=shots', `-Pstyk.shots=${mode}`, ...(tests ? ['--tests', tests] : [])]);
+  } finally {
+    const count = existsSync(shots) ? readdirSync(shots).filter(name => name.endsWith('.png')).length : 0;
+    const kept = mode === 'record' ? ', kept as the recorded ones (android/app/build/shots-recorded)' : mode === 'compare' ? '; what differs is in android/app/build/shots-diff' : '';
+    console.log(`android: ${count} screenshots in ${path.relative(root, shots)}${kept}`);
+  }
+} else if (command === 'app-test') {
+  await testOnDevice(DEVICE_MODULES.app);
 } else if (command === 'gradle') {
   gradle(process.argv.slice(3));
 } else if (command === 'native-test') {
   nativeTest();
 } else {
-  fail('usage: node scripts/android.mjs engine | build | test | jvm | native-test -p CRATE … | gradle TASK… (docs/ANDROID.md)');
+  fail('usage: node scripts/android.mjs engine | build | test | jvm | ui-test | shots | app-test | native-test -p CRATE … | gradle TASK… (docs/ANDROID.md, docs/ANDROID-INTERFACE.md)');
 }
 }

@@ -20,7 +20,6 @@ import com.stykanimate.app.design.MessageBand
 import com.stykanimate.app.design.MessageTone
 import com.stykanimate.app.design.StykSize
 import com.stykanimate.app.design.StykTheme
-import com.stykanimate.app.shell.Form
 import com.stykanimate.app.shell.LocalWindowLayout
 import com.stykanimate.app.shell.WindowLayout
 
@@ -33,20 +32,20 @@ fun stagePreferredHeight(width: Dp, canvasWidth: Int, canvasHeight: Int, layout:
     val aspect = if (canvasWidth > 0 && canvasHeight > 0) canvasHeight.toFloat() / canvasWidth else 9f / 16f
     // The core fits the artboard inside its viewport's margins (stage::view::Viewport::insets: 28 at the sides, 24 above and below).
     val artboard = (width - 56.dp) * aspect + 48.dp
-    return if (layout.upright) StykSize.messageBand + artboard + StykSize.pillBand else artboard
+    return if (layout.bands) StykSize.messageBand + artboard + StykSize.pillBand else artboard
 }
 
 /**
- * The stage's area: upright, the message band, the stage's surface and the pill band under it (so messages and the
- * selection's tools never cover the animation); on a screen on its side the surface fills it and the pill stands in the
- * artboard's side margin. The gesture label floats beside the fingers.
+ * The stage's area: the message band, the stage's surface and the pill band under it (so messages and the selection's
+ * tools never cover the animation); on a phone on its side the surface fills it and the pill stands in the artboard's side
+ * margin by the tool rail. The gesture label floats beside the fingers.
  */
 @Composable
 fun StageArea() {
     val layout = LocalWindowLayout.current
     val colors = StykTheme.colors
     Box(Modifier.fillMaxSize().background(colors.stage)) {
-        if (layout.upright) {
+        if (layout.bands) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().height(StykSize.messageBand), contentAlignment = Alignment.Center) {
                     StageDots(Modifier.fillMaxSize())
@@ -61,7 +60,7 @@ fun StageArea() {
         } else {
             StageHost(Modifier.fillMaxSize())
             Box(Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) { Messages() }
-            Box(Modifier.align(if (layout.leftHand) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 10.dp)) { Pill(vertical = layout.form == Form.PHONE_SIDE) }
+            Box(Modifier.align(if (layout.leftHand) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 10.dp)) { Pill(vertical = true) }
         }
         Gesture()
     }
@@ -108,6 +107,6 @@ private fun Gesture() {
     val layout = LocalWindowLayout.current
     val editor = core.editor.value
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val top = if (layout.upright) with(density) { StykSize.messageBand.toPx() } else 0f
+    val top = if (layout.bands) with(density) { StykSize.messageBand.toPx() } else 0f
     GestureLabel(editor.gesture.ifEmpty { null }, Offset(editor.gestureX * density.density, editor.gestureY * density.density + top))
 }

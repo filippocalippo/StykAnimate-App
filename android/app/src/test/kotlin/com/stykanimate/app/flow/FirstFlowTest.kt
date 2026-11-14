@@ -1,15 +1,15 @@
 package com.stykanimate.app.flow
 
-import com.stykanimate.app.core.CoreConnection
 import com.stykanimate.app.testing.TestCore
 import com.stykanimate.app.testing.fingers
 import com.stykanimate.app.testing.multiTap
 import com.stykanimate.app.testing.openSample
+import com.stykanimate.app.testing.poseAStick
+import com.stykanimate.app.testing.release
 import com.stykanimate.engine.PointerPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -66,19 +66,17 @@ class FirstFlowTest {
     }
 
     @Test
-    fun oneFingerPosesAJointAndTheLabelShowsItsAngle() {
+    fun oneFingerPosesAFigureAndTheLabelShowsTheAngle() {
         TestCore.start().use { core ->
-            core.openSample()
-            core.run("select-all")
-            core.testing.await { it.selection.figures > 0 }
-            val joint = findJoint(core)
-            assumeTrue("the stage is not painted on this computer yet (StykCore.Testing.paint): no joint to put a finger on", joint != null)
-            val (x, y) = joint!!
-            core.fingers(PointerPhase.DOWN, x to y)
-            for (step in 1..8) core.fingers(PointerPhase.MOVE, (x + step * 6f) to (y - step * 4f))
-            val posing = core.testing.await { it.editor.gestureKind != 0 }
-            assertTrue("the label names the angle: ${posing.editor.gesture}", posing.editor.gesture.endsWith("°"))
-            core.fingers(PointerPhase.UP, (x + 48f) to (y - 32f))
+            // The sample opens with a figure selected: a finger on its stick poses the joint that stick turns.
+            val opened = core.openSample()
+            assertEquals("one figure is selected", 1, opened.selection.figures)
+            // A tap on a stick selects its figure, then a press there and a drag poses the joint the stick turns.
+            val finger = core.poseAStick(960, 540, 1f)
+            val posing = core.editor.value
+            assertTrue("the label names the angle: ${posing.gesture}", posing.gesture.endsWith("°"))
+            assertEquals("the label stands at the finger", finger.first, posing.gestureX, 0.5f)
+            core.release(finger)
             val posed = core.testing.await { it.editor.gesture.isEmpty() && it.editor.undo }
             assertTrue(posed.editor.undo)
             core.multiTap(2)
@@ -86,18 +84,4 @@ class FirstFlowTest {
         }
     }
 
-    /**
-     * Where a joint is on the stage, as a person finds it: a red joint handle in the stage's picture (the core's CPU
-     * painter), in the stage's logical pixels; null while the library does not paint on this computer.
-     */
-    private fun findJoint(core: CoreConnection): Pair<Float, Float>? {
-        val (width, height) = 960 to 540
-        val pixels = runCatching { core.testing.paint(width, height) }.getOrNull() ?: return null
-        for (index in pixels.indices) {
-            val pixel = pixels[index]
-            val (r, g, b) = Triple(pixel shr 16 and 0xff, pixel shr 8 and 0xff, pixel and 0xff)
-            if (r > 200 && g < 60 && b < 60) return (index % width).toFloat() to (index / width).toFloat()
-        }
-        return null
-    }
 }

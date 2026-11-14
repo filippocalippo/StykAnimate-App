@@ -63,7 +63,8 @@ fun Editor() {
             layout = layout,
             split = split,
             stagePreferred = { width -> stagePreferredHeight(width, canvas.canvasWidth, canvas.canvasHeight, layout) },
-            maxTimelineRows = 1,
+            // The stage is sized to the artboard; the timeline takes all the room it leaves (the layers' rows fill it).
+            maxTimelineRows = 64,
             slots = EditorSlots(
                 topBar = { TopBar() },
                 appRail = { AppRail() },
@@ -102,13 +103,27 @@ private fun TopBar() {
             AddButton()
             ShareButton()
         }
+    } else if (layout.upright) {
+        // A tablet upright: the switch beside the project's name, the buttons as glyphs (no room for words).
+        val project = core.documents.value.let { documents -> documents.projects.firstOrNull { it.id == documents.active } }
+        Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            CommandIconBarButton("home")
+            Text(project?.let { it.name.ifEmpty { it.title } }.orEmpty(), style = StykType.title, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp).weight(1f, fill = false))
+            WorkspaceSwitch(workspaces(), "animate", onSelect = {}, modifier = Modifier.padding(start = 4.dp))
+            Spacer(Modifier.weight(1f))
+            AllToolsButton()
+            PanelsButton()
+            AddButton()
+            ShareButton()
+        }
     } else {
         val project = core.documents.value.let { documents -> documents.projects.firstOrNull { it.id == documents.active } }
+        val title = project?.let { it.name.ifEmpty { it.title } }.orEmpty()
         val playhead = core.playhead.value
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
             Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 CommandIconBarButton("home")
-                Text(project?.title.orEmpty(), style = StykType.title, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp).width(220.dp))
+                Text(title, style = StykType.title, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp).width(220.dp))
                 Text(
                     text("native.phone.frameReadout", "frame" to (playhead.tick.toInt() + 1), "total" to playhead.total, "fps" to playhead.fps.toInt()),
                     style = StykType.caption, color = colors.text3, maxLines = 1,
@@ -176,14 +191,15 @@ fun ToolBar(vertical: Boolean) {
         add { CommandBarButton("previous-frame", icon = "previous") }
         add { CommandBarButton("play", style = BarButtonStyle.PLAY, icon = if (playing) "pause" else "play") }
         add { CommandBarButton("next-frame", icon = "next") }
-        add { CommandBarButton("add-frame", style = BarButtonStyle.PRIMARY, icon = "frame") }
+        add { CommandBarButton("add-frame", style = BarButtonStyle.PRIMARY) }
     }
     val ordered = if (layout.leftHand) buttons.reversed() else buttons
     if (vertical) {
+        // A phone on its side has about 400 dp for eight 48 dp buttons once Redo is there: they share the height evenly.
         Column(
-            Modifier.fillMaxSize().background(colors.surface).padding(vertical = 8.dp),
+            Modifier.fillMaxSize().background(colors.surface).padding(vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+            verticalArrangement = if (layout.phone) Arrangement.SpaceEvenly else Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         ) { ordered.forEach { it() } }
     } else {
         Row(

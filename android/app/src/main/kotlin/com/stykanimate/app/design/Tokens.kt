@@ -136,10 +136,11 @@ object StykSize {
     /** The band above the artboard (messages) and the one below it (the selection's pill), upright. */
     val messageBand: Dp = 44.dp
     val pillBand: Dp = 76.dp
-    /** A timeline row (the frames strip, a layer) upright and on its side. */
-    val timelineRow: Dp = 104.dp
-    val timelineRowCompact: Dp = 84.dp
+    /** A timeline row (the frames strip, a layer) upright and on its side, and the ruler over them. */
+    val timelineRow: Dp = 52.dp
+    val timelineRowCompact: Dp = 44.dp
     val timelineRuler: Dp = 40.dp
+    val timelineRulerCompact: Dp = 32.dp
     /** The timeline's head column (the frame box, the layers' names): phone, tablet. */
     val timelineHead: Dp = 124.dp
     val timelineHeadTablet: Dp = 180.dp

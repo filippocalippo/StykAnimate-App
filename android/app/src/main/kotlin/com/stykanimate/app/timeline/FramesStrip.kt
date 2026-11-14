@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -53,6 +54,9 @@ import com.stykanimate.engine.generated.TimelineRow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.ceil
 import kotlin.math.floor
+
+/** The frames strip's test tag: the instrumented tests scroll it. */
+const val STRIP_TAG = "frames-strip"
 
 /** Kind of the scene's row in the timeline facts (`TimelineRow.kind`): its exposures are the Simple timeline's frames. */
 private const val SCENE_ROW = 2
@@ -92,7 +96,10 @@ fun FramesStrip(split: Split, height: Dp) {
     val view = remember { StripView() }
     val head = if (layout.tablet) StykSize.timelineHeadTablet else StykSize.timelineHead
     Row(Modifier.fillMaxSize().background(colors.surface)) {
-        FrameBox(Modifier.width(head).fillMaxHeight())
+        Column(Modifier.width(head).fillMaxHeight()) {
+            Box(Modifier.fillMaxWidth().height(split.rulerHeight))
+            FrameBox(Modifier.fillMaxWidth().height(split.rowHeight))
+        }
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val density = LocalDensity.current
             val width = with(density) { maxWidth.toPx() }
@@ -114,10 +121,10 @@ fun FramesStrip(split: Split, height: Dp) {
             val row = timeline.window.firstOrNull { it.kind == SCENE_ROW } ?: timeline.window.firstOrNull()
             val measurer = rememberTextMeasurer()
             Column(Modifier.fillMaxSize()) {
-                Ruler(view, total, Modifier.fillMaxWidth().height(StykSize.timelineRuler).boundaryDrag(split, height))
-                Cards(row, view, total, measurer, Modifier.fillMaxWidth().weight(1f).scrollable(scrollState, Orientation.Horizontal))
+                Ruler(view, total, Modifier.fillMaxWidth().height(split.rulerHeight).boundaryDrag(split, height))
+                Cards(row, view, total, measurer, Modifier.fillMaxWidth().height(split.rowHeight).testTag(STRIP_TAG).scrollable(scrollState, Orientation.Horizontal))
             }
-            Playhead(view, Modifier.fillMaxSize())
+            Playhead(view, split.rulerHeight, Modifier.fillMaxSize())
         }
     }
 }
@@ -132,11 +139,11 @@ private fun FrameBox(modifier: Modifier) {
     val colors = StykTheme.colors
     val editor = core.editor.value
     Box(modifier.padding(start = 16.dp, end = 8.dp)) {
-        Column(Modifier.align(Alignment.CenterStart).padding(top = StykSize.timelineRuler / 2), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             Text(text("native.phone.frame", "frame" to editor.frame + 1), style = StykType.frameTitle, color = colors.text1, maxLines = 1)
             Text(text("native.phone.frameOf", "frames" to editor.frames, "hold" to editor.frameEnd - editor.frameTick), style = StykType.caption.copy(fontSize = StykType.caption.fontSize * 1.1f), color = colors.text3, maxLines = 1)
         }
-        StykIcon("chevron-down", Modifier.align(Alignment.CenterEnd).padding(top = StykSize.timelineRuler / 2), tint = colors.text3, size = 18.dp)
+        StykIcon("chevron-down", Modifier.align(Alignment.CenterEnd), tint = colors.text3, size = 18.dp)
     }
 }
 
@@ -185,10 +192,13 @@ private fun Cards(row: TimelineRow?, view: StripView, total: Int, measurer: Text
             drawRoundRect(colors.card, Offset(left, top), Size(right - left, height), radius)
             drawRoundRect(if (current) colors.accentLine else colors.cardLine, Offset(left, top), Size(right - left, height), radius, style = Stroke(if (current) 2.dp.toPx() else 1.dp.toPx()))
             // The card's number in its badge: its place among the scene's frames.
-            val label = measurer.measure((row.cells.size.let { cellNumber(row, index) }).toString(), number)
+            val label = measurer.measure(cellNumber(row, index).toString(), number)
             val badge = maxOf(label.size.width + 10.dp.toPx(), 20.dp.toPx())
-            drawRoundRect(if (current) colors.accent else colors.text3, Offset(left + 4.dp.toPx(), top + 4.dp.toPx()), Size(badge, 20.dp.toPx()), CornerRadius(10.dp.toPx()))
-            drawText(label, topLeft = Offset(left + 4.dp.toPx() + badge / 2 - label.size.width / 2, top + 4.dp.toPx() + 10.dp.toPx() - label.size.height / 2))
+            // A card narrower than its number shows none (the frame box names the one on show).
+            if (right - left >= badge + 8.dp.toPx()) {
+                drawRoundRect(if (current) colors.accent else colors.text3, Offset(left + 4.dp.toPx(), top + 4.dp.toPx()), Size(badge, 20.dp.toPx()), CornerRadius(10.dp.toPx()))
+                drawText(label, topLeft = Offset(left + 4.dp.toPx() + badge / 2 - label.size.width / 2, top + 4.dp.toPx() + 10.dp.toPx() - label.size.height / 2))
+            }
             if (!cell.empty) drawCircle(colors.accent, 4.dp.toPx(), Offset(left + 9.dp.toPx(), top + height - 9.dp.toPx()))
         }
         val end = total * ppf - view.scroll + 2.dp.toPx()
@@ -211,7 +221,7 @@ private fun cellNumber(row: TimelineRow, index: Int): Int = index + 1
 
 /** The playhead: a line over the strip and its frame number on the ruler, redrawn (not recomposed) as it moves. */
 @Composable
-private fun Playhead(view: StripView, modifier: Modifier) {
+private fun Playhead(view: StripView, ruler: Dp, modifier: Modifier) {
     val core = LocalCore.current
     val colors = StykTheme.colors
     val measurer = rememberTextMeasurer()
@@ -223,10 +233,10 @@ private fun Playhead(view: StripView, modifier: Modifier) {
             val tick = core.playhead.value.tick
             val x = (tick.toFloat() + 0.5f) * ppf - view.scroll + 2.dp.toPx()
             if (x < 0f || x > size.width) return@drawBehind
-            drawLine(colors.accentLine, Offset(x, StykSize.timelineRuler.toPx() / 2), Offset(x, size.height), 2.dp.toPx())
+            drawLine(colors.accentLine, Offset(x, ruler.toPx() / 2), Offset(x, size.height), 2.dp.toPx())
             val label = measurer.measure((tick.toInt() + 1).toString(), style)
             val r = maxOf(14.dp.toPx(), label.size.width / 2 + 6.dp.toPx())
-            val cy = StykSize.timelineRuler.toPx() / 2
+            val cy = ruler.toPx() / 2
             drawCircle(colors.accent, r, Offset(x, cy))
             drawText(label, topLeft = Offset(x - label.size.width / 2, cy - label.size.height / 2))
         },

@@ -27,7 +27,8 @@ const val ALL_TOOLS = "all-tools"
 @Composable
 fun AllToolsButton() {
     val overlays = LocalOverlays.current
-    IconButton("list", text("native.phone.allTools"), onClick = { overlays.show(Overlay.Sheet(ALL_TOOLS)) })
+    // ≡ on a phone, the grid of tiles on a tablet (the mockup's two glyphs for the same page).
+    IconButton(if (LocalWindowLayout.current.tablet) "tiles" else "list", text("native.phone.allTools"), onClick = { overlays.show(Overlay.Sheet(ALL_TOOLS)) })
 }
 
 /**
