@@ -421,6 +421,13 @@ impl Surface {
         self.with(|inner| inner.prepare(place, gpu));
     }
 
+    /// The stage's newest frame drawn on the CPU, as straight RGBA at the stage's backing size (`stage::cpu`): what a stage
+    /// with no graphics device shows, and what a test compares a device's picture with. `None` until the frame scheduler has
+    /// the frame the stage asked for. Rasterizes on the calling thread.
+    pub fn cpu_picture(&self, kept: &mut super::CpuPictures) -> Option<(Vec<u8>, [u32; 2])> {
+        self.with(|inner| if inner.closed { None } else { super::cpu::picture(&inner.host, kept) }).flatten()
+    }
+
     /// The render path of a stage with no graphics device (a CPU backend, a test's surface in memory): the place's size
     /// and density, the newest frame demanded and the scheduler flushed, so the view, picking and drags work as with a
     /// device. Nothing is painted here (docs/ANDROID.md, "The Kotlin API").
