@@ -325,7 +325,8 @@ function blocks(document, spec, next) {
   const blocksOf = (darken, tint) => ({version: 1, cell, origin, shade: {darken, tint}});
   const assignments = Object.fromEntries(Object.entries(carrierUid).map(([layer, uid]) => [uid, layer]));
   const visible = {visible: true, locked: false};
-  document._styk.layers = {version: 1, nextId: 4, order: [FIGURES, GROUND, WALL], assignments, defaultLayerId: FIGURES, activeId: FIGURES,
+  // The last layer of `order` is drawn last, in front: the wall behind the ground, the figures in front of both.
+  document._styk.layers = {version: 1, nextId: 4, order: [WALL, GROUND, FIGURES], assignments, defaultLayerId: FIGURES, activeId: FIGURES,
     byId: {[FIGURES]: {name: 'Figures', ...visible}, [GROUND]: {name: 'Ground', ...visible, blocks: blocksOf(0, null)},
       [WALL]: {name: 'Wall', ...visible, blocks: blocksOf(.45, '#8090a0'), parallax: {enabled: true, linked: true, x: .6, y: .6, reference: {x: 0, y: 0}}}},
     fixed: {scene: visible, camera: visible}};

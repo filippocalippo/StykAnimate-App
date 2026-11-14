@@ -59,7 +59,8 @@ page.on('pageerror', error => errors.push(error.message));
 async function stagePixels(points) {
   const shot = (await page.locator('#viewport').screenshot()).toString('base64');
   return page.evaluate(async ({shot, points}) => {
-    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob()), canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
+    const bytes = Uint8Array.from(atob(shot), c => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/png'})), canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
     context.drawImage(bitmap, 0, 0);
     const ratio = bitmap.width / document.getElementById('viewport').getBoundingClientRect().width;
     return points.map(([x, y]) => Array.from(context.getImageData(Math.round(x * ratio), Math.round(y * ratio), 1, 1).data));
@@ -86,8 +87,8 @@ try {
   await page.evaluate(doc => { styk.state.settings.autosaveSeconds = 0; styk.editor.load(doc); }, document());
   await page.waitForFunction(() => styk.editor.report?._styk?.layers?.byId?.['layer-2']?.blocks);
 
-  // At one scene unit a pixel: each cell is 32 pixels, each texel 2.
-  const points = [centre(2, 2, 1), centre(10, 2, 1), centre(2, 8, 1), centre(17, 2, 1, .03, .03), centre(17, 2, 1, .09, .03)];
+  // At one scene unit a pixel: each cell is 32 pixels, each texel 2, each square of the checker 4 (black, then white).
+  const points = [centre(2, 2, 1), centre(10, 2, 1), centre(2, 8, 1), centre(17, 2, 1, .05, .05), centre(17, 2, 1, .19, .05)];
   const near1 = await view(1, points, pixels => near(pixels[0], RED) && near(pixels[1], BLUE), 'the blocks never showed at zoom 1');
   check('a cell shows its block\'s picture', near(near1[0], RED) && near(near1[1], BLUE), JSON.stringify(near1));
   check('an empty cell shows what is behind the layer', !near(near1[2], RED) && !near(near1[2], BLUE) && near1[2][3] === 255, JSON.stringify(near1[2]));
