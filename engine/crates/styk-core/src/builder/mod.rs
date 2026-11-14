@@ -11,10 +11,14 @@
 //! The stage hands it the joints on show of the bound instance ([`Shown`], from the picture's handles, in document
 //! units), so a press is answered on the frame it happens with no pick worker in between.
 
+pub mod rig;
+pub mod rig_test;
 pub mod snap;
 pub mod structure;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod rig_tests;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -177,10 +181,14 @@ pub enum Event {
     Rename(String),
     /// A Structure row dropped on another.
     Reparent { dragged: usize, target: usize, zone: Zone },
-    /// The chain or polygon draft: finish, cancel, remove the last point.
+    /// The chain or polygon draft: finish, cancel, remove the last point. Cancel also ends a rig pick.
     Finish,
     Cancel,
     Back,
+    /// A control of the Rig section changed (its id, as [`rig::Panel`] names it, and the new value).
+    Rig { id: Arc<str>, change: rig::Change },
+    /// Something done in the open Test rig.
+    Test(rig_test::Event),
 }
 
 /// A joint of the bound instance, as the picture on show draws it, in document units. `joint` is its place in the
@@ -229,6 +237,8 @@ pub enum Picture {
     Session,
     Release,
     Drop,
+    /// Draw the open Test rig's copy (it opened or changed).
+    Test,
 }
 
 /// What a builder event came to, for the core.
@@ -244,6 +254,8 @@ pub struct Outcome {
     pub stage_tool: Option<crate::stage::Tool>,
     /// The document changed: its frame and panels refresh.
     pub edited: bool,
+    /// Frame this extent (document units) on the stage: the Test rig's Fit.
+    pub fit: Option<([f64; 2], [f64; 2])>,
 }
 
 /// The bound session (`BuilderSession`).
@@ -325,6 +337,8 @@ pub struct Hint {
     pub icon: &'static str,
     pub title: Msg,
     pub message: Msg,
+    /// The mode has a Cancel beside its message (a rig pick, a placement): it sends [`Event::Cancel`].
+    pub cancel: bool,
 }
 
 /// The chain or polygon draft's controls in the stage header: a count, Finish and Cancel.
@@ -365,6 +379,14 @@ pub struct Model {
     /// The selected part, if one.
     pub selected: Option<usize>,
     pub can_paste: bool,
+    /// The rig pick that is open: the next press on a joint answers it.
+    pub pick: Option<rig::Pick>,
+    /// The selected part's rig, for the Rig section of Build's Properties.
+    pub rig: Option<Arc<rig::Panel>>,
+    /// The selected part's connector and Smart Stretch guides, as joints of the definition.
+    pub guides: rig::Guides,
+    /// The open Test rig.
+    pub test: Option<Arc<rig_test::Model>>,
 }
 
 /// Everything the model was built from: when none of it changed, it is not built again.
@@ -394,6 +416,10 @@ pub struct Builder {
     chain: Option<Chain>,
     polygon: Option<PolygonDraft>,
     question: Option<Mode>,
+    /// The rig pick that is open (`state.rigAnchorPick`).
+    pick: Option<rig::Picking>,
+    /// The open Test rig.
+    test: Option<rig_test::RigTest>,
     /// The figure as the last model saw it: its name, tree and the bound instance's scale.
     tree: Tree,
     /// The parts selected together, by their place in the definition.
@@ -401,6 +427,9 @@ pub struct Builder {
     name: String,
     scale: f64,
     parents: Vec<Option<usize>>,
+    /// The selected part's rig section and guides, as the last model saw them.
+    rig: Option<Arc<rig::Panel>>,
+    guides: rig::Guides,
     key: Key,
     model: Arc<Model>,
     version: u64,
@@ -509,9 +538,9 @@ impl Builder {
         }
         parts.into_iter().map(|part| (part as i32, self.parents[part].map_or(-1, |parent| parent as i32))).collect()
     }
-    /// Whether a press on the stage is the builder's (a construction tool, or a draft open).
+    /// Whether a press on the stage is the builder's (a construction tool, a draft or a rig pick open).
     pub fn takes_pointer(&self) -> bool {
-        self.bound.is_some() && (self.tool.constructs() || self.chain.is_some() || self.polygon.is_some())
+        self.bound.is_some() && (self.tool.constructs() || self.chain.is_some() || self.polygon.is_some() || self.pick.is_some())
     }
     /// Whether a drag is under way (the stage's tool switches wait for it).
     pub fn dragging(&self) -> bool {
@@ -587,7 +616,18 @@ impl Builder {
                 if self.chain.is_some() { self.finish_chain(documents, session, &mut outcome)?; }
                 else if self.polygon.is_some() { self.finish_polygon(documents, session, &mut outcome)?; }
             }
-            Event::Cancel => self.cancel_drafts(),
+            Event::Cancel => { self.cancel_drafts(); self.pick = None; }
+            Event::Rig { id, change } => {
+                if self.rig_change(&id, change, documents, session)? { outcome.edited = true; }
+            }
+            Event::Test(event) => {
+                let Some(test) = &mut self.test else { return Ok(outcome) };
+                match event {
+                    rig_test::Event::Close => { self.test = None; outcome.picture = Picture::Drop; }
+                    rig_test::Event::Fit => outcome.fit = test.extent(),
+                    other => if test.event(other)? { outcome.picture = Picture::Test; },
+                }
+            }
             Event::Back => {
                 if let Some(chain) = &mut self.chain {
                     if chain.points.len() > 1 { chain.points.pop(); } else { self.chain = None; }
@@ -727,6 +767,8 @@ impl Builder {
         self.bound = None;
         self.gesture = None;
         self.cancel_drafts();
+        self.pick = None;
+        if self.test.take().is_some() { outcome.picture = Picture::Drop; }
         self.question = None;
         self.selected_fill = None;
         self.aids.branch = false;
@@ -919,6 +961,8 @@ impl Builder {
     }
 
     fn press(&mut self, at: [f64; 2], modifiers: Modifiers, shown: &Shown, documents: &mut Documents, session: &mut answers::Session, outcome: &mut Outcome) -> Result<(), Msg> {
+        // A rig pick answers the press before any tool.
+        if self.pick.is_some() { return self.pick_press(at, shown, documents, session, outcome); }
         let selected = documents.active().and_then(|document| document.view().ok().map(|view| view.selection.joint)).unwrap_or(-1);
         let uid = shown.uid.filter(|uid| Some(*uid) == self.bound_uid());
         match self.tool {
@@ -1104,12 +1148,19 @@ impl Builder {
                     self.name = figure.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
                     let segments: Vec<Value> = figure.get("segments").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
                     self.parents = structure::parents(&segments);
+                    // The rig plan's stretch sources, from the typed definition the session holds (never converted here).
+                    let type_id = self.bound.as_ref().and_then(|bound| bound.type_id);
+                    let inputs = type_id.and_then(|id| document.and_then(|document| document.figure_ready(id))).map(|typed| rig::inputs(&typed)).unwrap_or_else(|| vec![None; segments.len()]);
+                    self.rig = selected.and_then(|joint| rig::panel(&segments, joint, &inputs, false)).map(Arc::new);
+                    self.guides = selected.map(|joint| rig::guides(&segments, &self.parents, joint, &inputs)).unwrap_or_default();
                 }
                 None => {
                     self.tree = Tree::default();
                     self.parts.clear();
                     self.name.clear();
                     self.parents.clear();
+                    self.rig = None;
+                    self.guides = rig::Guides::default();
                 }
             }
             self.scale = self.bound_uid().and_then(|uid| document.and_then(|document| document.frame_records_ready()).and_then(|frame| object_of(&frame, uid)))
@@ -1125,6 +1176,8 @@ impl Builder {
     fn preview_changed(&self) -> bool {
         // The gesture's and drafts' preview is rebuilt every refresh while one is open: they move with the pointer.
         self.gesture.is_some() || self.chain.is_some() || self.polygon.is_some() || self.question.is_some() != self.model.question.is_some()
+            || self.pick.as_ref().map(|pick| pick.pick) != self.model.pick
+            || self.test.as_ref().map(|test| Arc::as_ptr(test.model())) != self.model.test.as_ref().map(Arc::as_ptr)
             || self.tool != self.model.tool || self.aids != self.model.aids || self.rig_mode != self.model.rig_mode || self.appearance.is_some() != self.model.can_paste
     }
 
@@ -1138,19 +1191,24 @@ impl Builder {
         } else if bound.uid.is_none() {
             Some(Msg::new("builderOutliner.noInstanceInThisFrame"))
         } else { None };
-        let hint = match self.tool {
+        // `modeMessage`: an open pick first, then the tool's.
+        let hint = if let Some(pick) = &self.pick {
+            let (title, message) = pick.pick.hint();
+            Some(Hint { icon: "link", title, message, cancel: true })
+        } else { match self.tool {
             Tool::Line | Tool::Circle => {
                 let circle = self.tool == Tool::Circle;
                 Some(Hint {
                     icon: if circle { "circle" } else { "line" },
                     title: Msg::new(if started { "app.dragFromAJoint" } else { "app.dragOnTheCanvas" }),
                     message: Msg::new(match (started, circle) { (true, false) => "app.toAddALine", (true, true) => "app.toAddACircle", (false, false) => "app.toDrawTheFigureSFirstLine", (false, true) => "app.toDrawTheFigureSFirstCircle" }),
+                    cancel: false,
                 })
             }
-            Tool::Chain => Some(Hint { icon: "builder-chain", title: Msg::new("app.clickToAddPoints"), message: Msg::new("app.enterFinishesBackspaceRemovesTheLast") }),
-            Tool::Polygon => Some(Hint { icon: "polygon", title: Msg::new("app.clickJointsToTrace"), message: Msg::new("app.shiftClickAnAreaToFillEnterFinishes") }),
+            Tool::Chain => Some(Hint { icon: "builder-chain", title: Msg::new("app.clickToAddPoints"), message: Msg::new("app.enterFinishesBackspaceRemovesTheLast"), cancel: false }),
+            Tool::Polygon => Some(Hint { icon: "polygon", title: Msg::new("app.clickJointsToTrace"), message: Msg::new("app.shiftClickAnAreaToFillEnterFinishes"), cancel: false }),
             _ => None,
-        };
+        } };
         let draft = if let Some(chain) = &self.chain {
             Some(Draft { polygon: false, count: Msg::new("builderConstruction.links").with("value", chain.points.len().saturating_sub(1)), can_finish: chain.points.len() >= 2 })
         } else {
@@ -1172,6 +1230,10 @@ impl Builder {
             selected_parts: self.parts.clone(),
             selected,
             can_paste: self.appearance.is_some(),
+            pick: self.pick.as_ref().map(|pick| pick.pick),
+            rig: self.rig.clone(),
+            guides: self.guides.clone(),
+            test: self.test.as_ref().map(|test| test.model().clone()),
         }
     }
 
