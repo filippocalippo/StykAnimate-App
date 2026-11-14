@@ -249,9 +249,13 @@ fn rms(frames: &[[i16; 2]]) -> f64 {
 
 #[test]
 fn recordings_decode_to_their_length_with_their_sound() {
-    // name, the recording's channels and rate, and the frames at 48 kHz FFmpeg 7.0 gives for it on the desktop.
-    let cases = [("tone-44k-stereo.mp3", 2, 44_100, 96_000), ("tone-32k-mono.m4a", 1, 32_000, 96_768), ("tone-48k-stereo.ogg", 2, 48_000, 96_000), ("tone-48k-stereo.opus", 2, 48_000, 96_000)];
-    for (name, channels, rate, ffmpeg) in cases {
+    // name, the recording's channels and rate, the frames at 48 kHz FFmpeg 7.0 gives for it on the desktop, and whether the
+    // phone must give its true length exactly: every fixture is two seconds of tone encoded (96,000 frames at 48 kHz, what
+    // Chromium's and Firefox's decoders give for all four). The MP3 and the AAC file state their priming and padding (the LAME
+    // header, the MP4 edit list) and are cut by them; Ogg's last-packet trimming is not something a media codec is told, so
+    // Vorbis and Opus need only come within the core's slack for decoders (100 ms).
+    let cases = [("tone-44k-stereo.mp3", 2, 44_100, 96_000, true), ("tone-32k-mono.m4a", 1, 32_000, 96_768, true), ("tone-48k-stereo.ogg", 2, 48_000, 96_000, false), ("tone-48k-stereo.opus", 2, 48_000, 96_000, false)];
+    for (name, channels, rate, ffmpeg, exact) in cases {
         let original = fixture(name);
         let mut reserved = Vec::new();
         let started = Instant::now();
@@ -264,13 +268,16 @@ fn recordings_decode_to_their_length_with_their_sound() {
         let took = started.elapsed();
         let frames = frames(&wav);
         let level = rms(&frames);
-        let difference_ms = (frames.len() as f64 - ffmpeg as f64) / 48.0;
-        println!("measured: {name}: {} frames at 48 kHz in {:.1} ms ({difference_ms:+.2} ms against FFmpeg's {ffmpeg}), level {:.1} dBFS, {report:?}", frames.len(), took.as_secs_f64() * 1e3, 20.0 * level.log10());
+        let true_ms = (frames.len() as f64 - 96_000.0) / 48.0;
+        let ffmpeg_ms = (frames.len() as f64 - ffmpeg as f64) / 48.0;
+        println!("measured: {name}: {} frames at 48 kHz in {:.1} ms ({true_ms:+.2} ms against its true length, {ffmpeg_ms:+.2} ms against FFmpeg's {ffmpeg}), level {:.1} dBFS, {report:?}", frames.len(), took.as_secs_f64() * 1e3, 20.0 * level.log10());
         assert_eq!((report.decoded.source_channels, report.decoded.source_rate), (channels, rate), "{name}");
         assert_eq!(wav.len(), 44 + frames.len() * 4);
-        // Limits: the length within 10 ms of the desktop's (the core's tolerance for a recording's duration), and the tone
-        // at its level: FFmpeg's sine at 1/8 of full scale (-21 dBFS RMS; -24 for the mono file on both sides).
-        assert!(difference_ms.abs() <= 10.0, "{name}: {} frames, FFmpeg {ffmpeg}", frames.len());
+        // Limits: the true length to a millisecond where the file states its priming and padding, else within the core's
+        // slack; and the tone at its level: FFmpeg's sine at 1/8 of full scale (-21 dBFS RMS; -24 for the mono file on both
+        // sides).
+        let limit_ms = if exact { 1.0 } else { 100.0 };
+        assert!(true_ms.abs() <= limit_ms, "{name}: {} frames, {true_ms:+.2} ms from two seconds", frames.len());
         let expected = if channels == 1 { -24.1 } else { -21.1 };
         assert!((20.0 * level.log10() - expected).abs() < 1.5, "{name}: level {} dBFS", 20.0 * level.log10());
         // The memory was reserved before the output grew to it.

@@ -15,7 +15,7 @@ pub mod waveform;
 pub use mix::{mix_audio, MixError};
 pub use model::{clip_gain_at, AudioState, Clip, RATE};
 pub use offline::{pcm_wave, OfflineMixer};
-pub use plan::{build_plan, MixPlan, PlanClip};
+pub use plan::{build_plan, Differing, MixPlan, PlanClip};
 pub use store::{Budget, SourceStore, CACHE_BYTES};
 pub use transport::{AudioTransport, Event, MediaClock, Then, WallClock};
 pub use wav::{inspect_wave, wave_peaks, SourceBytes, WavFormat, WavSource};

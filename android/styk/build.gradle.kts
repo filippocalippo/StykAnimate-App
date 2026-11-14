@@ -14,6 +14,8 @@ android {
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
+        // The library's own instrumented tests (src/androidTest): what needs the Android framework but not the engine.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // libstyk_android.so for each ABI, built by `npm run android:engine` (git-ignored, under engine/target).
@@ -33,6 +35,10 @@ kotlin {
 
 dependencies {
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.junit)
 }
 
 // The JVM tests of the binding load the library built for this computer (`npm run android:build` makes it, with the

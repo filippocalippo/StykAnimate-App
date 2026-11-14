@@ -26,8 +26,27 @@ decoder), `styk-core::audio` (model, mixer, sources, transport, clock), `styk-cl
 `WavSource` is a RIFF file in memory plus its parsed format: `inspect_wave` is `inspectWave` (format codes 1 and 3, also in
 a `WAVE_FORMAT_EXTENSIBLE` header, 8/16/24/32 bits, 1 or 2 channels, 8 kHz to 192 kHz, at most 4096 chunks, a `data` chunk
 that is a whole number of frames, 1 sample to 3600 s). `decode_source` is today's `decode`: try `inspect_wave` on the
-original bytes; on any error run FFmpeg to a WAV in a private temporary folder and `inspect_wave` that. A plain WAV is
-mixed at its own rate with linear interpolation; everything else is 48 kHz stereo `s16` from FFmpeg.
+original bytes; on any error run the platform's `AudioDecoder` (FFmpeg to a WAV in a private temporary folder on the desktop,
+the media codec and `styk-platform`'s resampler on Android, `docs/ANDROID.md`) and `inspect_wave` that. A plain WAV is
+mixed at its own rate with linear interpolation; everything else is 48 kHz stereo `s16` from the decoder. Import audio reads
+a recording that is not a plain WAV through the same decoder for its length and waveform, and embeds the original bytes.
+
+### A decode whose length is not the stored one
+
+Decoders disagree on a recording's length by its codec's priming and padding: the desktop's FFmpeg decodes the AAC fixture
+of `styk-platform`'s tests (`tone-32k-mono.m4a`, 2 s encoded) to 2.016 s, Chromium 153's and Firefox 155's `decodeAudioData`
+to 2.000 s, a phone's media codec to what its extractor's `encoder-delay` and `encoder-padding` leave. Today's app refuses
+playback when the decode differs from the asset's stored `duration` by more than 10 ms ("The decoded duration of {name} has
+changed"), so that file imported in the desktop app does not play in the browser build. The core does not refuse
+(`SourceStore::ensure`, `plan::build_plan`):
+
+- **The clips' stored placement plays.** Start, offset and duration are the project's; the mixer reads a recording only
+  inside them, so a decode that is shorter plays silence where it ends and one that is longer is cut where the clips end.
+- **A difference up to `DECODER_SLACK` (100 ms) is silent**: what priming and one frame of padding explain at 32 kHz and
+  above. A larger one plays the same way and the transport reports it (`Event::Differing`); the timeline shows today's
+  message once per recording, as a notice, and the recording stays in the project.
+- **Nothing decoded is written into a project.** The asset keeps its original bytes and the duration it was imported with;
+  the store reads the asset and never changes it.
 
 Embedded assets are the document's `_styk.audio.assets` (chunks of base64). The chunks are joined once per decode into **one buffer
 of the stated size, reserved first**: each base64 chunk is decoded straight into it, so no second copy of the original exists
