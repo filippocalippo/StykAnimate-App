@@ -506,57 +506,32 @@ impl<'a> Ctx<'a> {
         let (Some(boxes), Some(image)) = (fig.box_figure.as_deref(), a.image) else { return };
         let Some(e) = self.assets.image(image) else { return };
         let position = boxes.position.get(it.index as usize).copied().unwrap_or(u32::MAX) as usize;
-        // The part as its object's geometry placed it; an item inside a movieclip (placed by the clip) works it out from itself.
-        let placed = (it.chain == crate::geometry::NO_CHAIN)
-            .then(|| self.scene.objects.get(it.slot as usize).and_then(|object| object.boxes.get(position).filter(|_| object.scale == it.scale && object.figure == fig.id)))
-            .flatten()
-            .filter(|placed| placed.picture.start == it.start && placed.view.pack() == it.faces.0);
-        let Some((part, picture)) = (match placed {
-            Some(placed) => fig.segments[it.index as usize].box_part.as_deref().map(|part| (part, placed.picture)),
-            None => crate::geometry::box_picture(fig, it),
-        }) else {
-            return;
-        };
+        // The part as its object's geometry placed it, or a movieclip moved it.
+        let Some((part, picture)) = crate::geometry::box_picture(self.scene, fig, it) else { return };
         let ink = boxes.ink();
         // Texels of the texture to pixels of the picture as the atlas holds it (a picture drawn finer, or reduced to fit a page).
         let scale = [e.w as f64 / boxes.texture[0] as f64, e.h as f64 / boxes.texture[1] as f64];
         let c = e.uv();
         let color = rgba8(self.tint.unwrap_or([255, 255, 255]), it.alpha);
         let kind = K_IMAGE | styk_draw::F_FACE | if self.tint.is_some() { F_TINT } else { 0 };
-        // The cubes back to front by the depth of their centres; a second layer after the cube under it (the same centre). A part
-        // with one cube of layer 0 (and second layers over it) is in that order as it stands.
-        let mut order = [(0.0f64, 0u16); crate::boxes::MAX_CUBES_PER_PART];
-        let cubes = part.cubes.len().min(order.len());
-        let sorted = part.cubes.iter().filter(|cube| cube.layer == 0).count() > 1;
-        for (at, cube) in part.cubes.iter().take(cubes).enumerate() {
-            let depth = if sorted { picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2] } else { 0.0 };
-            order[at] = (depth, at as u16);
-        }
-        if sorted {
-            order[..cubes].sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        }
-        out.prims.reserve(cubes * 3);
-        out.paints.reserve(cubes * 3);
-        for &(_, at) in &order[..cubes] {
-            let cube = &part.cubes[at as usize];
-            let mask = ink.map_or(crate::boxes::ALL_FACES, |ink| ink.faces(boxes, position, at as usize));
-            let corners = crate::boxes::view_corners(&picture, cube);
-            crate::boxes::face_quads(&picture, cube, &corners, crate::boxes::facing_in(&corners), mask, |quad| {
-                let (o, u, v) = (quad.o, quad.u, quad.v);
-                let xs = [o[0], o[0] + u[0], o[0] + v[0], o[0] + u[0] + v[0]];
-                let ys = [o[1], o[1] + u[1], o[1] + v[1], o[1] + u[1] + v[1]];
-                let bounds = [
-                    xs.iter().copied().fold(f32::INFINITY, f32::min) as f64,
-                    ys.iter().copied().fold(f32::INFINITY, f32::min) as f64,
-                    xs.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64,
-                    ys.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64,
-                ];
-                let row = out.paints.len() as u32;
-                let r = quad.rect;
-                out.paints.push([(r[0] * scale[0]) as f32, (r[1] * scale[1]) as f32, (r[2] * scale[0]) as f32, (r[3] * scale[1]) as f32]);
-                out.push(Prim { kind, group: 0, color, paint: row, a: [o[0], o[1], u[0], u[1]], b: [v[0], v[1], e.layer as f32, 0.0], c }, bounds);
-            });
-        }
+        // The faces back to front (`boxes::part_faces`): by the depth of each face's centre, a second layer after the face under it.
+        out.prims.reserve(part.cubes.len() * 3);
+        out.paints.reserve(part.cubes.len() * 3);
+        crate::boxes::part_faces(&picture, part, |at| ink.map_or(crate::boxes::ALL_FACES, |ink| ink.faces(boxes, position, at)), |quad| {
+            let (o, u, v) = (quad.o, quad.u, quad.v);
+            let xs = [o[0], o[0] + u[0], o[0] + v[0], o[0] + u[0] + v[0]];
+            let ys = [o[1], o[1] + u[1], o[1] + v[1], o[1] + u[1] + v[1]];
+            let bounds = [
+                xs.iter().copied().fold(f32::INFINITY, f32::min) as f64,
+                ys.iter().copied().fold(f32::INFINITY, f32::min) as f64,
+                xs.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64,
+                ys.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64,
+            ];
+            let row = out.paints.len() as u32;
+            let r = quad.rect;
+            out.paints.push([(r[0] * scale[0]) as f32, (r[1] * scale[1]) as f32, (r[2] * scale[0]) as f32, (r[3] * scale[1]) as f32]);
+            out.push(Prim { kind, group: 0, color, paint: row, a: [o[0], o[1], u[0], u[1]], b: [v[0], v[1], e.layer as f32, 0.0], c }, bounds);
+        });
     }
 
     /// Where a text's glyph-space point lands (the transform of `drawPrimitives`' text branch).

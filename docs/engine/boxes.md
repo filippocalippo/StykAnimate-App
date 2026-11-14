@@ -55,7 +55,7 @@ is within ±100,000 texels and finite; angles are finite degrees.
 | --- | --- |
 | `pivot` | `[x, y, z]`: where the part turns, tilts and swings, and hangs from its parent. |
 | `end` | `[x, y, z]`: the far end of its bone, where its handle is (the hand of an arm, the top of a head). |
-| `rest` | `[rx, ry, rz]` degrees, absent 0: the part's orientation before any pose, about its pivot, the matrix `Rz(rz) · Ry(ry) · Rx(rx)` (X applied first), each positive angle counter-clockwise seen from the positive end of its axis. |
+| `rest` | `[rx, ry, rz]` degrees, absent 0: the part's orientation before any pose, about its pivot, **relative to its parent** (a part without one stands as its parent stands): the matrix `Rz(rz) · Ry(ry) · Rx(rx)` (X applied first), each positive angle counter-clockwise seen from the positive end of its axis. `pivot`, `end` and the cubes are given in the model's space before any rest. |
 | `node` | `true`: a place to join to (a hand). It has no cubes and its end is its pivot. |
 | `cubes` | The boxes, absent or empty for none. |
 
@@ -218,24 +218,33 @@ A pose of a box figure is evaluated part by part, parent before child, by `geome
 `styk_eval::boxes`. Everything below is in texels of the model about a part's pivot, drawn `k = unit × the pose's scale`
 scene units a texel, mirrored when the pose is (`image_text_flags`).
 
-**The view.** A part's view (`boxes::View`) is its turn and its tilt in whole steps of the pose's step count: the facing,
-the turn of every part above it and its own turn, each rounded to a step (`step_index`) and added; its own tilt,
-rounded. Tilt does not add down the chain. Sines and cosines of a step come from a table (`step_trig`): a quarter turn
-and its multiples exact, the others `styk-math`'s.
+**A part carries what hangs from it.** A part's own view (`boxes::View::of`) is its turn and its tilt in whole steps of
+the pose's step count, each rounded to a step (`step_index`). In its parent's frame the part is its rest, tilted (a positive
+tilt raises its front), then turned about the parent's upright axis: `local = Ry(turn) · Rx(−tilt) · rest`
+(`boxes::orientation`). What it is seen in is its parent's orientation times that, `O = O_parent · local`, down from the
+root, which is the figure turned by its facing, `Ry(facing)` (after the orientation of the part a figure is held by, when it
+inherits one: [below](#joins)). So rest, turn and tilt all pass down the chain: a mane with no rest of its own leans with
+the neck it hangs from, and tilting a body tilts its head and arms. A point of a part is placed by turning it about the
+part's pivot by `local`, then about its parent's pivot by the parent's, up to the root. `O` takes the model to the view:
+X to the viewer's right, Y up, Z toward the viewer (larger is nearer). The view is flat: no perspective.
 
-**The orientation** (`boxes::orientation`): `O = Ry(turn) · Rx(−tilt) · rest`, the rest orientation tilted (a positive
-tilt raises the part's front), then turned about the upright axis. `O` takes the model to the view: X to the viewer's
-right, Y up, Z toward the viewer (larger is nearer). The view is flat: no perspective.
+**Exact views** (`boxes::Orientation`). An orientation is kept as a turn about the upright axis, in sixteenths of a turn,
+made after everything else: `O = Ry(turn) · before`. While no part above has a rest or a tilt, `before` is nothing and turns
+add up as whole steps, so `O` comes from the table of sines (`step_trig`: a quarter turn and its multiples exact, the
+others `styk-math`'s) whatever the number of parts that turned it, and a face seen edge-on has no area. Below a rest or a
+tilt, orientations are products of matrices. `Orientation::carry` is the one place a part's orientation is made: the
+geometry, `boxes::locate` and the walks behind `rest_angles` call it.
 
 **Where a part starts.** A part hangs from its parent part (the closest part above its segment) at its pivot: it starts
 where its pivot falls under its parent's orientation and swing, `start = parent.start + parent.linear · (O_parent ·
-(pivot − parent.pivot)).xy`, so a shoulder moves when the body turns. A part that hangs from the root is placed by the
-**model's origin** (between the feet, on the ground) at the object's root, turned by the facing. Starts are rounded to
+(pivot − parent.pivot)).xy`, so a shoulder moves when the body turns, and its depth is `parent.depth + (O_parent · (pivot −
+parent.pivot)).z`. A part that hangs from the root is placed by the **model's origin** (between the feet, on the ground) at
+the object's root, turned by the facing. Starts are rounded to
 `f32` as joints are, and the segment's row says where it starts (`START`).
 
 **A swing.** The stored angle of a part's segment is the app's ordinary angle: a handle drag, inverse kinematics, a flip
 and a tween keep working on it. Its **rest direction** in a view (`boxes::rest`) is the direction its bone `end −
-pivot` is drawn in with no swing, `(k·m·(O·b).x, −k·(O·b).y)` with `m` −1 when mirrored; its **swing** is the stored
+pivot` is drawn in with no swing under its whole orientation, `(k·m·(O·b).x, −k·(O·b).y)` with `m` −1 when mirrored; its **swing** is the stored
 angle minus the rest direction's angle, a turn in the picture plane that takes the rest direction onto the stored angle.
 The part is drawn with `linear = S(swing) · diag(k·m, −k)` (`boxes::Picture`). A bone that has no direction in the
 picture (it points at the viewer, or it has no length) takes the direction of the model's axis most across it (up, then
@@ -260,11 +269,14 @@ pivot without any), farther first, then by the figure's own stacking: the parts 
 sorted, the nearest part the highest, so a part stacks with the figure's other segments as it did. A part whose
 stacking the pose sets (its style's `zIndex`) keeps it.
 
-**What the geometry keeps** (`ObjectGeometry::boxes`, by position in `order`, `boxes::PartGeometry`): each part's view,
-rest direction, picture, the depth of its pivot from the root, of its bone's end (where a figure joined to a node hangs)
-and of its centre: what joins and the commands read. A part's item is an image item flagged `ITEM_BOX` carrying its
-view in `faces.0` (`View::pack`), so the item alone says how to draw it (`geometry::box_picture`), inside a movieclip
-too, whose placement its start, angle, scale and mirror already carry.
+**What the geometry keeps** (`ObjectGeometry::boxes`, by position in `order`, `boxes::PartGeometry`): each part's own
+view, its orientation, rest direction, picture, the depth of its pivot from the root, of its bone's end (where a figure
+joined to it hangs) and of its centre: what joins and the commands read. `boxes::locate(figure, pose, held, index)` finds the
+same orientation and depths along one part's chain without placing anything (the frame's order of joined figures uses it).
+A part's item is an image item flagged `ITEM_BOX`; `geometry::box_picture(scene, figure, item)` draws it with its
+orientation from its object's geometry (`faces.0` is `OWN_GEOMETRY`) or, for movieclip content, from `Scene::box_orients`
+(`faces.0` its index there; a movieclip keeps the orientation of each part it places), and with the start, angle, scale and
+mirror the item carries.
 
 ## Drawing
 
@@ -274,8 +286,12 @@ that points at the viewer and has ink ([rendering.md](rendering.md), styk-draw `
 - **Faces pointing at the viewer** (`boxes::facing_faces`): a face whose outward normal has a depth above 0 under the
   part's orientation; a face seen edge-on has no area and is left out. The bottom's picture lies on it mirrored (as the
   game's layout places it), so its winding is the other way round.
-- **Back to front.** Cubes of a part are drawn by the depth of their centres, farther first; a second layer after the
-  cube under it. The faces of one cube that point at the viewer never overlap.
+- **Back to front** (`boxes::part_faces`). The faces of a part are drawn by the depth of each face's centre, farther first; a
+  second layer's face right after the face under it (they lie at the same depth), then in the order of the cubes. A nearer
+  face is drawn over a farther one whichever cubes they belong to, as the game's depth test shows them: a coat around a body (a
+  moss shell on a back, a fleece over a chest) shows its own nearer side, where ordering whole cubes by their centres drew the
+  body inside over it. A part with one cube of layer 0 needs no sorting: the faces of one cube that point at the viewer never
+  overlap.
 - **Shared corners** (`boxes::face_quads`): every face of a cube is written from the one corner they all have (on each
   axis, the side whose face points at the viewer), with the cube's three edges from it as `f32` vectors. A corner two
   faces share is then the same `f32` sum in both records, so they meet without a gap or a line and nothing is drawn

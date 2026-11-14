@@ -115,7 +115,7 @@ pub fn item_extent(scene: &Scene, images: &impl ImageSizes, it: &Item) -> Option
             }
             let seg = &fig.segments[it.index as usize];
             // A part of a box figure covers its cubes' corners, not its picture laid along it.
-            if let Some((part, picture)) = crate::geometry::box_picture(fig, it) {
+            if let Some((part, picture)) = crate::geometry::box_picture(scene, fig, it) {
                 part.cubes.iter().flat_map(|cube| cube.corners).for_each(|corner| add(picture.point(corner)));
             } else if it.kind == ItemKind::Image
                 && let Some(a) = fig.image(seg.asset)

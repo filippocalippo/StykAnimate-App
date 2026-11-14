@@ -169,7 +169,7 @@ impl Scene {
     /// memory measurement or limit.
     pub fn account_buffers(&mut self) {
         let mut bytes = [arc::<Scene>(), buffer(&self.objects), buffer(&self.items), buffer(&self.points), buffer(&self.figures), buffer(&self.figure_of), strings(&self.warnings),
-            buffer(&self.owners), buffer(&self.owner_scales), buffer(&self.chains), buffer(&self.clip_vfx), buffer(&self.meshes), buffer(&self.depths), buffer(&self.transitions), buffer(&self.measured), buffer(&self.built_in), buffer(&self.spans)]
+            buffer(&self.owners), buffer(&self.owner_scales), buffer(&self.chains), buffer(&self.clip_vfx), buffer(&self.meshes), buffer(&self.depths), buffer(&self.box_orients), buffer(&self.transitions), buffer(&self.measured), buffer(&self.built_in), buffer(&self.spans)]
             .into_iter().fold(0usize, usize::saturating_add);
         let mut spaces = HashSet::new();
         let mut rigs = HashSet::new();
@@ -232,7 +232,7 @@ impl super::BuildMemory {
             if !seen.insert(Arc::as_ptr(b)) { continue; }
             let g = &b.geometry;
             for n in [arc::<super::Built>(), buffer(&b.items), buffer(&b.points), buffer(&b.figures), buffer(&b.owners),
-                buffer(&b.owner_scales), buffer(&b.chains), buffer(&b.clip_vfx), buffer(&b.meshes), buffer(&b.depths),
+                buffer(&b.owner_scales), buffer(&b.chains), buffer(&b.clip_vfx), buffer(&b.meshes), buffer(&b.depths), buffer(&b.box_orients),
                 buffer(&b.transitions), buffer(&b.measured), buffer(&g.ends), buffer(&g.starts), buffer(&g.lengths),
                 buffer(&g.raw_segments), buffer(&g.angles), buffer(&g.boxes)] { bytes = bytes.saturating_add(n); }
             if let Some(v) = &g.spatial { bytes = bytes.saturating_add(spatial(v)); }

@@ -176,6 +176,9 @@ pub struct BoxFigure {
     pub steps: u32,
     /// Width and height of the texture, in texels.
     pub texture: [u32; 2],
+    /// Joined to a part of a box figure, the figure takes that part's orientation before its own facing (an item in a hand turns
+    /// with the hand): `inherit` in `_styk.box`, absent false.
+    pub inherit: bool,
     /// The segments (indexes into `Figure::segments`) that are parts, every parent before its children.
     pub order: Vec<u32>,
     /// For each part in [`BoxFigure::order`], the position in it of its parent part (the closest ancestor segment that is a
@@ -247,8 +250,9 @@ pub fn step_index(degrees: f64, steps: u32) -> u32 {
 /// the viewer) is drawn short or not at all, and its handle must stay where a person can grab it ([`Rest::handle`]).
 pub const LEVER: f64 = 0.4;
 
-/// The view a part is seen in ([`View::of`]): its turn (the figure's facing, plus the turn of every part above it, plus its own)
-/// and its tilt, each a whole number of steps of `steps` views a full turn. The default (no steps) is no view.
+/// A turn and a tilt in whole steps of `steps` views a full turn: a part's own, made in its parent's frame over its rest
+/// ([`View::of`]), or a figure's facing ([`View::facing`]). Where a part is seen from is the [`Orientation`] its own view and every
+/// view above it make together. The default (no steps) is no view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct View {
     pub turn: u32,
@@ -257,15 +261,24 @@ pub struct View {
 }
 
 impl View {
-    /// The view of a part whose parent is turned `above` steps (the figure's facing for a part that hangs from the root), its own
-    /// turn and tilt `pose`, rounded to `steps` views a turn ([`step_index`]).
-    pub fn of(above: u32, pose: PartPose, steps: u32) -> View {
-        View { turn: (above + step_index(pose.turn, steps)) % steps.max(1), tilt: step_index(pose.tilt, steps), steps }
+    /// A part's own view: its turn and tilt in `pose`, rounded to `steps` views a turn ([`step_index`]).
+    pub fn of(pose: PartPose, steps: u32) -> View {
+        View { turn: step_index(pose.turn, steps), tilt: step_index(pose.tilt, steps), steps }
     }
 
-    /// The whole figure's view: its facing, untilted (what its parts that hang from the root are placed in).
+    /// The whole figure's view: its facing, untilted (what its root is turned by).
     pub fn facing(pose: Option<&Pose>, steps: u32) -> View {
         View { turn: step_index(pose.map_or(0.0, |pose| pose.facing), steps), tilt: 0, steps }
+    }
+
+    /// The turn in sixteenths of a full turn (every view count divides 16).
+    fn turn16(self) -> u32 {
+        sixteenths(self.turn, self.steps)
+    }
+
+    /// The tilt in sixteenths of a full turn.
+    fn tilt16(self) -> u32 {
+        sixteenths(self.tilt, self.steps)
     }
 
     /// The turn in degrees, from 0 up to a full turn.
@@ -315,11 +328,19 @@ pub fn step_trig(index: u32, steps: u32) -> (f64, f64) {
     table[((index % steps) * (16 / steps)) as usize]
 }
 
-fn product(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+/// `index` steps of `steps` views a turn in sixteenths of a turn (8 and 16, the view counts there are, both divide 16).
+fn sixteenths(index: u32, steps: u32) -> u32 {
+    if steps == 0 || 16 % steps != 0 { 0 } else { index % steps * (16 / steps) }
+}
+
+/// A rotation, as rows.
+pub type Matrix = [[f64; 3]; 3];
+
+fn product(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c]))
 }
 
-fn apply(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+fn apply(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
 }
 
@@ -327,17 +348,69 @@ fn minus(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+/// The rotation that changes nothing.
+pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-/// A part's orientation in `view` before its swing (rows): its rest orientation `rest`, tilted, then turned about the upright
-/// axis, `Ry(turn) · Rx(−tilt) · rest` (a positive tilt raises the part's front). It takes a point of the model, about the part's
-/// pivot, to the view: X to the viewer's right, Y up, Z toward the viewer.
-pub fn orientation(rest: &[[f64; 3]; 3], view: View) -> [[f64; 3]; 3] {
+/// A part's orientation in its parent's frame (rows), `view` being its own turn and tilt: its rest orientation `rest`, tilted,
+/// then turned about the parent's upright axis, `Ry(turn) · Rx(−tilt) · rest` (a positive tilt raises the part's front). For a
+/// part that hangs from nothing turned it is its orientation in the view: X to the viewer's right, Y up, Z toward the viewer.
+/// What a part is seen in is its parent's orientation times this ([`Orientation::carry`]).
+pub fn orientation(rest: &Matrix, view: View) -> Matrix {
     let (st, ct) = step_trig(view.turn, view.steps);
     let (sa, ca) = step_trig(view.tilt, view.steps);
     // Ry(turn) · Rx(−tilt), multiplied out.
     let turned = [[ct, -st * sa, st * ca], [0.0, ca, sa], [-st, -ct * sa, ct * ca]];
     if *rest == IDENTITY { turned } else { product(&turned, rest) }
+}
+
+/// Where a part of a box figure is seen from: its orientation in the view, the product of its parent's orientation and its own
+/// (`Ry(turn) · Rx(−tilt) · rest`, [`orientation`]) down from the root, which is the figure turned by its facing (after the
+/// orientation of the part it is held by, for a figure that inherits one). A part carries what hangs from it: a body's rest, turn
+/// and tilt turn and tilt its head and arms with it.
+///
+/// It is kept as a turn about the upright axis made last, after everything else: while no part above has a rest or a tilt, turns
+/// alone add up as whole steps, so a part is seen in exactly the view a table of sines gives (a quarter turn exact, a face seen
+/// edge-on without area), whatever the number of parts that turned it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Orientation {
+    /// The turn about the upright axis made last, in sixteenths of a full turn.
+    pub turn: u32,
+    /// What is made before that turn (rests and tilts, and the turns made after a rest or a tilt); `None` for nothing.
+    pub before: Option<Matrix>,
+    /// The orientation, `Ry(turn) · before` (rows): a point of the model about the part's pivot to the view.
+    pub matrix: Matrix,
+}
+
+impl Default for Orientation {
+    fn default() -> Orientation {
+        Orientation { turn: 0, before: None, matrix: IDENTITY }
+    }
+}
+
+impl Orientation {
+    /// A figure's root turned by its facing `view` (untilted).
+    pub fn facing(view: View) -> Orientation {
+        Orientation::default().carry(&IDENTITY, View { tilt: 0, ..view })
+    }
+
+    /// The orientation of a part whose rest is `rest` and own view `view`, hanging from what is oriented `self`: `self ·
+    /// Ry(turn) · Rx(−tilt) · rest`.
+    pub fn carry(&self, rest: &Matrix, view: View) -> Orientation {
+        let local = View { turn: view.turn16(), tilt: view.tilt16(), steps: 16 };
+        match &self.before {
+            None => {
+                // Turns add up: `Ry(a) · Ry(b) · Rx(−tilt) · rest` is `Ry(a + b) · Rx(−tilt) · rest`, from the table.
+                let turn = (self.turn + local.turn) % 16;
+                let matrix = orientation(rest, View { turn, ..local });
+                let before = (local.tilt != 0 || *rest != IDENTITY).then(|| orientation(rest, View { turn: 0, ..local }));
+                Orientation { turn, before, matrix }
+            }
+            Some(above) => {
+                let before = product(above, &orientation(rest, local));
+                Orientation { turn: self.turn, before: Some(before), matrix: product(&orientation(&IDENTITY, View { turn: self.turn, tilt: 0, steps: 16 }), &before) }
+            }
+        }
+    }
 }
 
 /// A part's rest direction as a view shows it ([`rest`]): the direction its bone is drawn in with no swing, so that its swing is
@@ -430,10 +503,10 @@ impl Picture {
     }
 
     /// What the parts that hang from a figure's root are placed from: the model's origin (between the feet, on the ground) drawn
-    /// at the root `start`, turned by the figure's facing `view`, unswung.
-    pub fn root(view: View, start: [f64; 2], k: f64, mirror: bool) -> Picture {
+    /// at the root `start`, oriented `root` (the figure's facing, after what it inherits: [`Orientation`]), unswung.
+    pub fn root(root: &Orientation, start: [f64; 2], k: f64, mirror: bool) -> Picture {
         let flip = if mirror { -k } else { k };
-        Picture { orient: orientation(&IDENTITY, view), pivot: [0.0; 3], start, linear: [[flip, 0.0], [0.0, -k]] }
+        Picture { orient: root.matrix, pivot: [0.0; 3], start, linear: [[flip, 0.0], [0.0, -k]] }
     }
 }
 
@@ -441,7 +514,10 @@ impl Picture {
 /// its faces and a figure joined to it are placed from.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PartGeometry {
+    /// The part's own turn and tilt, in its parent's frame.
     pub view: View,
+    /// Where it is seen from: its own view carried by every part above it ([`Orientation`]); `picture.orient` is its matrix.
+    pub orientation: Orientation,
     pub rest: Rest,
     pub picture: Picture,
     /// The depth of its pivot from the figure's root (the model's origin), in texels, larger nearer the viewer.
@@ -457,12 +533,18 @@ pub struct PartGeometry {
 /// `mirror` are the pose's. What a command that changes a view keeps a pose's swings with, and what a tween interpolates swings
 /// relative to.
 pub fn rest_angles(figure: &crate::doc::Figure, pose: Option<&Pose>, scale: f64, mirror: bool, out: &mut [f64]) {
+    rest_angles_held(figure, pose, None, scale, mirror, out);
+}
+
+/// [`rest_angles`] of a figure whose root inherits the orientation `held` of the part it is held by ([`root_of`]): an item in a
+/// hand.
+pub fn rest_angles_held(figure: &crate::doc::Figure, pose: Option<&Pose>, held: Option<&Orientation>, scale: f64, mirror: bool, out: &mut [f64]) {
     out.fill(0.0);
     let Some(boxes) = &figure.box_figure else { return };
-    walk(boxes, &figure.segments, pose, |position, part, _, orient| {
+    walk(boxes, &figure.segments, pose, held, |position, part, _, orientation| {
         let index = boxes.order[position] as usize;
         if let Some(slot) = out.get_mut(index) {
-            *slot = rest(part, orient, boxes.unit * scale, mirror).angle();
+            *slot = rest(part, &orientation.matrix, boxes.unit * scale, mirror).angle();
         }
     });
 }
@@ -471,35 +553,95 @@ pub fn rest_angles(figure: &crate::doc::Figure, pose: Option<&Pose>, scale: f64,
 /// segment that is not a part.
 pub fn rest_of(figure: &crate::doc::Figure, pose: Option<&Pose>, scale: f64, mirror: bool, index: usize) -> Option<Rest> {
     let boxes = figure.box_figure.as_ref()?;
-    let target = *boxes.position.get(index).filter(|&&p| p != u32::MAX)? as usize;
-    let mut found = None;
-    walk(boxes, &figure.segments, pose, |position, part, _, orient| {
-        if position == target {
-            found = Some(rest(part, orient, boxes.unit * scale, mirror));
-        }
-    });
-    found
+    let located = locate(figure, pose, None, index)?;
+    let part = figure.segments.get(index)?.box_part.as_deref()?;
+    Some(rest(part, &located.orientation.matrix, boxes.unit * scale, mirror))
 }
 
-/// Calls `visit` for each part of a figure in order with its position, its part, its view and its orientation in `pose`.
-fn walk(boxes: &BoxFigure, segments: &[Segment], pose: Option<&Pose>, visit: impl FnMut(usize, &Part, View, &[[f64; 3]; 3])) {
+/// The orientation a figure's root has in `pose` ([`View::facing`]), after the orientation `held` of the part it is held by when
+/// it inherits one: what its parts are carried from.
+pub fn root_of(boxes: &BoxFigure, pose: Option<&Pose>, held: Option<&Orientation>) -> Orientation {
+    let facing = View::facing(pose, pose.map_or(boxes.steps, |pose| pose.steps_in(boxes)));
+    match held.filter(|_| boxes.inherit) {
+        Some(held) => held.carry(&IDENTITY, facing),
+        None => Orientation::facing(facing),
+    }
+}
+
+/// Where a part is seen from and how deep it lies ([`locate`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Located {
+    pub orientation: Orientation,
+    /// The depth of its pivot from the figure's root, in texels, larger nearer the viewer.
+    pub depth: f64,
+    /// The depth of the far end of its bone, where its handle is and a figure joined to it hangs.
+    pub end_depth: f64,
+}
+
+/// Where the part that is segment `index` of a box figure is seen from in `pose`, its root inheriting `held` ([`root_of`]), and
+/// the depths of its pivot and of its bone's end from the root: what the geometry finds for it ([`PartGeometry`]), worked out
+/// along its chain alone, without placing anything. `None` for a segment that is not a part.
+pub fn locate(figure: &crate::doc::Figure, pose: Option<&Pose>, held: Option<&Orientation>, index: usize) -> Option<Located> {
+    locate_from(figure, pose, &root_of(figure.box_figure.as_ref()?, pose, held), index)
+}
+
+/// [`locate`] with the figure's root oriented `root` ([`root_of`]).
+pub fn locate_from(figure: &crate::doc::Figure, pose: Option<&Pose>, root: &Orientation, index: usize) -> Option<Located> {
+    let boxes = figure.box_figure.as_ref()?;
+    let target = *boxes.position.get(index).filter(|&&p| p != u32::MAX)? as usize;
+    let steps = pose.map_or(boxes.steps, |pose| pose.steps_in(boxes));
+    // The chain from the part up to the root, then down it.
+    let mut chain = [0u16; MAX_PARTS];
+    let (mut length, mut at) = (0, target as u32);
+    while at != u32::MAX && length < MAX_PARTS {
+        chain[length] = at as u16;
+        length += 1;
+        at = *boxes.parent.get(at as usize)?;
+    }
+    let (mut orientation, mut pivot, mut depth) = (*root, [0.0; 3], 0.0);
+    let mut part = None;
+    for &position in chain[..length].iter().rev() {
+        let segment = figure.segments.get(*boxes.order.get(position as usize)? as usize)?;
+        let here = segment.box_part.as_deref()?;
+        depth += apply(&orientation.matrix, minus(here.pivot, pivot))[2];
+        orientation = orientation.carry(&here.rest_matrix, View::of(pose.map_or_else(PartPose::default, |pose| pose.part(segment.id)), steps));
+        pivot = here.pivot;
+        part = Some(here);
+    }
+    let end_depth = depth + apply(&orientation.matrix, minus(part?.end, pivot))[2];
+    Some(Located { orientation, depth, end_depth })
+}
+
+/// Calls `visit` for each part of a figure in order with its position, its part, its own view and its orientation in `pose`, the
+/// root inheriting `held` ([`root_of`]).
+fn walk(boxes: &BoxFigure, segments: &[Segment], pose: Option<&Pose>, held: Option<&Orientation>, visit: impl FnMut(usize, &Part, View, &Orientation)) {
     let steps = pose.map_or(boxes.steps, |pose| pose.steps_in(boxes));
     let parts = boxes.order.iter().zip(&boxes.parent).map(|(&index, &parent)| segments.get(index as usize).and_then(|segment| Some((&**segment.box_part.as_ref()?, parent, segment.id))));
-    walk_parts(parts, steps, pose, visit);
+    walk_parts(parts, steps, pose, &root_of(boxes, pose, held), visit);
 }
 
 /// [`walk`] over parts given in order, each with the position of its parent part (`u32::MAX` at the root) and its segment's id
-/// (`None` for a place that is not a part). Views of up to [`MAX_PARTS`] parts are kept on the stack.
-fn walk_parts<'p>(parts: impl Iterator<Item = Option<(&'p Part, u32, u32)>>, steps: u32, pose: Option<&Pose>, mut visit: impl FnMut(usize, &Part, View, &[[f64; 3]; 3])) {
-    let facing = View::facing(pose, steps);
-    let mut turns = [0u8; MAX_PARTS];
-    for (position, entry) in parts.enumerate().take(MAX_PARTS) {
-        let Some((part, parent, id)) = entry else { continue };
-        let above = if parent != u32::MAX { turns.get(parent as usize).copied().unwrap_or(0) as u32 } else { facing.turn };
-        let view = View::of(above, pose.map_or_else(PartPose::default, |pose| pose.part(id)), steps);
-        turns[position] = view.turn as u8;
-        visit(position, part, view, &orientation(&part.rest_matrix, view));
+/// (`None` for a place that is not a part), the root oriented `root`. The orientations are kept in the thread's own list between
+/// walks: a steady frame allocates nothing here.
+fn walk_parts<'p>(parts: impl Iterator<Item = Option<(&'p Part, u32, u32)>>, steps: u32, pose: Option<&Pose>, root: &Orientation, mut visit: impl FnMut(usize, &Part, View, &Orientation)) {
+    thread_local! {
+        static ORIENTATIONS: std::cell::RefCell<Vec<Orientation>> = const { std::cell::RefCell::new(Vec::new()) };
     }
+    // Taken out for the walk, so that a visit that walks again has a list of its own.
+    let mut seen = ORIENTATIONS.with_borrow_mut(std::mem::take);
+    seen.clear();
+    for (position, entry) in parts.enumerate().take(MAX_PARTS) {
+        let Some((part, parent, id)) = entry else {
+            seen.push(*root);
+            continue;
+        };
+        let above = if parent != u32::MAX { seen.get(parent as usize).unwrap_or(root) } else { root };
+        let view = View::of(pose.map_or_else(PartPose::default, |pose| pose.part(id)), steps);
+        let orientation = above.carry(&part.rest_matrix, view);
+        seen.push(orientation);
+        visit(position, part, view, &orientation);
+    }
+    ORIENTATIONS.with_borrow_mut(|list| *list = seen);
 }
 
 /// A cube's eight corners as `picture` sees them ([`Picture::view`]: about the part's pivot, in the view), indexed as
@@ -577,6 +719,40 @@ pub fn face_quads(picture: &Picture, cube: &Cube, corners: &[[f64; 3]; 8], facin
         let (start, end_u, end_v) = (texel(near), texel(near ^ 1 << across), texel(near ^ 1 << down));
         visit(FaceQuad { face, o, u: edges[across], v: edges[down], rect: [start[0], start[1], end_u[0], end_v[1]] });
     }
+}
+
+/// The faces of `part` drawn with `picture` that point at the viewer and have ink (`mask(cube)`: that cube's mask of
+/// [`Face::bit`]s), back to front: by the depth of each face's centre, farther first, then a second layer's face right after the
+/// face under it (they lie at the same depth), then in the order of the cubes. A face nearer the viewer is drawn over one farther
+/// away whichever cubes they belong to, as the game's depth test shows them: a shell around a body (a moss coat over a back, a
+/// fleece over a chest) shows its own nearer side. A part with one cube of layer 0 is in that order as it stands, the faces of
+/// one cube never overlapping; the others are sorted in the thread's own list, kept between parts.
+pub fn part_faces(picture: &Picture, part: &Part, mask: impl Fn(usize) -> u8, mut visit: impl FnMut(FaceQuad)) {
+    if part.cubes.iter().filter(|cube| cube.layer == 0).count() <= 1 {
+        for (at, cube) in part.cubes.iter().enumerate() {
+            let corners = view_corners(picture, cube);
+            face_quads(picture, cube, &corners, facing_in(&corners), mask(at), &mut visit);
+        }
+        return;
+    }
+    thread_local! {
+        static FACES: std::cell::RefCell<Vec<(f64, u8, u16, FaceQuad)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    // Taken out while the faces are visited, so that a visit that draws another part has a list of its own.
+    let mut faces = FACES.with_borrow_mut(std::mem::take);
+    faces.clear();
+    for (at, cube) in part.cubes.iter().enumerate() {
+        let corners = view_corners(picture, cube);
+        face_quads(picture, cube, &corners, facing_in(&corners), mask(at), |quad| {
+            let [ul, _, lr, _] = quad.face.corners();
+            faces.push(((corners[ul as usize][2] + corners[lr as usize][2]) / 2.0, cube.layer, at as u16, quad));
+        });
+    }
+    faces.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    for &(_, _, _, quad) in faces.iter() {
+        visit(quad);
+    }
+    FACES.with_borrow_mut(|list| *list = faces);
 }
 
 /// Whether `point` (scene units) lies on a face of `part` drawn with `picture`, or within `pad` of one: a face that points at
@@ -869,6 +1045,7 @@ pub fn compile(header: Option<&Value>, parts: &[Option<Result<Arc<Part>, String>
     let unit = header.get("unit").and_then(Value::as_f64).filter(|u| u.is_finite() && *u > 0.0 && *u <= MAX_COORDINATE).ok_or("the box unit is not a positive number")?;
     let steps = steps(header.get("steps"), "the box figure's steps")?;
     let texture = texture(header.get("texture"))?;
+    let inherit = flag(optional(header, "inherit"), "the box figure's inherit")?;
     for (at, part) in parts.iter().enumerate() {
         if let Some(Err(reason)) = part {
             return Err(format!("segment {}: {reason}", segments[at].id));
@@ -927,7 +1104,7 @@ pub fn compile(header: Option<&Value>, parts: &[Option<Result<Arc<Part>, String>
     for (position, &index) in order.iter().enumerate() {
         at[index as usize] = position as u32;
     }
-    Ok(Some(BoxFigure { version: VERSION, unit, steps, texture, order, parent, cube_start, asset, position: at, ink: OnceLock::new() }))
+    Ok(Some(BoxFigure { version: VERSION, unit, steps, texture, inherit, order, parent, cube_start, asset, position: at, ink: OnceLock::new() }))
 }
 
 impl BoxFigure {
@@ -1026,6 +1203,8 @@ pub struct Model {
     pub name: String,
     pub texture: [u32; 2],
     pub steps: u32,
+    /// The figure made of it takes the orientation of the part it is joined to ([`BoxFigure::inherit`]): an item.
+    pub inherit: bool,
     /// Parent before child.
     pub parts: Vec<ModelPart>,
 }
@@ -1054,6 +1233,7 @@ pub fn parse_model(v: &Value) -> Result<Model, String> {
     let name = v.get("name").and_then(Value::as_str).ok_or("the box model has no name")?.to_string();
     let texture = texture(v.get("texture"))?;
     let steps = steps(v.get("steps"), "the box model's steps")?;
+    let inherit = flag(optional(v, "inherit"), "the box model's inherit")?;
     let list = v.get("parts").and_then(Value::as_arr).ok_or("the box model's parts are not a list")?;
     if list.len() > MAX_PARTS {
         return Err(format!("a box model has more than {MAX_PARTS} parts"));
@@ -1081,7 +1261,7 @@ pub fn parse_model(v: &Value) -> Result<Model, String> {
         parts.push(ModelPart { id: id.to_string(), name, parent, part: Arc::new(part) });
     }
     check_parts(texture, parts.iter().map(|p| (format!("part {:?}", p.id), &*p.part)))?;
-    Ok(Model { version: VERSION, name, texture, steps, parts })
+    Ok(Model { version: VERSION, name, texture, steps, inherit, parts })
 }
 
 // ------------------------------------------------------------------ a figure from a box model
@@ -1090,11 +1270,17 @@ impl Model {
     /// The angle each part has at rest in `pose` (by part: the segment index of [`figure_from_model`]'s figure), drawn `k` scene
     /// units a texel and mirrored when `mirror`: a pose whose stored angles are these shows every part unswung.
     pub fn rest_angles(&self, pose: Option<&Pose>, k: f64, mirror: bool) -> Vec<f64> {
-        let mut angles = vec![0.0; self.parts.len()];
+        self.rests(pose, k, mirror).iter().map(Rest::angle).collect()
+    }
+
+    /// Each part's rest direction in `pose` ([`rest`]), by part, as [`Model::rest_angles`] says.
+    fn rests(&self, pose: Option<&Pose>, k: f64, mirror: bool) -> Vec<Rest> {
+        let mut rests = vec![Rest::default(); self.parts.len()];
         let steps = pose.and_then(|pose| pose.steps).unwrap_or(self.steps);
         let parts = self.parts.iter().enumerate().map(|(at, part)| Some((&*part.part, part.parent.map_or(u32::MAX, |p| p as u32), at as u32 + 1)));
-        walk_parts(parts, steps, pose, |position, part, _, orient| angles[position] = rest(part, orient, k, mirror).angle());
-        angles
+        let root = Orientation::facing(View::facing(pose, steps));
+        walk_parts(parts, steps, pose, &root, |position, part, _, orientation| rests[position] = rest(part, &orientation.matrix, k, mirror));
+        rests
     }
 }
 
@@ -1106,7 +1292,7 @@ impl Model {
 /// the model.
 pub fn figure_from_model(record: &Value, model: &Model, id: u32, data_url: &str, unit: f64) -> Value {
     let records = record.get("parts").and_then(Value::as_arr).unwrap_or(&[]);
-    let angles = model.rest_angles(None, unit, false);
+    let rests = model.rests(None, unit, false);
     let mut segments = Vec::with_capacity(model.parts.len());
     for (at, part) in model.parts.iter().enumerate() {
         let image = !part.part.cubes.is_empty();
@@ -1114,14 +1300,13 @@ pub fn figure_from_model(record: &Value, model: &Model, id: u32, data_url: &str,
         for key in ["id", "name", "parent"] {
             stored.remove(key);
         }
-        let view = View::facing(None, model.steps);
-        let handle = rest(&part.part, &orientation(&part.part.rest_matrix, view), unit, false).handle;
+        let handle = rests[at].handle;
         let mut segment = Obj::new();
         let number = |n: f64| Value::Num(n);
         segment.set("segment_id", number(at as f64 + 1.0));
         segment.set("parent_id", number(part.parent.map_or(0.0, |p| p as f64 + 1.0)));
         segment.set("length", number(handle));
-        segment.set("angle_rad", number(angles[at]));
+        segment.set("angle_rad", number(rests[at].angle()));
         segment.set("thickness", number(0.0));
         segment.set("bend_rad", number(0.0));
         segment.set("primitive_code", number(if image { 2.0 } else { 0.0 }));
@@ -1157,6 +1342,9 @@ pub fn figure_from_model(record: &Value, model: &Model, id: u32, data_url: &str,
     header.set("unit", Value::Num(unit));
     header.set("steps", Value::Num(model.steps as f64));
     header.set("texture", Value::object(texture));
+    if model.inherit {
+        header.set("inherit", Value::Bool(true));
+    }
     let mut styk = Obj::new();
     styk.set("box", Value::object(header));
     let mut figure = Obj::new();
