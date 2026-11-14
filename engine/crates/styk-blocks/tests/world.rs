@@ -65,7 +65,7 @@ fn an_edit_that_changes_nothing_keeps_every_chunk() {
     assert!(Arc::ptr_eq(same.chunk(key).unwrap(), world.chunk(key).unwrap()));
     // Cleared and written back within one edit (a move onto itself): still the old chunk.
     let (back, edit) = edited(&world, |w| {
-        w.move_rect(Move { from: CellRect::single(cell(3, 3)), dx: 0, dy: 0, copy: false, overlay: Overlay::Blocks })
+        w.move_rect(Move { from: CellRect::single(cell(3, 3)), dx: 0, dy: 0, copy: false, overlay: Overlay::Blocks, flip: Flip::default() })
     });
     assert!(edit.is_empty());
     assert!(Arc::ptr_eq(back.chunk(key).unwrap(), world.chunk(key).unwrap()));

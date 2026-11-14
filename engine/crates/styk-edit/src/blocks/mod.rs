@@ -8,10 +8,19 @@
 //! A key of a block layer holds one object of a carrier figure: one picture segment, a transparent pixel, and `_styk.blocks`
 //! naming the world it shows. The worlds are a table of records by key (`_styk.blockWorlds`), lazy in the interface's read view:
 //! a patch names the worlds a call added or removed and never carries their cells.
+//!
+//! Editing the cells (docs/engine/blocks.md "Editing"): the paint and move gestures keep a draft in the session that the stage draws
+//! (`gesture.rs`); every edit, a gesture's or a single call's (`commands.rs`: fill, clear, replace, bringing in a world), lands the
+//! one way `landing.rs` gives (the key it lands on by Auto key, carried forward into the later keys), and is written into the
+//! worlds' records sharing every chunk it did not change, as one entry that holds the records before and after (`worlds.rs`).
 
+mod commands;
+mod gesture;
+mod landing;
 mod layer;
 mod palette;
 mod queries;
+mod worlds;
 
 use std::sync::Arc;
 
@@ -20,7 +29,10 @@ use styk_doc::{Obj, Value};
 use crate::history::Direction;
 use crate::Editor;
 
+pub use gesture::BlockOverlay;
+pub(crate) use gesture::Gesture;
 pub(crate) use palette::{apply_palette, palette_weight};
+pub(crate) use worlds::{apply_worlds, worlds_weight, WorldRecords};
 
 /// What a layer sheet entry changed of the worlds table: the worlds it added (a blank key's, a copied key's) and those it took away
 /// (a deleted block layer's), each by id with its record. Undoing takes away what it added and puts back what it removed.

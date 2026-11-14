@@ -58,11 +58,13 @@ impl Editor {
         Some(Shown { prepared: prepared.clone(), id, world, layer: settings, placement })
     }
 
-    /// `blockAt({layer, tick, x, y, camera})`: the cell of the block layer `layer` under the scene point `(x, y)` at `tick` (the
-    /// playhead when not given), through the scene camera's parallax when `camera` is true (the stage seen through it):
-    /// `{cell: [x, y], value, id, name, rect: [x, y, width, height], world}` with `value` 0 and `id` and `name` null for an empty
-    /// cell, and `rect` the cell's square in scene units as the stage draws it. `null` where the layer shows no world at the tick
-    /// or the point maps to no cell. Refused for a layer that is not a block layer.
+    /// `blockAt({layer, tick, x, y, camera})`: the cell of the block layer `layer` under the point `(x, y)` at `tick` (the playhead
+    /// when not given). The point and the answer are in the layer's own space, scene units before any parallax, as the editing
+    /// gestures take their points: `{cell: [x, y], value, id, name, rect: [x, y, width, height], world, parallax: [dx, dy]}` with
+    /// `value` 0 and `id` and `name` null for an empty cell, `rect` the cell's square, and `parallax` how far the stage seen
+    /// through the scene camera moves the layer at the tick (with `camera` true; zero without): a pointer through the camera is
+    /// that much off, and the square is drawn that much moved. `null` where the layer shows no world at the tick or the point maps
+    /// to no cell. Refused for a layer that is not a block layer.
     pub(crate) fn block_at(&self, args: &Value) -> Result<String, EditError> {
         let number = |key: &str| args.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| EditError::Invalid("blockAt needs the point it reads (x and y)".into()));
         let (x, y) = (number("x")?, number("y")?);
@@ -70,7 +72,7 @@ impl Editor {
         let tick = args.get("tick").and_then(Value::as_f64).filter(|t| t.is_finite()).unwrap_or(self.tick);
         let Some(shown) = self.block_world_at(&prepared, &layer, settings, tick) else { return Ok("null".into()) };
         let offset = if args.get("camera").is_some_and(Value::truthy) { parallax(&shown.prepared, &layer, tick) } else { [0.0, 0.0] };
-        let Some(local) = shown.placement.inverse([x - offset[0], y - offset[1]]) else { return Ok("null".into()) };
+        let Some(local) = shown.placement.inverse([x, y]) else { return Ok("null".into()) };
         let grid = shown.layer.grid();
         let Some(cell) = grid.cell_at(local[0], local[1]).filter(|cell| cell.in_range()) else { return Ok("null".into()) };
         let value = shown.world.get(cell);
@@ -81,8 +83,9 @@ impl Editor {
         out.set("value", Value::Num(value as f64));
         out.set("id", block.map_or(Value::Null, |b| Value::str(&b.id)));
         out.set("name", block.map_or(Value::Null, |b| Value::str(&b.name)));
-        out.set("rect", Value::nums(&[x0 + offset[0], y0 + offset[1], x1 - x0, y1 - y0]));
+        out.set("rect", Value::nums(&[x0, y0, x1 - x0, y1 - y0]));
         out.set("world", Value::str(&shown.id));
+        out.set("parallax", Value::nums(&offset));
         Ok(styk_doc::json::to_string(&Value::object(out)))
     }
 

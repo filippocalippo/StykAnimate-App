@@ -1474,5 +1474,13 @@ export default Object.freeze({
   "errors.blocks.blockNotInPalette": "This block is not in the project's palette.",
   "errors.blocks.blocksStayOnTheirBlockLayer": "Blocks stay on their block layer, and figures stay off it.",
   "errors.blocks.pasteBlockKeysIntoBlockLayers": "Paste block keys into block layers, and other keys into other layers.",
-  "errors.blocks.blockKeysHoldTheirWorld": "Block keys hold their blocks until the next key. Use Hold."
+  "errors.blocks.blockKeysHoldTheirWorld": "Block keys hold their blocks until the next key. Use Hold.",
+  "errors.blocks.showAndUnlockBeforeEditingBlocks": "Show and unlock {name} before editing its blocks.",
+  "errors.blocks.noBlocksHereToEdit": "There are no blocks here to edit. Add a key here, or turn on Auto key.",
+  "errors.blocks.outsideTheWorld": "This is beyond the edge of the area a block layer can hold.",
+  "errors.blocks.tooManyBlocksInAKey": "These blocks would spread over more space than one key can hold.",
+  "errors.blocks.theAreaToFillIsTooLarge": "The area to fill is larger than {cells} blocks. Fill a closed area, or draw a box.",
+  "errors.blocks.chooseABlockToPlace": "Choose a block to place.",
+  "errors.blocks.chooseABlockToReplace": "Choose a block to replace. Empty cells cannot be replaced.",
+  "errors.blocks.invalidBlockEdit": "This block edit is not valid."
 });

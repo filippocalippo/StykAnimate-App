@@ -3,6 +3,7 @@
 //! allocator, a measurement) stays a binary of its own in Cargo.toml.
 mod damage;
 mod blocks;
+mod blocks_edit;
 mod branch_thickness;
 mod camera_bake_order;
 mod camera_follow;

@@ -188,6 +188,9 @@ struct Ctx<'a> {
     tint: Option<[u8; 3]>,
     /// The worlds block layers' carriers draw ([`blocks`]).
     blocks: &'a blocks::Source<'a>,
+    /// This is the frame being edited, which draws a gesture's draft in place of its stored world (`Overrides::block_worlds`); an
+    /// onion skin draws stored worlds.
+    drafts: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -331,7 +334,7 @@ impl<'a> Ctx<'a> {
                 }
                 // A block layer's carrier draws the world it names in place of its transparent pixel.
                 if fig.block_world.is_some()
-                    && blocks::carrier(self.blocks, out, &self.scene.figures[it.figure as usize], it, self.tint)
+                    && blocks::carrier(self.blocks, out, &self.scene.figures[it.figure as usize], it, self.tint, self.drafts)
                 {
                     return;
                 }
@@ -1270,7 +1273,7 @@ fn runs_of_spans(scene: &Scene, span: (usize, usize)) -> Option<Vec<(usize, usiz
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn encode_scene_span(assets: &Assets, live: Option<LiveView<'_>>, blocks: &blocks::Source<'_>, scene: &Scene, hidden: &[bool], translations: &[(u32, [f64; 2])], tint: Option<[u8; 3]>, bypass: bool, current_drawing: bool, memory: Option<&mut EncodeMemory>, span: (usize, usize), text: bool) -> Encoded {
-    let ctx = Ctx { scene, assets, live, tint, blocks };
+    let ctx = Ctx { scene, assets, live, tint, blocks, drafts: current_drawing };
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut of_slot: std::collections::HashMap<u32, (usize, usize)> = std::collections::HashMap::new();
     // A scene that says where its objects lie is not read item by item to find them (a dense frame's items are tens of megabytes).

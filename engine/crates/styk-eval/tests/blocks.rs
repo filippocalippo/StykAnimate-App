@@ -435,3 +435,22 @@ fn load_item() -> styk_eval::geometry::Item {
     let slot = frame.objects.iter().position(|o| o.uid == CARRIER_UID).unwrap() as u32;
     *scene.items.iter().find(|it| it.slot == slot).expect("the carrier's picture")
 }
+
+#[test]
+fn a_draft_is_drawn_in_the_frame_being_edited_and_not_in_its_onion_skins() {
+    let (prepared, assets) = prepared();
+    // The frame at tick 0 and a skin at tick 5 show the same world (one hold); the draft adds a chunk at (3, 0).
+    let (frame, ghost_frame) = (prepared.evaluate(0.0), prepared.evaluate(5.0));
+    let (scene, ghost_scene) = (styk_eval::geometry::build(&prepared.doc, &frame), styk_eval::geometry::build(&prepared.doc, &ghost_frame));
+    let mut draft = world(&prepared.doc, "world-1").clone();
+    draft.set_cell(Cell::new(200, 10), 2).unwrap();
+    let drafts = [("world-1", &draft)];
+    let hidden = vec![false; ghost_frame.objects.len()];
+    let place = styk_eval::onion::GhostPlace { frame: &ghost_frame, scene: &ghost_scene, hidden: &hidden, show_on_top: false };
+    let order = styk_eval::onion::compose(prepared.doc.layers.as_deref(), &frame, &scene, &[place]);
+    let ghost = Ghost { scene: &ghost_scene, opacity: 0.5, tint: Some([255, 0, 0]), hidden: &hidden };
+    let list = styk_eval::drawlist::encode_composed(&prepared.doc, &assets, &scene, &Overrides { block_worlds: &drafts, ..Default::default() }, &[ghost], Some(&order));
+    let at = |tinted: bool| -> Vec<[f32; 2]> { blocks_of(&list).iter().filter(|(_, _, p)| (p.kind & styk_draw::F_TINT != 0) == tinted).map(|(_, b, _)| b.at).collect() };
+    assert_eq!(at(false), [[0.0, 0.0], [3.0, 0.0], [-1.0, 2.0]], "the frame draws the draft");
+    assert_eq!(at(true), [[0.0, 0.0], [-1.0, 2.0]], "its onion skin draws the stored world");
+}

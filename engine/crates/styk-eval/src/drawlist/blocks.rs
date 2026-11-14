@@ -81,13 +81,14 @@ impl<'a> Source<'a> {
     }
 
     /// The world a carrier item shows and the document that holds it: a carrier outside movieclips is the root document's,
-    /// one inside is the movieclip document's that holds its figure. The session's world of the same id is drawn in place of
-    /// the stored one (root document only: a gesture edits the document on show).
-    fn world(&self, figure: &Arc<Figure>, it: &Item) -> Option<(&'a Document, &'a World, &'a BlockLayer)> {
+    /// one inside is the movieclip document's that holds its figure. With `drafts` (the frame being edited, not an onion skin),
+    /// the session's world of the same id is drawn in place of the stored one (root document only: a gesture edits the document
+    /// on show).
+    fn world(&self, figure: &Arc<Figure>, it: &Item, drafts: bool) -> Option<(&'a Document, &'a World, &'a BlockLayer)> {
         let root = self.doc?;
         let (doc, stored, layer) = crate::blocks::carrier_world(root, figure, it)?;
         let id = figure.block_world.as_deref()?;
-        let draft = std::ptr::eq(doc, root).then(|| self.overrides.iter().find(|(world, _)| *world == id).map(|(_, world)| *world)).flatten();
+        let draft = (drafts && std::ptr::eq(doc, root)).then(|| self.overrides.iter().find(|(world, _)| *world == id).map(|(_, world)| *world)).flatten();
         Some((doc, draft.unwrap_or(&stored.world), layer))
     }
 }
@@ -122,8 +123,8 @@ fn shade(layer: &BlockLayer) -> [u8; 3] {
 
 /// Draws the world the carrier `it` shows into `out`, in its place; `false` when there is nothing to draw it from (no
 /// document, a world or layer that is not there), and the carrier's own picture is drawn instead.
-pub(super) fn carrier(source: &Source<'_>, out: &mut Out, figure: &Arc<Figure>, it: &Item, tint: Option<[u8; 3]>) -> bool {
-    let Some((doc, world, layer)) = source.world(figure, it) else { return false };
+pub(super) fn carrier(source: &Source<'_>, out: &mut Out, figure: &Arc<Figure>, it: &Item, tint: Option<[u8; 3]>, drafts: bool) -> bool {
+    let Some((doc, world, layer)) = source.world(figure, it, drafts) else { return false };
     let count = doc.block_palette.len() as u32;
     if world.is_empty() || count == 0 {
         return true;

@@ -436,6 +436,24 @@ impl Session {
         styk_doc::json::to_string(&answer)
     }
 
+    /// [`Session::call`] of a command that takes a world (`importBlockWorld`) whose cells come beside its arguments in the packed form
+    /// (`styk_blocks`'s `packed.rs`: `SBW1`, a count of chunks, their places and their cells as 16-bit numbers), so a build of a million
+    /// cells crosses as two megabytes of bytes rather than as text. The form is read here, its limits checked (a refusal answers
+    /// `errors.blocks.invalidBlockWorld`, or `tooManyBlocksInAKey` beyond a world's chunks); the command checks its values against the
+    /// palette. The world is the call's alone: a command that does not take it leaves it unread.
+    pub fn call_with_world(&mut self, method: &str, args: &str, view: &str, packed: &[u8]) -> String {
+        match styk_blocks::World::from_packed(packed, styk_blocks::MAX_VALUE) {
+            Ok(world) => self.editor.incoming_world = Some(world),
+            Err(error) => {
+                let key = if matches!(error, styk_blocks::Error::TooManyChunks { .. }) { "errors.blocks.tooManyBlocksInAKey" } else { "errors.blocks.invalidBlockWorld" };
+                return styk_doc::json::to_string(&response_value(vec![("status", Value::str("error")), ("error", Value::str(key))]));
+            }
+        }
+        let answer = self.call(method, args, view);
+        self.editor.incoming_world = None;
+        answer
+    }
+
     /// The frame on show stays on show: what is kept to build the next frame over a dense one is let go of ([`Editor::rest`]).
     pub fn rest(&mut self) {
         self.editor.rest();
@@ -1056,6 +1074,8 @@ fn call_values(editor: &mut Editor, method: &str, args: &Value, view: &Value, wo
         answer.push(("animationEdit", editor.animation_edit_view(method == "beginAnimationEdit")));
         // The figure-handle, handle-edit and segment-value gesture it holds (`_drag.figureHandle` and the others).
         answer.push(("handleGesture", editor.handle_gesture_view()));
+        // The block gesture it holds (`null` between gestures): its layer, tick, the world its draft is drawn over and its rectangle.
+        answer.push(("blockGesture", editor.block_gesture_view()));
         // The motion-path edit it holds, which the editor shows as its own (`_drag`).
         match editor.motion_path_view(adopted) {
             Ok(view) => answer.push(("motionPath", view)),

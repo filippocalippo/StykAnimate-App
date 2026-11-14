@@ -650,10 +650,11 @@ export function createShown(owner) {
       return rect && {x: rect[0], y: rect[1], width: rect[2], height: rect[3]};
     },
     /**
-     * The cell of the block layer `layer` under the scene point `(x, y)` at `tick` (the playhead when not given), through the scene
-     * camera's parallax with `camera`: `{cell: [x, y], value, id, name, rect: [x, y, width, height], world}` (`value` 0 and `id` null
-     * for an empty cell), `null` where the layer shows no world or the engine does not hold the document. Refused for a layer that is
-     * not a block layer.
+     * The cell of the block layer `layer` under the point `(x, y)` at `tick` (the playhead when not given), the point and the answer in
+     * the layer's own space (scene units before parallax, as the block gestures take points): `{cell: [x, y], value, id, name, rect: [x,
+     * y, width, height], world, parallax: [dx, dy]}` (`value` 0 and `id` null for an empty cell; `parallax` how far the stage through
+     * the scene camera moves the layer, with `camera`, else zero), `null` where the layer shows no world or the engine does not hold
+     * the document. Refused for a layer that is not a block layer.
      */
     blockAt: ({layer, tick, x, y, camera = false}) => read('blockAt', {layer, tick, x, y, camera}),
     /**

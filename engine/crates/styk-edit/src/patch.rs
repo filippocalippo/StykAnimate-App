@@ -365,6 +365,12 @@ fn unchanged(before: &Value, after: &Value) -> bool {
 
 fn walk(before: &Value, after: &Value, path: &mut Vec<Value>, ops: &mut Vec<Value>) {
     if unchanged(before, after) { return; }
+    // A block world's record is named whole: the read view never reads one, and walking into it would name each of its changed chunks
+    // (a world brought in changes hundreds in every key) only for `for_lazy` to turn them into the record's name.
+    if path.len() == 3 && matches!((&path[0], &path[1]), (Value::Str(a), Value::Str(b)) if &**a == "_styk" && &**b == "blockWorlds") {
+        ops.push(op(path, "v", after.clone()));
+        return;
+    }
     match (before, after) {
         (Value::Obj(old), Value::Obj(new)) => object(old, new, path, ops),
         (Value::Arr(old), Value::Arr(new)) => array(old, new, path, ops),

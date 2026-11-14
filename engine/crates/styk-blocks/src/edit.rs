@@ -18,6 +18,15 @@ pub enum Overlay {
     Whole,
 }
 
+/// Which way a moved or copied rectangle is mirrored as it lands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flip {
+    /// Left and right swap: the rectangle's first column lands as its last.
+    pub x: bool,
+    /// Top and bottom swap: the rectangle's first row lands as its last.
+    pub y: bool,
+}
+
 /// Moving or copying a rectangle of cells by a whole number of cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Move {
@@ -27,6 +36,8 @@ pub struct Move {
     /// Leave the source as it was (a copy) instead of clearing it.
     pub copy: bool,
     pub overlay: Overlay,
+    /// Mirrored within the rectangle as it lands (a flip in place is a move by 0, 0).
+    pub flip: Flip,
 }
 
 impl World {
@@ -116,9 +127,9 @@ impl World {
             .1)
     }
 
-    /// Moves or copies a rectangle of cells. Cells that would land outside the world refuse the whole move.
+    /// Moves or copies a rectangle of cells, mirrored as `flip` says. Cells that would land outside the world refuse the whole move.
     pub fn move_rect(&mut self, motion: Move) -> Result<Edit, Error> {
-        let Move { from, dx, dy, copy, overlay } = motion;
+        let Move { from, dx, dy, copy, overlay, flip } = motion;
         from.check()?;
         let shift = |v: i32, d: i32| -> Result<i32, Error> {
             let moved = v as i64 + d as i64;
@@ -138,7 +149,7 @@ impl World {
             return Err(Error::RectTooLarge { cells: from.area(), limit: MAX_RECT_CELLS });
         }
         let source = self.read_rect(from)?;
-        let width = from.width() as usize;
+        let (width, height) = (from.width() as usize, from.height() as usize);
         Ok(self
             .write(|w| {
                 if !copy {
@@ -153,7 +164,9 @@ impl World {
                     }
                 }
                 for (row, y) in (to.y0..=to.y1).enumerate() {
+                    let row = if flip.y { height - 1 - row } else { row };
                     for (column, x) in (to.x0..=to.x1).enumerate() {
+                        let column = if flip.x { width - 1 - column } else { column };
                         let value = source[row * width + column];
                         if value != 0 || overlay == Overlay::Whole {
                             w.set(Cell::new(x, y), value)?;
@@ -190,6 +203,65 @@ impl World {
                 Ok(())
             })?
             .1)
+    }
+
+    /// Lays another world's blocks over this one (bringing in a build): each of its cells that is not empty takes the place of
+    /// what was there, and its empty cells leave what is under them. Where this world has no chunk, the other's chunk itself
+    /// is taken (shared, not copied).
+    pub fn paste(&mut self, other: &World) -> Result<Edit, Error> {
+        Ok(self
+            .write(|w| {
+                for (key, chunk) in other.chunks() {
+                    let Some(current) = w.world().chunk(key) else {
+                        w.put_chunk(key, Some(chunk.clone()))?;
+                        continue;
+                    };
+                    let cells = chunk.cells();
+                    if cells.iter().zip(current.cells()).all(|(&new, &old)| new == 0 || new == old) {
+                        continue;
+                    }
+                    let target = w.chunk_mut(key)?;
+                    for (i, &value) in cells.iter().enumerate() {
+                        if value != 0 {
+                            target.set(i, value);
+                        }
+                    }
+                }
+                Ok(())
+            })?
+            .1)
+    }
+
+    /// This world with every value `v` other than empty read as `table[v - 1]` (a build's own palette turned into a document's):
+    /// a value beyond the table is refused, as is a value the table gives above `MAX_VALUE`. A table that maps every value to
+    /// itself gives this world, sharing every chunk; a chunk left empty is dropped.
+    pub fn map_values(&self, table: &[u16]) -> Result<World, Error> {
+        for &value in table {
+            check_value(value)?;
+        }
+        if table.iter().enumerate().all(|(i, &v)| v as usize == i + 1) {
+            if let Some(value) = self.chunks().flat_map(|(_, c)| c.cells().iter()).find(|&&v| v as usize > table.len()) {
+                return Err(Error::ValueOutOfRange { value: *value as u32, max: table.len().min(u16::MAX as usize) as u16 });
+            }
+            return Ok(self.clone());
+        }
+        let mut chunks = Vec::with_capacity(self.chunk_count());
+        for (key, chunk) in self.chunks() {
+            let mut cells = [0u16; crate::CHUNK_CELLS];
+            for (out, &value) in cells.iter_mut().zip(chunk.cells().iter()) {
+                if value != 0 {
+                    *out = *table.get(value as usize - 1).ok_or(Error::ValueOutOfRange {
+                        value: value as u32,
+                        max: table.len().min(u16::MAX as usize) as u16,
+                    })?;
+                }
+            }
+            let chunk = Chunk::from_cells(cells);
+            if chunk.filled() > 0 {
+                chunks.push((key, Arc::new(chunk)));
+            }
+        }
+        Ok(World::from_sorted(chunks))
     }
 }
 

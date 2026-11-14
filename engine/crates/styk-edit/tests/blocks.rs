@@ -437,7 +437,7 @@ fn block_at_answers_the_cell_under_a_point_as_the_stage_draws_it() {
     let at = |editor: &mut Editor, x: f64, y: f64| editor.read("blockAt", &format!(r#"{{"layer":"{BLOCK_LAYER}","x":{x},"y":{y}}}"#)).unwrap();
     // Cell (5, 5) of world 1 holds water: 16 units a cell from the layer's origin (-32, 8).
     let water = at(&mut editor, 56.0, 96.0);
-    assert_eq!(text(&water), r#"{"cell":[5,5],"value":2,"id":"test:water","name":"Water","rect":[48,88,16,16],"world":"world-1"}"#);
+    assert_eq!(text(&water), r#"{"cell":[5,5],"value":2,"id":"test:water","name":"Water","rect":[48,88,16,16],"world":"world-1","parallax":[0,0]}"#);
     // A border belongs to the cell right of it and below it; an empty cell answers its square with no block.
     assert_eq!(text(&at(&mut editor, 64.0, 104.0).get("cell").unwrap().clone()), "[6,6]");
     let empty = at(&mut editor, 70.0, 96.0);
@@ -447,7 +447,8 @@ fn block_at_answers_the_cell_under_a_point_as_the_stage_draws_it() {
     // At the second key the layer shows world 2.
     let second = editor.read("blockAt", &format!(r#"{{"layer":"{BLOCK_LAYER}","tick":{SECOND_KEY},"x":{},"y":{}}}"#, -32.0 + 64.0 * 16.0 + 1.0, 8.0 + 16.0 + 1.0)).unwrap();
     assert_eq!((second.get("world").and_then(Value::as_str), second.get("id").and_then(Value::as_str)), (Some("world-2"), Some("test:stone")));
-    // The scene camera is at rest: through it nothing moves.
+    // The point is in the layer's own space whatever the camera does; through the camera the answer says how far the layer moves
+    // (at rest here: nowhere).
     let camera = editor.read("blockAt", &format!(r#"{{"layer":"{BLOCK_LAYER}","x":56,"y":96,"camera":true}}"#)).unwrap();
     assert_eq!(text(&camera), text(&water));
     // Not a block layer, or no point: refused. Nothing changed.

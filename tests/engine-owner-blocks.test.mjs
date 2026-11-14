@@ -143,7 +143,7 @@ test('a world made through the commands is drawn by the engine and read at a poi
   assert.equal(drawn.chunks, 2);
   // What is at a point: cell (5, 5) holds water, 16 units a cell from (-32, 8); its neighbour is empty.
   const water = reopened._shown.blockAt({layer: layer.id, tick: 0, x: -32 + 5 * 16 + 8, y: 8 + 5 * 16 + 8});
-  assert.deepEqual(water, {cell: [5, 5], value: 2, id: 'test:water', name: 'Water', rect: [48, 88, 16, 16], world});
+  assert.deepEqual(water, {cell: [5, 5], value: 2, id: 'test:water', name: 'Water', rect: [48, 88, 16, 16], world, parallax: [0, 0]});
   assert.equal(reopened._shown.blockAt({layer: layer.id, tick: 0, x: -32 + 6 * 16 + 8, y: 8 + 5 * 16 + 8}).value, 0);
   // At the first key every cell appears.
   const changes = reopened._shown.blockChanges({layer: layer.id, tick: 0});

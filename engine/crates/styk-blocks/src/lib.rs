@@ -16,14 +16,16 @@ mod cell;
 mod edit;
 mod forward;
 mod geometry;
+mod packed;
 mod stored;
 mod world;
 
 pub use builder::Builder;
 pub use cell::{Cell, CellRect, ChunkKey, ChunkRange};
-pub use edit::{Move, Overlay};
+pub use edit::{Flip, Move, Overlay};
 pub use forward::{CellChange, ChunkDiff, chunk_diff};
 pub use geometry::{Grid, Rect};
+pub use packed::{PACKED_MAGIC, packed_len};
 pub use stored::{Stored, stored_keys};
 pub use world::{Chunk, ChunkChange, Edit, World};
 
