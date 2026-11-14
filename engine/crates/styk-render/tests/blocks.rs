@@ -127,20 +127,24 @@ fn a_full_store_makes_room_from_the_chunks_drawn_least_recently() {
     draw(&device, &queue, &mut renderer, &world(&first), all);
     assert_eq!((renderer.stats.block_uploads, renderer.stats.block_chunks), (4096, 4096));
     assert_eq!(renderer.block_memory().1, styk_render::BLOCK_BUDGET, "the store at its largest: {} bytes", renderer.block_memory().1);
-    // Half of them again beside as many new ones: the new take the slots of the half not drawn now.
-    let mut second: Vec<_> = first[..2048].to_vec();
-    second.extend((0..2048).map(|i| cells(i + 1)));
-    let frame = draw(&device, &queue, &mut renderer, &world(&second), all);
+    // The first half alone, then as many new chunks: the new take the slots of the half drawn least recently (the second
+    // half, drawn one frame before the first half), not of the first half.
+    let (front, back) = first.split_at(2048);
+    draw(&device, &queue, &mut renderer, &world(front), all);
+    assert_eq!(renderer.stats.block_uploads, 0, "kept");
+    let new: Vec<_> = (0..2048).map(|i| cells(i + 1)).collect();
+    let frame = draw(&device, &queue, &mut renderer, &world(&new), all);
     assert_eq!((renderer.stats.block_uploads, renderer.stats.block_chunks), (2048, 4096), "the store stays within its budget");
-    // Each chunk draws, the new ones in their slots: opaque, never a texel from outside a picture.
-    for i in [0usize, 777, 2047, 2048, 3001, 4095] {
+    // Each new chunk draws in its slot: opaque, never a texel from outside a picture.
+    for i in [0usize, 777, 2047] {
         let at = apply(&all, [((i % 64) as f64 + 0.5) * side as f64, ((i / 64) as f64 + 0.5) * side as f64]).map(|v| v as usize);
         let px = &frame[(at[1] * SIZE[0] as usize + at[0]) * 4..][..4];
         assert!(px[3] == 255 && px != POISON, "chunk {i} draws: {px:?}");
     }
-    // The first world again: the half that stayed is kept, the half made room for comes back.
-    draw(&device, &queue, &mut renderer, &world(&first), all);
-    assert_eq!(renderer.stats.block_uploads, 2048, "the chunks drawn last frame stayed; the least recently drawn went");
+    draw(&device, &queue, &mut renderer, &world(front), all);
+    assert_eq!(renderer.stats.block_uploads, 0, "the half drawn more recently stayed");
+    draw(&device, &queue, &mut renderer, &world(back), all);
+    assert_eq!(renderer.stats.block_uploads, 2048, "the half drawn least recently made room");
 }
 
 #[test]
