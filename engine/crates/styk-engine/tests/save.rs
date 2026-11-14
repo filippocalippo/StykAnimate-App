@@ -256,6 +256,180 @@ fn a_project_with_box_figures_saves_to_the_bytes_it_was_opened_from() {
     assert!(doc.notes.is_empty() && doc.figure(box_document::FIGURE).unwrap().box_figure.is_some(), "{:?}", doc.notes);
 }
 
+#[path = "../../styk-eval/tests/support/blocks.rs"]
+mod block_document;
+
+/// The engine's tree of a document opened as the app opens it.
+fn opened(source: OpenSource) -> Value {
+    let engine = Engine::new(|| 0.0, Budgets::for_device(None));
+    engine.open_document(source, OpenOptions { layer_timeline: true }, &|| false).unwrap().tree
+}
+
+/// The distinct chunk arrays of a document's worlds, and how many chunks they list in all.
+fn chunk_arrays(tree: &Value) -> (usize, usize) {
+    let mut distinct = std::collections::HashSet::new();
+    let mut listed = 0;
+    for (_, world) in tree.path(&["_styk", "blockWorlds"]).and_then(Value::as_obj).map(|t| t.iter().collect::<Vec<_>>()).unwrap_or_default() {
+        for chunk in world.get("cells").and_then(Value::elements).map(|e| e.iter().collect::<Vec<_>>()).unwrap_or_default() {
+            listed += 1;
+            distinct.insert(match &chunk {
+                Value::Nums(numbers) => Arc::as_ptr(numbers) as usize,
+                Value::Arr(items) => Arc::as_ptr(items) as usize,
+                _ => 0,
+            });
+        }
+    }
+    (distinct.len(), listed)
+}
+
+#[test]
+fn a_project_with_a_block_layer_saves_to_the_bytes_it_was_opened_from_and_a_shared_chunk_is_stored_once() {
+    // The layer's record, the palette and the worlds (docs/engine/blocks.md), fields this build does not know among them, opened as the
+    // app opens a document, saved, opened from the file and saved again: the same bytes and the same records.
+    let text = block_document::document();
+    let first = opened(OpenSource::Json { bytes: text.as_bytes(), name: "Blocks" });
+    let bytes = save(&first, Some("Blocks"));
+    let reopened = opened(OpenSource::File { bytes: &bytes, name: "Blocks.styk" });
+    assert!(save(&reopened, Some("Blocks")) == bytes, "a project with a block layer saved again is other bytes");
+    let written = json::parse(text.as_bytes()).unwrap();
+    for path in [&["_styk", "blockPalette"][..], &["_styk", "blockWorlds"], &["_styk", "layers", "byId", block_document::BLOCK_LAYER], &["figure_types"]] {
+        assert_eq!(reopened.path(path).map(json::to_string), written.path(path).map(json::to_string), "{path:?}");
+    }
+    // A chunk two worlds share (as a copied key leaves them) is one array in the file, and one when the file is read.
+    let mut shared = first.clone();
+    let worlds = shared.make_obj().unwrap().get_mut("_styk").unwrap().make_obj().unwrap().get_mut("blockWorlds").unwrap().make_obj().unwrap();
+    let chunk = worlds.get("world-1").unwrap().get("cells").unwrap().item(0).unwrap();
+    worlds.get_mut("world-2").unwrap().make_obj().unwrap().get_mut("cells").unwrap().make_arr().unwrap()[0] = chunk;
+    assert_eq!(chunk_arrays(&first), (4, 4));
+    assert_eq!(chunk_arrays(&shared), (3, 4));
+    let reread = opened(OpenSource::File { bytes: &save(&shared, Some("Blocks")), name: "Blocks.styk" });
+    assert_eq!(chunk_arrays(&reread), (3, 4), "the shared chunk is written once and read back shared");
+    let doc = styk_eval::from_value(&reopened, "Blocks").unwrap();
+    assert!(doc.notes.is_empty() && doc.block_worlds.len() == 2 && doc.block_palette.len() == 3, "{:?}", doc.notes);
+}
+
+/// A world of a million cells over twenty keys that share all but one chunk each with the key before: how long opening, saving and
+/// opening again take, how large the file is, and that the shared chunks are written once and read back shared. Prints what it
+/// measures (`cargo test -p styk-engine --test save -- million --nocapture`) and asserts nothing about speed; the numbers are in
+/// docs/engine/memory.md.
+#[test]
+fn a_million_cell_world_over_twenty_keys_opens_saves_and_opens_again_with_its_chunks_shared() {
+    use block_document::*;
+    const KEYS: usize = 20;
+    const SIDE: i32 = 1000;
+    let mut tree = tree();
+    // The world: a thousand cells square, shaped like terrain: empty sky over an uneven surface of grass, then stone with pockets of
+    // water scattered by a hash (a pattern that repeats would compress to nothing and say little about a real file).
+    let hash = |x: i32, y: i32| (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77).rotate_left(13);
+    let mut filled = 0u64;
+    let mut placed = 0u64;
+    let mut chunks: Vec<((i32, i32), Vec<f64>)> = Vec::new();
+    let side_chunks = (SIDE + 63) / 64;
+    for cy in 0..side_chunks {
+        for cx in 0..side_chunks {
+            let mut cells = vec![0.0; 4096];
+            for ly in 0..64 {
+                for lx in 0..64 {
+                    let (x, y) = (cx * 64 + lx, cy * 64 + ly);
+                    let surface = 300 + (x / 9 % 7) * 6 + (hash(x / 5, 0) % 5) as i32;
+                    if x < SIDE && y < SIDE && y >= surface {
+                        let value = if y == surface { 3 } else if hash(x, y) % 23 == 0 { 2 } else { 1 };
+                        cells[(ly * 64 + lx) as usize] = value as f64;
+                        filled += 1;
+                    }
+                }
+            }
+            chunks.push(((cx, cy), cells));
+        }
+    }
+    let mut arrays: Vec<Value> = chunks.iter().map(|(_, cells)| Value::nums(cells)).collect();
+    let at: Vec<f64> = chunks.iter().flat_map(|((cx, cy), _)| [*cx as f64, *cy as f64]).collect();
+    let mut worlds = styk_doc::Obj::new();
+    let mut figures: Vec<Value> = tree.get("figure_types").unwrap().elements().unwrap().iter().take(1).collect();
+    let mut sources = styk_doc::Obj::new();
+    let mut keys = Vec::new();
+    let carrier_template = tree.get("figure_types").unwrap().item(1).unwrap();
+    let source_template = tree.path(&["_styk", "frameSources", "frame-2"]).cloned().unwrap();
+    for key in 0..KEYS {
+        // Each key changes one cell of one chunk: that chunk is the key's own, every other is the key before's.
+        if key > 0 {
+            let mut cells = chunks[key].1.clone();
+            // The last key holds every change before it.
+            if cells[4095] == 0.0 {
+                placed += 1;
+            }
+            cells[4095] = (1 + key % 3) as f64;
+            chunks[key].1 = cells.clone();
+            arrays[key] = Value::nums(&cells);
+        }
+        let world = format!("world-{}", key + 1);
+        let mut record = styk_doc::Obj::new();
+        record.set("version", Value::Num(1.0));
+        record.set("layer", Value::str(BLOCK_LAYER));
+        record.set("at", Value::nums(&at));
+        record.set("cells", Value::array(arrays.clone()));
+        worlds.set(&world, Value::object(record));
+        let type_id = 100 + key;
+        let mut carrier = carrier_template.as_obj().cloned().unwrap();
+        carrier.set("figure_type_id", Value::Num(type_id as f64));
+        carrier.set("_styk", json::parse(format!(r#"{{"blocks":{{"version":1,"world":"{world}"}}}}"#).as_bytes()).unwrap());
+        figures.push(Value::object(carrier));
+        let frame = format!("frame-b{key}");
+        let mut source = source_template.as_obj().cloned().unwrap();
+        let mut object = source.get("objects").unwrap().item(0).unwrap().as_obj().cloned().unwrap();
+        object.set("figure_type_id", Value::Num(type_id as f64));
+        source.set("objects", Value::array(vec![Value::object(object)]));
+        source.set("_styk", json::parse(format!(r#"{{"frameId":"{frame}"}}"#).as_bytes()).unwrap());
+        sources.set(&frame, Value::object(source));
+        keys.push(json::parse(format!(r#"{{"id":"cell-{}","tick":{},"interpolation":"constant","value":{{"frameId":"{frame}"}},"empty":false}}"#, 10 + key, key * 5).as_bytes()).unwrap());
+    }
+    {
+        let root = tree.make_obj().unwrap();
+        root.set("figure_types", Value::array(figures));
+        let styk = root.get_mut("_styk").unwrap().make_obj().unwrap();
+        styk.set("blockWorlds", Value::object(worlds));
+        styk.set("frameSources", Value::object(sources));
+        let sheet = styk.get_mut("layerSheet").unwrap().make_obj().unwrap();
+        sheet.set("duration", Value::Num(100.0));
+        sheet.set("nextId", Value::Num(40.0));
+        let track = sheet.get_mut("tracks").unwrap().make_obj().unwrap().get_mut(BLOCK_LAYER).unwrap().make_obj().unwrap();
+        track.set("end", Value::Num(100.0));
+        track.set("keys", Value::array(keys));
+    }
+    let cells: u64 = (SIDE as u64) * (SIDE as u64);
+    assert_eq!(chunk_arrays(&tree), (256 + KEYS - 1, 256 * KEYS));
+    let started = std::time::Instant::now();
+    let prepared = styk_edit::load::prepare_for_editor(tree.clone(), true).expect("the document opens");
+    let check_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let bytes = save(&prepared.report, Some("World"));
+    let save_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let reopened = opened(OpenSource::File { bytes: &bytes, name: "World.styk" });
+    let open_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let doc = styk_eval::from_value(&reopened, "World").unwrap();
+    let typed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = std::time::Instant::now();
+    let again = save(&reopened, Some("World"));
+    let resave_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let (distinct, listed) = chunk_arrays(&reopened);
+    println!(
+        "{cells} cells ({filled} filled) over {KEYS} keys ({listed} chunks listed, {distinct} distinct): load checks {check_ms:.0} ms, save {save_ms:.0} ms, \
+         open from the file {open_ms:.0} ms, typed views {typed_ms:.0} ms, save again {resave_ms:.0} ms; file {} bytes ({:.3} bytes a cell of one key)",
+        bytes.len(),
+        bytes.len() as f64 / cells as f64
+    );
+    assert_eq!((distinct, listed), (256 + KEYS - 1, 256 * KEYS), "each shared chunk is written once and read back shared");
+    assert!(again == bytes, "saved again, the same bytes");
+    assert_eq!(doc.block_worlds.len(), KEYS);
+    assert_eq!(doc.block_worlds["world-1"].world.filled(), filled);
+    assert_eq!(doc.block_worlds["world-20"].world.filled(), filled + placed);
+    // A chunk deep in the ground, which no key changed: one typed chunk for every key.
+    let (key, first) = doc.block_worlds["world-1"].world.chunks().last().unwrap();
+    assert!(Arc::ptr_eq(first, doc.block_worlds["world-20"].world.chunk(key).unwrap()), "and typed once");
+}
+
 /// An engine with `workers` threads running its background work, stopped and joined when dropped.
 struct Workers {
     engine: Engine,

@@ -202,6 +202,23 @@ test('the rows the open sends are the rows of the records, for every kind of fig
   assert.equal(sent[1].pictures, true);
 });
 
+test('block worlds are keys the view names to the session and never reads', () => {
+  const records = {asked: [], fetch(name, key) { this.asked.push([name, key]); return {version: 1, key}; }};
+  const root = {_styk: {frameSources: lazyKeyedTable('_styk.frameSources', [], records), blockWorlds: lazyKeyedTable('_styk.blockWorlds', ['world-1'], records)}};
+  useRecords(root, records);
+  assert.deepEqual(fetchedRecords(root)['_styk.blockWorlds'], [], 'a call names the table, holding none of its records');
+  applyDocumentPatch(root, [{p: ['_styk', 'blockWorlds', 'world-2'], lz: 1}]);
+  assert.deepEqual(Object.keys(root._styk.blockWorlds), ['world-1', 'world-2']);
+  assert.deepEqual(records.asked, [], 'a patch gives keys, not worlds');
+  // A document opened without worlds names the table all the same, so the first world a call makes comes as a key.
+  const bare = {_styk: {}};
+  useRecords(bare, records);
+  assert.deepEqual(fetchedRecords(bare)['_styk.blockWorlds'], []);
+  applyDocumentPatch(bare, [{p: ['_styk', 'blockWorlds'], lz: ['world-1']}]);
+  assert.deepEqual(Object.keys(bare._styk.blockWorlds), ['world-1']);
+  assert.deepEqual(records.asked, []);
+});
+
 test('pose sources are keys until something reads one, and a patch gives keys, not records', () => {
   const records = {asked: [], fetch(name, key) { this.asked.push(key); return {objects: [{unique_id: key.length}], key}; }};
   const root = {_styk: {frameSources: lazyKeyedTable('_styk.frameSources', ['a', 'bb'], records)}};

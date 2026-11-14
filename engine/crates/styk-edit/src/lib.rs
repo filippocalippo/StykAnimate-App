@@ -15,6 +15,7 @@
 mod audio;
 mod rebuild_check;
 mod authored;
+mod blocks;
 mod builder;
 mod drawing_pixels;
 mod drawing_structure;
@@ -27,6 +28,7 @@ mod camera_motion;
 mod combine;
 mod camera_views;
 mod clipboards;
+mod content;
 mod figure_clipboard;
 mod figure_discard;
 mod figure_transform;
@@ -1015,6 +1017,10 @@ impl Editor {
             "assignFiguresToLayer" => self.assign_figures_to_layer(&arg(0), &arg(1)).map(Value::Bool),
             "deleteLayer" => self.delete_layer(&arg(0), &arg(1)).map(Value::Bool),
             "createDrawingLayer" => self.create_drawing_layer(&arg(0)),
+            "createBlockLayer" => self.create_block_layer(&arg(0), &arg(1)),
+            "setBlockLayer" => self.set_block_layer(&arg(0), &arg(1)).map(Value::Bool),
+            "addBlockDefinitions" => self.add_block_definitions(&arg(0)),
+            "replaceBlockPictures" => self.replace_block_pictures(&arg(0)).map(Value::Bool),
             "addDrawingFrame" => self.add_drawing_frame(&arg(0), &arg(1)),
             "nextDrawing" => self.next_drawing(&arg(0), &arg(1)).map(Value::Bool),
             "extendDrawing" => self.extend_drawing(&arg(0), &arg(1)).map(Value::Bool),

@@ -26,7 +26,12 @@ impl Editor {
             sheet_layer_plan(&self.report, &prepared, &mut cache.loader, request, &mut *check, |_| {}, || 0.0)?
         };
         match plan {
-            Some(plan) => self.publish_sheet_migration(plan),
+            Some(mut plan) => {
+                if let Some(deleted) = plan.deleted.clone() {
+                    self.forget_deleted_worlds(&mut plan.plan, &deleted);
+                }
+                self.publish_sheet_migration(plan)
+            }
             None => Ok(false),
         }
     }

@@ -14,7 +14,7 @@ export const VIEW_CALLS = Object.freeze(new Set(['select', 'selectMany', 'select
  * (the session's `bakeMovieclipBegin`, `bakeMovieclipSample` and `bakeMovieclipPublish`, with the thread given back between them) and
  * the drawing pixel commits (`commitDrawingPixels`, `resampleDrawing`) are the owner's compositions of session calls; `undo` and `redo` are its own. */
 export const SESSION_COMMANDS = Object.freeze([
-  'addAnimationKey', 'addAnimationKeys', 'addAudioTrack', 'addCameraMotion', 'addConnector', 'addDraftFrame', 'addDrawingFrame', 'addFigure',
+  'addAnimationKey', 'addAnimationKeys', 'addAudioTrack', 'addBlockDefinitions', 'addCameraMotion', 'addConnector', 'addDraftFrame', 'addDrawingFrame', 'addFigure',
   'addFigureInFrames', 'addMovieclipToNextKeyframes', 'addPaletteColor', 'addPaletteColors', 'addPolygon', 'addSegment', 'addSegments',
   'addSpriteSegment', 'addVfx', 'addVfxClip', 'addVfxGroup', 'addVfxGroupEffect', 'addVfxUserPreset', 'addWeightedJoint', 'alignCameraToView',
   'alignFiguresInFrames', 'alignHandle', 'alignSelection', 'applyCameraToFigures', 'applyVfxPreset', 'arrangeLayers', 'assignFiguresToLayer',
@@ -27,7 +27,7 @@ export const SESSION_COMMANDS = Object.freeze([
   'centerFiguresInFrames', 'changeBranchThickness', 'combineJoinedFigure', 'commitAnimationEdit', 'commitCameraDrag', 'commitDrag',
   'commitDrawingPixels', 'commitFigureHandleDrag', 'commitFrameDraft', 'commitHandleEditDrag', 'commitMotionPathEdit', 'commitRigDrag',
   'commitVfxClipEdit', 'convertSegment', 'copyAudioClip', 'copyCamera', 'copyCameraMotion', 'copySegmentValues', 'copySelection', 'copyVfxClip',
-  'createDrawingLayer', 'createEmptyMovieclip', 'createLayer', 'createLayerFolder', 'createMovieclip', 'cutAudioClip', 'cutSelection',
+  'createBlockLayer', 'createDrawingLayer', 'createEmptyMovieclip', 'createLayer', 'createLayerFolder', 'createMovieclip', 'cutAudioClip', 'cutSelection',
   'deleteAudioClip', 'deleteAudioTrack', 'deleteCameraMotion', 'deleteFigure', 'deleteFiguresInFrames', 'deleteLayer', 'deleteLayerFolder',
   'deleteSegment', 'deleteSelection', 'deleteSingleSegment', 'deleteVfxClip', 'deleteVfxClipKeys', 'detachFiguresInFrames', 'disableFrameDrafts',
   'discardFrameDraft', 'discardNewFigure', 'disconnectSegment', 'drawingKey', 'duplicateAudioClip', 'duplicateCameraMotion', 'duplicateFigure',
@@ -41,10 +41,10 @@ export const SESSION_COMMANDS = Object.freeze([
   'pasteCameraMotion', 'pasteFiguresInFrames', 'pasteSegmentValues', 'pasteSelection', 'pasteVfx', 'pasteVfxClip', 'placeMovieclip', 'poseJoint',
   'previewAnimationEdit', 'previewCameraMotion', 'previewLayerParallax', 'randomizeCameraMotion', 'removeMovieclipRestart', 'removePaletteColor',
   'removePolygon', 'removeVfx', 'renameLayer', 'renameLayerFolder', 'renameMovieclip', 'renameSceneBackground', 'reorderLayers', 'reorderVfx',
-  'reorderVfxGroupEffect', 'replaceFigureColor', 'replaceFigureDefinition', 'resampleDrawing', 'resetCamera', 'resetFigureColors', 'resetPose',
+  'reorderVfxGroupEffect', 'replaceBlockPictures', 'replaceFigureColor', 'replaceFigureDefinition', 'resampleDrawing', 'resetCamera', 'resetFigureColors', 'resetPose',
   'resetPoseInFrames', 'resetSpatialPose', 'resetSpatialProportions', 'resetVfx', 'restartMovieclip', 'rippleAudio', 'rotateFigure',
   'rotateFiguresInFrames', 'rotateIKTarget', 'rotateJoint', 'rotateSelection', 'scaleFiguresInFrames', 'scaleSelected', 'scaleSelection',
-  'sendToBack', 'setAngleLock', 'setAudioClip', 'setAudioTrack', 'setBackgroundColor', 'setBranchCaps', 'setBranchFill', 'setBuilderOrder',
+  'sendToBack', 'setAngleLock', 'setAudioClip', 'setAudioTrack', 'setBackgroundColor', 'setBlockLayer', 'setBranchCaps', 'setBranchFill', 'setBuilderOrder',
   'setCameraMotion', 'setCameraValues', 'setCanvasSize', 'setConnectorPosition', 'setFPS', 'setFigureColor', 'setFrameDuration', 'setLayerColor',
   'setLayerLocked', 'setLayerParallax', 'setLayerVisible', 'setMotionPathFalloff', 'setMovieclipDrawing', 'setMovieclipPlayback', 'setNodeIK',
   'setOrigin', 'setPolygonOpacity', 'setPoseChoice', 'setPoseProperty', 'setRigBehavior', 'setSceneBackground', 'setSceneColor', 'setSecondaryAngleReference',

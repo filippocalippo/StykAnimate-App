@@ -357,7 +357,7 @@ pub(super) fn validate(report: &Value) -> Result<(), EditError> {
 }
 
 /// The frame a key of a layer shows: the pose a sheet retains under that name, else the last keyframe that carries the identity.
-fn keyed_frame(report: &Value, frame_id: &Value) -> Option<Value> {
+pub(super) fn keyed_frame(report: &Value, frame_id: &Value) -> Option<Value> {
     let name = property_name(frame_id);
     let retained = path(Some(report), &["_styk", "frameSources"]).and_then(|sources| name.as_deref().and_then(|n| sources.get(n)));
     let by_frame: Option<Value> = if is_given(retained) {
@@ -369,7 +369,7 @@ fn keyed_frame(report: &Value, frame_id: &Value) -> Option<Value> {
 }
 
 /// The property name a value reads as.
-fn property_name(value: &Value) -> Option<String> {
+pub(super) fn property_name(value: &Value) -> Option<String> {
     match value {
         Value::Str(s) => Some(s.to_string()),
         Value::Num(n) => Some(number_text(*n)),
@@ -377,14 +377,69 @@ fn property_name(value: &Value) -> Option<String> {
     }
 }
 
-/// Figures that a drawing layer's own frames show beside its cel, or instead of one: what opening refuses (`drawingLayersMustContainOneDrawingCelPer`).
-/// A figure assigned to a drawing layer that no frame the layer keys shows (a movieclip placed while one was active is a replacement, which
-/// is not a key's frame) is not one: opening has always kept it where it was saved, and so does the repair below.
-fn refused_on_drawing_layers(report: &Value, drawing_layers: &HashSet<String>, drawn: &HashSet<u64>) -> HashSet<String> {
+/// What a layer that holds content of its own holds in each key: a drawing layer one drawing cel, a block layer one block carrier.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Content {
+    Cels,
+    Blocks,
+}
+
+/// The layers that hold content of their own, by id.
+fn content_layers(report: &Value) -> std::collections::HashMap<String, Content> {
+    entries(path(Some(report), &["_styk", "layers", "byId"]))
+        .into_iter()
+        .filter_map(|(id, layer)| {
+            let kind = if truthy(get(Some(layer), "drawing")) {
+                Content::Cels
+            } else if truthy(get(Some(layer), "blocks")) {
+                Content::Blocks
+            } else {
+                return None;
+            };
+            Some((id.to_string(), kind))
+        })
+        .collect()
+}
+
+/// The figure types that are each kind of content: the drawing cels and the block carriers.
+struct Kinds {
+    cels: HashSet<u64>,
+    carriers: HashSet<u64>,
+}
+
+impl Kinds {
+    fn of(report: &Value) -> Kinds {
+        let mut kinds = Kinds { cels: HashSet::new(), carriers: HashSet::new() };
+        for figure in items(report.get("figure_types")) {
+            let Some(id) = num(figure.get("figure_type_id")).map(id_key) else { continue };
+            if truthy(path(Some(&figure), &["_styk", "drawing"])) {
+                kinds.cels.insert(id);
+            }
+            if super::blocks::is_carrier(&figure) {
+                kinds.carriers.insert(id);
+            }
+        }
+        kinds
+    }
+
+    /// Whether a figure of type `type_id` is what a layer holding `content` holds.
+    fn fits(&self, content: Content, type_id: f64) -> bool {
+        match content {
+            Content::Cels => self.cels.contains(&id_key(type_id)),
+            Content::Blocks => self.carriers.contains(&id_key(type_id)),
+        }
+    }
+}
+
+/// Figures that a content layer's own frames show beside its cel or carrier, or instead of one: what opening refuses
+/// (`drawingLayersMustContainOneDrawingCelPer`, `blockLayersHoldOneWorldPerKey`). A figure assigned to such a layer that no frame the layer
+/// keys shows (a movieclip placed while one was active is a replacement, which is not a key's frame) is not one: opening has always kept
+/// it where it was saved, and so does the repair below.
+fn refused_on_content_layers(report: &Value, layers: &std::collections::HashMap<String, Content>, kinds: &Kinds) -> HashSet<String> {
     let mut refused = HashSet::new();
     let assignments = path(Some(report), &["_styk", "layers", "assignments"]);
     let sheet = path(Some(report), &["_styk", "layerSheet"]);
-    for id in drawing_layers {
+    for (id, content) in layers {
         for key in items(path(sheet, &["tracks", id.as_str(), "keys"])) {
             let Some(frame_id) = path(Some(&key), &["value", "frameId"]).filter(|frame_id| truthy(Some(*frame_id))) else { continue };
             let Some(frame) = keyed_frame(report, frame_id) else { continue };
@@ -393,45 +448,48 @@ fn refused_on_drawing_layers(report: &Value, drawing_layers: &HashSet<String>, d
                 .filter_map(|object| {
                     let uid = object.get("unique_id").and_then(property_name)?;
                     let assigned = get(assignments, &uid).is_some_and(|layer| layer.as_str() == Some(id.as_str()));
-                    assigned.then(|| (uid, num(object.get("figure_type_id")).is_some_and(|kind| drawn.contains(&id_key(kind)))))
+                    assigned.then(|| (uid, num(object.get("figure_type_id")).is_some_and(|kind| kinds.fits(*content, kind))))
                 })
                 .collect();
-            if here.len() > 1 || here.iter().any(|(_, cel)| !cel) {
-                refused.extend(here.into_iter().filter(|(_, cel)| !cel).map(|(uid, _)| uid));
+            if here.len() > 1 || here.iter().any(|(_, fits)| !fits) {
+                refused.extend(here.into_iter().filter(|(_, fits)| !fits).map(|(uid, _)| uid));
             }
         }
     }
     refused
 }
 
-/// Figures assigned to a drawing layer, which holds only drawing cels (older builds assigned a movieclip placed while one was active), given
-/// the layer new figures go to when opening would refuse the file for them. Says how many assignments it changed.
+/// Figures assigned to a drawing or block layer, which holds only drawing cels or block carriers (older builds assigned a movieclip placed
+/// while a drawing layer was active), given the layer new figures go to when opening would refuse the file for them. Says how many
+/// assignments it changed.
 pub(super) fn repair_assignments(report: &mut Value) -> usize {
-    let drawing_layers: HashSet<String> = entries(path(Some(report), &["_styk", "layers", "byId"]))
-        .into_iter()
-        .filter(|(_, layer)| truthy(get(Some(layer), "drawing")))
-        .map(|(id, _)| id.to_string())
-        .collect();
-    if drawing_layers.is_empty() {
+    let layers = content_layers(report);
+    if layers.is_empty() {
         return 0;
     }
-    let default = path(Some(report), &["_styk", "layers", "defaultLayerId"]).and_then(Value::as_str).filter(|id| !drawing_layers.contains(*id)).map(str::to_string);
+    let default = path(Some(report), &["_styk", "layers", "defaultLayerId"]).and_then(Value::as_str).filter(|id| !layers.contains_key(*id)).map(str::to_string);
     let Some(default) = default else { return 0 };
-    let drawn: HashSet<u64> = items(report.get("figure_types")).iter().filter(|f| truthy(path(Some(f), &["_styk", "drawing"]))).filter_map(|f| num(f.get("figure_type_id")).map(id_key)).collect();
-    let mut figures: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let kinds = Kinds::of(report);
+    // Whether every pose of a figure shows a cel, and whether every one shows a carrier.
+    let mut figures: std::collections::HashMap<String, (bool, bool)> = std::collections::HashMap::new();
     let frames = items(report.get("keyframes")).into_iter().chain(entries(path(Some(report), &["_styk", "frameSources"])).into_iter().map(|(_, frame)| frame.clone()));
     for frame in frames {
         for object in items(frame.get("objects")) {
             if let (Some(uid), Some(type_id)) = (object.get("unique_id").and_then(property_name), num(object.get("figure_type_id"))) {
-                let entry = figures.entry(uid).or_insert(true);
-                *entry &= drawn.contains(&id_key(type_id));
+                let entry = figures.entry(uid).or_insert((true, true));
+                entry.0 &= kinds.fits(Content::Cels, type_id);
+                entry.1 &= kinds.fits(Content::Blocks, type_id);
             }
         }
     }
-    let refused = refused_on_drawing_layers(report, &drawing_layers, &drawn);
+    let refused = refused_on_content_layers(report, &layers, &kinds);
     let wrong: Vec<String> = entries(path(Some(report), &["_styk", "layers", "assignments"]))
         .into_iter()
-        .filter(|(uid, layer)| layer.as_str().is_some_and(|layer| drawing_layers.contains(layer)) && figures.get(&**uid) == Some(&false) && refused.contains(&**uid))
+        .filter(|(uid, layer)| {
+            let Some(content) = layer.as_str().and_then(|layer| layers.get(layer)) else { return false };
+            let fits = figures.get(&**uid).map(|(cels, carriers)| if *content == Content::Cels { *cels } else { *carriers });
+            fits == Some(false) && refused.contains(&**uid)
+        })
         .map(|(uid, _)| uid.to_string())
         .collect();
     let assignments = report.make_obj().and_then(|r| r.get_mut("_styk")).and_then(Value::make_obj).and_then(|s| s.get_mut("layers")).and_then(Value::make_obj).and_then(|l| l.get_mut("assignments")).and_then(Value::make_obj);

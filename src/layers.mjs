@@ -8,6 +8,27 @@ export const LAYER_COLORS = Object.freeze({blue:'#3399ee',violet:'#9966dd',rose:
 const owns = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const isUserLayerId = id => typeof id === 'string' && /^layer-[1-9]\d*$/.test(id);
+/** A block layer's cell size in scene units, and how far its origin may be from the scene's (docs/BLOCKS.md "Limits"). */
+export const BLOCK_CELL_MIN = 4, BLOCK_CELL_MAX = 128, BLOCK_ORIGIN_MAX = 8388608;
+const wholeIn = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+/**
+ * Whether a layer's `blocks` record is one a block layer holds (docs/BLOCKS.md, "Block layers"): `{version: 1, cell, origin: {x, y},
+ * shade: {darken, tint}}` with a whole cell size from 4 to 128, a whole-unit origin, a darkening from 0 to 1 and a `#rrggbb` tint or
+ * none, and no `drawing` beside it. Other fields are kept as they are. The engine's load checks the same (styk_edit::load::blocks).
+ */
+export function validBlockLayer(layer) {
+  const blocks = layer?.blocks, origin = blocks?.origin, shade = blocks?.shade;
+  return record(blocks) && blocks.version === 1 && wholeIn(blocks.cell, BLOCK_CELL_MIN, BLOCK_CELL_MAX) &&
+    record(origin) && wholeIn(origin.x, -BLOCK_ORIGIN_MAX, BLOCK_ORIGIN_MAX) && wholeIn(origin.y, -BLOCK_ORIGIN_MAX, BLOCK_ORIGIN_MAX) &&
+    record(shade) && Number.isFinite(shade.darken) && shade.darken >= 0 && shade.darken <= 1 &&
+    (shade.tint === null || (typeof shade.tint === 'string' && /^#[0-9a-fA-F]{6}$/.test(shade.tint))) && layer.drawing === undefined;
+}
+/** What a layer holds: `'drawing'` (one drawing cel a key), `'blocks'` (one block world a key) or `'figures'`. */
+export function layerKind(layer) {
+  if (record(layer?.drawing)) return 'drawing';
+  if (record(layer?.blocks)) return 'blocks';
+  return 'figures';
+}
 export function createLayerState() {
   return {version: 1, nextId: 2, order: ['layer-1'], byId: {'layer-1': {name: 'Layer 1', visible: true, locked: false}},
     assignments: {}, defaultLayerId: 'layer-1', activeId: 'layer-1',
@@ -30,6 +51,7 @@ function* validateLayerStateSteps(state) {
       typeof layer.visible !== 'boolean' || typeof layer.locked !== 'boolean') throw messageError(new Error(''), "errors.layers.invalidLayerProperties", {});
     validateParallax(layer.parallax);
     if (layer.drawing !== undefined && (!record(layer.drawing) || layer.drawing.version !== 1)) throw messageError(new Error(''), "errors.layers.invalidDrawingLayerMetadata", {});
+    if (layer.blocks !== undefined && !validBlockLayer(layer)) throw messageError(new Error(''), "errors.layers.invalidBlockLayerMetadata", {});
     if (layer.color !== undefined && !Object.hasOwn(LAYER_COLORS, layer.color)) throw messageError(new Error(''), "errors.layers.invalidLayerColor", {});
     if (++work % 256 === 0) yield {phase:'layers', checked:work};
   }

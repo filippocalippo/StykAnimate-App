@@ -87,6 +87,15 @@ impl Editor {
         ids.iter().any(|id| self.report.path(&["_styk", "layers", "byId", id, "drawing", "version"]).and_then(Value::as_f64) == Some(1.0))
     }
 
+    /// Whether `ids` name a block layer, refusing a list that mixes block layers with others: a block layer's key is a world of its own.
+    fn block_layers(&self, ids: &[String]) -> Result<bool, EditError> {
+        let blocks = ids.iter().filter(|id| self.layer_kind(id) == crate::content::LayerKind::Blocks).count();
+        if blocks > 0 && blocks < ids.len() {
+            return Err(EditError::Invalid("errors.blocks.chooseABlockLayer".into()));
+        }
+        Ok(blocks > 0)
+    }
+
     /// `retimeClips(editor, plan, id, map)`: the playback spans of the layer's clips
     /// follow frames inserted or removed before them.
     fn retime_clips(&self, plan: &mut Plan, id: &str, map: &dyn Fn(f64) -> f64) -> Result<(), EditError> {
@@ -153,6 +162,10 @@ impl Editor {
             // A drawing layer shows cels: a key there is a cel (`drawingKey`).
             return self.drawing_key(&Value::array(ids.iter().map(|id| Value::str(id)).collect()), &Value::Num(tick), options);
         }
+        if self.block_layers(&ids)? {
+            // A block layer's key shows a world of its own: blank, or a copy of the one shown.
+            return self.content_key(&ids, tick, blank);
+        }
         checked_tick(tick)?;
         let mut plan = self.planner(&ids)?;
         for id in &ids {
@@ -175,6 +188,13 @@ impl Editor {
             let mut copied = Obj::new();
             copied.set("blank", Value::Bool(false));
             return self.next_drawing(&Value::array(ids.iter().map(|id| Value::str(id)).collect()), &Value::object(copied));
+        }
+        if self.block_layers(&ids)? {
+            // On a block layer the next frame is a copy of the key, its world shared until an edit.
+            let mut copied = Obj::new();
+            copied.set("blank", Value::Bool(false));
+            copied.set("tick", Value::Num(tick));
+            return self.next_content(ids, &Value::object(copied));
         }
         checked_tick(tick)?;
         let start = checked_tick(tick + 1.0)?;
@@ -210,6 +230,9 @@ impl Editor {
         let interpolation = easing.get("interpolation").and_then(Value::as_str);
         if self.drawing_layer(&ids) && !matches!(interpolation, Some("constant" | "hold")) {
             return Err(EditError::Invalid("errors.editorLayerSheet.drawingExposuresHoldTheirPixelsAndPoseUse".into()));
+        }
+        if self.block_layers(&ids)? && !matches!(interpolation, Some("constant" | "hold")) {
+            return Err(EditError::Invalid("errors.blocks.blockKeysHoldTheirWorld".into()));
         }
         let mut plan = self.planner(&ids)?;
         valid_easing(easing)?;
@@ -468,11 +491,12 @@ impl Editor {
         let mut plan = self.planner(&ids)?;
         let finish = end + delta;
         let tick_of = |key: &Value| num(key, "tick").unwrap_or(f64::NAN);
-        // The cels a copy makes, after the largest definition (`drawingType`).
+        // The cels and carriers a copy makes, after the largest definition (`drawingType`).
         let figures = items(self.report.get("figure_types"));
         let mut next_type = figures.iter().fold(1.0f64, |largest, figure| largest.max(num(figure, "figure_type_id").unwrap_or(f64::NAN) + 1.0));
         let mut added: Vec<Value> = Vec::new();
-        let mut forks: Vec<(String, String)> = Vec::new();
+        let mut forks = crate::content::Forks::default();
+        let worlds = self.worlds_table();
         for id in &ids {
             let mut selected: Vec<Value> = plan.keys(id).into_iter().filter(|k| tick_of(k) >= start && tick_of(k) <= end).collect();
             if selected.is_empty() {
@@ -493,7 +517,8 @@ impl Editor {
             // Only exact landing ticks replace keys; keys in between survive.
             let landing: Vec<f64> = materialized.iter().map(|k| tick_of(k) + delta).collect();
             let mut keys: Vec<Value> = plan.keys(id).into_iter().filter(|k| !landing.contains(&tick_of(k)) && (copy || !is_chosen(k))).collect();
-            let drawing = self.report.path(&["_styk", "layers", "byId", id, "drawing"]).is_some_and(Value::truthy);
+            // A layer whose keys own their content (a drawing or block layer) gives each copied key content of its own.
+            let owns = self.layer_kind(id) != crate::content::LayerKind::Figures;
             for key in &materialized {
                 let source = key.path(&["value", "frameId"]).and_then(Value::as_str).and_then(|frame| plan.captured(frame).cloned().or_else(|| self.frame_by_id(frame)));
                 let mut moved = key.as_obj().cloned().unwrap_or_default();
@@ -501,22 +526,12 @@ impl Editor {
                 if copy {
                     moved.set("id", Value::str(&plan.cell()));
                 }
-                // Copied drawing keys show cels of their own.
-                if let (true, true, Some(frame)) = (copy, drawing, source.as_ref()) {
+                // Copied keys of such a layer show content of their own.
+                if let (true, true, Some(frame)) = (copy, owns, source.as_ref()) {
                     let mut objects = objects_of(frame);
                     for object in objects.iter_mut() {
                         let original = figures.iter().find(|f| f.get("figure_type_id") == object.get("figure_type_id")).cloned().ok_or_else(|| EditError::Unported("a drawing of a figure the document lacks".into()))?;
-                        let cel = format!("cel-{}", self.draw_uuid()?);
-                        let mut figure = original.clone();
-                        if let Some(record) = figure.make_obj() {
-                            record.set("figure_type_id", Value::Num(next_type));
-                            if let Some(metadata) = record.get_mut("_styk").and_then(Value::make_obj).and_then(|styk| styk.get_mut("drawing")).and_then(Value::make_obj) {
-                                if let Some(from) = metadata.get("celId").and_then(Value::as_str) {
-                                    forks.push((from.to_string(), cel.clone()));
-                                }
-                                metadata.set("celId", Value::str(&cel));
-                            }
-                        }
+                        let figure = self.fork_content(&original, next_type, false, Some(id), &|world| worlds.as_ref().and_then(|table| table.get(world)).cloned(), &mut forks)?;
                         if let Some(record) = object.make_obj() {
                             record.set("figure_type_id", Value::Num(next_type));
                         }
@@ -540,9 +555,10 @@ impl Editor {
             plan.duration = plan.duration.max(track_end);
         }
         plan.definitions = added;
+        plan.blocks.added = forks.worlds;
         let selection = self.selection_state();
         let published = self.publish(plan, if copy { "Copy frames" } else { "Move frames" }, selection, None)?;
-        self.drawing_forks.extend(forks);
+        self.drawing_forks.extend(forks.cels);
         Ok(published)
     }
 }

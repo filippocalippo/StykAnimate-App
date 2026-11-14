@@ -8,6 +8,7 @@
 
 use styk_doc::{Obj, Value};
 
+use crate::frame::objects_of;
 use crate::sheet::{constant, create_frame, items, key_at, num, Write, MAX_SHEET_TICKS};
 use crate::{EditError, Editor};
 
@@ -96,65 +97,95 @@ impl Editor {
     pub(crate) fn drawing_key(&mut self, ids: &Value, tick: &Value, options: &Value) -> Result<bool, EditError> {
         let ids = self.list(ids);
         let tick = self.tick_or_playhead(tick);
-        let blank = options.get("blank").is_some_and(Value::truthy);
         self.assert_drawing_targets(&ids)?;
-        let mut plan = self.planner(&ids)?;
+        self.content_key(&ids, tick, options.get("blank").is_some_and(Value::truthy))
+    }
+
+    /// A key at `tick` on each of the layers `ids`, whose keys own their content (drawing or block layers): blank, or a copy of what the
+    /// layer showed there with its content forked (`Editor::fork_content`). A blank key of a drawing layer shows no cel; any new key of a
+    /// block layer shows a world, an empty one when it is blank or the layer showed none. A key a copy would make where one is already is
+    /// left as it is. One entry.
+    pub(crate) fn content_key(&mut self, ids: &[String], tick: f64, blank: bool) -> Result<bool, EditError> {
+        let mut plan = self.planner(ids)?;
         let figures: Vec<Value> = items(self.report.get("figure_types"));
         let mut next_type = next_figure_type(&figures);
         let mut added: Vec<Value> = Vec::new();
-        let mut forks: Vec<(String, String)> = Vec::new();
+        let mut forks = crate::content::Forks::default();
+        let next_uid = self.next_uid;
+        let worlds = self.worlds_table();
+        let mut blocks = false;
         let mut changed = false;
-        for id in &ids {
-            let keys = plan.keys(id);
-            let end = plan.end(id);
-            if !blank && key_at(&keys, tick).is_some_and(|at| num(&keys[at], "tick") == Some(tick)) {
-                continue;
-            }
-            let source_key = key_at(&keys, tick.min(end - 1.0)).map(|at| keys[at].clone());
-            let source = source_key.as_ref().and_then(|key| key.path(&["value", "frameId"])).and_then(Value::as_str).and_then(|frame| self.frame_by_id(frame));
-            let mut frame = source.unwrap_or_else(|| create_frame(&[]));
-            if !blank {
-                let mut objects = items(frame.get("objects"));
-                for object in objects.iter_mut() {
-                    let old = figures.iter().chain(added.iter()).find(|f| f.get("figure_type_id") == object.get("figure_type_id")).cloned().ok_or_else(|| EditError::Unported("a drawing of a figure the document lacks".into()))?;
-                    // A figure the frame shows that is not a cel (the figure a cel is joined to) stays the figure it is: it has no pixels to copy,
-                    // and a definition given a cel identity without being a drawing is a file opening refuses.
-                    if !old.path(&["_styk", "drawing"]).is_some_and(Value::truthy) {
-                        continue;
-                    }
-                    let cel = format!("cel-{}", self.draw_uuid()?);
-                    let mut copy = old.as_obj().cloned().unwrap_or_default();
-                    copy.set("figure_type_id", Value::Num(next_type));
-                    next_type += 1.0;
-                    let mut styk = copy.get("_styk").and_then(Value::as_obj).cloned().unwrap_or_default();
-                    let mut drawing = styk.get("drawing").and_then(Value::as_obj).cloned().unwrap_or_default();
-                    let from = drawing.get("celId").and_then(Value::as_str).unwrap_or("").to_string();
-                    drawing.set("celId", Value::str(&cel));
-                    styk.set("drawing", Value::object(drawing));
-                    copy.set("_styk", Value::object(styk));
-                    if let Some(record) = object.make_obj() {
-                        record.set("figure_type_id", Value::Num(next_type - 1.0));
-                    }
-                    forks.push((from, cel));
-                    added.push(Value::object(copy));
+        let result = (|| -> Result<(), EditError> {
+            for id in ids {
+                let keys = plan.keys(id);
+                let end = plan.end(id);
+                if !blank && key_at(&keys, tick).is_some_and(|at| num(&keys[at], "tick") == Some(tick)) {
+                    continue;
                 }
-                let mut copied = frame.as_obj().cloned().unwrap_or_default();
-                copied.set("objects", Value::array(objects));
-                frame = Value::object(copied);
+                let on_blocks = self.layer_kind(id) == crate::content::LayerKind::Blocks;
+                blocks |= on_blocks;
+                let source_key = key_at(&keys, tick.min(end - 1.0)).map(|at| keys[at].clone());
+                let source = source_key.as_ref().and_then(|key| key.path(&["value", "frameId"])).and_then(Value::as_str).and_then(|frame| plan.captured(frame).cloned().or_else(|| self.frame_by_id(frame)));
+                let mut frame = if blank { create_frame(&[]) } else { source.unwrap_or_else(|| create_frame(&[])) };
+                if !blank {
+                    let mut objects = items(frame.get("objects"));
+                    for object in objects.iter_mut() {
+                        let old = figures.iter().chain(added.iter()).find(|f| f.get("figure_type_id") == object.get("figure_type_id")).cloned().ok_or_else(|| EditError::Unported("a drawing of a figure the document lacks".into()))?;
+                        // A figure the frame shows that owns no content (the figure a cel is joined to) stays the figure it is: it has
+                        // nothing to copy, and a definition given a cel identity without being a drawing is a file opening refuses.
+                        if !crate::content::owns_content(&old) {
+                            continue;
+                        }
+                        let copy = self.fork_content(&old, next_type, false, Some(id), &|world| worlds.as_ref().and_then(|table| table.get(world)).cloned(), &mut forks)?;
+                        next_type += 1.0;
+                        if let Some(record) = object.make_obj() {
+                            record.set("figure_type_id", Value::Num(next_type - 1.0));
+                        }
+                        added.push(copy);
+                    }
+                    let mut copied = frame.as_obj().cloned().unwrap_or_default();
+                    copied.set("objects", Value::array(objects));
+                    frame = Value::object(copied);
+                }
+                // A block layer's key shows a world: an empty one where there was nothing to copy.
+                let layers = Some(&plan.layers);
+                let shows_world = objects_of(&frame).iter().any(|o| crate::record::uid(o).is_some_and(|u| crate::frame::layer_of(layers, u) == *id));
+                if on_blocks && !shows_world {
+                    let (empty, carrier) = self.blank_block_frame(&mut plan, id, next_type, &mut forks)?;
+                    next_type += 1.0;
+                    added.push(carrier);
+                    frame = empty;
+                }
+                plan.definitions = added.clone();
+                if keys.is_empty() && tick > 0.0 {
+                    plan.write(id, 0.0, &create_frame(&[]), Write { blank: true, easing: Some(&constant()), ..Write::default() })?;
+                }
+                plan.write(id, tick, &frame, Write { blank: blank && !on_blocks, easing: Some(&constant()), extend: true })?;
+                changed = true;
             }
-            plan.definitions = added.clone();
-            if keys.is_empty() && tick > 0.0 {
-                plan.write(id, 0.0, &create_frame(&[]), Write { blank: true, easing: Some(&constant()), ..Write::default() })?;
-            }
-            plan.write(id, tick, &frame, Write { blank, easing: Some(&constant()), extend: true })?;
-            changed = true;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.next_uid = next_uid;
+            return Err(error);
         }
         if !changed {
             return Ok(false);
         }
+        plan.blocks.added = std::mem::take(&mut forks.worlds);
         let selection = self.selection_state();
-        let result = self.publish(plan, if blank { "Blank drawing" } else { "Copy drawing" }, selection, None)?;
-        self.drawing_forks.extend(forks);
+        let label = match (blocks, blank) {
+            (false, true) => "Blank drawing",
+            (false, false) => "Copy drawing",
+            (true, true) => "Blank block key",
+            (true, false) => "Copy block key",
+        };
+        let result = self.publish(plan, label, selection, None);
+        if result.is_err() {
+            self.next_uid = next_uid;
+        }
+        let result = result?;
+        self.drawing_forks.extend(forks.cels);
         Ok(result)
     }
 
@@ -163,6 +194,12 @@ impl Editor {
     pub(crate) fn next_drawing(&mut self, ids: &Value, options: &Value) -> Result<bool, EditError> {
         let ids = self.list(ids);
         self.assert_drawing_targets(&ids)?;
+        self.next_content(ids, options)
+    }
+
+    /// `nextDrawing` on layers whose keys own their content (drawing or block layers): after the exposure under `tick`, room for a new
+    /// key of `length` frames, and the key, blank or a copy ([`Editor::content_key`]); the playhead goes to it.
+    pub(crate) fn next_content(&mut self, ids: Vec<String>, options: &Value) -> Result<bool, EditError> {
         let length = exposure(options.get("length").unwrap_or(&Value::Null), 1.0).ok_or_else(|| invalid("errors.editorDrawing.chooseAnExposureLengthOf165535"))?;
         let blank = options.get("blank").filter(|b| !b.is_null()).is_none_or(Value::truthy);
         let tick = self.tick_or_playhead(options.get("tick").unwrap_or(&Value::Null));
@@ -172,14 +209,19 @@ impl Editor {
                 return Err(invalid("errors.editorDrawing.thisExposureExceedsTheTimelineLimit"));
             }
         }
-        self.movieclip_batch(if blank { "Next blank drawing" } else { "Next copied drawing" }, |editor| {
+        let blocks = ids.iter().any(|id| self.layer_kind(id) == crate::content::LayerKind::Blocks);
+        let label = match (blocks, blank) {
+            (false, true) => "Next blank drawing",
+            (false, false) => "Next copied drawing",
+            (true, true) => "Next blank block key",
+            (true, false) => "Next copied block key",
+        };
+        self.movieclip_batch(label, |editor| {
             for (id, end) in &spans {
                 // Split before shifting: copying at an existing next key must use the preceding cel, not the next exposure's content.
                 let layer = Value::array(vec![Value::str(id)]);
                 editor.sheet_insert_frames(&layer, *end, &Value::Num(length))?;
-                let mut keyed = Obj::new();
-                keyed.set("blank", Value::Bool(blank));
-                editor.drawing_key(&layer, &Value::Num(*end), &Value::object(keyed))?;
+                editor.content_key(std::slice::from_ref(id), *end, blank)?;
             }
             editor.seek(spans[0].1)?;
             Ok(true)

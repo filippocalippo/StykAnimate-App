@@ -24,7 +24,7 @@ pub use cell::{Cell, CellRect, ChunkKey, ChunkRange};
 pub use edit::{Move, Overlay};
 pub use forward::{CellChange, ChunkDiff, chunk_diff};
 pub use geometry::{Grid, Rect};
-pub use stored::Stored;
+pub use stored::{Stored, stored_keys};
 pub use world::{Chunk, ChunkChange, Edit, World};
 
 /// Cells along each side of a chunk.

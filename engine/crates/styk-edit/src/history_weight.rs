@@ -303,6 +303,7 @@ fn command_projection_checked(
             definitions,
             backgrounds,
             retain_geometry,
+            blocks,
         } => {
             let old = before.get("tracks");
             let tracks = after.get("tracks").and_then(Value::as_obj);
@@ -345,7 +346,8 @@ fn command_projection_checked(
             if let Some(assets) = assets_of(definitions, backgrounds, ["added", "index"]) {
                 value.set("assets", assets);
             }
-            let result = bytes(&Value::object(value), check)?;
+            // The worlds a block key added or a deleted block layer took away (`blocks::SheetBlocks::weight`).
+            let result = bytes(&Value::object(value), check)? + blocks.as_ref().map_or(0.0, |blocks| blocks.weight());
             if record.is_some() {
                 metadata.set("kind", Value::str("layer-sheet"));
                 metadata.set("before", before.clone());
@@ -450,6 +452,7 @@ fn command_projection_checked(
                     }
                 }
         }
+        CommandKind::BlockPalette { before, after } => crate::blocks::palette_weight(before, after, check)?,
         CommandKind::Palette { before, after } => {
             256.0
                 + 16.0
@@ -741,7 +744,7 @@ fn command_projection_checked(
             CommandKind::Ranges { .. } => &["kind", "label", "changes", "beforeSelection", "structural", "timing", "afterSelection"],
             // These existing owners retain exact weight support. Full enumerable
             // observation needs their own recorded optional construction fields.
-            CommandKind::Figure { .. } | CommandKind::FigureSplice { .. } | CommandKind::FigureDiscard { .. } | CommandKind::CameraMotion { .. } | CommandKind::Palette { .. } | CommandKind::Scene { .. } | CommandKind::Audio { .. } | CommandKind::VfxClips { .. } | CommandKind::Fields { .. } | CommandKind::MovieclipPoses { .. } | CommandKind::FigureRange { .. } | CommandKind::NativeProperties { .. } | CommandKind::Disconnect { .. } | CommandKind::DrawingPixels { .. } => return Err(crate::EditError::Unported("full record observation for this history owner is not recorded".into())),
+            CommandKind::Figure { .. } | CommandKind::FigureSplice { .. } | CommandKind::FigureDiscard { .. } | CommandKind::CameraMotion { .. } | CommandKind::Palette { .. } | CommandKind::Scene { .. } | CommandKind::Audio { .. } | CommandKind::VfxClips { .. } | CommandKind::Fields { .. } | CommandKind::MovieclipPoses { .. } | CommandKind::FigureRange { .. } | CommandKind::NativeProperties { .. } | CommandKind::Disconnect { .. } | CommandKind::DrawingPixels { .. } | CommandKind::BlockPalette { .. } => return Err(crate::EditError::Unported("full record observation for this history owner is not recorded".into())),
         };
         let mut fields = Obj::new();
         for key in order.iter().chain(["layerChanges", "layers", "beforeRevision", "afterRevision"].iter()) {

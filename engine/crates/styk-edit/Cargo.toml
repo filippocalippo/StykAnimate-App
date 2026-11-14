@@ -9,6 +9,7 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+styk-blocks = { path = "../styk-blocks" }
 styk-doc = { path = "../styk-doc" }
 styk-eval = { path = "../styk-eval" }
 styk-math = { path = "../styk-math" }

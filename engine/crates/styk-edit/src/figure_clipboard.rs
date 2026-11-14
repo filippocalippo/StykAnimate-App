@@ -187,7 +187,10 @@ impl Editor {
     /// `copySelection({wholeFigures, inPlace})`: the selected figures, their definitions, layers and
     /// drawing order; `in_place` pastes them where they were (a cut). Returns how many were copied.
     pub(crate) fn copy_selection(&mut self, in_place: bool) -> Result<Value, EditError> {
-        let selected = self.selected_objects()?;
+        // A block layer's carrier is not a figure to copy: its blocks are copied with their keys.
+        let definitions_now: Vec<Value> = self.report.get("figure_types").and_then(Value::elements).map(|e| e.iter().collect()).unwrap_or_default();
+        let carrier = |object: &Value| definitions_now.iter().any(|f| f.get("figure_type_id") == object.get("figure_type_id") && crate::content::carrier_world(f).is_some());
+        let selected: Vec<Value> = self.selected_objects()?.into_iter().filter(|object| !carrier(object)).collect();
         if selected.is_empty() {
             return Ok(Value::Num(0.0));
         }
@@ -643,7 +646,7 @@ impl Editor {
         }
         let renamed = |old: u32| uid_map.iter().find(|(from, _)| *from == old).map(|(_, to)| *to);
         let mut added: Vec<Value> = Vec::new();
-        let mut forks: Vec<(String, String)> = Vec::new();
+        let mut forks = crate::content::Forks::default();
         let mut types: Vec<(f64, Value, HashMap<i64, usize>)> = Vec::new();
         for original in &clipboard.figures {
             let type_id = num(original, "figure_type_id").unwrap_or(f64::NAN);
@@ -660,18 +663,10 @@ impl Editor {
                         styk.set("colorMode", Value::str("segments"));
                         copy.set("_styk", Value::object(styk));
                     }
-                    let mut copy = Value::object(copy);
-                    // A drawing is a cel of its own, with the pixels of the one it copies.
-                    if is_drawing(&copy) {
-                        let cel = format!("cel-{}", self.draw_uuid()?);
-                        let from = copy.path(&["_styk", "drawing", "celId"]).and_then(Value::as_str).map(str::to_string);
-                        if let Some(drawing) = copy.make_obj().and_then(|f| f.get_mut("_styk")).and_then(Value::make_obj).and_then(|styk| styk.get_mut("drawing")).and_then(Value::make_obj) {
-                            drawing.set("celId", Value::str(&cel));
-                        }
-                        if let Some(from) = from.filter(|_| !clipboard.foreign) {
-                            forks.push((from, cel));
-                        }
-                    }
+                    // A drawing is a cel of its own, with the pixels of the one it copies. A block carrier is refused: the figure
+                    // clipboard holds no world (a copy leaves carriers out).
+                    let type_id = copy.get("figure_type_id").and_then(Value::as_f64).unwrap_or(f64::NAN);
+                    let copy = self.fork_content(&Value::object(copy), type_id, clipboard.foreign, None, &|_| None, &mut forks)?;
                     added.push(copy.clone());
                     copy
                 }
@@ -830,7 +825,7 @@ impl Editor {
             self.next_uid = previous_next;
             return Err(error);
         }
-        self.drawing_forks.extend(forks);
+        self.drawing_forks.extend(forks.cels);
         if !clipboard.vfx_clips.is_empty() {
             let type_map: Vec<(f64, f64)> = types.iter().map(|(from, figure, _)| (*from, num(figure, "figure_type_id").unwrap_or(f64::NAN))).collect();
             let shift = clipboard.copy_tick.map_or(0.0, |copied| (self.tick + 0.5).floor() - copied);

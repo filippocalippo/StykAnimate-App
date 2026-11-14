@@ -335,6 +335,15 @@ pictures arrive. Not done.
   to 1,499; playback delivered 99.9 to 100% of its frames against 94.9 to 99.7%). What is left: the document and the session's views, the
   stage's scene and the one before it (about 85 MB each at 200,000 segments), the frame cache and four frames being made; the linear memory
   is about 2.5 times what stays in use at rest.
+- **Block worlds** ([blocks.md](blocks.md)): in the tree a chunk of 64 × 64 cells is one packed array of 4,096 single-precision
+  numbers (16 KiB), and a world lists its chunks (a 16-byte handle and two coordinates each); typed, a chunk is 8 KiB of `u16` cells
+  and a world 16 bytes a chunk. A million distinct cells (about 245 chunks) is about 4 MB in the tree and 2 MB typed. What bounds it:
+  1,024 chunks a world and 4,096 distinct chunks a document, counted by the stored array, so a document's cells take at most 64 MiB
+  in the tree and 32 MiB typed however many keys show them: a key that shares every chunk with another adds its record (about 24
+  bytes a chunk it lists) and nothing else. The loader reads a stored chunk once and holds it weakly, released with the document. The
+  read view holds no world (a lazy table the interface never reads), and the history weighs 8 KiB for each chunk of a world an entry
+  took away (a deleted block layer's), nothing for the chunks a copied key shares. A block's picture is one of the document's
+  pictures, interned once however many blocks show it.
 - **History** keeps its byte limit (`HistoryLimits`, 48 MiB by default): an entry larger than the limit
   retires the older ones (testingupload's movieclip edit weighs 100 MiB by the history's accounting and
   holds 3 MiB of memory).

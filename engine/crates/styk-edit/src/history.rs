@@ -114,7 +114,7 @@ pub enum CommandKind {
     Objects { index: usize, before: Vec<Value>, after: Vec<Value> },
     /// The layer sheet and layer state before and after, and the pose sources the
     /// command captured (`kind: 'layer-sheet'`).
-    LayerSheet { before: Value, after: Value, before_layers: Value, after_layers: Value, sources: Vec<(String, Value)>, definitions: Option<(usize, Vec<Value>)>, backgrounds: Option<(usize, Vec<Value>)>, retain_geometry: bool },
+    LayerSheet { before: Value, after: Value, before_layers: Value, after_layers: Value, sources: Vec<(String, Value)>, definitions: Option<(usize, Vec<Value>)>, backgrounds: Option<(usize, Vec<Value>)>, retain_geometry: bool, blocks: Option<Arc<crate::blocks::SheetBlocks>> },
     /// Paths of the layer state before and after, and the sheet when the layers' tracks
     /// changed with them (`kind: 'layers'`).
     Layers { changes: Vec<crate::layers::LayerChange>, sheet: Option<(Value, Value)>, migration: Option<crate::layer_planning::NativeMigration>, structural: bool, timing: bool },
@@ -160,6 +160,8 @@ pub enum CommandKind {
     /// A drawing cel's pixels changed (`kind: 'drawing-pixels'`, `drawing_pixels.rs`): the cel and the interface's
     /// record of the change, whose before and after tiles the interface's drawing store and history hold.
     DrawingPixels { cel_id: String, record: u64 },
+    /// The document's palette of blocks before and after, none when it had none (`kind: 'block-palette'`, `blocks/palette.rs`).
+    BlockPalette { before: Option<Value>, after: Option<Value> },
 }
 
 /// The name the interface gives an entry (`{label}` among a command's options), else the command's own.
@@ -428,7 +430,7 @@ impl Editor {
         fn summary(command: &Command, weight: &Weight, kinds: bool, children: bool) -> Value {
             let mut value = styk_doc::Obj::new();
             if kinds { value.set("kind", Value::str(match &command.kind {
-                CommandKind::Ranges { .. } => "ranges", CommandKind::Frame { .. } => "frame", CommandKind::Animation { .. } => "animation", CommandKind::Objects { .. } => "objects", CommandKind::LayerSheet { .. } => "layer-sheet", CommandKind::Layers { .. } => "layers", CommandKind::Figure { .. } => "figure", CommandKind::FigureSplice { .. } => "figure-splice", CommandKind::FigureDiscard { .. } => "figure-discard", CommandKind::CameraMotion { .. } => "camera-motion", CommandKind::Palette { .. } => "palette", CommandKind::Scene { .. } => "scene", CommandKind::Audio { .. } => "audio", CommandKind::VfxClips { .. } => "vfx-clips", CommandKind::Fields { .. } => "fields", CommandKind::MovieclipDefinition { .. } => "movieclip-definition", CommandKind::MovieclipPoses { .. } => "movieclip-poses", CommandKind::Batch { .. } => "movieclip-batch", CommandKind::FigureRange { .. } => "figure-range", CommandKind::NativeProperties { .. } => "native-properties", CommandKind::Topology { .. } => "topology", CommandKind::Disconnect { .. } => "disconnect", CommandKind::DrawingPixels { .. } => "drawing-pixels",
+                CommandKind::Ranges { .. } => "ranges", CommandKind::Frame { .. } => "frame", CommandKind::Animation { .. } => "animation", CommandKind::Objects { .. } => "objects", CommandKind::LayerSheet { .. } => "layer-sheet", CommandKind::Layers { .. } => "layers", CommandKind::Figure { .. } => "figure", CommandKind::FigureSplice { .. } => "figure-splice", CommandKind::FigureDiscard { .. } => "figure-discard", CommandKind::CameraMotion { .. } => "camera-motion", CommandKind::Palette { .. } => "palette", CommandKind::Scene { .. } => "scene", CommandKind::Audio { .. } => "audio", CommandKind::VfxClips { .. } => "vfx-clips", CommandKind::Fields { .. } => "fields", CommandKind::MovieclipDefinition { .. } => "movieclip-definition", CommandKind::MovieclipPoses { .. } => "movieclip-poses", CommandKind::Batch { .. } => "movieclip-batch", CommandKind::FigureRange { .. } => "figure-range", CommandKind::NativeProperties { .. } => "native-properties", CommandKind::Topology { .. } => "topology", CommandKind::Disconnect { .. } => "disconnect", CommandKind::DrawingPixels { .. } => "drawing-pixels", CommandKind::BlockPalette { .. } => "block-palette",
             })); }
             value.set("label", Value::str(&command.label)); value.set("bytes", Value::Num(weight.bytes));
             if children && let CommandKind::Batch { commands } = &command.kind { value.set("children", Value::array(commands.iter().zip(&weight.children).map(|(command, weight)| summary(command,weight,kinds,children)).collect())); }
@@ -643,6 +645,7 @@ impl Editor {
             CommandKind::FigureDiscard { .. } => self.apply_figure_discard(command, direction)?,
             CommandKind::Disconnect { .. } => self.apply_disconnect(command, direction)?,
             CommandKind::DrawingPixels { .. } => self.apply_drawing_pixels(command, direction)?,
+            CommandKind::BlockPalette { .. } => crate::blocks::apply_palette(self, command, direction),
             CommandKind::Batch { commands } => {
                 let ordered: Vec<&Command> = if direction == Direction::Before { commands.iter().rev().collect() } else { commands.iter().collect() };
                 for child in ordered {
