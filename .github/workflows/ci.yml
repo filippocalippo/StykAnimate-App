@@ -29,6 +29,7 @@ jobs:
     outputs:
       engine: ${{ steps.scope.outputs.engine }}
       core: ${{ steps.scope.outputs.core }}
+      core-data: ${{ steps.scope.outputs.core-data }}
       app: ${{ steps.scope.outputs.app }}
       oracle: ${{ steps.scope.outputs.oracle }}
       unit-os: ${{ steps.scope.outputs.unit-os }}
@@ -42,6 +43,7 @@ jobs:
         run: |
           engine=true
           core=true
+          core_data=true
           app=true
           oracle=true
           # The list holds at most 3000 files: a larger change, or a list that cannot be read, runs everything.
@@ -51,9 +53,12 @@ jobs:
             # (docs/native/README.md) have a job of their own: a change only to them does not run the engine's tests.
             app_crates='^engine/crates/(styk-core|styk-services|styk-platform|styk-host|styk-trace|styk-design|xtask)/'
             grep -vE "$app_crates" <<< "$files" | grep -qE '^(engine/|tests/fixtures/|\.github/(workflows|actions)/|(package\.json|rust-toolchain\.toml)$)' || engine=false
-            # The core runs on the engine and holds itself to today's interface: its tests run today's JavaScript (src/) as
-            # the reference, and `cargo xtask check` compares its catalogue, design data and effect metadata with src/.
-            grep -qE '^(engine/|src/|tests/fixtures/|\.github/(workflows|actions)/|(package\.json|rust-toolchain\.toml)$)' <<< "$files" || core=false
+            # The core builds on every engine crate, so any engine change runs its tests (about ten minutes cold, beside the
+            # engine's job). A change to src/ alone does not: the core's copies of the interface's text, tokens, icons and
+            # effect descriptors are checked by the short job below (`cargo xtask check`), and its tests that run today's
+            # JavaScript as their reference run on every push to main.
+            grep -qE '^(engine/|tests/fixtures/|\.github/(workflows|actions)/|(package\.json|rust-toolchain\.toml)$)' <<< "$files" || core=false
+            grep -qE '^(src/locales/|src/styles/tokens\.css$|src/icons\.mjs$|src/vfx-(registry|presets|localization)\.mjs$)' <<< "$files" || core_data=false
             # Documentation alone cannot change the Windows, browser or packaged results.
             grep -qvE '(\.md$|^docs/|^LICENSE$|^\.github/(ISSUE_TEMPLATE/|CODEOWNERS$))' <<< "$files" || app=false
             # The Python codec is a development oracle the app does not run (backend/README.md): its own tests follow its files.
@@ -63,6 +68,7 @@ jobs:
           if [ "$app" = true ]; then unit_os='["ubuntu-24.04","windows-latest"]'; else unit_os='["ubuntu-24.04"]'; fi
           echo "engine=$engine" >> "$GITHUB_OUTPUT"
           echo "core=$core" >> "$GITHUB_OUTPUT"
+          echo "core-data=$core_data" >> "$GITHUB_OUTPUT"
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "oracle=$oracle" >> "$GITHUB_OUTPUT"
           # What ships is the engine's WebAssembly build, which the unit tests exercise on both platforms. Its native
@@ -71,7 +77,7 @@ jobs:
           if [ -n "$PR" ]; then engine_os='["ubuntu-24.04"]'; else engine_os='["ubuntu-24.04","windows-latest"]'; fi
           echo "unit-os=$unit_os" >> "$GITHUB_OUTPUT"
           echo "engine-os=$engine_os" >> "$GITHUB_OUTPUT"
-          echo "Rust tests: $engine. Application core tests: $core. Windows, browser and packaged checks: $app. Python oracle tests: $oracle." >> "$GITHUB_STEP_SUMMARY"
+          echo "Rust tests: $engine. Application core tests: $core (its data check alone: $core_data). Windows, browser and packaged checks: $app. Python oracle tests: $oracle." >> "$GITHUB_STEP_SUMMARY"
 
   engine-wasm:
     # The engine's WebAssembly modules, built once for every job below. Unchanged engine sources reuse the build
@@ -267,6 +273,27 @@ jobs:
           cargo test --manifest-path engine/Cargo.toml --no-fail-fast
           -p styk-core -p styk-services -p styk-platform -p styk-host -p styk-trace -p styk-design -p xtask
 
+  core-data:
+    # A change to the interface's text, tokens, icons or effect descriptors that does not run the job above: the core's
+    # generated copies of them must still equal src/ (`cargo xtask check` builds a std-only task runner in seconds).
+    name: Application core data
+    needs: changes
+    if: needs.changes.outputs.core-data == 'true' && needs.changes.outputs.core != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (the pinned stable, rust-toolchain.toml)
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustc --version
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: The core's catalogue, design data and effect metadata equal src/
+        working-directory: engine
+        run: cargo xtask check
+
   web:
     needs: [changes, engine-wasm]
     if: needs.changes.outputs.app == 'true'
@@ -344,7 +371,7 @@ jobs:
     # One check to require in branch protection: green when every job above passed or was skipped as not needed.
     name: Tests passed
     if: always()
-    needs: [changes, engine-wasm, checks, unit, oracle, engine, core, web, linux-app]
+    needs: [changes, engine-wasm, checks, unit, oracle, engine, core, core-data, web, linux-app]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

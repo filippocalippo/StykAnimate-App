@@ -122,6 +122,10 @@ impl Rig {
         assert!(rig.core.dock().solution().visible.contains(&styk_core::layout::PanelId::new("library")));
         rig.viewport(0.0);
         rig.until("the root is listed", |core| core.library().model().cards.len() == 4);
+        // A card without a preview gets one drawn and written beside its asset, in the background (`CachePreview` on the store
+        // lane). The tests compare the library's files before and after a step, so they start once those are written.
+        let written = rig.files.clone();
+        rig.until("the generated previews are written", |_| ["Pair.stkz.png", "Clip.stykmov.png"].iter().all(|name| written.files.get(&at(name)).is_some()));
         rig
     }
     fn dispatch(&mut self, command: Command) -> Vec<Effect> { self.core.dispatch(command) }
