@@ -11,8 +11,7 @@ import {icon} from '../icons.mjs';
 import {appendLocalized, localizedAttribute, localizedText} from '../localization-bindings.mjs';
 import {t as interfaceText} from '../localization.mjs';
 import {appUI} from './app-context.mjs';
-import {readBuild} from './builds.mjs';
-import {VIEWS} from './structure-blocks.mjs';
+import {blockReaders} from './block-catalogue.mjs';
 import {nextBlockLayerName, openDraw, selectBlockLayer} from './block-layers.mjs';
 
 const PREVIEW_DELAY = 120;
@@ -76,7 +75,9 @@ const baseName = name => String(name ?? '').replace(/\.[^.]+$/, '').slice(0, 120
  * Opens the dialog for `file` and brings it in when the person says so. Resolves with the layer it went into, or null.
  * `app` is the app's `window.styk`; `read` stands in for readBuild in a test.
  */
-export async function bringInBuild(file, {editor, app = globalThis.window?.styk, read = readBuild} = {}) {
+export async function bringInBuild(file, {editor, app = globalThis.window?.styk, read = null} = {}) {
+  const {readBuild, VIEWS} = await blockReaders();
+  read ??= readBuild;
   const doc = globalThis.document, ui = appUI();
   const tools = app?.drawing?.blocks ?? null;
   const target = tools?.layer ?? (() => { const layer = editor.getLayer?.(editor.activeLayerId); return layer?.blocks ? layer : null; })();

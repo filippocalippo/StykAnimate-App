@@ -146,7 +146,8 @@ an edit carries forward into later keys wherever they still held the cell's old 
 ([engine/blocks.md](engine/blocks.md#queries)).
 
 **In the interface.** Built (`src/blocks/block-*.mjs`, their styles in `src/styles/features/blocks.css`; Draw asks them
-wherever the layer kind decides, [DRAWING.md](DRAWING.md#a-block-layer)):
+wherever the layer kind decides, [DRAWING.md](DRAWING.md#a-block-layer); the build reader and the picture maker they share with
+the game-art service and the build worker load lazily through `block-readers.mjs`, so the app's launch files stay as they were):
 
 - **Making one.** *New block layer* is offered wherever a drawing layer is made: the second row of Draw's + corner list, the
   timeline's New layer split and its menu's New layer rows, and the Layers popover's foot. The layer ("Blocks 1") is made,

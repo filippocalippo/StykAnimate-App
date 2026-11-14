@@ -98,7 +98,9 @@ export const SHELL_CONTRACT = Object.freeze({
     'segment-order-down', 'segment-order-back', 'toggle-builder-branch', 'toggle-isolate', 'duplicate-branch', 'mirror-branch', 'mirror-branch-vertical'],
   // app.mjs setTool, studio-shell (.tool-dock [data-tool]), builder-mode, drawing-view, hotkey-hints.
   tools: ['select', 'rig', 'tweener', 'line', 'chain', 'circle', 'polygon', 'hand', 'drawing-brush',
-    'drawing-eraser', 'drawing-fill', 'drawing-lasso', 'drawing-shape', 'drawing-transform'],
+    'drawing-eraser', 'drawing-fill', 'drawing-lasso', 'drawing-shape', 'drawing-transform',
+    // Draw with a block layer selected (src/blocks/block-tools.mjs).
+    'blocks-place', 'blocks-break', 'blocks-fill', 'blocks-box', 'blocks-select', 'blocks-pick'],
   // studio-shell binds every [data-workspace-mode] once at startup, including #builder-done.
   workspaceModes: ['animate', 'draw', 'rig'],
   // app.mjs queries [data-app-menu] once at module evaluation.

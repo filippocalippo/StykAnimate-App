@@ -25,7 +25,10 @@ import {registerCardKind} from './card-kinds.mjs';
 import {gameArt} from './app-context.mjs';
 import {blockName, blockRecord, loadBlocks, makeSet, plainRecord} from './block-catalogue.mjs';
 import {BlockHotbar, CurrentBlock} from './block-hotbar.mjs';
-import {blockInspector, blockLayerChange, blockLayerValue} from './block-layer-settings.mjs';
+import {BlockPalette} from './block-palette.mjs';
+import {newBlockLayer, openBlockLayer} from './block-layers.mjs';
+import {bringInBuild} from './build-dialog.mjs';
+import {blockInspector, blockLayerAction, blockLayerChange, blockLayerValue, tintPicker, toolNameKey} from './block-layer-settings.mjs';
 
 /** The tools, by the rail's `data-tool` (`blocks-<tool>`); Pan is the rail's shared `hand`. */
 export const BLOCK_TOOLS = Object.freeze(['place', 'break', 'fill', 'box', 'select', 'pick']);
@@ -252,7 +255,6 @@ export class BlockTools {
   async chooseFromLibrary(entry) {
     const app = globalThis.window?.styk;
     if (!this.active) {
-      const {openBlockLayer} = await import('./block-layers.mjs');
       await openBlockLayer({editor: this.editor, app});
     }
     if (!this.set) await this.loading;
@@ -628,13 +630,20 @@ export class BlockTools {
     const host = root?.querySelector?.('[data-inspector-owned="blocks-palette"]');
     if (!host) return;
     if (!this.palette) {
-      const {BlockPalette} = await import('./block-palette.mjs');
-      this.palette ??= new BlockPalette({tools: this});
+      this.palette = new BlockPalette({tools: this});
       if (this.set) this.palette.setSet(this.set);
     }
     this.palette.mount(host);
   }
+  /** New block layer (the Add menu's row), and a build file brought in (dropped, or File › Import): src/blocks/block-layers.mjs, build-dialog.mjs. */
+  newLayer() { return newBlockLayer({editor: this.editor, app: globalThis.window?.styk}); }
+  bringInBuild(file) { return bringInBuild(file, {editor: this.editor, app: globalThis.window?.styk}); }
   propertyValue(key) { return blockLayerValue(this, key); }
+  /** The Tint field's colour picker, and the layer settings' actions (Clear darken and tint, Use current pack). */
+  tintPicker(input) { return tintPicker(this, input); }
+  action(name) { return blockLayerAction(this, name); }
+  /** The words of the tool in use ("Place"). */
+  toolNameKey() { return toolNameKey(this.tool); }
   propertySet(key, value, options) { return blockLayerChange(this, key, value, options); }
 
   destroy() { this.cancel(); this.events.abort(); this.unregister?.(); this.watching?.(); this.palette?.destroy(); }

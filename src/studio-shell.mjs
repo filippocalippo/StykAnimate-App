@@ -2,7 +2,6 @@ import {localizedText, messageTuple} from './localization-bindings.mjs';
 import {t as interfaceText} from './localization.mjs';
 import {setAttr, setHidden, setProp, setText} from './ui/dom-write.mjs';
 import {syncRail} from './shell/rail.mjs';
-import {toolNameKey} from './blocks/block-layer-settings.mjs';
 const nameKeys = {select: 'studioShell.select', pose: 'studioShell.poseJoints', tweener: 'studioShell.tweener', rig: 'studioShell.editSharedRig', line: 'studioShell.drawALine', chain: 'studioShell.chainPen', circle: 'studioShell.drawACircle', polygon: 'studioShell.drawAPolygon', hand: 'studioShell.panCanvas', attach: 'studioShell.attachFigure'};
 
 /** Presentation only: all editing still uses the existing document commands.
@@ -140,7 +139,7 @@ export function initStudioShell({editor, state, setTool, renderAssets, showComma
     // Draw's rail shows the block tools while a block layer is selected (src/blocks/block-tools.mjs).
     const drawRail = drawingActive ? drawing.railMode?.() ?? 'draw' : null;
     syncRail(document.querySelector('.studio-rail'), {mode: drawRail ?? current, tool: state.tool});
-    localizedText(document.getElementById('tool-context'), drawingActive ? 'studioShell.drawTool' : nameKeys[state.tool] || 'studioShell.select', drawingActive ? {tool: {messageKey: ({brush:'drawingView.brush',eraser:'drawingView.eraser',fill:'drawingView.fill',shape:'drawingView.shapes',select:'drawingView.selectPixels',transform:'drawingView.transform',pan:'studioShell.panCanvas'})[drawing.tool] || (drawRail === 'blocks' ? toolNameKey(drawing.blocks.tool) : 'drawingController.drawing')}} : {});
+    localizedText(document.getElementById('tool-context'), drawingActive ? 'studioShell.drawTool' : nameKeys[state.tool] || 'studioShell.select', drawingActive ? {tool: {messageKey: ({brush:'drawingView.brush',eraser:'drawingView.eraser',fill:'drawingView.fill',shape:'drawingView.shapes',select:'drawingView.selectPixels',transform:'drawingView.transform',pan:'studioShell.panCanvas'})[drawing.tool] || (drawRail === 'blocks' ? drawing.blocks.toolNameKey() : 'drawingController.drawing')}} : {});
     const context = state.inspectorContext;
     const figureName = editor.figure?.name || builder?.session?.figure?.name || interfaceText("studioShell.figure");
     const count = editor.selectedUids?.size || 0;

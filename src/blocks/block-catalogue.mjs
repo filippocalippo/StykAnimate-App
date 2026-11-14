@@ -7,15 +7,14 @@
  * A block here is `{key, id, name, category, pack, mean, atlas: {sheet, x, y, size}, entry?}`: `id` is the id the
  * document's palette keeps it under (its catalogue key, the same id a build brought in gives it, docs/BUILDS.md
  * "Palette ids"), `atlas` the square of a sheet (an ImageBitmap or a canvas) the palette draws it from. `record(block)`
- * makes the palette entry `addBlockDefinitions` takes, with structure-pictures.mjs, the build reader's own function,
+ * makes the palette entry `addBlockDefinitions` takes, with structure-pictures.mjs, the build reader's own function (loaded
+ * lazily through block-readers.mjs, off the launch path),
  * so a block painted and the same block brought in with a build are one palette entry.
  *
  * Nothing here is of the game: the plain blocks are flat colours with a simple texture drawn by this module.
  */
 import {t as interfaceText} from '../localization.mjs';
 import {drawingPNGDataURL, encodeRGBAPNG} from '../drawing-png.mjs';
-import {browserPictureDecoder} from '../game-art/pictures.mjs';
-import {meanColor, paletteBlock} from './structure-pictures.mjs';
 import {filterEntries, searchIndex} from './library-list.mjs';
 import {groupLabel} from './library-source.mjs';
 
@@ -87,7 +86,7 @@ export function plainBlocks() {
     pictures.forEach((picture, i) => context.putImageData(new ImageData(picture.data, SIDE, SIDE), i * SIDE, 0));
   }
   const blocks = PLAIN_BLOCKS.map((spec, i) => Object.freeze({key: PLAIN_KEY(spec.id), id: PLAIN_KEY(spec.id), nameKey: `blocks.plain.${spec.id}`,
-    category: spec.category, pack: null, mean: toHex(meanColor(pictures[i])), atlas: {sheet, x: i * SIDE, y: 0, size: SIDE}, plain: spec}));
+    category: spec.category, pack: null, mean: toHex(spec.color), atlas: {sheet, x: i * SIDE, y: 0, size: SIDE}, plain: spec}));
   plainSet = {blocks, pictures: new Map(blocks.map((block, i) => [block.id, pictures[i]]))};
   return plainSet;
 }
@@ -123,6 +122,7 @@ export async function loadBlocks(service) {
   }
   const source = blocks.length ? 'game' : 'plain';
   const list = blocks.length ? blocks : plainBlocks().blocks;
+  await blockReaders();
   return makeSet(list, {source, packs: view?.packs ?? [], service: source === 'game' ? service : null});
 }
 
@@ -148,11 +148,16 @@ export function makeSet(blocks, {source = 'plain', packs = [], service = null, l
   };
 }
 
-/** A plain block's palette entry, made at once. */
+let readers = null, readersLoading = null;
+/** The lazily loaded readers (block-readers.mjs); `loadBlocks` loads them, so a plain block's entry is made at once afterwards. */
+export function blockReaders() { return readersLoading ??= import('./block-readers.mjs').then(module => (readers = module)); }
+
+/** A plain block's palette entry, made at once once the readers are loaded (null before: they are being loaded). */
 export function plainRecord(block) {
+  if (!readers) { blockReaders(); return null; }
   const picture = plainBlocks().pictures.get(block.id) ?? plainPicture(block.plain);
   return {id: block.id, name: blockName(block).slice(0, 160), data_url: drawingPNGDataURL(encodeRGBAPNG(picture.data, picture.width, picture.height)),
-    frames: 1, frametime: 1, mean: meanColor(picture), source: {kind: 'plain', key: block.key}};
+    frames: 1, frametime: 1, mean: readers.meanColor(picture), source: {kind: 'plain', key: block.key}};
 }
 
 let decoder = null;
@@ -161,6 +166,7 @@ let decoder = null;
  * catalogue picture by the build reader's own function, or from the plain block's picture.
  */
 export async function blockRecord(block, set) {
+  const {browserPictureDecoder, paletteBlock} = await blockReaders();
   if (block.plain) return plainRecord(block);
   const service = set?.service;
   let picture = null;

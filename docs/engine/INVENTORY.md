@@ -504,6 +504,7 @@ Interface: stays in JS.
 | `src/blocks/block-layer-settings.mjs` |  | stays | Blocks interface: a block layer in Properties, its palette or its settings (docs/BLOCKS.md) |
 | `src/blocks/block-layers.mjs` |  | stays | Blocks interface: making a block layer and opening Draw on it (docs/BLOCKS.md) |
 | `src/blocks/block-palette.mjs` |  | stays | Blocks interface: the block palette, one canvas grid (docs/BLOCKS.md) |
+| `src/blocks/block-readers.mjs` |  | stays | Blocks interface: the build reader and picture maker the block tools load lazily (docs/BLOCKS.md) |
 | `src/blocks/block-tools.mjs` |  | stays | Blocks interface: the block tools in Draw, their gestures through the engine session (docs/BLOCKS.md) |
 | `src/blocks/blocks-settings.mjs` |  | stays | Blocks interface: Settings › Blocks (docs/BLOCKS.md) |
 | `src/blocks/build-dialog.mjs` |  | stays | Blocks interface: the dialog that brings in a build (docs/BLOCKS.md) |

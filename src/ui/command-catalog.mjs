@@ -315,8 +315,8 @@ group('drawing', [
   ['drawing-swap-colors', english["commands.drawingSwapColors"], 'reset', {labelKey: "commands.drawingSwapColors", ...draw, keywords: ['colours', 'foreground', 'background']}],
   ['drawing-flip-view', english["commands.drawingFlipView"], 'flip', {labelKey: "commands.drawingFlipView", ...draw, toggle: true, keywords: ['mirror canvas']}],
 ]);
-// A block layer in Draw (src/blocks/block-tools.mjs): the rail's tools and the hotbar's slots.
-group('blocks', [
+// A block layer in Draw (src/blocks/block-tools.mjs): the rail's tools and the hotbar's slots, with Draw's commands.
+group('drawing', [
   ['blocks-place', english["blocksWorld.command.place"], 'block', {...draw, labelKey: "blocksWorld.command.place", keywords: ['build', 'world', 'tile']}],
   ['blocks-break', english["blocksWorld.command.break"], 'block-break', {...draw, labelKey: "blocksWorld.command.break", keywords: ['erase', 'mine']}],
   ['blocks-fill', english["blocksWorld.command.fill"], 'paint-bucket', {...draw, labelKey: "blocksWorld.command.fill"}],

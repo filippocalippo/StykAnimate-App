@@ -28,7 +28,6 @@ import {installCanvasPinch} from './canvas-pinch.mjs';
 import {nextFigureTypeId, hasDrawingFigures} from './figure-types.mjs';
 import {withRecords} from './lazy-table.mjs';
 import {BlockTools} from './blocks/block-tools.mjs';
-import {blockLayerAction, tintPicker} from './blocks/block-layer-settings.mjs';
 
 const pointerSample=e=>({clientX:e.clientX,clientY:e.clientY,pressure:e.pressure,pointerType:e.pointerType,timeStamp:e.timeStamp,button:e.button,buttons:e.buttons,shiftKey:e.shiftKey,altKey:e.altKey,ctrlKey:e.ctrlKey,metaKey:e.metaKey,tiltX:e.tiltX,tiltY:e.tiltY});
 const yieldToInput=()=>globalThis.scheduler?.yield?globalThis.scheduler.yield():new Promise(resolve=>setTimeout(resolve,0));
@@ -101,13 +100,13 @@ export class DrawingController {
       if(state.drag?.kind==='pan')return;
       if(event.type==='pointerdown'&&(event.button===1||state.space||this.tool==='pan')){this.finish();return;}
       if(!this.gesture&&(this.tool==='pan'||state.space||event.button===1||event.buttons&4))return;
-      if(!this.gesture&&this.blocks.active){this.blocks.handle(event);return;}
+      if(!this.gesture&&this.blocks?.active){this.blocks.handle(event);return;}
       // Right-click opens the pop-up palette for painting tools, as in Krita.
       if(event.type==='pointerdown'&&event.button===2&&!this.gesture&&PAINT_TOOLS.includes(this.tool)){event.stopImmediatePropagation();event.preventDefault();this.openPalette(event.clientX,event.clientY);return;}
       if(event.type==='pointerdown'&&(event.button!==0&&event.button!==5||state.playing))return;
       event.stopImmediatePropagation();event.preventDefault();this.run(()=>handler(event));
     },{...opts,capture:true});
-    overlay.addEventListener('contextmenu',event=>{if(this.active&&(PAINT_TOOLS.includes(this.tool)||this.blocks.active)){event.preventDefault();event.stopImmediatePropagation();}},{...opts,capture:true});
+    overlay.addEventListener('contextmenu',event=>{if(this.active&&(PAINT_TOOLS.includes(this.tool)||this.blocks?.active)){event.preventDefault();event.stopImmediatePropagation();}},{...opts,capture:true});
     document.addEventListener('pointerdown',event=>{if(this.palette&&!this.palette.hidden&&!this.palette.contains(event.target)&&event.button!==2)this.closePalette();},{...opts,capture:true});
     document.addEventListener('keydown',event=>{if(event.key==='Escape'&&this.palette&&!this.palette.hidden){event.stopImmediatePropagation();event.preventDefault();this.closePalette();}},{...opts,capture:true});
     // Leaving the window ends the gesture but keeps its ink.
@@ -247,7 +246,7 @@ export class DrawingController {
    * setting on every drag step and never keeps the input it opened from, so
    * the quick bar, Properties or palette can re-render under it. */
   colorPicker(input){
-    if(input.dataset.drawSetting==='blockTint')return tintPicker(this.blocks,input);
+    if(input.dataset.drawSetting==='blockTint')return this.blocks?.tintPicker(input)??false;
     const key=input.dataset.drawSetting==='color2'?'color2':'color',value=this.settings[key]??'#ffffff';
     return {anchor:input,title:key==='color2'?interfaceText('drawingController.secondColor'):interfaceText('drawingController.color'), titleKey: (key==='color2' ? 'drawingController.secondColor' : 'drawingController.color'), titleParams: (key==='color2' ? {} : {}),live:true,placement:'below',gradients:false,alpha:false,
       paint:{type:'solid',stops:[{offset:0,color:value.slice(1).match(/../g).map(n=>parseInt(n,16)),opacity:1}]},
@@ -301,7 +300,7 @@ export class DrawingController {
   queueQuickBar(){if(this.quickQueued)return;this.quickQueued=true;requestAnimationFrame(()=>{this.quickQueued=false;this.renderQuickBar();});}
   renderQuickBar(){
     const bar=this.quickBar;if(!bar)return;
-    if(!this.active||this.blocks.active){if(!bar.hidden)bar.hidden=true;return;}
+    if(!this.active||this.blocks?.active){if(!bar.hidden)bar.hidden=true;return;}
     // Never rebuild under an active slider drag or an open inline edit.
     if(bar.querySelector('.draw-slider.is-dragging,.draw-slider.is-editing'))return;
     // Compare with the last markup, not innerHTML (browsers normalize it), so
@@ -328,7 +327,7 @@ export class DrawingController {
   exit(){
     if(!this.active)return;
     const wait=this.settle({selection:true});if(wait)return this.run(()=>wait.then(()=>this.exit()));
-    this.blocks.finish();this.closePalette();this.active=false;this.state.drawing=false;this.cursor=null;this.owner?.watch(null);
+    this.blocks?.finish();this.closePalette();this.active=false;this.state.drawing=false;this.cursor=null;this.owner?.watch(null);
     Object.assign(this.state,{handles:this.prior.handles,tool:this.prior.tool});
     this.state.view.rotation=this.prior.rotation;this.state.view.flip=this.prior.flip;
     // Draw may have selected a cel automatically. Return to a usable figure
@@ -352,24 +351,24 @@ export class DrawingController {
   }
   get tool(){return this.state.tool==='hand'?'pan':this.state.tool.replace('drawing-','');}
   set tool(value){this.setTool(value);}
-  setTool(value){if(String(value).startsWith('blocks-')||(value==='pan'&&this.blocks.active))return this.blocks.setTool(value==='pan'?'pan':value.slice(7));const wait=this.settle({selection:false})??(value!=='lasso'?this.settleFloating():null);if(wait)return this.run(()=>wait.then(()=>this.setTool(value)));
+  setTool(value){if(this.blocks&&(String(value).startsWith('blocks-')||(value==='pan'&&this.blocks.active)))return this.blocks.setTool(value==='pan'?'pan':value.slice(7));const wait=this.settle({selection:false})??(value!=='lasso'?this.settleFloating():null);if(wait)return this.run(()=>wait.then(()=>this.setTool(value)));
     // Brush and eraser remember their own tip, pressure and size settings.
     this.tips??={eraser:{preset:null,size:24,opacity:1,flow:1,hardness:1,pressureSize:true,pressureOpacity:false,pressureFlow:false,sizeCurve:1,opacityCurve:1,stabilization:0,roundness:1,angle:0,angleMode:'fixed',scatter:0,blend:'normal',alphaLock:false}};
     if(['brush','eraser'].includes(this.tool))this.tips[this.tool]=Object.fromEntries(brushKeys.map(key=>[key,this.settings[key]]));
     if(this.tips[value])Object.assign(this.settings,this.tips[value]);
     this.state.tool=value==='pan'?'hand':'drawing-'+value;if(value==='transform'){try{const t=this.editor.drawingTarget();if(t.object)this.editor.select(t.object.unique_id);}catch{}}this.sync();this.onUI();this.onRender();}
   get pixelClipboard(){return this.editor._drawingPixelClipboard;}
-  get exposureMessage(){if(this.blocks.active)return this.blocks.exposureMessage;try{const t=this.editor.drawingTarget();return {key: 'drawingController.exposure', params: {kind: {messageKey: t.figure ? 'drawingController.drawing' : 'drawingController.blank'}, start: t.key.tick+1, end: t.end, hold: this.editor.tick!==t.key.tick ? {messageKey: 'drawingController.editingHold'} : ''}};}catch{return {key: 'drawingController.noExposure', params: {}};}}
+  get exposureMessage(){if(this.blocks?.active)return this.blocks.exposureMessage;try{const t=this.editor.drawingTarget();return {key: 'drawingController.exposure', params: {kind: {messageKey: t.figure ? 'drawingController.drawing' : 'drawingController.blank'}, start: t.key.tick+1, end: t.end, hold: this.editor.tick!==t.key.tick ? {messageKey: 'drawingController.editingHold'} : ''}};}catch{return {key: 'drawingController.noExposure', params: {}};}}
   get exposureLabel(){const {key,params}=this.exposureMessage;return interfaceText(key,params);}
-  sync(){if(!this.active)return;try{const t=this.editor.drawingTarget();this.exposure={layerId:t.id,start:t.key.tick,end:t.end};this.lastLayer=t.id;}catch{this.exposure=null;}localizedAttribute(this.viewport, 'aria-label', 'drawingController.drawingCanvasBBrushEEraserGFillU', {});this.overlay.style.cursor=this.tool==='pan'?'grab':this.tool==='transform'?'move':'crosshair';this.blocks.sync();}
+  sync(){if(!this.active)return;try{const t=this.editor.drawingTarget();this.exposure={layerId:t.id,start:t.key.tick,end:t.end};this.lastLayer=t.id;}catch{this.exposure=null;}localizedAttribute(this.viewport, 'aria-label', 'drawingController.drawingCanvasBBrushEEraserGFillU', {});this.overlay.style.cursor=this.tool==='pan'?'grab':this.tool==='transform'?'move':'crosshair';this.blocks?.sync();}
   /** The rail's set for the selected layer ('blocks' or 'draw'), keeping the tool in step with the layer kind. */
-  railMode(){return this.blocks.railMode();}
+  railMode(){return this.blocks?.railMode()??'draw';}
   /** The stage header's tool options: a block layer's descriptors; the painting tools keep the quick bar (adopted). */
-  toolOptions(){return this.blocks.active?this.blocks.toolOptions():[];}
-  optionsKey(){return this.blocks.active?this.blocks.optionsKey():'draw';}
-  toolOptionChange(change){return this.blocks.active&&this.blocks.toolOptionChange(change);}
-  propertyValue(key){if(key.startsWith('draw:block'))return this.blocks.propertyValue(key);key=key.slice(5);if(key==='viewAngle')return (this.state.view.rotation??0)*180/Math.PI;if(key==='selectionScale')return (this.selection?.scale??1)*100;if(key==='selectionAngle')return this.selection?.angle??0;return this.settings[key]*(PERCENT_SETTINGS.includes(key)?100:1);}
-  propertySet(key,value,options){if(key.startsWith('draw:block'))return this.blocks.propertySet(key,value,options);key=key.slice(5);if(key==='viewAngle')this.state.view.rotation=value*Math.PI/180;else if(key==='selectionScale'||key==='selectionAngle'){if(this.selection){this.selection[key==='selectionScale'?'scale':'angle']=key==='selectionScale'?value/100:value;this.previewSelection();}}else{this.settings[key]=value/(PERCENT_SETTINGS.includes(key)?100:1);if(['size','opacity','flow','hardness','roundness','angle','scatter','spacingRatio','texture'].includes(key))this.settings.preset=null;}this.onRender();this.paintPreview(this.panel);}
+  toolOptions(){return this.blocks?.active?this.blocks.toolOptions():[];}
+  optionsKey(){return this.blocks?.active?this.blocks.optionsKey():'draw';}
+  toolOptionChange(change){return Boolean(this.blocks?.active&&this.blocks.toolOptionChange(change));}
+  propertyValue(key){if(key.startsWith('draw:block'))return this.blocks?.propertyValue(key)??0;key=key.slice(5);if(key==='viewAngle')return (this.state.view.rotation??0)*180/Math.PI;if(key==='selectionScale')return (this.selection?.scale??1)*100;if(key==='selectionAngle')return this.selection?.angle??0;return this.settings[key]*(PERCENT_SETTINGS.includes(key)?100:1);}
+  propertySet(key,value,options){if(key.startsWith('draw:block'))return this.blocks?.propertySet(key,value,options);key=key.slice(5);if(key==='viewAngle')this.state.view.rotation=value*Math.PI/180;else if(key==='selectionScale'||key==='selectionAngle'){if(this.selection){this.selection[key==='selectionScale'?'scale':'angle']=key==='selectionScale'?value/100:value;this.previewSelection();}}else{this.settings[key]=value/(PERCENT_SETTINGS.includes(key)?100:1);if(['size','opacity','flow','hardness','roundness','angle','scatter','spacingRatio','texture'].includes(key))this.settings.preset=null;}this.onRender();this.paintPreview(this.panel);}
   async prepareVisible(){const owner=this.owner;if(!owner||!this.active||this.gesture)return;let target;try{target=this.editor.drawingTarget();}catch{return;}if(!target.figure)return;const revision=this.editor.revision;try{const entry=await owner.surface(target.figure);if(owner===this.owner&&revision===this.editor.revision){owner.watch(entry);this.onRender();}}catch(error){if(error.name!=='AbortError')this.onError(error);}}
   get renderPreview(){
     const g=this.gesture??this.selection;if(!g?.target?.created&&!g?.target?.migratedFrom)return null;
@@ -913,7 +912,7 @@ export class DrawingController {
     const hit=q=>Math.hypot(point.x-q.x,point.y-q.y)*f.unit<=9;
     if(hit(f.rotate))return 'rotate';if(f.corners.some(hit))return 'scale';return null;
   }
-  async action(action){if(String(action).startsWith('blocks-'))return blockLayerAction(this.blocks,action);if(action==='cancel-selection')return this.cancelSelection();const pending=this.settle();if(pending)await pending;const e=this.editor,ids=[e.activeLayerId];
+  async action(action){if(String(action).startsWith('blocks-'))return this.blocks?.action(action);if(action==='cancel-selection')return this.cancelSelection();const pending=this.settle();if(pending)await pending;const e=this.editor,ids=[e.activeLayerId];
     if(action==='new'){const layer=e.createDrawingLayer();this.state.selectedTrackId=layer.id;this.getTimeline()?.selectTrack?.(layer.id);this.sync();this.onUI();return;}
     if(!SELECTION_ACTIONS.includes(action))await this.applySelection();
     if(['select-all','invert-selection'].includes(action)){
@@ -1006,7 +1005,7 @@ export class DrawingController {
    * keeps the stabilization pull honest at that capped scale. Any failure here
    * must never break the inspector. */
   paintPreview(root){
-    if(this.blocks.active){this.blocks.mountPalette(root);return;}
+    if(this.blocks?.active){this.blocks.mountPalette(root);return;}
     const preview=root?.querySelector?.('[data-brush-preview]');if(!preview)return;
     try{
       const dpr=window.devicePixelRatio||1,w=Math.round(preview.clientWidth*dpr),h=Math.round(preview.clientHeight*dpr);
@@ -1036,7 +1035,7 @@ export class DrawingController {
   }
   overlayDraw(ctx){
     this.settleWet();
-    if(!this.active)return;if(this.blocks.active){this.blocks.overlayDraw(ctx);return;}let target;try{target=this.gesture?.target??this.editor.drawingTarget();}catch{target=null;}
+    if(!this.active)return;if(this.blocks?.active){this.blocks.overlayDraw(ctx);return;}let target;try{target=this.gesture?.target??this.editor.drawingTarget();}catch{target=null;}
     const view={report:this.editor.report,frame:this.editor.evaluatedFrame,view:this.state.view,cameraEnabled:false};
     ctx.save();
     // Symmetry axes through the stage centre.

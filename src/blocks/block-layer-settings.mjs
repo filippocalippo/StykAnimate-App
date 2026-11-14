@@ -13,8 +13,7 @@
  */
 import {t as interfaceText} from '../localization.mjs';
 import {parallaxView} from '../camera-motion-ui.mjs';
-import {browserPictureDecoder} from '../game-art/pictures.mjs';
-import {paletteBlock} from './structure-pictures.mjs';
+import {blockReaders} from './block-catalogue.mjs';
 
 const FIELDS = Object.freeze({blockCell: 'cell', blockDarken: 'darken'});
 const TOOL_NAMES = Object.freeze({place: 'blocksWorld.place', break: 'blocksWorld.break', fill: 'blocksWorld.fill', box: 'blocksWorld.box',
@@ -128,6 +127,7 @@ export async function blockLayerAction(tools, name) {
   if (!service || tools.repacking) return true;
   tools.repacking = true; tools.onUI();
   try {
+    const {browserPictureDecoder, paletteBlock} = await blockReaders();
     const palette = tools.editor.report._styk?.blockPalette ?? [], decode = browserPictureDecoder({maxPixels: 4096 * 4096}), records = [];
     for (const entry of palette) {
       const [key, variant = ''] = entry.id.split('@');
