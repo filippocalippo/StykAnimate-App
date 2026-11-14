@@ -465,22 +465,24 @@ a pixel. `Images::places` (what a frame must hold) names the pictures of the blo
 the palette, shared by every chunk of the world. On the GPU: 8 KiB of the cell texture while it is kept, uploaded once.
 A fragment reads the table, the cell, the block's three rows, the picture table (a hash, usually one probe) and one
 texel: about seven texture reads and a few multiplies; a cell in its mean colour skips the last two. Culled prepared
-frames leave out a chunk outside the artboard by its quad (`cull.rs`). Measured (`cargo test -p styk-raster --test
-blocks -- timing --nocapture`, a frame of 1,920 by 1,080 pixels all covered, RTX 4070 SUPER, 2026-11-14):
+frames leave out a chunk outside the artboard by its quad (`cull.rs`). Measured (`cargo test --release -p styk-raster
+--test blocks -- timing --nocapture`, a frame of 1,920 by 1,080 pixels all covered, RTX 4070 SUPER through Vulkan for the
+card, 2026-11-14, the machine 90 to 100% busy with other work, so read the ratios):
 
 | Visible cells (pixels a cell) | Processor, whole frame | Processor, bands on 4 threads | Graphics card |
 | --- | ---: | ---: | ---: |
-| 1,008 (45) | 160.7 ms | 150.7 ms | 0.33 ms |
-| 20,034 (10) | 178.8 ms | 142.4 ms | 1.58 ms |
-| 200,256 (3.2) | 189.9 ms | 101.8 ms | 1.99 ms |
-| nothing (the frame alone) | 6.7 ms | 46.1 ms | 1.38 ms |
-| one picture over the frame | 139.5 ms | 128.2 ms | 2.47 ms |
+| 1,008 (45) | 104.1 ms | 34.1 ms | 0.29 ms |
+| 20,034 (10) | 112.6 ms | 35.1 ms | 0.35 ms |
+| 200,256 (3.2) | 119.5 ms | 36.4 ms | 0.28 ms |
+| nothing (the frame alone) | 3.6 ms | 4.0 ms | 0.23 ms |
+| one picture over the frame | 91.8 ms | 30.0 ms | 0.30 ms |
 
-The test profile (`opt-level` 1) on a machine at 100% load from other work, so read the ratios: on the processor a frame
-of blocks costs what any primitive covering the frame costs there (1.2 to 1.4 times one picture over it: the cost is the
-pixels and their four samples, not the cells), far above the targets the feature was planned with (about 1 and 5 ms,
-and at most 25 ms on four workers, at 1,920 by 1,080); on the card it is within the noise of the empty frame (the
-targets: negligible, 0.5 and 1 ms).
+On the card a frame of blocks costs a tenth of a millisecond over the empty frame, within the targets the feature was
+planned with (negligible, 0.5 and 1 ms). On the processor it costs what any primitive covering the frame costs there (1.1
+to 1.3 times one picture over it: the cost is the pixels and their four samples, not the cells), above those targets
+(about 1 and 5 ms, and at most 25 ms on four workers, at 1,920 by 1,080); the processor stage draws the canvas's device
+pixels, about a third of these at 1,160 by 540. In the test profile (`opt-level` 1) the same rows took 160 to 190 ms
+whole.
 
 `tests/blocks.rs` (styk-render: a chunk uploaded once, only by frames that draw it, rows not cells for an animated block,
 room made from the least recently drawn, released with another document or on request), `tests/shading.rs` (chunks in
