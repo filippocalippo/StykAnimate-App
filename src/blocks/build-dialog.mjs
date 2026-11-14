@@ -13,7 +13,7 @@ import {t as interfaceText} from '../localization.mjs';
 import {appUI} from './app-context.mjs';
 import {readBuild} from './builds.mjs';
 import {VIEWS} from './structure-blocks.mjs';
-import {nextBlockLayerName, openDraw} from './block-layers.mjs';
+import {nextBlockLayerName, openDraw, selectBlockLayer} from './block-layers.mjs';
 
 const PREVIEW_DELAY = 120;
 /** The extensions this dialog reads. */
@@ -128,6 +128,9 @@ export async function bringInBuild(file, {editor, app = globalThis.window?.styk,
     onSubmit: () => { void go(); return false; },
   });
   const primary = dialog.element.querySelector('#blocks-build-go');
+  // Nothing to bring in until the reader has answered for the first time.
+  primary.disabled = true;
+  localizedText(facts, 'blocksWorld.build.reading');
   const fail = error => { dialog.setError(error?.messageKey ? {messageKey: error.messageKey, messageParams: error.messageParams ?? {}} : String(error?.message ?? error)); };
 
   function paint(result) {
@@ -188,8 +191,7 @@ export async function bringInBuild(file, {editor, app = globalThis.window?.styk,
         editor.importBlockWorld({layer: into.id, world: result.world, blocks: result.blocks});
         landed = into;
       });
-      editor.selectSheetLayer(landed.id);
-      app?.timeline?.selectTrack?.(landed.id);
+      selectBlockLayer(editor, landed.id, app);
       dialog.close('bring');
       await openDraw(app);
       const said = {name: file.name ?? name, count: result.counts?.cells ?? 0};

@@ -3312,25 +3312,25 @@
   },
   "blocksWorld.build.done": {
     "locations": [
-      "src/blocks/build-dialog.mjs:196"
+      "src/blocks/build-dialog.mjs:198"
     ],
     "context": "ui?.toasts?.show?.({message: interfaceText('blocksWorld.build.done', said), messageKey: 'blocksWorld.build.done', messageParams: said,"
   },
   "blocksWorld.build.empty": {
     "locations": [
-      "src/blocks/build-dialog.mjs:178"
+      "src/blocks/build-dialog.mjs:181"
     ],
     "context": "if (!result.world) throw Object.assign(new Error(''), {messageKey: 'blocksWorld.build.empty', messageParams: {}});"
   },
   "blocksWorld.build.facts": {
     "locations": [
-      "src/blocks/build-dialog.mjs:147"
+      "src/blocks/build-dialog.mjs:150"
     ],
     "context": "localizedText(facts, 'blocksWorld.build.facts', {name: file.name ?? '', width: result.width, height: result.height, x: result.size.x, y: result.size.y, z: resul"
   },
   "blocksWorld.build.historyLabel": {
     "locations": [
-      "src/blocks/build-dialog.mjs:181"
+      "src/blocks/build-dialog.mjs:184"
     ],
     "context": "editor.movieclipBatch(interfaceText('blocksWorld.build.historyLabel'), () => {"
   },
@@ -3349,7 +3349,7 @@
   },
   "blocksWorld.build.missing": {
     "locations": [
-      "src/blocks/build-dialog.mjs:150"
+      "src/blocks/build-dialog.mjs:153"
     ],
     "context": "if (count) localizedText(missing, 'blocksWorld.build.missing', {count});"
   },
@@ -3379,9 +3379,10 @@
   },
   "blocksWorld.build.reading": {
     "locations": [
-      "src/blocks/build-dialog.mjs:169"
+      "src/blocks/build-dialog.mjs:133",
+      "src/blocks/build-dialog.mjs:172"
     ],
-    "context": "localizedText(dialog.element.querySelector('.ui-dialog-meta') ?? facts, 'blocksWorld.build.reading');"
+    "context": "localizedText(facts, 'blocksWorld.build.reading');"
   },
   "blocksWorld.build.selectedLayer": {
     "locations": [
@@ -3417,7 +3418,7 @@
   },
   "blocksWorld.build.wallName": {
     "locations": [
-      "src/blocks/build-dialog.mjs:184"
+      "src/blocks/build-dialog.mjs:187"
     ],
     "context": "wallLayer = editor.createBlockLayer(interfaceText('blocksWorld.build.wallName', {name}), {darken: 0.45});"
   },
@@ -3618,7 +3619,7 @@
     "locations": [
       "src/blocks/block-tools.mjs:599"
     ],
-    "context": "{id: 'blocks-flip-y', kind: 'button', icon: 'rotate', label: say('blocksWorld.flipVertically'), labelKey: 'blocksWorld.flipVertically'},"
+    "context": "{id: 'blocks-flip-y', kind: 'button', icon: 'flip-vertical', label: say('blocksWorld.flipVertically'), labelKey: 'blocksWorld.flipVertically'},"
   },
   "blocksWorld.hotbar": {
     "locations": [
@@ -3777,7 +3778,7 @@
   },
   "blocksWorld.undo": {
     "locations": [
-      "src/blocks/build-dialog.mjs:197"
+      "src/blocks/build-dialog.mjs:199"
     ],
     "context": "actions: [{label: interfaceText('blocksWorld.undo'), labelKey: 'blocksWorld.undo', run: () => app?.actions?.undo?.()}]});"
   },

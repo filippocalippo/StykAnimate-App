@@ -26,8 +26,15 @@ export function createBlockLayer(editor, {tools = globalThis.window?.styk?.drawi
   let layer = null;
   if (record) editor.movieclipBatch(interfaceText('blocksWorld.newBlockLayer'), () => { layer = editor.createBlockLayer(name); editor.addBlockDefinitions([record]); });
   else layer = editor.createBlockLayer(name);
-  editor.selectSheetLayer(layer.id);
+  selectBlockLayer(editor, layer.id);
   return layer;
+}
+
+/** Selects layer `id` for the editor, the app and the timeline (the app puts the timeline back on its own selected track). */
+export function selectBlockLayer(editor, id, app = globalThis.window?.styk) {
+  editor.selectSheetLayer(id);
+  if (app?.state) app.state.selectedTrackId = id;
+  app?.timeline?.selectTrack?.(id);
 }
 
 /** Opens Draw on the block layer (a no-op when it is open). `app` is the app's `window.styk`. */
@@ -37,9 +44,8 @@ export async function openDraw(app) {
 }
 
 /** New block layer, wherever it is offered: made, selected, and Draw opened on it. */
-export async function newBlockLayer({editor, app = globalThis.window?.styk, timeline = app?.timeline} = {}) {
-  const layer = createBlockLayer(editor);
-  timeline?.selectTrack?.(layer.id);
+export async function newBlockLayer({editor, app = globalThis.window?.styk} = {}) {
+  const layer = createBlockLayer(editor, {tools: app?.drawing?.blocks});
   await openDraw(app);
   return layer;
 }
@@ -48,8 +54,8 @@ export async function newBlockLayer({editor, app = globalThis.window?.styk, time
 export async function openBlockLayer({editor, app = globalThis.window?.styk}) {
   const active = editor.getLayer?.(editor.activeLayerId);
   let layer = usable(active) ? active : [...(editor.layers ?? [])].reverse().find(usable) ?? null;
-  if (layer && layer !== active) { editor.selectSheetLayer(layer.id); app?.timeline?.selectTrack?.(layer.id); }
-  if (!layer) layer = createBlockLayer(editor);
+  if (layer && layer !== active) selectBlockLayer(editor, layer.id, app);
+  if (!layer) layer = createBlockLayer(editor, {tools: app?.drawing?.blocks});
   await openDraw(app);
   return layer;
 }

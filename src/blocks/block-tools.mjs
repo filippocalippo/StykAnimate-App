@@ -596,7 +596,7 @@ export class BlockTools {
     if (tool === 'select' && this.selection) return [[
       {id: 'blocks-copy', kind: 'toggle', icon: 'duplicate', label: say('blocksWorld.copyOnMove'), labelKey: 'blocksWorld.copyOnMove', tip: say('blocksWorld.copyOnMoveTip'), tipKey: 'blocksWorld.copyOnMoveTip', pressed: this.copy},
       {id: 'blocks-flip-x', kind: 'button', icon: 'flip', label: say('blocksWorld.flipHorizontally'), labelKey: 'blocksWorld.flipHorizontally'},
-      {id: 'blocks-flip-y', kind: 'button', icon: 'rotate', label: say('blocksWorld.flipVertically'), labelKey: 'blocksWorld.flipVertically'},
+      {id: 'blocks-flip-y', kind: 'button', icon: 'flip-vertical', label: say('blocksWorld.flipVertically'), labelKey: 'blocksWorld.flipVertically'},
     ], {id: 'blocks-delete', kind: 'button', icon: 'trash', label: say('blocksWorld.deleteBlocks'), labelKey: 'blocksWorld.deleteBlocks', shortcut: 'Del'}];
     return [];
   }
