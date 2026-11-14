@@ -90,11 +90,11 @@ impl Shading {
 
 /// The simplest shader that draws `p` as `fs_main` does. A paint record (a gradient), a face of a depth run and a
 /// record that adds light need the general one; so do lone glyphs, the background picture and generated effects. A
-/// drawing tile's `paint` names its parent tile, not a paint record.
+/// drawing tile's `paint` names its parent tile and a picture face's its rectangle, not a paint record
+/// ([`Prim::paint_record`]): both stay with the pictures.
 pub(crate) fn shading(p: &Prim) -> Shading {
     let kind = p.kind & 255;
-    let painted = p.paint != NO_PAINT && !(kind == K_IMAGE && p.kind & F_DRAWING != 0);
-    if painted || p.kind & (F_DEPTH | F_ADD) != 0 {
+    if p.paint_record().is_some() || p.kind & (F_DEPTH | F_ADD) != 0 {
         return Shading::Full;
     }
     match kind {
@@ -180,7 +180,7 @@ mod tests {
         for kind in [K_BOX, K_ARC, K_POLYLINE, K_POLYLINE | F_CLOSED] {
             assert_eq!(shading(&prim(kind)), Shading::Vector, "kind {kind}");
         }
-        for kind in [K_IMAGE, K_IMAGE | F_DRAWING, K_IMAGE | F_TINT | F_SMOOTH] {
+        for kind in [K_IMAGE, K_IMAGE | F_DRAWING, K_IMAGE | F_TINT | F_SMOOTH, K_IMAGE | F_FACE, K_IMAGE | F_FACE | F_TINT] {
             assert_eq!(shading(&prim(kind)), Shading::Image, "kind {kind}");
         }
         assert_eq!(shading(&prim(K_COMPOSITE)), Shading::Composite);
@@ -191,6 +191,9 @@ mod tests {
         assert_eq!(shading(&painted), Shading::Full, "a gradient needs the general shader");
         assert_eq!(shading(&Prim { paint: 0, ..prim(K_IMAGE) }), Shading::Full, "and so does a painted picture");
         assert_eq!(shading(&Prim { paint: 7, ..prim(K_IMAGE | F_DRAWING) }), Shading::Image, "a drawing tile's paint is its parent tile");
+        // Decision 20: a face's row is its rectangle, so faces stay in the pictures' run.
+        assert_eq!(shading(&Prim { paint: 7, ..prim(K_IMAGE | F_FACE) }), Shading::Image, "a face's paint is its rectangle");
+        assert_eq!(shading(&Prim { paint: 7, ..prim(K_IMAGE | F_FACE | F_TINT) }), Shading::Image, "and so is an onion skin's face's");
     }
 
     #[test]

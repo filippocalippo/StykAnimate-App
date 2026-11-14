@@ -27,6 +27,8 @@ const { RecentFiles } = require('./recent-files.cjs');
 const { ProjectLibrary } = require('./project-library.cjs');
 const { LibraryStore } = require('./library-store.cjs');
 const { PublicLibrary, DownloadLedger, isPublicId } = require('./public-library.cjs');
+const { GameArtStore } = require('./game-art-store.cjs');
+const { GameArtSources, defaultGameDirs } = require('./game-art-sources.cjs');
 const { StatsService, machineFacts, statsEndpoint } = require('./stats.cjs');
 const serviceConfig = require('./service-config.json');
 const { UpdateService, updateAvailabilityDetails } = require('./updates.cjs');
@@ -61,6 +63,8 @@ let vfwExports;
 let recentFiles;
 let projectLibrary;
 let library;
+let gameArt;
+let gameArtSources;
 let stats;
 let statsReady;
 let statsClosed = false;
@@ -377,6 +381,23 @@ function registerIpc() {
     return library.saveBytes({folder: typeof options?.folder === 'string' ? options.folder : '', name: item.name, extension, kind: item.kind, thumbnail: options?.thumbnail, bytes});
   });
   handle('styk:public-library-page', (event, id) => { trusted(event); return shell.openExternal(publicLibrary.pageFor(id)); });
+  // Game art (docs/GAME-ART-desktop.md): the store of unpacked packs under user data, and where packs come from. The page
+  // names versions and packs by id and store files by their fixed names; no path crosses, and the network is this process's.
+  const gameArtRoot = process.env.STYK_GAME_ART_DIR || path.join(app.getPath('userData'), 'game-art');
+  gameArt = new GameArtStore(gameArtRoot);
+  gameArtSources = new GameArtSources({ downloads: path.join(gameArtRoot, 'downloads'), services: process.env.STYK_GAME_ART_SERVICES,
+    gameDirs: defaultGameDirs({ appData: app.getPath('appData'), home: os.homedir(), override: process.env.STYK_GAME_INSTALL_DIR }) });
+  for (const [channel, method] of [['status', 'gameArtStatus'], ['write-begin', 'beginPackWrite'], ['write', 'writePackEntry'], ['write-finish', 'finishPackWrite'],
+    ['write-cancel', 'cancelPackWrite'], ['read', 'readGameArt'], ['order', 'setPackOrder'], ['remove', 'removePack']])
+    handle(`styk:game-art-${channel}`, (event, ...args) => { trusted(event); return gameArt[method](...args); });
+  for (const [channel, method] of [['installed', 'findInstalledGame'], ['game-read', 'beginGameRead'], ['download', 'beginDownload'], ['skin', 'skinByName'],
+    ['source-read', 'readSourceChunk'], ['source-cancel', 'cancelSourceRead']])
+    handle(`styk:game-art-${channel}`, (event, ...args) => { trusted(event); return gameArtSources[method](...args); });
+  handle('styk:game-art-pick-pack', async event => {
+    trusted(event);
+    const result = await dialog.showOpenDialog(window, { title: t('desktop.main.chooseAResourcePack'), properties: ['openFile'], filters: [{ name: t('desktop.main.resourcePacks'), extensions: ['zip', 'mcpack'] }] });
+    return result.canceled || !result.filePaths[0] ? null : gameArtSources.beginPackRead(result.filePaths[0]);
+  });
   // The page's listeners for what the main process pushes are on: everything held until now goes out.
   handle('styk:page-listening', event => { trusted(event); pushes.listen(); return true; });
   handle('styk:public-library-link', event => { trusted(event); const id = publicLibraryLink; publicLibraryLink = null; return id; });
@@ -919,4 +940,5 @@ app.on('before-quit', (event) => {
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('will-quit', () => updates?.dispose());
 app.on('will-quit', () => developerTools?.close());
+app.on('will-quit', () => { gameArt?.dispose().catch(() => {}); gameArtSources?.dispose().catch(() => {}); });
 app.on('will-quit', () => { library?.dispose().catch(() => {}); fileStreams?.dispose().catch(() => {}); videoExports?.dispose().catch(() => {}); vfwExports?.dispose().catch(() => {}); audioImports?.dispose().catch(() => {}); });

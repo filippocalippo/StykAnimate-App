@@ -519,11 +519,17 @@ impl<'a> Frame<'a> {
         let Some(to_uv) = quad_inverse(&corners) else { return };
         let base = unpack(p.color);
         let tint = p.kind & F_TINT != 0;
-        let smooth = p.kind & F_SMOOTH != 0 && !crisp;
+        let face = p.kind & F_FACE != 0;
+        // A face is never smoothed (styk-draw `F_FACE`).
+        let smooth = p.kind & F_SMOOTH != 0 && !crisp && !face;
         let page = PAGE as f32;
         let border = styk_eval::drawing::BORDER as f32;
         // The sprite's texels sit after its one-texel gutter: atlas texel coordinates relative to the gutter's corner.
         let origin = [(rect[0] * page).round() - 1.0, (rect[1] * page).round() - 1.0];
+        // What a picture samples: all of it, or the face its paint row names (in its own order: a reversed pair mirrors),
+        // clamped half a texel inside the rectangle's lower and upper edges. The picture is still found by `c`.
+        let sampled = if face { face_rect(rect, self.list.paints.get(p.paint as usize).copied().unwrap_or([0.0; 4]), page) } else { rect };
+        let (half, low, high) = (0.5 / page, [sampled[0].min(sampled[2]), sampled[1].min(sampled[3])], [sampled[0].max(sampled[2]), sampled[1].max(sampled[3])]);
         let width = target.width;
         quad(corners, clip, positions(self.samples), |x, y, mask| {
             let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
@@ -541,12 +547,12 @@ impl<'a> Frame<'a> {
                     None => own,
                 }
             } else {
-                let raw = [rect[0] + (rect[2] - rect[0]) * uv[0], rect[1] + (rect[3] - rect[1]) * uv[1]];
+                let raw = [sampled[0] + (sampled[2] - sampled[0]) * uv[0], sampled[1] + (sampled[3] - sampled[1]) * uv[1]];
                 if smooth {
                     texture.bilinear([raw[0] * page - origin[0], raw[1] * page - origin[1]])
                 } else {
-                    let half = 0.5 / page;
-                    let q = [raw[0].clamp(rect[0] + half, rect[2] - half), raw[1].clamp(rect[1] + half, rect[3] - half)];
+                    // WGSL's clamp (the upper bound wins), which never panics on a face narrower than a texel.
+                    let q = [raw[0].max(low[0] + half).min(high[0] - half), raw[1].max(low[1] + half).min(high[1] - half)];
                     texture.nearest([q[0] * page - origin[0], q[1] * page - origin[1]])
                 }
             };

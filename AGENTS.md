@@ -77,7 +77,7 @@ When you change a hot path, measure a dense scene before and after on the same m
 
 ## Where an engine change goes
 
-One crate owns each concern: `styk-doc` the store, `styk-formats` containers, `styk-piv` the Pivot codec, `styk-eval` evaluation and draw-list encoding, `styk-draw` the draw-list format, `styk-render` the GPU renderer, `styk-raster` the CPU renderer, `styk-edit` editing commands, `styk-export` export frames, `styk-drawing` drawing layers, `styk-math` V8-exact math, `styk-engine` the scheduler and jobs, `styk-wasm` the browser binding (`styk-codec-wasm` and `styk-drawing-wasm` are the codec's and the drawing engine's modules, `styk-alloc` their allocator), `styk-cli` tools.
+One crate owns each concern: `styk-doc` the store, `styk-formats` containers, `styk-piv` the Pivot codec, `styk-eval` evaluation and draw-list encoding, `styk-draw` the draw-list format, `styk-render` the GPU renderer, `styk-raster` the CPU renderer, `styk-edit` editing commands, `styk-export` export frames, `styk-drawing` drawing layers, `styk-blocks` the grid of block layers, `styk-math` V8-exact math, `styk-engine` the scheduler and jobs, `styk-wasm` the browser binding (`styk-codec-wasm` and `styk-drawing-wasm` are the codec's and the drawing engine's modules, `styk-alloc` their allocator), `styk-cli` tools.
 
 - A new primitive or flag: define it in `styk-draw`, encode it in `styk_eval::drawlist`, draw it in `prim.wgsl` and in `styk-raster`, and test the encoding and both renderers' output.
 - A new evaluated feature or file field: read it into the typed views in `styk_eval::load` (unknown fields already survive in the store), evaluate it in `styk-eval`, and test both the expected result and what the interface reads of it.

@@ -77,6 +77,8 @@
     "test:export:packaged": "node scripts/smoke-video-export.mjs --packaged",
     "test:library": "node --test scripts/library-store.test.mjs scripts/public-library.test.mjs tests/user-library.test.mjs",
     "test:library:desktop": "node scripts/smoke-library.mjs",
+    "test:game-art:desktop": "node scripts/smoke-game-art.mjs",
+    "test:game-art": "node tests/game-art.browser.mjs",
     "build:video-encoder": "node scripts/run-python.mjs scripts/stage-video-encoder.py",
     "build:vfw": "node scripts/run-python.mjs scripts/build-vfw-bridge.py",
     "build:frame-scan": "node scripts/run-python.mjs scripts/build-frame-scan.py",

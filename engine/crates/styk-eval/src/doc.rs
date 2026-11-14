@@ -108,6 +108,9 @@ pub struct Segment {
     /// `_stykPoseChoice.hidden === 0`: a hidden expression of a spatial bone
     /// scales uniformly about its origin instead of stretching along its axis.
     pub choice_scale: bool,
+    /// `_stykBox`: the part of a box figure this segment is ([`crate::boxes`]). Only on a figure whose box record is valid
+    /// ([`Figure::box_figure`]); the loader shares it between every view of an unchanged record.
+    pub box_part: Option<Arc<crate::boxes::Part>>,
 }
 
 #[derive(Clone, Debug)]
@@ -302,6 +305,9 @@ pub struct Figure {
     pub origin: Option<Arc<crate::origin::Origin>>,
     /// The mesh palette as this figure draws it (an instance's `meshColors` replace entries).
     pub mesh_colors: Arc<[[u8; 3]]>,
+    /// `_styk.box`: a box figure, whose parts are its segments' [`Segment::box_part`] ([`crate::boxes`]). `None` for any
+    /// other figure, and for one whose box records do not make sense (the load notes why).
+    pub box_figure: Option<Arc<crate::boxes::BoxFigure>>,
     pub plan: FigurePlan,
     /// For a figure resolved from an instance's style overlay: the definition it was resolved from.
     pub base: Option<Arc<Figure>>,
@@ -401,6 +407,9 @@ pub struct Object {
     pub sticknodes_sprite: Option<Arc<crate::sticknodes::Sprite>>,
     /// `_stykAnimationOrigin`: where the animation pivot of a figure with an origin is.
     pub origin: Option<Arc<crate::origin::PoseOrigin>>,
+    /// `_stykBox`: the facing and the parts' turns and tilts of a box figure's pose ([`crate::boxes`]). Held between keys:
+    /// a tween keeps the earlier key's.
+    pub box_pose: Option<Arc<crate::boxes::Pose>>,
 }
 
 /// `color_transition` of a pose (`objectColor` of the recorded editor): each colour is

@@ -14,11 +14,13 @@ is [`../RUST-ENGINE-PORT.md`](../RUST-ENGINE-PORT.md); decisions are in
 | [rigs-ik.md](rigs-ik.md) | rig constraints and inverse kinematics |
 | [vfx.md](vfx.md) | visual effects |
 | [spatial.md](spatial.md) | 3D: spatial poses, one-sided surfaces, figure and movieclip meshes, depth runs |
+| [boxes.md](boxes.md) | box figures ([BLOCKS.md](../BLOCKS.md)): what a figure, a part and a pose store, the typed views, what is left out, the limits |
 | [rendering.md](rendering.md) | the draw-list format, GPU renderer, CPU rasterizer, the stage, thumbnails, library previews, the camera monitor, exports |
 | [threading.md](threading.md) | WebAssembly, workers, scheduling, budgets |
 | [memory.md](memory.md) | the shared memory: what fills it, what is bounded, what is refused when it is full |
 | [editing.md](editing.md) | recorded commands, history and canonical worker publication (S5, adoption in progress) |
 | [drawing.md](drawing.md) | the drawing raster engine: brushes, strokes, fill, selections, transforms, tile and undo codecs (S6) |
+| [blocks.md](blocks.md) | block layers: the grid (`styk-blocks`): chunks shared copy-on-write, painting, fill, move, carry forward, building, the stored form |
 
 Commands: `npm run engine:build`, `npm run engine:test` (seconds once built),
 `npm run engine:parity` (`-- --corpus` adds the Pivot codec's recorded answers), and for speed

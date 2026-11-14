@@ -226,6 +226,36 @@ fn every_recorded_project_opens_and_saves_to_its_own_bytes() {
     assert!(checked.contains(&"project-shared-arrays.styk".to_string()) && checked.len() >= 5, "{checked:?}");
 }
 
+#[path = "../../styk-eval/tests/support/boxes.rs"]
+mod box_document;
+
+#[test]
+fn a_project_with_box_figures_saves_to_the_bytes_it_was_opened_from() {
+    // A box figure (docs/engine/boxes.md) and its poses, opened as the app opens a document, saved, opened from the file and saved
+    // again: the same bytes, with every box record as the document had it, the fields this build does not read among them.
+    let open = |source: OpenSource| {
+        let engine = Engine::new(|| 0.0, Budgets::for_device(None));
+        engine.open_document(source, OpenOptions { layer_timeline: true }, &|| false).unwrap().tree
+    };
+    let text = box_document::document(box_document::BLANK_PNG);
+    let opened = open(OpenSource::Json { bytes: text.as_bytes(), name: "Boxes" });
+    let bytes = save(&opened, Some("Boxes"));
+    let reopened = open(OpenSource::File { bytes: &bytes, name: "Boxes.styk" });
+    assert!(save(&reopened, Some("Boxes")) == bytes, "a project with box figures saved again is other bytes");
+    let written = json::parse(text.as_bytes()).unwrap();
+    let text_of = |tree: &Value, key: &str| json::to_string(tree.get(key).unwrap());
+    let (figures, expected) = (text_of(&reopened, "figure_types"), text_of(&written, "figure_types"));
+    let first = figures.bytes().zip(expected.bytes()).position(|(a, b)| a != b).unwrap_or(figures.len().min(expected.len()));
+    assert!(figures == expected, "the definitions differ from byte {first}: {:?} against {:?}", &figures[first.saturating_sub(80)..(first + 80).min(figures.len())], &expected[first.saturating_sub(80)..(first + 80).min(expected.len())]);
+    assert_eq!(reopened.path(&["figure_types"]).and_then(|f| f.item(0)).unwrap().path(&["_styk", "box", "futureField"]).map(json::to_string).as_deref(), Some("[1,2]"));
+    for key in 0..2 {
+        let pose = |tree: &Value| tree.get("keyframes").and_then(|k| k.item(key)).and_then(|k| k.get("objects").and_then(|o| o.item(0))).and_then(|o| o.get("_stykBox").cloned()).unwrap();
+        assert_eq!(json::to_string(&pose(&reopened)), json::to_string(&pose(&written)), "pose {key}");
+    }
+    let doc = styk_eval::from_value(&reopened, "Boxes").unwrap();
+    assert!(doc.notes.is_empty() && doc.figure(box_document::FIGURE).unwrap().box_figure.is_some(), "{:?}", doc.notes);
+}
+
 /// An engine with `workers` threads running its background work, stopped and joined when dropped.
 struct Workers {
     engine: Engine,

@@ -3,6 +3,7 @@
 //! same crate serves desktop, mobile and WebAssembly front ends.
 
 pub mod assets;
+pub mod boxes;
 pub mod camera;
 pub mod channels;
 pub mod doc;

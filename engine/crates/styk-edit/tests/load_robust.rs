@@ -1,6 +1,8 @@
 //! A damaged document is refused, never a panic: the load runs inside WebAssembly, where a panic aborts the
 //! page. Every value of some real documents is replaced in turn by values of the wrong kind, and each
-//! result is loaded.
+//! result is loaded. A document with box figures is also converted into the engine's typed views, damaged (as the tools
+//! open a file) and as the editor's load left it, and evaluated as the editor's load left it: a box record that does not
+//! make sense is left out, never a panic.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -11,6 +13,12 @@ use crate::damage;
 use damage::{paths, read, replace, wrong_values};
 
 fn run(name: &str, document: &Value, stride: usize) {
+    run_with(name, document, stride, false);
+}
+
+/// [`run`], and with `typed` each damaged copy converted into typed views, and each copy the load accepted converted and
+/// evaluated as well.
+fn run_with(name: &str, document: &Value, stride: usize, typed: bool) {
     let mut all = Vec::new();
     paths(document, &mut Vec::new(), &mut all);
     let mut loaded = 0usize;
@@ -19,7 +27,20 @@ fn run(name: &str, document: &Value, stride: usize) {
         let wrong = wrong_values().into_iter().map(Some).chain(std::iter::once(None));
         for with in wrong {
             let Some(damaged) = replace(document, at, with.clone()) else { continue };
-            let outcome = catch_unwind(AssertUnwindSafe(|| prepare_for_editor(damaged, true).is_ok()));
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                if typed {
+                    let _ = styk_eval::from_value(&damaged, "damaged");
+                }
+                match prepare_for_editor(damaged, true) {
+                    Ok(prepared) => {
+                        if typed {
+                            evaluate(&prepared.report);
+                        }
+                        true
+                    }
+                    Err(_) => false,
+                }
+            }));
             match outcome {
                 Ok(true) => loaded += 1,
                 Ok(false) => refused += 1,
@@ -29,6 +50,24 @@ fn run(name: &str, document: &Value, stride: usize) {
     }
     eprintln!("{name}: {} values, {refused} refused, {loaded} loaded", all.len());
     assert!(refused > 0, "{name}: no damaged copy was refused ({loaded} loaded)");
+}
+
+/// The typed views of `document` and its frames between and at its keys.
+fn evaluate(document: &Value) {
+    if let Ok(doc) = styk_eval::from_value(document, "damaged") {
+        let prepared = styk_eval::prepare(doc);
+        for tick in [0.0, 5.0, 10.0] {
+            let _ = prepared.evaluate(tick);
+        }
+    }
+}
+
+#[path = "../../styk-eval/tests/support/boxes.rs"]
+mod box_document;
+
+#[test]
+fn a_damaged_document_with_box_figures_is_refused_or_its_boxes_left_out_never_a_panic() {
+    run_with("boxes", &box_document::tree(box_document::BLANK_PNG), 1, true);
 }
 
 #[test]

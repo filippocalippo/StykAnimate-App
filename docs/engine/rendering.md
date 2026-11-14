@@ -23,7 +23,15 @@ the editor draws it from a raster of its own ([Text](#text)). 3D faces are **dep
 tested against each other and placed as a whole in painter order
 ([spatial.md](spatial.md#drawing)).
 Paint records live in `DrawList::paints`; `sample_paint` is the reference
-evaluation every renderer reproduces. Generated effects are `K_PARTICLE` records
+evaluation every renderer reproduces. The same table holds rows that are not paints: a drawing tile's parent, a
+face's rectangle and a generated effect's draw (`Prim::paint_record` says which records name a paint).
+A picture **face** (`F_FACE` on a `K_IMAGE`: a side of a box part, [BLOCKS.md](../BLOCKS.md)) draws one rectangle
+of its picture over any parallelogram (`u` and `v` are free vectors). Its `c` still names the whole picture, so the
+picture table, residency, the soft copies and the CPU's atlas key are the picture's as for any image; its `paint`
+names a row `[u0, v0, u1, v1]`, the rectangle in the picture's texels (`face_rect` gives its atlas rectangle), shared
+within a list, a reversed pair mirroring it. Two faces that meet are written so the corners they share are the same
+`f32` points in both records (`(o + s·u) + t·v`, the order both renderers place a corner in).
+Generated effects are `K_PARTICLE` records
 (one per particle, in the shape bits of its kind, in its draw's local units) and
 `K_BEAM` records; each points at its draw's rows in `paints` (its transform to the
 world and its constants), `F_ADD` marks those blended additively, and
@@ -144,6 +152,34 @@ Regression coverage lives in the eval and engine `tests/drawing_bounds.rs`, the 
 drawing/translation tests, and `styk-raster/tests/drawing_sampling.rs` (24 CPU/GPU
 sampling cases). Bounds tests include late shared-cel decoding, stale same-tick
 completions, cancellation and the export queue limit.
+
+Picture faces (`F_FACE`): `shade_image` reads the face's row and samples inside it exactly as a whole picture is
+sampled inside its own rectangle: the nearest texel, clamped half a texel inside the rectangle (whichever way round
+its pair is), never smoothed (`F_SMOOTH` is ignored), times the colour's alpha (with `F_TINT`, an onion skin's
+coverage in the tint, as for any picture). The picture is still found in the picture table by `c`; where it is not
+in the sprite texture, the soft copy is sampled inside the face's rectangle, so it shows the face's part of the
+picture (`tests/sprite_pages.rs`). A face's row is not a paint, so faces stay in the pictures' run on a software
+rasterizer (`fs_image`, [D20](decisions/0020-software-rasterizer-shading-runs.md); `tests/shading.rs` draws them
+with the runs on and off). What a face costs against a whole picture: the same 64-byte record and one 16-byte row
+per distinct face rectangle in the list (shared by every record that draws it); in the shader one read of the paint
+table, a multiply-add and a minimum and maximum per fragment, behind a branch (a software rasterizer, which runs
+both sides of a branch, pays the read for every picture's fragment). Isolated groups, onion skins and layers drawn on
+a raster of their own draw a face as the image record it is (`styk-raster/tests/gpu_parity.rs` draws one in each).
+
+Faces that meet: neither renderer covers a picture's quad by distance. Both cover it by its samples with the top-left
+rule (the GPU's rasterizer, `styk-raster`'s `coverage.rs`), and each fragment takes the texel under the pixel's centre,
+clamped inside its own face. So two faces whose shared corners are the same `f32` points cover every sample of
+their edge exactly once, and each sample takes its own face's edge texel: no gap, no line of a neighbouring texel,
+and nothing drawn twice. Extending the face drawn first a quarter texel under the next (the first idea) was rejected:
+it draws the edge twice, a darker line on a translucent face, and shows the first face's edge texel through a
+transparent texel of the next (a skin's second layer). `styk-raster/tests/gpu_parity.rs` draws a box of three faces
+from a picture whose texels outside the faces are another colour, a skewed, a squeezed, a mirrored and an upside-down
+face, in 60 views (five zooms from 0.6 to 11, upright, turned and mirrored, four fractional offsets), with smooth and
+crisp edges, on the CPU and on every adapter of the machine (on the development machine an RTX 4070 SUPER through
+Vulkan, Direct3D 12 (listed twice) and GL, and WARP): every pixel inside the box is opaque and free of that colour, every pixel inside one face is
+the texel under its centre, and the CPU's frames match the GPU's by D13. Corners each rounded from `f64` on their own
+(not shared) left no gap either in 7,200 frames drawn while deciding this (the CPU, Vulkan and Direct3D 12, forty
+positions of the box); sharing them makes it certain rather than likely.
 
 Depth runs: a list with faces gets a multisampled `depth24plus` buffer per pass
 and two variants of the one shader's pipeline (painter order writing depth; faces
@@ -520,7 +556,8 @@ its size.
   by the samples, so adjacent triangles share their edges' samples: no seams between faces,
   glyph triangles or polygons of different colours, and none between a cel's tiles.
 - Paints are `sample_paint` at the pixel's centre; sprites bilinear (`F_SMOOTH`) or nearest
-  within their gutter; cel tiles premultiplied texel by texel, then sampled across their
+  within their gutter; picture faces (`F_FACE`) nearest within their rectangle, as on the GPU (`face_rect`, the
+  clamp in WGSL's order so a face narrower than a texel cannot panic); cel tiles premultiplied texel by texel, then sampled across their
   borders by the layer's drawing rule above, at the level its density shows; composites bilinear, clamped to the child
   (nearest with crisp edges); backgrounds nearest.
 - Depth runs: the reset's quad sets the far depth, then each face is drawn over what is
@@ -1314,8 +1351,9 @@ diagnostic that may fail, not a guarantee that this backend repeats every frame.
 `cargo test -p styk-raster` (the target's samples, the rasterization rules, effect windows
 against per-pixel shading; strokes covered by distance, no seams between adjacent triangles,
 translucent faces blending in drawing order, filtered layers; each fails on the tiny-skia
-rasterizer; on a GPU, six repository documents by D13 against styk-render, and the generator
-fixture), `styk raster-parity [--export] [--crisp] [--library] [--census] [--ticks N]
+rasterizer; on a GPU, six repository documents by D13 against styk-render, the generator
+fixture, and a box of picture faces in 60 views on every adapter, with their seams, as an onion skin, in a
+translucent group and on a raster layer of its own: [GPU](#gpu-styk-render)), `styk raster-parity [--export] [--crisp] [--library] [--census] [--ticks N]
 [--out dir] --list …` (the CPU against the GPU over a corpus, above);
 `cargo test -p styk-render -p styk-raster`; text: `cargo test -p styk-eval --test suite -- text::`
 (raster entries, glyph records and their mask layouts against numbers the editor printed,
