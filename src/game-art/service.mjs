@@ -8,6 +8,7 @@ import {MOBS_READER, makeLook, normalLook} from './mobs.mjs';
 import {playerShape, PLAYER_ARMS} from './player-shapes.mjs';
 import {defaultSkin, readSkin, SKIN_MAX_WIDTH} from './skins.mjs';
 import {heldKind, itemShape, spriteShape} from './item-shapes.mjs';
+import {addMobBlocks, mobBlocks} from './mob-blocks.mjs';
 import {browserPictureDecoder, crop, tinted} from './pictures.mjs';
 
 /**
@@ -420,16 +421,41 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
     return reading;
   }
 
-  /** The default look is read as the store keeps it; any other is made from the mob's looks file and pictures. */
-  async function makeCharacter(entry, selection) {
+  /** The default look is read as the store keeps it; any other is made from the mob's looks file and pictures. With
+   * `worn` (blocks the game draws on the mob, mob-blocks.mjs), their pictures are added to what was made. */
+  async function makeCharacter(entry, selection, worn = null) {
+    let made;
     if (!Object.keys(selection).length) {
       const [model, bytes] = await Promise.all([shape({id: entry.shape, pack: entry.pack}), picture(entry)]);
-      return {model, picture: {bytes, sha256: entry.picture, width: entry.width, height: entry.height}};
+      if (!worn) return {model, picture: {bytes, sha256: entry.picture, width: entry.width, height: entry.height}};
+      made = {model, picture: await decode(bytes, 'character.png')};
+    } else {
+      made = await makeLook(await looksFile(entry), selection, async sha256 => decode(await picture({pack: entry.pack, picture: sha256}), 'layer.png'));
     }
-    const data = await looksFile(entry);
-    const made = await makeLook(data, selection, async sha256 => decode(await picture({pack: entry.pack, picture: sha256}), 'layer.png'));
+    let blocks = null;
+    if (worn) {
+      const pictures = await Promise.all(worn.blocks.map(block => block && entryPicture(block.entry, {top: block.top})));
+      const dressed = addMobBlocks(made, {pieces: worn.pieces, pictures});
+      if (dressed !== made) {
+        made = dressed;
+        blocks = [...new Map(worn.blocks.filter(Boolean).map(({entry: block}) => [block.key, {pack: block.pack, key: block.key, sha256: block.picture}])).values()];
+      }
+    }
     const bytes = encodeRGBAPNG(made.picture.data, made.picture.width, made.picture.height);
-    return {model: made.model, picture: {bytes, sha256: await sha256Hex(bytes), width: made.picture.width, height: made.picture.height}};
+    return {model: made.model, picture: {bytes, sha256: await sha256Hex(bytes), width: made.picture.width, height: made.picture.height}, ...(blocks ? {blocks} : {})};
+  }
+
+  /** The blocks a mob in a look wears that the game draws in code, found in the merged catalogue: `{pieces, blocks}`,
+   * each block `{entry, top}` or null where no pack has it; null when the mob wears none or its first block is missing. */
+  async function wornBlocks(entry, selection) {
+    const worn = mobBlocks(entry.id, selection);
+    if (!worn.pieces.length) return null;
+    const view = await catalogue();
+    const blocks = worn.blocks.map(({key, top}) => {
+      const block = view.get(key);
+      return block && (!top || block.top?.picture) ? {entry: block, top: Boolean(top)} : null;
+    });
+    return blocks[0] ? {pieces: worn.pieces, blocks} : null;
   }
 
   /**
@@ -441,9 +467,12 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   async function character(entry, look = {}) {
     mobEntry(entry);
     const selection = normalLook(entry.choices, look);
-    const made = await characters.get(`${entry.pack}/${entry.key}/${JSON.stringify(selection)}`, () => makeCharacter(entry, selection));
+    const worn = await wornBlocks(entry, selection);
+    // The same look wearing other packs' blocks is another character.
+    const wearing = worn ? `/${worn.blocks.map(block => block ? `${block.entry.pack}:${block.top ? block.entry.top.picture : block.entry.picture}` : '-').join(',')}` : '';
+    const made = await characters.get(`${entry.pack}/${entry.key}/${JSON.stringify(selection)}${wearing}`, () => makeCharacter(entry, selection, worn));
     return {model: structuredClone(made.model), picture: {...made.picture}, name: entry.name,
-      source: {pack: entry.pack, key: entry.key, look: {...selection}, sha256: made.picture.sha256}};
+      source: {pack: entry.pack, key: entry.key, look: {...selection}, sha256: made.picture.sha256, ...(made.blocks ? {blocks: made.blocks.map(block => ({...block}))} : {})}};
   }
 
   /**
@@ -472,13 +501,14 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
 
   // ---- items and interface pictures as figures (docs/GAME-ART.md, "Items and interface pictures as figures")
 
-  /** An entry's picture as the catalogue describes it: its first frame (an animated picture is a strip of frames), in
-   * its tint where the game colours a grey picture. */
-  async function entryPicture(entry) {
-    const decoded = await decode(await picture(entry), 'picture.png');
-    const width = Math.min(entry.width ?? decoded.width, decoded.width), height = Math.min(entry.height ?? decoded.height, decoded.height);
+  /** An entry's picture as the catalogue describes it (its top picture with `{top: true}`): its first frame (an animated
+   * picture is a strip of frames), in its tint where the game colours a grey picture. */
+  async function entryPicture(entry, {top = false} = {}) {
+    const described = top ? entry.top : entry;
+    const decoded = await decode(await picture(entry, {top}), 'picture.png');
+    const width = Math.min(described.width ?? decoded.width, decoded.width), height = Math.min(described.height ?? decoded.height, decoded.height);
     const frame = width === decoded.width && height === decoded.height ? decoded : crop(decoded, 0, 0, width, height);
-    return entry.tint?.color && !entry.tint.baked ? tinted(frame, parseHex(entry.tint.color)) : frame;
+    return described.tint?.color && !described.tint.baked ? tinted(frame, parseHex(described.tint.color)) : frame;
   }
   /** A made shape as what a figure is built from: its texture encoded once and named by its SHA-256. */
   async function figureOf({model, texture}) {

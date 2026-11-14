@@ -486,3 +486,32 @@ test('the game\'s sample pack converts (STYK_GAME_ART_SAMPLES)', {skip: SAMPLES 
   const failed = mobs.filter(mob => mob.kind === 'mob').filter(mob => { try { mobLook(mob, context); return false; } catch { return true; } });
   assert.deepEqual(failed.map(mob => mob.key), []);
 });
+
+test('the mooshroom wears the mushrooms the game draws in code: crossed flat pictures on its back and head, none on a baby', async () => {
+  const {mobBlocks, addMobBlocks} = await import('../src/game-art/mob-blocks.mjs');
+  assert.deepEqual(mobBlocks('mooshroom', {}).blocks, [{key: 'block/red_mushroom'}]);
+  assert.deepEqual(mobBlocks('mooshroom', {'query.variant': 1}).blocks, [{key: 'block/brown_mushroom'}]);
+  assert.deepEqual(mobBlocks('mooshroom', {'query.is_baby': 1}), {pieces: [], blocks: []});
+  assert.deepEqual(mobBlocks('test_beast', {}), {pieces: [], blocks: []});
+  // A made-up body and head, a 64 × 32 texture at twice its density, and a made-up mushroom picture.
+  const model = {version: 1, name: 'Test', texture: {w: 64, h: 32}, steps: 8, parts: [
+    {id: 'body', name: 'Body', parent: null, pivot: [0, 12, 0], end: [0, 22, 0], cubes: [{origin: [-6, 12, -10], size: [12, 10, 18], uv: [0, 0]}]},
+    {id: 'head', name: 'Head', parent: null, pivot: [0, 20, 8], end: [0, 24, 14], cubes: [{origin: [-4, 16, 8], size: [8, 8, 6], uv: [0, 0]}]}]};
+  const picture = {width: 128, height: 64, data: new Uint8ClampedArray(128 * 64 * 4).fill(200)};
+  const mushroom = {width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4).fill(0)};
+  mushroom.data.set([220, 30, 30, 255], (12 * 16 + 8) * 4);
+  const worn = mobBlocks('mooshroom', {});
+  const dressed = addMobBlocks({model, picture}, {pieces: worn.pieces, pictures: [mushroom]});
+  const added = dressed.model.parts.slice(2);
+  assert.deepEqual(added.map(part => [part.id, part.parent, part.cubes.length]), [['mushroom1', 'body', 2], ['mushroom2', 'body', 2], ['mushroom3', 'head', 2]]);
+  for (const part of added) {
+    assert.deepEqual(part.cubes.map(cube => cube.size[2]), [0, 0], 'flat pictures');
+    assert.equal(Math.abs(part.cubes[0].rotation[1] - part.cubes[1].rotation[1]), 90, 'crossed at right angles');
+    assert.deepEqual(part.cubes[0].uv, {front: {uv: [0, 32], size: [16, 16]}, back: {uv: [16, 32], size: [-16, 16]}});
+  }
+  assert.ok(added[0].pivot[2] < 0 && added[2].pivot[2] > 8, 'on the back, and on the head in front');
+  assert.deepEqual([dressed.model.texture, dressed.picture.width, dressed.picture.height], [{w: 64, h: 48}, 128, 96], 'a row below, at the texture\'s density');
+  const at = (x, y) => [...dressed.picture.data.subarray((y * 128 + x) * 4, (y * 128 + x) * 4 + 4)];
+  assert.deepEqual(at(16, 64 + 24), [220, 30, 30, 255], 'the mushroom\'s picture, scaled by two');
+  assert.equal(addMobBlocks({model, picture}, {pieces: worn.pieces, pictures: [null]}).model, model, 'without its picture nothing is added');
+});

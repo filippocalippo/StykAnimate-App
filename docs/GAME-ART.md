@@ -636,7 +636,8 @@ worker; nothing reads a file, decodes a picture or touches the network.
 | `src/game-art/shapes-space.mjs` | the box model's space: rotations (`composeRotation`, `decomposeRotation`), the box layout (`boxFaceRects`) |
 | `src/game-art/shapes-molang.mjs` | the part of the game's expression language its entity files use (`evaluate`, `namesIn`) |
 | `src/game-art/shapes-catalogue.mjs` | mobs: names, choices, looks, tints, standing pose, one picture per look, what a mob's looks are made from (`readMobShapes`, `mobLook`, `composeLook`, `mobLookData`, `mobFromLookData`) |
-| `src/game-art/shapes-poses.mjs` | shapes the game assembles in its code, put together by hand (`assembledShape`: the ender dragon) |
+| `src/game-art/shapes-poses.mjs` | shapes the game assembles in its code, put together by hand (`assembledShape`: the ender dragon), and bones it moves in its code (`movedShape`) |
+| `src/game-art/mob-blocks.mjs` | blocks the game draws on a mob in its code, added from a connected pack (`mobBlocks`, `addMobBlocks`) |
 | `src/game-art/mobs.mjs` | mobs of a shapes archive read in a job (`readMobArchive`), a look made from the store (`makeLook`), the selection a figure records (`normalLook`) |
 | `src/game-art/player-shapes.mjs` | the classic and slim player shapes (`playerShape`) |
 | `src/game-art/skins.mjs` | a skin picture checked, brought to the current layout and read for its arms (`readSkin`) |
@@ -811,6 +812,27 @@ to the middles of the body's twelve edges, where its setup turns them outward, a
 Every mob of release v1.26.60.5 was drawn through `styk boxsheet` from the side and turned, and parts that should touch
 compared: these two were the only ones apart. Reader version 2 (`MOBS_READER`) has them.
 
+### Blocks on a mob
+
+Two mobs wear blocks the game draws in its code, which no file of the mob describes. Their pictures are the blocks'
+own, which the shapes download does not carry, so the service adds them when it makes the character (`character`), from
+the first pack in the order that has them (`mobBlocks`, `addMobBlocks` in `src/game-art/mob-blocks.mjs`); without one the
+mob is drawn as its files have it. The block pictures go in a row of 16-texel cells below the mob's own picture, at its
+density, so the character is still one picture, and `source.blocks` lists the entries used (`[{pack, key, sha256}]`).
+The same look wearing another pack's blocks is another character in the cache.
+
+- **The snow golem's pumpkin**: `block/carved_pumpkin` (its picture the carved face, as a Java game gives it), its sides
+  `block/pumpkin` and its top the carved pumpkin's top, each falling back to the one before where a pack lacks it. A box
+  five eighths of a block a side, centred five and a half texels above the neck, as the game draws it. It is a cube of the
+  head part, not a part of its own: it encloses the head, and faces within a part are drawn by their own depths, so the
+  head inside never draws over it. A Bedrock pack gives the carved pumpkin its plain side picture (the reader's choice for
+  a block's side), so with one alone the pumpkin has no face.
+- **The mooshroom's mushrooms**: `block/red_mushroom`, or `block/brown_mushroom` for the brown variant; a baby wears none.
+  The game draws a mushroom as two flat pictures crossed at right angles, and that is what is made: two boxes without
+  depth (the picture in front, its mirror behind), crossed, in a part of their own, two on the back hanging from the body
+  and one on the head, where the game puts them and turned as it turns them. Seen edge-on a plane is a line, as in the
+  game. Being parts, a person can move or hide them like any other.
+
 ### Player shapes and skins
 
 `playerShape('classic' | 'slim')` is the player as a box model written here from the skin layout: Body (turning
@@ -853,11 +875,11 @@ the downloaded samples (nothing of the game is committed); `report.md` there hol
 
 Fixed since the trial (pictures in the review folder beside the trial): the ender dragon is assembled by hand (above);
 the wolf's mane meets its body and the guardian's spikes stand on its edges (above); mob names read as a person says them;
+the snow golem wears its pumpkin and the mooshroom its mushrooms where a connected pack has their pictures (above);
 the cat's and ocelot's tails are joined; the wolf's tail takes the game's resting angle; the tropical fish, dyed wool,
 collars and leather armour take their colours; the breeze's wind and the charged creeper's and the wither's glow are
 left out instead of drawn as still streaks.
 
-- **Blocks the game draws on a mob in code**: the snow golem's pumpkin, the mooshroom's mushrooms.
 - **Glowing pictures** are drawn as plain pictures (a spider's eyes, an enderman's).
 - Shapes made of a single textured quad (`texture_meshes`) are left out; the mobs do not use them.
 

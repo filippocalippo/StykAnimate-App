@@ -305,6 +305,7 @@ src/game-art/extract-client.mjs	platform	-	stays	game art read on the person's m
 src/game-art/extract-worker.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/extract.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/item-shapes.mjs	platform	-	stays	items and held blocks made into box models of one thin part (docs/engine/boxes.md, Items)
+src/game-art/mob-blocks.mjs	platform	-	stays	blocks the game draws on a mob in its code (a snow golem's pumpkin, a mooshroom's mushrooms), added from a connected pack
 src/game-art/java-assets.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)
 src/game-art/mobs.mjs	platform	-	stays	mobs of a shapes archive read in a job, and a mob's look made from the store (docs/GAME-ART.md, Characters)
 src/game-art/pictures.mjs	platform	-	stays	game art read on the person's machine in a worker with the browser's own picture decoder (docs/GAME-ART.md)

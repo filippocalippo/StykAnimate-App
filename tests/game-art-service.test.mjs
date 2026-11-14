@@ -489,6 +489,44 @@ test('items, blocks held as items and interface pictures come out as figures, ma
   await failsWith(service.item({kind: 'item', key: 'item/x'}), 'not-an-item');
 });
 
+/** Writes a pack of the test's own straight into a store: its catalogue, pictures and shapes. */
+async function storePack(store, description, entries, {pictures = [], shapes = []} = {}) {
+  const {token} = await store.beginPackWrite(description);
+  const files = [...pictures.map(bytes => ({name: `t/${sha256(bytes)}.png`, bytes})), ...shapes.map(([id, model]) => ({name: `geo/${id}.json`, bytes: new TextEncoder().encode(JSON.stringify(model))}))];
+  await store.writePackEntries(token, [...files, {name: 'catalog.json', bytes: new TextEncoder().encode(JSON.stringify({version: 1, source: {}, entries, shapes: shapes.map(([id]) => id)}))}]);
+  return store.finishPackWrite(token);
+}
+
+test('a block the game draws on a mob is added from a connected pack: the snow golem wears its pumpkin', async () => {
+  const {platform, store} = testPlatform();
+  const service = createGameArtService({platform, runJob: inPlace(), decodePicture: decode});
+  // A made-up mob under the snow golem's id: a body and a head, its own 64 × 64 picture.
+  const skin = rgbaPNG(64, 64, () => [240, 240, 250, 255]);
+  const model = {version: 1, name: 'Snow golem', texture: {w: 64, h: 64}, steps: 8, parts: [
+    {id: 'body', name: 'Body', parent: null, pivot: [0, 0, 0], end: [0, 12, 0], cubes: [{origin: [-5, 0, -5], size: [10, 12, 10], uv: [0, 0]}]},
+    {id: 'head', name: 'Head', parent: 'body', pivot: [0, 12, 0], end: [0, 20, 0], cubes: [{origin: [-4, 12, -4], size: [8, 8, 8], uv: [0, 24]}]}]};
+  const mob = {key: 'mob/snow_golem', kind: 'mob', id: 'snow_golem', name: 'Snow Golem', category: 'Other', picture: sha256(skin), width: 64, height: 64,
+    transparency: 'opaque', mean: '#f0f0fa', shape: 'snow_golem', looks: 'snow_golem.looks', choices: []};
+  const shapes = await storePack(store, {kind: 'shapes', origin: 'download', label: 'test', version: 'v-test', sourceHash: 'a'.repeat(64)}, [mob], {pictures: [skin], shapes: [['snow_golem', model]]});
+  const bare = await service.character((await service.catalogue()).get('mob/snow_golem'));
+  assert.deepEqual([bare.model.parts.find(part => part.id === 'head').cubes.length, bare.picture.height, bare.source.blocks], [1, 64, undefined], 'without the blocks\' pictures, as the files have it');
+  // The game's blocks: a carved face, a plain side and a top, each a colour of the test's own.
+  const face = rgbaPNG(16, 16, () => [250, 120, 0, 255]), side = rgbaPNG(16, 16, () => [200, 100, 0, 255]), top = rgbaPNG(16, 16, () => [90, 160, 40, 255]);
+  const block = (id, bytes, extra = {}) => ({key: `block/${id}`, kind: 'block', id, name: id, category: 'Natural', picture: sha256(bytes), width: 16, height: 16, transparency: 'opaque', mean: '#000000', ...extra});
+  const game = await storePack(store, {kind: 'game', origin: 'download', label: 'test-1', version: 'test-1', sourceHash: 'b'.repeat(64)},
+    [block('carved_pumpkin', face, {top: {picture: sha256(top), width: 16, height: 16}}), block('pumpkin', side)], {pictures: [face, side, top]});
+  await service.setOrder([game.id, shapes.id]);
+  const dressed = await service.character((await service.catalogue()).get('mob/snow_golem'));
+  const head = dressed.model.parts.find(part => part.id === 'head');
+  assert.equal(head.cubes.length, 2, 'the pumpkin is a cube of the head, so the head inside never draws over it');
+  assert.deepEqual([head.cubes[1].size, head.cubes[1].origin], [[10, 10, 10], [-5, 12.5, -5]], 'five eighths of a block, centred five and a half texels above the neck');
+  assert.deepEqual(dressed.model.texture, {w: 64, h: 80}, 'a row of block pictures below the mob\'s own');
+  assert.deepEqual([await pixel(dressed.picture.bytes, 8, 72), await pixel(dressed.picture.bytes, 24, 72), await pixel(dressed.picture.bytes, 40, 72)],
+    [[250, 120, 0, 255], [200, 100, 0, 255], [90, 160, 40, 255]], 'its carved face, its side and its top');
+  assert.deepEqual(head.cubes[1].uv.front, {uv: [0, 64], size: [16, 16]});
+  assert.deepEqual(dressed.source.blocks.map(entry => entry.key), ['block/carved_pumpkin', 'block/pumpkin'], 'the figure records which blocks it wears');
+});
+
 test('connecting the game brings its mobs in one connection; a failure there keeps the game and says what is missing', async () => {
   const {platform} = testPlatform({shapes: SHAPES});
   const service = createGameArtService({platform, runJob: inPlace(), decodePicture: decode});
