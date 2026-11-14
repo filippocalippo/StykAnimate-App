@@ -102,7 +102,11 @@ fn listed(media_type: &str) -> Vec<CodecLimits> {
 /// `info` is a codec info of the store (owned by the framework, never freed).
 unsafe fn limits_of(info: Info) -> Option<CodecLimits> {
     unsafe {
-        let name = CStr::from_ptr(AMediaCodecInfo_getCanonicalName()?(info)).to_string_lossy().into_owned();
+        let name = AMediaCodecInfo_getCanonicalName()?(info);
+        if name.is_null() {
+            return None;
+        }
+        let name = CStr::from_ptr(name).to_string_lossy().into_owned();
         let hardware = AMediaCodecInfo_getMediaCodecInfoType().is_some_and(|kind| kind(info) == HARDWARE_ACCELERATED);
         let mut video: *const c_void = std::ptr::null();
         if AMediaCodecInfo_getVideoCapabilities()?(info, &mut video) != sys::media_status_t::AMEDIA_OK || video.is_null() {
@@ -186,7 +190,8 @@ pub fn video_format(media_type: &str, width: u32, height: u32, color_format: i32
 }
 
 /// The colour formats `encoder` takes from a buffer, by configuring it: NV12, then I420. Each try is a new codec (a
-/// codec that refused a configuration may be left unusable).
+/// codec that refused a configuration may be left unusable). A buffer given in a format the encoder configured with is
+/// read in that layout, whatever its input format reports back (some report the flexible format they map it from).
 fn color_formats(encoder: &str, media_type: &str, limits: &CodecLimits) -> Vec<i32> {
     let (width, height) = (320u32.clamp(limits.widths.0, limits.widths.1), 240u32.clamp(limits.heights.0, limits.heights.1));
     let (width, height, _) = styk_services::video::aligned_dimensions(width, height, limits.alignment);
@@ -195,7 +200,7 @@ fn color_formats(encoder: &str, media_type: &str, limits: &CodecLimits) -> Vec<i
         .filter(|&color| {
             let Some(mut codec) = Codec::by_name(encoder) else { return false };
             let format = video_format(media_type, width, height, color, 30.0, 1_000_000, None);
-            codec.configure_encoder(&format).is_ok() && codec.input_format().is_none_or(|input| input.i32(key::COLOR_FORMAT).is_none_or(|actual| Layout::of(actual).is_some()))
+            codec.configure_encoder(&format).is_ok()
         })
         .collect()
 }
