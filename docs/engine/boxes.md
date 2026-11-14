@@ -247,8 +247,9 @@ the object's root, turned by the facing. Starts are rounded to
 
 **A swing.** The stored angle of a part's segment is the app's ordinary angle: a handle drag, inverse kinematics, a flip
 and a tween keep working on it. Its **rest direction** in a view (`boxes::rest`) is the direction its bone `end −
-pivot` is drawn in with no swing under its whole orientation, `(k·m·(O·b).x, −k·(O·b).y)` with `m` −1 when mirrored; its **swing** is the stored
-angle minus the rest direction's angle, a turn in the picture plane that takes the rest direction onto the stored angle.
+pivot` is drawn in with no swing under its whole orientation, `(k·m·(O·b).x, −k·(O·b).y)` with `m` −1 when mirrored;
+its **swing** is the stored angle minus the rest direction's angle, a turn in the picture plane that takes the rest
+direction onto the stored angle.
 The part is drawn with `linear = S(swing) · diag(k·m, −k)` (`boxes::Picture`). A bone that has no direction in the
 picture (it points at the viewer, or it has no length) takes the direction of the model's axis most across it (up, then
 the character's left, then its front), so its swing is still defined. Rest angles are worked out with `styk-math`: a
@@ -289,12 +290,12 @@ that points at the viewer and has ink ([rendering.md](rendering.md), styk-draw `
 - **Faces pointing at the viewer** (`boxes::facing_faces`): a face whose outward normal has a depth above 0 under the
   part's orientation; a face seen edge-on has no area and is left out. The bottom's picture lies on it mirrored (as the
   game's layout places it), so its winding is the other way round.
-- **Back to front** (`boxes::part_faces`). The faces of a part are drawn by the depth of each face's centre, farther first; a
-  second layer's face right after the face under it (they lie at the same depth), then in the order of the cubes. A nearer
-  face is drawn over a farther one whichever cubes they belong to, as the game's depth test shows them: a coat around a body (a
-  moss shell on a back, a fleece over a chest) shows its own nearer side, where ordering whole cubes by their centres drew the
-  body inside over it. A part with one cube of layer 0 needs no sorting: the faces of one cube that point at the viewer never
-  overlap.
+- **Back to front** (`boxes::part_faces`). The faces of a part are drawn by the depth of each face's centre, farther
+  first; a second layer's face right after the face under it (they lie at the same depth), then in the order of the
+  cubes. A nearer face is drawn over a farther one whichever cubes they belong to, as the game's depth test shows them:
+  a coat around a body (a moss shell on a back, a fleece over a chest) shows its own nearer side, where ordering whole
+  cubes by their centres drew the body inside over it. A part with one cube of layer 0 needs no sorting: the faces of
+  one cube that point at the viewer never overlap.
 - **Shared corners** (`boxes::face_quads`): every face of a cube is written from the one corner they all have (on each
   axis, the side whose face points at the viewer), with the cube's three edges from it as `f32` vectors. A corner two
   faces share is then the same `f32` sum in both records, so they meet without a gap or a line and nothing is drawn
@@ -338,8 +339,9 @@ and sorts each group by stacking order (`_stykZIndex`), stably; then a held figu
 both are on the same layer with the same stacking order. Moving it there keeps both sorts, and a person who wants a held
 figure always in front or always behind gives it another stacking order (the inspector's Order), which wins. The frame's
 draw order is what the geometry splices, the encoder draws and both pickers walk, so drawing and picking agree. It is
-never stored: a key keeps the order a person gave it. A frame without a figure joined to a box figure is left exactly as
-it was (one pass over the objects' joins finds none).
+never stored: a key keeps the order a person gave it. A document without a box figure never runs it (`Prepared` knows
+when it is made), and a frame without a figure joined to a box figure is left exactly as it was (one pass over the
+objects' joins finds none).
 
 **Inherited orientation.** A box figure whose `_styk.box` has `inherit: true` (an item's has) takes the orientation of the
 part it is joined to (`PartGeometry::orientation`, the part's whole orientation: its rest, turn and tilt and everything
@@ -415,12 +417,14 @@ orientation it inherits plus `--hold-swing`, its own facing `--hold-facing`, its
 
 ## Speed
 
-Measured by the `blocks-characters` workload ([PERFORMANCE.md](../PERFORMANCE.md)): 200 characters of twelve parts.
-Per part a frame costs a view, a 3 × 3 product (two below a rest or a tilt, which carry down the chain), a rest
-direction (an `atan2`, a `hypot`, a square root) and the stored angle's sine and cosine; the encoder reuses the
-picture the geometry placed and adds, per cube, its faces' normals and four corners. A walk in one view costs its tween what any figure's tween costs. A steady frame allocates nothing for
-box figures: the per-part geometry lives in the object's buffers, which a build over the last reuses, and the order of the
-parts uses the thread's own lists.
+Measured by the `blocks-characters` workload ([PERFORMANCE.md](../PERFORMANCE.md)): 200 characters of twelve parts. Per
+part a frame costs a view, a 3 × 3 product (two below a rest or a tilt, which carry down the chain), a rest direction
+(an `atan2`, a `hypot`, a square root) and the stored angle's sine and cosine; the encoder reuses the picture the
+geometry placed and adds, per cube, its faces' normals and four corners. A walk in one view costs its tween what any
+figure's tween costs. A steady frame allocates nothing for box figures: the per-part geometry lives in the object's
+buffers, which a build over the last reuses, and the order of the parts uses the thread's own lists, as do a walk's
+orientations (at most 256) and the faces of a part with several cubes (at most 192): kept between frames, a few tens of
+KiB a thread.
 
 Measured 2026-11-14 on the development machine (Ryzen 5 5500), which other work kept busy throughout. Natively on one
 thread (`RAYON_NUM_THREADS=1 styk bench`, a release build without link-time optimisation, the texture not decoded so every
@@ -441,13 +445,13 @@ onto a joint.
 ## Testing
 
 `cargo test -p styk-eval --test suite -- boxes:: box_geometry:: box_joins::` (`tests/boxes.rs` reading;
-`tests/box_geometry.rs` evaluation, a part carrying what hangs from it, the swing a tween interpolates, faces and their order
-within a part, shared corners, second layers, ink, mirror, bounds and picking; `tests/box_joins.rs` where a held figure starts,
-its order beside its holder, the orientation an item inherits, chains, stick figures and a kept build across a view change;
-their documents made by the tests and `tests/support/boxes.rs`: nothing of any game); `node --test
+`tests/box_geometry.rs` evaluation, a part carrying what hangs from it, the swing a tween interpolates, faces and their
+order within a part, shared corners, second layers, ink, mirror, bounds and picking; `tests/box_joins.rs` where a held
+figure starts, its order beside its holder, the orientation an item inherits, chains, stick figures and a kept build
+across a view change; their documents made by the tests and `tests/support/boxes.rs`: nothing of any game); `node --test
 tests/game-art-item-shapes.test.mjs` (an item's model: grip, tip, slabs and what each face shows); `node --import
-./tests/support/register-engine.mjs --test tests/box-joins.test.mjs` (Join on an owned editor, undo and redo); `cargo test -p styk-eval --test suite --
-build_memory::box_figures` (a steady frame built and encoded over the one before last);
-`cargo test -p styk-export --test svg -- box` (a frame with faces is exported as one picture); `cargo test -p styk-edit --test suite -- load:: load_robust::` (a box
-figure opens as stored; damaged copies are refused or noted, never a panic); `cargo test -p styk-engine --test save --
-box` (saved twice, the same bytes).
+./tests/support/register-engine.mjs --test tests/box-joins.test.mjs` (Join on an owned editor, undo and redo); `cargo
+test -p styk-eval --test suite -- build_memory::box_figures` (a steady frame built and encoded over the one before
+last); `cargo test -p styk-export --test svg -- box` (a frame with faces is exported as one picture); `cargo test -p
+styk-edit --test suite -- load:: load_robust::` (a box figure opens as stored; damaged copies are refused or noted,
+never a panic); `cargo test -p styk-engine --test save -- box` (saved twice, the same bytes).

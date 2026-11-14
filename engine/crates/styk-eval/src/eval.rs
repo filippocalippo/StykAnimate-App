@@ -90,6 +90,8 @@ pub struct Prepared {
     /// Whether evaluation resolves effects: the document or one of its
     /// movieclips has effect clips or per-pose stacks.
     pub has_vfx: bool,
+    /// Whether the document has a box figure: only then does a frame put the figures its parts hold beside it ([`apply_box_holds`]).
+    holds: bool,
     tracks: HashMap<String, Arc<Seq>>,
     imported: HashMap<String, bool>,
     /// The pose track of each replaced movieclip, by layer and replaced uid (`patchChannels`), made when a replacement is tweened and
@@ -834,7 +836,8 @@ impl Prepared {
         let follow = crate::follow::Follow::new(&doc);
         let source = doc.movieclip_source.as_ref().map(|source| Arc::new(Prepared::new(source.document.clone())));
         let has_vfx = has_vfx || source.as_ref().is_some_and(|source| source.has_vfx);
-        let mut prepared = Prepared { doc, native, rows, total_ticks, has_vfx, tracks, imported, patches, patch_index, patch_seqs: Default::default(), presence: HashMap::new(), follow, channels, source };
+        let holds = doc.figures.iter().any(|figure| figure.box_figure.is_some());
+        let mut prepared = Prepared { doc, native, rows, total_ticks, has_vfx, holds, tracks, imported, patches, patch_index, patch_seqs: Default::default(), presence: HashMap::new(), follow, channels, source };
         prepared.presence = prepared.presence_index();
         prepared
     }
@@ -1087,7 +1090,9 @@ impl Prepared {
         self.apply_movieclips_checked(&mut frame, tick, cancelled);
         if cancelled() { return None; }
         apply_layer_order(&self.doc, &mut frame);
-        apply_box_holds(&self.doc, &mut frame);
+        if self.holds {
+            apply_box_holds(&self.doc, &mut frame);
+        }
         // Where the camera travels (`cameraTravelAt`, follow clips included) moves parallax
         // layers; camera-motion impulses shake the finished shot on top of it. A movieclip's
         // own frame is drawn with its instance's camera and parallax, never its own.
@@ -1153,7 +1158,9 @@ impl Prepared {
         let mut frame = self.evaluate_raw(tick, false);
         self.apply_movieclips(&mut frame, tick);
         apply_layer_order(&self.doc, &mut frame);
-        apply_box_holds(&self.doc, &mut frame);
+        if self.holds {
+            apply_box_holds(&self.doc, &mut frame);
+        }
         frame
     }
 
@@ -1245,7 +1252,9 @@ impl Prepared {
             }
         }
         apply_layer_order(&source.doc, &mut frame);
-        apply_box_holds(&source.doc, &mut frame);
+        if source.holds {
+            apply_box_holds(&source.doc, &mut frame);
+        }
         frame
     }
 

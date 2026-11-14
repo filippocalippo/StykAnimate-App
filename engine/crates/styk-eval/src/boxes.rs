@@ -290,16 +290,6 @@ impl View {
     pub fn tilt_degrees(self) -> f64 {
         if self.steps == 0 { 0.0 } else { self.tilt as f64 * 360.0 / self.steps as f64 }
     }
-
-    /// The view as one word (`Item::faces` of a box part carries it): turn, tilt and steps a byte each.
-    pub fn pack(self) -> u32 {
-        (self.turn & 255) | (self.tilt & 255) << 8 | (self.steps & 255) << 16
-    }
-
-    /// The view [`View::pack`] made the word of.
-    pub fn unpack(word: u32) -> View {
-        View { turn: word & 255, tilt: word >> 8 & 255, steps: word >> 16 & 255 }
-    }
 }
 
 /// The sine and cosine of `index` steps of `steps` views a turn. A quarter turn and its multiples are exact (a face seen edge-on
