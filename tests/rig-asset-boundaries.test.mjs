@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RIG_EXAMPLES,rigExampleDocument} from '../src/rig-examples.mjs';
-import {SOLID_RIG_EXAMPLES} from '../src/rig-solids.mjs';
+import {rigExamples,rigExampleDocument} from '../src/engine/engine-build.mjs';
+import {mechanismExample} from './helpers/example-controls.mjs';
 import {geometryOfDocument} from './support/engine-geometry.mjs';
 
 const visiblePose=document=>{
@@ -13,11 +13,11 @@ const visiblePose=document=>{
   };
 };
 test('all example poses evaluate identically without any preset identity or control metadata',()=>{
-  for(const example of RIG_EXAMPLES){
+  for(const example of rigExamples()){
     const poses=[];
     for(const amount of [0,.35,.7]){
       const document=rigExampleDocument(example.id),figure=document.figure_types[0],object=document.keyframes[0].objects[0];
-      const controls=example.build?.().controls??[{handle:example.control,channel:'angle'}];
+      const controls=mechanismExample(example.id)?.controls??[{handle:example.control,channel:'angle'}];
       object.len_flag=1;object.lengths=figure.segments.map(s=>s.length);
       for(const c of controls){
         const i=figure.segments.findIndex(s=>s.segment_id===c.handle);
@@ -32,8 +32,8 @@ test('all example poses evaluate identically without any preset identity or cont
   }
 });
 test('surface rendering extensions are confined to the five opaque solids',()=>{
-  const solids=new Set(SOLID_RIG_EXAMPLES.map(r=>r.id));
-  for(const example of RIG_EXAMPLES){
+  const solids=new Set(['solid-box-3d','solid-cylinder-3d','solid-wedge-3d','solid-pyramid-3d','solid-gem-3d']);
+  for(const example of rigExamples()){
     const figure=rigExampleDocument(example.id).figure_types[0];
     assert.equal(figure.polyfills.some(p=>p._stykSurface!==undefined),solids.has(example.id),example.name);
     assert.equal(figure.image_assets.length,0);assert.equal(figure.text_assets.length,0);

@@ -9,7 +9,7 @@ try{
  const source=process.argv[2]?JSON.parse(await readFile(process.argv[2],'utf8')):null;
  await page.evaluate(async doc=>{
   for(const d of document.querySelectorAll('dialog[open]'))d.close();
-  if(!doc){const {construction}=await import('/src/rig-examples-3d.mjs'),{createObject,createFrame,emptyDocument}=await import('/src/demo.mjs');const q=construction();q.add(0,0,0,'Figure');
+  if(!doc){const {construction}=await import('/tests/helpers/construction.mjs'),{createObject,createFrame,emptyDocument}=await import('/src/demo.mjs');const q=construction();q.add(0,0,0,'Figure');
    const bone=(parent,origin,tip,name)=>{const turn=q.add(0,0,0,'Turn'),pitch=q.add(0,0,0,'Tilt'),v=tip.map((n,i)=>n-origin[i]);return q.add(parent,Math.hypot(...v),Math.atan2(v[1],v[0]),name,{control:true,width:18,rig:{spatial:{parent,origin,tip,turn,pitch}}});};
    const a=bone(0,[0,0,0],[0,100,0],'Upper arm'),b=bone(a,[0,100,0],[0,180,0],'Forearm');bone(b,[0,180,0],[20,180,0],'Hand');const f={figure_type_id:1,segments:q.segments,polyfills:[],image_assets:[],text_assets:[]};doc={...emptyDocument(),figure_types:[f],keyframes:[createFrame([createObject(f,1,400,200)])]};
   }

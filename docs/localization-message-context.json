@@ -16194,9 +16194,9 @@
   },
   "errors.rigExamples.unknownRigExample": {
     "locations": [
-      "src/rig-examples.mjs:46"
+      "src/engine/engine-build.mjs:23"
     ],
-    "context": "const example=RIG_EXAMPLES.find(r=>r.id===id)??CONSTRAINT_TEST_RIGS.find(r=>r.id===id);if(!example)throw messageError(new Error(''), \"errors.rigExamples.unknown"
+    "context": "if (text === undefined) throw messageError(new Error(''), \"errors.rigExamples.unknownRigExample\", {});"
   },
   "errors.rigPoseChoices.aPoseChoiceNeedsASpatialBoneNames": {
     "locations": [

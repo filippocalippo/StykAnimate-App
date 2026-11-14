@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {construction} from '../src/rig-examples-3d.mjs';
+import {construction} from './helpers/construction.mjs';
 import {createObject, createFrame, emptyDocument} from '../src/demo.mjs';
 import {Editor} from '../src/editor.mjs';
 import {engineEditor} from './support/owned-editor.mjs';

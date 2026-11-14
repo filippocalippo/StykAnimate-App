@@ -8,10 +8,10 @@ page.on('pageerror',error=>errors.push(error.message));await mkdir(output,{recur
 const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 const saved=()=>page.evaluate(()=>JSON.stringify(styk.editor.serialize()));
 const gallery=async()=>{await page.evaluate(()=>styk.actions['rig-examples']());await settle();};
-const load=async()=>{await page.evaluate(async()=>{styk.builder.leave();const {rigExampleDocument}=await import('/src/rig-examples.mjs');styk.editor.load(rigExampleDocument('sliding-carriage'));styk.editor.select(1,0);});await settle();};
+const load=async()=>{await page.evaluate(async()=>{styk.builder.leave();const {rigExampleDocument}=await import('/src/engine/engine-build.mjs');styk.editor.load(rigExampleDocument('sliding-carriage'));styk.editor.select(1,0);});await settle();};
 try{
   await page.goto(process.env.STYK_URL??'http://127.0.0.1:47851');await page.waitForFunction(()=>window.styk?.ready);
-  const ids=await page.evaluate(async()=>{const {RIG_EXAMPLES}=await import('/src/rig-examples.mjs');return RIG_EXAMPLES.map(r=>r.id);});
+  const ids=await page.evaluate(async()=>{const {rigExamples}=await import('/src/engine/engine-build.mjs');return rigExamples().map(r=>r.id);});
   const additions=[];
   for(const id of ids){
     await load();const before=await saved();await gallery();
