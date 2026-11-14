@@ -12597,6 +12597,96 @@
     ],
     "context": "if(token!==editor._documentToken||uid!==editor.selectedUid||type!==editor.figure?.figure_type_id||editor.figure.polyfills[index]?.polyfill_id!==id)throw message"
   },
+  "errors.builds.aSideOfTheBuildIsLongerThanAllowed": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:36"
+    ],
+    "context": "'too-wide': 'errors.builds.aSideOfTheBuildIsLongerThanAllowed',"
+  },
+  "errors.builds.readingTheBuildWasCancelled": {
+    "locations": [
+      "src/blocks/nbt.mjs:33",
+      "src/blocks/structure-readers.mjs:43"
+    ],
+    "context": "cancelled: 'errors.builds.readingTheBuildWasCancelled',"
+  },
+  "errors.builds.theBuildCouldNotBeRead": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:42"
+    ],
+    "context": "failed: 'errors.builds.theBuildCouldNotBeRead',"
+  },
+  "errors.builds.theBuildHasMoreCellsThanAllowed": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:37"
+    ],
+    "context": "'too-many-cells': 'errors.builds.theBuildHasMoreCellsThanAllowed',"
+  },
+  "errors.builds.theBuildHasMoreDataThanAllowed": {
+    "locations": [
+      "src/blocks/nbt.mjs:31",
+      "src/blocks/structure-readers.mjs:35"
+    ],
+    "context": "'too-many-tags': 'errors.builds.theBuildHasMoreDataThanAllowed',"
+  },
+  "errors.builds.theBuildHasMoreKindsOfBlockThanAllowed": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:38"
+    ],
+    "context": "'too-many-states': 'errors.builds.theBuildHasMoreKindsOfBlockThanAllowed',"
+  },
+  "errors.builds.theBuildUnpacksToMoreThanAllowed": {
+    "locations": [
+      "src/blocks/nbt.mjs:29",
+      "src/blocks/structure-readers.mjs:34"
+    ],
+    "context": "'too-large': 'errors.builds.theBuildUnpacksToMoreThanAllowed',"
+  },
+  "errors.builds.theFileIsDamaged": {
+    "locations": [
+      "src/blocks/nbt.mjs:28",
+      "src/blocks/nbt.mjs:30",
+      "src/blocks/structure-readers.mjs:32"
+    ],
+    "context": "damaged: 'errors.builds.theFileIsDamaged',"
+  },
+  "errors.builds.theFileIsLargerThanAllowed": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:33"
+    ],
+    "context": "'file-too-large': 'errors.builds.theFileIsLargerThanAllowed',"
+  },
+  "errors.builds.theSliceIsLargerThanAWorldHolds": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:41"
+    ],
+    "context": "'too-many-chunks': 'errors.builds.theSliceIsLargerThanAWorldHolds',"
+  },
+  "errors.builds.theSliceReachesBeyondTheWorld": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:40"
+    ],
+    "context": "'outside-the-world': 'errors.builds.theSliceReachesBeyondTheWorld',"
+  },
+  "errors.builds.thisFileIsNotABuild": {
+    "locations": [
+      "src/blocks/nbt.mjs:32",
+      "src/blocks/structure-readers.mjs:30"
+    ],
+    "context": "'not-nbt': 'errors.builds.thisFileIsNotABuild',"
+  },
+  "errors.builds.thisIsAnOldSchematic": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:31"
+    ],
+    "context": "'old-schematic': 'errors.builds.thisIsAnOldSchematic',"
+  },
+  "errors.builds.thisVersionOfTheFormatIsNotKnown": {
+    "locations": [
+      "src/blocks/structure-readers.mjs:39"
+    ],
+    "context": "'unknown-version': 'errors.builds.thisVersionOfTheFormatIsNotKnown',"
+  },
   "errors.cameraFollow.eachFollowedFigureNeedsAUniqueFigureAnd": {
     "locations": [
       "src/camera-motion.mjs:14"

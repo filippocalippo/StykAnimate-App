@@ -31,3 +31,8 @@ normalizes it as the editor's load does and keeps it; the editor receives a read
 ([engine/document.md](engine/document.md#opening-a-document)). A Pivot file's original is carried by the document
 (`_stykSource`, given to the engine once the open has described it); the codec keeps nothing of it. The transport above serves the imports that are not
 opened as projects, such as a figure taken from a library file.
+
+Two imports have workers of their own and do not use this transport. Game art (a game archive or a resource pack) is read
+on the game-art worker into a store outside any project ([GAME-ART.md](GAME-ART.md)). A build (a `.schem` schematic, a
+structure `.nbt` or a `.litematic`) is read on the build worker, one job a file, into a packed block world and the
+pictures of its blocks, which `importBlockWorld` brings into a block layer as one history step ([BUILDS.md](BUILDS.md)).

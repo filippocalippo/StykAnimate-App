@@ -424,6 +424,15 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `desktop/web-host.cjs` |  | stays | Electron shell and services |
 | `desktop/workspace-instance.cjs` |  | stays | Electron shell and services |
 | `native/vfw-bridge.cpp` |  | stays | Windows VFW encoder bridge (stays native) |
+| `src/blocks/builds-job.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/builds-worker.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/builds.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/nbt.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-blocks.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-pictures.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-readers.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-slice.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
+| `src/blocks/structure-world.mjs` |  | stays | a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md) |
 | `src/browser-recovery.mjs` |  | stays | file, storage and network services |
 | `src/community-library.mjs` |  | stays | file, storage and network services |
 | `src/document-save.mjs` |  | stays | file, storage and network services |

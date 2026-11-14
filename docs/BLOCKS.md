@@ -144,6 +144,19 @@ block and the hotbar. The palette is the Blocks section of Properties: search, a
 the number keys, and one grid drawn on a canvas, only its visible rows. In the timeline the row reads as a
 drawing layer's does: a key wherever the world changes.
 
+## Bringing in a build
+
+A build saved from the game or its tools (a `.schem` schematic of versions 1 to 3, a structure `.nbt`, a `.litematic`)
+is read on a worker into a flat world ([BUILDS.md](BUILDS.md)): seen from the front, back, left or right, either one
+layer of its depth or the nearest block along it, with an optional second world for a wall layer behind (the first
+solid block behind whatever is empty or see-through). Each block state becomes the block of its catalogue key, with a
+variant where a flat side view shows something else (a log's end or its side turned, a slab's half, a stair's steps);
+a block without a picture is a stand-in coloured by its name, under the id it would have, so the shape is always there
+and its picture can come later. `readBuild(file, options)` (`src/blocks/builds.mjs`) answers the packed world, its blocks,
+the counts, the blocks without a picture and a small preview, and `importBlockWorld` brings it in as one history step. The
+old numeric `.schematic` is refused with a message that says so. The dialog that asks for the view, the depth and the
+layer is planned.
+
 ## Breaking, placing and drops (Planned)
 
 Break and Place are effects whose clips lie under their block layer. Break draws cracks over a cell for its
