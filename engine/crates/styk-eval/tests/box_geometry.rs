@@ -555,4 +555,12 @@ fn bounds_and_picking_read_the_faces() {
     assert_eq!(pick([x, y - 18.0 * UNIT]), Some(support::BODY), "the body's face");
     assert_eq!(pick([x - 6.0 * UNIT, y - 18.0 * UNIT]), Some(support::RIGHT_ARM), "the arm beside the body");
     assert_eq!(pick([x + 30.0 * UNIT, y - 18.0 * UNIT]), None);
+    // What a click on artwork asks of the figure it hit (`box_part_at`): the same parts, by segment index, with no handles.
+    let segment_id = |index: usize| prepared.doc.figure(frame.objects[0].figure).unwrap().segments[index].id;
+    let part = |point: [f64; 2]| picking::box_part_at(&scene, &frame, 0, point, 0.0).map(segment_id);
+    assert_eq!(part([x, y - 28.0 * UNIT]), Some(support::HEAD));
+    assert_eq!(part([x, y - 18.0 * UNIT]), Some(support::BODY));
+    assert_eq!(part([x - 6.0 * UNIT, y - 18.0 * UNIT]), Some(support::RIGHT_ARM));
+    assert_eq!(part([x + 30.0 * UNIT, y - 18.0 * UNIT]), None);
+    assert_eq!(picking::box_part_at(&scene, &frame, 0, [f64::NAN, 0.0], 0.0), None);
 }

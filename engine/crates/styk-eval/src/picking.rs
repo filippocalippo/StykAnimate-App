@@ -566,6 +566,42 @@ fn raw_points<'a>(scene: &'a Scene, geometry: &ObjectGeometry, index: usize, str
     }
 }
 
+/// The depth of the centre of part `joint` of a box figure when its faces are under `point` (with ink, pointing at the viewer,
+/// within `pad`), or `None`: a segment that is not a box part, a hidden or clear one, or a point beside it.
+fn box_part_depth(geometry: &ObjectGeometry, figure: &Figure, joint: usize, point: [f64; 2], pad: f64) -> Option<f64> {
+    let boxes = figure.box_figure.as_deref()?;
+    let segment = figure.segments.get(joint)?;
+    let shape = segment.box_part.as_deref()?;
+    let position = boxes.position.get(joint).copied().unwrap_or(u32::MAX) as usize;
+    let placed = geometry.boxes.get(position)?;
+    if !segment.visible || !(segment.alpha > 0.0) || !(geometry.opacity > 0.0) {
+        return None;
+    }
+    let ink = boxes.ink().map(|ink| (&**ink, boxes, position));
+    crate::boxes::part_contains(shape, &placed.picture, ink, point, pad).then_some(placed.centre_depth)
+}
+
+/// The part of the box figure in `slot` whose faces are under `point` (scene units, within `pad`): the index of its segment, the
+/// nearest of the figure's parts there (docs/engine/boxes.md, "What the interface reads"). `None` for a figure that is not a box
+/// figure, one not built in `scene`, or a point on none of its parts. A click on artwork asks it of the figure it hit, so a person
+/// who clicks a head selects the head.
+pub fn box_part_at(scene: &Scene, frame: &Frame, slot: usize, point: [f64; 2], pad: f64) -> Option<usize> {
+    if !point.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (geometry, figure) = ready(scene, frame, slot).ok()?;
+    figure.box_figure.as_ref()?;
+    let mut best: Option<(usize, f64)> = None;
+    for joint in 0..figure.segments.len() {
+        if let Some(depth) = box_part_depth(geometry, figure, joint, point, pad)
+            && best.is_none_or(|(_, nearest)| depth > nearest)
+        {
+            best = Some((joint, depth));
+        }
+    }
+    best.map(|(joint, _)| joint)
+}
+
 /// Click-only expansion of movable raw line targets; the endpoint descriptor
 /// still owns the pose action. Visibility, alpha and permissions come from the
 /// same typed owners; Stick Nodes drawable expansion is not used as a proxy.
@@ -598,15 +634,11 @@ pub fn pick_segment(scene: &Scene, frame: &Frame, handles: &[Handle], point: [f6
         if segment.id != handle.id {
             return Err(QueryError::NotReady { slot });
         }
-        if let (Some(boxes), Some(shape)) = (figure.box_figure.as_deref(), segment.box_part.as_deref()) {
-            let position = boxes.position.get(joint).copied().unwrap_or(u32::MAX) as usize;
-            let Some(placed) = geometry.boxes.get(position) else { continue };
-            if !segment.visible || !(segment.alpha > 0.0) || !(geometry.opacity > 0.0) {
-                continue;
-            }
-            let ink = boxes.ink().map(|ink| (&**ink, boxes, position));
-            if crate::boxes::part_contains(shape, &placed.picture, ink, point, pad) && part.is_none_or(|(_, _, depth)| placed.centre_depth > depth) {
-                part = Some((handle.uid, Hit { handle: index, distance_squared: 0.0 }, placed.centre_depth));
+        if figure.box_figure.is_some() && segment.box_part.is_some() {
+            if let Some(depth) = box_part_depth(geometry, figure, joint, point, pad)
+                && part.is_none_or(|(_, _, nearest)| depth > nearest)
+            {
+                part = Some((handle.uid, Hit { handle: index, distance_squared: 0.0 }, depth));
             }
             continue;
         }

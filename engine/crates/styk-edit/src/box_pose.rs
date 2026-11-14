@@ -73,6 +73,59 @@ fn picture_value(picture: &Value, texture: [u32; 2]) -> Result<Value, EditError>
     Ok(stored)
 }
 
+/// The definition and the pose record of the figure `insertBoxFigure` makes from `options` (`{model, picture, name?, facing?, steps?,
+/// unit?, source?}`), before it is inserted: the figure at the origin with every part at rest in its view. Without `needs_picture` the
+/// picture may be absent (the figure then names none): what `boxFigureRecord` answers for a preview the interface draws.
+fn box_figure_record(options: &Value, needs_picture: bool) -> Result<(Value, Value), EditError> {
+    let record = options.get("model").filter(|m| m.is_object()).ok_or_else(|| invalid("errors.boxFigures.theShapeCannotBeRead"))?;
+    let model = boxes::parse_model(record).map_err(|_| invalid("errors.boxFigures.theShapeCannotBeRead"))?;
+    let picture = match options.get("picture").filter(|p| !p.is_null()) {
+        None if !needs_picture => None,
+        given => Some(picture_value(given.unwrap_or(&Value::Null), model.texture)?),
+    };
+    let unit = match options.get("unit").filter(|v| !v.is_null()) {
+        None => DEFAULT_UNIT,
+        Some(v) => v.as_f64().filter(|u| u.is_finite() && *u > 0.0 && *u <= 1000.0).ok_or_else(|| invalid("errors.boxFigures.chooseAPositiveSize"))?,
+    };
+    let facing = degrees(options.get("facing"))?.unwrap_or(0.0);
+    let steps = match options.get("steps").filter(|v| !v.is_null()) {
+        None => None,
+        Some(value) => Some(steps_value(value)?),
+    };
+    let source = options.get("source").filter(|v| !v.is_null());
+    if source.is_some_and(|s| !s.is_object()) {
+        return Err(invalid("errors.boxFigures.theSourceIsNotARecord"));
+    }
+    let name = match options.get("name").filter(|v| !v.is_null()) {
+        None => model.name.clone(),
+        Some(name) => name.as_str().map(str::trim).filter(|n| !n.is_empty() && n.encode_utf16().count() <= 160).ok_or_else(|| invalid("errors.boxFigures.chooseANameOf1To160Characters"))?.to_string(),
+    };
+    let mut figure = boxes::figure_from_model(record, &model, 1, "", unit).as_obj().cloned().unwrap_or_default();
+    figure.set("name", Value::str(&name));
+    if let Some(picture) = picture
+        && let Some(asset) = figure.get_mut("image_assets").and_then(Value::make_arr).and_then(|a| a.get_mut(0)).and_then(Value::make_obj)
+    {
+        asset.set("data_url", picture);
+        asset.set("mime_type", Value::str("image/png"));
+    }
+    let mut styk = figure.get("_styk").and_then(Value::as_obj).cloned().unwrap_or_default();
+    let mut header = styk.get("box").and_then(Value::as_obj).cloned().unwrap_or_default();
+    if let Some(source) = source {
+        header.set("source", source.clone());
+    }
+    styk.set("box", Value::object(header));
+    figure.set("_styk", Value::object(styk));
+    let figure = Value::object(figure);
+    // Every part at rest in the view it is placed in.
+    let pose = Pose { facing, steps, parts: BTreeMap::new() };
+    let mut object = crate::figures::create_object(&figure, 1, 0.0, 0.0).as_obj().cloned().unwrap_or_default();
+    object.set("angles", Value::nums(&model.rest_angles(Some(&pose), unit, false)));
+    if pose != Pose::default() {
+        object.set("_stykBox", pose_record(None, &pose));
+    }
+    Ok((figure, Value::object(object)))
+}
+
 /// `{x, y}` of finite numbers.
 fn point(value: &Value) -> Option<[f64; 2]> {
     let (x, y) = (num(value, "x")?, num(value, "y")?);
@@ -521,56 +574,17 @@ impl Editor {
     /// `docs/engine/boxes.md`) and its picture (PNG bytes, or a PNG data URL), standing at `at` (the canvas's centre by default)
     /// with every part at rest in its view, on the active figure layer, as one history entry that keeps its new definition (the
     /// insertion a library figure takes). `source` (where its pictures came from, `docs/BLOCKS.md`) is stored on the figure, and a
-    /// model's `item` and `inherit` marks with it (`figure_from_model`). Answers the new figure's pose record, selected.
+    /// model's `item` and `inherit` marks with it (`figure_from_model`, [`box_figure_record`]). Answers the new figure's pose record,
+    /// selected.
     fn insert_box_figure(&mut self, options: &Value) -> Result<Value, EditError> {
         self.refuse_on_content_layer()?;
-        let record = options.get("model").filter(|m| m.is_object()).ok_or_else(|| invalid("errors.boxFigures.theShapeCannotBeRead"))?;
-        let model = boxes::parse_model(record).map_err(|_| invalid("errors.boxFigures.theShapeCannotBeRead"))?;
-        let picture = picture_value(options.get("picture").unwrap_or(&Value::Null), model.texture)?;
-        let unit = match options.get("unit").filter(|v| !v.is_null()) {
-            None => DEFAULT_UNIT,
-            Some(v) => v.as_f64().filter(|u| u.is_finite() && *u > 0.0 && *u <= 1000.0).ok_or_else(|| invalid("errors.boxFigures.chooseAPositiveSize"))?,
-        };
-        let facing = degrees(options.get("facing"))?.unwrap_or(0.0);
-        let steps = match options.get("steps").filter(|v| !v.is_null()) {
-            None => None,
-            Some(value) => Some(steps_value(value)?),
-        };
+        let (figure, object) = box_figure_record(options, true)?;
         let at = match options.get("at").filter(|v| !v.is_null()) {
             None => None,
             Some(value) => Some(point(value).ok_or_else(|| invalid("errors.editorRangeCommands.chooseAValidCanvasPosition"))?),
         };
-        let source = options.get("source").filter(|v| !v.is_null());
-        if source.is_some_and(|s| !s.is_object()) {
-            return Err(invalid("errors.boxFigures.theSourceIsNotARecord"));
-        }
-        let name = match options.get("name").filter(|v| !v.is_null()) {
-            None => model.name.clone(),
-            Some(name) => name.as_str().map(str::trim).filter(|n| !n.is_empty() && n.encode_utf16().count() <= 160).ok_or_else(|| invalid("errors.boxFigures.chooseANameOf1To160Characters"))?.to_string(),
-        };
-        let mut figure = boxes::figure_from_model(record, &model, 1, "", unit).as_obj().cloned().unwrap_or_default();
-        figure.set("name", Value::str(&name));
-        if let Some(asset) = figure.get_mut("image_assets").and_then(Value::make_arr).and_then(|a| a.get_mut(0)).and_then(Value::make_obj) {
-            asset.set("data_url", picture);
-            asset.set("mime_type", Value::str("image/png"));
-        }
-        let mut styk = figure.get("_styk").and_then(Value::as_obj).cloned().unwrap_or_default();
-        let mut header = styk.get("box").and_then(Value::as_obj).cloned().unwrap_or_default();
-        if let Some(source) = source {
-            header.set("source", source.clone());
-        }
-        styk.set("box", Value::object(header));
-        figure.set("_styk", Value::object(styk));
-        let figure = Value::object(figure);
-        // Every part at rest in the view it is placed in.
-        let pose = Pose { facing, steps, parts: BTreeMap::new() };
-        let mut object = crate::figures::create_object(&figure, 1, 0.0, 0.0).as_obj().cloned().unwrap_or_default();
-        object.set("angles", Value::nums(&model.rest_angles(Some(&pose), unit, false)));
-        if pose != Pose::default() {
-            object.set("_stykBox", pose_record(None, &pose));
-        }
         let mut frame = Obj::new();
-        frame.set("objects", Value::array(vec![Value::object(object)]));
+        frame.set("objects", Value::array(vec![object]));
         let mut document = Obj::new();
         document.set("figure_types", Value::array(vec![figure]));
         document.set("keyframes", Value::array(vec![Value::object(frame)]));
@@ -787,6 +801,18 @@ impl Editor {
         };
         self.replace_definition_reposing(index, replacement, "Change shape", &repose)?;
         Ok(self.figure_at(index))
+    }
+
+    /// `boxFigureRecord({model, picture?, name?, facing?, steps?, unit?})`: `{figure, object}`, the definition and the pose record
+    /// `insertBoxFigure` would insert for these options, without inserting anything ([`box_figure_record`]): a character the skin
+    /// dialog previews before it is added. The picture may be left out (the figure then names none, and the interface gives the
+    /// preview its own); the document is not read and nothing changes.
+    pub(crate) fn interface_box_figure_record(&self, options: Option<Value>) -> Result<Option<Value>, EditError> {
+        let (figure, object) = box_figure_record(&options.unwrap_or(Value::Null), false)?;
+        let mut out = Obj::new();
+        out.set("figure", figure);
+        out.set("object", object);
+        Ok(Some(Value::object(out)))
     }
 
     /// `getBoxPose({object})` (the selected figure by default): what the Facing and Turn controls show of a box figure in the frame

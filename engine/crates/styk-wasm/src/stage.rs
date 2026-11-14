@@ -538,8 +538,8 @@ impl Stage {
 
     /// The figure whose artwork is under a point of the frame on show, for a click: `request` is
     /// `{x, y, scale, hidden: [uid], locked: [uid]}` (the point in scene units, the view's scale, the figures
-    /// that cannot be picked), the answer `{slot, uid}` of the topmost figure drawn there, or `null`
-    /// ([`styk_export::pick`]).
+    /// that cannot be picked), the answer `{slot, uid}` of the topmost figure drawn there, with `part` (the segment index of
+    /// the part under the point) when it is a box figure, or `null` ([`styk_export::pick`]).
     pub fn pick_artwork(&mut self, request: &str) -> Result<String, JsError> {
         let request = styk_doc::json::parse(request.as_bytes()).map_err(js_error)?;
         let number = |key: &str| request.get(key).and_then(styk_doc::Value::as_f64).ok_or_else(|| js_error(format!("a pick needs {key}")));
@@ -566,7 +566,10 @@ impl Stage {
         let shapes = self.edit.shapes().filter(|(shown, _)| Arc::ptr_eq(shown, &frame)).map(|(_, scene)| scene);
         let hit = styk_export::pick::shown(&mut self.picker, &generation.prepared.doc, &generation.assets, generation.id, &frame, shapes.as_ref(), [number("x")?, number("y")?], request.get("scale").and_then(styk_doc::Value::as_f64).unwrap_or(1.0), &uids("hidden"), &uids("locked")).map_err(js_error)?;
         Ok(match hit {
-            Some(hit) => format!("{{\"slot\":{},\"uid\":{}}}", hit.slot, hit.uid),
+            Some(hit) => match hit.part {
+                Some(part) => format!("{{\"slot\":{},\"uid\":{},\"part\":{}}}", hit.slot, hit.uid, part),
+                None => format!("{{\"slot\":{},\"uid\":{}}}", hit.slot, hit.uid),
+            },
             None => "null".into(),
         })
     }

@@ -120,6 +120,7 @@ impl Editor {
             "getSpatialMotion" => self.interface_spatial(arg(0), true),
             // What the Facing and Turn controls show of a box figure (box_pose.rs).
             "getBoxPose" => self.interface_box_pose(arg(0)),
+            "boxFigureRecord" => self.interface_box_figure_record(arg(0)),
             "sampleVfxClip" => (|| {
                 let id = arg(0).ok_or_else(|| EditError::Invalid("errors.editorVfxClips.selectAnEffectClip".into()))?;
                 let tick = arg(1).and_then(|tick| tick.as_f64()).unwrap_or(self.tick);

@@ -537,6 +537,29 @@ fn the_read_names_each_part_and_the_view_the_evaluation_shows() {
     assert_eq!(leg.get("parent"), Some(&Value::Null), "a leg hangs from the root");
 }
 
+#[test]
+fn the_record_a_preview_draws_is_the_figure_an_insertion_makes_and_changes_nothing() {
+    let mut editor = Editor::new();
+    let before = text(editor.report());
+    let read = editor.read("boxFigureRecord", &format!(r#"[{{"model":{UPRIGHT},"name":"Preview","facing":90,"steps":16}}]"#));
+    assert_eq!(text(editor.report()), before, "a read changes nothing");
+    let figure = read.get("figure").unwrap();
+    let object = read.get("object").unwrap();
+    assert_eq!(figure.get("name").and_then(Value::as_str), Some("Preview"));
+    assert_eq!(text(figure.path(&["_styk", "box"]).unwrap()), r#"{"version":1,"unit":4,"steps":8,"texture":{"w":64,"h":64}}"#);
+    let asset = figure.get("image_assets").and_then(|a| a.item(0));
+    assert!(asset.as_ref().and_then(|a| a.get("data_url")).is_none_or(|url| !url.truthy()), "no picture was given");
+    assert_eq!(text(object.get("_stykBox").unwrap()), r#"{"facing":90,"steps":16}"#);
+    // What an insertion of the same options stores: the same definition and the same pose, there at its place.
+    let uid = editor.insert(UPRIGHT, r#","name":"Preview","facing":90,"steps":16"#);
+    let inserted = editor.object(uid);
+    assert_eq!(angles(&inserted), angles(object), "every part at rest in the same view");
+    assert_eq!(text(inserted.get("_stykBox").unwrap()), text(object.get("_stykBox").unwrap()));
+    let stored = editor.definition(inserted.get("figure_type_id").and_then(Value::as_f64).unwrap());
+    assert_eq!(text(stored.get("segments").unwrap()), text(figure.get("segments").unwrap()), "the same parts");
+    assert_eq!(editor.refused("insertBoxFigure", &format!(r#"[{{"model":{UPRIGHT}}}]"#)), "errors.boxFigures.thePictureIsNotAPngOfTheShapesSize", "an insertion needs its picture");
+}
+
 // ------------------------------------------------------------------ every other command
 
 #[test]

@@ -17,7 +17,7 @@ export const SESSION_QUERIES = Object.freeze(['blockAt', 'blockChanges']);
 /** The editor's reads the session answers (`Editor::interface_query`): the values the interface shows of the frame on show,
  * from the engine's own evaluation. */
 export const SESSION_READS = Object.freeze(['animationValue', 'vfxEffects', 'segmentAnimationTarget', 'getIKSettings', 'getSpatialPose', 'getSpatialMotion',
-  'sampleVfxClip', 'getBoxPose']);
+  'sampleVfxClip', 'getBoxPose', 'boxFigureRecord']);
 
 /** The commands of the session that edit the document, its history or the gesture in progress. The calls that only move the view
  * (`select`, `seek`, …) and the reads stay the editor's (`VIEW_CALLS` in the owner). `movieclipBatch`, `bakeMovieclip`
