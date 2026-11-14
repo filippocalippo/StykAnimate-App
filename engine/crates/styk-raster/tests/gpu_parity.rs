@@ -199,27 +199,36 @@ fn faces_meet_without_a_seam_and_the_cpu_draws_them_as_the_gpu_does() {
     assert!(failures.is_empty(), "{} failures: {failures:#?}", failures.len());
 }
 
-/// A face is the image record it is to an onion skin (`F_TINT`: its coverage in the tint, at the tint's opacity) and to
-/// an isolation group (a translucent figure composited with its opacity): both renderers draw both as pictures.
+/// A face is the image record it is to an onion skin (`F_TINT`: its coverage in the tint, at the tint's opacity), to an
+/// isolation group (a translucent figure composited with its opacity) and to a group drawn on a raster of its own (as
+/// artwork with effects is): both renderers draw all three as pictures.
 #[test]
-fn an_onion_skin_and_a_translucent_group_draw_faces_as_pictures() {
+fn an_onion_skin_a_translucent_group_and_a_raster_layer_draw_faces_as_pictures() {
     use styk_draw::*;
-    const SIZE: [u32; 2] = [128, 96];
+    const SIZE: [u32; 2] = [176, 96];
     let shape = face_scene::BOX;
-    // The box tinted orange at 60% (an onion skin), and again moved right inside a group at half opacity.
-    let moved = face_scene::Box3 { o: [shape.o[0] + 50.0, shape.o[1]], ..shape };
+    // The box tinted orange at 60% (an onion skin), again moved right inside a group at half opacity, and again further
+    // right inside a group drawn on a raster of its own.
+    let moved = |dx: f32| face_scene::Box3 { o: [shape.o[0] + dx, shape.o[1]], ..shape };
     let tint = 0x9900_80ff;
     let bounds = [0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32];
+    let composite = |group: u32, opacity: f64| Prim { kind: K_COMPOSITE, group: 0, color: rgba8([255, 255, 255], opacity), paint: NO_PAINT, a: bounds, b: [f32::from_bits(group), 0.0, 0.0, 0.0], c: [0.0; 4] };
     let mut prims = face_scene::records(&shape.faces(), 0, F_TINT, tint, 0);
-    prims.push(Prim { kind: K_COMPOSITE, group: 0, color: rgba8([255, 255, 255], 0.5), paint: NO_PAINT, a: bounds, b: [f32::from_bits(1), 0.0, 0.0, 0.0], c: [0.0; 4] });
+    prims.extend([composite(1, 0.5), composite(2, 1.0)]);
     let root = prims.len() as u32;
-    prims.extend(face_scene::records(&moved.faces(), 1, 0, 0xffff_ffff, 0));
+    prims.extend(face_scene::records(&moved(50.0).faces(), 1, 0, 0xffff_ffff, 0));
+    prims.extend(face_scene::records(&moved(110.0).faces(), 2, 0, 0xffff_ffff, 0));
     let end = prims.len() as u32;
     let list = Arc::new(DrawList {
         prims,
         paints: face_scene::rows(&shape.faces()),
-        groups: vec![Group { parent: 0, depth: 0, opacity: 1.0, bounds, layer: NO_LAYER }, Group { parent: 0, depth: 1, opacity: 0.5, bounds, layer: NO_LAYER }],
+        groups: vec![
+            Group { parent: 0, depth: 0, opacity: 1.0, bounds, layer: NO_LAYER },
+            Group { parent: 0, depth: 1, opacity: 0.5, bounds, layer: NO_LAYER },
+            Group { parent: 0, depth: 1, opacity: 1.0, bounds: [120.0, 12.0, 166.0, 68.0], layer: 0 },
+        ],
         passes: vec![Pass { depth: 1, start: root, end }, Pass { depth: 0, start: 0, end: root }],
+        layers: vec![EffectLayer { effects: None, kind: LayerKind::Raster { bounds: [120.0, 12.0, 46.0, 56.0] } }],
         ..Default::default()
     });
     let assets = face_scene::assets();
@@ -238,6 +247,8 @@ fn an_onion_skin_and_a_translucent_group_draw_faces_as_pictures() {
         assert!(onion.iter().zip(tinted).all(|(&g, w)| (g as f64 - w).abs() <= 1.5), "{who}: the onion skin's face is its tint: {onion:?}");
         let grouped = pixel(x + 50);
         assert!(grouped[1] == 0 && grouped[3].abs_diff(128) <= 1, "{who}: the group's face at half opacity: {grouped:?}");
+        let rastered = pixel(x + 110);
+        assert!(rastered[1] == 0 && rastered[3] == 255, "{who}: the raster layer's face, opaque and of the face: {rastered:?}");
     };
     let cpu = styk_raster::render(&list, &images, &view, SIZE, Edges::Smooth).pixels;
     check(&cpu, "CPU");

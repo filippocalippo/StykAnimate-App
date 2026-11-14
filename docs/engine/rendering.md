@@ -163,8 +163,8 @@ rasterizer (`fs_image`, [D20](decisions/0020-software-rasterizer-shading-runs.md
 with the runs on and off). What a face costs against a whole picture: the same 64-byte record and one 16-byte row
 per distinct face rectangle in the list (shared by every record that draws it); in the shader one read of the paint
 table, a multiply-add and a minimum and maximum per fragment, behind a branch (a software rasterizer, which runs
-both sides of a branch, pays the read for every picture's fragment). Isolated groups, onion skins and effect layers
-draw a face as the image record it is.
+both sides of a branch, pays the read for every picture's fragment). Isolated groups, onion skins and layers drawn on
+a raster of their own draw a face as the image record it is (`styk-raster/tests/gpu_parity.rs` draws one in each).
 
 Faces that meet: neither renderer covers a picture's quad by distance. Both cover it by its samples with the top-left
 rule (the GPU's rasterizer, `styk-raster`'s `coverage.rs`), and each fragment takes the texel under the pixel's centre,
@@ -1352,8 +1352,8 @@ diagnostic that may fail, not a guarantee that this backend repeats every frame.
 against per-pixel shading; strokes covered by distance, no seams between adjacent triangles,
 translucent faces blending in drawing order, filtered layers; each fails on the tiny-skia
 rasterizer; on a GPU, six repository documents by D13 against styk-render, the generator
-fixture, and a box of picture faces in 60 views on every adapter, with their seams, an onion skin and an
-isolated group: [GPU](#gpu-styk-render)), `styk raster-parity [--export] [--crisp] [--library] [--census] [--ticks N]
+fixture, and a box of picture faces in 60 views on every adapter, with their seams, as an onion skin, in a
+translucent group and on a raster layer of its own: [GPU](#gpu-styk-render)), `styk raster-parity [--export] [--crisp] [--library] [--census] [--ticks N]
 [--out dir] --list …` (the CPU against the GPU over a corpus, above);
 `cargo test -p styk-render -p styk-raster`; text: `cargo test -p styk-eval --test suite -- text::`
 (raster entries, glyph records and their mask layouts against numbers the editor printed,
