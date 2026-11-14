@@ -795,29 +795,29 @@ pub fn box_picture<'f>(fig: &'f Figure, it: &Item) -> Option<(&'f crate::boxes::
 /// Orders the parts of a box figure (its items among `items`, the figure's segments' items) by the depth of their centres, nearest
 /// last, then by the figure's own order: the parts take the stacking values the figure gives them, sorted, the nearest part the
 /// highest, so a part stacks with the figure's other segments as it did. A part whose stacking the pose sets (`SegmentStyle::z`)
-/// keeps it. Up to [`crate::boxes::MAX_PARTS`] parts, on the stack: a steady frame allocates nothing here.
+/// keeps it. The lists are the thread's own, kept between builds: a steady frame allocates nothing here.
 fn order_box_parts(fig: &Figure, obj: &Object, boxes: &[crate::boxes::PartGeometry], items: &mut [Item]) {
+    thread_local! {
+        static ORDER: std::cell::RefCell<(Vec<(f64, f64, u32)>, Vec<f64>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    }
     let Some(figure) = fig.box_figure.as_deref() else { return };
-    const NONE: (f64, f64, u32) = (0.0, 0.0, 0);
-    let mut parts = [NONE; crate::boxes::MAX_PARTS];
-    let mut stacking = [0.0f64; crate::boxes::MAX_PARTS];
-    let mut count = 0;
-    for (at, it) in items.iter().enumerate() {
-        let Some(&position) = figure.position.get(it.index as usize).filter(|&&p| p != u32::MAX) else { continue };
-        let set = obj.style.as_ref().and_then(|style| style.segments.get(&fig.segments[it.index as usize].id)).is_some_and(|style| style.z.is_some());
-        if set || count == parts.len() {
-            continue;
+    ORDER.with_borrow_mut(|(parts, stacking)| {
+        parts.clear();
+        stacking.clear();
+        for (at, it) in items.iter().enumerate() {
+            let Some(&position) = figure.position.get(it.index as usize).filter(|&&p| p != u32::MAX) else { continue };
+            let set = obj.style.as_ref().and_then(|style| style.segments.get(&fig.segments[it.index as usize].id)).is_some_and(|style| style.z.is_some());
+            if !set {
+                parts.push((boxes[position as usize].centre_depth, it.z, at as u32));
+                stacking.push(it.z);
+            }
         }
-        parts[count] = (boxes[position as usize].centre_depth, it.z, at as u32);
-        stacking[count] = it.z;
-        count += 1;
-    }
-    let (parts, stacking) = (&mut parts[..count], &mut stacking[..count]);
-    parts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-    stacking.sort_unstable_by(f64::total_cmp);
-    for (&(_, _, at), &z) in parts.iter().zip(stacking.iter()) {
-        items[at as usize].z = z;
-    }
+        parts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        stacking.sort_unstable_by(f64::total_cmp);
+        for (&(_, _, at), &z) in parts.iter().zip(stacking.iter()) {
+            items[at as usize].z = z;
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -12,7 +12,7 @@ import {validateMovieclipGraph, validatePlayback} from '../src/movieclips.mjs';
 import {VFX_REGISTRY} from '../src/vfx-registry.mjs';
 import {nodeEngine} from './support/engine-node.mjs';
 
-const FEATURES = ['sprites', 'effects', 'movieclips', 'camera', 'text', 'shapes', 'long'];
+const FEATURES = ['sprites', 'effects', 'movieclips', 'camera', 'text', 'shapes', 'blocks-characters', 'long'];
 const ticksOf = document => document.keyframes.reduce((ticks, frame) => ticks + frame.duration_raw, 0);
 const segments = (document, kind) => document.figure_types.flatMap(type => type.segments.filter(segment => segment.segment_kind === kind).map(segment => ({type, segment})));
 
@@ -127,6 +127,24 @@ test('shapes: every polygon runs through joints its figure has', () => {
     assert.equal(type.polyfills.length, measure(workload('shapes')).fillsPerFrame / document.keyframes[0].objects.length);
     for (const fill of type.polyfills) assert.ok(fill.segment_ids.length >= 3 && fill.segment_ids.every(id => joints.has(id)), `fill ${fill.polyfill_id}`);
   }
+});
+
+test('blocks-characters: box characters of twelve parts in generated skins, walking in sixteen views, a quarter of them turning', () => {
+  const spec = workload('blocks-characters'), document = built.get('blocks-characters'), facts = measure(spec);
+  assert.equal(document.figure_types.length, spec.skins);
+  for (const type of document.figure_types) {
+    assert.deepEqual(type._styk.box, {version: 1, unit: type._styk.box.unit, steps: 16, texture: {w: 64, h: 64}});
+    assert.equal(type.segments.length, 12);
+    assert.ok(type.segments.every(segment => segment._stykBox && Array.isArray(segment._stykBox.pivot)), 'every segment is a part');
+    assert.equal(type.segments.filter(segment => segment._stykBox.node).length, 2, 'two hands');
+    const bytes = Buffer.from(type.image_assets[0].data_url.split(',')[1], 'base64');
+    assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [64, 64], 'a 64 × 64 skin');
+  }
+  assert.equal(new Set(document.figure_types.map(type => type.image_assets[0].data_url)).size, spec.skins, 'every skin is its own');
+  const facing = key => document.keyframes[key].objects.map(object => object._stykBox.facing);
+  assert.equal(new Set(facing(0)).size, 16, 'every view is shown');
+  assert.equal(facing(0).filter((value, index) => value !== facing(4)[index]).length, spec.figures / 4, 'a quarter of them turn');
+  assert.equal(facts.parts, 2400);
 });
 
 test('the plain workloads are unchanged by the features, and every feature workload is listed', () => {

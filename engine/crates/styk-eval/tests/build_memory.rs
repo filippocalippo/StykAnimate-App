@@ -541,3 +541,35 @@ fn a_list_encoded_over_another_reports_the_figure_that_changed() {
     assert_eq!(encoded.written_over(), written, "a list after a rest is encoded whole");
     same_list(&after_rest, &encode_composed(&prepared.doc, &assets, &scene, &Overrides::default(), &[], None), "after a rest");
 }
+
+#[path = "support/boxes.rs"]
+mod box_support;
+
+/// Box figures (docs/engine/boxes.md) in a steady frame: a walk of them, every figure moving, builds each frame over the scene before
+/// last in its own buffers and encodes its draw list over the list before last, the parts' geometry and their faces with them, and
+/// each is what a build and an encoding made whole give.
+#[test]
+fn box_figures_build_and_encode_over_the_frame_before_last() {
+    use styk_eval::drawlist::encode_composed_shared;
+    let doc = styk_eval::from_value(&box_support::tree(box_support::BLANK_PNG), "boxes").unwrap();
+    let prepared = styk_eval::prepare(doc);
+    let assets = Assets::build(&prepared.doc);
+    let (mut built, mut encoded) = (BuildMemory::default(), EncodeMemory::default());
+    let mut held = Vec::new();
+    for step in 0..18 {
+        // Ticks 1 to 9 are between the two keys: the box figure moves and keeps its views.
+        let frame = prepared.evaluate((1 + step % 9) as f64);
+        let scene = geometry::build_remembering_shared(&prepared.doc, &frame, &mut built);
+        same_scene(&scene, &geometry::build_shapes(&prepared.doc, &frame, None), &format!("step {step}"));
+        assert_eq!(scene.objects[0].boxes.len(), 6, "step {step}: every part's geometry");
+        let (list, _) = encode_composed_shared(&prepared.doc, &assets, &scene, &Overrides::default(), &[], None, &mut encoded);
+        same_list(&list, &encode_composed(&prepared.doc, &assets, &scene, &Overrides::default(), &[], None), &format!("step {step}: draw list"));
+        assert!(list.prims.iter().any(|p| p.kind & styk_draw::F_FACE != 0));
+        held.push((scene, list));
+        if held.len() > 1 {
+            held.remove(0);
+        }
+    }
+    assert!(built.written_over() > 0 && built.recycled() > 0, "scenes were built over the one before last, in their objects' buffers");
+    assert!(encoded.written_over() > 0, "draw lists were encoded over the one before last");
+}

@@ -505,8 +505,18 @@ impl<'a> Ctx<'a> {
     fn box_faces(&self, out: &mut Out, it: &Item, fig: &Figure, a: &ImageAsset) {
         let (Some(boxes), Some(image)) = (fig.box_figure.as_deref(), a.image) else { return };
         let Some(e) = self.assets.image(image) else { return };
-        let Some((part, picture)) = crate::geometry::box_picture(fig, it) else { return };
         let position = boxes.position.get(it.index as usize).copied().unwrap_or(u32::MAX) as usize;
+        // The part as its object's geometry placed it; an item inside a movieclip (placed by the clip) works it out from itself.
+        let placed = (it.chain == crate::geometry::NO_CHAIN)
+            .then(|| self.scene.objects.get(it.slot as usize).and_then(|object| object.boxes.get(position).filter(|_| object.scale == it.scale && object.figure == fig.id)))
+            .flatten()
+            .filter(|placed| placed.picture.start == it.start && placed.view.pack() == it.faces.0);
+        let Some((part, picture)) = (match placed {
+            Some(placed) => fig.segments[it.index as usize].box_part.as_deref().map(|part| (part, placed.picture)),
+            None => crate::geometry::box_picture(fig, it),
+        }) else {
+            return;
+        };
         let ink = boxes.ink();
         // Texels of the texture to pixels of the picture as the atlas holds it (a picture drawn finer, or reduced to fit a page).
         let scale = [e.w as f64 / boxes.texture[0] as f64, e.h as f64 / boxes.texture[1] as f64];

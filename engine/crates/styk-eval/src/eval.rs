@@ -697,8 +697,14 @@ fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Op
     // A box figure tweens its parts' swings: each key's angles less the angles its parts have at rest in that key's views, so that a
     // part keyed in two views never sweeps through the difference of its two rest directions (docs/engine/boxes.md, "A swing").
     // The tweened swings are then laid on the rest angles of the view on show, the earlier key's (held).
+    // Keys seen in the same views as the one on show rest the same way: their swings tween as their angles do, so nothing is
+    // worked out (a walk in one view costs what any figure's tween costs).
+    fn views(x: &Object) -> (Option<&crate::boxes::Pose>, bool, bool) {
+        (x.box_pose.as_deref(), x.image_text_flags, x.scale.is_sign_negative())
+    }
+    let turning = fig.box_figure.is_some() && used.iter().flatten().any(|x| views(x) != views(o));
     let rest = |x: &Object| -> Option<Vec<f64>> {
-        fig.box_figure.as_ref().map(|_| {
+        turning.then(|| {
             let mut angles = vec![0.0; n];
             crate::boxes::rest_angles(fig, x.box_pose.as_deref(), x.scale, x.image_text_flags, &mut angles);
             angles
