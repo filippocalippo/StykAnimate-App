@@ -624,6 +624,7 @@ src/web-library.mjs	platform	-	stays	file, storage and network services
 src/web-offline.mjs	platform	-	stays	file, storage and network services
 src/web-support.js	ui	-	stays	
 src/yield-task.mjs	platform	-	stays	gives the browser its turn between slices of work (scheduler.yield, else a message)
+src/zip-reader.mjs	engine	styk-formats::container	js	bounded ZIP reading for Stick Nodes archives and game art
 src/zlib-sync.mjs	engine	styk-formats::container	partial	Rust: inflate of drawing tiles (PNG decoder); deflate still JS
 src/lazy-payload.mjs	ui	-	stays	the editor view's picture fields: a getter that asks the engine for the text on first read (styk_doc::payload names it), and the copies that keep it unread
 src/devtools/boundary.mjs	ui	-	stays	developer tools, developer launch only (docs/DEVTOOLS.md)
