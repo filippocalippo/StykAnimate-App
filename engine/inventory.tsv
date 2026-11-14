@@ -96,6 +96,13 @@ src/audio-timeline.mjs	ui	-	stays
 src/audio-worker.mjs	platform	styk-export::audio	js	Web Audio preview
 src/background-dialog.mjs	ui	-	stays	
 src/base64.mjs	engine	styk-formats::container	ported	Rust: styk-doc JSON base64
+src/blocks/app-context.mjs	ui	-	stays	Blocks interface: what it reaches of the app (docs/BLOCKS.md)
+src/blocks/blocks-settings.mjs	ui	-	stays	Blocks interface: Settings › Blocks (docs/BLOCKS.md)
+src/blocks/card-kinds.mjs	ui	-	stays	Blocks interface: what a Library card does, by kind (docs/BLOCKS.md)
+src/blocks/connection.mjs	ui	-	stays	Blocks interface: one game-art connection and its words (docs/BLOCKS.md)
+src/blocks/game-art-dialog.mjs	ui	-	stays	Blocks interface: the Connect game art dialog (docs/BLOCKS.md)
+src/blocks/library-list.mjs	ui	-	stays	Blocks interface: the Library source as data (docs/BLOCKS.md)
+src/blocks/library-source.mjs	ui	-	stays	Blocks interface: the Library's Blocks source (docs/BLOCKS.md)
 src/browser-recovery.mjs	platform	-	stays	file, storage and network services
 src/builder-aids.mjs	ui	-	stays	
 src/builder-appearance.mjs	engine	styk-edit	partial	Rust: pasting runs updateBuilderSegmentStyle (styk-edit/src/builder.rs); copying reads the figure on show (a view)
@@ -591,6 +598,7 @@ src/ui/ui-popover.mjs	ui	-	stays
 src/ui/ui-strings.mjs	ui	-	stays	
 src/ui/ui-toast.mjs	ui	-	stays	
 src/ui/ui-tooltip.mjs	ui	-	stays	
+src/ui/virtual-window.mjs	ui	-	stays	the rows of a long list that exist in the page
 src/update-ui.mjs	app	-	stays	support, updates
 src/user-action-error.mjs	ui	-	stays	
 src/user-library.mjs	ui	-	stays	

@@ -2846,6 +2846,381 @@
     ],
     "context": "localizedMarkup(this.$(\"background-library\"), `<option value=\"0\" data-i18n=\"backgroundDialog.white\">${messageHTML(\"backgroundDialog.white\", {})}</option>` +"
   },
+  "blocks.card.playerName": {
+    "locations": [
+      "src/blocks/library-list.mjs:19"
+    ],
+    "context": "Object.freeze({key: 'character/player-name', kind: 'character', id: 'player-name', card: true, nameKey: 'blocks.card.playerName', glyph: 'search', category: 'Ch"
+  },
+  "blocks.card.yourSkin": {
+    "locations": [
+      "src/blocks/library-list.mjs:18"
+    ],
+    "context": "Object.freeze({key: 'character/skin', kind: 'character', id: 'skin', card: true, nameKey: 'blocks.card.yourSkin', glyph: 'person', category: 'Characters'}),"
+  },
+  "blocks.cardLabel": {
+    "locations": [
+      "src/blocks/library-source.mjs:248"
+    ],
+    "context": "const label = interfaceText('blocks.cardLabel', {name, group});"
+  },
+  "blocks.category.characters": {
+    "locations": [
+      "src/blocks/library-source.mjs:33"
+    ],
+    "context": "const KIND_GROUP_KEYS = Object.freeze({ui: 'blocks.category.interface', mob: 'blocks.category.mobs', character: 'blocks.category.characters'});"
+  },
+  "blocks.category.interface": {
+    "locations": [
+      "src/blocks/library-source.mjs:33"
+    ],
+    "context": "const KIND_GROUP_KEYS = Object.freeze({ui: 'blocks.category.interface', mob: 'blocks.category.mobs', character: 'blocks.category.characters'});"
+  },
+  "blocks.category.mobs": {
+    "locations": [
+      "src/blocks/library-source.mjs:33"
+    ],
+    "context": "const KIND_GROUP_KEYS = Object.freeze({ui: 'blocks.category.interface', mob: 'blocks.category.mobs', character: 'blocks.category.characters'});"
+  },
+  "blocks.connect.chooseFile": {
+    "locations": [
+      "src/blocks/connection.mjs:55"
+    ],
+    "context": "export const WAY_LABELS = Object.freeze({'choose-file': 'blocks.connect.chooseFile', settings: 'blocks.connect.settings', retry: 'blocks.connect.tryAgain'});"
+  },
+  "blocks.connect.connect": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:91",
+      "src/blocks/game-art-dialog.mjs:115"
+    ],
+    "context": "{label: interfaceText('blocks.connect.connect'), labelKey: 'blocks.connect.connect', value: 'connect', variant: 'primary', id: 'blocks-connect-go'},"
+  },
+  "blocks.connect.consent": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:75"
+    ],
+    "context": "appendLocalized(consentRow, consent, element(doc, 'span', '', 'blocks.connect.consent'));"
+  },
+  "blocks.connect.done": {
+    "locations": [
+      "src/blocks/connection.mjs:118"
+    ],
+    "context": "const message = {message: interfaceText('blocks.connect.done', {label: pack.label}), messageKey: 'blocks.connect.done', messageParams: {label: pack.label}, tone"
+  },
+  "blocks.connect.download": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:70"
+    ],
+    "context": "const fetchGame = download ? option('download', 'blocks.connect.download', 'blocks.connect.downloadNote') : null;"
+  },
+  "blocks.connect.downloadNote": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:70"
+    ],
+    "context": "const fetchGame = download ? option('download', 'blocks.connect.download', 'blocks.connect.downloadNote') : null;"
+  },
+  "blocks.connect.installed": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:55",
+      "src/blocks/game-art-dialog.mjs:56"
+    ],
+    "context": "? option('installed', 'blocks.connect.installed', 'blocks.connect.installedVersion', {version: installed[0].version})"
+  },
+  "blocks.connect.installedMissing": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:56"
+    ],
+    "context": ": option('installed', 'blocks.connect.installed', status.can.installed ? 'blocks.connect.installedMissing' : 'blocks.connect.installedPick');"
+  },
+  "blocks.connect.installedPick": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:56"
+    ],
+    "context": ": option('installed', 'blocks.connect.installed', status.can.installed ? 'blocks.connect.installedMissing' : 'blocks.connect.installedPick');"
+  },
+  "blocks.connect.installedVersion": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:55"
+    ],
+    "context": "? option('installed', 'blocks.connect.installed', 'blocks.connect.installedVersion', {version: installed[0].version})"
+  },
+  "blocks.connect.pack": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:71"
+    ],
+    "context": "const pack = option('file', 'blocks.connect.pack', 'blocks.connect.packNote');"
+  },
+  "blocks.connect.packNote": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:71"
+    ],
+    "context": "const pack = option('file', 'blocks.connect.pack', 'blocks.connect.packNote');"
+  },
+  "blocks.connect.settings": {
+    "locations": [
+      "src/blocks/connection.mjs:55"
+    ],
+    "context": "export const WAY_LABELS = Object.freeze({'choose-file': 'blocks.connect.chooseFile', settings: 'blocks.connect.settings', retry: 'blocks.connect.tryAgain'});"
+  },
+  "blocks.connect.show": {
+    "locations": [
+      "src/blocks/connection.mjs:119"
+    ],
+    "context": "actions: show ? [{label: interfaceText('blocks.connect.show'), labelKey: 'blocks.connect.show', run: () => this.showLibrary()}] : []};"
+  },
+  "blocks.connect.sources": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:43"
+    ],
+    "context": "localizedAttribute(group, 'aria-label', 'blocks.connect.sources');"
+  },
+  "blocks.connect.task": {
+    "locations": [
+      "src/blocks/connection.mjs:71",
+      "src/blocks/connection.mjs:85"
+    ],
+    "context": "this.task.update({title: interfaceText('blocks.connect.task'), titleKey: 'blocks.connect.task', meta: interfaceText(this.state.words.key, this.state.words.param"
+  },
+  "blocks.connect.title": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:88"
+    ],
+    "context": "title: interfaceText('blocks.connect.title'), titleKey: 'blocks.connect.title', body,"
+  },
+  "blocks.connect.tryAgain": {
+    "locations": [
+      "src/blocks/connection.mjs:55"
+    ],
+    "context": "export const WAY_LABELS = Object.freeze({'choose-file': 'blocks.connect.chooseFile', settings: 'blocks.connect.settings', retry: 'blocks.connect.tryAgain'});"
+  },
+  "blocks.connect.version": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:61"
+    ],
+    "context": "localizedAttribute(select, 'aria-label', 'blocks.connect.version');"
+  },
+  "blocks.empty.connect": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:99",
+      "src/blocks/library-source.mjs:179"
+    ],
+    "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
+  },
+  "blocks.empty.line": {
+    "locations": [
+      "src/blocks/library-source.mjs:179"
+    ],
+    "context": "localizedMarkup(this.stateBox, `<span class=\"blocks-empty-art\" aria-hidden=\"true\">${icon('tiles')}</span><p class=\"ui-empty-text\">${messageHTML('blocks.empty.li"
+  },
+  "blocks.empty.skin": {
+    "locations": [
+      "src/blocks/library-source.mjs:178"
+    ],
+    "context": "const skin = cardKind('character').registered ? button('blocks.empty.skin', 'data-blocks-skin', 'ghost') : '';"
+  },
+  "blocks.gameArt": {
+    "locations": [
+      "src/blocks/library-source.mjs:182",
+      "src/blocks/library-source.mjs:364"
+    ],
+    "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.unreadable')}</h3><p class=\"ui-empty-text\">${reason}</p><div class=\"ui-empty-ac"
+  },
+  "blocks.listLabel": {
+    "locations": [
+      "src/blocks/library-source.mjs:53"
+    ],
+    "context": "localizedAttribute(this.grid, 'aria-label', 'blocks.listLabel');"
+  },
+  "blocks.noMatches": {
+    "locations": [
+      "src/blocks/library-source.mjs:184"
+    ],
+    "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.noMatches')}</h3><div class=\"ui-empty-actions\">${button('userLibrary.clearSearc"
+  },
+  "blocks.notOfficial": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:116",
+      "src/blocks/game-art-dialog.mjs:76",
+      "src/blocks/library-source.mjs:59",
+      "src/blocks/library-source.mjs:179"
+    ],
+    "context": "+ `<p class=\"blocks-fineprint blocks-settings-fineprint\" ${messageAttributes('blocks.notOfficial')}>${escapeHTML(interfaceText('blocks.notOfficial'))}</p>`;"
+  },
+  "blocks.origin.more": {
+    "locations": [
+      "src/blocks/library-source.mjs:220"
+    ],
+    "context": "if (packs.length > 1) localizedText(label, 'blocks.origin.more', {label: packs[0].label, count: packs.length - 1}); else label.textContent = packs[0].label;"
+  },
+  "blocks.progress.download": {
+    "locations": [
+      "src/blocks/connection.mjs:28"
+    ],
+    "context": "return total > 0 ? {key: 'blocks.progress.downloadOf', params: {done: number(done / MB), total: number(total / MB)}, fraction} : {key: 'blocks.progress.download"
+  },
+  "blocks.progress.downloadOf": {
+    "locations": [
+      "src/blocks/connection.mjs:28"
+    ],
+    "context": "return total > 0 ? {key: 'blocks.progress.downloadOf', params: {done: number(done / MB), total: number(total / MB)}, fraction} : {key: 'blocks.progress.download"
+  },
+  "blocks.settings.addPack": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:99"
+    ],
+    "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
+  },
+  "blocks.settings.browserStorage": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:102"
+    ],
+    "context": "const browser = status.platform === 'web' ? `<small class=\"styk-settings-hint\" ${messageAttributes('blocks.settings.browserStorage')}>${escapeHTML(interfaceText"
+  },
+  "blocks.settings.characters": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:115"
+    ],
+    "context": "+ settings.group(interfaceText('blocks.settings.characters'), turn)"
+  },
+  "blocks.settings.kind.pack": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:75"
+    ],
+    "context": "const key = pack.kind === 'game' ? `blocks.settings.kind.game.${['installed', 'download', 'file'].includes(pack.origin) ? pack.origin : 'file'}` : pack.kind ==="
+  },
+  "blocks.settings.kind.shapes": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:75"
+    ],
+    "context": "const key = pack.kind === 'game' ? `blocks.settings.kind.game.${['installed', 'download', 'file'].includes(pack.origin) ? pack.origin : 'file'}` : pack.kind ==="
+  },
+  "blocks.settings.move": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:87"
+    ],
+    "context": "const grip = several ? `<button type=\"button\" class=\"blocks-pack-grip\" data-blocks-grip=\"${escapeHTML(pack.id)}\" aria-label=\"${escapeHTML(interfaceText('blocks."
+  },
+  "blocks.settings.nothing": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:92"
+    ],
+    "context": ": `<div class=\"styk-settings-row\">${settings.text(interfaceText('blocks.settings.nothing'))}</div>`;"
+  },
+  "blocks.settings.order": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:103"
+    ],
+    "context": "const note = several ? `<small class=\"styk-settings-hint\" id=\"blocks-order-note\" ${messageAttributes('blocks.settings.order')}>${escapeHTML(interfaceText('block"
+  },
+  "blocks.settings.packs": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:114"
+    ],
+    "context": "return settings.group(interfaceText('blocks.settings.packs'), packsHTML(settings), 'blocks-settings-packs')"
+  },
+  "blocks.settings.packsLabel": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:91"
+    ],
+    "context": "? `<div class=\"blocks-packs\" role=\"list\" aria-label=\"${escapeHTML(interfaceText('blocks.settings.packsLabel'))}\">${rows}</div>`"
+  },
+  "blocks.settings.remove": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:88",
+      "src/blocks/blocks-settings.mjs:130"
+    ],
+    "context": "return `<div class=\"styk-settings-row blocks-pack\" role=\"listitem\" data-blocks-pack=\"${escapeHTML(pack.id)}\">${grip}<span class=\"styk-settings-text\"><span class"
+  },
+  "blocks.settings.removeBody": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:130"
+    ],
+    "context": "body: interfaceText('blocks.settings.removeBody'), bodyKey: 'blocks.settings.removeBody', confirmLabel: interfaceText('blocks.settings.remove'), confirmLabelKey"
+  },
+  "blocks.settings.removeName": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:88"
+    ],
+    "context": "return `<div class=\"styk-settings-row blocks-pack\" role=\"listitem\" data-blocks-pack=\"${escapeHTML(pack.id)}\">${grip}<span class=\"styk-settings-text\"><span class"
+  },
+  "blocks.settings.removeTitle": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:129"
+    ],
+    "context": "const yes = await confirm({...ui(), title: interfaceText('blocks.settings.removeTitle', {name: pack.label}), titleKey: 'blocks.settings.removeTitle', titleParam"
+  },
+  "blocks.settings.showInFolder": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:99"
+    ],
+    "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
+  },
+  "blocks.settings.storage": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:104"
+    ],
+    "context": "const storage = `<div class=\"styk-settings-row blocks-storage\"><span class=\"styk-settings-text\">${note}<small class=\"styk-settings-hint\" ${messageAttributes('bl"
+  },
+  "blocks.settings.turnStep": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:112"
+    ],
+    "context": "const turn = settings.select(interfaceText('blocks.settings.turnStep'), 'blocksTurnSteps',"
+  },
+  "blocks.settings.turnStepNote": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:113"
+    ],
+    "context": "TURN_STEPS.map(steps => [steps, interfaceText(`blocks.settings.turn${steps}`)]), interfaceText('blocks.settings.turnStepNote'));"
+  },
+  "blocks.settings.update": {
+    "locations": [
+      "src/blocks/blocks-settings.mjs:99"
+    ],
+    "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
+  },
+  "blocks.show.blocks": {
+    "locations": [
+      "src/blocks/library-source.mjs:28"
+    ],
+    "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
+  },
+  "blocks.show.characters": {
+    "locations": [
+      "src/blocks/library-source.mjs:28"
+    ],
+    "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
+  },
+  "blocks.show.interface": {
+    "locations": [
+      "src/blocks/library-source.mjs:28"
+    ],
+    "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
+  },
+  "blocks.show.items": {
+    "locations": [
+      "src/blocks/library-source.mjs:28"
+    ],
+    "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
+  },
+  "blocks.show.mobs": {
+    "locations": [
+      "src/blocks/library-source.mjs:28"
+    ],
+    "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
+  },
+  "blocks.source": {
+    "locations": [
+      "src/user-library.mjs:58"
+    ],
+    "context": "<div class=\"library-source ui-segmented\" data-size=\"sm\" data-fill role=\"group\" aria-label=\"Library source\" data-i18n-aria-label=\"userLibrary.librarySource\"><but"
+  },
+  "blocks.unreadable": {
+    "locations": [
+      "src/blocks/library-source.mjs:182"
+    ],
+    "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.unreadable')}</h3><p class=\"ui-empty-text\">${reason}</p><div class=\"ui-empty-ac"
+  },
   "builderConstruction.links": {
     "locations": [
       "src/builder-construction.mjs:78"
@@ -3248,197 +3623,197 @@
   },
   "builderOutliner.c": {
     "locations": [
-      "src/builder-outliner.mjs:285"
+      "src/builder-outliner.mjs:286"
     ],
     "context": "const badges = `${segment._stykRig?.connector ? `<b class=\"builder-badge\" title=\"Connector · sliding attachment joint\" data-i18n-title=\"builderOutliner.connecto"
   },
   "builderOutliner.circle": {
     "locations": [
-      "src/builder-outliner.mjs:43"
+      "src/builder-outliner.mjs:44"
     ],
     "context": "const KIND_LABEL = {line: 'builderOutliner.line', squareLine: 'builderOutliner.squareLine', circle: 'builderOutliner.circle', circleFill: 'builderOutliner.circl"
   },
   "builderOutliner.circleFill": {
     "locations": [
-      "src/builder-outliner.mjs:43"
+      "src/builder-outliner.mjs:44"
     ],
     "context": "const KIND_LABEL = {line: 'builderOutliner.line', squareLine: 'builderOutliner.squareLine', circle: 'builderOutliner.circle', circleFill: 'builderOutliner.circl"
   },
   "builderOutliner.circleOutline": {
     "locations": [
-      "src/builder-outliner.mjs:43"
+      "src/builder-outliner.mjs:44"
     ],
     "context": "const KIND_LABEL = {line: 'builderOutliner.line', squareLine: 'builderOutliner.squareLine', circle: 'builderOutliner.circle', circleFill: 'builderOutliner.circl"
   },
   "builderOutliner.connectorSlidingAttachmentJoint": {
     "locations": [
-      "src/builder-outliner.mjs:285"
+      "src/builder-outliner.mjs:286"
     ],
     "context": "const badges = `${segment._stykRig?.connector ? `<b class=\"builder-badge\" title=\"Connector · sliding attachment joint\" data-i18n-title=\"builderOutliner.connecto"
   },
   "builderOutliner.f": {
     "locations": [
-      "src/builder-outliner.mjs:285"
+      "src/builder-outliner.mjs:286"
     ],
     "context": "const badges = `${segment._stykRig?.connector ? `<b class=\"builder-badge\" title=\"Connector · sliding attachment joint\" data-i18n-title=\"builderOutliner.connecto"
   },
   "builderOutliner.figureHierarchy": {
     "locations": [
-      "src/builder-outliner.mjs:81"
+      "src/builder-outliner.mjs:82"
     ],
     "context": "<div class=\"builder-tree\" role=\"tree\" aria-multiselectable=\"true\" aria-label=\"Figure hierarchy\" tabindex=\"0\" data-i18n-aria-label=\"builderOutliner.figureHierarc"
   },
   "builderOutliner.figureName": {
     "locations": [
-      "src/builder-outliner.mjs:78",
-      "src/builder-outliner.mjs:234"
+      "src/builder-outliner.mjs:79",
+      "src/builder-outliner.mjs:235"
     ],
     "context": "<input class=\"builder-name\" aria-label=\"Figure name\" spellcheck=\"false\" maxlength=\"255\" data-i18n-aria-label=\"builderOutliner.figureName\">"
   },
   "builderOutliner.fill": {
     "locations": [
-      "src/builder-outliner.mjs:281"
+      "src/builder-outliner.mjs:282"
     ],
     "context": "<span class=\"builder-row-label\" ${messageAttributes(\"builderOutliner.fill\", {value: polygon?.polyfill_id ?? entry.index + 1})}>Fill ${esc(polygon?.polyfill_id ?"
   },
   "builderOutliner.fit": {
     "locations": [
-      "src/builder-outliner.mjs:85"
+      "src/builder-outliner.mjs:86"
     ],
     "context": "<button data-action=\"zoom-selection\" title=\"Fit figure · Shift 2\" aria-label=\"Fit figure\" data-strip-action=\"1\" data-i18n-title=\"builderOutliner.fitFigureShift2"
   },
   "builderOutliner.fitFigure": {
     "locations": [
-      "src/builder-outliner.mjs:85"
+      "src/builder-outliner.mjs:86"
     ],
     "context": "<button data-action=\"zoom-selection\" title=\"Fit figure · Shift 2\" aria-label=\"Fit figure\" data-strip-action=\"1\" data-i18n-title=\"builderOutliner.fitFigureShift2"
   },
   "builderOutliner.fitFigureShift2": {
     "locations": [
-      "src/builder-outliner.mjs:85"
+      "src/builder-outliner.mjs:86"
     ],
     "context": "<button data-action=\"zoom-selection\" title=\"Fit figure · Shift 2\" aria-label=\"Fit figure\" data-strip-action=\"1\" data-i18n-title=\"builderOutliner.fitFigureShift2"
   },
   "builderOutliner.hidden": {
     "locations": [
-      "src/builder-outliner.mjs:285"
+      "src/builder-outliner.mjs:286"
     ],
     "context": "const badges = `${segment._stykRig?.connector ? `<b class=\"builder-badge\" title=\"Connector · sliding attachment joint\" data-i18n-title=\"builderOutliner.connecto"
   },
   "builderOutliner.image": {
     "locations": [
-      "src/builder-outliner.mjs:43",
+      "src/builder-outliner.mjs:44",
       "src/inspector-view.mjs:483"
     ],
     "context": "const KIND_LABEL = {line: 'builderOutliner.line', squareLine: 'builderOutliner.squareLine', circle: 'builderOutliner.circle', circleFill: 'builderOutliner.circl"
   },
   "builderOutliner.line": {
     "locations": [
-      "src/builder-outliner.mjs:43"
+      "src/builder-outliner.mjs:44"
     ],
     "context": "const KIND_LABEL = {line: 'builderOutliner.line', squareLine: 'builderOutliner.squareLine', circle: 'builderOutliner.circle', circleFill: 'builderOutliner.circl"
   },
   "builderOutliner.newFigure": {
     "locations": [
-      "src/builder-outliner.mjs:234"
+      "src/builder-outliner.mjs:235"
     ],
     "context": "localizedAttribute(this.nameInput, \"placeholder\", (session?.mode === 'create' ? \"builderOutliner.newFigure\" : \"builderOutliner.figureName\"), (session?.mode === "
   },
   "builderOutliner.noInstanceInThisFrame": {
     "locations": [
-      "src/builder-outliner.mjs:229"
+      "src/builder-outliner.mjs:230"
     ],
     "context": "localizedText(empty, (session?.mode === 'create' ? \"builderOutliner.pickLineOrCircleInTheToolBar\" : \"builderOutliner.noInstanceInThisFrame\"), (session?.mode ==="
   },
   "builderOutliner.partNumber": {
     "locations": [
       "src/background-dialog.mjs:157",
-      "src/builder-outliner.mjs:51"
+      "src/builder-outliner.mjs:52"
     ],
     "context": "`<option value=\"${bg.background_id}\" ${bg.name?'':messageAttributes('builderOutliner.partNumber',{kind:{messageKey:'backgroundDialog.background'},id:bg.backgrou"
   },
   "builderOutliner.pickLineOrCircleInTheToolBar": {
     "locations": [
-      "src/builder-outliner.mjs:229"
+      "src/builder-outliner.mjs:230"
     ],
     "context": "localizedText(empty, (session?.mode === 'create' ? \"builderOutliner.pickLineOrCircleInTheToolBar\" : \"builderOutliner.noInstanceInThisFrame\"), (session?.mode ==="
   },
   "builderOutliner.polygons": {
     "locations": [
-      "src/builder-outliner.mjs:209"
+      "src/builder-outliner.mjs:210"
     ],
     "context": "rows.push({kind: 'header', label: interfaceText(\"builderOutliner.polygons\"), labelKey: \"builderOutliner.polygons\", count: fills.length});"
   },
   "builderOutliner.s": {
     "locations": [
-      "src/builder-outliner.mjs:285"
+      "src/builder-outliner.mjs:286"
     ],
     "context": "const badges = `${segment._stykRig?.connector ? `<b class=\"builder-badge\" title=\"Connector · sliding attachment joint\" data-i18n-title=\"builderOutliner.connecto"
   },
   "builderOutliner.segment": {
     "locations": [
-      "src/builder-outliner.mjs:51"
+      "src/builder-outliner.mjs:52"
     ],
     "context": "export const partNameMessage = segment => segment.name || {messageKey:'builderOutliner.partNumber',messageParams:{kind:{messageKey:KIND_LABEL[segmentKind(segmen"
   },
   "builderOutliner.showAnimationTimeline": {
     "locations": [
-      "src/builder-outliner.mjs:84"
+      "src/builder-outliner.mjs:85"
     ],
     "context": "<button id=\"builder-timeline-toggle\" aria-expanded=\"false\" aria-controls=\"animation-timeline\" title=\"Show animation timeline\" data-strip-action=\"2\" data-i18n-ti"
   },
   "builderOutliner.smartSnapping": {
     "locations": [
-      "src/builder-outliner.mjs:83",
+      "src/builder-outliner.mjs:84",
       "src/ui/command-catalog.mjs:259"
     ],
     "context": "<button id=\"builder-snap\" aria-pressed=\"true\" aria-label=\"Smart snapping\" title=\"Smart snapping · Alt to bypass\" data-strip-action=\"3\" data-i18n-aria-label=\"bui"
   },
   "builderOutliner.smartSnappingAltToBypass": {
     "locations": [
-      "src/builder-outliner.mjs:83"
+      "src/builder-outliner.mjs:84"
     ],
     "context": "<button id=\"builder-snap\" aria-pressed=\"true\" aria-label=\"Smart snapping\" title=\"Smart snapping · Alt to bypass\" data-strip-action=\"3\" data-i18n-aria-label=\"bui"
   },
   "builderOutliner.smartStretchDriver": {
     "locations": [
-      "src/builder-outliner.mjs:285"
+      "src/builder-outliner.mjs:286"
     ],
     "context": "const badges = `${segment._stykRig?.connector ? `<b class=\"builder-badge\" title=\"Connector · sliding attachment joint\" data-i18n-title=\"builderOutliner.connecto"
   },
   "builderOutliner.snap": {
     "locations": [
-      "src/builder-outliner.mjs:83"
+      "src/builder-outliner.mjs:84"
     ],
     "context": "<button id=\"builder-snap\" aria-pressed=\"true\" aria-label=\"Smart snapping\" title=\"Smart snapping · Alt to bypass\" data-strip-action=\"3\" data-i18n-aria-label=\"bui"
   },
   "builderOutliner.squareLine": {
     "locations": [
-      "src/builder-outliner.mjs:43"
+      "src/builder-outliner.mjs:44"
     ],
     "context": "const KIND_LABEL = {line: 'builderOutliner.line', squareLine: 'builderOutliner.squareLine', circle: 'builderOutliner.circle', circleFill: 'builderOutliner.circl"
   },
   "builderOutliner.staticJoint": {
     "locations": [
-      "src/builder-outliner.mjs:285"
+      "src/builder-outliner.mjs:286"
     ],
     "context": "const badges = `${segment._stykRig?.connector ? `<b class=\"builder-badge\" title=\"Connector · sliding attachment joint\" data-i18n-title=\"builderOutliner.connecto"
   },
   "builderOutliner.stretchFollower": {
     "locations": [
-      "src/builder-outliner.mjs:285"
+      "src/builder-outliner.mjs:286"
     ],
     "context": "const badges = `${segment._stykRig?.connector ? `<b class=\"builder-badge\" title=\"Connector · sliding attachment joint\" data-i18n-title=\"builderOutliner.connecto"
   },
   "builderOutliner.text": {
     "locations": [
-      "src/builder-outliner.mjs:43"
+      "src/builder-outliner.mjs:44"
     ],
     "context": "const KIND_LABEL = {line: 'builderOutliner.line', squareLine: 'builderOutliner.squareLine', circle: 'builderOutliner.circle', circleFill: 'builderOutliner.circl"
   },
   "builderOutliner.timeline": {
     "locations": [
-      "src/builder-outliner.mjs:84"
+      "src/builder-outliner.mjs:85"
     ],
     "context": "<button id=\"builder-timeline-toggle\" aria-expanded=\"false\" aria-controls=\"animation-timeline\" title=\"Show animation timeline\" data-strip-action=\"2\" data-i18n-ti"
   },
@@ -7196,6 +7571,8 @@
       "src/app-dialogs.mjs:148",
       "src/app-dialogs.mjs:327",
       "src/app.mjs:5764",
+      "src/blocks/blocks-settings.mjs:96",
+      "src/blocks/game-art-dialog.mjs:90",
       "src/builder-surface-ui.mjs:23",
       "src/color-picker.mjs:155",
       "src/color-picker.mjs:157",
@@ -7209,9 +7586,9 @@
       "src/ui/ui-dialog.mjs:299",
       "src/ui/ui-dialog.mjs:340",
       "src/ui/ui-toast.mjs:441",
-      "src/user-library.mjs:596",
-      "src/user-library.mjs:608",
-      "src/user-library.mjs:634"
+      "src/user-library.mjs:609",
+      "src/user-library.mjs:621",
+      "src/user-library.mjs:647"
     ],
     "context": "{ label: kitText(t, \"common.cancel\"), labelKey: \"common.cancel\", labelParams: {}, cancel: true, id: \"keep-editing\", variant: \"ghost\" },"
   },
@@ -7262,7 +7639,7 @@
       "src/touch/timeline-scrubber.mjs:55",
       "src/ui/command-catalog.mjs:110",
       "src/ui/quick-actions.mjs:93",
-      "src/user-library.mjs:130",
+      "src/user-library.mjs:134",
       "src/vfx-clip-inspector.mjs:128"
     ],
     "context": "item(t('common.duplicate'), 'duplicate'), item(t('common.delete'), 'delete'),"
@@ -7374,7 +7751,7 @@
   "common.rename": {
     "locations": [
       "src/background-dialog.mjs:62",
-      "src/user-library.mjs:475"
+      "src/user-library.mjs:482"
     ],
     "context": "<div class=\"text-options\"><label>${messageHTML(\"common.name\", {})}<input id=\"background-name\" maxlength=\"160\" aria-label=\"Background name\" data-i18n-aria-label="
   },
@@ -7420,7 +7797,7 @@
   "common.search": {
     "locations": [
       "src/support-center.mjs:577",
-      "src/user-library.mjs:56"
+      "src/user-library.mjs:59"
     ],
     "context": "localizedMarkup(form, `<div class=\"sc-search\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"m20 20-4.4-4.4\"/></svg><inpu"
   },
@@ -7442,7 +7819,7 @@
   },
   "counts.assets": {
     "locations": [
-      "src/user-library.mjs:233"
+      "src/user-library.mjs:238"
     ],
     "context": "localizedText(this.container.querySelector('.library-count'), pub ? 'counts.assets' : 'counts.items', {count});"
   },
@@ -7488,7 +7865,7 @@
   },
   "counts.items": {
     "locations": [
-      "src/user-library.mjs:233"
+      "src/user-library.mjs:238"
     ],
     "context": "localizedText(this.container.querySelector('.library-count'), pub ? 'counts.assets' : 'counts.items', {count});"
   },
@@ -7500,7 +7877,7 @@
   },
   "counts.parts": {
     "locations": [
-      "src/builder-outliner.mjs:231",
+      "src/builder-outliner.mjs:232",
       "src/inspector-view.mjs:471"
     ],
     "context": "figure ? interfaceText('counts.parts', {count: figure.segments.length}) : '';"
@@ -15097,9 +15474,9 @@
   },
   "errors.libraryDrag.invalidLibraryAsset": {
     "locations": [
-      "src/library-drag.mjs:22",
       "src/library-drag.mjs:23",
-      "src/library-drag.mjs:24"
+      "src/library-drag.mjs:24",
+      "src/library-drag.mjs:25"
     ],
     "context": "if (!text || text.length > 8192) throw messageError(new Error(''), \"errors.libraryDrag.invalidLibraryAsset\", {});"
   },
@@ -17072,19 +17449,19 @@
   },
   "errors.userLibrary.theDocumentOrInsertionFrameChangedInsertThe": {
     "locations": [
-      "src/user-library.mjs:573"
+      "src/user-library.mjs:586"
     ],
     "context": "if (this.editor.report !== report || this.editor.tick !== tick || this.editor.activeLayerId !== layer) throw messageError(new Error(''), \"errors.userLibrary.the"
   },
   "errors.userLibrary.theSelectionChangedBeforeSavingToTheLibrary": {
     "locations": [
-      "src/user-library.mjs:532"
+      "src/user-library.mjs:543"
     ],
     "context": "const revision=this.editor.revision;await drawingBarrier(this.editor.report);if(revision!==this.editor.revision)throw messageError(new Error(''), \"errors.userLi"
   },
   "errors.userLibrary.unlockTheDestinationLayerBeforeInsertingAnAsset": {
     "locations": [
-      "src/user-library.mjs:576"
+      "src/user-library.mjs:589"
     ],
     "context": "if (this.editor.getLayer(layer)?.locked) throw messageError(new Error(''), \"errors.userLibrary.unlockTheDestinationLayerBeforeInsertingAnAsset\", {});"
   },
@@ -23762,26 +24139,26 @@
   },
   "libraryDrag.addToScene": {
     "locations": [
-      "src/library-drag.mjs:50"
+      "src/library-drag.mjs:51"
     ],
     "context": "localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderOrCanv"
   },
   "libraryDrag.dropOnAFolder": {
     "locations": [
-      "src/library-drag.mjs:99"
+      "src/library-drag.mjs:100"
     ],
     "context": "const hint = doc.createElement('small'); localizedText(hint, (drag.asset.kind === 'folder' ? \"libraryDrag.dropOnAFolder\" : \"libraryDrag.dropOnAFolderOrCanvas\"),"
   },
   "libraryDrag.dropOnAFolderOrCanvas": {
     "locations": [
-      "src/library-drag.mjs:50",
-      "src/library-drag.mjs:99"
+      "src/library-drag.mjs:51",
+      "src/library-drag.mjs:100"
     ],
     "context": "localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderOrCanv"
   },
   "libraryDrag.moveToName": {
     "locations": [
-      "src/library-drag.mjs:50"
+      "src/library-drag.mjs:51"
     ],
     "context": "localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderOrCanv"
   },
@@ -26564,625 +26941,625 @@
   },
   "settings.advancedDescription": {
     "locations": [
-      "src/settings.mjs:619"
+      "src/settings.mjs:629"
     ],
     "context": "[\"advanced\", this.t(\"timeline.advanced\"), this.t(\"settings.advancedDescription\")],"
   },
   "settings.altDragFigureRoot": {
     "locations": [
-      "src/settings.mjs:643"
+      "src/settings.mjs:653"
     ],
     "context": "this.select(say('settings.altDragFigureRoot'), 'altDragDuplicate', [messageTuple(['instance', interfaceText(\"settings.linkedInstance\")], {1: {key: \"settings.lin"
   },
   "settings.appearance": {
     "locations": [
-      "src/settings.mjs:628"
+      "src/settings.mjs:638"
     ],
     "context": "return this.group(this.t(\"settings.appearance\"), themes + language + coverage + this.scaleControl())"
   },
   "settings.autosaveInterval": {
     "locations": [
-      "src/settings.mjs:668"
+      "src/settings.mjs:678"
     ],
     "context": "+ this.group(say(\"settings.recovery\"), this.select(say(\"settings.autosaveInterval\"), 'autosaveSeconds', autosave, say(\"settings.autosaveNote\")));"
   },
   "settings.autosaveNote": {
     "locations": [
-      "src/settings.mjs:668"
+      "src/settings.mjs:678"
     ],
     "context": "+ this.group(say(\"settings.recovery\"), this.select(say(\"settings.autosaveInterval\"), 'autosaveSeconds', autosave, say(\"settings.autosaveNote\")));"
   },
   "settings.autosaveOff": {
     "locations": [
-      "src/settings.mjs:661"
+      "src/settings.mjs:671"
     ],
     "context": "const autosave = [messageTuple([0, say(\"settings.autosaveOff\")], {1: {key: \"settings.autosaveOff\", params: {}}}), ...presets.slice(1, -1).map(seconds => message"
   },
   "settings.autoScale": {
     "locations": [
-      "src/settings.mjs:580"
+      "src/settings.mjs:590"
     ],
     "context": "return `<div class=\"styk-settings-row styk-settings-scale\"><span class=\"styk-settings-text\"><label class=\"styk-settings-label\" for=\"styk-ui-scale\" ${messageAttr"
   },
   "settings.autoScaleNote": {
     "locations": [
-      "src/settings.mjs:567",
-      "src/settings.mjs:578"
+      "src/settings.mjs:577",
+      "src/settings.mjs:588"
     ],
     "context": "if (note) { note.hidden = !auto; note.textContent = this.t('settings.autoScaleNote').replace('{scale}', `${autoUIScale()}%`); }"
   },
   "settings.autoSize": {
     "locations": [
-      "src/settings.mjs:647"
+      "src/settings.mjs:657"
     ],
     "context": "+ this.checkbox(say(\"settings.autoSize\"), 'autoSizeHandles')"
   },
   "settings.boxBounds": {
     "locations": [
-      "src/settings.mjs:640"
+      "src/settings.mjs:650"
     ],
     "context": "+ this.select(say(\"settings.boxSelection\"), 'marqueeSelection', [messageTuple(['bounds', say(\"settings.boxBounds\")], {1: {key: \"settings.boxBounds\", params: {}}"
   },
   "settings.boxOrigins": {
     "locations": [
-      "src/settings.mjs:640"
+      "src/settings.mjs:650"
     ],
     "context": "+ this.select(say(\"settings.boxSelection\"), 'marqueeSelection', [messageTuple(['bounds', say(\"settings.boxBounds\")], {1: {key: \"settings.boxBounds\", params: {}}"
   },
   "settings.boxSelection": {
     "locations": [
-      "src/settings.mjs:640"
+      "src/settings.mjs:650"
     ],
     "context": "+ this.select(say(\"settings.boxSelection\"), 'marqueeSelection', [messageTuple(['bounds', say(\"settings.boxBounds\")], {1: {key: \"settings.boxBounds\", params: {}}"
   },
   "settings.browserScale": {
     "locations": [
-      "src/settings.mjs:579"
+      "src/settings.mjs:589"
     ],
     "context": ": `<small class=\"styk-settings-hint\" ${messageAttributes('settings.browserScale', {})}>${escape(this.t('settings.browserScale'))}</small>`;"
   },
   "settings.builder": {
     "locations": [
-      "src/settings.mjs:653"
+      "src/settings.mjs:663"
     ],
     "context": "+ this.group(say(\"settings.builder\"),"
   },
   "settings.chooseWhetherPastedFiguresKeepTheirCopiedDepth": {
     "locations": [
-      "src/settings.mjs:641"
+      "src/settings.mjs:651"
     ],
     "context": "+ this.group(interfaceText(\"settings.pasting\"), this.select(interfaceText(\"settings.pastedFigureDepth\"), 'pasteDepth', [messageTuple(['same', interfaceText(\"set"
   },
   "settings.close": {
     "locations": [
-      "src/settings.mjs:311",
-      "src/settings.mjs:448"
+      "src/settings.mjs:319",
+      "src/settings.mjs:458"
     ],
     "context": "localizedMarkup(this.dialog, `<header class=\"styk-settings-head\"><img class=\"styk-settings-mark\" src=\"${SYMBOL_URL}\" alt=\"\"><h2 ${messageAttributes(\"settings.ti"
   },
   "settings.construction": {
     "locations": [
-      "src/settings.mjs:656"
+      "src/settings.mjs:666"
     ],
     "context": "+ this.checkbox(say(\"settings.construction\"), 'useBuilderCanvasColor')"
   },
   "settings.constructionColor": {
     "locations": [
-      "src/settings.mjs:657"
+      "src/settings.mjs:667"
     ],
     "context": "+ `<label class=\"styk-settings-row\">${this.text(say(\"settings.constructionColorShort\"))}<span class=\"styk-settings-color\"><input type=\"color\" data-setting=\"buil"
   },
   "settings.constructionColorShort": {
     "locations": [
-      "src/settings.mjs:657"
+      "src/settings.mjs:667"
     ],
     "context": "+ `<label class=\"styk-settings-row\">${this.text(say(\"settings.constructionColorShort\"))}<span class=\"styk-settings-color\"><input type=\"color\" data-setting=\"buil"
   },
   "settings.customScale": {
     "locations": [
-      "src/settings.mjs:580"
+      "src/settings.mjs:590"
     ],
     "context": "return `<div class=\"styk-settings-row styk-settings-scale\"><span class=\"styk-settings-text\"><label class=\"styk-settings-label\" for=\"styk-ui-scale\" ${messageAttr"
   },
   "settings.donate": {
     "locations": [
-      "src/settings.mjs:332",
-      "src/settings.mjs:333",
-      "src/settings.mjs:455",
-      "src/settings.mjs:456"
+      "src/settings.mjs:341",
+      "src/settings.mjs:342",
+      "src/settings.mjs:465",
+      "src/settings.mjs:466"
     ],
     "context": "localizedMarkup(button, `<span class=\"styk-settings-donate-badge\">${icon('heart')}</span><span class=\"styk-settings-donate-text\"><strong ${messageAttributes('se"
   },
   "settings.donateNote": {
     "locations": [
-      "src/settings.mjs:332",
-      "src/settings.mjs:457"
+      "src/settings.mjs:341",
+      "src/settings.mjs:467"
     ],
     "context": "localizedMarkup(button, `<span class=\"styk-settings-donate-badge\">${icon('heart')}</span><span class=\"styk-settings-donate-text\"><strong ${messageAttributes('se"
   },
   "settings.duplication": {
     "locations": [
-      "src/settings.mjs:642"
+      "src/settings.mjs:652"
     ],
     "context": "+ this.group(interfaceText(\"settings.duplication\"),"
   },
   "settings.editorLabel": {
     "locations": [
-      "src/settings.mjs:310",
-      "src/settings.mjs:446"
+      "src/settings.mjs:318",
+      "src/settings.mjs:456"
     ],
     "context": "localizedAttribute(this.dialog, \"aria-label\", \"settings.editorLabel\", {});"
   },
   "settings.feedback.myReports": {
     "locations": [
-      "src/settings.mjs:685"
+      "src/settings.mjs:696"
     ],
     "context": "+ `<div class=\"styk-settings-card settings-feedback-private\"><span class=\"settings-feedback-lock\">${icon('lock')}</span>${this.text(say(\"settings.feedback.priva"
   },
   "settings.feedback.private": {
     "locations": [
-      "src/settings.mjs:685"
+      "src/settings.mjs:696"
     ],
     "context": "+ `<div class=\"styk-settings-card settings-feedback-private\"><span class=\"settings-feedback-lock\">${icon('lock')}</span>${this.text(say(\"settings.feedback.priva"
   },
   "settings.feedback.privateNote": {
     "locations": [
-      "src/settings.mjs:685"
+      "src/settings.mjs:696"
     ],
     "context": "+ `<div class=\"styk-settings-card settings-feedback-private\"><span class=\"settings-feedback-lock\">${icon('lock')}</span>${this.text(say(\"settings.feedback.priva"
   },
   "settings.feedback.start": {
     "locations": [
-      "src/settings.mjs:684"
+      "src/settings.mjs:695"
     ],
     "context": "].map(([category, symbol, tint]) => `<button type=\"button\" class=\"settings-feedback-tile\" data-settings-feedback=\"${category}\" data-tint=\"${tint}\"><span class=\""
   },
   "settings.fingerDraw": {
     "locations": [
-      "src/settings.mjs:627"
+      "src/settings.mjs:637"
     ],
     "context": "+ this.select(say(\"settings.fingerDraw\"), 'fingerDraw', [messageTuple(['auto', say(\"settings.fingerDrawAuto\")], {1: {key: \"settings.fingerDrawAuto\", params: {}}"
   },
   "settings.fingerDrawAlways": {
     "locations": [
-      "src/settings.mjs:627"
+      "src/settings.mjs:637"
     ],
     "context": "+ this.select(say(\"settings.fingerDraw\"), 'fingerDraw', [messageTuple(['auto', say(\"settings.fingerDrawAuto\")], {1: {key: \"settings.fingerDrawAuto\", params: {}}"
   },
   "settings.fingerDrawAuto": {
     "locations": [
-      "src/settings.mjs:627"
+      "src/settings.mjs:637"
     ],
     "context": "+ this.select(say(\"settings.fingerDraw\"), 'fingerDraw', [messageTuple(['auto', say(\"settings.fingerDrawAuto\")], {1: {key: \"settings.fingerDrawAuto\", params: {}}"
   },
   "settings.fingerDrawNever": {
     "locations": [
-      "src/settings.mjs:627"
+      "src/settings.mjs:637"
     ],
     "context": "+ this.select(say(\"settings.fingerDraw\"), 'fingerDraw', [messageTuple(['auto', say(\"settings.fingerDrawAuto\")], {1: {key: \"settings.fingerDrawAuto\", params: {}}"
   },
   "settings.fingerDrawNote": {
     "locations": [
-      "src/settings.mjs:627"
+      "src/settings.mjs:637"
     ],
     "context": "+ this.select(say(\"settings.fingerDraw\"), 'fingerDraw', [messageTuple(['auto', say(\"settings.fingerDrawAuto\")], {1: {key: \"settings.fingerDrawAuto\", params: {}}"
   },
   "settings.fitView": {
     "locations": [
-      "src/settings.mjs:667"
+      "src/settings.mjs:677"
     ],
     "context": "+ this.checkbox(say(\"settings.fitView\"), 'fitViewOnPlayback', say(\"settings.fitViewNote\")))"
   },
   "settings.fitViewNote": {
     "locations": [
-      "src/settings.mjs:667"
+      "src/settings.mjs:677"
     ],
     "context": "+ this.checkbox(say(\"settings.fitView\"), 'fitViewOnPlayback', say(\"settings.fitViewNote\")))"
   },
   "settings.gestures": {
     "locations": [
-      "src/settings.mjs:671"
+      "src/settings.mjs:681"
     ],
     "context": "return this.hotkeySettings.html() + this.group(say(\"settings.gestures\"), `<dl class=\"styk-settings-gestures\">${["
   },
   "settings.handlePreview": {
     "locations": [
-      "src/settings.mjs:636"
+      "src/settings.mjs:646"
     ],
     "context": "const handleSize = `<div class=\"styk-settings-row styk-settings-block\"><span class=\"styk-settings-handle-head\">${this.text(say(\"settings.handleRadius\"))}<span c"
   },
   "settings.handleRadius": {
     "locations": [
-      "src/settings.mjs:636"
+      "src/settings.mjs:646"
     ],
     "context": "const handleSize = `<div class=\"styk-settings-row styk-settings-block\"><span class=\"styk-settings-handle-head\">${this.text(say(\"settings.handleRadius\"))}<span c"
   },
   "settings.highlightSegment": {
     "locations": [
-      "src/settings.mjs:655"
+      "src/settings.mjs:665"
     ],
     "context": "+ this.checkbox(say(\"settings.highlightSegment\"), 'builderHighlightSegment')"
   },
   "settings.independentCopy": {
     "locations": [
-      "src/settings.mjs:643"
+      "src/settings.mjs:653"
     ],
     "context": "this.select(say('settings.altDragFigureRoot'), 'altDragDuplicate', [messageTuple(['instance', interfaceText(\"settings.linkedInstance\")], {1: {key: \"settings.lin"
   },
   "settings.inFront": {
     "locations": [
-      "src/settings.mjs:641"
+      "src/settings.mjs:651"
     ],
     "context": "+ this.group(interfaceText(\"settings.pasting\"), this.select(interfaceText(\"settings.pastedFigureDepth\"), 'pasteDepth', [messageTuple(['same', interfaceText(\"set"
   },
   "settings.jointHandles": {
     "locations": [
-      "src/settings.mjs:644"
+      "src/settings.mjs:654"
     ],
     "context": "+ this.group(say(\"settings.jointHandles\"),"
   },
   "settings.keyframes": {
     "locations": [
-      "src/settings.mjs:663"
+      "src/settings.mjs:673"
     ],
     "context": "return this.group(say(\"settings.keyframes\"), this.checkbox(say(\"settings.replaceOnDrop\"), 'replaceKeyframesOnDrop', say(\"settings.replaceOnDropNote\")))"
   },
   "settings.language": {
     "locations": [
-      "src/settings.mjs:616"
+      "src/settings.mjs:626"
     ],
     "context": "const language = this.select(this.t('settings.language'), 'locale', SUPPORTED_LOCALES.map(locale => [locale.id, locale.nativeName]));"
   },
   "settings.linkedInstance": {
     "locations": [
-      "src/settings.mjs:643"
+      "src/settings.mjs:653"
     ],
     "context": "this.select(say('settings.altDragFigureRoot'), 'altDragDuplicate', [messageTuple(['instance', interfaceText(\"settings.linkedInstance\")], {1: {key: \"settings.lin"
   },
   "settings.linkedInstancesShareFigureEditsMadeInBuild": {
     "locations": [
-      "src/settings.mjs:643"
+      "src/settings.mjs:653"
     ],
     "context": "this.select(say('settings.altDragFigureRoot'), 'altDragDuplicate', [messageTuple(['instance', interfaceText(\"settings.linkedInstance\")], {1: {key: \"settings.lin"
   },
   "settings.loop": {
     "locations": [
-      "src/settings.mjs:666"
+      "src/settings.mjs:676"
     ],
     "context": "+ this.checkbox(say(\"settings.loop\"), 'loopPlayback')"
   },
   "settings.message0pxSolidTransparent": {
     "locations": [
-      "src/settings.mjs:636",
-      "src/settings.mjs:752"
+      "src/settings.mjs:646",
+      "src/settings.mjs:763"
     ],
     "context": "const handleSize = `<div class=\"styk-settings-row styk-settings-block\"><span class=\"styk-settings-handle-head\">${this.text(say(\"settings.handleRadius\"))}<span c"
   },
   "settings.message1pxSolid000": {
     "locations": [
-      "src/settings.mjs:636",
-      "src/settings.mjs:752"
+      "src/settings.mjs:646",
+      "src/settings.mjs:763"
     ],
     "context": "const handleSize = `<div class=\"styk-settings-row styk-settings-block\"><span class=\"styk-settings-handle-head\">${this.text(say(\"settings.handleRadius\"))}<span c"
   },
   "settings.minute": {
     "locations": [
-      "src/settings.mjs:661"
+      "src/settings.mjs:671"
     ],
     "context": "const autosave = [messageTuple([0, say(\"settings.autosaveOff\")], {1: {key: \"settings.autosaveOff\", params: {}}}), ...presets.slice(1, -1).map(seconds => message"
   },
   "settings.motionPaths": {
     "locations": [
-      "src/settings.mjs:652"
+      "src/settings.mjs:662"
     ],
     "context": "+ this.checkbox(say(\"settings.motionPaths\"), 'motionPaths'))"
   },
   "settings.navigation": {
     "locations": [
-      "src/settings.mjs:637"
+      "src/settings.mjs:647"
     ],
     "context": "return this.group(say(\"settings.navigation\"),"
   },
   "settings.noResults": {
     "locations": [
-      "src/settings.mjs:607"
+      "src/settings.mjs:617"
     ],
     "context": "if (!found) return `${heading}<div class=\"styk-settings-empty\">${icon('search')}<p ${messageAttributes('settings.noResults', {query: query.trim()})}>${escape(th"
   },
   "settings.outline": {
     "locations": [
-      "src/settings.mjs:648"
+      "src/settings.mjs:658"
     ],
     "context": "+ this.checkbox(say(\"settings.outline\"), 'outlineHandles')"
   },
   "settings.overlays": {
     "locations": [
-      "src/settings.mjs:650"
+      "src/settings.mjs:660"
     ],
     "context": "+ this.group(say(\"settings.overlays\"),"
   },
   "settings.panelLayouts": {
     "locations": [
-      "src/settings.mjs:623"
+      "src/settings.mjs:633"
     ],
     "context": "? this.group(this.t('settings.workspace'), `<div class=\"styk-settings-row\">${this.text(say(\"settings.panelLayouts\"), say(\"settings.panelLayoutsNote\"))}<button t"
   },
   "settings.panelLayoutsNote": {
     "locations": [
-      "src/settings.mjs:623"
+      "src/settings.mjs:633"
     ],
     "context": "? this.group(this.t('settings.workspace'), `<div class=\"styk-settings-row\">${this.text(say(\"settings.panelLayouts\"), say(\"settings.panelLayoutsNote\"))}<button t"
   },
   "settings.partialLanguage": {
     "locations": [
-      "src/settings.mjs:617"
+      "src/settings.mjs:627"
     ],
     "context": "const coverage = this.localization.hasFallback ? `<p class=\"styk-settings-note\">${icon('alert')}<span data-locale-coverage ${messageAttributes('settings.partial"
   },
   "settings.pastedFigureDepth": {
     "locations": [
-      "src/settings.mjs:641"
+      "src/settings.mjs:651"
     ],
     "context": "+ this.group(interfaceText(\"settings.pasting\"), this.select(interfaceText(\"settings.pastedFigureDepth\"), 'pasteDepth', [messageTuple(['same', interfaceText(\"set"
   },
   "settings.pasting": {
     "locations": [
-      "src/settings.mjs:641"
+      "src/settings.mjs:651"
     ],
     "context": "+ this.group(interfaceText(\"settings.pasting\"), this.select(interfaceText(\"settings.pastedFigureDepth\"), 'pasteDepth', [messageTuple(['same', interfaceText(\"set"
   },
   "settings.playback": {
     "locations": [
-      "src/settings.mjs:664"
+      "src/settings.mjs:674"
     ],
     "context": "+ this.group(say(\"settings.playback\"),"
   },
   "settings.playbackQuality": {
     "locations": [
-      "src/settings.mjs:665"
+      "src/settings.mjs:675"
     ],
     "context": "this.select(say(\"settings.playbackQuality\"), 'playbackQuality', playbackQualityOptions.map(option => messageTuple([option.id, say(option.labelKey)], {1: {key: o"
   },
   "settings.playbackQualityNote": {
     "locations": [
-      "src/settings.mjs:665"
+      "src/settings.mjs:675"
     ],
     "context": "this.select(say(\"settings.playbackQuality\"), 'playbackQuality', playbackQualityOptions.map(option => messageTuple([option.id, say(option.labelKey)], {1: {key: o"
   },
   "settings.recovery": {
     "locations": [
-      "src/settings.mjs:668"
+      "src/settings.mjs:678"
     ],
     "context": "+ this.group(say(\"settings.recovery\"), this.select(say(\"settings.autosaveInterval\"), 'autosaveSeconds', autosave, say(\"settings.autosaveNote\")));"
   },
   "settings.replaceOnDrop": {
     "locations": [
-      "src/settings.mjs:663"
+      "src/settings.mjs:673"
     ],
     "context": "return this.group(say(\"settings.keyframes\"), this.checkbox(say(\"settings.replaceOnDrop\"), 'replaceKeyframesOnDrop', say(\"settings.replaceOnDropNote\")))"
   },
   "settings.replaceOnDropNote": {
     "locations": [
-      "src/settings.mjs:663"
+      "src/settings.mjs:673"
     ],
     "context": "return this.group(say(\"settings.keyframes\"), this.checkbox(say(\"settings.replaceOnDrop\"), 'replaceKeyframesOnDrop', say(\"settings.replaceOnDropNote\")))"
   },
   "settings.resetPanels": {
     "locations": [
-      "src/settings.mjs:623"
+      "src/settings.mjs:633"
     ],
     "context": "? this.group(this.t('settings.workspace'), `<div class=\"styk-settings-row\">${this.text(say(\"settings.panelLayouts\"), say(\"settings.panelLayoutsNote\"))}<button t"
   },
   "settings.resetScale": {
     "locations": [
-      "src/settings.mjs:580"
+      "src/settings.mjs:590"
     ],
     "context": "return `<div class=\"styk-settings-row styk-settings-scale\"><span class=\"styk-settings-text\"><label class=\"styk-settings-label\" for=\"styk-ui-scale\" ${messageAttr"
   },
   "settings.sameZIndexDefault": {
     "locations": [
-      "src/settings.mjs:641"
+      "src/settings.mjs:651"
     ],
     "context": "+ this.group(interfaceText(\"settings.pasting\"), this.select(interfaceText(\"settings.pastedFigureDepth\"), 'pasteDepth', [messageTuple(['same', interfaceText(\"set"
   },
   "settings.search": {
     "locations": [
-      "src/settings.mjs:439"
+      "src/settings.mjs:449"
     ],
     "context": "const label = this.say('settings.search');"
   },
   "settings.searchResults": {
     "locations": [
-      "src/settings.mjs:606"
+      "src/settings.mjs:616"
     ],
     "context": "const heading = `<header class=\"styk-settings-page\"><h3 ${messageAttributes('settings.searchResults', {query: query.trim()})}>${escape(this.say('settings.search"
   },
   "settings.seconds": {
     "locations": [
-      "src/settings.mjs:661",
-      "src/settings.mjs:662"
+      "src/settings.mjs:671",
+      "src/settings.mjs:672"
     ],
     "context": "const autosave = [messageTuple([0, say(\"settings.autosaveOff\")], {1: {key: \"settings.autosaveOff\", params: {}}}), ...presets.slice(1, -1).map(seconds => message"
   },
   "settings.sections": {
     "locations": [
-      "src/settings.mjs:311",
-      "src/settings.mjs:449"
+      "src/settings.mjs:319",
+      "src/settings.mjs:459"
     ],
     "context": "localizedMarkup(this.dialog, `<header class=\"styk-settings-head\"><img class=\"styk-settings-mark\" src=\"${SYMBOL_URL}\" alt=\"\"><h2 ${messageAttributes(\"settings.ti"
   },
   "settings.settingsFeedbackNote": {
     "locations": [
-      "src/settings.mjs:684"
+      "src/settings.mjs:695"
     ],
     "context": "].map(([category, symbol, tint]) => `<button type=\"button\" class=\"settings-feedback-tile\" data-settings-feedback=\"${category}\" data-tint=\"${tint}\"><span class=\""
   },
   "settings.showHandles": {
     "locations": [
-      "src/settings.mjs:645"
+      "src/settings.mjs:655"
     ],
     "context": "this.checkbox(say(\"settings.showHandles\"), 'showHandles')"
   },
   "settings.showHomeOnStartup": {
     "locations": [
-      "src/settings.mjs:629"
+      "src/settings.mjs:639"
     ],
     "context": "+ this.group(say(\"settings.startup\"), this.checkbox(say(\"settings.showHomeOnStartup\"), 'showHomeOnStartup', say(\"settings.showHomeOnStartupNote\")))"
   },
   "settings.showHomeOnStartupNote": {
     "locations": [
-      "src/settings.mjs:629"
+      "src/settings.mjs:639"
     ],
     "context": "+ this.group(say(\"settings.startup\"), this.checkbox(say(\"settings.showHomeOnStartup\"), 'showHomeOnStartup', say(\"settings.showHomeOnStartupNote\")))"
   },
   "settings.showUnselected": {
     "locations": [
-      "src/settings.mjs:646"
+      "src/settings.mjs:656"
     ],
     "context": "+ this.checkbox(say(\"settings.showUnselected\"), 'showUnselectedHandles')"
   },
   "settings.simpleDescription": {
     "locations": [
-      "src/settings.mjs:620"
+      "src/settings.mjs:630"
     ],
     "context": "[\"simple\", this.t(\"timeline.simple\"), this.t(\"settings.simpleDescription\")],"
   },
   "settings.sizePx": {
     "locations": [
-      "src/settings.mjs:430"
+      "src/settings.mjs:440"
     ],
     "context": "localizedText(this.content.querySelector(\"[data-handle-value]\"), 'settings.sizePx', {size: size});"
   },
   "settings.smoothZoom": {
     "locations": [
-      "src/settings.mjs:639"
+      "src/settings.mjs:649"
     ],
     "context": "+ this.select(say(\"settings.smoothZoom\"), 'smoothZoom', [messageTuple(['auto', say(\"settings.smoothZoomAuto\")], {1: {key: \"settings.smoothZoomAuto\", params: {}}"
   },
   "settings.smoothZoomAuto": {
     "locations": [
-      "src/settings.mjs:639"
+      "src/settings.mjs:649"
     ],
     "context": "+ this.select(say(\"settings.smoothZoom\"), 'smoothZoom', [messageTuple(['auto', say(\"settings.smoothZoomAuto\")], {1: {key: \"settings.smoothZoomAuto\", params: {}}"
   },
   "settings.smoothZoomNote": {
     "locations": [
-      "src/settings.mjs:639"
+      "src/settings.mjs:649"
     ],
     "context": "+ this.select(say(\"settings.smoothZoom\"), 'smoothZoom', [messageTuple(['auto', say(\"settings.smoothZoomAuto\")], {1: {key: \"settings.smoothZoomAuto\", params: {}}"
   },
   "settings.smoothZoomOff": {
     "locations": [
-      "src/settings.mjs:639"
+      "src/settings.mjs:649"
     ],
     "context": "+ this.select(say(\"settings.smoothZoom\"), 'smoothZoom', [messageTuple(['auto', say(\"settings.smoothZoomAuto\")], {1: {key: \"settings.smoothZoomAuto\", params: {}}"
   },
   "settings.smoothZoomOn": {
     "locations": [
-      "src/settings.mjs:639"
+      "src/settings.mjs:649"
     ],
     "context": "+ this.select(say(\"settings.smoothZoom\"), 'smoothZoom', [messageTuple(['auto', say(\"settings.smoothZoomAuto\")], {1: {key: \"settings.smoothZoomAuto\", params: {}}"
   },
   "settings.startup": {
     "locations": [
-      "src/settings.mjs:629"
+      "src/settings.mjs:639"
     ],
     "context": "+ this.group(say(\"settings.startup\"), this.checkbox(say(\"settings.showHomeOnStartup\"), 'showHomeOnStartup', say(\"settings.showHomeOnStartupNote\")))"
   },
   "settings.staticHandles": {
     "locations": [
-      "src/settings.mjs:654"
+      "src/settings.mjs:664"
     ],
     "context": "this.checkbox(say(\"settings.staticHandles\"), 'builderShowStaticHandles')"
   },
   "settings.theme": {
     "locations": [
-      "src/settings.mjs:615"
+      "src/settings.mjs:625"
     ],
     "context": "const themes = `<div class=\"styk-settings-row styk-settings-block\"><span class=\"styk-settings-label\" ${messageAttributes('settings.theme', {})}>${escape(this.t("
   },
   "settings.timelineMode": {
     "locations": [
-      "src/settings.mjs:618"
+      "src/settings.mjs:628"
     ],
     "context": "const timeline = `<div class=\"styk-settings-row styk-settings-block\"><div class=\"styk-settings-tiles\" data-columns=\"2\" role=\"radiogroup\" aria-label=\"${escape(th"
   },
   "settings.title": {
     "locations": [
-      "src/settings.mjs:311",
-      "src/settings.mjs:447"
+      "src/settings.mjs:319",
+      "src/settings.mjs:457"
     ],
     "context": "localizedMarkup(this.dialog, `<header class=\"styk-settings-head\"><img class=\"styk-settings-mark\" src=\"${SYMBOL_URL}\" alt=\"\"><h2 ${messageAttributes(\"settings.ti"
   },
   "settings.touch": {
     "locations": [
-      "src/settings.mjs:625"
+      "src/settings.mjs:635"
     ],
     "context": "const touch = this.group(say(\"settings.touch\"),"
   },
   "settings.touchAuto": {
     "locations": [
-      "src/settings.mjs:626"
+      "src/settings.mjs:636"
     ],
     "context": "this.select(say(\"settings.touchInterface\"), 'touchInterface', [messageTuple(['auto', say(\"settings.touchAuto\")], {1: {key: \"settings.touchAuto\", params: {}}}), "
   },
   "settings.touchInterface": {
     "locations": [
-      "src/settings.mjs:626"
+      "src/settings.mjs:636"
     ],
     "context": "this.select(say(\"settings.touchInterface\"), 'touchInterface', [messageTuple(['auto', say(\"settings.touchAuto\")], {1: {key: \"settings.touchAuto\", params: {}}}), "
   },
   "settings.touchInterfaceNote": {
     "locations": [
-      "src/settings.mjs:626"
+      "src/settings.mjs:636"
     ],
     "context": "this.select(say(\"settings.touchInterface\"), 'touchInterface', [messageTuple(['auto', say(\"settings.touchAuto\")], {1: {key: \"settings.touchAuto\", params: {}}}), "
   },
   "settings.touchOff": {
     "locations": [
-      "src/settings.mjs:626"
+      "src/settings.mjs:636"
     ],
     "context": "this.select(say(\"settings.touchInterface\"), 'touchInterface', [messageTuple(['auto', say(\"settings.touchAuto\")], {1: {key: \"settings.touchAuto\", params: {}}}), "
   },
   "settings.touchOn": {
     "locations": [
-      "src/settings.mjs:626"
+      "src/settings.mjs:636"
     ],
     "context": "this.select(say(\"settings.touchInterface\"), 'touchInterface', [messageTuple(['auto', say(\"settings.touchAuto\")], {1: {key: \"settings.touchAuto\", params: {}}}), "
   },
   "settings.uiScale": {
     "locations": [
-      "src/settings.mjs:580"
+      "src/settings.mjs:590"
     ],
     "context": "return `<div class=\"styk-settings-row styk-settings-scale\"><span class=\"styk-settings-text\"><label class=\"styk-settings-label\" for=\"styk-ui-scale\" ${messageAttr"
   },
   "settings.virtualCamera": {
     "locations": [
-      "src/settings.mjs:651"
+      "src/settings.mjs:661"
     ],
     "context": "this.checkbox(say(\"settings.virtualCamera\"), 'showCamera')"
   },
   "settings.workspace": {
     "locations": [
-      "src/settings.mjs:623"
+      "src/settings.mjs:633"
     ],
     "context": "? this.group(this.t('settings.workspace'), `<div class=\"styk-settings-row\">${this.text(say(\"settings.panelLayouts\"), say(\"settings.panelLayoutsNote\"))}<button t"
   },
   "settings.zoomCtrlScroll": {
     "locations": [
-      "src/settings.mjs:638"
+      "src/settings.mjs:648"
     ],
     "context": "this.select(say(\"settings.zoomGesture\"), 'canvasZoomGesture', [messageTuple(['ctrl-scroll', say(\"settings.zoomCtrlScroll\")], {1: {key: \"settings.zoomCtrlScroll\""
   },
   "settings.zoomGesture": {
     "locations": [
-      "src/settings.mjs:638"
+      "src/settings.mjs:648"
     ],
     "context": "this.select(say(\"settings.zoomGesture\"), 'canvasZoomGesture', [messageTuple(['ctrl-scroll', say(\"settings.zoomCtrlScroll\")], {1: {key: \"settings.zoomCtrlScroll\""
   },
   "settings.zoomScroll": {
     "locations": [
-      "src/settings.mjs:638"
+      "src/settings.mjs:648"
     ],
     "context": "this.select(say(\"settings.zoomGesture\"), 'canvasZoomGesture', [messageTuple(['ctrl-scroll', say(\"settings.zoomCtrlScroll\")], {1: {key: \"settings.zoomCtrlScroll\""
   },
@@ -30581,7 +30958,7 @@
   },
   "timeline.advanced": {
     "locations": [
-      "src/settings.mjs:619"
+      "src/settings.mjs:629"
     ],
     "context": "[\"advanced\", this.t(\"timeline.advanced\"), this.t(\"settings.advancedDescription\")],"
   },
@@ -30944,7 +31321,7 @@
   },
   "timeline.simple": {
     "locations": [
-      "src/settings.mjs:620"
+      "src/settings.mjs:630"
     ],
     "context": "[\"simple\", this.t(\"timeline.simple\"), this.t(\"settings.simpleDescription\")],"
   },
@@ -30957,7 +31334,7 @@
   "timeline.title": {
     "locations": [
       "src/localization-bindings.mjs:192",
-      "src/settings.mjs:631"
+      "src/settings.mjs:641"
     ],
     "context": "['.timeline-title', { text: 'timeline.title' }],"
   },
@@ -32085,603 +32462,614 @@
   },
   "userLibrary.actionsFor": {
     "locations": [
-      "src/user-library.mjs:361"
+      "src/blocks/library-source.mjs:250",
+      "src/user-library.mjs:367"
     ],
-    "context": "localizedMarkup(card, `<div class=\"library-thumbnail\">${item.kind === 'folder' ? folderIcon : '<span class=\"library-preview-loading\"></span>'}${badge}${clip}</d"
+    "context": "? `<button type=\"button\" class=\"library-more\" tabindex=\"-1\" aria-label=\"${esc(interfaceText('userLibrary.actionsFor', {name}))}\" aria-haspopup=\"menu\">${icon('mo"
   },
   "userLibrary.addFigures": {
     "locations": [
-      "src/user-library.mjs:213"
+      "src/user-library.mjs:218"
     ],
     "context": "localizedText(this.container.querySelector('.library-add .ui-label'), (count > 1 ? 'userLibrary.addFigures' : \"userLibrary.addSelection\"), (count > 1 ? {count} "
   },
   "userLibrary.addSelection": {
     "locations": [
-      "src/user-library.mjs:60",
-      "src/user-library.mjs:213",
-      "src/user-library.mjs:487"
+      "src/user-library.mjs:63",
+      "src/user-library.mjs:218",
+      "src/user-library.mjs:494"
     ],
     "context": "<div class=\"library-foot\"><p class=\"library-message\" role=\"status\" aria-live=\"polite\"></p><button type=\"button\" class=\"ui-button library-add\" data-variant=\"outl"
   },
   "userLibrary.addTheSelectionBelowToReuseItIn": {
     "locations": [
-      "src/user-library.mjs:229"
+      "src/user-library.mjs:234"
     ],
     "context": "else localizedMarkup(this.empty, card(interfaceText(\"userLibrary.noSavedAssetsYet\"), selection ? interfaceText(\"userLibrary.addTheSelectionBelowToReuseItIn\") : "
   },
   "userLibrary.addToLibrary": {
     "locations": [
-      "src/user-library.mjs:63"
+      "src/user-library.mjs:66"
     ],
     "context": "localizedMarkup(this.propertySave, `<button type=\"button\" class=\"button\" data-library-action=\"save\">${icon('plus')} ${messageHTML(\"userLibrary.addToLibrary\", {}"
   },
   "userLibrary.all": {
     "locations": [
-      "src/user-library.mjs:56"
+      "src/blocks/library-source.mjs:151",
+      "src/user-library.mjs:59"
     ],
-    "context": "<div class=\"library-tools\"><label class=\"library-search ui-field\" data-size=\"sm\">${icon('search')}<input class=\"ui-field-input\" type=\"search\" aria-label=\"Search"
+    "context": "const options = [['all', 'userLibrary.all'], ...kinds.map(kind => [kind, SHOW_KEYS[kind]])].map(([value, key]) => {"
   },
   "userLibrary.assetLabel": {
     "locations": [
-      "src/user-library.mjs:344",
-      "src/user-library.mjs:377"
+      "src/user-library.mjs:350",
+      "src/user-library.mjs:383"
     ],
     "context": "card.setAttribute('role', 'option'); card.setAttribute('aria-selected', 'false'); localizedAttribute(card, 'aria-label', 'userLibrary.assetLabel', {name:item.na"
   },
   "userLibrary.assetName": {
     "locations": [
-      "src/user-library.mjs:584"
+      "src/user-library.mjs:597"
     ],
     "context": "const input = document.createElement('input'); input.className = 'library-rename'; input.value = item.name; input.maxLength = 120; localizedAttribute(input, 'ar"
   },
   "userLibrary.automatic": {
     "locations": [
-      "src/user-library.mjs:493"
+      "src/user-library.mjs:509"
     ],
-    "context": "{label: interfaceText(\"userLibrary.previewBackground\"), labelKey: \"userLibrary.previewBackground\", icon: 'image', submenu: [messageTuple(['auto', interfaceText("
+    "context": "return {label: interfaceText(\"userLibrary.previewBackground\"), labelKey: \"userLibrary.previewBackground\", icon: 'image', submenu: [messageTuple(['auto', interfa"
   },
   "userLibrary.browseStykanimateComLibrary": {
     "locations": [
-      "src/user-library.mjs:60"
+      "src/user-library.mjs:63"
     ],
     "context": "<div class=\"library-foot\"><p class=\"library-message\" role=\"status\" aria-live=\"polite\"></p><button type=\"button\" class=\"ui-button library-add\" data-variant=\"outl"
   },
   "userLibrary.browseTheCommunityLibrary": {
     "locations": [
-      "src/user-library.mjs:222"
+      "src/user-library.mjs:227"
     ],
     "context": "const browse = `<button type=\"button\" class=\"ui-button\" data-variant=\"outline\" data-size=\"sm\" data-library-source-link=\"public\" data-i18n=\"userLibrary.browseThe"
   },
   "userLibrary.cancel": {
     "locations": [
-      "src/user-library.mjs:596",
-      "src/user-library.mjs:608",
-      "src/user-library.mjs:634"
+      "src/user-library.mjs:609",
+      "src/user-library.mjs:621",
+      "src/user-library.mjs:647"
     ],
     "context": "localizedMarkup(this.dialog, `<form><h2 data-i18n=\"userLibrary.newFolder\">${messageHTML(\"userLibrary.newFolder\", {})}</h2><p ${messageAttributes(\"userLibrary.in"
   },
   "userLibrary.clearSearch": {
     "locations": [
-      "src/user-library.mjs:223"
+      "src/blocks/library-source.mjs:184",
+      "src/user-library.mjs:228"
     ],
-    "context": "if (filtered) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.noMatches\"), '', `<button type=\"button\" class=\"ui-button\" data-size=\"sm\" data-library-"
+    "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.noMatches')}</h3><div class=\"ui-empty-actions\">${button('userLibrary.clearSearc"
+  },
+  "userLibrary.community": {
+    "locations": [
+      "src/user-library.mjs:58"
+    ],
+    "context": "<div class=\"library-source ui-segmented\" data-size=\"sm\" data-fill role=\"group\" aria-label=\"Library source\" data-i18n-aria-label=\"userLibrary.librarySource\"><but"
   },
   "userLibrary.communityLibrary": {
     "locations": [
-      "src/user-library.mjs:55",
-      "src/user-library.mjs:224",
-      "src/user-library.mjs:304"
+      "src/user-library.mjs:58",
+      "src/user-library.mjs:229",
+      "src/user-library.mjs:310"
     ],
     "context": "<div class=\"library-source ui-segmented\" data-size=\"sm\" data-fill role=\"group\" aria-label=\"Library source\" data-i18n-aria-label=\"userLibrary.librarySource\"><but"
   },
   "userLibrary.communityLibraryIsUnavailable": {
     "locations": [
-      "src/user-library.mjs:225"
+      "src/user-library.mjs:230"
     ],
     "context": "else if (pub && this.publicState === 'error') localizedMarkup(this.empty, card(interfaceText(\"userLibrary.communityLibraryIsUnavailable\"), esc(this.publicError)"
   },
   "userLibrary.copiesAlreadyInYourScenesStayAvailable": {
     "locations": [
-      "src/user-library.mjs:634"
+      "src/user-library.mjs:647"
     ],
     "context": "localizedMarkup(this.dialog, `<h2 ${messageAttributes(\"userLibrary.remove\", {name: item.name})}>Remove ${esc(item.name)}?</h2><p ${messageAttributes(\"userLibrar"
   },
   "userLibrary.createFolder": {
     "locations": [
-      "src/user-library.mjs:596"
+      "src/user-library.mjs:609"
     ],
     "context": "localizedMarkup(this.dialog, `<form><h2 data-i18n=\"userLibrary.newFolder\">${messageHTML(\"userLibrary.newFolder\", {})}</h2><p ${messageAttributes(\"userLibrary.in"
   },
   "userLibrary.dark": {
     "locations": [
-      "src/user-library.mjs:493"
+      "src/user-library.mjs:509"
     ],
-    "context": "{label: interfaceText(\"userLibrary.previewBackground\"), labelKey: \"userLibrary.previewBackground\", icon: 'image', submenu: [messageTuple(['auto', interfaceText("
+    "context": "return {label: interfaceText(\"userLibrary.previewBackground\"), labelKey: \"userLibrary.previewBackground\", icon: 'image', submenu: [messageTuple(['auto', interfa"
   },
   "userLibrary.deleted": {
     "locations": [
-      "src/user-library.mjs:130"
+      "src/user-library.mjs:134"
     ],
     "context": "? {menu: interfaceText(\"common.delete\"), menuKey:\"common.delete\", dialog: interfaceText(\"userLibrary.willBeDeletedFromThisBrowserSLibrary\"), dialogKey:\"userLibr"
   },
   "userLibrary.dragAssetsOntoThisFolderSNameAbove": {
     "locations": [
-      "src/user-library.mjs:228"
+      "src/user-library.mjs:233"
     ],
     "context": "else if (this.folder) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.emptyFolder\"), interfaceText(\"userLibrary.dragAssetsOntoThisFolderSNameAbove\")"
   },
   "userLibrary.emptyFolder": {
     "locations": [
-      "src/user-library.mjs:228"
+      "src/user-library.mjs:233"
     ],
     "context": "else if (this.folder) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.emptyFolder\"), interfaceText(\"userLibrary.dragAssetsOntoThisFolderSNameAbove\")"
   },
   "userLibrary.figure": {
     "locations": [
-      "src/user-library.mjs:20",
       "src/user-library.mjs:21",
-      "src/user-library.mjs:344",
-      "src/user-library.mjs:359",
-      "src/user-library.mjs:361",
-      "src/user-library.mjs:377"
+      "src/user-library.mjs:22",
+      "src/user-library.mjs:350",
+      "src/user-library.mjs:365",
+      "src/user-library.mjs:367",
+      "src/user-library.mjs:383"
     ],
     "context": "const KIND_KEYS = {folder:\"userLibrary.folder\", movieclip:\"userLibrary.movieclip\", set:\"userLibrary.figureSet\", figure:\"userLibrary.figure\"};"
   },
   "userLibrary.figures": {
     "locations": [
-      "src/user-library.mjs:56"
+      "src/user-library.mjs:59"
     ],
     "context": "<div class=\"library-tools\"><label class=\"library-search ui-field\" data-size=\"sm\">${icon('search')}<input class=\"ui-field-input\" type=\"search\" aria-label=\"Search"
   },
   "userLibrary.figuresAndMovieclipsSharedByTheCommunityAppear": {
     "locations": [
-      "src/user-library.mjs:226"
+      "src/user-library.mjs:231"
     ],
     "context": "else if (pub) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.nothingHereYet\"), interfaceText(\"userLibrary.figuresAndMovieclipsSharedByTheCommunityA"
   },
   "userLibrary.figureSet": {
     "locations": [
-      "src/user-library.mjs:20"
+      "src/user-library.mjs:21"
     ],
     "context": "const KIND_KEYS = {folder:\"userLibrary.folder\", movieclip:\"userLibrary.movieclip\", set:\"userLibrary.figureSet\", figure:\"userLibrary.figure\"};"
   },
   "userLibrary.folder": {
     "locations": [
-      "src/user-library.mjs:20"
+      "src/user-library.mjs:21"
     ],
     "context": "const KIND_KEYS = {folder:\"userLibrary.folder\", movieclip:\"userLibrary.movieclip\", set:\"userLibrary.figureSet\", figure:\"userLibrary.figure\"};"
   },
   "userLibrary.folderLocation": {
     "locations": [
-      "src/user-library.mjs:551",
-      "src/user-library.mjs:617"
+      "src/user-library.mjs:562",
+      "src/user-library.mjs:630"
     ],
     "context": "this.say({messageKey:\"userLibrary.notice.savedTo2\",messageParams:{name: item.name, value1: this.folder ? {messageKey:'userLibrary.folderLocation',messageParams:"
   },
   "userLibrary.folderName": {
     "locations": [
-      "src/user-library.mjs:596"
+      "src/user-library.mjs:609"
     ],
     "context": "localizedMarkup(this.dialog, `<form><h2 data-i18n=\"userLibrary.newFolder\">${messageHTML(\"userLibrary.newFolder\", {})}</h2><p ${messageAttributes(\"userLibrary.in"
   },
   "userLibrary.freeFiguresAndMovieclipsSharedByTheCommunity": {
     "locations": [
-      "src/user-library.mjs:224"
+      "src/user-library.mjs:229"
     ],
     "context": "else if (pub && !this.desktop?.listPublicLibrary) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.communityLibrary\"), interfaceText(\"userLibrary.fre"
   },
   "userLibrary.hoverToPlay": {
     "locations": [
-      "src/user-library.mjs:360"
+      "src/user-library.mjs:366"
     ],
     "context": "const clip = item.kind === 'movieclip' && !pub ? `<span class=\"library-preview-hint\" data-i18n=\"userLibrary.hoverToPlay\">${messageHTML(\"userLibrary.hoverToPlay\""
   },
   "userLibrary.hoverToPlay2": {
     "locations": [
-      "src/user-library.mjs:356"
+      "src/user-library.mjs:362"
     ],
     "context": "titleParams = {name:item.name, value1:item.kind === 'movieclip' ? {messageKey:'userLibrary.hoverToPlay2'} : ''};"
   },
   "userLibrary.in": {
     "locations": [
-      "src/user-library.mjs:596"
+      "src/user-library.mjs:609"
     ],
     "context": "localizedMarkup(this.dialog, `<form><h2 data-i18n=\"userLibrary.newFolder\">${messageHTML(\"userLibrary.newFolder\", {})}</h2><p ${messageAttributes(\"userLibrary.in"
   },
   "userLibrary.insert": {
     "locations": [
-      "src/user-library.mjs:468",
-      "src/user-library.mjs:474"
+      "src/user-library.mjs:475",
+      "src/user-library.mjs:481"
     ],
     "context": "{label: interfaceText('userLibrary.insert'), labelKey: \"userLibrary.insert\", icon: 'plus', shortcut: 'Enter', disabled: this.busy, run: run(() => this.insert(it"
   },
   "userLibrary.library": {
     "locations": [
-      "src/user-library.mjs:611"
+      "src/user-library.mjs:624"
     ],
     "context": "localizedText(this.dialog.querySelector('.library-move-location'), \"userLibrary.library\", {value: folder ? ` › ${folder.replaceAll('/',' › ')}` : ''});"
   },
   "userLibrary.library2": {
     "locations": [
-      "src/user-library.mjs:250",
-      "src/user-library.mjs:513",
-      "src/user-library.mjs:520",
-      "src/user-library.mjs:626"
+      "src/user-library.mjs:255",
+      "src/user-library.mjs:524",
+      "src/user-library.mjs:531",
+      "src/user-library.mjs:639"
     ],
     "context": "let current = ''; const parts = messageTuple([interfaceText(\"userLibrary.library2\"), ...this.folder.split('/').filter(Boolean)], {0: {key: \"userLibrary.library2"
   },
   "userLibrary.libraryActions": {
     "locations": [
-      "src/user-library.mjs:497"
+      "src/blocks/library-source.mjs:360",
+      "src/user-library.mjs:503"
     ],
-    "context": "const menu = this.menu = openMenu({items, ...(anchor ? {anchor} : {point}), icon: name => icon(name), label: options ? interfaceText(\"userLibrary.libraryOptions"
+    "context": "let label = 'userLibrary.libraryActions', items = rows;"
   },
   "userLibrary.libraryFolders": {
     "locations": [
-      "src/user-library.mjs:57"
+      "src/user-library.mjs:60"
     ],
     "context": "<div class=\"library-location\"><nav class=\"library-breadcrumbs ui-crumb\" aria-label=\"Library folders\" data-i18n-aria-label=\"userLibrary.libraryFolders\"></nav><sp"
   },
   "userLibrary.libraryIsAvailableInTheDesktopApp": {
     "locations": [
-      "src/user-library.mjs:227"
+      "src/user-library.mjs:232"
     ],
     "context": "else if (!this.desktop?.listLibrary) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.libraryIsAvailableInTheDesktopApp\"), interfaceText(\"userLibrary"
   },
   "userLibrary.libraryOptions": {
     "locations": [
-      "src/user-library.mjs:56",
-      "src/user-library.mjs:497"
+      "src/blocks/library-source.mjs:363",
+      "src/user-library.mjs:59",
+      "src/user-library.mjs:503"
     ],
-    "context": "<div class=\"library-tools\"><label class=\"library-search ui-field\" data-size=\"sm\">${icon('search')}<input class=\"ui-field-input\" type=\"search\" aria-label=\"Search"
+    "context": "label = 'userLibrary.libraryOptions';"
   },
   "userLibrary.librarySource": {
     "locations": [
-      "src/user-library.mjs:55"
+      "src/user-library.mjs:58"
     ],
     "context": "<div class=\"library-source ui-segmented\" data-size=\"sm\" data-fill role=\"group\" aria-label=\"Library source\" data-i18n-aria-label=\"userLibrary.librarySource\"><but"
   },
   "userLibrary.light": {
     "locations": [
-      "src/user-library.mjs:493"
+      "src/user-library.mjs:509"
     ],
-    "context": "{label: interfaceText(\"userLibrary.previewBackground\"), labelKey: \"userLibrary.previewBackground\", icon: 'image', submenu: [messageTuple(['auto', interfaceText("
+    "context": "return {label: interfaceText(\"userLibrary.previewBackground\"), labelKey: \"userLibrary.previewBackground\", icon: 'image', submenu: [messageTuple(['auto', interfa"
   },
   "userLibrary.move": {
     "locations": [
-      "src/user-library.mjs:608"
+      "src/user-library.mjs:621"
     ],
     "context": "localizedMarkup(this.dialog, `<h2 ${messageAttributes(\"userLibrary.move\", {name: item.name})}>Move ${esc(item.name)}</h2><div class=\"library-move-location\"></di"
   },
   "userLibrary.movedToRecycleBin": {
     "locations": [
-      "src/user-library.mjs:131"
+      "src/user-library.mjs:135"
     ],
     "context": ": {menu: interfaceText(\"userLibrary.moveToRecycleBin\"), menuKey:\"userLibrary.moveToRecycleBin\", dialog: interfaceText(\"userLibrary.willMoveToTheRecycleBin\"), di"
   },
   "userLibrary.moveHere": {
     "locations": [
-      "src/user-library.mjs:608"
+      "src/user-library.mjs:621"
     ],
     "context": "localizedMarkup(this.dialog, `<h2 ${messageAttributes(\"userLibrary.move\", {name: item.name})}>Move ${esc(item.name)}</h2><div class=\"library-move-location\"></di"
   },
   "userLibrary.moveLibraryItem": {
     "locations": [
-      "src/user-library.mjs:607"
+      "src/user-library.mjs:620"
     ],
     "context": "localizedAttribute(this.dialog, 'aria-label', \"userLibrary.moveLibraryItem\", {}); let destination = ''; let sequence = 0;"
   },
   "userLibrary.moveTo": {
     "locations": [
-      "src/user-library.mjs:476"
+      "src/user-library.mjs:483"
     ],
     "context": "{label: interfaceText(\"userLibrary.moveTo\"), labelKey: \"userLibrary.moveTo\", icon: 'arrow-right', disabled: this.busy, run: run(() => this.move())},"
   },
   "userLibrary.moveToRecycleBin": {
     "locations": [
-      "src/user-library.mjs:131"
+      "src/user-library.mjs:135"
     ],
     "context": ": {menu: interfaceText(\"userLibrary.moveToRecycleBin\"), menuKey:\"userLibrary.moveToRecycleBin\", dialog: interfaceText(\"userLibrary.willMoveToTheRecycleBin\"), di"
   },
   "userLibrary.movieclip": {
     "locations": [
-      "src/user-library.mjs:20"
+      "src/user-library.mjs:21"
     ],
     "context": "const KIND_KEYS = {folder:\"userLibrary.folder\", movieclip:\"userLibrary.movieclip\", set:\"userLibrary.figureSet\", figure:\"userLibrary.figure\"};"
   },
   "userLibrary.movieclips": {
     "locations": [
-      "src/user-library.mjs:56"
+      "src/user-library.mjs:59"
     ],
     "context": "<div class=\"library-tools\"><label class=\"library-search ui-field\" data-size=\"sm\">${icon('search')}<input class=\"ui-field-input\" type=\"search\" aria-label=\"Search"
   },
   "userLibrary.myLibrary": {
     "locations": [
-      "src/user-library.mjs:55",
-      "src/user-library.mjs:59",
-      "src/user-library.mjs:214",
-      "src/user-library.mjs:304",
-      "src/user-library.mjs:540",
+      "src/user-library.mjs:58",
+      "src/user-library.mjs:62",
+      "src/user-library.mjs:219",
+      "src/user-library.mjs:310",
       "src/user-library.mjs:551",
-      "src/user-library.mjs:596",
-      "src/user-library.mjs:618"
+      "src/user-library.mjs:562",
+      "src/user-library.mjs:609",
+      "src/user-library.mjs:631"
     ],
     "context": "<div class=\"library-source ui-segmented\" data-size=\"sm\" data-fill role=\"group\" aria-label=\"Library source\" data-i18n-aria-label=\"userLibrary.librarySource\"><but"
   },
   "userLibrary.nameDoubleClickToInsertOrDragOntoThe": {
     "locations": [
-      "src/user-library.mjs:355"
+      "src/user-library.mjs:361"
     ],
     "context": "titleKey = 'userLibrary.nameDoubleClickToInsertOrDragOntoThe';"
   },
   "userLibrary.nameDoubleClickToOpenOrDropAssetsHere": {
     "locations": [
-      "src/user-library.mjs:347"
+      "src/user-library.mjs:353"
     ],
     "context": "titleKey = 'userLibrary.nameDoubleClickToOpenOrDropAssetsHere'; titleParams = {name:item.name};"
   },
   "userLibrary.nameValue1Value2DoubleClickToInsertOrDrag": {
     "locations": [
-      "src/user-library.mjs:352"
+      "src/user-library.mjs:358"
     ],
     "context": "titleKey = 'userLibrary.nameValue1Value2DoubleClickToInsertOrDrag';"
   },
   "userLibrary.newFolder": {
     "locations": [
-      "src/user-library.mjs:57",
-      "src/user-library.mjs:486",
-      "src/user-library.mjs:596"
+      "src/user-library.mjs:60",
+      "src/user-library.mjs:493",
+      "src/user-library.mjs:609"
     ],
     "context": "<div class=\"library-location\"><nav class=\"library-breadcrumbs ui-crumb\" aria-label=\"Library folders\" data-i18n-aria-label=\"userLibrary.libraryFolders\"></nav><sp"
   },
   "userLibrary.newLibraryFolder": {
     "locations": [
-      "src/user-library.mjs:57",
-      "src/user-library.mjs:595"
+      "src/user-library.mjs:60",
+      "src/user-library.mjs:608"
     ],
     "context": "<div class=\"library-location\"><nav class=\"library-breadcrumbs ui-crumb\" aria-label=\"Library folders\" data-i18n-aria-label=\"userLibrary.libraryFolders\"></nav><sp"
   },
   "userLibrary.noFoldersHere": {
     "locations": [
-      "src/user-library.mjs:621"
+      "src/user-library.mjs:634"
     ],
     "context": "if (!list.children.length) { const none = document.createElement('p'); none.className = 'library-move-none'; localizedText(none, \"userLibrary.noFoldersHere\", {}"
   },
   "userLibrary.noMatches": {
     "locations": [
-      "src/user-library.mjs:223"
+      "src/user-library.mjs:228"
     ],
     "context": "if (filtered) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.noMatches\"), '', `<button type=\"button\" class=\"ui-button\" data-size=\"sm\" data-library-"
   },
   "userLibrary.noSavedAssetsYet": {
     "locations": [
-      "src/user-library.mjs:229"
+      "src/user-library.mjs:234"
     ],
     "context": "else localizedMarkup(this.empty, card(interfaceText(\"userLibrary.noSavedAssetsYet\"), selection ? interfaceText(\"userLibrary.addTheSelectionBelowToReuseItIn\") : "
   },
   "userLibrary.nothingHereYet": {
     "locations": [
-      "src/user-library.mjs:226"
+      "src/user-library.mjs:231"
     ],
     "context": "else if (pub) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.nothingHereYet\"), interfaceText(\"userLibrary.figuresAndMovieclipsSharedByTheCommunityA"
   },
   "userLibrary.notice.addedToTheScene": {
     "locations": [
-      "src/user-library.mjs:577"
+      "src/user-library.mjs:590"
     ],
     "context": "this.editor.importFigure(document, {position}); this.setTool('select'); this.say({messageKey:\"userLibrary.notice.addedToTheScene\",messageParams:{name: item.name"
   },
   "userLibrary.notice.inserting": {
     "locations": [
-      "src/user-library.mjs:568"
+      "src/user-library.mjs:581"
     ],
     "context": "this.busy = true; this.syncSelection(); this.say({messageKey:\"userLibrary.notice.inserting\",messageParams:{name: item.name}});"
   },
   "userLibrary.notice.isReadyDragItOntoTheCanvasOr": {
     "locations": [
-      "src/user-library.mjs:295"
+      "src/user-library.mjs:300"
     ],
     "context": "this.say({messageKey:\"userLibrary.notice.isReadyDragItOntoTheCanvasOr\",messageParams:{name: item.name}});"
   },
   "userLibrary.notice.movedTo": {
     "locations": [
-      "src/user-library.mjs:520"
+      "src/user-library.mjs:531"
     ],
     "context": "await this.refresh(); this.say({messageKey:\"userLibrary.notice.movedTo\",messageParams:{name: item.name, value1: folder || {messageKey:\"userLibrary.library2\"}}})"
   },
   "userLibrary.notice.movedTo2": {
     "locations": [
-      "src/user-library.mjs:626"
+      "src/user-library.mjs:639"
     ],
     "context": "try { await this.desktop.changeLibraryItem({path:item.path, folder:destination}); this.dialog.close(); this.selected = null; await this.refresh(); this.say({mes"
   },
   "userLibrary.notice.savedTo": {
     "locations": [
-      "src/user-library.mjs:540"
+      "src/user-library.mjs:551"
     ],
     "context": "this.input.value = ''; this.filterValue = 'all'; this.kindSelect.value = 'all'; await this.refresh(folder); this.select(result.path); this.say({messageKey:\"user"
   },
   "userLibrary.notice.savedTo2": {
     "locations": [
-      "src/user-library.mjs:551"
+      "src/user-library.mjs:562"
     ],
     "context": "this.say({messageKey:\"userLibrary.notice.savedTo2\",messageParams:{name: item.name, value1: this.folder ? {messageKey:'userLibrary.folderLocation',messageParams:"
   },
   "userLibrary.notice.savingArtworkAndPreview": {
     "locations": [
-      "src/user-library.mjs:529"
+      "src/user-library.mjs:540"
     ],
     "context": "this.say({messageKey:\"userLibrary.notice.savingArtworkAndPreview\",messageParams:{}});"
   },
   "userLibrary.notice.savingToMyLibrary": {
     "locations": [
-      "src/user-library.mjs:546"
+      "src/user-library.mjs:557"
     ],
     "context": "this.busy = true; this.syncSelection(); this.say({messageKey:\"userLibrary.notice.savingToMyLibrary\",messageParams:{name: item.name}});"
   },
   "userLibrary.notice.thatAssetIsNoLongerInTheCommunity": {
     "locations": [
-      "src/user-library.mjs:289"
+      "src/user-library.mjs:294"
     ],
     "context": "if (!item) { if (this.publicState === 'ready') this.say({messageKey:\"userLibrary.notice.thatAssetIsNoLongerInTheCommunity\",messageParams:{}}, true); return; }"
   },
   "userLibrary.open": {
     "locations": [
-      "src/user-library.mjs:474"
+      "src/user-library.mjs:481"
     ],
     "context": "{label: item.kind === 'folder' ? interfaceText(\"userLibrary.open\") : interfaceText('userLibrary.insert'), labelKey: (item.kind === 'folder' ? \"userLibrary.open\""
   },
   "userLibrary.openStykanimateComLibrary": {
     "locations": [
-      "src/user-library.mjs:224",
-      "src/user-library.mjs:484"
+      "src/user-library.mjs:229",
+      "src/user-library.mjs:491"
     ],
     "context": "else if (pub && !this.desktop?.listPublicLibrary) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.communityLibrary\"), interfaceText(\"userLibrary.fre"
   },
   "userLibrary.previewBackground": {
     "locations": [
-      "src/user-library.mjs:493"
+      "src/user-library.mjs:509"
     ],
-    "context": "{label: interfaceText(\"userLibrary.previewBackground\"), labelKey: \"userLibrary.previewBackground\", icon: 'image', submenu: [messageTuple(['auto', interfaceText("
+    "context": "return {label: interfaceText(\"userLibrary.previewBackground\"), labelKey: \"userLibrary.previewBackground\", icon: 'image', submenu: [messageTuple(['auto', interfa"
   },
   "userLibrary.previewUnavailableForThisFile": {
     "locations": [
       "src/library-files.mjs:19",
-      "src/user-library.mjs:396"
+      "src/user-library.mjs:402"
     ],
     "context": "if (!poster) throw messageError(new Error(''), \"userLibrary.previewUnavailableForThisFile\", {});"
   },
   "userLibrary.publicAssetByAuthor": {
     "locations": [
-      "src/user-library.mjs:349"
+      "src/user-library.mjs:355"
     ],
     "context": "titleKey = 'userLibrary.publicAssetByAuthor';"
   },
   "userLibrary.refresh": {
     "locations": [
-      "src/user-library.mjs:483",
-      "src/user-library.mjs:489"
+      "src/user-library.mjs:490",
+      "src/user-library.mjs:496"
     ],
     "context": "{label: interfaceText(\"userLibrary.refresh\"), labelKey: \"userLibrary.refresh\", icon: 'rotate', disabled: !this.desktop?.listPublicLibrary, run: run(() => this.l"
   },
   "userLibrary.remove": {
     "locations": [
-      "src/user-library.mjs:634"
+      "src/user-library.mjs:647"
     ],
     "context": "localizedMarkup(this.dialog, `<h2 ${messageAttributes(\"userLibrary.remove\", {name: item.name})}>Remove ${esc(item.name)}?</h2><p ${messageAttributes(\"userLibrar"
   },
   "userLibrary.removeLibraryItem": {
     "locations": [
-      "src/user-library.mjs:633"
+      "src/user-library.mjs:646"
     ],
     "context": "localizedAttribute(this.dialog, 'aria-label', \"userLibrary.removeLibraryItem\", {});"
   },
   "userLibrary.rigExamples": {
     "locations": [
-      "src/user-library.mjs:221"
+      "src/user-library.mjs:226"
     ],
     "context": "const examples = `<button type=\"button\" class=\"ui-button\" data-variant=\"outline\" data-size=\"sm\" data-action=\"rig-examples\" data-i18n=\"userLibrary.rigExamples\">$"
   },
   "userLibrary.rigExamples2": {
     "locations": [
-      "src/user-library.mjs:494"
+      "src/user-library.mjs:500"
     ],
     "context": "{label: interfaceText(\"userLibrary.rigExamples2\"), labelKey: \"userLibrary.rigExamples2\", icon: 'person', command: 'rig-examples'});"
   },
   "userLibrary.saveFiguresAndMovieclipsThereToReuseThem": {
     "locations": [
-      "src/user-library.mjs:227"
+      "src/user-library.mjs:232"
     ],
     "context": "else if (!this.desktop?.listLibrary) localizedMarkup(this.empty, card(interfaceText(\"userLibrary.libraryIsAvailableInTheDesktopApp\"), interfaceText(\"userLibrary"
   },
   "userLibrary.saveTheSelectionInValue": {
     "locations": [
-      "src/user-library.mjs:214"
+      "src/user-library.mjs:219"
     ],
     "context": "for (const button of saves) setAttr(button, 'title', count ? interfaceText('userLibrary.saveTheSelectionInValue', {value: this.folder ? this.folder.split('/').a"
   },
   "userLibrary.saveToMyLibrary": {
     "locations": [
-      "src/user-library.mjs:469"
+      "src/user-library.mjs:476"
     ],
     "context": "{label: interfaceText(\"userLibrary.saveToMyLibrary\"), labelKey: \"userLibrary.saveToMyLibrary\", icon: 'library', disabled: this.busy || !this.desktop?.savePublic"
   },
   "userLibrary.searchLibrary": {
     "locations": [
-      "src/user-library.mjs:56"
+      "src/user-library.mjs:59"
     ],
     "context": "<div class=\"library-tools\"><label class=\"library-search ui-field\" data-size=\"sm\">${icon('search')}<input class=\"ui-field-input\" type=\"search\" aria-label=\"Search"
   },
   "userLibrary.selectFiguresOrAMovieclipAndChooseAdd": {
     "locations": [
-      "src/user-library.mjs:229"
+      "src/user-library.mjs:234"
     ],
     "context": "else localizedMarkup(this.empty, card(interfaceText(\"userLibrary.noSavedAssetsYet\"), selection ? interfaceText(\"userLibrary.addTheSelectionBelowToReuseItIn\") : "
   },
   "userLibrary.selectFiguresOrAMovieclipToAddThem": {
     "locations": [
-      "src/user-library.mjs:214"
+      "src/user-library.mjs:219"
     ],
     "context": "for (const button of saves) setAttr(button, 'title', count ? interfaceText('userLibrary.saveTheSelectionInValue', {value: this.folder ? this.folder.split('/').a"
   },
   "userLibrary.show": {
     "locations": [
-      "src/user-library.mjs:56"
+      "src/user-library.mjs:59"
     ],
     "context": "<div class=\"library-tools\"><label class=\"library-search ui-field\" data-size=\"sm\">${icon('search')}<input class=\"ui-field-input\" type=\"search\" aria-label=\"Search"
   },
   "userLibrary.showInFolder": {
     "locations": [
-      "src/user-library.mjs:477",
-      "src/user-library.mjs:490"
+      "src/user-library.mjs:484",
+      "src/user-library.mjs:497"
     ],
     "context": "...(this.desktop.revealLibrary ? [{label: interfaceText(\"userLibrary.showInFolder\"), labelKey: \"userLibrary.showInFolder\", icon: 'folder', run: run(() => this.d"
   },
   "userLibrary.stykanimateCom": {
     "locations": [
-      "src/user-library.mjs:57"
+      "src/user-library.mjs:60"
     ],
     "context": "<div class=\"library-location\"><nav class=\"library-breadcrumbs ui-crumb\" aria-label=\"Library folders\" data-i18n-aria-label=\"userLibrary.libraryFolders\"></nav><sp"
   },
   "userLibrary.thisAssetAndItsPreview": {
     "locations": [
-      "src/user-library.mjs:634"
+      "src/user-library.mjs:647"
     ],
     "context": "localizedMarkup(this.dialog, `<h2 ${messageAttributes(\"userLibrary.remove\", {name: item.name})}>Remove ${esc(item.name)}?</h2><p ${messageAttributes(\"userLibrar"
   },
   "userLibrary.thisFolderAndItsContents": {
     "locations": [
-      "src/user-library.mjs:634"
+      "src/user-library.mjs:647"
     ],
     "context": "localizedMarkup(this.dialog, `<h2 ${messageAttributes(\"userLibrary.remove\", {name: item.name})}>Remove ${esc(item.name)}?</h2><p ${messageAttributes(\"userLibrar"
   },
   "userLibrary.tryAgain": {
     "locations": [
-      "src/user-library.mjs:225"
+      "src/user-library.mjs:230"
     ],
     "context": "else if (pub && this.publicState === 'error') localizedMarkup(this.empty, card(interfaceText(\"userLibrary.communityLibraryIsUnavailable\"), esc(this.publicError)"
   },
   "userLibrary.untitledAsset": {
     "locations": [
-      "src/user-library.mjs:537"
+      "src/user-library.mjs:548"
     ],
     "context": "let name = report._styk.name.replace(/[<>:\"/\\\\|?*\\x00-\\x1f]/g,'-').replace(/^\\.+|[. ]+$/g,'').slice(0,110).trim() || interfaceText(\"userLibrary.untitledAsset\");"
   },
   "userLibrary.viewOnStykanimateCom": {
     "locations": [
-      "src/user-library.mjs:471"
+      "src/user-library.mjs:478"
     ],
     "context": "{label: interfaceText(\"userLibrary.viewOnStykanimateCom\"), labelKey: \"userLibrary.viewOnStykanimateCom\", icon: 'link', run: run(() => this.desktop.openPublicLib"
   },
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": {
     "locations": [
-      "src/user-library.mjs:130"
+      "src/user-library.mjs:134"
     ],
     "context": "? {menu: interfaceText(\"common.delete\"), menuKey:\"common.delete\", dialog: interfaceText(\"userLibrary.willBeDeletedFromThisBrowserSLibrary\"), dialogKey:\"userLibr"
   },
   "userLibrary.willMoveToTheRecycleBin": {
     "locations": [
-      "src/user-library.mjs:131"
+      "src/user-library.mjs:135"
     ],
     "context": ": {menu: interfaceText(\"userLibrary.moveToRecycleBin\"), menuKey:\"userLibrary.moveToRecycleBin\", dialog: interfaceText(\"userLibrary.willMoveToTheRecycleBin\"), di"
   },

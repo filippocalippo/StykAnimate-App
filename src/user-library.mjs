@@ -14,6 +14,7 @@ import {libraryPreviewMatte, LIBRARY_MATTES} from './library-matte.mjs';
 import {canMoveLibraryItem} from './library-drag.mjs';
 import {openMenu} from './ui/ui-menu.mjs';
 import {setAttr, setFlag, setProp, setText} from './ui/dom-write.mjs';
+import {BlocksLibrarySource} from './blocks/library-source.mjs';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const folderIcon = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
@@ -36,7 +37,9 @@ export class UserLibrary {
    * Two sources share one grid: My library (the desktop library's folders,
    * desktop/library-store.cjs) and Community library (what people share on
    * stykanimate.com, desktop/public-library.cjs). Cards insert on double-click,
-   * Enter or a drag to the stage; everything else is in a card's ⋯ menu.
+   * Enter or a drag to the stage; everything else is in a card's ⋯ menu. The
+   * third source, Blocks (the game art a person connected), draws its own
+   * cards under the same head and foot: src/blocks/library-source.mjs.
    */
   constructor({editor, desktop, exporter, importer, pause, finishEdit, setTool, vfxInspector, activate, playheadHeld, hotkeys = new HotkeyManager()}) {
     this.hotkeys = hotkeys;
@@ -52,7 +55,7 @@ export class UserLibrary {
     // you are, the cards as one listbox, then a pinned foot with the status line and Add selection.
     this.container.dataset.source = 'mine'; this.container.dataset.background = 'auto';
     localizedMarkup(this.container, `<div class="library-head">
-      <div class="library-source ui-segmented" data-size="sm" data-fill role="group" aria-label="Library source" data-i18n-aria-label="userLibrary.librarySource"><button type="button" class="ui-segmented-item" data-library-source="mine" aria-pressed="true" data-i18n="userLibrary.myLibrary">${messageHTML("userLibrary.myLibrary", {})}</button><button type="button" class="ui-segmented-item" data-library-source="public" aria-pressed="false">${icon('globe')}${messageHTML("userLibrary.communityLibrary", {})}</button></div>
+      <div class="library-source ui-segmented" data-size="sm" data-fill role="group" aria-label="Library source" data-i18n-aria-label="userLibrary.librarySource"><button type="button" class="ui-segmented-item" data-library-source="mine" aria-pressed="true" data-i18n="userLibrary.myLibrary">${messageHTML("userLibrary.myLibrary", {})}</button><button type="button" class="ui-segmented-item" data-library-source="public" aria-pressed="false" aria-label="Community library" title="Community library" data-i18n-aria-label="userLibrary.communityLibrary" data-i18n-title="userLibrary.communityLibrary">${messageHTML("userLibrary.community", {})}</button><button type="button" class="ui-segmented-item" data-library-source="blocks" aria-pressed="false">${messageHTML("blocks.source", {})}</button></div>
       <div class="library-tools"><label class="library-search ui-field" data-size="sm">${icon('search')}<input class="ui-field-input" type="search" aria-label="Search library" placeholder="Search" spellcheck="false" autocomplete="off" data-i18n-aria-label="userLibrary.searchLibrary" data-i18n-placeholder="common.search"></label><span class="ui-select library-kind-filter" data-size="sm"><select aria-label="Show" data-i18n-aria-label="userLibrary.show"><option value="all" data-i18n="userLibrary.all">${messageHTML("userLibrary.all", {})}</option><option value="figure" data-i18n="userLibrary.figures">${messageHTML("userLibrary.figures", {})}</option><option value="movieclip" data-i18n="userLibrary.movieclips">${messageHTML("userLibrary.movieclips", {})}</option></select>${icon('chevron-down')}</span><button type="button" class="ui-icon-button" data-size="sm" data-library-menu aria-haspopup="menu" aria-label="Library options" title="Library options" data-i18n-aria-label="userLibrary.libraryOptions" data-i18n-title="userLibrary.libraryOptions">${icon('more')}</button></div>
       <div class="library-location"><nav class="library-breadcrumbs ui-crumb" aria-label="Library folders" data-i18n-aria-label="userLibrary.libraryFolders"></nav><span class="library-origin">${icon('globe')}<span data-i18n="userLibrary.stykanimateCom">stykanimate.com</span></span><span class="library-count"></span><button type="button" class="ui-icon-button library-new-folder" data-size="sm" data-library-action="folder" aria-label="New library folder" title="New folder" data-i18n-aria-label="userLibrary.newLibraryFolder" data-i18n-title="userLibrary.newFolder">${icon('folder-plus')}</button></div>
     </div>
@@ -68,6 +71,7 @@ export class UserLibrary {
     this.grid = this.container.querySelector('.library-grid'); this.message = this.container.querySelector('.library-message');
     this.content = this.container.querySelector('.library-content'); this.empty = this.container.querySelector('.library-empty');
     this.input = this.container.querySelector('input'); this.kindSelect = this.container.querySelector('.library-kind-filter select');
+    this.blocks = new BlocksLibrarySource(this);
 
     this.container.querySelector('.library-source').onclick = event => { const button = event.target.closest('[data-library-source]'); if (button) this.run(() => this.setSource(button.dataset.librarySource)); };
     this.kindSelect.onchange = () => this.setFilter(this.kindSelect.value);
@@ -78,7 +82,7 @@ export class UserLibrary {
     this.content.addEventListener('scroll', () => { this.closeMenu(); this.hoverPreview.stop(); }, {passive: true});
     this.content.addEventListener('contextmenu', event => {
       if (event.target.closest('input, select')) return;
-      event.preventDefault(); event.stopPropagation(); this.showMenu(this.cardFrom(event.target), {point: {x: event.clientX, y: event.clientY}});
+      event.preventDefault(); event.stopPropagation(); this.showMenu(this.cardFrom(event.target), {point: {x: event.clientX, y: event.clientY}, target: event.target});
     });
     this.grid.addEventListener('pointerover', event => {
       const card = event.target.closest('.library-card');
@@ -150,8 +154,8 @@ export class UserLibrary {
   itemFor(key) { return key == null ? null : this.itemView().byKey.get(key) ?? null; }
   get selectedKey() { return this.source === 'public' ? this.publicSelected : this.selected; }
   /** The asset a card drags (library-drag.mjs): an asset or, in My library, a folder. */
-  assetFor(card) { return this.busy ? null : this.itemFor(this.keyOf(card)); }
-  dragStarted(asset) { this.hoverPreview.stop(); this.closeMenu(); this.select(asset.path ?? asset.id); }
+  assetFor(card) { return this.busy ? null : card?.dataset.blocksKey ? this.blocks.assetFor(card) : this.itemFor(this.keyOf(card)); }
+  dragStarted(asset) { this.hoverPreview.stop(); this.closeMenu(); if (asset.source !== 'blocks') this.select(asset.path ?? asset.id); }
   visibleItems() {
     const locale = interfaceLocalization.locale, query = this.input.value.trim().toLocaleLowerCase(locale), filter = this.filterValue;
     const kind = item => filter === 'all' || item.kind === filter || filter === 'figure' && item.kind === 'set';
@@ -179,16 +183,17 @@ export class UserLibrary {
   panelVisible(visible) {
     this.closeMenu(); this.hoverPreview.stop();
     this.visible = visible;
-    if (visible) this.run(() => this.source === 'public' ? this.loadPublic() : this.refresh());
+    if (visible) this.run(() => this.source === 'public' ? this.loadPublic() : this.source === 'blocks' ? this.blocks.load() : this.refresh());
   }
   async setSource(source) {
-    source = source === 'public' ? 'public' : 'mine';
+    source = source === 'public' || source === 'blocks' ? source : 'mine';
     if (this.source !== source) {
       this.source = source; this.container.dataset.source = source; this.input.value = ''; this.say('');
       for (const button of this.container.querySelectorAll('[data-library-source]')) button.setAttribute('aria-pressed', String(button.dataset.librarySource === source));
+      this.blocks?.setActive(source === 'blocks');
       this.syncSelection();
     }
-    return source === 'public' ? this.loadPublic() : this.refresh();
+    return source === 'public' ? this.loadPublic() : source === 'blocks' ? this.blocks.load() : this.refresh();
   }
   setFilter(value) { this.filterValue = value; this.kindSelect.value = value; this.render(); }
   setBackground(value) { this.background = value; this.container.dataset.background = value; }
@@ -298,6 +303,7 @@ export class UserLibrary {
   // ---- Cards ----
   render() {
     this.closeMenu(); this.hoverPreview.stop();
+    if (this.source === 'blocks') return this.blocks.render();
     this.observer.disconnect();
     this.cards = []; this.cardsByKey = new Map(); this.selectedCard = null; this.tabStopCard = null;
     const pub = this.source === 'public', items = this.visibleItems();
@@ -458,8 +464,9 @@ export class UserLibrary {
   // ---- Menus ----
   closeMenu() { const menu = this.menu; this.menu = null; menu?.close('api', {restore: false}); }
   /** A card's menu, or the library's own (the ⋯ button, a right-click on empty space). */
-  showMenu(card, {anchor = null, point = null, options = false} = {}) {
+  showMenu(card, {anchor = null, point = null, options = false, target = null} = {}) {
     this.hoverPreview.stop(); this.closeMenu();
+    if (this.source === 'blocks') return this.blocks.showMenu({anchor, point, options, target});
     if (card) this.select(this.keyOf(card));
     const item = card ? this.itemFor(this.keyOf(card)) : null, pub = this.source === 'public', mine = !pub && Boolean(this.desktop?.listLibrary);
     const run = operation => () => this.run(operation);
@@ -489,13 +496,17 @@ export class UserLibrary {
         {label: interfaceText("userLibrary.refresh"), labelKey: "userLibrary.refresh", icon: 'rotate', disabled: !mine, run: run(() => this.refresh())},
         ...(this.desktop?.revealLibrary ? [{label: interfaceText("userLibrary.showInFolder"), labelKey: "userLibrary.showInFolder", icon: 'folder', disabled: !mine, run: run(() => this.desktop.revealLibrary(this.folder))}] : []),
       ];
-      if (options) items.push(null,
-        {label: interfaceText("userLibrary.previewBackground"), labelKey: "userLibrary.previewBackground", icon: 'image', submenu: [messageTuple(['auto', interfaceText("userLibrary.automatic")], {1: {key: "userLibrary.automatic", params: {}}}), messageTuple(['light', interfaceText("userLibrary.light")], {1: {key: "userLibrary.light", params: {}}}), messageTuple(['dark', interfaceText("userLibrary.dark")], {1: {key: "userLibrary.dark", params: {}}})].map((_tuple) => {const [value, text] = _tuple; const _messages = tupleMessages(_tuple); return {label: text, ...(_messages[1] ? {labelKey: _messages[1].key, labelParams: _messages[1].params} : {}), radio: true, checked: this.background === value, run: () => this.setBackground(value)};})},
+      if (options) items.push(null, this.backgroundMenu(),
         {label: interfaceText("userLibrary.rigExamples2"), labelKey: "userLibrary.rigExamples2", icon: 'person', command: 'rig-examples'});
     }
     const invoker = card ?? (anchor || this.grid.querySelector('.library-card[tabindex="0"]') || this.input);
     const menu = this.menu = openMenu({items, ...(anchor ? {anchor} : {point}), icon: name => icon(name), label: options ? interfaceText("userLibrary.libraryOptions") : interfaceText("userLibrary.libraryActions"), labelKey: (options ? "userLibrary.libraryOptions" : "userLibrary.libraryActions"), labelParams: (options ? {} : {}), invoker,
       onClose: () => { if (this.menu === menu) this.menu = null; }});
+  }
+
+  /** The Preview background submenu of the library's own menu (every source's). */
+  backgroundMenu() {
+    return {label: interfaceText("userLibrary.previewBackground"), labelKey: "userLibrary.previewBackground", icon: 'image', submenu: [messageTuple(['auto', interfaceText("userLibrary.automatic")], {1: {key: "userLibrary.automatic", params: {}}}), messageTuple(['light', interfaceText("userLibrary.light")], {1: {key: "userLibrary.light", params: {}}}), messageTuple(['dark', interfaceText("userLibrary.dark")], {1: {key: "userLibrary.dark", params: {}}})].map((_tuple) => {const [value, text] = _tuple; const _messages = tupleMessages(_tuple); return {label: text, ...(_messages[1] ? {labelKey: _messages[1].key, labelParams: _messages[1].params} : {}), radio: true, checked: this.background === value, run: () => this.setBackground(value)};})};
   }
 
   // ---- Actions ----
@@ -564,6 +575,8 @@ export class UserLibrary {
   }
   async insert(item, position) {
     if (this.busy) return;
+    // A Blocks card's drag carries its kind's own insert (src/blocks/card-kinds.mjs).
+    if (item?.source === 'blocks') return item.insert(position);
     this.hoverPreview.stop();
     this.busy = true; this.syncSelection(); this.say({messageKey:"userLibrary.notice.inserting",messageParams:{name: item.name}});
     try {

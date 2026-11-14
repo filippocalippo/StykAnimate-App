@@ -480,6 +480,13 @@ Interface: stays in JS.
 | `src/asset-library.mjs` |  | stays |  |
 | `src/audio-timeline.mjs` |  | stays |  |
 | `src/background-dialog.mjs` |  | stays |  |
+| `src/blocks/app-context.mjs` |  | stays | Blocks interface: what it reaches of the app (docs/BLOCKS.md) |
+| `src/blocks/blocks-settings.mjs` |  | stays | Blocks interface: Settings › Blocks (docs/BLOCKS.md) |
+| `src/blocks/card-kinds.mjs` |  | stays | Blocks interface: what a Library card does, by kind (docs/BLOCKS.md) |
+| `src/blocks/connection.mjs` |  | stays | Blocks interface: one game-art connection and its words (docs/BLOCKS.md) |
+| `src/blocks/game-art-dialog.mjs` |  | stays | Blocks interface: the Connect game art dialog (docs/BLOCKS.md) |
+| `src/blocks/library-list.mjs` |  | stays | Blocks interface: the Library source as data (docs/BLOCKS.md) |
+| `src/blocks/library-source.mjs` |  | stays | Blocks interface: the Library's Blocks source (docs/BLOCKS.md) |
 | `src/builder-aids.mjs` |  | stays |  |
 | `src/builder-context-menu.mjs` |  | stays |  |
 | `src/builder-duplicate-preview.mjs` |  | stays |  |
@@ -667,6 +674,7 @@ Interface: stays in JS.
 | `src/ui/ui-strings.mjs` |  | stays |  |
 | `src/ui/ui-toast.mjs` |  | stays |  |
 | `src/ui/ui-tooltip.mjs` |  | stays |  |
+| `src/ui/virtual-window.mjs` |  | stays | the rows of a long list that exist in the page |
 | `src/user-action-error.mjs` |  | stays |  |
 | `src/user-library.mjs` |  | stays |  |
 | `src/validation-labels.mjs` |  | stays |  |

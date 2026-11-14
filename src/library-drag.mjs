@@ -3,8 +3,9 @@ import {localizedText, appendLocalized} from './localization-bindings.mjs';
 import {t as interfaceText} from './localization.mjs';
 
 export const LIBRARY_DRAG_TYPE = 'application/x-stykanimate-library-asset';
-// A card of My library (a path) or of the public library (an id).
-const CARD = '[data-library-path], [data-public-id]';
+// A card of My library (a path), of the public library (an id), or of Blocks (a key; it drags only what its kind
+// gives, src/blocks/card-kinds.mjs).
+const CARD = '[data-library-path], [data-public-id], [data-blocks-key]';
 
 export function canMoveLibraryItem(item, folder) {
   if (typeof folder !== 'string' || !item?.path) return false;
