@@ -328,6 +328,33 @@ fn faces_point_at_the_viewer_and_nearer_parts_draw_later() {
     assert!(faces(&side).iter().all(|p| p.c == picture && p.kind & drawlist::F_SMOOTH == 0 && p.color == 0xffff_ffff));
 }
 
+/// Parts stack by the depth of their centres with the figure's own stacking values (seen from its right side, the left arm behind
+/// the body and the right arm in front), and a part whose stacking the pose sets keeps it.
+#[test]
+fn parts_stack_by_depth_unless_the_pose_sets_their_order() {
+    let (right_arm, left_arm, body) = (2u32, 3u32, 0u32);
+    let order = |tree: &Value| {
+        let prepared = styk_eval::prepare(load(tree));
+        let scene = geometry::build(&prepared.doc, &prepared.evaluate(0.0));
+        let at = |index: u32| scene.items.iter().position(|it| it.index == index).unwrap();
+        (at(left_arm), at(body), at(right_arm))
+    };
+    let mut tree = model_document(support::MODEL, support::BLANK_PNG, &[Key::new(90.0)]);
+    let (left, middle, right) = order(&tree);
+    assert!(left < middle && middle < right, "{left} {middle} {right}");
+    // The stacking values are the figure's own (1 to 6), given out by depth.
+    let prepared = styk_eval::prepare(load(&tree));
+    let scene = geometry::build(&prepared.doc, &prepared.evaluate(0.0));
+    let mut stacking: Vec<f64> = scene.items.iter().map(|it| it.z).collect();
+    stacking.sort_by(f64::total_cmp);
+    assert_eq!(stacking, [1.0, 2.0, 3.0, 4.0, 5.0], "the five drawn parts (the hand is a node, not drawn)");
+    // The pose sets the left arm's stacking above everything: it is drawn last.
+    let object = tree.make_obj().unwrap().get_mut("keyframes").unwrap().make_arr().unwrap()[0].make_obj().unwrap().get_mut("objects").unwrap().make_arr().unwrap()[0].make_obj().unwrap();
+    object.set("_stykStyle", json(r#"{"segments":{"4":{"zIndex":99}}}"#));
+    let (left, middle, right) = order(&tree);
+    assert!(middle < right && right < left, "{left} {middle} {right}");
+}
+
 /// Faces that meet share their corners exactly (styk-draw `F_FACE`): a cube seen turned and tilted shows three faces with seven
 /// corners between them, each the same `f32` point in every record that has it.
 #[test]
