@@ -106,7 +106,14 @@ default, options: [{value, name?, color?}], requires?}`).
   as the pack's `sourceHash`, and the service checks it against the hash the desktop's main process took.
 - `key` is stable across versions and packs: it is how a document records which picture it took (BLOCKS.md) and
   how one pack overlays another.
-- `name` is made from the id (`diamond_sword` → `Diamond Sword`). `category` comes from a rule table on the
+- `name` is made from the id (`diamond_sword` → `Diamond Sword`, `stone_slab2` → `Stone Slab 2`) by `displayName` in
+  `src/game-art/catalog.mjs`. Bedrock packs name many pictures noun first, and rules put them in the order a person says
+  them (`egg_zombie` → `Zombie Spawn Egg`, `sign_birch_hanging` → `Birch Hanging Sign`, `bundle_red_open_back` →
+  `Red Bundle (Open, Back)`, `potion_bottle_splash_heal` → `Splash Potion of Healing`, `record_cat` → `Music Disc
+  Cat`, `minecart_tnt` → `Minecart with TNT`, `map_mansion` → `Mansion Map`); a short table of the app's own wording
+  covers ids whose words run together or read wrong (`darkoak`, `tnt`, `npc`, `tropicalfish`, `jack_o_lantern`,
+  `evocation_illager`, `zombie_pigman`). Checked by eye on two hundred names of each edition. The merged view names
+  blocks and items from their ids again, so a pack stored by an older version reads as a new one. `category` comes from a rule table on the
   words of the id (`src/game-art/catalog.mjs`), written for this app: the game's files carry no categories.
   Blocks: Building, Natural, Wood, Stone, Ores, Plants, Coloured, Light, Redstone, Liquids. Items: Tools,
   Weapons, Food, Materials, Other (a block in the hand, a flower or a door, is Other). Mobs: Animals, Monsters,
@@ -695,7 +702,7 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
 - **Warnings** come with every model, one object per finding: `textureMeshes` and `polyMesh` (what the model
   cannot hold, left out per bone: only the bow, crossbow and spear items use them), `badCube`, `cubeWithoutUV`,
   `faceOutsideTexture`, `unnamedBone`, `duplicateBone`, `missingParent`, `parentLoop`, `textureSizeAssumed`,
-  `rigged`, `laidDown`, `joined`; and from a look, `assembled` and `scrollingLeftOut`.
+  `rigged`, `laidDown`, `joined`; and from a look, `assembled`, `moved` and `scrollingLeftOut`.
 
 ### Mobs and their looks
 
@@ -765,6 +772,16 @@ the legs tucked back as in flight (front 70°, −30°, 40°; rear 55°, 30°, 4
 dragon reads as one creature at every turn; its standing animations do not apply. A geometry of that name that lacks
 any of these parts is drawn as its file has it.
 
+**Bones the game moves in its code** (`movedShape`, `MOVES` in `shapes-poses.mjs`; the look's warning `moved`). The
+animation files place a few bones by position, in two conventions no one rule reads (a wolf's measured down from the
+top of its space, a guardian's as the place itself), and the reader leaves positions out. Where that leaves a part
+apart, the app's own numbers move it, with what hangs from it; its rotations stay the animations'. The wolf's mane
+(`upperBody`) goes five texels forward, where it meets the body (the trial and the engine drew a gap beside it from
+the side). The guardian's (and elder guardian's) twelve spikes, which the file stacks in one place above the body, go
+to the middles of the body's twelve edges, where its setup turns them outward, and its eye to the front of the body.
+Every mob of release v1.26.60.5 was drawn through `styk boxsheet` from the side and turned, and parts that should touch
+compared: these two were the only ones apart. Reader version 2 (`MOBS_READER`) has them.
+
 ### Player shapes and skins
 
 `playerShape('classic' | 'slim')` is the player as a box model written here from the skin layout: Body (turning
@@ -805,14 +822,13 @@ the downloaded samples (nothing of the game is committed); `report.md` there hol
 ### What is not right yet
 
 Fixed since the trial (pictures in the review folder beside the trial): the ender dragon is assembled by hand (above);
+the wolf's mane meets its body and the guardian's spikes stand on its edges (above); mob names read as a person says them;
 the cat's and ocelot's tails are joined; the wolf's tail takes the game's resting angle; the tropical fish, dyed wool,
 collars and leather armour take their colours; the breeze's wind and the charged creeper's and the wither's glow are
 left out instead of drawn as still streaks.
 
 - **Blocks the game draws on a mob in code**: the snow golem's pumpkin, the mooshroom's mushrooms.
 - **Glowing pictures** are drawn as plain pictures (a spider's eyes, an enderman's).
-- **Names** come from ids, so a few read as the files spell them: "Tropicalfish", "Npc", "Evocation Illager",
-  "Zombie Pigman". Writing the game's own names into the app would be copying a name list.
 - Shapes made of a single textured quad (`texture_meshes`) are left out; the mobs do not use them.
 
 ### Not built yet

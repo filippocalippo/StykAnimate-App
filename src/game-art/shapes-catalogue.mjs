@@ -9,7 +9,7 @@
 
 import {evaluate, truthy, isReference, namesIn, MolangError} from './shapes-molang.mjs';
 import {resolveGeometry, geometryToBoxModel, ShapeError} from './shapes.mjs';
-import {assembledShape} from './shapes-poses.mjs';
+import {assembledShape, movedShape} from './shapes-poses.mjs';
 import {displayName as catalogName, parseHex} from './catalog.mjs';
 import {over, scaleNearest, tinted} from './pictures.mjs';
 
@@ -247,8 +247,10 @@ export function mobLook(mob, context, selection = {}, {steps = 8} = {}) {
   }
   const merged = mergeOverlays(resolveGeometry(context.geometries, look.geometry), overlays), pictures = merged.pictures;
   pictures[0].layers = look.layers;
-  // A shape the game assembles in its code is put together by hand, with a rest pose of its own.
-  const assembled = assembledShape(merged.resolved), resolved = assembled ?? merged.resolved;
+  // A shape the game assembles in its code is put together by hand, with a rest pose of its own; bones the game
+  // moves in its code are moved by hand (shapes-poses.mjs).
+  const assembled = assembledShape(merged.resolved), moves = assembled ? {resolved: assembled, moved: []} : movedShape(merged.resolved), resolved = moves.resolved;
+  if (moves.moved.length) warnings.push({code: 'moved', geometry: look.geometry, bones: moves.moved});
   for (const region of pictures) {
     const tints = tintsOf(mob, region.layers, selection);
     if (tints.some(Boolean)) region.tints = tints;

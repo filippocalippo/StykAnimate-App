@@ -13,7 +13,9 @@ import {readMobShapes, mobLook, composeLook, mobLookData, mobFromLookData} from 
  * picks is made from these in the page (`makeLook`): a few small pictures composed, nothing read from the archive.
  * 227 looks of 90 mobs, and many more when choices combine, are not stored ahead. */
 
-export const MOBS_READER = 1;
+/** The reader's version: 2 moves the bones the game moves in its code (shapes-poses.mjs) and names mobs by the app's
+ * own table, so a store read by 1 is read again with the next connection. */
+export const MOBS_READER = 2;
 const ROOT_MARKERS = Object.freeze(['entity/', 'models/']);
 const DECODED_CACHE_BYTES = 48 * 1024 * 1024;
 

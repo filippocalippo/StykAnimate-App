@@ -14621,45 +14621,45 @@
       "src/game-art/build.mjs:34",
       "src/game-art/build.mjs:35",
       "src/game-art/pictures.mjs:18",
-      "src/game-art/service.mjs:450",
+      "src/game-art/service.mjs:453",
       "src/game-art/tga.mjs:13"
     ],
     "context": "if (error?.messageKey === 'errors.gameArt.aPictureIsLargerThanAllowed') this.skipped.tooLarge++; else this.skipped.damaged++;"
   },
   "errors.gameArt.gameArtIsAlreadyBeingAdded": {
     "locations": [
-      "src/game-art/catalog.mjs:150"
+      "src/game-art/catalog.mjs:197"
     ],
     "context": "busy: 'errors.gameArt.gameArtIsAlreadyBeingAdded',"
   },
   "errors.gameArt.onlyInTheDesktopApp": {
     "locations": [
-      "src/game-art/catalog.mjs:153"
+      "src/game-art/catalog.mjs:200"
     ],
     "context": "'not-in-this-build': 'errors.gameArt.onlyInTheDesktopApp',"
   },
   "errors.gameArt.readingTheGameArtWasCancelled": {
     "locations": [
-      "src/game-art/catalog.mjs:148"
+      "src/game-art/catalog.mjs:195"
     ],
     "context": "cancelled: 'errors.gameArt.readingTheGameArtWasCancelled',"
   },
   "errors.gameArt.theGameArtStoppedUnexpectedly": {
     "locations": [
-      "src/game-art/catalog.mjs:157",
-      "src/game-art/service.mjs:233"
+      "src/game-art/catalog.mjs:204",
+      "src/game-art/service.mjs:235"
     ],
     "context": "failed: 'errors.gameArt.theGameArtStoppedUnexpectedly',"
   },
   "errors.gameArt.theMobsCouldNotBeAdded": {
     "locations": [
-      "src/game-art/catalog.mjs:156"
+      "src/game-art/catalog.mjs:203"
     ],
     "context": "'mobs-missing': 'errors.gameArt.theMobsCouldNotBeAdded',"
   },
   "errors.gameArt.theSourceChangedWhileItWasRead": {
     "locations": [
-      "src/game-art/catalog.mjs:151"
+      "src/game-art/catalog.mjs:198"
     ],
     "context": "'source-changed': 'errors.gameArt.theSourceChangedWhileItWasRead',"
   },
@@ -14671,43 +14671,43 @@
   },
   "errors.gameArt.thisBrowserNeedsMoreRoom": {
     "locations": [
-      "src/game-art/catalog.mjs:152"
+      "src/game-art/catalog.mjs:199"
     ],
     "context": "'no-room': 'errors.gameArt.thisBrowserNeedsMoreRoom',"
   },
   "errors.gameArt.thisFileHoldsNoMobShapes": {
     "locations": [
-      "src/game-art/catalog.mjs:149"
+      "src/game-art/catalog.mjs:196"
     ],
     "context": "'not-a-shapes-archive': 'errors.gameArt.thisFileHoldsNoMobShapes',"
   },
   "errors.gameArt.thisFileIsNotAGameArchive": {
     "locations": [
-      "src/game-art/catalog.mjs:145"
+      "src/game-art/catalog.mjs:192"
     ],
     "context": "'not-a-game-archive': 'errors.gameArt.thisFileIsNotAGameArchive',"
   },
   "errors.gameArt.thisFileIsNotAResourcePack": {
     "locations": [
-      "src/game-art/catalog.mjs:146"
+      "src/game-art/catalog.mjs:193"
     ],
     "context": "'not-a-resource-pack': 'errors.gameArt.thisFileIsNotAResourcePack',"
   },
   "errors.gameArt.thisGameArtIsLargerThanTheAppReads": {
     "locations": [
-      "src/game-art/catalog.mjs:147"
+      "src/game-art/catalog.mjs:194"
     ],
     "context": "'too-large': 'errors.gameArt.thisGameArtIsLargerThanTheAppReads',"
   },
   "errors.gameArt.thisIsNotACharacter": {
     "locations": [
-      "src/game-art/catalog.mjs:155"
+      "src/game-art/catalog.mjs:202"
     ],
     "context": "'not-a-character': 'errors.gameArt.thisIsNotACharacter',"
   },
   "errors.gameArt.thisIsNotAGameArtSource": {
     "locations": [
-      "src/game-art/catalog.mjs:154"
+      "src/game-art/catalog.mjs:201"
     ],
     "context": "'unknown-source': 'errors.gameArt.thisIsNotAGameArtSource',"
   },
@@ -17024,8 +17024,8 @@
   },
   "errors.skins.notAPicture": {
     "locations": [
-      "src/game-art/service.mjs:448",
-      "src/game-art/service.mjs:450",
+      "src/game-art/service.mjs:451",
+      "src/game-art/service.mjs:453",
       "src/game-art/skins.mjs:33"
     ],
     "context": "if (!bytes?.byteLength) throw messageError(new Error('Not a picture'), 'errors.skins.notAPicture');"

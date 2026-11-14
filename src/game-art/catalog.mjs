@@ -90,9 +90,56 @@ export function categorize(kind, id) {
 }
 
 const SMALL_WORDS = new Set(['of', 'the', 'on', 'a', 'and', 'with', 'o', 'in', 'to']);
-/** A display name made from an id: `diamond_sword` → `Diamond Sword`, `jack_o_lantern` → `Jack o Lantern`. */
+// Names are made from ids, which mostly read as a person would say them. These tables are this app's own wording for
+// the few that do not: whole ids, then single words of an id that run several together or abbreviate one.
+const NAMES = Object.freeze({
+  jack_o_lantern: "Jack o'Lantern", evocation_illager: 'Evoker', zombie_pigman: 'Zombified Piglin', pigzombie: 'Zombified Piglin',
+  mushroomcow: 'Mooshroom', lava_slime: 'Magma Cube', tropical_bucket: 'Tropical Fish Bucket', potion_bottle_drinkable: 'Potion',
+  potion_bottle_empty: 'Empty Bottle', potion_overlay: 'Potion Overlay',
+});
+const WORDS = Object.freeze({
+  tropicalfish: 'Tropical Fish', npc: 'NPC', tnt: 'TNT', darkoak: 'Dark Oak', polarbear: 'Polar Bear', elderguardian: 'Elder Guardian',
+  skeletonhorse: 'Skeleton Horse', zombiehorse: 'Zombie Horse', zombievillager: 'Zombie Villager',
+});
+/** What a potion or tipped arrow does, where the id abbreviates or runs it together. */
+const EFFECTS = Object.freeze({
+  heal: 'Healing', harm: 'Harming', jump: 'Leaping', regen: 'Regeneration', slow: 'Slowness', swift: 'Swiftness', fireres: 'Fire Resistance',
+  nightvision: 'Night Vision', slowfalling: 'Slow Falling', turtlemaster: 'the Turtle Master', waterbreathing: 'Water Breathing',
+  infested: 'Infestation',
+});
+const DYE_WORDS = DYES.replace(/light_blue|light_gray/g, '').split('|').filter(Boolean).join('|');
+// Bedrock packs name many pictures noun first (`egg_zombie`, `sign_birch_hanging`, `bundle_red`): each rule turns one
+// shape of id into the order a person says it. What a rule captures is named as an id is.
+const named = id => NAMES[id] ?? words_(id);
+const effect = id => EFFECTS[id] ?? named(id);
+const REORDER = [
+  [/^(?:spawn_)?egg_(.+)$/, ([, mob]) => `${named(mob)} Spawn Egg`],
+  [/^potion_bottle_(splash|lingering)$/, ([, kind]) => `${named(kind)} Potion`],
+  [/^potion_bottle_(splash|lingering)_(.+)$/, ([, kind, what]) => `${named(kind)} Potion of ${effect(what)}`],
+  [/^potion_bottle_(.+)$/, ([, what]) => `Potion of ${effect(what)}`],
+  [/^tipped_arrow_(.+)$/, ([, what]) => `Arrow of ${effect(what)}`],
+  [/^record_(.+)$/, ([, name]) => `Music Disc ${named(name)}`],
+  [/^sign_(.+?)(_hanging)?$/, ([, wood, hanging]) => `${named(wood)}${hanging ? ' Hanging' : ''} Sign`],
+  [/^(.+)_sign_item$/, ([, wood]) => `${named(wood)} Sign`],
+  [new RegExp(`^(bundle|harness)(?:_(light_blue|light_gray|${DYE_WORDS}))?(?:_open_(back|front))?$`),
+    ([, thing, colour, open]) => `${colour ? `${named(colour)} ` : ''}${named(thing)}${open ? ` (Open, ${named(open)})` : ''}`],
+  [/^(.+)_dyed$/, ([, thing]) => `Dyed ${named(thing)}`],
+  [/^map_(.+)$/, ([, kind]) => `${named(kind)} Map`],
+  [/^minecart_(.+)$/, ([, what]) => `Minecart with ${named(what)}`],
+];
+/** An id's words named one by one: `diamond_sword` → `Diamond Sword`; digits after letters are a word of their own
+ * (`stone_slab2` → `Stone Slab 2`). */
+function words_(id) {
+  return String(id).replace(/([a-z])(\d)/g, '$1_$2').split(/[_\s]+/).filter(Boolean)
+    .map((word, i) => WORDS[word] ?? (i && SMALL_WORDS.has(word) ? word : word[0].toUpperCase() + word.slice(1))).join(' ');
+}
+/** A display name made from an id: `diamond_sword` → `Diamond Sword`, `egg_polarbear` → `Polar Bear Spawn Egg`,
+ * `sign_birch_hanging` → `Birch Hanging Sign`, `jack_o_lantern` → `Jack o'Lantern`. */
 export function displayName(id) {
-  return String(id).split(/[_\s]+/).filter(Boolean).map((word, i) => i && SMALL_WORDS.has(word) ? word : word[0].toUpperCase() + word.slice(1)).join(' ');
+  const text = String(id);
+  if (Object.hasOwn(NAMES, text)) return NAMES[text];
+  for (const [pattern, name] of REORDER) { const match = pattern.exec(text); if (match) return name(match); }
+  return words_(text);
 }
 
 /** Ids are lower-case words; anything else in a pack is not a usable key. */

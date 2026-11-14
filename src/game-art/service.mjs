@@ -1,6 +1,6 @@
 import {messageError} from '../localized-error.mjs';
 import {encodeRGBAPNG} from '../drawing-png.mjs';
-import {gameArtError, sortEntries} from './catalog.mjs';
+import {displayName, gameArtError, sortEntries} from './catalog.mjs';
 import {readsShapes, runGameArtJob} from './extract-client.mjs';
 import {desktopPlatform, webPlatform} from './platforms.mjs';
 import {browserPictureDecoder} from './pictures.mjs';
@@ -28,6 +28,8 @@ const PICTURE_CACHE = Object.freeze({bytes: 8 * 1024 * 1024, count: 512});
 /** Characters made for a look other than the default, and the parsed files they are made from. */
 const CHARACTER_CACHE = Object.freeze({bytes: 4 * 1024 * 1024, count: 16, looks: 16});
 const WRITES_IN_FLIGHT = 4;
+/** Entries the merged view names from their ids again; a mob's name is its reader's (MOBS_READER reads it again). */
+const NAMED_KINDS = new Set(['block', 'item']);
 /** Files go to the store in batches (one call each on the desktop's bridge). */
 const WRITE_BATCH = Object.freeze({files: 64, bytes: 4 * 1024 * 1024});
 const encode = value => new TextEncoder().encode(JSON.stringify(value));
@@ -315,7 +317,8 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
       for (const pack of current.packs) {
         const own = await packCatalogue(pack.id);
         packs.push({id: pack.id, kind: pack.kind, label: pack.label, version: pack.version ?? null, atlas: own.atlas ?? null, tints: own.tints ?? null});
-        for (const entry of own.entries ?? []) if (!byKey.has(entry.key)) byKey.set(entry.key, {...entry, pack: pack.id});
+        // Names are the app's own wording of an id (catalog.mjs), so a pack read by an older version reads as a new one.
+        for (const entry of own.entries ?? []) if (!byKey.has(entry.key)) byKey.set(entry.key, {...entry, ...(NAMED_KINDS.has(entry.kind) && typeof entry.id === 'string' ? {name: displayName(entry.id)} : {}), pack: pack.id});
         for (const id of own.shapes ?? []) if (!shapes.has(id)) shapes.set(id, {id, pack: pack.id});
       }
       const entries = sortEntries([...byKey.values()]);
