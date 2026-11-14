@@ -106,6 +106,10 @@ pub struct Core {
     pub(crate) builder: crate::builder::Builder,
     /// What fingers and pens mean on the stage: the fingers down, the modifier dock, the device (`stage::touch`).
     pub(crate) touch: crate::stage::touch::Touch,
+    /// The effect lanes under the timeline's layers (`timeline::effects`).
+    pub(crate) lanes: crate::timeline::effects::Lanes,
+    /// The movieclip dialog, Extend's count and its jobs (`movieclips`).
+    pub(crate) movieclips: crate::movieclips::Movieclips,
 }
 
 impl Default for Core {
@@ -135,6 +139,8 @@ impl Default for Core {
             draw: crate::drawing::Draw::default(),
             builder: Default::default(),
             touch: Default::default(),
+            lanes: Default::default(),
+            movieclips: Default::default(),
         }
     }
 }
@@ -227,7 +233,7 @@ impl Core {
     }
     pub fn vfx_idle(&self) -> bool { self.vfx.idle() }
     pub fn start_vfx(&mut self, spawner: &dyn styk_services::Spawner, wake: crate::frames::Wake) -> Result<(), styk_services::SpawnError> { self.vfx.start(spawner, wake) }
-    fn vfx_event(&mut self, event: crate::vfx::Event) -> Vec<Effect> {
+    pub(crate) fn vfx_event(&mut self, event: crate::vfx::Event) -> Vec<Effect> {
         let maintenance = matches!(event, crate::vfx::Event::GizmoEnvironment(_) | crate::vfx::Event::Wake { .. } | crate::vfx::Event::Finish { .. } | crate::vfx::Event::Abandon);
         let mut effects = Vec::new();
         if !maintenance && !self.vfx.call_pending() {
@@ -355,6 +361,21 @@ impl Core {
         use crate::documents::Effect as DocumentEffect;
         let effect = self.documents.poll()?;
         match effect {
+            DocumentEffect::Called { job, answer, .. } if self.movieclips.owns(job) => {
+                let result = self.session.take(answer);
+                let effects = crate::movieclips::finished(self, job, Some(result));
+                self.show_notices(&effects);
+                Some(DocumentEffect::None)
+            }
+            DocumentEffect::Failed { job, error } if self.movieclips.owns(job) => {
+                let effects = crate::movieclips::finished(self, job, Some(Err(crate::inspector::host_refusal(&error))));
+                self.show_notices(&effects);
+                Some(DocumentEffect::None)
+            }
+            DocumentEffect::Cancelled(job) | DocumentEffect::Stale(job) if self.movieclips.owns(job) => {
+                drop(crate::movieclips::finished(self, job, None));
+                Some(DocumentEffect::None)
+            }
             DocumentEffect::Called { job, answer, .. } if self.inspector.owns(job) => {
                 let result = self.session.take(answer);
                 let effects = self.inspector.layer_moved(&mut self.documents, &mut self.view, &mut self.session, job, crate::inspector::MoveOutcome::Called(result));
@@ -709,6 +730,7 @@ impl Core {
         let cx = library_cx!(self);
         self.library.refresh(&cx, selection, seeking);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
+        self.sync_movieclip_section();
         self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
         // Build follows the document: a replaced one ends the session, a create session adopts its first figure.
         drop(self.builder.sync(&self.documents));
@@ -717,6 +739,7 @@ impl Core {
         if let Some(stage) = self.stage() { stage.set_build(self.builder.active().then(|| self.builder.aids().static_handles)); }
         let stage_view = self.stage().and_then(|s| s.view()).unwrap_or_default();
         self.vfx.refresh(&self.documents, source, &self.view, stage_view, self.timeline.playing(), true, self.presentation.locale(), &self.overlays);
+        self.refresh_effects();
         let mut effects = self.inspector.sync_dialog(&mut self.documents, &mut self.overlays, &mut self.focus);
         let mut document_effects = Vec::new();
         effects.extend(self.recovery.refresh(&mut self.documents, &mut self.overlays, &mut self.focus, &self.presentation, &mut document_effects));
@@ -921,6 +944,8 @@ impl Core {
             }
             Command::Build(event) => self.build_event(event),
             Command::Figures(event) => crate::figures::event(self, event),
+            Command::Effects(event) => self.effects_event(event),
+            Command::Movieclip(event) => crate::movieclips::event(self, event),
         };
         for effect in document_effects { effects.extend(self.document_effect(&effect)); }
         effects.extend(self.refresh());
@@ -928,7 +953,7 @@ impl Core {
     }
     pub fn file_pending(&self) -> bool { self.pickers.pending() || self.file_waiting.is_some() || self.documents.operations_pending() }
 
-    fn file_request(&mut self, request: crate::documents::Request) -> Vec<Effect> {
+    pub(crate) fn file_request(&mut self, request: crate::documents::Request) -> Vec<Effect> {
         use crate::documents::{Request, DocumentsError, HostError};
         // A previously accepted save can finish after quit fenced ordinary edits.
         let result = if matches!(request, Request::SaveTarget { .. }) { self.documents.dispatch(request) } else { self.dispatch_document(request) };
@@ -1110,7 +1135,7 @@ impl Core {
             self.timeline_event(crate::timeline::Event::Action { id: invocation.command, payload, now: self.now })
         } else { self.shift = invocation.shift; let effects = self.run(invocation.command); self.shift = false; effects }
     }
-    fn timeline_event(&mut self, event: crate::timeline::Event) -> Vec<Effect> {
+    pub(crate) fn timeline_event(&mut self, event: crate::timeline::Event) -> Vec<Effect> {
         use crate::timeline::{Event, Payload, Phase};
         let mut effects = Vec::new();
         // Import audio with no file chosen yet: the picker first (`file_actions::Pickers::audio`).
@@ -1158,7 +1183,7 @@ impl Core {
     }
     /// A command the document cannot take yet waits its turn, silently, behind what is running. The queue is bounded: past it
     /// the oldest waiting command gives way (a person does not queue a hundred commands behind one save).
-    fn defer(&mut self, command: Command) -> Vec<Effect> {
+    pub(crate) fn defer(&mut self, command: Command) -> Vec<Effect> {
         const WAITING: usize = 32;
         let identity = self.active_identity();
         if let Some(last) = self.deferred.back_mut().filter(|(_, waiting)| supersedes(waiting, &command)) {
@@ -1696,7 +1721,7 @@ impl Core {
 
     /// The figure type of the movieclip this figure on the frame on show is, if it is one (a read of what the session
     /// already holds: never an evaluation).
-    fn movieclip_of(&self, uid: u32) -> Option<f64> {
+    pub(crate) fn movieclip_of(&self, uid: u32) -> Option<f64> {
         use styk_doc::Value;
         let doc = self.documents.active()?;
         let frame = doc.frame_records_ready()?;
@@ -1827,7 +1852,7 @@ impl Core {
     }
 
     /// Every panel finishes what it has open.
-    fn finish_panels(&mut self, effects: &mut Vec<Effect>) -> bool {
+    pub(crate) fn finish_panels(&mut self, effects: &mut Vec<Effect>) -> bool {
         // Shell tab switches use this same barrier, including an A-B-A switch before a worker answers.
         if let Some(tools) = &mut self.tools { tools.cancel(); }
         let stage = self.stage();

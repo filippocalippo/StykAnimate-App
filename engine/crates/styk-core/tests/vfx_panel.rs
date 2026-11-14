@@ -21,6 +21,8 @@ use styk_services::{
     storage::fake::MemoryStorage,
 };
 const SHEET: &[u8] = include_bytes!("../../../tests/edit/startup-sheet.reference.json");
+#[path = "vfx_panel/lanes.rs"]
+mod lanes;
 #[path = "vfx_panel/followup.rs"]
 mod followup;
 struct Threads;

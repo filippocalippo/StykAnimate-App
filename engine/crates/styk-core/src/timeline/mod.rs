@@ -1,5 +1,7 @@
 //! Timeline models and input policy. The session owns the playhead and edits; views only report input.
 pub mod audio;
+#[cfg(feature = "engine")]
+pub mod effects;
 pub mod easing;
 pub mod geometry;
 #[cfg(feature = "engine")]

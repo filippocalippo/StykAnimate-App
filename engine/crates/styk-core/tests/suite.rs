@@ -20,6 +20,7 @@ mod inspector_review;
 mod inspector_sections;
 mod layer_move_checkpoint;
 mod menus;
+mod movieclips;
 mod overlay_owner;
 mod pen_parity;
 mod pen_save;

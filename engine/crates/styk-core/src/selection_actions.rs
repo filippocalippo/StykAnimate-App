@@ -1,8 +1,8 @@
 //! The selection's commands the Inspector, the menus and the keys offer (`src/app.mjs` `actions`): rotate, flip, reset the
 //! pose or the colours, centre, order (one step, or to the front or back of the layer or the selection), alignment,
 //! duplicate, delete, add a figure, the figures' clipboard (copy, cut, the pastes), the selection's own commands (all,
-//! invert, same type, the next or previous figure), the arrow nudges, and the selected movieclip's (unique, break apart,
-//! bake, extend), each over Edit together's frames when it reaches two or more.
+//! invert, same type, the next or previous figure), the arrow nudges, and Make unique of the selected movieclip, each
+//! over Edit together's frames when it reaches two or more.
 
 use styk_doc::{Obj, Value};
 
@@ -155,12 +155,9 @@ pub fn run(context: &mut Context<'_>, id: CommandId, shift: bool, paste_depth: &
             let (dx, dy) = match id { C::HandleLeft => (-step, 0.0), C::HandleRight => (step, 0.0), C::HandleUp => (0.0, -step), _ => (0.0, step) };
             call(context, "nudgeHandle", &[Value::Num(dx), Value::Num(dy), Value::object(Obj::new())])
         }
-        // The selected movieclip (`movieclip-ui.mjs`): unique, broken apart on this frame, baked into the scene, laid on
-        // the next keyframe.
+        // The selected movieclip made a definition of its own (`movieclip-ui.mjs`); Break apart, Bake and Extend run on the
+        // session's worker and are `crate::movieclips`'.
         C::MovieclipUnique => call(context, "makeMovieclipUnique", &[]),
-        C::MovieclipBreak => call(context, "breakApartMovieclip", &[]),
-        C::MovieclipBake => call(context, "bakeMovieclip", &[]),
-        C::MovieclipExtend => call(context, "addMovieclipToNextKeyframes", &[Value::Num(1.0)]),
         _ => Err(Msg::new("errors.engineOwner.notSupported")),
     }
 }

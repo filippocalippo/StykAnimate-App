@@ -376,7 +376,7 @@ fn stack(frame: &Value, t: &Target) -> Value {
         .cloned()
         .unwrap_or_else(|| Value::array(Vec::new()))
 }
-fn locked(report: &Value, t: &Target, focus: Option<&styk_edit::FocusLock>) -> bool {
+pub(crate) fn locked(report: &Value, t: &Target, focus: Option<&styk_edit::FocusLock>) -> bool {
     let layers = report.path(&["_styk", "layers"]);
     let id = match t {
         Target::Scene => "scene".to_string(),

@@ -63,6 +63,12 @@ pub enum Command {
     /// The segment values' sheet: apply, copy and paste a segment's values (`styk_core::figures`).
     #[cfg(feature = "engine")]
     Figures(crate::figures::Event),
+    /// The effect lanes on the timeline: choosing a clip, its drags, its keys (`timeline::effects`).
+    #[cfg(feature = "engine")]
+    Effects(crate::timeline::effects::Event),
+    /// The movieclip dialog and Extend's count (`movieclips`).
+    #[cfg(feature = "engine")]
+    Movieclip(crate::movieclips::Event),
 }
 
 /// How a refusal or a failure reaches the person (the error policy: a message key and scalar parameters).

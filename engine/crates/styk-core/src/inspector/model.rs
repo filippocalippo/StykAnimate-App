@@ -87,6 +87,8 @@ pub struct Target {
 pub enum RenameTarget {
     Figure,
     Layer,
+    /// The selected movieclip's definition (`renameMovieclip`).
+    Movieclip,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,6 +179,8 @@ pub enum PanelAction {
     MotionDuplicate,
     MotionDelete,
     MotionBake,
+    /// Extend's "Next keys" set to this count (its stepper's buttons).
+    MovieclipNextKeys(u32),
     /// `builder-order`: a drawable sent back, down, up or to the front.
     Order { kind: DrawKind, index: u32, direction: OrderDirection },
 }

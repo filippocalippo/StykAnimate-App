@@ -67,11 +67,14 @@ pub enum PropertyKey {
     /// The selected movieclip's first frame (1-based; the frame it holds when it shows a single one) and its speed.
     MovieclipOffset,
     MovieclipSpeed,
+    /// How many of the next keyframes Extend adds the selected movieclip to (1 to 1,000,000): the panel's own value,
+    /// not the document's (today's `inspectorState(editor).nextKeys`).
+    MovieclipNextKeys,
 }
 
 impl PropertyKey {
     /// The keys that are not a fill's.
-    pub const FIXED: [PropertyKey; 34] = [
+    pub const FIXED: [PropertyKey; 35] = [
         PropertyKey::RootX,
         PropertyKey::RootY,
         PropertyKey::Scale,
@@ -106,6 +109,7 @@ impl PropertyKey {
         PropertyKey::MotionAmount,
         PropertyKey::MovieclipOffset,
         PropertyKey::MovieclipSpeed,
+        PropertyKey::MovieclipNextKeys,
     ];
 
     /// The key of today's property name (`root_x`, `polygon_2_opacity`).
@@ -160,6 +164,7 @@ impl PropertyKey {
             PropertyKey::MotionAmount => "motion_strength",
             PropertyKey::MovieclipOffset => "movieclip_offset",
             PropertyKey::MovieclipSpeed => "movieclip_speed",
+            PropertyKey::MovieclipNextKeys => "movieclip_next_keys",
             PropertyKey::PolygonOpacity(index) => return Cow::Owned(format!("polygon_{index}_opacity")),
             PropertyKey::PolygonZOrder(index) => return Cow::Owned(format!("polygon_{index}_z_order")),
         })
@@ -210,7 +215,7 @@ pub fn validate(key: PropertyKey, value: f64) -> Result<f64, Msg> {
     {
         return Err(Msg::new("errors.editorBuilderStyle.polygonOpacityMustBeFrom0To100"));
     }
-    let integer = matches!(key, K::Fps | K::CanvasWidth | K::CanvasHeight | K::Duration | K::FigureZOrder | K::IkChain | K::MotionStart | K::MotionLength | K::MovieclipOffset);
+    let integer = matches!(key, K::Fps | K::CanvasWidth | K::CanvasHeight | K::Duration | K::FigureZOrder | K::IkChain | K::MotionStart | K::MotionLength | K::MovieclipOffset | K::MovieclipNextKeys);
     let min = match key {
         K::FigureZOrder => -1_000_000.0,
         K::Duration => 0.0,
@@ -265,6 +270,9 @@ enum Route {
     Motion { clip: Value },
     /// The selected movieclip's playback (`setMovieclipPlayback`, every frame): one command when the edit ends.
     Movieclip,
+    /// One property over several segments (and the fills they enclose) of the selected figure: Build's whole branch, or the
+    /// parts selected together (`branchAnimation`, `editor-branch-style.mjs`): one animation edit of every target.
+    Branch { targets: Vec<Value>, property: &'static str, factor: f64 },
 }
 
 /// One open property gesture: what began it, what it shows, how it ends. Exactly one of `commit` and `cancel` ends it.
@@ -309,12 +317,31 @@ pub(crate) struct Selected {
     pub sheet: bool,
     pub polygons: Vec<u32>,
     pub drawables: Vec<Drawable>,
+    /// The figure's segments (id, parent, a second colour) and fills (id, the joints around it), for a branch's targets.
+    pub segments: Vec<(u32, u32, bool)>,
+    pub fills: Vec<(u32, Vec<u32>)>,
+    /// The parts selected together in Build (their segment ids), when there are several.
+    pub parts: Vec<u32>,
+    /// The chosen part and every part under it (segment ids, in the figure's order: `builder::structure::branch`).
+    pub branch: Vec<u32>,
 }
 
 #[cfg(feature = "engine")]
 pub(crate) fn selected(document: &Document) -> Selected {
     let selection = super::facts::selection(document);
     let found = super::facts::figure_of_selection(document);
+    let (segments, fills) = found.as_ref().map(|(figure, _)| (
+        figure.segments.iter().map(|segment| (segment.id, segment.parent, segment.secondary.is_some())).collect(),
+        figure.polyfills.iter().map(|fill| (fill.id, fill.joints.clone())).collect(),
+    )).unwrap_or_default();
+    let parts: Vec<u32> = document.selected_segment_ids().iter().filter_map(Value::as_f64).map(|id| id as u32).collect();
+    let branch: Vec<u32> = found.as_ref().and_then(|(figure, _)| {
+        let records = super::facts::records(document);
+        let definition = records.get("figure_types")?.elements()?.iter().find(|f| f.get("figure_type_id").and_then(Value::as_f64) == Some(f64::from(figure.id)))?;
+        let segments: Vec<Value> = definition.get("segments")?.elements()?.iter().collect();
+        let joint = usize::try_from(selection.joint).ok()?;
+        Some(crate::builder::structure::branch(&segments, joint).into_iter().filter_map(|index| segments.get(index)?.get("segment_id")?.as_f64().map(|id| id as u32)).collect())
+    }).unwrap_or_default();
     let (segment_id, has_secondary, movieclip, figure_type, polygons, drawables) = found
         .as_ref()
         .map(|(figure, object)| {
@@ -338,6 +365,10 @@ pub(crate) fn selected(document: &Document) -> Selected {
         has_secondary,
         movieclip,
         sheet: super::facts::records(document).path(&["_styk", "layerSheet"]).is_some_and(Value::is_object),
+        segments,
+        fills,
+        parts: if parts.len() > 1 { parts } else { Vec::new() },
+        branch,
         polygons,
         drawables,
     }
@@ -353,11 +384,47 @@ fn drawable_target(uid: u32, figure_type: u32, drawable: &Drawable) -> Value {
     object(&[("kind", Value::str(kind)), ("uid", Value::Num(f64::from(uid))), ("figureTypeId", Value::Num(f64::from(figure_type))), (id_key, Value::Num(f64::from(drawable.id)))])
 }
 
+/// Today's `branchOpacityPlan`: the targets of a width or opacity edit over the selected parts (several chosen together,
+/// else the chosen one and every part under it), segments without a second colour left out of its opacity, and for the
+/// opacity of one chosen part the fills its parts (and its parent joint) enclose. `None` when it reaches nothing.
+#[cfg(feature = "engine")]
+fn branch_route(key: PropertyKey, selected: &Selected) -> Option<Route> {
+    use PropertyKey as K;
+    let (uid, figure_type, chosen) = (selected.uid?, selected.figure_type?, selected.segment_id?);
+    let (property, factor) = match key {
+        K::Thickness => ("thickness", 1.0),
+        K::SegmentOpacity => ("opacity", 100.0),
+        _ => ("gradientOpacity", 100.0),
+    };
+    let ids: Vec<u32> = if selected.parts.len() > 1 {
+        selected.segments.iter().map(|segment| segment.0).filter(|id| selected.parts.contains(id)).collect()
+    } else {
+        selected.branch.clone()
+    };
+    let segment = |id: u32| object(&[("kind", Value::str("segment")), ("uid", Value::Num(f64::from(uid))), ("handleId", Value::Num(f64::from(id))), ("figureTypeId", Value::Num(f64::from(figure_type)))]);
+    let mut targets: Vec<Value> = ids.iter().filter(|id| property != "gradientOpacity" || selected.segments.iter().any(|s| s.0 == **id && s.2)).map(|id| segment(*id)).collect();
+    if property == "opacity" && selected.parts.len() <= 1 {
+        let mut handles: Vec<u32> = ids.clone();
+        if let Some((_, parent, _)) = selected.segments.iter().find(|s| s.0 == chosen) { handles.push(*parent); }
+        for (fill, joints) in &selected.fills {
+            if joints.iter().all(|joint| handles.contains(joint)) {
+                targets.push(object(&[("kind", Value::str("polygon")), ("uid", Value::Num(f64::from(uid))), ("polygonId", Value::Num(f64::from(*fill))), ("figureTypeId", Value::Num(f64::from(figure_type)))]));
+            }
+        }
+    }
+    (!targets.is_empty()).then_some(Route::Branch { targets, property, factor })
+}
+
 /// The route of a key for this selection: `propertyChannel(key)` of `src/app.mjs`, `builderStyleProperty` for draw
 /// orders and fill opacity, and `beginNativePropertyEdit`'s for the rest.
 #[cfg(feature = "engine")]
-fn route(key: PropertyKey, selected: &Selected, document: &Document, motion: Option<&str>) -> Result<Route, Msg> {
+fn route(key: PropertyKey, selected: &Selected, document: &Document, motion: Option<&str>, branch: bool) -> Result<Route, Msg> {
     use PropertyKey as K;
+    // Build's whole branch (one part chosen) or several parts chosen together: the edit reaches all of them.
+    if matches!(key, K::Thickness | K::SegmentOpacity | K::SegmentGradientOpacity) && selected.count == 1 && (selected.parts.len() > 1 || branch)
+        && let Some(route) = branch_route(key, selected) {
+        return Ok(route);
+    }
     let camera = |property, factor| Ok(Route::Channel { target: object(&[("kind", Value::str("camera"))]), property, factor });
     let figure = || selected.uid.filter(|_| selected.count == 1 && !selected.movieclip);
     Ok(match key {
@@ -411,6 +478,8 @@ fn route(key: PropertyKey, selected: &Selected, document: &Document, motion: Opt
         K::Fps | K::CanvasWidth | K::CanvasHeight => Route::Project,
         K::IkChain | K::IkRotation => Route::Ik,
         K::MovieclipOffset | K::MovieclipSpeed => Route::Movieclip,
+        // The panel keeps it (`Panel::field_event`); it never reaches the session.
+        K::MovieclipNextKeys => return Err(Msg::new("errors.engineOwner.notSupported")),
         K::MotionStart | K::MotionLength | K::MotionAmount => {
             let clips = super::contexts::motion_clips(super::facts::records(document));
             let clip = super::contexts::chosen_motion(&clips, motion).and_then(|at| clips.get(at)).cloned();
@@ -435,7 +504,9 @@ fn route(key: PropertyKey, selected: &Selected, document: &Document, motion: Opt
 #[cfg(feature = "engine")]
 impl Gesture {
     /// Begins editing `key` from the value the panel shows (`value`): `PropertyControls._begin` and the app's `begin`.
-    pub fn begin(documents: &mut Documents, id: DocumentId, key: PropertyKey, value: f64, range: Option<Range>, motion: Option<&str>, session: &mut Session) -> Result<Gesture, Msg> {
+    /// `branch`: Build's whole-branch aid is on (a width or opacity edit then reaches the part's branch).
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin(documents: &mut Documents, id: DocumentId, key: PropertyKey, value: f64, range: Option<Range>, motion: Option<&str>, branch: bool, session: &mut Session) -> Result<Gesture, Msg> {
         use PropertyKey as K;
         let document = documents.get(id).ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
         if !value.is_finite() {
@@ -443,7 +514,7 @@ impl Gesture {
         }
         let selected = selected(document);
         let tick = super::facts::tick(document);
-        let route = route(key, &selected, document, motion)?;
+        let route = route(key, &selected, document, motion, branch)?;
         if matches!(route, Route::Pose { .. }) && selected.uid.is_none() {
             return Err(Msg::new("errors.nativePropertyEdit.chooseAFigureFirst"));
         }
@@ -457,6 +528,9 @@ impl Gesture {
             }
             Route::Order { targets, .. } => {
                 call("beginAnimationEdit", &[Value::array(targets.clone()), Value::str("zIndex"), object(&[("exactTarget", Value::Bool(true))])])?;
+            }
+            Route::Branch { targets, property, .. } => {
+                call("beginAnimationEdit", &[Value::array(targets.clone()), Value::str(property), object(&[("exactTarget", Value::Bool(true))])])?;
             }
             Route::Pose { translation } => {
                 let scope = if *translation { "translation" } else { "selection" };
@@ -496,7 +570,7 @@ impl Gesture {
                 self.value = value;
                 return Ok(true);
             }
-            Route::Channel { factor, .. } => ("previewAnimationEdit", vec![Value::Num(value / *factor)]),
+            Route::Channel { factor, .. } | Route::Branch { factor, .. } => ("previewAnimationEdit", vec![Value::Num(value / *factor)]),
             Route::Order { entries, selected, values, .. } => {
                 let next = order::values(entries, *selected, value)?;
                 let args = vec![Value::array(next.iter().map(|value| Value::Num(*value)).collect())];
@@ -607,6 +681,14 @@ impl Gesture {
                 }
                 None => call("commitAnimationEdit", &[]),
             },
+            Route::Branch { targets, property, factor } => match &ticks {
+                Some(ticks) => {
+                    call("cancelAnimationEdit", &[])?;
+                    let entries = ticks.iter().flat_map(|tick| targets.iter().map(move |target| object(&[("target", target.clone()), ("property", Value::str(property)), ("tick", Value::Num(*tick)), ("value", Value::Num(value / factor)), ("exactTarget", Value::Bool(true))]))).collect();
+                    call("addAnimationKeys", &[Value::array(entries)])
+                }
+                None => call("commitAnimationEdit", &[]),
+            },
             Route::Order { targets, values, .. } => match (&ticks, values) {
                 (Some(ticks), Some(values)) => {
                     call("cancelAnimationEdit", &[])?;
@@ -648,7 +730,7 @@ impl Gesture {
         }
         // A refused cancel has nothing left to roll back: the session's own gesture state is what it restores.
         let _ = match self.route {
-            Route::Channel { .. } | Route::Order { .. } => answers::call(documents, id, "cancelAnimationEdit", &[], session),
+            Route::Channel { .. } | Route::Order { .. } | Route::Branch { .. } => answers::call(documents, id, "cancelAnimationEdit", &[], session),
             Route::Pose { .. } => answers::call(documents, id, "cancelDrag", &[], session),
             Route::Project | Route::SheetDuration { .. } | Route::Ik | Route::Parallax { .. } | Route::Motion { .. } | Route::Movieclip => Ok(Value::Null),
         };

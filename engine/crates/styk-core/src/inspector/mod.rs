@@ -255,6 +255,10 @@ pub struct PanelState {
     pub fills_page: usize,
     /// The camera move chosen in Camera › Motion (its id); the first when none is or it is gone.
     pub motion: Option<Arc<str>>,
+    /// Extend's "Next keys" (`None`: today's 1), and what its section shows besides: the keyframes after this frame and
+    /// the message the last Extend left here (`crate::movieclips`).
+    pub next_keys: Option<u32>,
+    pub movieclip: (u32, Option<Msg>),
     version: u64,
 }
 
@@ -338,6 +342,8 @@ enum NameTarget {
     Figure,
     /// A layer, by its id (`renameLayer(id, name)`).
     Layer(Arc<str>),
+    /// The selected movieclip's definition (`renameMovieclip(name)`).
+    Movieclip,
 }
 
 /// A name being typed, in the header or in a text row. It keeps the document and the target it began on, so whatever
@@ -677,6 +683,27 @@ impl Panel {
         self.branch_scope = on;
     }
 
+    /// Extend's "Next keys" for the selected movieclip.
+    pub fn next_keys(&self) -> u32 { self.state.next_keys.unwrap_or(1) }
+
+    /// What the movieclip's Extend section shows besides its count: the keyframes after this frame and the last Extend's
+    /// message here (the core sets them before each refresh).
+    pub fn set_movieclip(&mut self, later: u32, message: Option<Msg>) {
+        if self.state.movieclip != (later, message.clone()) {
+            self.state.movieclip = (later, message);
+            self.bump();
+        }
+    }
+
+    fn set_next_keys(&mut self, count: f64) {
+        if !count.is_finite() { return; }
+        let count = count.round().clamp(1.0, 1_000_000.0) as u32;
+        if self.state.next_keys != Some(count) {
+            self.state.next_keys = Some(count);
+            self.bump();
+        }
+    }
+
     pub fn painting(&self) -> bool { self.paint_job.is_some() || !self.paint_queue.is_empty() }
 
     pub fn picker(&self) -> Option<&PaintRequest> {
@@ -896,7 +923,7 @@ impl Panel {
             return true;
         }
         let range = documents.get(id).and_then(|document| Range::of(view, document));
-        match Gesture::begin(documents, id, field.key, field.edit.value(), range, self.state.motion.as_deref(), session) {
+        match Gesture::begin(documents, id, field.key, field.edit.value(), range, self.state.motion.as_deref(), self.branch_scope, session) {
             Ok(gesture) => {
                 field.gesture = Some(gesture);
                 true
@@ -1094,6 +1121,7 @@ impl Panel {
                 *page = page.saturating_add_signed(step as isize);
                 self.bump();
             }
+            PanelAction::MovieclipNextKeys(count) => self.set_next_keys(f64::from(count)),
             PanelAction::IkChain(length) => {
                 self.finish(documents, session, effects);
                 Self::report(answers::call(documents, id, "setNodeIK", &[object(&[("chainLength", Value::Num(f64::from(length.clamp(1, 256))))])], session).map(|_| ()), effects);
@@ -1352,6 +1380,7 @@ impl Panel {
         let result = match draft.target {
             NameTarget::Figure => answers::call(documents, draft.document, "updateFigureStyle", &[object(&[("name", Value::str(&text))])], session),
             NameTarget::Layer(layer) => answers::call(documents, draft.document, "renameLayer", &[Value::str(&layer), Value::str(&text)], session),
+            NameTarget::Movieclip => answers::call(documents, draft.document, "renameMovieclip", &[Value::str(&text)], session),
         };
         Self::report(result.map(|_| ()), effects);
     }
@@ -1360,6 +1389,7 @@ impl Panel {
         let target = match target {
             RenameTarget::Figure => NameTarget::Figure,
             RenameTarget::Layer => NameTarget::Layer(documents.get(id).map(|document| facts::active_layer(facts::records(document))).unwrap_or_else(|| Arc::from("layer-1"))),
+            RenameTarget::Movieclip => NameTarget::Movieclip,
         };
         self.name = Some(NameDraft { document: id, target, place, text: original.clone(), original, max_chars });
     }
@@ -1440,6 +1470,16 @@ impl Panel {
 
     #[allow(clippy::too_many_arguments)] // One field event, with the owners it reaches.
     fn field_event(&mut self, documents: &mut Documents, session: &mut Session, view: &ViewState, id: DocumentId, key: PropertyKey, event: FieldEvent, effects: &mut Vec<Effect>) {
+        // Extend's count is the panel's own: typed or stepped, it never opens a session gesture.
+        if key == PropertyKey::MovieclipNextKeys {
+            match event {
+                FieldEvent::Input(text) => if let Ok(count) = text.trim().parse::<f64>() && count.fract() == 0.0 { self.set_next_keys(count) },
+                FieldEvent::KeyStep { direction, .. } => self.set_next_keys(f64::from(self.next_keys()) + f64::from(direction.signum())),
+                FieldEvent::Enter => effects.push(Effect::Blur),
+                _ => {}
+            }
+            return;
+        }
         let editing = self.field.as_ref().is_some_and(|field| field.key == key);
         match event {
             FieldEvent::Focus => {

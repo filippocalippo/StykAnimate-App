@@ -28,6 +28,7 @@ use styk_services::{
 mod actions;
 mod calls;
 mod gestures;
+pub mod overview;
 mod popup;
 
 pub(crate) fn notice(message: Msg) -> Effect {
@@ -125,6 +126,8 @@ pub struct Panel {
     catalogue_category: Option<Id>,
     pub(crate) seek: Option<f64>,
     now: u64,
+    /// Every effect of the document by what it is on ([`overview`]), and what it was made from.
+    overview: (Option<overview::OverviewKey>, Arc<overview::Overview>),
 }
 impl Default for Panel {
     fn default() -> Self {
@@ -167,6 +170,7 @@ impl Default for Panel {
             catalogue_category: None,
             seek: None,
             now: 0,
+            overview: (None, Arc::default()),
         }
     }
 }

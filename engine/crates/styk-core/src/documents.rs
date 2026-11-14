@@ -170,6 +170,11 @@ impl Document {
     pub fn target(&self) -> Option<&FileTarget> { self.target.as_ref() }
     pub fn saved_at(&self) -> Option<f64> { self.saved_at }
     pub fn scope_depth(&self) -> usize { self.scopes.len() }
+    /// The movieclips this document is inside, outermost first (today's breadcrumb "A / B"); empty for a project.
+    pub fn scope_path(&self) -> Vec<String> {
+        if self.scopes.is_empty() { return Vec::new(); }
+        self.scopes.iter().skip(1).map(|scope| scope.parent.name.clone()).chain(std::iter::once(self.name().to_string())).collect()
+    }
     pub fn project_name(&self) -> &str { self.scopes.first().map_or(self.name(), |scope| &scope.parent.name) }
     pub fn dirty(&self) -> bool { self.prepared.session.dirty() || self.scopes.iter().any(|scope| scope.parent.session.dirty()) }
     pub fn title(&self) -> String { format!("{}{} — StykAnimate", if self.dirty() { "• " } else { "" }, self.project_name()) }

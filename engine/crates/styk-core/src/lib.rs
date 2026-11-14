@@ -59,6 +59,9 @@ pub mod library;
 pub mod lifecycle;
 pub mod limits;
 pub mod menus;
+/// Movieclips: the dialog that makes one, Extend's count and message, Break apart, Bake, Export, the scope path.
+#[cfg(feature = "engine")]
+pub mod movieclips;
 pub mod number;
 pub mod overlay;
 pub mod recovery;

@@ -18,6 +18,12 @@ mod recipes;
 pub mod testing;
 #[cfg(feature = "engine")]
 pub use panel::Panel;
+/// Every effect of the document by what it is on (the phone's Effects tab).
+#[cfg(feature = "engine")]
+pub use panel::overview;
+/// An effect's name as the panel shows it (its kind's, e.g. "Glow").
+#[cfg(feature = "engine")]
+pub(crate) use contexts::name as effect_name;
 
 use crate::{commands::CommandId, focus::FocusId, overlay::placement::Rect};
 use model::{Binding, CatalogueId, Easing, Filter, Id, RowId, Scope};

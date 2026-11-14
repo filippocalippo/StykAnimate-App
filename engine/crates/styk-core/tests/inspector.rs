@@ -675,3 +675,52 @@ fn a_committed_segment_value_stays_enabled_while_appearance_facts_wait() {
     testing::settle_facts(&mut core).unwrap();
     assert_eq!(value(&core, PropertyKey::Thickness), 4.0);
 }
+
+/// Build's whole branch (`toggle-builder-branch`) and parts chosen together: a width edit reaches every part it names in
+/// one entry (today's `branchOpacityPlan` and `branchAnimation`); the parts outside keep theirs.
+#[test]
+fn a_width_edit_reaches_builds_whole_branch_or_the_parts_chosen_together_in_one_entry() {
+    const BRANCH: &[u8] = include_bytes!("../../../tests/edit/branch-thickness-native.document.json");
+    // Segments 11 > 22 > 33, 22 > 77, and 44 > 55 > 66, at indices 0 to 6.
+    let width = |core: &mut Core, joint: usize| {
+        session(core, "select", &format!("[1,{joint}]"));
+        value(core, PropertyKey::Thickness)
+    };
+    let mut core = core_with(BRANCH);
+    session(&mut core, "select", "[1,1]");
+    core.dispatch(Command::Build(styk_core::builder::Event::Enter));
+    testing::settle_facts(&mut core).unwrap();
+    run(&mut core, CommandId::ToggleBuilderBranch);
+    let before = records(&core);
+    let depth = undo_depth(&core);
+    let outside = width(&mut core, 3);
+    session(&mut core, "select", "[1,1]");
+    field(&mut core, PropertyKey::Thickness, FieldEvent::Focus);
+    field(&mut core, PropertyKey::Thickness, FieldEvent::Input("6".into()));
+    field(&mut core, PropertyKey::Thickness, FieldEvent::Enter);
+    assert_eq!(undo_depth(&core), depth + 1, "one entry");
+    for joint in [1, 2, 6] {
+        assert_eq!(width(&mut core, joint), 6.0, "the branch of segment 22 reaches joint {joint}");
+    }
+    assert_eq!(width(&mut core, 3), outside, "another branch keeps its width");
+    run(&mut core, CommandId::Undo);
+    assert_eq!(records(&core), before);
+
+    // Parts chosen together (Build's Shift), the branch aid off: exactly those.
+    let mut core = core_with(BRANCH);
+    session(&mut core, "select", "[1,3]");
+    core.dispatch(Command::Build(styk_core::builder::Event::Enter));
+    testing::settle_facts(&mut core).unwrap();
+    core.dispatch(Command::Build(styk_core::builder::Event::Select { index: 3, toggle: false }));
+    core.dispatch(Command::Build(styk_core::builder::Event::Select { index: 4, toggle: true }));
+    testing::settle_facts(&mut core).unwrap();
+    let last = width(&mut core, 5);
+    core.dispatch(Command::Build(styk_core::builder::Event::Select { index: 3, toggle: false }));
+    core.dispatch(Command::Build(styk_core::builder::Event::Select { index: 4, toggle: true }));
+    testing::settle_facts(&mut core).unwrap();
+    field(&mut core, PropertyKey::Thickness, FieldEvent::Focus);
+    field(&mut core, PropertyKey::Thickness, FieldEvent::Input("9".into()));
+    field(&mut core, PropertyKey::Thickness, FieldEvent::Enter);
+    assert_eq!((width(&mut core, 3), width(&mut core, 4)), (9.0, 9.0));
+    assert_eq!(width(&mut core, 5), last, "the part not chosen keeps its width");
+}

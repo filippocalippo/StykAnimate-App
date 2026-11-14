@@ -115,6 +115,8 @@ pub(crate) const STEPS: &[Step] = &[
     Step::Owner(Owner::Home, None),
     // The Settings page, custom shortcuts, languages.
     Step::Owner(Owner::Settings, None),
+    // Movieclips: the dialog that makes one, Extend, Break apart, Bake, Export.
+    Step::Owner(Owner::Movieclip, Some(crate::movieclips::route)),
     // Commands whose feature has no owner yet.
     Step::Owner(Owner::NotYet, None),
 ];
@@ -363,7 +365,7 @@ mod tests {
             Owner::History | Owner::Selection | Owner::Camera | Owner::ViewState | Owner::Files | Owner::Timeline | Owner::Vfx
             | Owner::Dock | Owner::Focus | Owner::Library | Owner::Menu | Owner::Shell | Owner::Lifecycle | Owner::Text
             | Owner::Export | Owner::Import | Owner::Share | Owner::Figures | Owner::MotionPaths | Owner::Rig
-            | Owner::DrawSelection | Owner::Home | Owner::Settings | Owner::NotYet => Owner::ALL.contains(&owner),
+            | Owner::DrawSelection | Owner::Home | Owner::Settings | Owner::Movieclip | Owner::NotYet => Owner::ALL.contains(&owner),
             #[cfg(feature = "devtools")]
             Owner::Developer => Owner::ALL.contains(&owner),
         }
