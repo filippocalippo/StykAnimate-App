@@ -9,7 +9,7 @@
 //!
 //! What has no vector form is exported as one picture of the whole frame instead
 //! ([`picture`], drawn by the CPU rasterizer): filters and generated effects, 3D faces,
-//! drawing cels, conic and diamond gradients, and the frames the document's effects policy
+//! drawing cels, chunks of block layers, conic and diamond gradients, and the frames the document's effects policy
 //! composites ([`DrawList::composited_export`]). [`vector`] returns `None` for those.
 
 use std::collections::HashMap;
@@ -367,6 +367,8 @@ impl<'a> Writer<'a> {
             }
             // A lone glyph's own triangles follow its record and are drawn instead.
             K_GLYPH => Some(()),
+            // A chunk of blocks is thousands of pictures in a grid: the frame is exported as a picture, as for a drawing cel.
+            K_BLOCKS => None,
             // Depth-tested faces, generated effects and anything unknown.
             _ => None,
         }

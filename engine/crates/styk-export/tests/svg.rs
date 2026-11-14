@@ -1,5 +1,5 @@
 //! A frame as SVG: vector artwork where the draw list has a vector form, and one embedded
-//! picture of the frame where it has none (effects, 3D faces, drawing cels).
+//! picture of the frame where it has none (effects, 3D faces, drawing cels, block layers).
 
 use std::path::Path;
 
@@ -44,6 +44,28 @@ fn what_has_no_vector_form_is_one_picture_of_the_frame() {
     let pixels = CpuExport::new(settings, styk_export::cpu::TILE_SIDE).frame(&generation.prepared.doc, &frame.list, frame.camera.as_ref(), false).unwrap();
     let text = svg::picture([320, 240], "StykAnimate frame 1", &pixels).unwrap();
     assert!(text.contains("viewBox=\"0 0 320 240\"") && text.contains("<image width=\"320\" height=\"240\" href=\"data:image/png;base64,"));
+}
+
+#[path = "../../styk-eval/tests/support/blocks.rs"]
+mod blocks_doc;
+
+#[test]
+fn a_frame_with_block_layers_is_one_picture_of_the_frame() {
+    let engine = Engine::new(|| 0.0, Budgets::for_device(None));
+    engine.open(blocks_doc::document().as_bytes(), "json", "svg blocks").unwrap();
+    let frames = engine.export_frames(0).unwrap();
+    let frame = frames.take(0).unwrap();
+    let generation = frames.generation().clone();
+    assert!(frame.list.prims.iter().any(|p| p.kind & 255 == styk_draw::K_BLOCKS), "the frame draws the world");
+    let args = Frame { doc: &generation.prepared.doc, assets: &generation.assets, list: &frame.list, camera: frame.camera.as_ref(), size: [640, 480], title: "blocks" };
+    assert!(svg::vector(&args).is_none(), "exported as a picture");
+    // The picture holds the blocks: cell (5, 5) of the world, water, covers (48, 88) to (64, 104) of the scene.
+    let settings = Settings::new(640, 480, Smoothing::Edges, styk_export::settings::MAX_PIXELS).unwrap();
+    let pixels = CpuExport::new(settings, styk_export::cpu::TILE_SIDE).frame(&generation.prepared.doc, &frame.list, frame.camera.as_ref(), false).unwrap();
+    let at = |x: usize, y: usize| &pixels[(y * 640 + x) * 4..(y * 640 + x) * 4 + 4];
+    let (water, outside) = (at(56, 96), at(56, 120));
+    assert_ne!(water, outside, "the cell is drawn: {water:?} over {outside:?}");
+    assert!(water[2] > water[0], "blue water, tinted and darkened: {water:?}");
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use styk_eval::assets::Assets;
-use styk_eval::drawlist::{F_GLYPH_VECTOR, K_ARC, K_BEAM, K_BOX, K_CAPSULE, K_COMPOSITE, K_DISC, K_IMAGE, K_PARTICLE, K_RING, K_TRI};
+use styk_eval::drawlist::{F_GLYPH_VECTOR, K_ARC, K_BEAM, K_BLOCKS, K_BOX, K_CAPSULE, K_COMPOSITE, K_DISC, K_IMAGE, K_PARTICLE, K_RING, K_TRI};
 use styk_eval::geometry::build;
 
 fn kind_name(kind: u32) -> String {
@@ -19,6 +19,7 @@ fn kind_name(kind: u32) -> String {
         K_BOX => "box".to_string(),
         K_PARTICLE => format!("particle/shape {}", kind >> 16 & 7),
         K_BEAM => "beam".to_string(),
+        K_BLOCKS => "blocks (a chunk)".to_string(),
         other => format!("kind {other}"),
     };
     if kind & F_GLYPH_VECTOR != 0 { format!("{name} (glyph outline)") } else { name }
@@ -56,6 +57,9 @@ pub fn run(args: &[String]) -> i32 {
             println!("tick {tick}: {} prims in {} groups, {} bytes; {} effect layers; canvas {}x{}; camera {:?}", list.prims.len(), list.groups.len(), list.prims.len() * 64, list.layers.len(), p.doc.canvas[0], p.doc.canvas[1], scene.camera.map(|c| (c.x, c.y, c.scale, c.angle)));
             for (name, count) in &kinds {
                 println!("  {name:>24}: {count:>8}");
+            }
+            if !list.blocks.is_empty() {
+                println!("  {:>24}: {:>8} ({} pictures)", "chunks named", list.blocks.len(), list.block_pictures().len());
             }
             println!("  left out outside the artboard: {dropped} ({:.1}%) in {ms:.2} ms, {} stay ({} bytes)", dropped as f64 * 100.0 / list.prims.len().max(1) as f64, culled.prims.len(), culled.prims.len() * 64);
         }

@@ -112,6 +112,8 @@ pub struct Stage {
     /// Worlds of block layers drawn in place of the stored ones, by world id: a gesture's draft, set by whatever shows the
     /// session's frame and lent to every edit frame ([`styk_eval::drawlist::Overrides::block_worlds`]). Empty: the stored worlds.
     pub(crate) block_worlds: Vec<(String, styk_eval::blocks::World)>,
+    /// The last frame drawn named chunks of blocks: while none on show does, the frame at rest lets go of those the renderer keeps.
+    drew_blocks: bool,
     /// Effects are drawn (the editor's effects preview is on).
     pub(crate) effects: bool,
     /// The workspace view's rotation (radians) and mirroring, applied to every frame drawn
@@ -245,6 +247,7 @@ impl Stage {
             pick_prep: None,
             skins: None,
             block_worlds: Vec::new(),
+            drew_blocks: false,
             effects: true,
             rotation: 0.0,
             flip: false,
@@ -588,6 +591,11 @@ impl Stage {
     /// so that a frame at rest holds one draw list.
     pub fn rest(&mut self) {
         self.edit.rest();
+        // The chunks of block layers kept on the GPU (up to 32.5 MiB) go once a frame without any stays on show: a document whose
+        // block layers were deleted or hidden, or one without, after one with in the same atlas. The next frame of blocks uploads its own.
+        if !self.drew_blocks && self.renderer.block_memory().0 > 0 {
+            self.renderer.release_blocks();
+        }
     }
 
     /// Works out on an idle worker what a pick of the edit frame on show needs (its figures' bounds and where their items lie,
@@ -891,6 +899,7 @@ impl Stage {
                 return Ok(false);
             }
         }
+        self.drew_blocks = !list.blocks.is_empty();
         let doc = &generation.prepared.doc;
         // The Draw view turns and mirrors about the artboard's centre, after the scene camera.
         let orientation = styk_eval::view::orientation(self.rotation, self.flip, [pan[0] + doc.canvas[0] as f64 * zoom / 2.0, pan[1] + doc.canvas[1] as f64 * zoom / 2.0]);
@@ -1067,12 +1076,13 @@ impl Stage {
             None => "null".into(),
         };
         let (sprite_pages, sprite_bytes) = self.renderer.sprite_memory();
+        let (block_chunks, block_bytes) = self.renderer.block_memory();
         let (resident, loads, evictions) = self.residency_stats();
         format!(
-            "{{\"prims\":{},\"groups\":{},\"passes\":{},\"downscaled\":{},\"rounds\":{},\"effectLayers\":{},\"effectPasses\":{},\"effectBytes\":{},\"layerBytes\":{},\"depthBytes\":{},\"materialBytes\":{},\"glyphMasks\":{},\"glyphMasksFilled\":{},\"glyphBytes\":{},\"spritePages\":{},\"spriteBytes\":{},\"targetBytes\":{},\"uploadBytes\":{},\"pictures\":{},\"multisampled\":{},\"layoutPages\":{},\"residentPages\":{},\"pageLoads\":{},\"pageEvictions\":{},\"shownPages\":{},\"softFrames\":{},\"softBytes\":{},\"syncMs\":{:.3},\"readyMs\":{:.3},\"shadingRuns\":{},\"partFrames\":{},\"processor\":{}}}",
+            "{{\"prims\":{},\"groups\":{},\"passes\":{},\"downscaled\":{},\"rounds\":{},\"effectLayers\":{},\"effectPasses\":{},\"effectBytes\":{},\"layerBytes\":{},\"depthBytes\":{},\"materialBytes\":{},\"glyphMasks\":{},\"glyphMasksFilled\":{},\"glyphBytes\":{},\"spritePages\":{},\"spriteBytes\":{},\"targetBytes\":{},\"uploadBytes\":{},\"pictures\":{},\"multisampled\":{},\"layoutPages\":{},\"residentPages\":{},\"pageLoads\":{},\"pageEvictions\":{},\"shownPages\":{},\"softFrames\":{},\"softBytes\":{},\"blockChunks\":{},\"blockBytes\":{},\"syncMs\":{:.3},\"readyMs\":{:.3},\"shadingRuns\":{},\"partFrames\":{},\"processor\":{}}}",
             prims, groups, passes, s.downscaled, s.rounds, s.effect_layers, s.effect_passes, s.effect_bytes, s.layer_bytes, s.depth_bytes, s.material_bytes, s.glyph_masks, s.glyph_masks_filled, s.glyph_bytes,
             sprite_pages, sprite_bytes, self.renderer.target_bytes(), self.upload_bytes, self.uploaded.len(), self.renderer.multisampled(),
-            self.atlas_of.map_or(0, |(_, pages)| pages), resident, loads, evictions, self.shown_pages.len(), self.soft_frames, self.renderer.soft_memory(), self.sync_ms, self.ready_ms, self.renderer.shading_runs(), self.part_frames, processor
+            self.atlas_of.map_or(0, |(_, pages)| pages), resident, loads, evictions, self.shown_pages.len(), self.soft_frames, self.renderer.soft_memory(), block_chunks, block_bytes, self.sync_ms, self.ready_ms, self.renderer.shading_runs(), self.part_frames, processor
         )
     }
 }

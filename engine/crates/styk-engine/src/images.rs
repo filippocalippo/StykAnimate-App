@@ -167,6 +167,15 @@ impl LiveWrites {
     }
 }
 
+/// The atlas places of the pictures `list`'s chunks of blocks draw (`DrawList::block_pictures`), but a block's with no
+/// picture to draw (its rows name no page: it draws its mean colour and nothing is waited for).
+fn block_places(list: &DrawList) -> Vec<(u32, u32, u32)> {
+    if list.blocks.is_empty() {
+        return Vec::new();
+    }
+    list.block_pictures().into_iter().filter(|&(page, _, _)| page != u32::MAX).collect()
+}
+
 /// An atlas place by its page and corner (the gutter excluded), as records name it.
 fn place(layer: u32, x: u32, y: u32) -> u64 {
     (layer as u64) << 32 | (y as u64) << 16 | x as u64
@@ -272,14 +281,14 @@ impl Uploaded {
         })
     }
 
-    /// Whether `list` samples an atlas place that holds no pixels yet: a picture or a
+    /// Whether `list` samples an atlas place that holds no pixels yet: a picture, a block's picture or a
     /// drawing cel tile (every display level of a cel is in a list) not uploaded.
     pub fn lacks(&self, list: &DrawList) -> bool {
         list.prims.iter().any(|p| match p.kind & 255 {
             K_IMAGE => !self.places.contains(&record_place(p.b[2], p.c[0], p.c[1])),
             K_BG_IMAGE => !self.places.contains(&record_place(p.a[2], p.c[0], p.c[1])),
             _ => false,
-        })
+        }) || block_places(list).into_iter().any(|(page, x, y)| !self.places.contains(&place(page, x, y)))
     }
 }
 
