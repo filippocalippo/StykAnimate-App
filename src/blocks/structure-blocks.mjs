@@ -54,7 +54,7 @@ export function variantOf({name, properties: p}, view) {
   if (/_slab$/.test(path) || (p.type && /^(?:top|bottom|double)$/.test(p.type) && Object.keys(p).every(k => k === 'type' || k === 'waterlogged'))) {
     return p.type === 'bottom' ? 'lower-half' : p.type === 'top' ? 'upper-half' : '';
   }
-  if (/_stairs$/.test(path) && p.facing in OPPOSITE) {
+  if (/_stairs$/.test(path) && Object.hasOwn(OPPOSITE, p.facing ?? '')) {
     const side = p.facing === RIGHT[view] ? 'right' : p.facing === OPPOSITE[RIGHT[view]] ? 'left' : null;
     if (!side) return '';
     return p.half === 'top' ? `steps-${side}-upside-down` : `steps-${side}`;

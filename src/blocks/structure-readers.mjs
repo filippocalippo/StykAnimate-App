@@ -135,7 +135,7 @@ function checkSize({x, y, z}, limits) {
 export function formatOf(root) {
   if (!root || typeof root !== 'object' || Array.isArray(root)) return null;
   const sponge = root.Schematic && typeof root.Schematic === 'object' && !Array.isArray(root.Schematic) ? root.Schematic : root;
-  if (whole(sponge.Version) && (sponge.Palette || sponge.BlockData || sponge.Blocks?.Palette || sponge.Blocks?.Data)) return 'sponge';
+  if (whole(sponge.Version) && (sponge !== root || sponge.Palette || sponge.BlockData)) return 'sponge';
   if (sponge.Blocks instanceof Uint8Array || typeof root.Materials === 'string') return 'old-schematic';
   if (root.Regions && typeof root.Regions === 'object' && !Array.isArray(root.Regions)) return 'litematica';
   if (Array.isArray(root.size) && (Array.isArray(root.palette) || Array.isArray(root.palettes)) && Array.isArray(root.blocks)) return 'structure';
@@ -180,7 +180,8 @@ async function readSponge(s, limits, pause) {
   const cellsCount = size.x * size.y * size.z;
   const given = version === 3 ? blocks?.Palette : blocks.Palette;
   const data = version === 3 ? blocks?.Data : blocks.BlockData;
-  if (!cellsCount) return {format: 'sponge', version, dataVersion: s.DataVersion ?? null, size, palette: [{name: '', properties: Object.create(null)}], cells: new Uint16Array(0)};
+  // Version 3 makes the blocks optional (a schematic of biomes alone): no blocks is an empty build, not damage.
+  if (!cellsCount || (version === 3 && blocks === undefined)) return {format: 'sponge', version, dataVersion: s.DataVersion ?? null, size, palette: [{name: '', properties: Object.create(null)}], cells: new Uint16Array(cellsCount)};
   if (!given || typeof given !== 'object' || !(data instanceof Uint8Array)) throw damaged();
   const entries = Object.entries(given);
   if (entries.length > limits.maxPalette) throw buildError('too-many-states', {value: limits.maxPalette});

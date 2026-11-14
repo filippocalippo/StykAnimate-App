@@ -138,6 +138,8 @@ test('an old numeric schematic, an unknown version and damaged builds are refuse
   await assert.rejects(readStructure(oldSchematic()), refused('errors.builds.thisIsAnOldSchematic'));
   await assert.rejects(readStructure(writeNbt({Version: nbt.int(9), Width: nbt.short(1), Height: nbt.short(1), Length: nbt.short(1), Palette: nbt.compound({}), BlockData: nbt.byteArray([0])})), refused('errors.builds.thisVersionOfTheFormatIsNotKnown'));
   await assert.rejects(readStructure(writeNbt({Something: nbt.int(1)})), refused('errors.builds.thisFileIsNotABuild'));
+  const biomesOnly = await readStructure(writeNbt({Schematic: nbt.compound({Version: nbt.int(3), Width: nbt.short(2), Height: nbt.short(1), Length: nbt.short(1), Biomes: nbt.compound({})})}));
+  assert.deepEqual([...biomesOnly.cells], [0, 0], 'a version 3 schematic without blocks is an empty build');
   const scene = house();
   // Block data shorter than the cells, or naming an id the palette lacks.
   const short = writeNbt({Version: nbt.int(2), Width: nbt.short(9), Height: nbt.short(6), Length: nbt.short(7), Palette: nbt.compound({'minecraft:air': nbt.int(0)}), BlockData: nbt.byteArray([0, 0])});
