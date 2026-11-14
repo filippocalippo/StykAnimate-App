@@ -104,6 +104,8 @@ pub struct Core {
     pub(crate) draw: crate::drawing::Draw,
     /// The Build workspace's session, tools and Structure model (`styk_core::builder`).
     pub(crate) builder: crate::builder::Builder,
+    /// What fingers and pens mean on the stage: the fingers down, the modifier dock, the device (`stage::touch`).
+    pub(crate) touch: crate::stage::touch::Touch,
 }
 
 impl Default for Core {
@@ -132,6 +134,7 @@ impl Default for Core {
             library_quit_held: false,
             draw: crate::drawing::Draw::default(),
             builder: Default::default(),
+            touch: Default::default(),
         }
     }
 }
@@ -896,7 +899,8 @@ impl Core {
             Command::Run(id) => self.run(id),
             Command::Recovery(event) => self.recovery.event(event, &mut self.documents, &mut self.overlays, &mut self.focus, &mut document_effects),
             Command::Activate(id) => self.activate(id),
-            Command::Stage(event) => self.stage_event(event),
+            // Fingers and pens first: what they mean is the touch model's (`stage::touch`), then the stage's.
+            Command::Stage(event) => self.touch_stage(event),
             Command::Dock(event) => {
                 let now = self.overlays.now();
                 // A press on a header does not say which tab it landed on: the tree's last walk measured each tab.
@@ -1248,7 +1252,7 @@ impl Core {
     }
 
     /// Navigation stays with the stage; unconsumed presses go to the tools owner.
-    fn stage_event(&mut self, event: crate::stage::Event) -> Vec<Effect> {
+    pub(crate) fn stage_event(&mut self, event: crate::stage::Event) -> Vec<Effect> {
         use crate::stage::{Event as StageEvent, input::PointerPhase};
         let supersedes = match &event {
             StageEvent::Pointer(pointer) => matches!(pointer.phase, PointerPhase::Down),
@@ -1347,7 +1351,14 @@ impl Core {
                 let pointer = match routed {
                     crate::stage::input::InputResult::Route(pointer) => pointer,
                     crate::stage::input::InputResult::Cancel(pointer) => {
-                        if let Some(tools) = &mut self.tools { tools.cancel_pointer(pointer); }
+                        // A pointer the platform cancelled (a palm, a gesture the system took, a second finger): the
+                        // edit its press began is undone, Build's and the tools' alike.
+                        if self.builder.dragging() {
+                            let mut outcome = crate::builder::Outcome::default();
+                            self.builder.abort(&mut self.documents, &mut self.session, &mut outcome);
+                            self.build_outcome(Ok(outcome), &mut effects);
+                        }
+                        if let Some(tools) = &mut self.tools { tools.cancel_gesture(pointer, &mut self.documents, &stage, &mut self.session); }
                         continue;
                     }
                     _ => continue,
@@ -1887,7 +1898,7 @@ mod merged_notice_tests {
     fn stage_presses_that_must_wait_keep_their_order_and_a_move_replaces_the_move_before() {
         use crate::stage::input::{Button, Pointer, PointerPhase};
         let mut core = Core::new(Documents::new());
-        let at = |phase, x: f64| Pointer { id: 0, phase, point: [x, 0.0], button: Button::Left, modifiers: styk_services::input::Modifiers::NONE };
+        let at = |phase, x: f64| Pointer { id: 0, phase, point: [x, 0.0], button: Button::Left, modifiers: styk_services::input::Modifiers::NONE, kind: crate::stage::input::PointerKind::Mouse, time: 0 };
         for pointer in [at(PointerPhase::Down, 1.0), at(PointerPhase::Move, 2.0), at(PointerPhase::Move, 3.0), at(PointerPhase::Up, 4.0)] { core.wait_pointer(pointer); }
         assert_eq!(core.waiting_pointers.iter().map(|p| (p.phase, p.point[0])).collect::<Vec<_>>(), [(PointerPhase::Down, 1.0), (PointerPhase::Move, 3.0), (PointerPhase::Up, 4.0)]);
         // With no project open nothing can take them: they are dropped quietly, never answered with a refusal.

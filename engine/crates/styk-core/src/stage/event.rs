@@ -2,6 +2,7 @@
 //! back. No engine type is named here, so the interface builds with the engine off; `Surface` (engine) acts on them.
 
 use super::input::Pointer;
+use super::touch::{Device, Modifier, Press};
 use styk_services::input::{InputEvent, Modifiers};
 
 /// Pixels a wheel line stands for: Chromium reports one notch of a mouse wheel as 100 pixels at the default scroll
@@ -89,6 +90,11 @@ pub enum Event {
     Frame(f64),
     /// One of the stage header's switches was turned on or off.
     Switch(Switch, bool),
+    /// A button of the modifier dock: the touch interface's right button, Shift, Ctrl and Alt (`stage::touch`).
+    Modifier { modifier: Modifier, press: Press },
+    /// What the front end knows of the device: whether its primary pointer is coarse, and the window's size (sent again
+    /// when the window turns or resizes). The core decides the touch interface and the form factor from it.
+    Device(Device),
     /// A rail tool became the tool.
     Tool(Tool),
 }

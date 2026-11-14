@@ -49,7 +49,7 @@ fn click(core: &mut Core, point: [f64; 2]) {
     let stage = core.stage().unwrap();
     let point = stage.view().unwrap().document_to_stage(point, [960, 540], None);
     for phase in [PointerPhase::Down, PointerPhase::Up] {
-        send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE })));
+        send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE, kind: styk_core::stage::input::PointerKind::Mouse, time: 0 })));
     }
 }
 
@@ -186,7 +186,7 @@ fn a_cancelled_press_never_reaches_the_session() {
     let (mut core, progress, _) = opened();
     click(&mut core, [20., 20.]); settle(&mut core, &progress);
     click(&mut core, [480., 280.]);
-    send(&mut core, Command::Stage(Event::Pointer(Pointer { id: 0, phase: PointerPhase::Cancel, point: [0., 0.], button: Button::Left, modifiers: Modifiers::NONE })));
+    send(&mut core, Command::Stage(Event::Pointer(Pointer { id: 0, phase: PointerPhase::Cancel, point: [0., 0.], button: Button::Left, modifiers: Modifiers::NONE, kind: styk_core::stage::input::PointerKind::Mouse, time: 0 })));
     settle(&mut core, &progress);
     assert_eq!(core.documents.active().unwrap().selection().unwrap().uid, None);
 }
@@ -229,7 +229,7 @@ fn queued_pen_interrupt_and_overflow_cancel_before_any_pick_is_adopted() {
 fn a_different_pointer_cannot_cancel_the_current_press_and_latest_click_wins() {
     let (mut core, progress, _) = opened();
     click(&mut core, [20., 20.]); click(&mut core, [480., 280.]);
-    send(&mut core, Command::Stage(Event::Pointer(Pointer { id: 99, phase: PointerPhase::Cancel, point: [0., 0.], button: Button::Left, modifiers: Modifiers::NONE })));
+    send(&mut core, Command::Stage(Event::Pointer(Pointer { id: 99, phase: PointerPhase::Cancel, point: [0., 0.], button: Button::Left, modifiers: Modifiers::NONE, kind: styk_core::stage::input::PointerKind::Mouse, time: 0 })));
     settle(&mut core, &progress);
     assert_eq!(core.documents.active().unwrap().selection().unwrap().uid, Some(1));
     click(&mut core, [480., 280.]); click(&mut core, [20., 20.]); settle(&mut core, &progress);
@@ -341,7 +341,7 @@ fn instance_style_facts_and_pending_context_survive_without_a_colour_commit_path
 fn press(core: &mut Core, phase: PointerPhase, point: [f64; 2]) {
     let stage = core.stage().unwrap();
     let point = stage.view().unwrap().document_to_stage(point, [960, 540], None);
-    send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE })));
+    send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point, button: Button::Left, modifiers: Modifiers::NONE, kind: styk_core::stage::input::PointerKind::Mouse, time: 0 })));
 }
 
 #[test]
@@ -393,7 +393,7 @@ fn the_rail_tools_and_the_zoom_commands_drive_the_stage() {
     let before = core.stage().unwrap().view().unwrap().pan;
     let stage_point = core.stage().unwrap().view().unwrap().document_to_stage([480., 280.], [960, 540], None);
     for (phase, dx) in [(PointerPhase::Down, 0.), (PointerPhase::Move, 30.), (PointerPhase::Up, 30.)] {
-        send(&mut core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point: [stage_point[0] + dx, stage_point[1]], button: Button::Left, modifiers: Modifiers::NONE })));
+        send(&mut core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point: [stage_point[0] + dx, stage_point[1]], button: Button::Left, modifiers: Modifiers::NONE, kind: styk_core::stage::input::PointerKind::Mouse, time: 0 })));
     }
     assert!(!core.tools_pending());
     assert!((core.stage().unwrap().view().unwrap().pan[0] - (before[0] + 30.)).abs() < 1e-9);

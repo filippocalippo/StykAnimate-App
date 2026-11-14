@@ -156,6 +156,18 @@ pub struct Metrics {
 impl Metrics {
     /// The tokens as `tokens.css` has them.
     pub const TODAY: Metrics = Metrics { space_0_5: 2.0, space_1: 4.0, space_1_5: 6.0, space_2: 8.0, space_2_5: 10.0, space_3: 12.0, control_sm: 28.0, control_md: 32.0, control_lg: 36.0 };
+
+    /// The tokens for the form factor the front end lays out for (`Core::form_factor`): the touch interface raises every
+    /// control to a fingertip's target, at least 44 px on a phone and 40 px on a tablet (`tokens.css` under
+    /// `data-input="touch"` and `data-form="tablet"`); the spacing stays.
+    pub const fn for_form(form: crate::stage::touch::Form) -> Metrics {
+        use crate::stage::touch::Form;
+        match form {
+            Form::Desktop => Metrics::TODAY,
+            Form::Phone => Metrics { control_sm: 44.0, control_md: 44.0, control_lg: 44.0, ..Metrics::TODAY },
+            Form::Tablet => Metrics { control_sm: 40.0, control_md: 40.0, control_lg: 42.0, ..Metrics::TODAY },
+        }
+    }
 }
 
 /// How wide the band's words are set, in logical pixels (13 px Inter 600 for the workspace names, Inter Tight 650 for
@@ -759,6 +771,23 @@ mod tests {
 
     fn frame(layout: &Layout, wanted: Item) -> Frame {
         layout.find(|item| std::mem::discriminant(item) == std::mem::discriminant(&wanted)).unwrap_or_else(|| panic!("{wanted:?} is not placed"))
+    }
+
+    #[test]
+    fn the_touch_interface_raises_every_control_to_a_fingertip_and_keeps_the_spacing() {
+        use crate::stage::touch::{Form, FormFactor};
+        assert_eq!(Metrics::for_form(Form::Desktop), Metrics::TODAY);
+        let phone = Metrics::for_form(FormFactor::of(390.0, 844.0, true).form);
+        assert_eq!((phone.control_sm, phone.control_md, phone.control_lg), (44.0, 44.0, 44.0));
+        let tablet = Metrics::for_form(FormFactor::of(1180.0, 820.0, true).form);
+        assert_eq!((tablet.control_sm, tablet.control_md, tablet.control_lg), (40.0, 40.0, 42.0));
+        assert_eq!((phone.space_2, tablet.space_3), (Metrics::TODAY.space_2, Metrics::TODAY.space_3));
+        // The band lays out with them: its controls grow with the tokens.
+        let tabs = tabs(1, 0);
+        let desktop = solve(&input(1180.0, &tabs, Session::None));
+        let touch = solve(&Input { metrics: tablet, ..input(1180.0, &tabs, Session::None) });
+        let export = Item::Export(ExportLook::Primary, ButtonShape::Word);
+        assert_eq!((frame(&desktop, export).height, frame(&touch, export).height), (36.0, 42.0), "Export is a prominent control");
     }
 
     fn near(actual: f32, expected: f32) {

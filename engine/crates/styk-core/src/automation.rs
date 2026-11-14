@@ -540,6 +540,8 @@ impl Script {
                         },
                         point: [finite(x, line)?, finite(y, line)?],
                         modifiers: Modifiers::NONE,
+                        kind: crate::stage::input::PointerKind::Mouse,
+                        time: 0,
                     }),
                     _ => return Err(wants("<id> <phase> <button> <x> <y>")),
                 },

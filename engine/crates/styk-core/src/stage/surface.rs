@@ -664,6 +664,8 @@ impl Inner {
             }
             // The core opens it; nothing of the view changes.
             Event::ContextMenu { .. } | Event::AddMenu { .. } | Event::TweenMenu { .. } | Event::DoubleClick { .. } => Ok(()),
+            // The core's touch state takes these before the stage (`stage::touch`).
+            Event::Modifier { .. } | Event::Device(_) => Ok(()),
             Event::Tool(tool) => {
                 self.navigation.pan_tool = tool == super::Tool::Hand;
                 outcome.changed = true;

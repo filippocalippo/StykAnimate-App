@@ -109,7 +109,7 @@ fn pointer(core: &mut Core, phase: PointerPhase, at: [f64; 2], modifiers: Modifi
     let canvas = stage.canvas().unwrap();
     let stage_point = stage.view().unwrap().document_to_stage(at, canvas, None);
     let back = stage.stage_to_document(stage_point).unwrap();
-    let effects = send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point: stage_point, button: Button::Left, modifiers })));
+    let effects = send(core, Command::Stage(Event::Pointer(Pointer { id: 0, phase, point: stage_point, button: Button::Left, modifiers, kind: styk_core::stage::input::PointerKind::Mouse, time: 0 })));
     assert!(!effects.iter().any(|effect| matches!(effect, Effect::Notice(_))), "the stage refused the pointer: {effects:?}");
     back
 }
@@ -467,4 +467,323 @@ fn holding_r_drags_a_joints_handle_position_instead_of_posing_it() {
     reference.call("commitDrag", &[]);
     release(&mut core, &progress, &reference, [at[0] - 18.0, at[1] + 24.0], Modifiers::NONE, 1, depth);
     key(&mut core, "KeyR", false);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Fingers and pens (`styk_core::stage::touch`): the same drags from touch input, with no keyboard.
+
+use styk_core::stage::input::PointerKind;
+use styk_core::stage::touch::{Device, Modifier, Press as DockPress};
+
+/// The stage point the view on show puts a document point at.
+fn on_stage(core: &Core, at: [f64; 2]) -> [f64; 2] {
+    let stage = core.stage().unwrap();
+    stage.view().unwrap().document_to_stage(at, stage.canvas().unwrap(), None)
+}
+/// The document point the tools read for a stage point.
+fn in_document(core: &Core, at: [f64; 2]) -> [f64; 2] { core.stage().unwrap().stage_to_document(at).unwrap() }
+
+/// One event of a finger or a pen at a stage point, `time` in ms; returns the document point the tools read.
+fn touch(core: &mut Core, kind: PointerKind, id: u32, phase: PointerPhase, at: [f64; 2], time: u64) -> [f64; 2] {
+    send(core, Command::Stage(Event::Pointer(Pointer { id, phase, point: at, button: Button::Left, modifiers: Modifiers::NONE, kind, time })));
+    in_document(core, at)
+}
+fn finger(core: &mut Core, id: u32, phase: PointerPhase, at: [f64; 2], time: u64) -> [f64; 2] { touch(core, PointerKind::Finger, id, phase, at, time) }
+fn plus(a: [f64; 2], d: [f64; 2]) -> [f64; 2] { [a[0] + d[0], a[1] + d[1]] }
+
+/// A tap of two (or three) fingers on empty canvas, lifted together quickly.
+fn multi_tap(core: &mut Core, progress: &Progress, fingers: u32, time: u64) {
+    for id in 0..fingers { finger(core, 10 + id, PointerPhase::Down, [12.0 + 40.0 * f64::from(id), 12.0], time + u64::from(id) * 10); }
+    for id in 0..fingers { finger(core, 10 + id, PointerPhase::Up, [12.0 + 40.0 * f64::from(id), 12.0], time + 100 + u64::from(id) * 10); }
+    settle(core, progress);
+}
+
+#[test]
+fn a_finger_tap_on_a_joint_selects_it_and_moves_nothing_and_a_pen_wobbles_less() {
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let joint = on_stage(&core, reference.joint(1, 3));
+    let (before, depth) = (records(&core), undo_depth(&core));
+    finger(&mut core, 1, PointerPhase::Down, joint, 0);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    assert_eq!(selection(&core), (vec![1], 3), "the tap selects the joint");
+    // A fingertip wobbles: 6 and 5 points is inside its 10, so the joint stays and the release changes nothing.
+    finger(&mut core, 1, PointerPhase::Move, plus(joint, [6.0, 5.0]), 40);
+    finger(&mut core, 1, PointerPhase::Up, plus(joint, [6.0, 5.0]), 80);
+    settle(&mut core, &progress);
+    assert_eq!(records(&core), before, "a finger's tap never nudges a joint");
+    assert_eq!(undo_depth(&core), depth, "and makes no history entry");
+    // A pen's slop is 5 points: the same travel poses the joint, one entry.
+    touch(&mut core, PointerKind::Pen, 2, PointerPhase::Down, joint, 200);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    touch(&mut core, PointerKind::Pen, 2, PointerPhase::Move, plus(joint, [6.0, 5.0]), 240);
+    touch(&mut core, PointerKind::Pen, 2, PointerPhase::Up, plus(joint, [6.0, 5.0]), 280);
+    settle(&mut core, &progress);
+    assert_ne!(records(&core), before, "past a pen's slop the drag poses");
+    assert_eq!(undo_depth(&core), depth + 1);
+}
+
+#[test]
+fn moving_a_whole_figure_with_a_finger_is_one_entry() {
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    let root = reference.joint(1, -1);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let depth = undo_depth(&core);
+    let origin = on_stage(&core, root);
+    let start = finger(&mut core, 1, PointerPhase::Down, origin, 0);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    reference.call("select", &select_args(1, -1, false, true));
+    reference.call("beginTranslationDrag", &[Value::str("Move connected figures")]);
+    // Inside the slop nothing moves; past it every move is the session's `moveSelection` from the press.
+    finger(&mut core, 1, PointerPhase::Move, plus(origin, [4.0, 3.0]), 20);
+    assert_eq!(frame(&core), reference.frame(), "inside the fingertip's slop the figure stays");
+    for step in 1..=6u32 {
+        let p = finger(&mut core, 1, PointerPhase::Move, plus(origin, [10.0 * f64::from(step), 6.0 * f64::from(step)]), 20 + 16 * u64::from(step));
+        reference.call("moveSelection", &[num(p[0] - start[0]), num(p[1] - start[1]), move_options(false)]);
+        assert_eq!(frame(&core), reference.frame(), "move {step}");
+    }
+    finger(&mut core, 1, PointerPhase::Up, plus(origin, [60.0, 36.0]), 200);
+    reference.call("commitDrag", &[]);
+    settle(&mut core, &progress);
+    assert_eq!(records(&core), reference.records());
+    assert_eq!(undo_depth(&core), depth + 1, "the whole move is one history entry");
+}
+
+#[test]
+fn stretching_a_segment_with_the_docks_stretch_or_a_second_finger_is_one_entry() {
+    for second_finger in [false, true] {
+        let (mut core, progress) = opened(STARTUP);
+        let mut reference = Reference::new(STARTUP);
+        let at = reference.joint(1, 3);
+        preselect(&mut core, &progress, &mut reference, &[1]);
+        let depth = undo_depth(&core);
+        // The visible way: the dock's Stretch, latched by a tap (Ctrl for a finger).
+        if !second_finger {
+            send(&mut core, Command::Stage(Event::Modifier { modifier: Modifier::Stretch, press: DockPress::Toggle }));
+            assert_eq!(core.touch().dock().active(), [Modifier::Stretch]);
+        }
+        let joint = on_stage(&core, at);
+        let start = finger(&mut core, 1, PointerPhase::Down, joint, 0);
+        until(&mut core, &progress, |c| !c.tools_pending());
+        let zoom = zoom(&core);
+        reference.call("select", &select_args(1, 3, false, false));
+        reference.call("beginDrag", &[Value::str("Pose joint")]);
+        for step in 1..=8u32 {
+            // The fast way: a second finger lands on the canvas after the third move and rests there.
+            if second_finger && step == 4 { finger(&mut core, 2, PointerPhase::Down, [12.0, 12.0], 100); }
+            let stretching = !second_finger || step >= 4;
+            let p = finger(&mut core, 1, PointerPhase::Move, plus(joint, [12.0 * f64::from(step), -5.0 * f64::from(step)]), 20 + 16 * u64::from(step));
+            reference.call("poseJoint", &[num(p[0]), num(p[1]), pose_options(zoom, start, if stretching { Modifiers::CTRL } else { Modifiers::NONE })]);
+            assert_eq!(frame(&core), reference.frame(), "move {step} (second finger: {second_finger})");
+        }
+        finger(&mut core, 1, PointerPhase::Up, plus(joint, [96.0, -40.0]), 300);
+        if second_finger { finger(&mut core, 2, PointerPhase::Up, [12.0, 12.0], 320); }
+        reference.call("commitDrag", &[]);
+        settle(&mut core, &progress);
+        assert_eq!(records(&core), reference.records(), "the segment's length followed the finger");
+        assert_eq!(undo_depth(&core), depth + 1, "the stretch is one history entry");
+    }
+}
+
+#[test]
+fn two_fingers_on_a_figure_turn_and_scale_it_as_one_entry_and_the_pinch_leaves_the_view() {
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    let root = reference.joint(1, -1);
+    let hand = reference.joint(1, 3);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let (before, depth) = (records(&core), undo_depth(&core));
+    let view = core.stage().unwrap().view();
+    // The first finger on the figure's origin, the second 80 points to its right.
+    let a = on_stage(&core, root);
+    finger(&mut core, 1, PointerPhase::Down, a, 0);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    let b0 = plus(a, [80.0, 0.0]);
+    finger(&mut core, 2, PointerPhase::Down, b0, 60);
+    // The second finger swings a quarter turn about the first and the line grows by half.
+    for step in 1..=6u32 {
+        let angle = std::f64::consts::FRAC_PI_2 * f64::from(step) / 6.0;
+        let length = 80.0 * (1.0 + 0.5 * f64::from(step) / 6.0);
+        finger(&mut core, 2, PointerPhase::Move, plus(a, [length * angle.cos(), length * angle.sin()]), 60 + 20 * u64::from(step));
+        // The front end's pinch recognizer sees the same fingers: the view stays.
+        send(&mut core, Command::Stage(Event::Zoom { factor: 1.1, at: a }));
+    }
+    assert_eq!(core.stage().unwrap().view(), view, "the fingers steer the figure, not the view");
+    finger(&mut core, 2, PointerPhase::Up, plus(a, [0.0, 120.0]), 300);
+    finger(&mut core, 1, PointerPhase::Up, a, 320);
+    settle(&mut core, &progress);
+    assert_eq!(undo_depth(&core), depth + 1, "the turn is one history entry");
+    // The figure turned a quarter about its origin and grew by half: its joint is where the turn and the scale put it.
+    let (moved_root, moved_hand) = (joint_of(&mut core.documents, 1, -1), joint_of(&mut core.documents, 1, 3));
+    let (was, now) = ([hand[0] - root[0], hand[1] - root[1]], [moved_hand[0] - moved_root[0], moved_hand[1] - moved_root[1]]);
+    let turn = now[1].atan2(now[0]) - was[1].atan2(was[0]);
+    let turn = turn.sin().atan2(turn.cos());
+    let scale = now[0].hypot(now[1]) / was[0].hypot(was[1]);
+    assert!((turn - std::f64::consts::FRAC_PI_2).abs() < 1e-6, "turned {turn} radians");
+    assert!((scale - 1.5).abs() < 1e-6, "scaled by {scale}");
+    // Undo takes the whole turn back.
+    send(&mut core, Command::Run(styk_core::commands::CommandId::Undo));
+    settle(&mut core, &progress);
+    assert_eq!(records(&core), before);
+}
+
+#[test]
+fn two_fingers_undo_and_three_redo_but_never_during_a_stroke() {
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let (before, depth) = (records(&core), undo_depth(&core));
+    // An edit to undo: a finger moves the figure.
+    let origin = on_stage(&core, reference.joint(1, -1));
+    finger(&mut core, 1, PointerPhase::Down, origin, 0);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    finger(&mut core, 1, PointerPhase::Move, plus(origin, [40.0, 0.0]), 40);
+    finger(&mut core, 1, PointerPhase::Up, plus(origin, [40.0, 0.0]), 60);
+    settle(&mut core, &progress);
+    let moved = records(&core);
+    assert_eq!(undo_depth(&core), depth + 1);
+    multi_tap(&mut core, &progress, 2, 1000);
+    assert_eq!((records(&core), undo_depth(&core)), (before.clone(), depth), "two fingers undo");
+    multi_tap(&mut core, &progress, 3, 2000);
+    assert_eq!((records(&core), undo_depth(&core)), (moved.clone(), depth + 1), "three fingers redo");
+    // Fingers that wander are no tap.
+    finger(&mut core, 10, PointerPhase::Down, [12.0, 12.0], 3000);
+    finger(&mut core, 11, PointerPhase::Down, [52.0, 12.0], 3010);
+    finger(&mut core, 11, PointerPhase::Move, [120.0, 12.0], 3050);
+    finger(&mut core, 10, PointerPhase::Up, [12.0, 12.0], 3100);
+    finger(&mut core, 11, PointerPhase::Up, [120.0, 12.0], 3110);
+    settle(&mut core, &progress);
+    assert_eq!(undo_depth(&core), depth + 1, "a pinch is not a tap");
+    // In Draw, a pen's stroke is down: the fingers' tap neither undoes nor takes the pen's stroke back.
+    send(&mut core, Command::Dock(styk_core::dock::Event::Workspace(styk_core::layout::Workspace::Draw)));
+    let centre = on_stage(&core, [480.0, 270.0]);
+    touch(&mut core, PointerKind::Pen, 5, PointerPhase::Down, centre, 4000);
+    touch(&mut core, PointerKind::Pen, 5, PointerPhase::Move, plus(centre, [30.0, 10.0]), 4020);
+    assert!(core.draw().busy(), "the pen's stroke is down");
+    let drawing = undo_depth(&core);
+    multi_tap(&mut core, &progress, 2, 4100);
+    assert_eq!(undo_depth(&core), drawing, "no undo during a stroke");
+    assert!(core.draw().busy(), "and the pen's stroke goes on");
+    touch(&mut core, PointerKind::Pen, 5, PointerPhase::Up, plus(centre, [60.0, 20.0]), 4300);
+    until(&mut core, &progress, |c| !c.draw().busy());
+    send(&mut core, Command::Wake { now: 0 });
+    settle(&mut core, &progress);
+    let drawn = undo_depth(&core);
+    assert_eq!(drawn, drawing + 1, "the stroke is one entry");
+    multi_tap(&mut core, &progress, 2, 5000);
+    assert_eq!(undo_depth(&core), drawn - 1, "after the stroke two fingers undo it");
+}
+
+#[test]
+fn the_docks_add_reaches_a_press_as_shift_and_a_held_finger_adds_one_touch_at_a_time() {
+    let (mut core, progress) = opened(CAMERA_FIGURES);
+    let mut reference = Reference::new(CAMERA_FIGURES);
+    let (one, two) = (on_stage(&core, reference.joint(1, -1)), on_stage(&core, reference.joint(2, -1)));
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    // The dock's Add is Shift: a tap on another figure adds it to the selection, as Shift and a click do.
+    send(&mut core, Command::Stage(Event::Modifier { modifier: Modifier::Add, press: DockPress::Down(0) }));
+    send(&mut core, Command::Stage(Event::Modifier { modifier: Modifier::Add, press: DockPress::Up(100) }));
+    assert!(core.touch().dock().latched(Modifier::Add));
+    finger(&mut core, 1, PointerPhase::Down, two, 200);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    finger(&mut core, 1, PointerPhase::Up, two, 240);
+    settle(&mut core, &progress);
+    let mut chosen = selection(&core).0; chosen.sort_unstable();
+    assert_eq!(chosen, [1, 2], "the dock's Add added the figure");
+    // Shift on a press of a joint toggles its figure at once, as the keyboard's Shift does: the drag reads the dock's key.
+    let records_before = records(&core);
+    let joint = on_stage(&core, reference.joint(2, 0));
+    finger(&mut core, 1, PointerPhase::Down, joint, 400);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    finger(&mut core, 1, PointerPhase::Move, plus(joint, [30.0, 0.0]), 420);
+    finger(&mut core, 1, PointerPhase::Up, plus(joint, [30.0, 0.0]), 440);
+    settle(&mut core, &progress);
+    assert_eq!(selection(&core).0, [1], "Shift on a joint took its figure out of the selection instead of posing it");
+    assert_eq!(records(&core), records_before);
+    send(&mut core, Command::Stage(Event::Modifier { modifier: Modifier::Add, press: DockPress::Toggle }));
+    // Without the dock: a finger held on a figure, and a tap of another finger on a second figure adds it.
+    finger(&mut core, 1, PointerPhase::Down, one, 1000);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    finger(&mut core, 2, PointerPhase::Down, two, 1500);
+    finger(&mut core, 2, PointerPhase::Up, two, 1540);
+    settle(&mut core, &progress);
+    finger(&mut core, 1, PointerPhase::Up, one, 1800);
+    settle(&mut core, &progress);
+    let mut chosen = selection(&core).0; chosen.sort_unstable();
+    assert_eq!(chosen, [1, 2], "the held finger's selection gained the tapped figure");
+    assert_eq!(records(&core), records_before, "selecting changed nothing in the document");
+}
+
+#[test]
+fn a_finger_drags_a_box_that_selects_the_figures_in_it() {
+    let (mut core, progress) = opened(CAMERA_FIGURES);
+    let mut reference = Reference::new(CAMERA_FIGURES);
+    let (one, two) = (on_stage(&core, reference.joint(1, -1)), on_stage(&core, reference.joint(2, -1)));
+    let depth = undo_depth(&core);
+    let corner = [2.0, 2.0];
+    let far = [one[0].max(two[0]) + 30.0, one[1].max(two[1]) + 30.0];
+    finger(&mut core, 1, PointerPhase::Down, corner, 0);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    for step in 1..=5u32 {
+        let t = f64::from(step) / 5.0;
+        finger(&mut core, 1, PointerPhase::Move, [corner[0] + (far[0] - corner[0]) * t, corner[1] + (far[1] - corner[1]) * t], 20 * u64::from(step));
+    }
+    finger(&mut core, 1, PointerPhase::Up, far, 140);
+    settle(&mut core, &progress);
+    let mut chosen = selection(&core).0; chosen.sort_unstable();
+    assert_eq!(chosen, [1, 2], "the box took both figures");
+    assert_eq!(undo_depth(&core), depth, "selecting is no history entry");
+}
+
+#[test]
+fn a_long_press_undoes_what_its_press_began_then_opens_the_menu() {
+    let (mut core, progress) = opened(STARTUP);
+    let mut reference = Reference::new(STARTUP);
+    preselect(&mut core, &progress, &mut reference, &[1]);
+    let (before, depth) = (records(&core), undo_depth(&core));
+    let joint = on_stage(&core, reference.joint(1, 3));
+    finger(&mut core, 1, PointerPhase::Down, joint, 0);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    // The finger drifted past its slop before the hold fired: the joint moved a little.
+    finger(&mut core, 1, PointerPhase::Move, plus(joint, [12.0, 0.0]), 100);
+    assert_ne!(frame(&core), Reference::new(STARTUP).frame(), "the drag posed the joint");
+    send(&mut core, Command::Stage(Event::ContextMenu { point: plus(joint, [12.0, 0.0]), window: plus(joint, [12.0, 0.0]) }));
+    until(&mut core, &progress, |c| !c.tools_pending() && !c.overlays().menus().is_empty());
+    finger(&mut core, 1, PointerPhase::Move, plus(joint, [60.0, 0.0]), 600);
+    finger(&mut core, 1, PointerPhase::Up, plus(joint, [60.0, 0.0]), 700);
+    settle(&mut core, &progress);
+    assert_eq!(records(&core), before, "the hold undid the drag, and the finger after it moves nothing");
+    assert_eq!(undo_depth(&core), depth);
+}
+
+#[test]
+fn a_finger_in_draw_follows_draw_with_a_finger_and_pans_when_it_does_not_draw() {
+    use styk_core::settings::{Event as Set, SettingId};
+    let (mut core, progress) = opened(STARTUP);
+    send(&mut core, Command::Stage(Event::Device(Device { coarse: true, width: 844.0, height: 390.0 })));
+    assert!(core.touch_active(), "a coarse pointer turns the touch interface on");
+    assert_eq!(core.form_factor().form, styk_core::stage::touch::Form::Phone);
+    send(&mut core, Command::Dock(styk_core::dock::Event::Workspace(styk_core::layout::Workspace::Draw)));
+    send(&mut core, Command::Settings(Set::Set { id: SettingId::FingerDraw, value: Value::str("never"), now: 0 }));
+    let (before, depth) = (records(&core), undo_depth(&core));
+    let view = core.stage().unwrap().view().unwrap();
+    let centre = on_stage(&core, [480.0, 270.0]);
+    finger(&mut core, 1, PointerPhase::Down, centre, 0);
+    finger(&mut core, 1, PointerPhase::Move, plus(centre, [40.0, 20.0]), 20);
+    assert!(!core.draw().busy(), "Draw with a finger: Never ignores a finger");
+    finger(&mut core, 1, PointerPhase::Up, plus(centre, [40.0, 20.0]), 40);
+    settle(&mut core, &progress);
+    assert_eq!((records(&core), undo_depth(&core)), (before, depth), "nothing was drawn");
+    let pan = core.stage().unwrap().view().unwrap().pan;
+    assert!((pan[0] - view.pan[0] - 40.0).abs() < 1e-9 && (pan[1] - view.pan[1] - 20.0).abs() < 1e-9, "the finger panned the view: {pan:?}");
+    // Always: the finger draws.
+    send(&mut core, Command::Settings(Set::Set { id: SettingId::FingerDraw, value: Value::str("always"), now: 0 }));
+    let centre = on_stage(&core, [480.0, 270.0]);
+    finger(&mut core, 2, PointerPhase::Down, centre, 1000);
+    finger(&mut core, 2, PointerPhase::Move, plus(centre, [40.0, 20.0]), 1020);
+    assert!(core.draw().busy(), "Always draws with a finger");
+    finger(&mut core, 2, PointerPhase::Up, plus(centre, [40.0, 20.0]), 1040);
+    until(&mut core, &progress, |c| !c.draw().busy());
 }

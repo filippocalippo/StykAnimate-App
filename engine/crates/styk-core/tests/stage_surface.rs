@@ -38,7 +38,7 @@ fn view(surface: &Surface) -> View {
 }
 
 fn pointer(id: u32, phase: PointerPhase, button: Button, x: f64, y: f64) -> Event {
-    Event::Pointer(Pointer { id, phase, point: [x, y], button, modifiers: Modifiers::NONE })
+    Event::Pointer(Pointer { id, phase, point: [x, y], button, modifiers: Modifiers::NONE, kind: styk_core::stage::input::PointerKind::Mouse, time: 0 })
 }
 
 fn wheel(delta: WheelDelta, modifiers: Modifiers) -> Event {
