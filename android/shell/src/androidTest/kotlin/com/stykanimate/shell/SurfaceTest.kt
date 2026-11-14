@@ -36,13 +36,9 @@ class SurfaceTest {
      * left"). The parity rule is not loosened for them: each is still compared, measured and printed, and the test fails if one
      * starts to pass, so the list is shortened when its cause is fixed.
      *
-     * - `project-images.styk` on a letterboxed portrait surface: the GPU renderer draws a strip of the document's background
-     *   picture inside the canvas, the CPU rasterizer does not (also on a desktop GPU: the ignored test
-     *   `a_background_picture_partly_outside_a_letterboxed_canvas_draws_the_same_on_both_renderers` in `styk-android`).
      * - `mesh-instances.json` on a Mali GPU through GLES: the 3D mesh's faces are not drawn (Vulkan on the same GPU draws them).
      */
-    private fun knownGap(backend: Backend, gpu: String, name: String, width: Int, height: Int): Boolean = when {
-        name == "project-images.styk" && backend != Backend.CPU && height > width -> true
+    private fun knownGap(backend: Backend, gpu: String, name: String): Boolean = when {
         name == "mesh-instances.json" && backend == Backend.GLES && gpu.contains("Mali") -> true
         else -> false
     }
@@ -70,7 +66,7 @@ class SurfaceTest {
                     val status = stage.status
                     val what = "$backend $name tick $tick at ${status.width}x${status.height}"
                     val parity = scenario.surfaceAgainstCpu(stage, "$backend-$name-$tick")
-                    val gap = knownGap(backend, stage.description, name, status.width, status.height)
+                    val gap = knownGap(backend, stage.description, name)
                     measure("parity $what: solid ${parity.solid}, mean ${"%.4f".format(parity.mean)}, raw ${"%.4f".format(parity.raw)}, max ${parity.max}" +
                         if (gap) " (a known gap, not the stage's)" else "")
                     when {
@@ -81,6 +77,47 @@ class SurfaceTest {
             }
             stage.show(null, 0)
             assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        }
+    }
+
+    /**
+     * The Mali GLES experiment (docs/ANDROID.md, "What is left"): `mesh-instances.json`'s 3D faces with the renderer's four
+     * samples per pixel and with one. The faces are the only part drawn with a 4-sample depth buffer whose colour resolves
+     * into a page of an array texture; if they appear with one sample, that is where Mali's GLES fails. Reported, not
+     * asserted: one phone run tells.
+     */
+    @Test
+    fun glesDrawsTheMeshFacesWithOneSampleAndWithFour() {
+        launch(listOf(Backend.GLES)).use { scenario ->
+            val stage = scenario.stage()
+            val opened = stage.waitFor("GLES opens", allowFailure = true) { it.presented > 0 }
+            assumeTrue("GLES cannot draw on this device: ${stage.failure}", !opened.failed && opened.backend == Backend.GLES)
+            fixture("mesh-instances.json").use { document ->
+                for (single in listOf(false, true)) {
+                    stage.singleSampleForTest(single)
+                    stage.show(null, 0)
+                    stage.showAndWait(document, 1)
+                    val parity = scenario.surfaceAgainstCpu(stage, "GLES-mesh-instances-${if (single) 1 else 4}-samples")
+                    measure("GLES mesh-instances tick 1 with ${if (single) 1 else 4} samples on ${stage.description}: solid ${parity.solid}, mean ${"%.4f".format(parity.mean)}, max ${parity.max}, passes ${parity.passes}")
+                }
+            }
+            stage.show(null, 0)
+        }
+    }
+
+    /** The app's order when Vulkan fails to start on a phone: reported, and GLES (or the CPU) draws, with no crash. */
+    @Test
+    fun aVulkanThatFailsToStartFallsThroughToTheNextBackend() {
+        launch(refuse = Backend.VULKAN).use { scenario ->
+            val stage = scenario.stage()
+            val status = stage.waitFor("a frame from the next backend") { it.presented > 0 }
+            measure("refused Vulkan: ${stage.description}")
+            assertTrue("$status", !status.failed && status.backend != Backend.VULKAN && status.backend != null)
+            fixture("pose-native.json").use { document ->
+                stage.showAndWait(document, 6)
+                assertPasses("after Vulkan was refused", scenario.surfaceAgainstCpu(stage, "refused-vulkan"))
+            }
+            stage.show(null, 0)
         }
     }
 

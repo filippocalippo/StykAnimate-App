@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::Waker;
 
-use styk_core::stage::{Place, Surface};
+use styk_core::stage::{CpuPictures, Place, Surface};
 use styk_host::Host;
 use styk_render::wgpu;
 
@@ -22,6 +22,8 @@ use crate::stage::{Gpu, Painter, Wake};
 
 /// What the stage shows around the canvas: the pasteboard of the app's dark theme.
 const PASTEBOARD: wgpu::Color = wgpu::Color { r: 0.11, g: 0.11, b: 0.12, a: 1.0 };
+/// The same, as the CPU writes it.
+const PASTEBOARD_RGB: [u8; 3] = [28, 28, 31];
 
 /// Told the serial of each snapshot published, on the core's thread.
 pub type Notify = Arc<dyn Fn(u64) + Send + Sync>;
@@ -42,12 +44,16 @@ pub struct CorePainter {
     notify: Option<Notify>,
     /// Set by every wake: the next turn draws.
     kicked: Arc<AtomicBool>,
+    /// Set when the pen queue received samples: the next turn hands the stage its progress, which feeds Draw.
+    sampled: Arc<AtomicBool>,
     wake: Option<Wake>,
     waker: Option<Waker>,
     /// The current graphics context's id: a new device is a new id (`styk_core::stage::Gpu::id`).
     gpu: u64,
     /// Every stage surface drawn on this device, told when the device goes (`Surface::release_painter`).
     surfaces: Vec<Weak<Surface>>,
+    /// The pictures the CPU picture of the stage keeps.
+    cpu: CpuPictures,
 }
 
 impl CorePainter {
@@ -58,10 +64,12 @@ impl CorePainter {
             encoders: Encoders::new(published),
             notify,
             kicked: Arc::new(AtomicBool::new(true)),
+            sampled: Arc::new(AtomicBool::new(false)),
             wake: None,
             waker: None,
             gpu: 0,
             surfaces: Vec::new(),
+            cpu: CpuPictures::default(),
         }
     }
 
@@ -71,8 +79,11 @@ impl CorePainter {
         // The platform's samples reach Draw's strokes from this queue, and each wakes this thread (the host never attached
         // one before: the audit's DR gap 2).
         if let Some(wake) = &self.wake {
-            let wake = wake.clone();
-            self.state.input.set_waker(Arc::new(move || wake()));
+            let (wake, sampled) = (wake.clone(), self.sampled.clone());
+            self.state.input.set_waker(Arc::new(move || {
+                sampled.store(true, Ordering::SeqCst);
+                wake();
+            }));
         }
         host.core.set_pen_queue(self.state.input.clone());
         self.host = Some(host);
@@ -102,6 +113,27 @@ impl CorePainter {
         if let Some(host) = self.host.as_mut() {
             host.notify_failure(format!("a message from the interface could not be read: {error}"));
         }
+    }
+
+    /// The stage's frame drawn on the CPU over the pasteboard, `size` pixels from the top left (straight, opaque RGBA), or
+    /// `None` until the frame scheduler has the frame the stage asked for: the CPU backend's picture, and a test's.
+    pub fn cpu_frame(&mut self, size: [u32; 2]) -> Option<Vec<u8>> {
+        let surface = self.host.as_ref().and_then(Host::stage)?;
+        let (picture, at) = surface.cpu_picture(&mut self.cpu)?;
+        let (width, height) = (size[0] as usize, size[1] as usize);
+        let mut out = [PASTEBOARD_RGB[0], PASTEBOARD_RGB[1], PASTEBOARD_RGB[2], 255].repeat(width * height);
+        for y in 0..height.min(at[1] as usize) {
+            for x in 0..width.min(at[0] as usize) {
+                let from = (y * at[0] as usize + x) * 4;
+                let to = (y * width + x) * 4;
+                let alpha = u32::from(picture[from + 3]);
+                for channel in 0..3 {
+                    let over = (u32::from(picture[from + channel]) * alpha + u32::from(PASTEBOARD_RGB[channel]) * (255 - alpha) + 127) / 255;
+                    out[to + channel] = over as u8;
+                }
+            }
+        }
+        Some(out)
     }
 
     /// The host, for what runs on this thread (the start's language, the tests).
@@ -142,6 +174,19 @@ impl Painter for CorePainter {
     fn turn(&mut self) -> bool {
         let kicked = self.kicked.swap(false, Ordering::SeqCst);
         let Some(host) = self.host.as_mut() else { return false };
+        // The stage's coalesced wake (a frame built, a picture painted) and new pen samples are one stage progress event, as
+        // a desktop front end's stage subscription sends it: Draw reads the pen queue there, and the stage takes its frames.
+        let stage_progress = match (host.stage(), &self.waker) {
+            (Some(stage), Some(waker)) => stage.progress().poll(waker),
+            _ => false,
+        };
+        if stage_progress || self.sampled.swap(false, Ordering::SeqCst) {
+            host.send(styk_core::commands::Command::Stage(styk_core::stage::Event::Progress));
+            // An answered poll leaves no waker: the next turn polls again and leaves one.
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
         host.frame();
         self.state.dialogs.extend(host.take_dialogs());
         let host = self.host.as_ref().expect("started");
@@ -180,8 +225,7 @@ impl Painter for CorePainter {
                 self.remember(&surface);
                 surface.prepare(place, styk_core::stage::Gpu { id: self.gpu, device: gpu.device, queue: gpu.queue, format: gpu.format });
             }
-            // The CPU backend: the stage has its size, its view and its frames; the picture is the pasteboard until the
-            // core's frame is drawn on the CPU (docs/ANDROID.md, "What is left").
+            // The CPU backend: the stage has its size, its view and its frames; `paint_cpu` draws the frame.
             None => surface.prepare_cpu(place),
         }
         Ok(true)
@@ -208,6 +252,6 @@ impl Painter for CorePainter {
     }
 
     fn paint_cpu(&mut self, size: [u32; 2]) -> Vec<u8> {
-        [28u8, 28, 31, 255].repeat(size[0] as usize * size[1] as usize)
+        self.cpu_frame(size).unwrap_or_else(|| [PASTEBOARD_RGB[0], PASTEBOARD_RGB[1], PASTEBOARD_RGB[2], 255].repeat(size[0] as usize * size[1] as usize))
     }
 }

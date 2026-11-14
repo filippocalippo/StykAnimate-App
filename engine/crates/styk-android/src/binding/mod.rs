@@ -3,6 +3,8 @@
 //! Kotlin JVM tests load, so that the boundary is tested on every build without a device (docs/ANDROID.md, "Tests").
 
 mod app;
+#[cfg(target_os = "android")]
+mod content;
 mod exports;
 mod glue;
 

@@ -6,7 +6,7 @@ package com.stykanimate.engine.generated
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** The core itself: its language, the test clock, a held turn. */
+/** The core itself: its language, the workspace, the test clock, a held turn. */
 object CorePart {
     const val BLOCK = 0
     const val LANGUAGE = 1
@@ -15,6 +15,8 @@ object CorePart {
     const val ADVANCE_CLOCK_KINDS = "u32"
     const val HOLD = 3
     const val HOLD_KINDS = "u32"
+    const val WORKSPACE = 4
+    const val WORKSPACE_KINDS = "u8"
 }
 
 /** The interface's language: a catalogue locale ("en", "it"), or empty for the system's. Labels in the facts follow it. */
@@ -35,5 +37,12 @@ fun WireMessages.advanceClock(millis: Int) {
 fun WireMessages.hold(millis: Int) {
     val start = begin(3, 4)
     buffer.putInt(start + 0, millis)
+    end(start)
+}
+
+/** Switches the workspace (the `stage` facts say which is on): 0 Animate, 1 Draw, 2 Build. */
+fun WireMessages.workspace(workspace: Int) {
+    val start = begin(4, 1)
+    buffer.put(start + 0, workspace.toByte())
     end(start)
 }

@@ -18,6 +18,7 @@ pub const PART: Part = Part {
                 f("canvas_width", U32, ""),
                 f("canvas_height", U32, ""),
                 f("ready", Bool, "The picture on the stage answers the newest demand."),
+                f("workspace", U8, "0 Animate, 1 Draw, 2 Build."),
             ],
         },
         Record {

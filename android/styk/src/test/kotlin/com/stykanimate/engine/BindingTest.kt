@@ -39,7 +39,7 @@ class BindingTest {
         assertTrue(StykLibrary.version, StykLibrary.version.startsWith("styk-android "))
         val declared = NativeBridge::class.java.declaredMethods.filter { Modifier.isNative(it.modifiers) }.map { it.name }.toSortedSet()
         assertEquals(declared, StykLibrary.registeredMethods().toSortedSet())
-        assertEquals(34, declared.size)
+        assertEquals(38, declared.size)
     }
 
     @Test

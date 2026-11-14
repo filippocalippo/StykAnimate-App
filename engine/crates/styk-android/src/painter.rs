@@ -50,6 +50,8 @@ pub struct DocumentPainter {
     /// Pictures were taken by a renderer that is gone: the document decodes them again before the next frame.
     stale: bool,
     shown: ShownSlot,
+    /// A test's: draw with one sample per pixel instead of the renderer's four (the Mali GLES experiment).
+    single_sample: bool,
 }
 
 impl Default for DocumentPainter {
@@ -71,6 +73,15 @@ impl DocumentPainter {
             taken: false,
             stale: false,
             shown: Arc::default(),
+            single_sample: false,
+        }
+    }
+
+    /// Draws with one sample per pixel from now on (tests: whether a GPU's multisampled depth is what fails it).
+    pub fn set_single_sample(&mut self, single: bool) {
+        self.single_sample = single;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_multisampled(!single);
         }
     }
 
@@ -81,8 +92,10 @@ impl DocumentPainter {
 
     /// Shows the frame of `tick` of `document` from now on.
     pub fn show(&mut self, document: Arc<Document>, tick: u32) {
-        if !self.document.as_ref().is_some_and(|held| Arc::ptr_eq(held, &document)) {
-            // What was made for the other document goes; the new one's pictures have not been taken by anyone.
+        let other = !self.document.as_ref().is_some_and(|held| Arc::ptr_eq(held, &document));
+        if other {
+            // What was made for the other document goes, its frame too (at the same tick it is still the other document's);
+            // the new one's pictures have not been taken by anyone.
             self.renderer = None;
             self.cpu_images = Images::default();
             self.raster.release();
@@ -90,7 +103,7 @@ impl DocumentPainter {
             *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         self.document = Some(document);
-        if self.tick != tick || self.frame.is_none() {
+        if other || self.tick != tick || self.frame.is_none() {
             (self.tick, self.requested, self.frame) = (tick, false, None);
         }
     }
@@ -176,6 +189,9 @@ impl Painter for DocumentPainter {
                 let renderer = self.renderer.get_or_insert_with(|| {
                     let mut renderer = Renderer::new(gpu.device, gpu.queue, gpu.format);
                     renderer.prepare_sprites(&generation.assets);
+                    if self.single_sample {
+                        renderer.set_multisampled(false);
+                    }
                     renderer
                 });
                 loop {

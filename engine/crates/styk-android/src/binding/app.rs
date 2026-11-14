@@ -47,8 +47,16 @@ fn direct_bytes(env: &mut JNIEnv, buffer: &JByteBuffer, length: usize) -> Result
     Ok(unsafe { std::slice::from_raw_parts(address, length) }.to_vec())
 }
 
-extern "system" fn core_start<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, data: JString<'local>, platform: jint, codes: JIntArray<'local>, language: JString<'local>, listener: JObject<'local>) -> jlong {
+extern "system" fn core_start<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, data: JString<'local>, platform: jint, codes: JIntArray<'local>, language: JString<'local>, listener: JObject<'local>, documents: JObject<'local>) -> jlong {
     call(&mut env, 0, |env| {
+        // The documents a person chooses, once per process, before a host can ask for one.
+        #[cfg(target_os = "android")]
+        if !documents.is_null() {
+            let provider = super::content::JniContentProvider::new(env, &documents)?;
+            let _ = styk_platform::android::content::register(Arc::new(provider));
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = &documents;
         let data = std::path::PathBuf::from(string(env, &data)?);
         let platform = Platform::from_code(platform)?;
         let backends = backends(env, &codes)?;
@@ -123,9 +131,53 @@ extern "system" fn core_facts<'local>(mut env: JNIEnv<'local>, _: JClass<'local>
 
 /// The stage's picture on the CPU, for tests on a computer (`StykCore.Testing.paint`).
 extern "system" fn core_test_paint<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, width: jint, height: jint) -> jintArray {
-    call(&mut env, std::ptr::null_mut(), |_| {
-        let _ = (CORES.get(id(handle)?)?, width, height);
-        Err(Failure::error("not wired yet: the core's stage on the CPU (StykCore.Testing.paint)"))
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let core = CORES.get(id(handle)?)?;
+        let size = [width.max(1) as u32, height.max(1) as u32];
+        let (answer, wait) = std::sync::mpsc::sync_channel(1);
+        core.stage.update(move |painter| {
+            let _ = answer.send(painter.cpu_frame(size));
+        })?;
+        let rgba = wait.recv_timeout(Duration::from_secs(30)).map_err(|_| Failure::error("the core's thread did not answer within 30 s"))?.ok_or_else(|| Failure::error("the stage has no frame yet"))?;
+        let words: Vec<i32> = rgba.chunks_exact(4).map(|p| i32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
+        let array = env.new_int_array(words.len() as i32).map_err(jni_error("the picture"))?;
+        env.set_int_array_region(&array, 0, &words).map_err(jni_error("the picture"))?;
+        Ok(array.into_raw())
+    })
+}
+
+/// A picture read back from the core's stage (`Bitmap.getPixels`: ARGB words) against the core's own CPU picture of its
+/// frame, by D13, as `stageCompare` does for the proof's stage: solid pixels, mean, raw mean, largest difference, 1 when it
+/// passes. When it fails and `dump` names a path, both pictures are written beside it.
+extern "system" fn core_test_compare<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, argb: JIntArray<'local>, width: jint, height: jint, dump: JString<'local>) -> jni::sys::jdoubleArray {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let core = CORES.get(id(handle)?)?;
+        let (width, height) = (width.max(0) as usize, height.max(0) as usize);
+        let mut words = vec![0; width * height];
+        env.get_int_array_region(&argb, 0, &mut words).map_err(jni_error("the picture"))?;
+        let rgba: Vec<u8> = words.iter().flat_map(|&word| {
+            let [a, r, g, b] = (word as u32).to_be_bytes();
+            [r, g, b, a]
+        }).collect();
+        let size = [width as u32, height as u32];
+        let (answer, wait) = std::sync::mpsc::sync_channel(1);
+        core.stage.update(move |painter| {
+            let _ = answer.send(painter.cpu_frame(size));
+        })?;
+        let reference = wait.recv_timeout(Duration::from_secs(30)).map_err(|_| Failure::error("the core's thread did not answer within 30 s"))?.ok_or_else(|| Failure::error("the stage has no frame yet"))?;
+        let difference = crate::parity::compare(&rgba, &reference, width, height)?;
+        if !difference.passes() && !dump.is_null() {
+            let prefix = string(env, &dump)?;
+            for (name, pixels) in [("surface", &rgba), ("cpu", &reference)] {
+                let mut file = format!("P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n").into_bytes();
+                file.extend_from_slice(pixels);
+                std::fs::write(format!("{prefix}-{name}.pam"), file).map_err(|e| Failure::Error(format!("the picture could not be written beside {prefix}: {e}")))?;
+            }
+        }
+        let values = [difference.solid as f64, difference.mean, difference.raw, difference.max as f64, if difference.passes() { 1.0 } else { 0.0 }, 0.0];
+        let array = env.new_double_array(values.len() as i32).map_err(jni_error("an array"))?;
+        env.set_double_array_region(&array, 0, &values).map_err(jni_error("an array"))?;
+        Ok(array.into_raw())
     })
 }
 
@@ -173,6 +225,19 @@ extern "system" fn core_close<'local>(mut env: JNIEnv<'local>, _: JClass<'local>
     })
 }
 
+/// The display's density and the person's language for the text environment (`AndroidTextEnvironment`), at start and on
+/// every configuration change. Nothing elsewhere than on Android.
+extern "system" fn platform_configure<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, density_dpi: jint, locale: JString<'local>) {
+    call(&mut env, (), |env| {
+        let locale = string(env, &locale)?;
+        #[cfg(target_os = "android")]
+        styk_platform::android::environment::AndroidTextEnvironment::shared().apply(density_dpi, &locale);
+        #[cfg(not(target_os = "android"))]
+        let _ = (density_dpi, locale);
+        Ok(())
+    })
+}
+
 /// The schema's hash, as the library was built with (Kotlin's `Wire.SCHEMA_HASH` is compared with it when it loads).
 extern "system" fn schema_hash<'local>(_: JNIEnv<'local>, _: JClass<'local>) -> jlong {
     schema::hash() as i64
@@ -215,8 +280,8 @@ extern "system" fn text_get<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, 
 }
 
 /// Name, signature and function of every native method of this file, in `NativeBridge.kt`'s order.
-pub const METHODS: [(&str, &str); 13] = [
-    ("coreStart", "(Ljava/lang/String;I[ILjava/lang/String;Lcom/stykanimate/engine/NativeCoreListener;)J"),
+pub const METHODS: [(&str, &str); 15] = [
+    ("coreStart", "(Ljava/lang/String;I[ILjava/lang/String;Lcom/stykanimate/engine/NativeCoreListener;Ljava/lang/Object;)J"),
     ("coreStage", "(J)J"),
     ("coreSend", "(JLjava/nio/ByteBuffer;I)V"),
     ("coreMotion", "(JLjava/nio/ByteBuffer;I)V"),
@@ -229,6 +294,8 @@ pub const METHODS: [(&str, &str); 13] = [
     ("coreTestAttach", "(JII)V"),
     ("testWireSections", "()[[B"),
     ("testWireMessages", "(Ljava/nio/ByteBuffer;I)I"),
+    ("platformConfigure", "(ILjava/lang/String;)V"),
+    ("coreTestCompare", "(J[IIILjava/lang/String;)[D"),
 ];
 
 /// Cores Kotlin holds open (the tests of closing).
@@ -251,6 +318,8 @@ pub fn function(name: &str) -> Option<*mut std::ffi::c_void> {
         "coreTestAttach" => core_test_attach as *mut std::ffi::c_void,
         "testWireSections" => test_wire_sections as *mut std::ffi::c_void,
         "testWireMessages" => test_wire_messages as *mut std::ffi::c_void,
+        "platformConfigure" => platform_configure as *mut std::ffi::c_void,
+        "coreTestCompare" => core_test_compare as *mut std::ffi::c_void,
         _ => return None,
     })
 }

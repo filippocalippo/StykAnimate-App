@@ -237,6 +237,8 @@ fn run_video(video: &Video, document: &Value, name: &str, destination: &Path, se
     };
     let mut context = crate::export::JobContext::new(ticks as f64, fps, name);
     context.audio_clips = clips;
+    // What the encoder offers decides what is planned (a phone's codecs and limits; the desktop's FFmpeg as probed).
+    context.offer = Some(service.capabilities());
     let job = crate::export::plan_video(&fields, &context).map_err(|error| format!("{error}"))?;
     let request = job.encode.clone();
     let settings = styk_export::Settings::new(width, height, styk_export::Smoothing::parse("edges").unwrap_or_else(|| styk_export::Smoothing::parse("none").expect("a smoothing")), styk_export::settings::MAX_PIXELS)?;

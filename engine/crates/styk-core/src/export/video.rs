@@ -52,7 +52,8 @@ pub struct JobContext {
     /// What the video service offers (`VideoService::capabilities`). `None`: today's desktop checks alone, for the bundled
     /// FFmpeg (what the recorded jobs hold the plan to). With it, the plan offers only what the encoder can make and
     /// refuses the rest with its reasons (`video_limits::check_offered`): a phone's encoders, or the desktop's FFmpeg as
-    /// it was probed.
+    /// it was probed. An offer that lists no codec (a service that cannot be asked, an encoder that is missing) says nothing
+    /// about them: the plan is today's, and the service refuses at its start with its reason, as today.
     pub offer: Option<Capabilities>,
 }
 
@@ -255,7 +256,7 @@ pub fn plan_video(fields: &VideoFields, context: &JobContext) -> Result<VideoJob
         bitrate: rate_bitrate,
         audio: include_audio,
     };
-    let (encode, (encoded_width, encoded_height, edge)) = match &context.offer {
+    let (encode, (encoded_width, encoded_height, edge)) = match context.offer.as_ref().filter(|offer| !offer.codecs.is_empty()) {
         None => {
             check_native(&raw, context.max_pixels).map_err(|e| video_error(Stage::Native, e))?;
             let encode = VideoRequest::from(check_service(&raw).map_err(|e| video_error(Stage::Service, e))?);
@@ -440,6 +441,12 @@ mod tests {
         let mut context = on_phone();
         context.offer.as_mut().unwrap().available = false;
         assert_eq!(plan_video(&fields(), &context).unwrap_err().id, "This native video encoder is unavailable.");
+    }
+
+    #[test]
+    fn an_offer_that_lists_no_codec_leaves_the_plan_as_today() {
+        let silent = JobContext { offer: Some(Capabilities { available: false, reason: Some("No encoder.".into()), ..Capabilities::default() }), ..JobContext::new(48.0, 24.0, "x") };
+        assert_eq!(plan_video(&fields(), &silent), plan_video(&fields(), &JobContext::new(48.0, 24.0, "x")));
     }
 
     #[test]

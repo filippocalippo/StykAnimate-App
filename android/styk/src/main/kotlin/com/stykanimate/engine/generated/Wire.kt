@@ -8,7 +8,7 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = 1095010800320361620L
+    const val SCHEMA_HASH: Long = -1362502172384075732L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
     const val SECTION_COUNT = 21

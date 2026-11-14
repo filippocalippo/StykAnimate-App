@@ -37,11 +37,13 @@ internal object NativeBridge {
     @JvmStatic external fun stageTrim(stage: Long)
     @JvmStatic external fun stageTestLoseDevice(stage: Long)
     @JvmStatic external fun stageTestPanic(stage: Long)
+    @JvmStatic external fun stageTestRefuse(stage: Long, backend: Int)
+    @JvmStatic external fun stageTestSingleSample(stage: Long, single: Boolean)
     @JvmStatic external fun stageCompare(stage: Long, argb: IntArray, width: Int, height: Int, dump: String?): DoubleArray
     @JvmStatic external fun stageRelease(stage: Long)
 
     // The application core (StykCore).
-    @JvmStatic external fun coreStart(dataDir: String, platform: Int, backends: IntArray, language: String, listener: NativeCoreListener?): Long
+    @JvmStatic external fun coreStart(dataDir: String, platform: Int, backends: IntArray, language: String, listener: NativeCoreListener?, documents: Any?): Long
     @JvmStatic external fun coreStage(core: Long): Long
     @JvmStatic external fun coreSend(core: Long, batch: ByteBuffer, length: Int)
     @JvmStatic external fun coreMotion(core: Long, samples: ByteBuffer, count: Int)
@@ -54,6 +56,8 @@ internal object NativeBridge {
     @JvmStatic external fun coreTestAttach(core: Long, width: Int, height: Int)
     @JvmStatic external fun testWireSections(): Array<ByteArray>
     @JvmStatic external fun testWireMessages(batch: ByteBuffer, length: Int): Int
+    @JvmStatic external fun platformConfigure(densityDpi: Int, locale: String)
+    @JvmStatic external fun coreTestCompare(core: Long, argb: IntArray, width: Int, height: Int, dump: String?): DoubleArray
 }
 
 /** Called by the render thread with what happens to a stage (see [StageEvent]). */

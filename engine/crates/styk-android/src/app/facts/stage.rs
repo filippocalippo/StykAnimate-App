@@ -16,5 +16,10 @@ pub fn encode(writer: &mut Writer, sources: &Sources) {
         .u32("canvas_width", canvas[0])
         .u32("canvas_height", canvas[1])
         .bool("ready", stage.as_ref().is_some_and(|stage| stage.ready()))
+        .u8("workspace", match host.core.dock().workspace() {
+            styk_core::layout::Workspace::Animate => 0,
+            styk_core::layout::Workspace::Draw => 1,
+            styk_core::layout::Workspace::Rig => 2,
+        })
         .done();
 }

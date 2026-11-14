@@ -39,10 +39,11 @@ fun fixture(name: String, threads: Int = StykDocument.DEFAULT_THREADS): StykDocu
     StykDocument.open(asset("fixtures/$name"), name.substringAfterLast('.'), name.substringBeforeLast('.'), threads)
 
 /** The test host, its stage drawing with `backends` (all three, in order, when null). */
-fun launch(backends: List<Backend>? = null): ActivityScenario<ShellActivity> {
+fun launch(backends: List<Backend>? = null, refuse: Backend? = null): ActivityScenario<ShellActivity> {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val intent = Intent(context, ShellActivity::class.java)
     if (backends != null) intent.putExtra(ShellActivity.EXTRA_BACKENDS, backends.map { it.name }.toTypedArray())
+    if (refuse != null) intent.putExtra(ShellActivity.EXTRA_REFUSE_BACKEND, refuse.name)
     return ActivityScenario.launch(intent)
 }
 

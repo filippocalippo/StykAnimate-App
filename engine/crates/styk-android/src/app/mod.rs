@@ -11,6 +11,8 @@ pub mod incoming;
 pub mod painter;
 pub mod state;
 pub mod testing;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

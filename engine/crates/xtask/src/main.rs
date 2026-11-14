@@ -15,6 +15,7 @@
 //! It depends on `std` alone, so it builds in seconds.
 
 mod android;
+mod android_icons;
 mod css;
 mod design;
 mod expr;

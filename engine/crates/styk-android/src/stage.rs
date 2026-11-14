@@ -75,7 +75,7 @@ impl Backend {
     /// The order a stage tries when the host does not choose: Vulkan, GLES, the CPU.
     pub const AUTO: [Backend; 3] = [Backend::Vulkan, Backend::Gles, Backend::Cpu];
 
-    fn wgpu_backends(self) -> wgpu::Backends {
+    pub(crate) fn wgpu_backends(self) -> wgpu::Backends {
         match self {
             Backend::Vulkan => wgpu::Backends::VULKAN,
             Backend::Gles => wgpu::Backends::GL,
@@ -105,6 +105,14 @@ pub struct Gpu<'a> {
 /// Wakes a stage's render thread from any thread: the painter's next [`Painter::turn`] runs soon. Wakes before that turn
 /// are one.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// The tests that count the windows, surfaces and devices of the whole process take this, one at a time: the stage's
+/// tests and the application core's, whose thread is a stage too.
+#[cfg(test)]
+pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// What a stage draws. It lives on the render thread and is called there only, so it need not be able to cross threads
 /// (the application core's host cannot): [`Stage::start_with`] makes it there.
@@ -264,6 +272,8 @@ enum Command<P> {
     LoseDevice,
     Trim,
     Fail(String),
+    /// A test's: this backend fails to open from now on, as a driver that refuses would.
+    Refuse(Backend),
     Stop,
 }
 
@@ -359,6 +369,12 @@ impl<P: Painter> Stage<P> {
     /// Panics on the render thread (the tests of what a panic does).
     pub fn fail_for_test(&self, message: &str) -> Result<(), Failure> {
         self.send(Command::Fail(message.to_string()))
+    }
+
+    /// Makes `backend` fail to open from now on, as a driver that refuses it would (the tests of falling through to the next
+    /// backend). Sent before a window is attached, the stage's first open meets it.
+    pub fn refuse_for_test(&self, backend: Backend) -> Result<(), Failure> {
+        self.send(Command::Refuse(backend))
     }
 
     pub fn status(&self) -> Status {
@@ -608,6 +624,8 @@ struct RenderThread<P: Painter> {
     losses: VecDeque<Instant>,
     /// A `Wake` is in the channel.
     pending: Arc<AtomicBool>,
+    /// Backends a test made fail to open (`Stage::refuse_for_test`).
+    refused: Vec<Backend>,
 }
 
 fn run<P: Painter>(make: impl FnOnce() -> P, backends: Vec<Backend>, commands: Receiver<Command<P>>, shared: Arc<Shared>, wake: Wake, pending: Arc<AtomicBool>) {
@@ -618,7 +636,7 @@ fn run<P: Painter>(make: impl FnOnce() -> P, backends: Vec<Backend>, commands: R
             return;
         }
     };
-    let mut thread = RenderThread { shared: shared.clone(), backends, unusable: Vec::new(), painter, gpu: None, window: None, cpu: false, size: [1, 1], dirty: false, waiting: false, failed: false, losses: VecDeque::new(), pending };
+    let mut thread = RenderThread { shared: shared.clone(), backends, unusable: Vec::new(), painter, gpu: None, window: None, cpu: false, size: [1, 1], dirty: false, waiting: false, failed: false, losses: VecDeque::new(), pending, refused: Vec::new() };
     let result = failure::catch(|| {
         thread.painter.started(wake);
         thread.serve(&commands);
@@ -759,6 +777,7 @@ impl<P: Painter> RenderThread<P> {
                 }
             }
             Command::Fail(message) => panic!("{message}"),
+            Command::Refuse(backend) => self.refused.push(backend),
             Command::Stop => return false,
         }
         true
@@ -799,7 +818,8 @@ impl<P: Painter> RenderThread<P> {
                 return;
             }
             let window = self.window.as_ref().map(|held| held.window.as_ref()).expect("attached");
-            match GpuState::open(backend, window, self.size) {
+            let opened = if self.refused.contains(&backend) { Err("a test made it fail to open".to_string()) } else { GpuState::open(backend, window, self.size) };
+            match opened {
                 Ok(gpu) => {
                     self.painter.gpu_ready(&gpu.gpu());
                     let adapter = gpu.adapter_name.clone();

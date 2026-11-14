@@ -685,39 +685,10 @@ fn publish(shared: &Shared, spare: &mut Vec<RenderedFrame>, ticket: Ticket, pict
     (shared.wake)();
 }
 
-fn paint(
-    renderer: &mut Renderer,
-    pictures: &mut pictures::Pictures,
-    ready: &WorkerFrame,
-    ticket: &Ticket,
-    limits: PaintLimits,
-    shared: &Arc<Shared>,
-    clock: &dyn Clock,
-    phases: &mut [f32; 4],
-    matrix: &mut [f64; 6],
-) -> Result<(RenderedFrame, Arc<AtomicBool>), PaintError> {
-    let mut lap = { let mut at = clock.now(); move |phase: &mut f32| { let now = clock.now(); *phase = now.saturating_sub(at).as_secs_f32() * 1000.0; at = now; } };
-    #[cfg(feature = "devtools")]
-    let _trace = styk_trace::span!("stage.paint");
-    let input = &ticket.key.view;
+/// How a stage frame is seen at its presentation: the view (the canvas through the camera, zoomed, panned, turned) and the
+/// turn alone, which a renderer applies to what is drawn in screen space. The GPU painter and the CPU picture use it alike.
+pub(super) fn frame_view(input: &super::Presentation, ready: &WorkerFrame) -> (ViewParams, Option<[f64; 6]>) {
     let scene = &ready.key.inputs.scene;
-    let bytes = u64::from(input.size[0]) * u64::from(input.size[1]) * 4;
-    let required = bytes.saturating_mul(3);
-    if required > limits.output_bytes {
-        return Err(PaintError::Budget {
-            required,
-            limit: limits.output_bytes,
-        });
-    }
-    if input
-        .size
-        .iter()
-        .any(|&x| x > renderer.device().limits().max_texture_dimension_2d)
-    {
-        return Err(PaintError::Device(
-            "stage size exceeds the device texture limit".into(),
-        ));
-    }
     let doc = &ready.generation.prepared.doc;
     let camera = ready.frame.camera.as_ref().filter(|_| scene.camera);
     let upright = styk_eval::view::camera_matrix(doc, camera, input.zoom, input.pan);
@@ -745,6 +716,42 @@ fn paint(
         camera_view: camera.is_some(),
         camera_limit: styk_render::CAMERA_PREVIEW_LIMIT,
     };
+    (view, orient)
+}
+
+fn paint(
+    renderer: &mut Renderer,
+    pictures: &mut pictures::Pictures,
+    ready: &WorkerFrame,
+    ticket: &Ticket,
+    limits: PaintLimits,
+    shared: &Arc<Shared>,
+    clock: &dyn Clock,
+    phases: &mut [f32; 4],
+    matrix: &mut [f64; 6],
+) -> Result<(RenderedFrame, Arc<AtomicBool>), PaintError> {
+    let mut lap = { let mut at = clock.now(); move |phase: &mut f32| { let now = clock.now(); *phase = now.saturating_sub(at).as_secs_f32() * 1000.0; at = now; } };
+    #[cfg(feature = "devtools")]
+    let _trace = styk_trace::span!("stage.paint");
+    let input = &ticket.key.view;
+    let bytes = u64::from(input.size[0]) * u64::from(input.size[1]) * 4;
+    let required = bytes.saturating_mul(3);
+    if required > limits.output_bytes {
+        return Err(PaintError::Budget {
+            required,
+            limit: limits.output_bytes,
+        });
+    }
+    if input
+        .size
+        .iter()
+        .any(|&x| x > renderer.device().limits().max_texture_dimension_2d)
+    {
+        return Err(PaintError::Device(
+            "stage size exceeds the device texture limit".into(),
+        ));
+    }
+    let (view, orient) = frame_view(input, ready);
     *matrix = view.matrix;
     renderer.set_orientation(orient);
     renderer.set_multisampled(input.samples == 4);

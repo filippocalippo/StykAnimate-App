@@ -2,7 +2,7 @@
  * The Android build and its tests (docs/ANDROID.md):
  *
  *   node scripts/android.mjs engine [--abi arm64-v8a,x86_64]   libstyk_android.so for each ABI (npm run android:engine)
- *   node scripts/android.mjs build [--skip-engine]             the library, the binding for this computer's JVM, then the Gradle project:
+ *   node scripts/android.mjs build [--abi ABI,…] [--skip-engine] the library (both ABIs, or those named), the binding for this computer's JVM, then the Gradle project:
  *                                                               the debug library and test host, the instrumented tests' package and the
  *                                                               JVM tests, which call the binding (npm run android:build)
  *   node scripts/android.mjs test [--serial ID] [--repeat N] [--keep] [--gpu MODE] [--skip-build | --skip-engine] [--tests CLASS]
@@ -527,9 +527,11 @@ async function main(command) {
 if (command === 'engine') {
   buildEngine(chosenAbis());
 } else if (command === 'build') {
-  if (!process.argv.includes('--skip-engine')) buildEngine(chosenAbis());
+  const abis = chosenAbis();
+  if (!process.argv.includes('--skip-engine')) buildEngine(abis);
   buildJvmLibrary();
-  gradle(['--console=plain', ':styk:assembleDebug', ':shell:assembleDebug', ':shell:assembleDebugAndroidTest', 'testDebugUnitTest']);
+  // Gradle packages, and checks for, the ABIs asked for: one phone's (--abi arm64-v8a) is a whole build.
+  gradle(['--console=plain', `-Pstyk.abis=${abis.join(',')}`, ':styk:assembleDebug', ':shell:assembleDebug', ':shell:assembleDebugAndroidTest', 'testDebugUnitTest']);
   for (const apk of ['shell/build/outputs/apk/debug/shell-debug.apk', 'styk/build/outputs/aar/styk-debug.aar']) {
     const file = path.join(androidDir, apk);
     if (existsSync(file)) console.log(`android: ${apk}: ${mib(statSync(file).size)}`);
