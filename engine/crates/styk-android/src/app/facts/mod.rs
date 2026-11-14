@@ -16,6 +16,7 @@ mod playhead;
 mod registry;
 mod selection;
 mod stage;
+mod strip;
 mod timeline;
 
 pub use jobs::EXPORT as EXPORT_JOB;
@@ -48,6 +49,7 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("jobs", jobs::encode),
     ("stage", stage::encode),
     ("editor", editor::encode),
+    ("strip", strip::encode),
 ];
 
 /// One section as published: its revision (it changes when its bytes do) and its bytes.

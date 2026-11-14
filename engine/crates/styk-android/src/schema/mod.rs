@@ -31,6 +31,7 @@
 //! | 10    | `lifecycle`  | —          | the app in the background, memory pressure                   |
 //! | 11–19 | reserved     |            | Draw 11, Build 12, Export 13, Import 14, Home 15, Settings 16, Text 17, Sound 18, Effects 19 |
 //! | 20    | `editor`     | `editor`   | the editor's chrome: Undo and Redo, the gesture label, the frame box |
+//! | 21    | `strip`      | `strip`    | the frames strip's cards in the timeline window's frames     |
 //!
 //! **Layout.** A record is its fields one after the other, little-endian, unaligned, with no padding; a string is its UTF-8
 //! bytes elsewhere in the same buffer, a list its records one after the other there, each a `u32` offset and a `u32` count
@@ -48,6 +49,7 @@ pub mod playhead;
 pub mod registry;
 pub mod selection;
 pub mod stage;
+pub mod strip;
 pub mod timeline;
 
 /// Every part, by block.
@@ -64,6 +66,7 @@ pub const PARTS: &[&Part] = &[
     &stage::PART,
     &lifecycle::PART,
     &editor::PART,
+    &strip::PART,
 ];
 
 /// A field's type.
