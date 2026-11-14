@@ -100,7 +100,7 @@ src/builder-appearance.mjs	engine	styk-edit	partial	Rust: pasting runs updateBui
 src/builder-construction.mjs	engine	styk-eval::picking	partial	Rust: native gesture-local ConstructionIndex, segment picking and exact snap priority/latch; app query preparation, actual-shown order and overlay still JS
 src/builder-context-menu.mjs	ui	-	stays	
 src/builder-duplicate-preview.mjs	ui	-	stays	
-src/builder-fill.mjs	engine	styk-eval::picking	js	handles, picking, snapping geometry (drawn by the JS overlay)
+src/builder-fill.mjs	engine	styk-edit::fill	verified	the app runs styk_edit::fill (closed shapes, the bucket's shape, picking a fill) through src/engine/engine-build.mjs, equal to the JavaScript on 44 recorded outlines; this module draws the shape's highlight
 src/builder-mode.mjs	ui	-	stays	
 src/builder-outliner.mjs	ui	-	stays	
 src/builder-session.mjs	engine	styk-edit	js	
@@ -447,11 +447,11 @@ src/rig-angle-path.mjs	engine	styk-eval::rig	partial	Rust: angle path sampling (
 src/rig-constraints.mjs	engine	styk-eval::rig	partial	Rust: plan and evaluation (styk_eval::rig); the plan's validation with its refusals (styk-edit/src/rig_behavior.rs); authoring helpers still JS
 src/rig-control-details.mjs	engine	styk-eval::rig	js	IK, constraints, spatial rigs and meshes
 src/rig-controls.mjs	ui	-	stays	
-src/rig-examples-3d.mjs	engine	styk-edit	js	
-src/rig-examples.mjs	engine	styk-edit	js	
-src/rig-mechanism-examples.mjs	engine	styk-edit	js	
+src/rig-examples-3d.mjs	engine	styk-edit::rig_examples	removed	Deleted: the construction kit and the six connector constructions are styk_edit::rig_examples (kit.rs, connectors.rs), byte-equal on recorded documents; tests author figures with a copy of the kit in tests/helpers/construction.mjs (8457 bytes)
+src/rig-examples.mjs	engine	styk-edit::rig_examples	removed	Deleted: the example documents and the constraint rigs are styk_edit::rig_examples (mod.rs, constraints.rs); the app and the tests call them through src/engine/engine-build.mjs (5292 bytes)
+src/rig-mechanism-examples.mjs	engine	styk-edit::rig_examples	removed	Deleted: styk_edit::rig_examples mechanisms.rs; the test controls it returned beside each document are a table in tests/helpers/example-controls.mjs (10349 bytes)
 src/rig-pose-choices.mjs	engine	styk-eval::spatial	partial	Rust: hidden pose choices in evaluation and ordinary choice/group/preset editing; 24 recorded spatial-origin visibility/preset/mixed tapes/2724 steps including joins; origin instances admitted with a joint, several figures or IK limbs; additional spatial/native-projection cases and panel validation/adoption remain guarded
-src/rig-solids.mjs	engine	styk-edit	js	
+src/rig-solids.mjs	engine	styk-edit::rig_examples	removed	Deleted: styk_edit::rig_examples solids.rs (3743 bytes)
 src/rig-spatial.mjs	engine	styk-eval::spatial	partial	Rust: spatial joints, quaternion frames, 3D pose tweens, quaternionPose (rig.rs, styk_eval::spatial); validateSpatial (styk-edit/src/rig_behavior.rs); authoring still JS
 src/rig-test-ui.mjs	ui	-	stays	
 src/rig-weighted.mjs	engine	styk-eval::rig	partial	Rust: weighted joints and bindings (styk_eval::rig); validateWeightedJoint (styk-edit/src/rig_behavior.rs); authoring still JS

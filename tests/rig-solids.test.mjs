@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newOwnedEditor} from './support/owned-editor.mjs';
-import {rigExampleDocument} from '../src/rig-examples.mjs';
-import {SOLID_RIG_EXAMPLES} from '../src/rig-solids.mjs';
+import {rigExampleDocument,rigExamples} from '../src/engine/engine-build.mjs';
 import {geometryOfDocument} from './support/engine-geometry.mjs';
 import {validateScene} from '../src/pivot/model.mjs';
 import {buildContainerV2,decodeDocument} from './support/native-files.mjs';
@@ -18,7 +17,7 @@ function closed(g){
 }
 const editorFor=(id='solid-box-3d',options={})=>{const e=newOwnedEditor({demo:false,...options});e.load(rigExampleDocument(id));e.select(1,0);return e;};
 const change=(e,key,value)=>{e.select(e.selectedUid,e.figure.segments.findIndex(s=>s.name===({turn:'Turn',tilt:'Depth',height:'Height'}[key])));return e.updateSegment(key==='turn'?{angle_rad:value*Math.PI/180}:{length:value});};
-for(const r of SOLID_RIG_EXAMPLES){
+for(const r of rigExamples().filter(r=>r.id.startsWith('solid-'))){
   test(`${r.name}: opaque closed coverage over full turns, depth collapse and height extremes`,()=>{
     const d=rigExampleDocument(r.id),fig=d.figure_types[0],o=d.keyframes[0].objects[0],c=Object.fromEntries([['turn','Turn'],['tilt','Depth'],['height','Height']].map(([key,name])=>[key,fig.segments.find(s=>s.name===name).segment_id]));
     validateScene(d);o.len_flag=1;o.lengths=fig.segments.map(s=>s.length);

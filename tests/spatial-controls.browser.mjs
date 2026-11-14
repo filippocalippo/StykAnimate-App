@@ -11,7 +11,7 @@ try{
  await page.evaluate(async document=>{
   const s=window.styk;for(const d of window.document.querySelectorAll('dialog[open]'))d.close();
   if(!document){
-   const{construction}=await import('/src/rig-examples-3d.mjs'),{createObject,createFrame,emptyDocument}=await import('/src/demo.mjs');
+   const{construction}=await import('/tests/helpers/construction.mjs'),{createObject,createFrame,emptyDocument}=await import('/src/demo.mjs');
    const q=construction();q.add(0,0,0,'Figure rotation');
    const bone=(parent,origin,tip,name)=>{const turn=q.add(0,0,0,'Turn'),pitch=q.add(0,0,0,'Tilt'),v=tip.map((n,i)=>n-origin[i]);return q.add(parent,Math.hypot(...v),Math.atan2(v[1],v[0]),name,{control:true,width:18,rig:{spatial:{parent,origin,tip,turn,pitch}}});};
    const a=bone(0,[0,0,0],[0,100,0],'Upper arm'),b=bone(a,[0,100,0],[0,180,0],'Forearm'),f={figure_type_id:1,segments:q.segments,polyfills:[],image_assets:[],text_assets:[]};

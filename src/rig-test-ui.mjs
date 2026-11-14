@@ -5,7 +5,7 @@ import {t as interfaceText} from './localization.mjs';
 
 import {Editor} from './editor.mjs';
 import {installEngineOwner} from './engine/engine-owner.mjs';
-import {RIG_EXAMPLES, rigExampleDocument} from './rig-examples.mjs';
+import {rigExamples, rigExampleDocument} from './engine/engine-build.mjs';
 import {icon} from './icons.mjs';
 import {engineDocumentPicture, placement} from './engine/engine-pictures.mjs';
 const exampleNameKeys = Object.freeze({
@@ -39,7 +39,7 @@ export function openRigTest(host,document,{back,galleryPreview=false}={}) {
   const figure=test.report.figure_types[0],object=test.evaluatedFrame.objects[0],
     selected=host.editor.figure?.segments[host.editor.selectedJoint]?.segment_id,
     control=(galleryPreview?figure._styk?.rigExample?.control:figure.segments.find(s=>s.segment_id===selected)?.segment_id)??figure.segments.find(s=>s.aux_code!==1)?.segment_id??figure.segments[0].segment_id;
-  const example=galleryPreview&&RIG_EXAMPLES.some(r=>r.id===figure._styk?.rigExample?.id);
+  const example=galleryPreview&&rigExamples().some(r=>r.id===figure._styk?.rigExample?.id);
   test.select(object.unique_id,figure.segments.findIndex(s=>s.segment_id===control));
   host.showDialog(example ? interfaceText(exampleNameKeys[figure._styk.rigExample.id]) : figure.name,`<canvas id="rig-test-canvas" class="rig-test-canvas" aria-label="Interactive rig test canvas" title="Drag to rotate. Ctrl-drag a control to stretch." data-i18n-aria-label="rigTestUi.interactiveRigTestCanvas" data-i18n-title="rigTestUi.dragToRotateCtrlDragAControlTo"></canvas>
     <div class="rig-test-toolbar"><label class="rig-select rig-test-joints">${messageHTML("rigTestUi.joint", {})}<select id="rig-test-joint" class="inline-select" aria-label="Test joint" data-i18n-aria-label="rigTestUi.testJoint">${figure.segments.filter(s=>s.aux_code!==1||s.segment_id===control).map(s=>`<option value="${s.segment_id}" ${s.name?'':messageAttributes('builderSurfaceUi.jointNumber',{id:s.segment_id})}>${esc(s.name||interfaceText('builderSurfaceUi.jointNumber',{id:s.segment_id}))}</option>`).join('')}</select></label>
@@ -110,7 +110,7 @@ export function openRigTest(host,document,{back,galleryPreview=false}={}) {
   return {editor:test,dispose};
 }
 export function openRigExamples(host) {
-  disposeTest?.();host.finish?.();host.showDialog(interfaceText("rigTestUi.rigExamples"),`<p id="rig-example-status" class="property-note" role="status" hidden></p><div class="rig-example-list">${RIG_EXAMPLES.map(r=>`<article class="rig-example-item"><button class="rig-example-preview" data-rig-preview="${r.id}" aria-label="Try ${esc(r.name)}" ${messageAttributes("rigTestUi.try", {name: {messageKey: exampleNameKeys[r.id]}}, "aria-label")}><canvas width="400" height="280" data-rig-thumbnail="${r.id}"></canvas></button><div class="rig-example-actions"><strong>${messageHTML(exampleNameKeys[r.id])}</strong><button class="button" data-rig-insert="${r.id}" aria-label="Add ${esc(r.name)} to Animate" ${messageAttributes("rigTestUi.addToAnimate2", {name: {messageKey: exampleNameKeys[r.id]}}, "aria-label")}>${icon('plus')}${messageHTML("rigTestUi.add", {})}</button></div></article>`).join('')}</div>`, {titleKey: 'rigTestUi.rigExamples'});
+  disposeTest?.();host.finish?.();host.showDialog(interfaceText("rigTestUi.rigExamples"),`<p id="rig-example-status" class="property-note" role="status" hidden></p><div class="rig-example-list">${rigExamples().map(r=>`<article class="rig-example-item"><button class="rig-example-preview" data-rig-preview="${r.id}" aria-label="Try ${esc(r.name)}" ${messageAttributes("rigTestUi.try", {name: {messageKey: exampleNameKeys[r.id]}}, "aria-label")}><canvas width="400" height="280" data-rig-thumbnail="${r.id}"></canvas></button><div class="rig-example-actions"><strong>${messageHTML(exampleNameKeys[r.id])}</strong><button class="button" data-rig-insert="${r.id}" aria-label="Add ${esc(r.name)} to Animate" ${messageAttributes("rigTestUi.addToAnimate2", {name: {messageKey: exampleNameKeys[r.id]}}, "aria-label")}>${icon('plus')}${messageHTML("rigTestUi.add", {})}</button></div></article>`).join('')}</div>`, {titleKey: 'rigTestUi.rigExamples'});
   const root=window.document.getElementById('dialog-content'),dialog=root.closest('dialog'),events=new AbortController(),on={signal:events.signal},queue=[];
   let scheduled=0,disposed=false;
   async function paint(){scheduled=0;if(disposed)return;const canvas=queue.shift();if(!canvas)return;

@@ -393,18 +393,11 @@ impl Host {
     /// reach (its permission was withdrawn), is refused with today's message ("… was moved or deleted."), and stays
     /// listed: the person removes it.
     pub fn open_listed(&mut self, id: &str) {
-        // One that is open already: its tab comes to the front, it is not opened a second time.
+        // One that is open already comes to the front instead of opening a second time (after the check that its file is
+        // still there, which says so as today's list does).
         let open = self.library.as_ref().and_then(|lane| lane.latest().library.projects.iter().find(|project| project.id == id)).and_then(|project| {
             self.core.documents.tabs().iter().find(|document| document.target().is_some_and(|target| styk_core::shell::library::same_path(&target.key(), &project.path))).map(|document| document.id())
         });
-        if let Some(open) = open {
-            self.send(Command::Activate(open));
-            // A project coming to front ends Home (today's Home), also the one that was in front behind it.
-            if self.shell.home() {
-                self.shell_event(shell::Event::Home);
-            }
-            return;
-        }
         let Some(lane) = &self.library else { return };
         let snapshot = lane.latest();
         let Some(project) = snapshot.library.projects.iter().find(|project| project.id == id) else {
@@ -417,7 +410,17 @@ impl Host {
             self.gone(&name);
             return;
         }
-        self.open(project.target());
+        let target = project.target();
+        match open {
+            Some(open) => {
+                self.send(Command::Activate(open));
+                // A project coming to front ends Home (today's Home), also the one that was in front behind it.
+                if self.shell.home() {
+                    self.shell_event(shell::Event::Home);
+                }
+            }
+            None => self.open(target),
+        }
     }
 
     /// Says that `name` was moved or deleted (or may no longer be reached), as today's project list does.

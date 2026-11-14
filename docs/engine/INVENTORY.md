@@ -13,14 +13,14 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `styk-doc` | 2 | 20 KiB | 1 | 1 | 0 | 0 | 0 | 0 % | 14 % | 0 % |
 | `styk-drawing` | 36 | 167 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 22 % | 4 % |
-| `styk-edit` | 95 | 603 KiB | 22 | 11 | 2 | 4 | 56 | 67 % | 9 % | 62 % |
+| `styk-edit` | 96 | 604 KiB | 18 | 11 | 2 | 5 | 60 | 72 % | 9 % | 67 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 314 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
+| `styk-eval` | 79 | 311 KiB | 9 | 32 | 2 | 2 | 34 | 31 % | 57 % | 18 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
 | `styk-formats` | 45 | 592 KiB | 10 | 7 | 1 | 22 | 5 | 81 % | 9 % | 8 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
 | `styk-sticknodes` | 9 | 100 KiB | 0 | 0 | 0 | 1 | 8 | 100 % | 0 % | 95 % |
-| **Total** | 358 | 1984 KiB | 72 | 61 | 13 | 29 | 183 | 59 % | 18 % | 32 % |
+| **Total** | 358 | 1981 KiB | 67 | 61 | 13 | 30 | 187 | 61 % | 18 % | 33 % |
 
 ## Engine modules
 
@@ -149,10 +149,6 @@ Engine logic: ported to Rust.
 | `src/pose-sequence-storage.mjs` | `styk-edit` | removed | packed pose channels for a save and expanded them on load; both are styk-edit (export::pose_sequences, load::frames) |
 | `src/project-tabs.mjs` | `styk-edit` | js |  |
 | `src/range-figure-operations.mjs` | `styk-edit` | removed | deleted: only the editor's range command bodies used it; the session plans figure operations (styk-edit range_plan.rs) (34665 bytes) |
-| `src/rig-examples-3d.mjs` | `styk-edit` | js |  |
-| `src/rig-examples.mjs` | `styk-edit` | js |  |
-| `src/rig-mechanism-examples.mjs` | `styk-edit` | js |  |
-| `src/rig-solids.mjs` | `styk-edit` | js |  |
 | `src/shared-clipboard.mjs` | `styk-edit` | js |  |
 | `src/startup-blue-data.mjs` | `styk-edit` | js |  |
 | `src/startup-document.mjs` | `styk-edit` | js |  |
@@ -160,7 +156,12 @@ Engine logic: ported to Rust.
 | `src/text-authoring.mjs` | `styk-edit` | js |  |
 | `src/text-font-compat.mjs` | `styk-edit` | js |  |
 | `src/topology-history.mjs` | `styk-edit` | removed | Deleted with the editor command bodies: the session records topology entries (styk-edit/src/topology.rs) |
+| `src/builder-fill.mjs` | `styk-edit::fill` | verified | the app runs styk_edit::fill (closed shapes, the bucket's shape, picking a fill) through src/engine/engine-build.mjs, equal to the JavaScript on 44 recorded outlines; this module draws the shape's highlight |
 | `src/sticknodes/validation.mjs` | `styk-edit::load` | ported | Rust: validateSticknodesShape and validateSticknodesObject (styk-edit load/object.rs); pivot/model.mjs still calls the JavaScript |
+| `src/rig-examples-3d.mjs` | `styk-edit::rig_examples` | removed | Deleted: the construction kit and the six connector constructions are styk_edit::rig_examples (kit.rs, connectors.rs), byte-equal on recorded documents; tests author figures with a copy of the kit in tests/helpers/construction.mjs (8457 bytes) |
+| `src/rig-examples.mjs` | `styk-edit::rig_examples` | removed | Deleted: the example documents and the constraint rigs are styk_edit::rig_examples (mod.rs, constraints.rs); the app and the tests call them through src/engine/engine-build.mjs (5292 bytes) |
+| `src/rig-mechanism-examples.mjs` | `styk-edit::rig_examples` | removed | Deleted: styk_edit::rig_examples mechanisms.rs; the test controls it returned beside each document are a table in tests/helpers/example-controls.mjs (10349 bytes) |
+| `src/rig-solids.mjs` | `styk-edit::rig_examples` | removed | Deleted: styk_edit::rig_examples solids.rs (3743 bytes) |
 | `src/playback-bitmap-pool.mjs` | `styk-engine::playback` | removed | deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame |
 | `src/playback-budget.mjs` | `styk-engine::playback` | js | scheduling, budgets |
 | `src/playback-cadence.mjs` | `styk-engine::playback` | js | scheduling, budgets |
@@ -228,7 +229,6 @@ Engine logic: ported to Rust.
 | `src/animation-origin.mjs` | `styk-eval::origin` | partial | Rust: layout origins, offsets, corrected roots, in-between tweens, the rotation figure_angle uses (styk_eval::origin); evaluated records and scalar property previews byte-exact; most origin editing still JS |
 | `src/layer-parallax.mjs` | `styk-eval::parallax` | partial | Rust: per-slot offsets against camera travel (styk_eval::parallax); validation still JS |
 | `src/builder-construction.mjs` | `styk-eval::picking` | partial | Rust: native gesture-local ConstructionIndex, segment picking and exact snap priority/latch; app query preparation, actual-shown order and overlay still JS |
-| `src/builder-fill.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/camera-overlay.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/canvas-interactions.mjs` | `styk-eval::picking` | partial | Rust: handle/body/closest-joint picking, origin and explicit measured-bounds marquee predicates; borrowed painter order matches 201792 queries; bounds/resource readiness and app query/gesture stream still JS |
 | `src/polygon-preview.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |

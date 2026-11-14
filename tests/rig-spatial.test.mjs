@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {construction} from '../src/rig-examples-3d.mjs';
+import {construction} from './helpers/construction.mjs';
 import {createObject,createFrame,emptyDocument} from '../src/demo.mjs';
 import {rigConstraintPlan,remapRigReferences} from '../src/rig-constraints.mjs';
 import {newOwnedEditor} from './support/owned-editor.mjs';

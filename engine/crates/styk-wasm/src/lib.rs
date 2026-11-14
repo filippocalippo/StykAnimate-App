@@ -8,6 +8,7 @@
 //! - [`stage::Stage`]: the GPU surface of one canvas, and the other views its device draws
 //!   (`views`: the camera monitor, frame thumbnails). Interface thread only.
 //! - [`open::OpenedDocument`]: a document opened on the engine's workers, read back in bounded pieces.
+//! - [`build`]: Build Figure's helpers that need no document: the rig examples' documents and the fill's shapes.
 //! - [`edit::EditSession`]: the editor's calls run on the open document, which the engine publishes as it
 //!   changes. Interface thread only.
 //! - [`document_export::export_document`]: the document of a Pivot or figure export, made on a worker that joined the engine.
@@ -21,6 +22,7 @@
 
 pub mod document_export;
 pub mod edit;
+pub mod build;
 pub mod engine;
 pub mod export;
 mod gpu;

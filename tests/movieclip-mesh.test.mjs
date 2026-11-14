@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {validateMovieclipMeshes} from '../src/movieclip-mesh.mjs';
 import {movieclipFigure} from '../src/movieclips.mjs';
-import {construction} from '../src/rig-examples-3d.mjs';
+import {construction} from './helpers/construction.mjs';
 import {emptyDocument,createObject,createFrame} from '../src/demo.mjs';
 import {validateScene} from '../src/pivot/model.mjs';
 import {ownedEditorSync} from './support/owned-editor.mjs';

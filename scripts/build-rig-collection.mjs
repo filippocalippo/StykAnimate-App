@@ -1,7 +1,11 @@
 import {mkdir,writeFile} from 'node:fs/promises';
-import {RIG_EXAMPLES,rigExampleDocument} from '../src/rig-examples.mjs';
+import {loadEngine} from '../src/engine/engine.mjs';
+import {rigExamples,rigExampleDocument} from '../src/engine/engine-build.mjs';
 import {buildContainerV2} from '../tests/support/native-files.mjs';
 import {validateScene} from '../src/pivot/model.mjs';
+// The engine builds the examples (styk_edit::rig_examples).
+await loadEngine({workers:0});
+const RIG_EXAMPLES=rigExamples();
 const directory='artifacts/connector-3d-rigs';await mkdir(directory,{recursive:true});
 for(const example of RIG_EXAMPLES){
   const document=rigExampleDocument(example.id);validateScene(document);
