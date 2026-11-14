@@ -1,0 +1,15 @@
+[package]
+name = "styk-blocks"
+description = "The grid of a StykAnimate block layer: chunks shared copy-on-write, and every algorithm on them (painting, fill, move, carry forward, building, the stored form). No documents, drawing or interface."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+# The integration tests are one binary (tests/suite.rs), as in styk-eval and styk-edit.
+autotests = false
+
+[dependencies]
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
