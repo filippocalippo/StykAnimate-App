@@ -1,7 +1,8 @@
 //! The Pivot codec as a WebAssembly module: `styk_piv::Codec` behind one
 //! `request` call, for the app's codec worker (`src/codec-web-worker.mjs`).
 //! The same module carries StykAnimate's own file containers for the import,
-//! library-preview and document-export workers (`native`, `src/native-file-codec.mjs`).
+//! library-preview and document-export workers (`native`, `src/native-file-codec.mjs`),
+//! and the Stick Nodes importer for the import worker (`sticknodes`, `src/sticknodes/adapter.mjs`).
 //!
 //! It is a separate module from the engine's: no threads, no shared memory,
 //! built on stable Rust (`node scripts/engine-build.mjs`). The worker owns one
@@ -22,6 +23,7 @@ use wasm_bindgen::prelude::*;
 static ALLOCATOR: styk_alloc::GrowAhead = styk_alloc::GrowAhead;
 
 mod native;
+mod sticknodes;
 
 #[wasm_bindgen]
 extern "C" {

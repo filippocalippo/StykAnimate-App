@@ -1,8 +1,7 @@
-import {encodePNGPortable} from '../src/sticknodes/decoder/png-browser.mjs';
+import {crc32,encodePNGPortable} from '../src/png-portable.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {rawPNG} from './preview-png-fixture.mjs';
-import {crc32} from '../src/sticknodes/decoder/archive.mjs';
 import {drawingPNGBytes,drawingPNGDataURL,decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
 
 function chunk(type,bytes){const result=Buffer.alloc(bytes.length+12);result.writeUInt32BE(bytes.length);result.write(type,4);result.set(bytes,8);result.writeUInt32BE(crc32(result.subarray(4,-4)),result.length-4);return result;}

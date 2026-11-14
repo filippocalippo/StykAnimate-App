@@ -88,8 +88,9 @@ export class ImportClient {
   }
 
   _cancelRequest(request) {
-    // Stop work promptly.
+    // Stop work promptly: the codec's job, and a Stick Nodes decode running in the worker (it polls the flag).
     request.backendJob.cancel();
+    if (request.cancel) Atomics.store(request.cancel, 0, 1);
   }
 
   _codecJob() { return codecJob({host: this.codecHost ?? browserCodecHost()}); }
@@ -111,6 +112,8 @@ export class ImportClient {
     // Retry only the user's next operation; never silently repeat a failed one.
     if(this.failure){try{this._startWorker();}catch(error){this.diagnostics?.recovery('import_worker','failed');return Promise.reject(error);}}
     const id = ++this.sequence, backendJob = this._codecJob();
+    // Cross-origin isolated pages (the desktop app, the web build) share a flag the worker's running decode can read.
+    const cancel = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function' ? new Int32Array(new SharedArrayBuffer(4)) : null;
     return new Promise((resolve, reject) => {
       const timer = this.timeoutMs > 0 ? setTimeout(() => {
         const error = messageError(new Error(''), "errors.importClient.theFileImportTimedOutTryOpeningA", {});
@@ -119,11 +122,11 @@ export class ImportClient {
         this._fail(error);
       }, this.timeoutMs) : null;
       const succeeded=value=>{this.diagnostics?.recovery('import_worker','recovered');resolve(value);};
-      const request = {resolve:succeeded, reject, timer, onProgress, backendJob};
+      const request = {resolve:succeeded, reject, timer, onProgress, backendJob, cancel};
       this.pending.set(id, request);
       try {
         const link = backendJob.link();
-        this.worker.postMessage({id, operation, jobId: backendJob.id, ...link.fields, ...payload}, [...transfer, ...link.transfer]);
+        this.worker.postMessage({id, operation, jobId: backendJob.id, ...link.fields, ...(cancel ? {cancel} : {}), ...payload}, [...transfer, ...link.transfer]);
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
