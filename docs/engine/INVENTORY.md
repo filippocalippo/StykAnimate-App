@@ -12,14 +12,15 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | Rust owner | Modules | Source at start | js | partial | ported | verified | removed | Covered by Rust | Partly covered | Deleted |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `styk-doc` | 2 | 20 KiB | 1 | 1 | 0 | 0 | 0 | 0 % | 14 % | 0 % |
-| `styk-drawing` | 35 | 165 KiB | 8 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
-| `styk-edit` | 94 | 601 KiB | 22 | 11 | 1 | 4 | 56 | 67 % | 9 % | 63 % |
+| `styk-drawing` | 36 | 167 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 22 % | 4 % |
+| `styk-edit` | 96 | 604 KiB | 18 | 11 | 2 | 5 | 60 | 72 % | 9 % | 67 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 314 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
+| `styk-eval` | 79 | 311 KiB | 9 | 32 | 2 | 2 | 34 | 31 % | 57 % | 18 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
-| `styk-formats` | 55 | 710 KiB | 20 | 7 | 1 | 22 | 5 | 68 % | 8 % | 7 % |
+| `styk-formats` | 45 | 592 KiB | 10 | 7 | 1 | 22 | 5 | 81 % | 9 % | 8 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 357 | 1997 KiB | 81 | 61 | 12 | 28 | 175 | 54 % | 18 % | 27 % |
+| `styk-sticknodes` | 9 | 100 KiB | 0 | 0 | 0 | 1 | 8 | 100 % | 0 % | 95 % |
+| **Total** | 358 | 1981 KiB | 67 | 61 | 13 | 30 | 187 | 61 % | 18 % | 33 % |
 
 ## Engine modules
 
@@ -64,6 +65,7 @@ Engine logic: ported to Rust.
 | `src/drawing-worker-operations.mjs` | `styk-drawing` | removed | deleted: the pixel worker runs styk-drawing (src/engine/engine-drawing-worker.mjs) |
 | `src/drawing-worker-preview.mjs` | `styk-drawing` | removed | deleted: the preview is a pixel-worker operation of styk-drawing (src/engine/engine-drawing-worker.mjs) |
 | `src/drawing-worker.mjs` | `styk-drawing` | partial | Rust: the pixel worker hands its operations to styk-drawing; the worker shell is JS |
+| `src/png-portable.mjs` | `styk-drawing` | js | crc32 and the CompressionStream PNG encoder drawing-png.mjs uses; from the former Stick Nodes decoder |
 | `src/animation-history.mjs` | `styk-edit` | removed | Deleted with the editor command bodies: the session weighs its history entries (styk-edit) |
 | `src/builder-appearance.mjs` | `styk-edit` | partial | Rust: pasting runs updateBuilderSegmentStyle (styk-edit/src/builder.rs); copying reads the figure on show (a view) |
 | `src/builder-session.mjs` | `styk-edit` | js |  |
@@ -147,10 +149,6 @@ Engine logic: ported to Rust.
 | `src/pose-sequence-storage.mjs` | `styk-edit` | removed | packed pose channels for a save and expanded them on load; both are styk-edit (export::pose_sequences, load::frames) |
 | `src/project-tabs.mjs` | `styk-edit` | js |  |
 | `src/range-figure-operations.mjs` | `styk-edit` | removed | deleted: only the editor's range command bodies used it; the session plans figure operations (styk-edit range_plan.rs) (34665 bytes) |
-| `src/rig-examples-3d.mjs` | `styk-edit` | js |  |
-| `src/rig-examples.mjs` | `styk-edit` | js |  |
-| `src/rig-mechanism-examples.mjs` | `styk-edit` | js |  |
-| `src/rig-solids.mjs` | `styk-edit` | js |  |
 | `src/shared-clipboard.mjs` | `styk-edit` | js |  |
 | `src/startup-blue-data.mjs` | `styk-edit` | js |  |
 | `src/startup-document.mjs` | `styk-edit` | js |  |
@@ -158,6 +156,12 @@ Engine logic: ported to Rust.
 | `src/text-authoring.mjs` | `styk-edit` | js |  |
 | `src/text-font-compat.mjs` | `styk-edit` | js |  |
 | `src/topology-history.mjs` | `styk-edit` | removed | Deleted with the editor command bodies: the session records topology entries (styk-edit/src/topology.rs) |
+| `src/builder-fill.mjs` | `styk-edit::fill` | verified | the app runs styk_edit::fill (closed shapes, the bucket's shape, picking a fill) through src/engine/engine-build.mjs, equal to the JavaScript on 44 recorded outlines; this module draws the shape's highlight |
+| `src/sticknodes/validation.mjs` | `styk-edit::load` | ported | Rust: validateSticknodesShape and validateSticknodesObject (styk-edit load/object.rs); pivot/model.mjs still calls the JavaScript |
+| `src/rig-examples-3d.mjs` | `styk-edit::rig_examples` | removed | Deleted: the construction kit and the six connector constructions are styk_edit::rig_examples (kit.rs, connectors.rs), byte-equal on recorded documents; tests author figures with a copy of the kit in tests/helpers/construction.mjs (8457 bytes) |
+| `src/rig-examples.mjs` | `styk-edit::rig_examples` | removed | Deleted: the example documents and the constraint rigs are styk_edit::rig_examples (mod.rs, constraints.rs); the app and the tests call them through src/engine/engine-build.mjs (5292 bytes) |
+| `src/rig-mechanism-examples.mjs` | `styk-edit::rig_examples` | removed | Deleted: styk_edit::rig_examples mechanisms.rs; the test controls it returned beside each document are a table in tests/helpers/example-controls.mjs (10349 bytes) |
+| `src/rig-solids.mjs` | `styk-edit::rig_examples` | removed | Deleted: styk_edit::rig_examples solids.rs (3743 bytes) |
 | `src/playback-bitmap-pool.mjs` | `styk-engine::playback` | removed | deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame |
 | `src/playback-budget.mjs` | `styk-engine::playback` | js | scheduling, budgets |
 | `src/playback-cadence.mjs` | `styk-engine::playback` | js | scheduling, budgets |
@@ -225,7 +229,6 @@ Engine logic: ported to Rust.
 | `src/animation-origin.mjs` | `styk-eval::origin` | partial | Rust: layout origins, offsets, corrected roots, in-between tweens, the rotation figure_angle uses (styk_eval::origin); evaluated records and scalar property previews byte-exact; most origin editing still JS |
 | `src/layer-parallax.mjs` | `styk-eval::parallax` | partial | Rust: per-slot offsets against camera travel (styk_eval::parallax); validation still JS |
 | `src/builder-construction.mjs` | `styk-eval::picking` | partial | Rust: native gesture-local ConstructionIndex, segment picking and exact snap priority/latch; app query preparation, actual-shown order and overlay still JS |
-| `src/builder-fill.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/camera-overlay.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/canvas-interactions.mjs` | `styk-eval::picking` | partial | Rust: handle/body/closest-joint picking, origin and explicit measured-bounds marquee predicates; borrowed painter order matches 201792 queries; bounds/resource readiness and app query/gesture stream still JS |
 | `src/polygon-preview.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
@@ -322,17 +325,7 @@ Engine logic: ported to Rust.
 | `src/document-transport.mjs` | `styk-formats::service` | js | import/export transport |
 | `src/import-client.mjs` | `styk-formats::service` | partial | Rust: project files (.piv, .styk, JSON) open on the engine (src/engine/engine-open.mjs, styk_engine::document); figure files and the library still import to the document they hold, through the worker |
 | `src/import-worker.mjs` | `styk-formats::service` | partial | Rust: native containers open in styk-formats::files (src/native-file-codec.mjs); Pivot originals are kept by the codec for saving (keep); Stick Nodes files and the transport of figure imports are still JS |
-| `src/sticknodes/adapter.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/archive.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/binary.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/decoder.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/geometry.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/png-browser.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/project-layout.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/project.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/decoder/renderer.mjs` | `styk-formats::sticknodes` | js |  |
-| `src/sticknodes/geometry.mjs` | `styk-formats::sticknodes` | partial | Rust: curved segments, shaped drawables, sprites (sticknodesSpriteAsset, sticknodes.rs); import still JS |
-| `src/sticknodes/validation.mjs` | `styk-formats::sticknodes` | js |  |
+| `src/sticknodes/geometry.mjs` | `styk-formats::sticknodes` | partial | Rust: curved segments, shaped drawables, sprites (sticknodesSpriteAsset, sticknodes.rs); engine-shown.mjs still draws them in JS |
 | `src/canvas-artwork-pick.mjs` | `styk-render` | removed | Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine. |
 | `src/canvas-color-sample.mjs` | `styk-render` | js |  |
 | `src/canvas-raster-refinement.mjs` | `styk-render` | removed | deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame |
@@ -384,6 +377,15 @@ Engine logic: ported to Rust.
 | `src/vfx-surface.mjs` | `styk-render::vfx` | removed | Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine. |
 | `src/vfx-viewport.mjs` | `styk-render::vfx` | removed | deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame |
 | `src/vfx-webgpu.mjs` | `styk-render::vfx` | removed | Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine. |
+| `src/sticknodes/adapter.mjs` | `styk-sticknodes` | verified | the app runs styk-sticknodes in the codec module (styk-codec-wasm); this module calls it and compiles text figures with the text tool |
+| `src/sticknodes/decoder/archive.mjs` | `styk-sticknodes` | removed | Deleted: the ZIP reader is styk-sticknodes archive.rs; crc32 moved to src/png-portable.mjs (4865 bytes) |
+| `src/sticknodes/decoder/binary.mjs` | `styk-sticknodes` | removed | Deleted: styk-sticknodes binary.rs (2407 bytes) |
+| `src/sticknodes/decoder/decoder.mjs` | `styk-sticknodes` | removed | Deleted: styk-sticknodes nodes.rs, container.rs and inflate.rs over styk-zlib (25927 bytes) |
+| `src/sticknodes/decoder/geometry.mjs` | `styk-sticknodes` | removed | Deleted: segmentCurve moved into src/sticknodes/geometry.mjs, its one user; the rest served the decoder (2149 bytes) |
+| `src/sticknodes/decoder/png-browser.mjs` | `styk-sticknodes` | removed | Deleted: Stick Nodes pictures are styk-sticknodes png.rs (the same bytes); encodePNGPortable moved to src/png-portable.mjs for drawings (1577 bytes) |
+| `src/sticknodes/decoder/project-layout.mjs` | `styk-sticknodes` | removed | Deleted: styk-sticknodes layout.rs (12554 bytes) |
+| `src/sticknodes/decoder/project.mjs` | `styk-sticknodes` | removed | Deleted: styk-sticknodes project.rs (33501 bytes) |
+| `src/sticknodes/decoder/renderer.mjs` | `styk-sticknodes` | removed | Deleted: layoutFigure is styk-sticknodes geometry.rs; renderSVG, the lab's preview, had no caller (13885 bytes) |
 
 ## Platform services
 

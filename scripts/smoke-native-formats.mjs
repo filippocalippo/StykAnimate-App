@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 // Desktop round trip of the three native formats through the Pivot codec the app ships
-// (docs/engine/formats-piv.md): for a .piv, a .stk and a .styk, open the file through
+// (docs/engine/formats-piv.md), and of a Stick Nodes project through the engine's decoder
+// (docs/sticknodes-import.md): for a .piv, a .stk, a .styk and a .stknds, open the file through
 // File → Open, edit it, save it as a project, export it back to its own format where that
 // format is Pivot's, then open every written file again and check the edit survived.
 // An animation (.piv, .styk) gets a figure moved; a figure (.stk, which opening adds to
 // the animation on screen) gets a segment's thickness and colour changed. The source
 // files are never written.
 //
-//   xvfb-run -a node scripts/smoke-native-formats.mjs [--piv <file>] [--stk <file>] [--styk <file>]
+//   xvfb-run -a node scripts/smoke-native-formats.mjs [--piv <file>] [--stk <file>] [--styk <file>] [--stknds <file>]
 //
 // Defaults: files of the private corpus where present (~/Downloads), else files in the
-// repository. Run it under xvfb-run so no window appears. Output in
+// repository (the .stknds is tests/sticknodes-synthetic.json's project, written to the run's
+// folder). A Stick Nodes project's pictures are also checked: the file's own pixels, in the
+// bytes Electron's own PNG compressor writes, as the JavaScript importer wrote them. Run it under xvfb-run so no window appears. Output in
 // artifacts/native-formats-<time>/: the written files and report.json. Exit code 1 when a
 // step fails.
 import {_electron as electron} from '../tests/support/playwright.mjs';
@@ -33,6 +36,11 @@ const sources = {
 };
 const run = path.join(root, 'artifacts', `native-formats-${Date.now()}`);
 await mkdir(run, {recursive: true});
+if (!args.includes('--stknds')) {
+  const synthetic = JSON.parse(await readFile(path.join(root, 'tests/sticknodes-synthetic.json'), 'utf8'));
+  await writeFile(path.join(run, 'synthetic.stknds'), Buffer.from(synthetic.base64, 'base64'));
+}
+sources.stknds = option('--stknds', path.join(run, 'synthetic.stknds'));
 const hash = async file => createHash('sha256').update(await readFile(file)).digest('hex');
 const before = Object.fromEntries(await Promise.all(Object.entries(sources).map(async ([kind, file]) => [kind, await hash(file)])));
 const env = {...process.env, STYK_USER_DATA_DIR: path.join(run, 'profile'), STYK_LIBRARY_DIR: path.join(run, 'library'), STYK_STARTUP_VIEW: 'editor'};
@@ -79,6 +87,12 @@ try {
     const figure = editor.report.figure_types.find(f => f.figure_type_id === object?.figure_type_id);
     return figure ? {name: figure.name, thickness: figure.segments[0].thickness, color: figure.segments[0].color_rgb} : null;
   }, uid);
+  /** The limbs of the definition of the figure `uid` shows. */
+  const limbs = uid => page.evaluate(uid => {
+    const editor = window.styk.editor, object = editor.evaluatedFrame.objects.find(o => o.unique_id === uid);
+    const figure = editor.report.figure_types.find(f => f.figure_type_id === object?.figure_type_id);
+    return figure ? figure.segments.map(s => ({thickness: s.thickness, color: s.color_rgb})) : null;
+  }, uid);
   const DEFINITION = {thickness: 7.5, color_rgb: [12, 200, 34]};
   for (const [kind, source] of Object.entries(sources)) {
     // The tick the edit is made at: a file opened again starts elsewhere, so checks seek back.
@@ -92,6 +106,30 @@ try {
       assert.ok(now.length, 'the opened file shows a figure');
       if (kind === 'stk') assert.ok(added !== null, 'opening the figure added it to the animation');
       return {figures: now.length, tick};
+    });
+    if (kind === 'stknds') await step('stknds: its pictures hold the pixels of the file, in the PNG bytes Electron writes', async () => {
+      const source = [...await readFile(sources.stknds)];
+      const checks = await page.evaluate(async source => {
+        const report = window.styk.editor.report, bytes = new Uint8Array(source);
+        const pictures = [...report.figure_types.flatMap(f => f.image_assets ?? []), ...(report.backgrounds ?? []).filter(b => b.kind === 1)];
+        // What the JavaScript importer wrote: the scanlines through this window's own CompressionStream.
+        const deflate = async data => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+        const inflate = async data => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+        const found = (haystack, needle) => { outer: for (let i = 0; i + needle.length <= haystack.length; i++) { for (let j = 0; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer; return true; } return false; };
+        const out = [];
+        for (const picture of pictures) {
+          const png = Uint8Array.from(atob(picture.data_url.slice('data:image/png;base64,'.length)), c => c.charCodeAt(0)), view = new DataView(png.buffer);
+          const channels = png[25] === 6 ? 4 : 3, stream = png.subarray(41, 41 + view.getUint32(33)), scan = await inflate(stream), stride = picture.width * channels;
+          const pixels = new Uint8Array(stride * picture.height);
+          for (let y = 0; y < picture.height; y++) pixels.set(scan.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)), y * stride);
+          const again = await deflate(scan);
+          out.push({size: `${picture.width}x${picture.height}x${channels}`, sameBytes: again.length === stream.length && again.every((b, i) => b === stream[i]), pixelsInFile: found(bytes, pixels)});
+        }
+        return out;
+      }, source);
+      assert.ok(checks.length > 0, 'the project holds pictures');
+      for (const check of checks) assert.ok(check.pixelsInFile && check.sameBytes, `a ${check.size} picture: ${JSON.stringify(check)}`);
+      return {pictures: checks.length};
     });
     if (kind === 'stk') await step('stk: change a segment of the figure', async () => {
       await page.evaluate(({uid, patch}) => { const editor = window.styk.editor; editor.select(uid, 0); if (!editor.updateSegment(patch)) throw new Error('updateSegment refused'); }, {uid: added, patch: DEFINITION});
@@ -113,7 +151,7 @@ try {
       await page.waitForFunction(() => !window.styk.editor.dirty, null, {timeout: 120000});
       return {bytes: (await stat(project)).size};
     });
-    const exported = kind === 'styk' ? null : path.join(run, `${kind}-edited.${kind}`);
+    const exported = kind === 'styk' || kind === 'stknds' ? null : path.join(run, `${kind}-edited.${kind}`);
     if (exported) await step(`${kind}: export as .${kind}`, async () => {
       // A figure export writes the selected figure.
       if (kind === 'stk') await page.evaluate(uid => window.styk.editor.select(uid, -1), added);
@@ -131,8 +169,12 @@ try {
         // The figure is added to the animation again, as a new figure with its definition.
         const again = (await shown()).find(uid => !previous.includes(uid));
         assert.ok(again !== undefined, 'opening the exported figure added it');
-        const definition = await segment(again);
-        assert.deepEqual([definition.thickness, definition.color], [DEFINITION.thickness, DEFINITION.color_rgb], `the segment change survived: ${JSON.stringify(definition)}`);
+        // A Pivot figure file stores limbs parent first with dense ids, so the edited limb may come back at another place
+        // in the list (styk-piv's formats test states it): it is found by its values.
+        const reopened = await limbs(again), original = await limbs(added);
+        assert.equal(reopened.length, original.length, 'the figure keeps its limbs');
+        const edited = reopened.filter(limb => limb.thickness === DEFINITION.thickness && JSON.stringify(limb.color) === JSON.stringify(DEFINITION.color_rgb));
+        assert.equal(edited.length, 1, `the segment change survived: ${JSON.stringify(reopened)}`);
         return;
       }
       if (kind === 'stk') {

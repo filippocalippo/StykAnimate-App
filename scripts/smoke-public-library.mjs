@@ -12,7 +12,8 @@ import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {RIG_EXAMPLES, rigExampleDocument} from '../src/rig-examples.mjs';
+import {loadEngine} from '../src/engine/engine.mjs';
+import {rigExamples, rigExampleDocument} from '../src/engine/engine-build.mjs';
 import {buildContainerV2} from '../tests/support/native-files.mjs';
 import {validateScene} from '../src/pivot/model.mjs';
 
@@ -26,8 +27,9 @@ await writeFile(path.join(profile, 'stats-state.json'), JSON.stringify({v: 1, en
 const WEBP = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
 const VERSION = 1790000000000;
 const uploads = [];
+await loadEngine({workers: 0}); // the engine builds the rig examples (styk_edit::rig_examples)
 for (const [id, rig, category, author] of [['fanfan1234', 'folding-fan', 'props', 'Kim'], ['boxbox1234', 'solid-box-3d', 'props', 'Ana'], ['cubecube12', 'glass-cube-3d', 'effects', 'Lee']]) {
-  const example = RIG_EXAMPLES.find(entry => entry.id === rig), document = rigExampleDocument(rig); validateScene(document);
+  const example = rigExamples().find(entry => entry.id === rig), document = rigExampleDocument(rig); validateScene(document);
   uploads.push({id, kind: 'figure', title: example.name, file: `${rig}.stkz`, category, author, bytes: Buffer.from(await buildContainerV2(document, 'stkz'))});
 }
 const itemOf = upload => ({id: upload.id, k: upload.kind, c: upload.category, t: upload.title, d: `${upload.title} from the community.`, g: [upload.file.split('.')[0]], a: upload.author, s: upload.bytes.length,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {construction} from '../src/rig-examples-3d.mjs';
+import {construction} from './helpers/construction.mjs';
 import {emptyDocument,createFrame,createObject} from '../src/demo.mjs';
 import {ownedEditorFor} from './support/owned-editor.mjs';
 const near=(a,b,t=.002)=>assert.ok(Math.abs(a-b)<t,`${a} != ${b}`);

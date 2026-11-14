@@ -6,7 +6,7 @@ import {createDrawingFigure} from '../src/drawing-model.mjs';
 import {TILE_BYTES,TileStore,tileTransparent} from '../src/drawing-tiles.mjs';
 import {TileEncodeCache,decodeTileBlob,TILE_BLOB_PREFIX} from '../src/drawing-tile-codec.mjs';
 import {encodeDrawingPNG,drawingPNGBytes,decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
-import {crc32} from '../src/sticknodes/decoder/archive.mjs';
+import {crc32} from '../src/png-portable.mjs';
 
 test('tight tile bounds match a full alpha scan for sparse, translucent and dense pixels',()=>{
   let seed=13;const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32);

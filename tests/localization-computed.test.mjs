@@ -4,7 +4,7 @@ import english from '../src/locales/en.mjs';
 import {interfaceLocalization, loadLocales} from '../src/localization.mjs';
 await loadLocales();
 import {engineEditor, ownedEditorFor} from './support/owned-editor.mjs';
-import {construction} from '../src/rig-examples-3d.mjs';
+import {construction} from './helpers/construction.mjs';
 import {createObject,createFrame,emptyDocument,createDemo} from '../src/demo.mjs';
 import {spatialSections} from '../src/spatial-controls.mjs';
 import {cameraMotionView} from '../src/camera-motion-ui.mjs';

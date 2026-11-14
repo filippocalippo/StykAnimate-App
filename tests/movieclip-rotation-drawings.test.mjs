@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {validateDrawingSets} from '../src/movieclip-drawings.mjs';
 import {drawingSetsView} from '../src/movieclip-drawings-view.mjs';
 import {movieclipFigure} from '../src/movieclips.mjs';
-import {construction} from '../src/rig-examples-3d.mjs';
+import {construction} from './helpers/construction.mjs';
 import {emptyDocument,defaultFigure,createObject,createFrame} from '../src/demo.mjs';
 import {ownedEditorSync} from './support/owned-editor.mjs';
 import {buildContainerV2,decodeDocument} from './support/native-files.mjs';

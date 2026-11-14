@@ -676,7 +676,7 @@ try {
   await page.evaluate(()=>{touchCaptionProbe.events.abort();touchCaptionRoot.remove();styk.localization.localization.setPseudo(null);});
   await page.evaluate(async()=>{
     const { pageEditor }=await import('/tests/support/page-editor.mjs');const {emptyDocument,createFrame,createObject}=await import('/src/demo.mjs');
-    const {construction}=await import('/src/rig-examples-3d.mjs');
+    const {construction}=await import('/tests/helpers/construction.mjs');
     const {spatialSections,installSpatialControls}=await import('/src/spatial-controls.mjs');const {renderInspector}=await import('/src/inspector-kit.mjs');
     const {appendLocalized,localizedMarkup}=await import('/src/localization-bindings.mjs');
     const q=construction();q.add(0,0,0,'Figure rotation');

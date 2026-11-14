@@ -11174,18 +11174,6 @@
     ],
     "context": "else if(tool==='lasso')body+=choice('selectShape','lasso',interfaceText(\"drawingView.lasso\"), undefined, {label: {key: \"drawingView.lasso\", params: {}}})+choice"
   },
-  "errors.adapter.chooseAValidZipAsset": {
-    "locations": [
-      "src/sticknodes/adapter.mjs:53"
-    ],
-    "context": "if(!Number.isInteger(entryIndex)||!entries[entryIndex])throw messageError(new Error(''), \"errors.adapter.chooseAValidZipAsset\", {});"
-  },
-  "errors.adapter.theZipContainsNoStickNodesFiguresMovie": {
-    "locations": [
-      "src/sticknodes/adapter.mjs:51"
-    ],
-    "context": "if(!entries.length)throw messageError(new Error(''), \"errors.adapter.theZipContainsNoStickNodesFiguresMovie\", {});"
-  },
   "errors.animationChannels.animationChannelsMustHaveUniqueStableIdentities": {
     "locations": [
       "src/animation-channels.mjs:95"
@@ -13155,69 +13143,69 @@
   },
   "errors.drawingPng.corruptPixelData": {
     "locations": [
-      "src/drawing-png.mjs:57"
+      "src/drawing-png.mjs:56"
     ],
     "context": "try{scan=inflateZlib(joined,{expected});}catch(error){throw messageError(new Error(''), /expands/.test(error.message)?'errors.drawingPng.drawingPngExpandsBeyond"
   },
   "errors.drawingPng.drawingPixelsNeedAnEmbeddedPng": {
     "locations": [
-      "src/drawing-png.mjs:7"
+      "src/drawing-png.mjs:6"
     ],
     "context": "if(typeof url!=='string'||!url.startsWith('data:image/png;base64,'))throw messageError(new Error(''), \"errors.drawingPng.drawingPixelsNeedAnEmbeddedPng\", {});"
   },
   "errors.drawingPng.drawingPngChecksumMismatch": {
     "locations": [
-      "src/drawing-png.mjs:49"
+      "src/drawing-png.mjs:48"
     ],
     "context": "if(crc32(bytes.subarray(pos+4,pos+8+length))!==view.getUint32(pos+8+length))throw messageError(new Error(''), \"errors.drawingPng.drawingPngChecksumMismatch\", {}"
   },
   "errors.drawingPng.drawingPngDimensionsDoNotMatchItsTile": {
     "locations": [
-      "src/drawing-png.mjs:50"
+      "src/drawing-png.mjs:49"
     ],
     "context": "if(type==='IHDR'){width=view.getUint32(pos+8);height=view.getUint32(pos+12);channels=data[9]===6?4:data[9]===2?3:0;if(!width||!height||width>8192||height>8192||"
   },
   "errors.drawingPng.drawingPngExpandsBeyondItsDeclaredDimensions": {
     "locations": [
-      "src/drawing-png.mjs:57",
-      "src/drawing-png.mjs:64"
+      "src/drawing-png.mjs:56",
+      "src/drawing-png.mjs:63"
     ],
     "context": "try{scan=inflateZlib(joined,{expected});}catch(error){throw messageError(new Error(''), /expands/.test(error.message)?'errors.drawingPng.drawingPngExpandsBeyond"
   },
   "errors.drawingPng.drawingPngHasIncompletePixelData": {
     "locations": [
-      "src/drawing-png.mjs:57",
-      "src/drawing-png.mjs:66"
+      "src/drawing-png.mjs:56",
+      "src/drawing-png.mjs:65"
     ],
     "context": "try{scan=inflateZlib(joined,{expected});}catch(error){throw messageError(new Error(''), /expands/.test(error.message)?'errors.drawingPng.drawingPngExpandsBeyond"
   },
   "errors.drawingPng.drawingPngIsMissingPixelData": {
     "locations": [
-      "src/drawing-png.mjs:53"
+      "src/drawing-png.mjs:52"
     ],
     "context": "if(!channels||!parts.length)throw messageError(new Error(''), \"errors.drawingPng.drawingPngIsMissingPixelData\", {});"
   },
   "errors.drawingPng.drawingsRequireABoundedNonInterlaced8Bit": {
     "locations": [
-      "src/drawing-png.mjs:50"
+      "src/drawing-png.mjs:49"
     ],
     "context": "if(type==='IHDR'){width=view.getUint32(pos+8);height=view.getUint32(pos+12);channels=data[9]===6?4:data[9]===2?3:0;if(!width||!height||width>8192||height>8192||"
   },
   "errors.drawingPng.invalidDrawingPngFilter": {
     "locations": [
-      "src/drawing-png.mjs:71"
+      "src/drawing-png.mjs:70"
     ],
     "context": "const start=y*(stride+1)+1,filter=scan[start-1];if(filter>4)throw messageError(new Error(''), \"errors.drawingPng.invalidDrawingPngFilter\", {});"
   },
   "errors.drawingPng.invalidDrawingPngSignature": {
     "locations": [
-      "src/drawing-png.mjs:46"
+      "src/drawing-png.mjs:45"
     ],
     "context": "const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),signature=[137,80,78,71,13,10,26,10];if(!signature.every((n,i)=>bytes[i]===n))throw mess"
   },
   "errors.drawingPng.truncatedDrawingPng": {
     "locations": [
-      "src/drawing-png.mjs:48"
+      "src/drawing-png.mjs:47"
     ],
     "context": "for(let pos=8;pos+12<=bytes.length;){const length=view.getUint32(pos),end=pos+12+length;if(end>bytes.length)throw messageError(new Error(''), \"errors.drawingPng"
   },
@@ -14418,42 +14406,42 @@
   },
   "errors.importClient.chooseAProjectFromTheLibrary": {
     "locations": [
-      "src/import-client.mjs:223"
+      "src/import-client.mjs:226"
     ],
     "context": "if (typeof path !== 'string' || !path) throw messageError(new Error(''), \"errors.importClient.chooseAProjectFromTheLibrary\", {});"
   },
   "errors.importClient.chooseAStykanimatePivotOrStickNodesFile": {
     "locations": [
-      "src/import-client.mjs:145"
+      "src/import-client.mjs:148"
     ],
     "context": "throw messageError(new TypeError(''), \"errors.importClient.chooseAStykanimatePivotOrStickNodesFile\", {});"
   },
   "errors.importClient.chooseAStykProjectStkzFigureStykmovMovieclip": {
     "locations": [
-      "src/import-client.mjs:215"
+      "src/import-client.mjs:218"
     ],
     "context": "return Promise.reject(messageError(new Error(''), \"errors.importClient.chooseAStykProjectStkzFigureStykmovMovieclip\", {}));"
   },
   "errors.importClient.importSuperseded": {
     "locations": [
-      "src/import-client.mjs:152",
-      "src/import-client.mjs:209",
-      "src/import-client.mjs:226"
+      "src/import-client.mjs:155",
+      "src/import-client.mjs:212",
+      "src/import-client.mjs:229"
     ],
     "context": "if(generation!==this.cancelGeneration)throw messageError(new DOMException('', 'AbortError'), \"errors.importClient.importSuperseded\", {});"
   },
   "errors.importClient.theFileExceedsTheMibImportLimit": {
     "locations": [
-      "src/import-client.mjs:149"
+      "src/import-client.mjs:152"
     ],
     "context": "if (Number(file.size) > limit) throw Object.assign(messageError(new Error(''), \"errors.importClient.theFileExceedsTheMibImportLimit\", {value: limit / 1024 / 102"
   },
   "errors.importClient.theFileImporterHasBeenDisposed": {
     "locations": [
-      "src/import-client.mjs:110",
-      "src/import-client.mjs:143",
-      "src/import-client.mjs:222",
-      "src/import-client.mjs:240"
+      "src/import-client.mjs:111",
+      "src/import-client.mjs:146",
+      "src/import-client.mjs:225",
+      "src/import-client.mjs:243"
     ],
     "context": "if (this.disposed) return Promise.reject(messageError(new Error(''), \"errors.importClient.theFileImporterHasBeenDisposed\", {}));"
   },
@@ -14466,7 +14454,7 @@
   },
   "errors.importClient.theFileImportTimedOutTryOpeningA": {
     "locations": [
-      "src/import-client.mjs:116"
+      "src/import-client.mjs:119"
     ],
     "context": "const error = messageError(new Error(''), \"errors.importClient.theFileImportTimedOutTryOpeningA\", {});"
   },
@@ -14580,45 +14568,45 @@
   },
   "errors.importWorker.importFailed": {
     "locations": [
-      "src/import-client.mjs:230",
+      "src/import-client.mjs:233",
       "src/import-worker.mjs:49"
     ],
     "context": "const error=sample?.error?new Error(sample.error):messageError(new Error(''), 'errors.importWorker.importFailed', {status});"
   },
   "errors.importWorker.serviceFailed": {
     "locations": [
-      "src/import-worker.mjs:104"
+      "src/import-worker.mjs:105"
     ],
     "context": "const error = messageError(new Error(''), response.ok ? 'errors.importWorker.unreadableProject' : 'errors.importWorker.serviceFailed', {status:response.status})"
   },
   "errors.importWorker.theFileServiceReturnedNoEditableDocument": {
     "locations": [
-      "src/import-worker.mjs:111"
+      "src/import-worker.mjs:112"
     ],
     "context": "if (!result || typeof result !== 'object' || !result.document) throw messageError(new Error(''), \"errors.importWorker.theFileServiceReturnedNoEditableDocument\","
   },
   "errors.importWorker.theImportedFileNeedsAFilename": {
     "locations": [
-      "src/import-worker.mjs:69"
+      "src/import-worker.mjs:70"
     ],
     "context": "if (typeof message.filename !== 'string') throw messageError(new Error(''), \"errors.importWorker.theImportedFileNeedsAFilename\", {});"
   },
   "errors.importWorker.theImporterDidNotReceiveTheCompleteFile": {
     "locations": [
       "src/import-worker.mjs:60",
-      "src/import-worker.mjs:68"
+      "src/import-worker.mjs:69"
     ],
     "context": "if(!(message.bytes instanceof ArrayBuffer))throw messageError(new Error(''), \"errors.importWorker.theImporterDidNotReceiveTheCompleteFile\", {});"
   },
   "errors.importWorker.unknownImportOperation": {
     "locations": [
-      "src/import-worker.mjs:87"
+      "src/import-worker.mjs:88"
     ],
     "context": "} else throw messageError(new Error(''), \"errors.importWorker.unknownImportOperation\", {});"
   },
   "errors.importWorker.unreadableProject": {
     "locations": [
-      "src/import-worker.mjs:104"
+      "src/import-worker.mjs:105"
     ],
     "context": "const error = messageError(new Error(''), response.ok ? 'errors.importWorker.unreadableProject' : 'errors.importWorker.serviceFailed', {status:response.status})"
   },
@@ -16206,9 +16194,9 @@
   },
   "errors.rigExamples.unknownRigExample": {
     "locations": [
-      "src/rig-examples.mjs:46"
+      "src/engine/engine-build.mjs:23"
     ],
-    "context": "const example=RIG_EXAMPLES.find(r=>r.id===id)??CONSTRAINT_TEST_RIGS.find(r=>r.id===id);if(!example)throw messageError(new Error(''), \"errors.rigExamples.unknown"
+    "context": "if (text === undefined) throw messageError(new Error(''), \"errors.rigExamples.unknownRigExample\", {});"
   },
   "errors.rigPoseChoices.aPoseChoiceNeedsASpatialBoneNames": {
     "locations": [

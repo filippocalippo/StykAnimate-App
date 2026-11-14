@@ -145,7 +145,7 @@ struct Reply { id: JobId, result: Result<Output, HostError> }
 enum Action {
     Call(Stamp),
     Open { target: Option<FileTarget>, blank: bool, replace: Option<Stamp>, base: Option<Stamp> },
-    /// `rename`: the project takes the name of the file it lands in (Save as, a first save).
+    /// `rename`: a provider's document chosen in a picker gives the project its name (the provider may have renamed it).
     Save { stamp: Stamp, rename: bool }, Publish(Stamp), Enter { stamp: Stamp, type_id: f64 }, Leave(Stamp),
     LastClose(Stamp),
     Import(Stamp),
@@ -649,7 +649,7 @@ impl Documents {
         if !save_as && tab.target.is_none() && let Some(folder) = projects {
             // Where projects live in the app's own storage, a first save needs no picker: the project's name, in it.
             let stem = styk_services::recovery::display_name(tab.project_name());
-            return self.save_to(id, SaveTo::New { folder, stem }, true);
+            return self.save_to(id, SaveTo::New { folder, stem }, false);
         }
         if save_as || tab.target.is_none() {
             let (stamp, name) = (Stamp::of(tab), format!("{}.styk", tab.project_name()));
@@ -698,7 +698,7 @@ impl Documents {
                 _ => Effect::None,
             });
         };
-        // A file chosen in the picker: the project takes its name, as the provider gave it.
+        // A file chosen in the picker: a provider's document gives the project its name, as the provider gave it.
         let result = self.save_to(stamp.id, SaveTo::File(target), true);
         if let Err(error) = &result {
             if matches!(error, HostError::Documents(DocumentsError::Busy)) { self.host()?.prompt = Some(Prompt::Save { id: prompt, stamp }); }
@@ -844,8 +844,9 @@ impl Documents {
                 let current = self.matches(stamp) && self.get(stamp.id).is_some_and(|tab| tab.view().is_ok_and(|view| !view.editing));
                 let saved_at = self.host.as_ref().map(|host| (host.clock)());
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == stamp.id) {
-                    // The tab shows the file it is in now (Save as, a first save; a provider's rename).
-                    if rename && !target.stem().is_empty() { tab.prepared.name = target.stem(); }
+                    // A provider's document names the project as the provider named it (`Walk (1)`): the person finds it
+                    // under that name. A path keeps the project's name, as today's app does after Save as.
+                    if rename && target.address().is_some() && !target.stem().is_empty() { tab.prepared.name = target.stem(); }
                     tab.target = Some(target);
                     if current { tab.prepared.session.get_mut().map_err(|error| (error.into(), Box::new(()) as Box<dyn Send>))?.call_native("@markSaved", &[], &Value::Null).result.map_err(|error| (error.into(), Box::new(()) as Box<dyn Send>))?; tab.saved_at = saved_at; }
                 }

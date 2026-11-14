@@ -5,7 +5,7 @@
 import '../engine/tools/v8-pin.mjs';
 import assert from 'node:assert/strict';
 import {engineBuilt} from './support/engine-node.mjs';
-import {construction} from '../src/rig-examples-3d.mjs';
+import {construction} from './helpers/construction.mjs';
 import {createFrame, createObject, defaultFigure, emptyDocument} from '../src/demo.mjs';
 import {movieclipFigure} from '../src/movieclips.mjs';
 import {bothWays, recordedDocument} from './support/owned-vs-plain.mjs';

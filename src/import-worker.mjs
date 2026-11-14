@@ -59,7 +59,8 @@ async function importRequest(message, signal) {
   if(message.operation==='import' && /\.(nodes|nodemc|stknds|zip)$/i.test(message.filename??'')){
     if(!(message.bytes instanceof ArrayBuffer))throw messageError(new Error(''), "errors.importWorker.theImporterDidNotReceiveTheCompleteFile", {});
     const {importStickNodes}=await import('./sticknodes/adapter.mjs');
-    return importStickNodes(new Uint8Array(message.bytes),{filename:message.filename,entryIndex:message.entryIndex,signal,onProgress:progress=>self.postMessage({id:message.id,progress})});
+    // The decode is one call into the codec module: a cancel message cannot reach it, the shared flag can.
+    return importStickNodes(new Uint8Array(message.bytes),{filename:message.filename,entryIndex:message.entryIndex,signal,cancel:message.cancel,onProgress:progress=>self.postMessage({id:message.id,progress})});
   }
   const headers = {Accept: `${NATIVE_FRAME_CONTENT_TYPE}, application/json`};
   if (message.jobId) headers['X-Styk-Job-Id'] = message.jobId;

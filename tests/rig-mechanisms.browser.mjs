@@ -1,6 +1,7 @@
 import {chromium} from './support/playwright.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
+import {MECHANISM_EXAMPLES} from './helpers/example-controls.mjs';
 const output='artifacts/rig-mechanisms';await mkdir(output,{recursive:true});
 const browser=await chromium.launch({channel:'chrome',headless:true}),page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[],results=[];
 page.on('pageerror',e=>errors.push(e.message));
@@ -10,9 +11,9 @@ const gallery=async()=>{await page.evaluate(()=>styk.actions['rig-examples']());
 try{
   await page.goto(process.env.STYK_URL??'http://127.0.0.1:47851');await page.waitForFunction(()=>window.styk?.ready);
   assert.ok(await page.locator('#viewport').isVisible());assert.deepEqual(errors,[]);
-  const examples=await page.evaluate(async()=>{const {MECHANISM_RIG_EXAMPLES}=await import('/src/rig-mechanism-examples.mjs');return MECHANISM_RIG_EXAMPLES.map(r=>({id:r.id,controls:r.build().controls}));});
+  const examples=MECHANISM_EXAMPLES;
   for(const [n,r] of examples.entries()){
-    await page.evaluate(async()=>{const {rigExampleDocument}=await import('/src/rig-examples.mjs');styk.editor.load(rigExampleDocument('sliding-carriage'));styk.editor.select(1,0);});await settle();
+    await page.evaluate(async()=>{const {rigExampleDocument}=await import('/src/engine/engine-build.mjs');styk.editor.load(rigExampleDocument('sliding-carriage'));styk.editor.select(1,0);});await settle();
     const before=await saved();await gallery();
     if(n===0){await page.waitForFunction(()=>[...document.querySelectorAll('[data-rig-thumbnail]')].slice(0,5).every(c=>c.dataset.ready));await page.screenshot({path:`${output}/gallery.png`});}
     await page.locator(`[data-rig-preview="${r.id}"]`).click();await settle();

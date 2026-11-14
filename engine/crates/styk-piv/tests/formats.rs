@@ -202,6 +202,41 @@ fn a_figure_file_round_trips_through_the_writer() {
 }
 
 #[test]
+fn an_edited_limb_keeps_its_edit_wherever_the_figure_writer_puts_it() {
+    // figure-modern.stk lists its first limb before that limb's parent. A figure file is written parent first with dense joint
+    // ids, so the edited limb comes back at another place in the list: it is found by its values and its place in the tree.
+    let mut document = decode(&fixture("figure-modern.stk"), "figure-modern.stk");
+    let parent_of = |document: &Value, index: usize| number(document, &format!("figure_types/1/segments/{index}/parent_id"));
+    assert_eq!(parent_of(&document, 0), number(&document, "figure_types/1/segments/1/segment_id"), "the first limb hangs from the second");
+    let segments = document.make_obj().and_then(|o| o.get_mut("figure_types")).and_then(Value::make_arr).and_then(|figures| figures[1].make_obj())
+        .and_then(|figure| figure.get_mut("segments")).and_then(Value::make_arr).expect("the figure's segments");
+    let limb = segments[0].make_obj().expect("a segment");
+    limb.set("thickness", Value::Num(7.5));
+    limb.set("color_rgb", Value::Nums(std::sync::Arc::new(Nums::new(&[12.0, 200.0, 34.0]))));
+    let again = decode(&encode_stk(&document, Some(2.0), NEVER).expect("encode_stk"), "edited.stk");
+    let count = len(&again, "figure_types/1/segments");
+    assert_eq!(count, len(&document, "figure_types/1/segments"));
+    let id = |index: usize| number(&again, &format!("figure_types/1/segments/{index}/segment_id"));
+    // Parent first: every limb hangs from the root or from a limb written before it.
+    for index in 0..count {
+        let parent = parent_of(&again, index);
+        assert!(parent == 0.0 || (0..index).any(|earlier| id(earlier) == parent), "limb {index} is written after its parent");
+    }
+    let edited: Vec<usize> = (0..count)
+        .filter(|&index| {
+            number(&again, &format!("figure_types/1/segments/{index}/thickness")) == 7.5
+                && numbers(&again, &format!("figure_types/1/segments/{index}/color_rgb")) == [12.0, 200.0, 34.0]
+        })
+        .collect();
+    assert_eq!(edited.len(), 1, "one limb carries the edit");
+    // It is still the limb that hangs from the root's child.
+    let parent = parent_of(&again, edited[0]);
+    let grandparent = (0..count).find(|&index| id(index) == parent).map(|index| parent_of(&again, index));
+    assert_eq!(grandparent, Some(0.0), "the edited limb keeps its place in the tree");
+    assert_ne!(edited[0], 0, "the writer moved it: the first limb written is its parent");
+}
+
+#[test]
 fn exports_are_stable_across_round_trips() {
     for name in ["modern-media.piv", "legacy-v3.piv", "modern-identities.piv"] {
         let mut service = Service::new();

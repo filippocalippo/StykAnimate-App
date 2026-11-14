@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Editor} from '../src/editor.mjs';
-import {rigExampleDocument} from '../src/rig-examples.mjs';
+import {rigExampleDocument} from '../src/engine/engine-build.mjs';
 import {ownedEditorFor} from './support/owned-editor.mjs';
 
 // Sliding carriage: segment index 2 is a connector from (200, 230) to (440, 230) sliding at 50%.

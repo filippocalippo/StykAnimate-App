@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {newOwnedEditor} from './support/owned-editor.mjs';
-import {RIG_EXAMPLES,rigExampleDocument} from '../src/rig-examples.mjs';
+import {rigExamples,rigExampleDocument} from '../src/engine/engine-build.mjs';
 import {geometryOfDocument,evaluatedAt} from './support/engine-geometry.mjs';
 import {validateScene} from '../src/pivot/model.mjs';
 import {getPivotHandles} from '../src/canvas-interactions.mjs';
@@ -190,7 +190,7 @@ for(const id of ['glass-cube-3d','wire-globe-3d'])test(`${id}: full rotation and
       point(scene.joints.get(id),{x:root.x+p.radius*Math.cos(angle),y:root.y+p.height+p.radius*Math.sin(angle)*depth});});
   }
 });
-for(const rig of RIG_EXAMPLES)test(`${rig.name}: connectors remain attached through rotation, collapse and arbitrary seeking`,()=>{
+for(const rig of rigExamples())test(`${rig.name}: connectors remain attached through rotation, collapse and arbitrary seeking`,()=>{
   const e=editorFor(rig.id),fig=e.figure;
   for(let sample=0;sample<48;sample++){
     // Nonsequential angles exercise reversal and exact repeated zero spans.
@@ -204,7 +204,7 @@ for(const rig of RIG_EXAMPLES)test(`${rig.name}: connectors remain attached thro
     const expected=poseSignature(e.geometry);e._invalidate();assert.deepEqual(poseSignature(e.geometry),expected);
   }
 });
-for(const rig of RIG_EXAMPLES)test(`${rig.name}: native project and reusable figure round trips; async evaluation agrees`,async()=>{
+for(const rig of rigExamples())test(`${rig.name}: native project and reusable figure round trips; async evaluation agrees`,async()=>{
   const e=editorFor(rig.id);select(e,rig.control);
   if(e.figure.segments[e.selectedJoint]._stykRig?.connector)e.setConnectorPosition(.7);else e.rotateJoint(.2);
   const report=e.serialize(),baseline=poseSignature(e.geometry),container=await buildContainerV2(report,'styk'),decoded=(await decodeDocument(container,'styk')).document;
