@@ -86,12 +86,12 @@ pub fn check(root: &Path) -> Result<(), String> {
     }
 }
 
-/// Kotlin files in the folder that the schema no longer makes.
+/// Kotlin files in the folder that the schema no longer makes (the design tokens there are `design generate`'s).
 fn leftovers(folder: &Path, files: &[(String, String)]) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
     let mut out: Vec<String> = entries
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".kt") && !files.iter().any(|(made, _)| made == name))
+        .filter(|name| name.ends_with(".kt") && !files.iter().any(|(made, _)| made == name) && !crate::tokens::KOTLIN_FILE.ends_with(&format!("/{name}")))
         .collect();
     out.sort();
     out

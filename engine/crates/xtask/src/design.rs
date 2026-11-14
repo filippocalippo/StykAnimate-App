@@ -1,6 +1,8 @@
 //! `cargo xtask design generate|check`: the design system's generated sources.
 //!
-//! - `styk-design/src/tokens.rs` from `src/styles/tokens.css` ([`crate::tokens`]);
+//! - `styk-design/src/tokens.rs` from `src/styles/tokens.css` ([`crate::tokens`]), and its Kotlin form for the Android
+//!   library, `android/styk/.../generated/DesignTokens.kt` ([`tokens::KOTLIN_FILE`]: both themes, a phone's and a tablet's
+//!   scale); the icons reach Android as drawables through `android generate` ([`crate::android_icons`]);
 //! - `styk-design/icons/*.svg` and `styk-design/src/icon_table.rs` from `src/icons.mjs` (Node evaluates the module through
 //!   `export-icons.mjs`, so the icons are exactly the interface's own).
 //!
@@ -21,6 +23,7 @@ pub fn generate_files(root: &Path) -> Result<Files, String> {
     let mut files = Files::new();
     let css = std::fs::read_to_string(root.join(TOKENS_CSS)).map_err(|e| format!("{TOKENS_CSS}: {e}"))?;
     files.insert(Path::new(DESIGN).join("src/tokens.rs"), tokens::generate(&css)?);
+    files.insert(PathBuf::from(tokens::KOTLIN_FILE), tokens::kotlin(&css)?);
     let listing = node_icons(root)?;
     let (svgs, rust) = icons(&listing)?;
     for (name, svg) in svgs {
@@ -103,7 +106,7 @@ pub fn check(root: &Path) -> Result<(), String> {
     let files = generate_files(root)?;
     let mut problems = Vec::new();
     for (path, content) in &files {
-        match std::fs::read_to_string(root.join(path)) {
+        match std::fs::read_to_string(root.join(path)).map(|found| found.replace("\r\n", "\n")) {
             Ok(found) if found == *content => {}
             Ok(_) => problems.push(format!("stale: {}", path.display())),
             Err(_) => problems.push(format!("missing: {}", path.display())),

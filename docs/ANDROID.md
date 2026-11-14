@@ -251,6 +251,13 @@ an Android vector drawable (`res/drawable/styk_icon_<name>.xml`, black on a 24-u
 maps names and aliases to them, so the phone draws the desktop's glyphs (Compose: `painterResource(StykIcons.drawable(id))`).
 A vector drawable has no dashes: the five dashed glyphs are drawn solid.
 
+`com.stykanimate.engine.generated.DesignTokens` is the design system's tokens, written by `cargo xtask design generate` from
+`src/styles/tokens.css` (`design check` fails when stale): both themes (`DesignTokens.LIGHT`, `DARK`: colours as
+`0xAARRGGBB` `Long`s, `Color(value)` in Compose), the palette's constants, and a phone's and a tablet's whole scale
+(`DesignTokens.PHONE`, `TABLET`: the CSS's touch rules, so targets of 44 and 40, type a step up), with the safe areas
+named as the platform's (`FROM_PLATFORM`). Where the phone's mockup keeps a value of its own, the interface keeps it on
+top of these (`docs/native/design-system.md`, "The Kotlin form").
+
 ### Tests on a computer
 
 `npm run android:jvm` (`node scripts/android.mjs jvm [--tests PATTERN]`) builds the binding for this computer and runs every
