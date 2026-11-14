@@ -14,6 +14,7 @@ import {openBytes} from '../src/engine/engine-open.mjs';
 import {SESSION_READS} from '../src/engine/engine-commands.mjs';
 import {clipboardSnapshot, restoreClipboard} from '../src/shared-clipboard.mjs';
 import {librarySnapshot} from '../src/library-files.mjs';
+import {BuilderSession} from '../src/builder-session.mjs';
 import {figureDocument, pivotDocument} from './support/engine-export.mjs';
 import {ownedEditorSync} from './support/owned-editor.mjs';
 import './support/engine-node.mjs';
@@ -200,4 +201,24 @@ test('a box figure is saved and opened again as a project, a figure file, a libr
   const pasted = shown(other, other.selectedUid);
   assert.deepEqual(pasted._stykBox, pose);
   assert.deepEqual(definition(other, pasted.figure_type_id)._styk.box, header);
+});
+
+test('Build opens a box figure without changing it, refuses its joints, and leaves it as it was or as a copy', () => {
+  const {editor} = editorOn(fixture);
+  const {unique_id: uid, figure_type_id: typeId} = insert(editor, {facing: 45});
+  editor.select(uid, -1);
+  const before = JSON.stringify(editor.serialize());
+  const session = new BuilderSession(editor).begin();
+  assert.equal(session.mode, 'edit');
+  assert.equal(session.typeId, typeId);
+  assert.equal(JSON.stringify(editor.serialize()), before, 'opening Build changes nothing');
+  editor.select(uid, 2);
+  assert.throws(() => editor.addSegment({}), refusedWith('errors.boxFigures.aBoxFiguresJointsComeFromItsShape'));
+  assert.equal(session.changed, false);
+  session.resolve('discard');
+  assert.equal(JSON.stringify(editor.serialize()), before, 'leaving it changes nothing');
+  const copy = new BuilderSession(editor).begin().resolve('import-new');
+  assert.notEqual(copy.unique_id, uid);
+  assert.deepEqual(copy._stykBox, {facing: 45}, 'a copy keeps its pose');
+  assert.deepEqual(definition(editor, copy.figure_type_id)._styk.box, definition(editor, typeId)._styk.box);
 });
