@@ -48,8 +48,8 @@ Still JavaScript, and why: the authoritative `TileStore` on the interface thread
 accounting (`drawing-tile-memory.mjs`) and history orchestration (`drawing-history.mjs`,
 `drawing-preparation.mjs`'s `DrawingPreparation`), which hold the JavaScript buffers that
 display, saving and the workers share; the presenters and reduced levels for the JavaScript
-renderer (`drawing-raster.mjs`), which go with it; Pivot flattening for export
-(`drawing-flatten.mjs`, the export path). The commits themselves are the engine session's
+renderer (`drawing-raster.mjs`), which go with it. Pivot flattening for export is the engine's
+(`styk_edit::export::drawings`, [document exports](../document-exports.md#drawing-flattening)). The commits themselves are the engine session's
 commands and history entries ([History](#history)); the buffers stay here.
 
 ## History

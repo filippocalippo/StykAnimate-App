@@ -101,6 +101,37 @@ pub fn encode_rgba_png(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
     out
 }
 
+/// The largest picture (in bytes of RGBA) [`encode_drawing_png`] encodes as [`encode_rgba_png`] does (`SYNC_BYTES`).
+pub const SYNC_BYTES: usize = 1024 * 1024;
+
+/// `encodeDrawingPNG(pixels, width, height)`, the picture of a whole cel (a Pivot export's flattened drawing): up to
+/// [`SYNC_BYTES`] of pixels as [`encode_rgba_png`] writes it; a larger one as `encodePNGPortable` writes it, its rows
+/// unfiltered and deflated as the browser's own zlib does (`CompressionStream('deflate')`, Chromium's fork at level 6:
+/// [`styk_zlib::compress_chromium`]), so the bytes are the ones today's app writes.
+pub fn encode_drawing_png(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
+    if width * height * 4 <= SYNC_BYTES {
+        return encode_rgba_png(pixels, width, height);
+    }
+    let stride = width * 4;
+    let mut scan = vec![0u8; (stride + 1) * height];
+    for y in 0..height {
+        scan[y * (stride + 1) + 1..(y + 1) * (stride + 1)].copy_from_slice(&pixels[y * stride..(y + 1) * stride]);
+    }
+    let data = styk_zlib::compress_chromium(&scan);
+    drop(scan);
+    let mut header = [0u8; 13];
+    header[0..4].copy_from_slice(&(width as u32).to_be_bytes());
+    header[4..8].copy_from_slice(&(height as u32).to_be_bytes());
+    header[8] = 8;
+    header[9] = 6;
+    let mut out = Vec::with_capacity(data.len() + 64);
+    out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &data);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 /// A decoded drawing PNG: straight RGBA.
 #[derive(Clone, Debug)]
 pub struct Image {
@@ -231,5 +262,21 @@ mod tests {
         let png = encode_rgba_png(&pixels, 64, 64);
         let image = decode_png(&png, Some((64, 64))).unwrap();
         assert_eq!(image.pixels, pixels);
+    }
+
+    #[test]
+    fn a_whole_cels_picture_takes_the_tile_encoder_up_to_a_mebibyte_and_the_browsers_deflate_past_it() {
+        let picture = |width: usize, height: usize| -> Vec<u8> { (0..width * height * 4).map(|i| if i % 4 == 3 { 255 } else { ((i / 4 * 7) % 251) as u8 }).collect() };
+        // 512 × 512 is exactly SYNC_BYTES: the tile encoder's bytes.
+        let small = picture(512, 512);
+        assert_eq!(encode_drawing_png(&small, 512, 512), encode_rgba_png(&small, 512, 512));
+        // One row more: rows unfiltered, one zlib stream of Chromium's level 6.
+        let large = picture(512, 513);
+        let png = encode_drawing_png(&large, 512, 513);
+        assert_ne!(png, encode_rgba_png(&large, 512, 513));
+        assert_eq!(decode_png(&png, Some((512, 513))).unwrap().pixels, large);
+        let idat = &png[8 + 25 + 8..png.len() - 12 - 4];
+        let scan: Vec<u8> = large.chunks(512 * 4).flat_map(|row| std::iter::once(0).chain(row.iter().copied())).collect();
+        assert_eq!(idat, styk_zlib::compress_chromium(&scan), "every row has filter None");
     }
 }

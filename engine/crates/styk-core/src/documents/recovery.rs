@@ -9,15 +9,29 @@ use styk_services::worker::{Worker, run_future, run_scheduled};
 
 pub const DEFAULT_AUTOSAVE_SECONDS: f64 = 2.5;
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Activity { pub playing: bool, pub scrubbing: bool, pub gesture: bool, pub importing: bool, pub saving: bool, pub exporting: bool }
-impl Activity { fn busy(self) -> bool { self.playing || self.scrubbing || self.gesture || self.importing || self.saving || self.exporting } }
+/// What the person is doing now, as recovery waits for it: a copy is written in a quiet moment, never in the middle of one.
+/// The core reports it on every frame (`Core::drive_recovery`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub playing: bool, pub scrubbing: bool, pub gesture: bool, pub importing: bool, pub saving: bool, pub exporting: bool,
+    /// Work on its way into a document (a stroke the drawing worker is still encoding, a drag's commit): the background
+    /// checkpoint waits for it too, so that the copy holds it.
+    pub committing: bool,
+}
+impl Activity { fn busy(self) -> bool { self.playing || self.scrubbing || self.gesture || self.importing || self.saving || self.exporting || self.committing } }
 #[derive(Clone, Debug, Default)]
 pub struct View { pub copies: Vec<Record>, pub selected: Option<Slot>, pub visible: bool, pub busy: bool, pub error: Option<String> }
 #[derive(Clone, Debug)]
 pub enum Command { Refresh, Select(Slot), Restore(Slot), Discard(Slot), Dismiss, Checkpoint }
 #[derive(Debug)]
-pub enum Event { Started, Listed, Dismissed, Selected, Written { document: DocumentId, current: bool }, Restored(DocumentId), Discarded(Slot), Cleaned, Failed(RecoveryError) }
+pub enum Event {
+    Started, Listed, Dismissed, Selected, Written { document: DocumentId, current: bool }, Restored(DocumentId), Discarded(Slot), Cleaned, Failed(RecoveryError),
+    /// The background checkpoint ended ([`Documents::checkpoint_all`]).
+    Checkpointed(crate::lifecycle::Checkpoint),
+}
+
+/// The background checkpoint: the projects still owed a copy, what it has done, and when its budget ends.
+struct Flush { owed: Vec<DocumentId>, written: usize, failed: usize, due: Duration }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stamp { id: DocumentId, lineage: u64, revision: u64, epoch: u64, depth: usize }
@@ -27,6 +41,11 @@ struct Owned { lease: Arc<dyn RecoveryCopy>, record: Option<Record> }
 struct Cleanup { owned: Owned, document: Option<(DocumentId, u64)> }
 #[derive(Default)]
 pub(super) struct CopyState { owned: Option<Owned>, current: Option<Stamp>, seen: Option<Stamp>, failures: u8 }
+impl CopyState {
+    /// The project owns a copy in the store (written and not yet removed).
+    #[cfg(test)]
+    pub(super) fn holds_copy(&self) -> bool { self.owned.as_ref().is_some_and(|owned| owned.record.is_some()) }
+}
 #[derive(Default)]
 struct Deadline { since: Option<Duration>, retry: Duration, due: Option<Duration> }
 impl Deadline {
@@ -58,6 +77,11 @@ pub(super) struct RecoveryHost {
     retired: Vec<Box<dyn Send>>,
     cleanup: Vec<Cleanup>,
     interval: Duration,
+    /// The autosave interval as it was asked for, in seconds (the setting's value, clamped).
+    seconds: f64,
+    flush: Option<Flush>,
+    /// Why the last copy could not be written, until a copy of a project as it is lands.
+    copy_failure: Option<String>,
     front: Option<DocumentId>,
     deadline: Deadline,
     resting: Option<Duration>,
@@ -117,7 +141,7 @@ impl RecoveryHost {
             let _keep = &lifetime; let options = job_options.clone(); let store = store.clone();
             run_scheduled(&enqueue, move || execute(&options, store.as_ref(), work)).unwrap_or(Err(HostError::ScheduledJobLost))
         }, options.notify.clone()).map_err(|error| HostError::Spawn(error.to_string()))?;
-        Ok(Self { worker: Some(worker), clock, pending: None, retired: Vec::new(), cleanup: Vec::new(), interval: Duration::from_millis(2500), front: None,
+        Ok(Self { worker: Some(worker), clock, pending: None, retired: Vec::new(), cleanup: Vec::new(), interval: Duration::from_millis(2500), seconds: DEFAULT_AUTOSAVE_SECONDS, flush: None, copy_failure: None, front: None,
             deadline: Deadline::default(), resting: None, backoff: 1, activity: Activity::default(), view: View::default(), refresh: true, closing: None, checkpoint: false, quitting: false, quit_ready: false })
     }
     fn start_job(&mut self, action: Action, input: Input) -> bool {
@@ -164,6 +188,8 @@ impl Documents {
         if let Some(host) = self.host.as_mut() { host.quit_committed = true; }
         let Some(host) = self.recovery.as_mut() else { return Effect::QuitReady; };
         host.quitting = true; host.quit_ready = false;
+        // The quit's own checkpoint answered for every project: a background one has nothing left to do.
+        host.flush = None;
         if let Some(pending) = &host.pending { pending.cancel.cancel(); }
         for tab in &mut self.tabs { host.release(&mut tab.recovery); }
         Effect::Recovery(Event::Started)
@@ -186,25 +212,55 @@ impl Documents {
     pub(crate) fn close_checkpoint_pending(&self) -> bool {
         self.recovery.as_ref().is_some_and(|host| host.closing.is_some() || host.quitting && !host.quit_ready)
     }
+    /// The autosave interval (today's 0 to 300 seconds; 0 is off). The next copy is due one interval after the next change.
     pub fn set_autosave_seconds(&mut self, seconds: f64) {
         let Some(host) = self.recovery.as_mut() else { return; };
         let seconds = if seconds.is_finite() { seconds.clamp(0.0, 300.0) } else { DEFAULT_AUTOSAVE_SECONDS };
+        host.seconds = seconds;
         host.interval = Duration::from_secs_f64(seconds);
         host.deadline = Deadline::default();
         for tab in &mut self.tabs { tab.recovery.seen = None; }
         self.sync_recovery();
     }
+    /// What recovery was last told the person is doing ([`Documents::set_recovery_activity`]).
+    pub fn recovery_activity(&self) -> Option<Activity> { self.recovery.as_ref().map(|host| host.activity) }
+    /// The interval [`Documents::set_autosave_seconds`] last set, in seconds; `None` without recovery.
+    pub fn autosave_seconds(&self) -> Option<f64> { self.recovery.as_ref().map(|host| host.seconds) }
     pub fn set_recovery_activity(&mut self, activity: Activity) {
         if let Some(host) = self.recovery.as_mut() {
             if activity.busy() && let Some(Pending { action: Action::Write(_, Kind::Front), cancel }) = &host.pending && cancel.cancel() { host.backoff = (host.backoff * 2).min(12); }
             host.activity = activity;
         }
     }
+    /// Going to the background: every project with unsaved changes and no copy of what it holds now is owed one, written
+    /// now, one after another, past the quiet-moment rules (a save in flight or a question on screen does not hold it), and
+    /// ended at `budget` from now. It waits only for work on its way into a document ([`Activity::committing`]). Nothing
+    /// quits. Answers how many projects are owed a copy; [`Event::Checkpointed`] follows unless that is none. Asked again
+    /// while one runs, it adds the projects owed since and keeps its end.
+    pub fn checkpoint_all(&mut self, budget: Duration) -> usize {
+        let Some(host) = self.recovery.as_mut() else { return 0; };
+        if host.quitting { return 0; }
+        let owed: Vec<DocumentId> = self.tabs.iter().filter(|tab| tab.dirty() && tab.recovery.current != Some(Stamp::of(tab))).map(|tab| tab.id).collect();
+        let due = host.clock.now().saturating_add(budget);
+        let flush = host.flush.get_or_insert_with(|| Flush { owed: Vec::new(), written: 0, failed: 0, due });
+        for id in owed { if !flush.owed.contains(&id) { flush.owed.push(id); } }
+        let count = flush.owed.len();
+        if count == 0 && flush.written == 0 && flush.failed == 0 { host.flush = None; }
+        count
+    }
+    /// A background checkpoint is running.
+    pub fn checkpoint_running(&self) -> bool { self.recovery.as_ref().is_some_and(|host| host.flush.is_some()) }
+    /// Why the last recovery copy could not be written, until a copy of a project as it is lands: what the person is told
+    /// once ("Recovery copy could not be written").
+    pub fn copy_failure(&self) -> Option<&str> { self.recovery.as_ref().and_then(|host| host.copy_failure.as_deref()) }
     /// Schedule an event-loop wake at this monotonic time. `poll` also starts jobs at this deadline.
     pub fn recovery_deadline(&self) -> Option<Duration> {
         let host = self.recovery.as_ref()?;
-        if host.pending.is_some() || host.quitting { return None; }
-        host.deadline.due.into_iter().chain(host.resting).min()
+        let flush = host.flush.as_ref().map(|flush| flush.due);
+        if host.quitting { return None; }
+        // A copy in flight answers with a wake of its own; only a background checkpoint's end needs one meanwhile.
+        if host.pending.is_some() { return flush; }
+        host.deadline.due.into_iter().chain(host.resting).chain(flush).min()
     }
     pub(super) fn sync_recovery(&mut self) {
         let Some(host) = self.recovery.as_mut() else { return; }; let now = host.clock.now();
@@ -276,6 +332,10 @@ impl Documents {
             let pending = host.pending.take()?; host.view.busy = false;
             return Some(self.accept_recovery(pending, reply));
         }
+        // The background checkpoint's budget ends it even while a copy is on its way (that copy still lands).
+        if host.flush.as_ref().is_some_and(|flush| host.clock.now() >= flush.due) && let Some(flush) = host.flush.take() {
+            return Some(Effect::Recovery(Event::Checkpointed(crate::lifecycle::Checkpoint { written: flush.written, failed: flush.failed + flush.owed.len(), complete: false })));
+        }
         if host.pending.is_some() { return None; }
         // No new copy can be created until cleanup is drained: at most twelve tab leases and one
         // in-flight copy exist, even under repeated open/close input while a file service is slow.
@@ -317,16 +377,32 @@ impl Documents {
                 Err(error) => Effect::Recovery(Event::Failed(RecoveryError::Unavailable(error.to_string()))),
             });
         }
+        // The background checkpoint: done when no project is owed a copy any more, or at the end of its budget.
+        if let Some(flush) = host.flush.as_mut() {
+            let tabs = &self.tabs;
+            flush.owed.retain(|id| tabs.iter().any(|tab| tab.id == *id && tab.dirty() && tab.recovery.current != Some(Stamp::of(tab))));
+            if flush.owed.is_empty() || now >= flush.due {
+                let flush = host.flush.take()?;
+                let complete = flush.owed.is_empty() && flush.failed == 0;
+                return Some(Effect::Recovery(Event::Checkpointed(crate::lifecycle::Checkpoint { written: flush.written, failed: flush.failed + flush.owed.len(), complete })));
+            }
+        }
+        let flushing = if forced.is_none() { host.flush.as_ref().and_then(|flush| flush.owed.first().copied()) } else { None };
         let front_due = host.checkpoint || host.deadline.due.is_some_and(|due| now >= due);
         let resting_due = host.resting.is_some_and(|due| now >= due);
         let candidate = forced.map(|stamp| (stamp.id, Kind::Forced))
+            .or_else(|| flushing.map(|id| (id, Kind::Forced)))
             .or_else(|| front_due.then_some(self.active).flatten().map(|id| (id, if host.checkpoint { Kind::Forced } else { Kind::Front })))
             .or_else(|| if resting_due { self.tabs.iter().find(|tab| Some(tab.id) != self.active && tab.dirty() && tab.recovery.current != Some(Stamp::of(tab)) && tab.recovery.failures < 3).map(|tab| (tab.id, Kind::Resting)) } else { None });
         let (id, kind) = candidate?;
         let manual_busy = self.host.as_ref().is_some_and(|host| host.recovery_busy());
         let editing = self.active().is_some_and(|tab| tab.view().map_or(true, |view| view.editing));
         let host = self.recovery.as_mut()?;
-        if host.activity.busy() || manual_busy || editing {
+        if flushing == Some(id) {
+            // In the background nobody is working: only what is on its way into the document is waited for (its answer wakes
+            // the loop). The snapshot below is retried while the project's session is out on its worker.
+            if host.activity.committing { return None; }
+        } else if host.activity.busy() || manual_busy || editing {
             if front_due { host.deadline.retry(now, Duration::from_secs(1)); }
             if resting_due { host.resting = Some(now + Duration::from_secs(1)); }
             return None;
@@ -374,6 +450,13 @@ impl Documents {
                 }
             }
             let cancelled = pending.cancel.is_cancelled() || matches!(failure, Some(HostError::Save(ref error)) if matches!(**error, styk_engine::save::SaveError::Cancelled));
+            // A background checkpoint counts its copies: written once current, failed once (a cancelled one is tried again).
+            if kind == Kind::Forced && let Some(flush) = host.flush.as_mut() && let Some(at) = flush.owed.iter().position(|id| *id == stamp.id) {
+                if current && failure.is_none() { flush.owed.remove(at); flush.written += 1; }
+                else if failure.is_some() && !cancelled { flush.owed.remove(at); flush.failed += 1; }
+            }
+            if current && failure.is_none() { host.copy_failure = None; }
+            if let Some(error) = &failure && !cancelled { host.copy_failure = Some(error.to_string()); }
             if kind == Kind::Resting {
                 let delay = if failure.is_some() && !cancelled {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == stamp.id) { tab.recovery.failures += 1; }

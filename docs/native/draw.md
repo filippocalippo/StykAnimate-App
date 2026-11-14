@@ -29,7 +29,11 @@ canvas become strokes, fills and shapes on drawing layers. Today's app is the re
    translucent stroke is even. The eraser's ink is the backing's white.
 5. On the lift the worker finishes the stroke, keeps its before and after tiles and encodes the cel's tile blob (only
    the tiles that changed, on its own thread). The core then calls `commitDrawingPixels` (one history entry; the first
-   stroke on a blank exposure creates the cel in the same entry) and `@publishCel`. The ink leaves once the picture on
+   stroke on a blank exposure creates the cel in the same entry, and the first pixel edit of a version 1 cel migrates
+   it to a version 2 cel in the same entry, its worker starting from the old PNG cut into tiles at its crop) and
+   `@publishCel`, which holds the worker's blob as the bytes it is (`Value::Blob`): nothing on the interface thread
+   reads, decodes or encodes the cel's pixels, whatever its size (`drawing::cel::Source`). The evaluation reads the
+   republished cel over the tiles it had, sharing those the stroke did not change. The ink leaves once the picture on
    show is of a revision that holds the stroke.
 
 Undo and redo read `drawingReplay` before the session moves, apply the record's tiles on the cel's worker and publish

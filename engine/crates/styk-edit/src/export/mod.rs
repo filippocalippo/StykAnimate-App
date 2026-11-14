@@ -8,6 +8,7 @@
 //! The work reads a snapshot of the engine's document (the tree, the loader that made its typed views and the views),
 //! changes nothing of it, and checks a cancellation between ticks.
 
+pub mod drawings;
 mod figure;
 mod pivot;
 mod pose_sequences;
@@ -249,7 +250,8 @@ fn has_stick_nodes_shapes(report: &Value) -> bool {
     })
 }
 
-/// Whether the document holds a drawing cel the interface must flatten into a picture first.
+/// Whether the document holds a drawing cel a Pivot file cannot carry: `drawings::flatten_drawings` makes it a picture (the engine,
+/// for a Pivot file it writes; today's interface, on the codec request it is handed).
 fn has_drawings(report: &Value) -> bool {
     any_document(report, &|document| items(document.get("figure_types")).iter().any(|figure| {
         figure.path(&["_styk", "drawing", "version"]).and_then(Value::as_f64) == Some(2.0) && figure.get("image_assets").and_then(|assets| assets.item(0)).is_some_and(|asset| asset.truthy())

@@ -204,3 +204,121 @@ fn a_shape_and_a_fill_are_one_entry_each_and_change_the_cel() {
     assert_ne!(filled, outlined, "the fill changed the cel");
     assert!(filled.len() > outlined.len(), "the inside is painted now");
 }
+
+/// A stroke on a version 1 drawing (today's dense PNG cel, as older projects hold it) migrates it to a version 2 cel in
+/// the stroke's one history entry, and the old picture is under the new stroke, pixel for pixel; undo gives the old cel back.
+#[test]
+fn a_stroke_on_a_version_1_drawing_keeps_its_pixels_under_the_new_stroke() {
+    let mut core = core();
+    let mut draw = Draw::default();
+    draw.start(Arc::new(Threads), Arc::new(styk_services::SystemClock::new()), Arc::new(|| {}));
+    let mut session = answers::Session::default();
+    // A cel made by a short first stroke, then made the version 1 cel an older project holds: a 96×64 PNG whose pixel (0, 0)
+    // is the drawing's pixel (64, 32).
+    draw.feed(&stroke((100.0, 100.0), (104.0, 102.0), 1000), &stage(&core), &mut core.documents, &mut session);
+    settle(&mut draw, &mut core, &mut session, |draw, _| !draw.busy());
+    let layer = active_layer(&core);
+    let (old, _) = cel_tiles(&core).expect("a cel");
+    let id = core.documents.active().unwrap().id();
+    let records = core.documents.active().unwrap().records().unwrap().clone();
+    let mut v1 = cel::figure_of(&records, &old).unwrap();
+    let ppu = v1.path(&["_styk", "drawing", "pixelsPerUnit"]).and_then(Value::as_f64).unwrap();
+    let (width, height, crop) = (96usize, 64usize, (64i64, 32i64));
+    let mut pixels = vec![0u8; width * height * 4];
+    for y in 0..height {
+        for x in 0..width {
+            if (x * 7 + y * 11) % 13 < 3 { pixels[(y * width + x) * 4..][..4].copy_from_slice(&[x as u8, y as u8, (x + y) as u8, 255]); }
+        }
+    }
+    let mut url = b"data:image/png;base64,".to_vec();
+    styk_doc::json::base64_into(&styk_drawing::png::encode_rgba_png(&pixels, width, height), &mut url);
+    let figure = v1.make_obj().unwrap();
+    let drawing = format!(r#"{{"version":1,"celId":"{old}","width":200,"height":120,"pixelsPerUnit":{ppu},"origin":{{"x":0,"y":0}},"crop":{{"x":{},"y":{},"width":{width},"height":{height}}},"revision":0,"empty":false}}"#, crop.0, crop.1);
+    figure.get_mut("_styk").unwrap().make_obj().unwrap().set("drawing", styk_doc::json::parse(drawing.as_bytes()).unwrap());
+    let asset = figure.get_mut("image_assets").unwrap().make_arr().unwrap()[0].make_obj().unwrap();
+    asset.remove("styk_tiles");
+    asset.remove("drawing_anchor");
+    asset.set("data_url", Value::str(std::str::from_utf8(&url).unwrap()));
+    for (key, size) in [("width", width), ("height", height), ("display_width", width), ("display_height", height)] { asset.set(key, Value::Num(size as f64)); }
+    answers::call(&mut core.documents, id, "@publishCel", &[Value::str(&old), v1], &mut session).unwrap();
+    let depth = testing::undo_depth(&core);
+
+    // A new Draw (the worker that held the first stroke's cel is gone, as after reopening the project), and a stroke far
+    // from the old picture.
+    let mut draw = Draw::default();
+    draw.start(Arc::new(Threads), Arc::new(styk_services::SystemClock::new()), Arc::new(|| {}));
+    let mut on_layer = stage(&core);
+    on_layer.layer = Some((layer.clone(), true));
+    draw.feed(&stroke((700.0, 400.0), (800.0, 420.0), 3000), &on_layer, &mut core.documents, &mut session);
+    settle(&mut draw, &mut core, &mut session, |draw, _| !draw.busy());
+    assert_eq!(testing::undo_depth(&core), depth + 1, "the migration and the stroke are one entry");
+    let records = core.documents.active().unwrap().records().unwrap().clone();
+    let shown = core.documents.active().unwrap().read("drawingTarget", &Value::array(vec![Value::str(&layer), Value::Num(0.0)])).unwrap().unwrap().unwrap();
+    let migrated = shown.get("celId").and_then(Value::as_str).expect("the exposure shows a cel").to_string();
+    assert_ne!(migrated, old, "a new cel");
+    let figure = cel::figure_of(&records, &migrated).unwrap();
+    assert_eq!(figure.path(&["_styk", "drawing", "version"]).and_then(Value::as_f64), Some(2.0));
+    let blob = figure.get("image_assets").and_then(|a| a.item(0)).and_then(|a| a.get("styk_tiles").and_then(Value::payload_bytes)).expect("its tiles");
+    let mut store = styk_drawing::tiles::TileStore::new();
+    for tile in styk_drawing::codec::decode_tile_blob(&blob, None, 1e12).unwrap() { store.set(i64::from(tile.tx), i64::from(tile.ty), Some(&tile.pixels[..])).unwrap(); }
+    assert_eq!(store.read_rect(crop.0, crop.1, width as i64, height as i64), pixels, "the old picture, pixel for pixel, where it was");
+    let bounds = store.bounds().unwrap();
+    assert!(bounds.x + bounds.width > 600 && bounds.y + bounds.height > 380, "and the new stroke: {bounds:?}");
+
+    // Undo: the exposure shows the version 1 cel again, as it was.
+    draw.replay(&mut core.documents, false);
+    core.documents.undo(id).expect("undo");
+    settle(&mut draw, &mut core, &mut session, |draw, _| !draw.busy());
+    let shown = core.documents.active().unwrap().read("drawingTarget", &Value::array(vec![Value::str(&layer), Value::Num(0.0)])).unwrap().unwrap().unwrap();
+    assert_eq!(shown.get("celId").and_then(Value::as_str), Some(old.as_str()));
+    let records = core.documents.active().unwrap().records().unwrap().clone();
+    assert_eq!(cel::figure_of(&records, &old).unwrap().path(&["_styk", "drawing", "version"]).and_then(Value::as_f64), Some(1.0));
+}
+
+/// A document with a drawing layer exported to a Pivot file and opened again shows the drawing: Pivot cannot carry tile
+/// blobs, so the cel is written as a picture of its artwork (`styk_edit::export::drawings`, today's `src/drawing-flatten.mjs`).
+#[test]
+fn a_drawing_exported_to_a_pivot_file_and_opened_again_shows_the_drawing() {
+    use styk_core::export::jobs::{Job, Kind, Outcome, Place};
+    use styk_services::files::{FileTarget, fake::MemoryFiles};
+    let mut core = core();
+    let mut draw = Draw::default();
+    draw.start(Arc::new(Threads), Arc::new(styk_services::SystemClock::new()), Arc::new(|| {}));
+    let mut session = answers::Session::default();
+    draw.feed(&stroke((100.0, 100.0), (400.0, 220.0), 1000), &stage(&core), &mut core.documents, &mut session);
+    settle(&mut draw, &mut core, &mut session, |draw, _| !draw.busy());
+    let (_, blob) = cel_tiles(&core).expect("the cel holds the stroke");
+    let mut store = styk_drawing::tiles::TileStore::new();
+    for tile in styk_drawing::codec::decode_tile_blob(&blob, None, 1e12).unwrap() { store.set(i64::from(tile.tx), i64::from(tile.ty), Some(&tile.pixels[..])).unwrap(); }
+    let bounds = store.bounds().unwrap();
+    let artwork = store.read_rect(bounds.x, bounds.y, bounds.width, bounds.height);
+
+    let records = core.documents.active().unwrap().records().unwrap().clone();
+    let files = Arc::new(MemoryFiles::default());
+    let target = FileTarget::new("Drawn.piv");
+    let job = Job::start(Kind::Pivot, records, "Drawn".into(), target.clone(), Place { spawner: Arc::new(Threads), files: files.clone() }, Arc::new(|| {})).unwrap();
+    let started = Instant::now();
+    let outcome = loop {
+        if let Some(outcome) = job.outcome() { break outcome; }
+        assert!(started.elapsed() < Duration::from_secs(60), "the export ends");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    let bytes = files.get(&target).expect("the file is written");
+
+    let engine = styk_core::engine::Engine::new(|| 0.0, styk_engine::Budgets::for_device(None));
+    let reopened = styk_core::documents::PreparedDocument::open_bytes(&engine, bytes, "Drawn.piv", &|| false).expect("the Pivot file opens");
+    let mut documents = styk_core::documents::Documents::new();
+    documents.open(reopened).map_err(|(error, _)| error).unwrap();
+    let records = documents.active().unwrap().records().unwrap().clone();
+    let figures = records.get("figure_types").and_then(Value::elements).unwrap();
+    let picture = figures.iter().find_map(|figure| {
+        let asset = figure.get("image_assets")?.item(0)?;
+        let png = styk_drawing::png::decode_png(&asset.get("data_url")?.payload_bytes()?, None).ok()?;
+        (png.width as i64 == bounds.width && png.height as i64 == bounds.height).then(|| (figure.get("figure_type_id").and_then(Value::as_f64), png.pixels))
+    });
+    let (figure, pixels) = picture.expect("a picture of the cel's size");
+    assert_eq!(pixels, artwork, "the drawing's pixels, exactly");
+    let shown = documents.active().unwrap().frame_records().unwrap();
+    assert!(shown.get("objects").and_then(Value::elements).unwrap().iter().any(|object| object.get("figure_type_id").and_then(Value::as_f64) == figure), "the frame shows it");
+}

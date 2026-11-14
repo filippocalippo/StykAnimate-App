@@ -167,3 +167,49 @@ fn a_payload_drawn_twice_with_another_between_is_placed_once_however_often_it_co
         assert_eq!(assets.drawing.len(), allocated, "round {round}: removing and restoring a cel does not grow the atlas");
     }
 }
+
+/// A cel published anew after a stroke (a new tile blob in the same cel) is read over the tiles the cel had: the tiles the stroke did not
+/// change are the ones already read, shared, and only the changed one is new, so a stroke on a large drawing does not copy every tile again.
+#[test]
+fn a_cel_published_anew_shares_the_tiles_it_did_not_change() {
+    use styk_doc::{Blob, Value};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drawlist/drawing-cel.json");
+    let first = styk_doc::json::parse(&std::fs::read(path).unwrap()).unwrap();
+    let mut loader = styk_eval::load::Loader::new();
+    let cel = |doc: &styk_eval::doc::Document| doc.figures.iter().find_map(|figure| figure.images.iter().find_map(|image| image.tiles.clone())).expect("a cel");
+    let before = cel(&loader.document(&first, "first").unwrap());
+    assert!(before.tiles.len() > 2, "the fixture's cel has several tiles");
+    // The blob again with its second tile's bytes changed (a stroke there), as the cel's next publication.
+    let figure = first.get("figure_types").and_then(|f| f.item(0)).unwrap();
+    let asset = figure.get("image_assets").and_then(|a| a.item(0)).unwrap();
+    let field = asset.get("styk_tiles").cloned().unwrap();
+    let bytes = field.payload_bytes().unwrap();
+    let mut blob = bytes[..16].to_vec();
+    let mut offset = 16;
+    for index in 0..before.tiles.len() {
+        let length = u32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap()) as usize;
+        let mut png = bytes[offset + 12..offset + 12 + length].to_vec();
+        if index == 1 { png.push(0); }
+        blob.extend_from_slice(&bytes[offset..offset + 8]);
+        blob.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        blob.extend_from_slice(&png);
+        offset += 12 + length;
+    }
+    let mut second = first.clone();
+    let asset = second.make_obj().unwrap().get_mut("figure_types").unwrap().make_arr().unwrap()[0].make_obj().unwrap().get_mut("image_assets").unwrap().make_arr().unwrap()[0].make_obj().unwrap();
+    asset.set("styk_tiles", Value::Blob(Arc::new(Blob { prefix: Arc::from("data:application/x-styk-tiles;base64,"), bytes: Arc::from(blob) })));
+    let after = cel(&loader.document(&second, "second").unwrap());
+    assert_eq!(after.tiles.len(), before.tiles.len());
+    for (index, (old, new)) in before.tiles.iter().zip(&after.tiles).enumerate() {
+        assert_eq!((old.0, old.1), (new.0, new.1));
+        if index == 1 {
+            assert!(!Arc::ptr_eq(&old.2, &new.2) && new.2.len() == old.2.len() + 1, "the changed tile is read anew");
+        } else {
+            assert!(Arc::ptr_eq(&old.2, &new.2), "tile {index} is the one already read");
+        }
+    }
+    assert_eq!(after.levels, level_tiles(&after.tiles), "the levels of the tiles where they are");
+    // What a loader that never saw the first cel reads of the second is the same.
+    let fresh = cel(&styk_eval::load::Loader::new().document(&second, "fresh").unwrap());
+    assert!(fresh.tiles.iter().zip(&after.tiles).all(|(a, b)| a == b));
+}

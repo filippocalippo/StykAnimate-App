@@ -11,6 +11,7 @@
  */
 import {deflateSync, crc32} from 'node:zlib';
 import {movieclipFigure} from '../src/movieclips.mjs';
+import {encodeTile} from '../src/drawing-tile-codec.mjs';
 
 const fixed = value => Math.round(value * 1000) / 1000;
 /** A stable id of the form the app writes for effects and clips (a version 4 UUID), numbered. */
@@ -212,6 +213,59 @@ function shapes(document, spec) {
   }
 }
 
+// --- Drawings -------------------------------------------------------------------------------------------------------
+
+/**
+ * `drawings`: `cels` drawn layers of `celSize` pixels, each a version 2 drawing cel (tiles of 64² pixels, published as
+ * the app publishes them: one PNG a tile in a tile blob), shown over the scene on every frame. The artwork is soft
+ * strokes with grain, like a painted background, so its tiles neither compress to nothing nor to noise.
+ */
+function drawings(document, spec, next) {
+  const [width, height] = spec.celSize, tile = 64, uidBase = 100000;
+  let typeId = Math.max(...document.figure_types.map(type => type.figure_type_id)) + 1;
+  const cels = Array.from({length: spec.cels}, (_, index) => {
+    const tiles = [];
+    for (let ty = 0; ty < height / tile; ty++) {
+      for (let tx = 0; tx < width / tile; tx++) {
+        const pixels = new Uint8ClampedArray(tile * tile * 4);
+        for (let y = 0; y < tile; y++) {
+          for (let x = 0; x < tile; x++) {
+            const px = tx * tile + x, py = ty * tile + y, wave = Math.sin(px / (90 + index * 13) + Math.cos(py / 70) * 2), at = (y * tile + x) * 4;
+            if (wave < -.55) continue;
+            const grain = (next() - .5) * 12;
+            pixels[at] = 120 + 100 * wave + grain; pixels[at + 1] = 60 + (py * 120 / height) + grain; pixels[at + 2] = 90 + index * 40 + grain;
+            pixels[at + 3] = Math.min(255, (wave + .55) * 400);
+          }
+        }
+        tiles.push({tx, ty, png: encodeTile(pixels)});
+      }
+    }
+    const head = 16 + 12 * tiles.length, blob = Buffer.alloc(tiles.reduce((sum, t) => sum + t.png.length, head));
+    blob.writeUInt32BE(0x54595453, 0); blob.writeUInt32LE(1, 4); blob.writeUInt32LE(tile, 8); blob.writeUInt32LE(tiles.length, 12);
+    let at = 16;
+    for (const t of tiles) { blob.writeInt32LE(t.tx, at); blob.writeInt32LE(t.ty, at + 4); blob.writeUInt32LE(t.png.length, at + 8); Buffer.from(t.png).copy(blob, at + 12); at += 12 + t.png.length; }
+    const id = typeId++;
+    document.figure_types.push({figure_type_id: id, name: `Drawing ${index + 1}`, segment_count: 1,
+      segments: [{segment_id: 1, parent_id: 0, length: 256, angle_rad: 0, thickness: 0, bend_rad: 0, primitive_code: 2, aux_code: 0, flags: 2, segment_type: 'image', segment_kind: 'image', color_rgb: [0, 0, 0], transparency: 0, extra_u16: 0, extra_u8_a: 0, extra_u8_b: 0, extra: [0, 0, 0], visible: true, z_order: 1}],
+      polyfills: [], text_assets: [],
+      image_assets: [{kind: 'image', asset_index: 0, table_index: 0, mime_type: 'image/png', width: 1, height: 1, data_url: EMPTY_PNG,
+        anchor_start: {x: 0, y: 0}, anchor_end: {x: 256, y: 0}, anchor_length: 256, anchor_angle_rad: 0, display_width: 1, display_height: 1,
+        drawing_anchor: {x: 0, y: 0}, styk_tiles: `data:application/x-styk-tiles;base64,${blob.toString('base64')}`}],
+      _styk: {sourceName: 'Drawing', drawing: {version: 2, celId: `cel-${uuid(index + 1)}`, pixelsPerUnit: 1, revision: 1, bounds: {x: 0, y: 0, width, height}}}});
+    return id;
+  });
+  for (const frame of document.keyframes) {
+    cels.forEach((id, index) => {
+      // Drawn over the scene: last in the frame's draw order.
+      frame.object_draw_order?.push(frame.objects.length);
+      frame.object_draw_order_unique_ids?.push(uidBase + index);
+      frame.objects.push({object_slot: frame.objects.length, unique_id: uidBase + index, figure_type_id: id, root_x: 0, root_y: 0, scale: 1,
+        color_override_raw: 0, field28: 0, angles: [0], len_flag: 0, lengths: [], bend_flag: 0, bends: [], join: null});
+    });
+  }
+}
+const EMPTY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
+
 /**
  * The features by name: `apply(document, spec, next, build)` changes the plain document in place; `measure(spec)` is
  * what reports say the workload holds beyond figures and frames. `version` is part of a generated file's name: change
@@ -225,5 +279,6 @@ export const FEATURES = Object.freeze({
   camera: {version: 1, apply: camera, measure: spec => ({scene: spec.canvas, canvas: spec.shot, cameraKeys: spec.keyframes})},
   text: {version: 1, apply: text, measure: spec => ({labels: spec.figures, glyphsPerFrame: spec.figures * 7})},
   shapes: {version: 1, apply: shapes, measure: spec => ({fillsPerFrame: spec.figures * (Math.ceil(spec.segments / spec.chain) + 1)})},
+  drawings: {version: 1, apply: drawings, measure: spec => ({drawings: spec.cels, drawingPixels: spec.cels * spec.celSize[0] * spec.celSize[1]})},
 });
 

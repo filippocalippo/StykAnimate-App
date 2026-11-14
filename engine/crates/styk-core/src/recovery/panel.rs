@@ -43,6 +43,12 @@ pub struct Panel {
     quit_requested: bool,
     picking: bool,
     session_end: Option<SessionEnd>,
+    /// What the person is told of saves and copies, and the band's save state.
+    messages: super::messages::Messages,
+    /// The app is in the background (`lifecycle::Event::Background` until `Foreground`).
+    background: bool,
+    /// The background checkpoint: running (`None` inside), or what the last one did.
+    checkpoint: Option<Option<crate::lifecycle::Checkpoint>>,
 }
 
 /// A refusal of the documents host as the person reads it.
@@ -307,9 +313,29 @@ impl Panel {
         self.control(Request::Respond { prompt: prompt.id, choice }, documents, host, focus, documents_out)
     }
 
-    /// Route close/checkpoint progress and terminal answers; confirmations open the existing prompt.
+    /// The app went to the background: `owed` projects are getting their copies now (none: the checkpoint is done).
+    pub(crate) fn backgrounded(&mut self, owed: usize) {
+        self.background = true;
+        self.checkpoint = Some(if owed == 0 { Some(crate::lifecycle::Checkpoint { complete: true, ..Default::default() }) } else { None });
+    }
+    pub(crate) fn foregrounded(&mut self) { self.background = false; }
+    /// Whether the app is in the background.
+    pub fn in_background(&self) -> bool { self.background }
+    /// The background checkpoint: `Some(None)` while it runs, then what it did; `None` before the first. A front end that
+    /// went to the background keeps calling the host's frame on its wakes until this is no longer running.
+    pub fn background_checkpoint(&self) -> Option<Option<crate::lifecycle::Checkpoint>> { self.checkpoint }
+
+    /// Route close/checkpoint progress and terminal answers; confirmations open the existing prompt. Every effect also
+    /// passes the messages a person is owed and the band's save state ([`super::messages`]).
     pub(crate) fn effect(&mut self, effect: &Doc, documents: &Documents, host: &mut Host, focus: &mut FocusState) -> Vec<Effect> {
         if self.session_end_expired() { return Vec::new(); }
+        if let Doc::Recovery(crate::documents::recovery::Event::Checkpointed(done)) = effect { self.checkpoint = Some(Some(*done)); }
+        let mut effects = self.messages.tell(effect, documents);
+        effects.extend(self.answer(effect, documents, host, focus));
+        effects
+    }
+
+    fn answer(&mut self, effect: &Doc, documents: &Documents, host: &mut Host, focus: &mut FocusState) -> Vec<Effect> {
         if self.picking && matches!(effect, Doc::Started(_) | Doc::Failed { .. } | Doc::Stale(_)) {
             self.picking = false;
             let mut effects = vec![Effect::PollDocuments];

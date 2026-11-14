@@ -363,6 +363,44 @@ fn the_render_path_orders_its_calls_never_waits_and_keeps_the_last_picture_while
     surface.close();
 }
 
+/// Memory running short at the highest level lets go of every frame the stage keeps and of the picture on the device, and
+/// the next frame is still drawn: a painter is made again on the context the toolkit hands over. A lost surface lets go of
+/// the painter the same way, and the context of the surface that returns draws.
+#[test]
+fn memory_running_short_at_the_highest_level_releases_the_caches_and_the_next_frame_is_drawn() {
+    use styk_core::commands::CommandId;
+    let Some(gpu) = gpu() else { return };
+    let mut core = core_with(Arc::new(platform_spawn::ThreadSpawner), Arc::new(FixedClock::new()));
+    let surface = core.stage().expect("a stage");
+    let size = [960, 540];
+    let target = target(&gpu, size);
+    settle(&gpu, &surface, 1, &target, size);
+    assert!(surface.frame_stats().is_some_and(|stats| stats.cached_bytes > 0), "the stage keeps the frames it built");
+    core.dispatch(Command::Run(styk_core::lifecycle::Pressure::Critical.command()));
+    assert_eq!(surface.status(), PaintStatus::Pending, "the picture on the device is gone");
+    assert!(surface.shown_key().is_none());
+    let clock = SystemClock::new();
+    let began = clock.now();
+    while surface.frame_stats().is_some_and(|stats| stats.cached_bytes > 0) {
+        assert!(clock.now() - began < Duration::from_secs(10), "the frame scheduler let go of its frames on its workers");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    surface.take_calls();
+    settle(&gpu, &surface, 1, &target, size);
+    assert!(surface.take_calls().contains(&Call::Attach), "a painter is made again on the same context");
+    assert!(frame(&gpu, &surface, 1, &target, size), "the next frame is drawn");
+    // The surface is destroyed and comes back with a new context.
+    core.dispatch(Command::Run(CommandId::SurfaceLost));
+    assert!(surface.shown_key().is_none() && !frame_would_touch(&surface));
+    core.dispatch(Command::Run(CommandId::SurfaceReady));
+    settle(&gpu, &surface, 2, &target, size);
+    assert!(frame(&gpu, &surface, 2, &target, size), "the returned surface draws");
+    surface.close();
+}
+
+/// Whether the stage still holds a painter (anything on the device).
+fn frame_would_touch(surface: &Surface) -> bool { !surface.painter_exited() }
+
 #[test]
 fn losing_focus_ends_space_and_drags_so_nothing_navigates_afterwards() {
     let (mut core, surface, _) = quiet();

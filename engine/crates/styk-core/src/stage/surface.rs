@@ -502,6 +502,40 @@ impl Surface {
         self.with(Inner::close);
     }
 
+    /// The graphics context goes away, or memory runs short: the painter and the pictures it holds on the device are let
+    /// go now (its worker reclaims them; nothing is joined), and nothing touches the device again. The next
+    /// [`Surface::prepare`] makes a painter on the context it is given, whatever its identity, and paints the frame again.
+    pub fn release_painter(&self) {
+        self.with(|inner| {
+            if let Some(mut painter) = inner.painter.take() {
+                painter.close();
+            }
+            inner.gpu = None;
+            inner.fault = None;
+            inner.status = PaintStatus::Pending;
+            inner.dirty = true;
+        });
+        self.progress.notify();
+    }
+
+    /// Memory runs short: every frame the scheduler keeps (built ahead, for playback, onion skins, previews, the one on
+    /// show) is let go on its workers, and the frame on show is asked for again when the stage next prepares.
+    pub fn trim_frames(&self) {
+        self.with(|inner| {
+            if !inner.closed {
+                let _ = inner.host.frames_mut().republish();
+                inner.dirty = true;
+            }
+        });
+        self.progress.notify();
+    }
+
+    /// The frame scheduler's numbers (what it keeps), for the tests of the memory it lets go.
+    #[cfg(feature = "testing")]
+    pub fn frame_stats(&self) -> Option<frames::Stats> {
+        self.with(|inner| inner.host.frames().stats()).flatten()
+    }
+
     #[cfg(feature = "testing")]
     pub fn take_calls(&self) -> Vec<Call> {
         self.with(|inner| std::mem::take(&mut inner.calls)).unwrap_or_default()

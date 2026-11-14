@@ -8,6 +8,8 @@
 
 pub mod model;
 #[cfg(feature = "engine")]
+mod messages;
+#[cfg(feature = "engine")]
 mod panel;
 mod when;
 

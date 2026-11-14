@@ -23,17 +23,115 @@ pub struct Target {
     pub ppu: f64,
     /// Cel pixels to document units.
     pub matrix: Matrix,
-    /// The cel's published tiles (`styk_tiles`), decoded on the drawing worker.
-    pub blob: Option<Arc<[u8]>>,
+    /// Where the cel's worker finds its pixels (decoded on that worker, never here).
+    pub source: Source,
     /// The cel definition's `revision`.
     pub revision: f64,
+    /// The stroke migrates a version 1 cel (this one) to the version 2 cel `cel` (`migrateDrawingFigure`): the commit
+    /// carries `figure` and `object`, and the worker starts from the old cel's pixels.
+    pub migrated_from: Option<String>,
+}
+
+/// Where the worker of a cel finds its pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// A cel with nothing painted on it.
+    Blank,
+    /// A version 2 cel's published tiles: its `styk_tiles` as the document holds it (the bytes, or a data URL's text).
+    Tiles(Value),
+    /// A version 1 cel's one dense PNG (its `data_url`), and where the PNG's pixel (0, 0) is among the cel's pixels (`crop`).
+    Legacy { png: Value, crop: [i64; 2] },
 }
 
 /// The carrier PNG every v2 cel has (`EMPTY_PNG`).
 pub const EMPTY_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
 
+/// What a published cel's `styk_tiles` text begins with.
+pub const TILES_PREFIX: &str = "data:application/x-styk-tiles;base64,";
+
 fn num(value: &Value, key: &str) -> Option<f64> {
     value.get(key).and_then(Value::as_f64)
+}
+
+fn point(x: f64, y: f64) -> Value {
+    let mut point = styk_doc::Obj::new();
+    point.set("x", Value::Num(x));
+    point.set("y", Value::Num(y));
+    Value::object(point)
+}
+
+/// The pixels of the cel `figure` defines, as its worker loads them.
+pub fn source(figure: &Value) -> Source {
+    let asset = figure.get("image_assets").and_then(|assets| assets.item(0));
+    let drawing = figure.path(&["_styk", "drawing"]);
+    if drawing.as_ref().and_then(|drawing| num(drawing, "version")) == Some(1.0) {
+        let crop = drawing.as_ref().and_then(|drawing| drawing.get("crop").cloned()).unwrap_or(Value::Null);
+        return match asset.and_then(|asset| asset.get("data_url").cloned()) {
+            Some(png) => Source::Legacy { png, crop: [num(&crop, "x").unwrap_or(0.0) as i64, num(&crop, "y").unwrap_or(0.0) as i64] },
+            None => Source::Blank,
+        };
+    }
+    match asset.and_then(|asset| asset.get("styk_tiles").cloned()).filter(Value::truthy) {
+        Some(tiles) => Source::Tiles(tiles),
+        None => Source::Blank,
+    }
+}
+
+impl Source {
+    /// The cel's tiles: a version 1 PNG cut into tiles at its crop (`decode-legacy`), the tile blob's tiles with their
+    /// PNGs. Runs on the cel's worker.
+    pub fn decode(&self) -> Result<(styk_drawing::tiles::TileStore, Vec<styk_drawing::codec::DecodedTile>), String> {
+        let mut store = styk_drawing::tiles::TileStore::new();
+        match self {
+            Source::Blank => Ok((store, Vec::new())),
+            Source::Tiles(field) => {
+                let blob = field.payload_bytes().ok_or("errors.drawingModel.invalidDrawingTileBlob")?;
+                if blob.is_empty() { return Ok((store, Vec::new())); }
+                let decoded = styk_drawing::codec::decode_tile_blob(&blob, None, 1e12).map_err(|error| error.to_string())?;
+                Ok((store, decoded))
+            }
+            Source::Legacy { png, crop } => {
+                let bytes = png.payload_bytes().ok_or("errors.drawingPng.invalidDrawingPngSignature")?;
+                let image = styk_drawing::png::decode_png(&bytes, None).map_err(|error| error.to_string())?;
+                store.write_rect(crop[0], crop[1], image.width as i64, image.height as i64, &image.pixels).map_err(|error| error.to_string())?;
+                store.prune();
+                Ok((store, Vec::new()))
+            }
+        }
+    }
+}
+
+/// `migrateDrawingFigure(figure, typeId, {celId})`: a version 1 cel as a version 2 cel `cel` of figure type `type_id`, with
+/// the same anchors and segment, so that the same object poses its pixels where they were: the old PNG's pixel `p` is the
+/// tile pixel `p + crop`, so the drawing anchor is `anchor_start + crop`. Its tiles are published by the stroke that made
+/// it (its bounds with them).
+pub fn migrate(figure: &Value, type_id: f64, cel: &str) -> Option<Value> {
+    let old = figure.path(&["_styk", "drawing"])?;
+    if num(&old, "version") != Some(1.0) { return None; }
+    let crop = old.get("crop").cloned().unwrap_or(Value::Null);
+    let (cx, cy) = (num(&crop, "x").unwrap_or(0.0), num(&crop, "y").unwrap_or(0.0));
+    let mut copy = figure.clone();
+    copy.make_obj()?.set("figure_type_id", Value::Num(type_id));
+    let asset = copy.make_obj()?.get_mut("image_assets")?.make_arr()?.get_mut(0)?.make_obj()?;
+    asset.remove("styk_tiles");
+    let start = asset.get("anchor_start").cloned().unwrap_or(Value::Null);
+    let end = asset.get("anchor_end").cloned().unwrap_or(Value::Null);
+    let (sx, sy) = (num(&start, "x").unwrap_or(0.0), num(&start, "y").unwrap_or(0.0));
+    let (ex, ey) = (num(&end, "x").unwrap_or(0.0), num(&end, "y").unwrap_or(0.0));
+    let anchor = (sx + cx, sy + cy);
+    asset.set("data_url", Value::str(EMPTY_PNG));
+    for key in ["width", "height", "display_width", "display_height"] { asset.set(key, Value::Num(1.0)); }
+    asset.set("anchor_start", point(anchor.0, anchor.1));
+    asset.set("anchor_end", point(anchor.0 + ex - sx, anchor.1 + ey - sy));
+    asset.set("drawing_anchor", point(anchor.0, anchor.1));
+    let mut drawing = styk_doc::Obj::new();
+    drawing.set("version", Value::Num(2.0));
+    drawing.set("celId", Value::str(cel));
+    drawing.set("pixelsPerUnit", old.get("pixelsPerUnit").cloned().unwrap_or(Value::Num(1.0)));
+    drawing.set("revision", Value::Num(0.0));
+    drawing.set("bounds", Value::Null);
+    copy.make_obj()?.get_mut("_styk")?.make_obj()?.set("drawing", Value::object(drawing));
+    Some(copy)
 }
 
 /// The figure definition of cel `cel` among the document's records.
@@ -102,7 +200,9 @@ pub fn new_cel_id(seed: u64) -> String {
 }
 
 /// What the session answered for `drawingTarget(layer, tick)`, made a [`Target`]: the cel it shows, else a new cel at
-/// `new_ppu` pixels per unit.
+/// `new_ppu` pixels per unit. A version 1 cel becomes the version 2 cel the stroke migrates it to (`seed` names it), with
+/// the next figure type the session answered: pixel edits migrate, as today's `pointerDown` does. Nothing here decodes
+/// the cel's pixels: its worker does ([`Source`]).
 pub fn target(records: &Value, layer: &str, tick: f64, answer: &Value, new_ppu: f64, seed: u64) -> Option<Target> {
     let key = answer.get("keyId").and_then(Value::as_str)?.to_string();
     let start = num(answer, "start").unwrap_or(tick);
@@ -110,11 +210,18 @@ pub fn target(records: &Value, layer: &str, tick: f64, answer: &Value, new_ppu: 
     match answer.get("celId").and_then(Value::as_str) {
         Some(cel) => {
             let figure = figure_of(records, cel)?;
-            let object = answer.get("object").filter(|o| o.is_object())?.clone();
+            let mut object = answer.get("object").filter(|o| o.is_object())?.clone();
             let drawing = figure.path(&["_styk", "drawing"]).cloned().unwrap_or(Value::Null);
             let ppu = num(&drawing, "pixelsPerUnit").unwrap_or(1.0);
-            let blob = figure.get("image_assets").and_then(|a| a.item(0)).and_then(|asset| asset.get("styk_tiles").and_then(Value::payload_bytes));
-            Some(Target { layer: layer.into(), tick, key, start, end, cel: cel.into(), created: false, matrix: matrix(&figure, &object)?, figure, object, ppu, blob, revision: num(&drawing, "revision").unwrap_or(0.0) })
+            let source = source(&figure);
+            if num(&drawing, "version") == Some(1.0) {
+                let type_id = num(answer, "figureTypeId").unwrap_or(1.0);
+                let migrated_cel = new_cel_id(seed);
+                let migrated = migrate(&figure, type_id, &migrated_cel)?;
+                object.make_obj()?.set("figure_type_id", Value::Num(type_id));
+                return Some(Target { layer: layer.into(), tick, key, start, end, cel: migrated_cel, created: false, matrix: matrix(&migrated, &object)?, figure: migrated, object, ppu, source, revision: 0.0, migrated_from: Some(cel.into()) });
+            }
+            Some(Target { layer: layer.into(), tick, key, start, end, cel: cel.into(), created: false, matrix: matrix(&figure, &object)?, figure, object, ppu, source, revision: num(&drawing, "revision").unwrap_or(0.0), migrated_from: None })
         }
         None => {
             let type_id = num(answer, "figureTypeId").unwrap_or(1.0);
@@ -122,7 +229,7 @@ pub fn target(records: &Value, layer: &str, tick: f64, answer: &Value, new_ppu: 
             let cel = new_cel_id(seed);
             let figure = new_figure(type_id, &cel, new_ppu);
             let object = new_object(type_id, uid, new_ppu);
-            Some(Target { layer: layer.into(), tick, key, start, end, matrix: matrix(&figure, &object)?, cel, created: true, figure, object, ppu: new_ppu, blob: None, revision: 0.0 })
+            Some(Target { layer: layer.into(), tick, key, start, end, matrix: matrix(&figure, &object)?, cel, created: true, figure, object, ppu: new_ppu, source: Source::Blank, revision: 0.0, migrated_from: None })
         }
     }
 }
@@ -136,22 +243,24 @@ impl Target {
         o.set("keyId", Value::str(&self.key));
         o.set("celId", Value::str(&self.cel));
         o.set("selectable", Value::Bool(true));
-        if self.created {
-            o.set("created", Value::Bool(true));
+        if self.created || self.migrated_from.is_some() {
+            match &self.migrated_from {
+                Some(from) => o.set("migratedFrom", Value::str(from)),
+                None => o.set("created", Value::Bool(true)),
+            }
             o.set("figure", self.figure.clone());
             o.set("object", self.object.clone());
         }
         Value::object(o)
     }
 
-    /// The cel's definition with its new tiles published: the blob as a data URL, its bounds and its next revision.
-    pub fn published(figure: &Value, blob: &[u8], bounds: Option<[i64; 4]>, revision: f64) -> Value {
+    /// The cel's definition with its new tiles published: the worker's blob, its bounds and its next revision. The blob is
+    /// held as the bytes it is ([`Value::Blob`], the text of a data URL to every reader): no text is made of it here, on
+    /// the interface thread, however large the cel; a save writes the bytes as they are.
+    pub fn published(figure: &Value, blob: &Arc<[u8]>, bounds: Option<[i64; 4]>, revision: f64) -> Value {
         let mut figure = figure.clone();
-        let mut base64 = Vec::with_capacity(blob.len() * 4 / 3 + 4);
-        json::base64_into(blob, &mut base64);
-        let url = format!("data:application/x-styk-tiles;base64,{}", String::from_utf8_lossy(&base64));
         if let Some(asset) = figure.make_obj().and_then(|f| f.get_mut("image_assets")).and_then(Value::make_arr).and_then(|a| a.get_mut(0)).and_then(Value::make_obj) {
-            if blob.is_empty() { asset.remove("styk_tiles"); } else { asset.set("styk_tiles", Value::str(&url)); }
+            if blob.is_empty() { asset.remove("styk_tiles"); } else { asset.set("styk_tiles", Value::Blob(Arc::new(styk_doc::Blob { prefix: Arc::from(TILES_PREFIX), bytes: blob.clone() }))); }
         }
         if let Some(drawing) = figure.make_obj().and_then(|f| f.get_mut("_styk")).and_then(Value::make_obj).and_then(|s| s.get_mut("drawing")).and_then(Value::make_obj) {
             drawing.set("revision", Value::Num(revision));
@@ -212,10 +321,45 @@ mod tests {
     #[test]
     fn a_published_cel_carries_its_tiles_bounds_and_revision() {
         let figure = new_figure(2.0, "cel-z", 2.0);
-        let out = Target::published(&figure, &[1, 2, 3], Some([0, -64, 64, 128]), 3.0);
+        let blob: Arc<[u8]> = Arc::from(&[1u8, 2, 3][..]);
+        let out = Target::published(&figure, &blob, Some([0, -64, 64, 128]), 3.0);
         let asset = out.get("image_assets").and_then(|a| a.item(0)).unwrap();
-        assert_eq!(asset.get("styk_tiles").and_then(Value::payload_bytes).as_deref(), Some(&[1u8, 2, 3][..]));
+        let tiles = asset.get("styk_tiles").unwrap();
+        assert_eq!(tiles.payload_bytes().as_deref(), Some(&[1u8, 2, 3][..]));
+        // The worker's bytes themselves: publishing makes no copy or text of them, whatever the cel's size.
+        assert!(matches!(tiles, Value::Blob(held) if Arc::ptr_eq(&held.bytes, &blob)));
+        assert_eq!(tiles.text().as_deref(), Some("data:application/x-styk-tiles;base64,AQID"), "read as today's data URL");
         assert_eq!(out.path(&["_styk", "drawing", "revision"]).and_then(Value::as_f64), Some(3.0));
         assert_eq!(out.path(&["_styk", "drawing", "bounds", "y"]).and_then(Value::as_f64), Some(-64.0));
+    }
+
+    #[test]
+    fn a_version_1_cel_migrates_to_a_version_2_cel_that_poses_its_pixels_where_they_were() {
+        // A version 1 cel of a 96×64 PNG whose pixel (0, 0) is the drawing's pixel (40, 24), on a moved and turned object.
+        let mut v1 = new_figure(3.0, "cel-old", 2.0);
+        let o = v1.make_obj().unwrap();
+        o.get_mut("_styk").unwrap().make_obj().unwrap().set("drawing", json::parse(br#"{"version":1,"celId":"cel-old","width":200,"height":120,"pixelsPerUnit":2,"origin":{"x":0,"y":0},"crop":{"x":40,"y":24,"width":96,"height":64},"revision":4,"empty":false}"#).unwrap());
+        let asset = o.get_mut("image_assets").unwrap().make_arr().unwrap()[0].make_obj().unwrap();
+        asset.remove("drawing_anchor");
+        asset.set("anchor_start", point(10.0, 5.0));
+        asset.set("anchor_end", point(266.0, 5.0));
+        let mut object = new_object(3.0, 9.0, 2.0);
+        let fields = object.make_obj().unwrap();
+        fields.set("root_x", Value::Num(120.0));
+        fields.set("angles", Value::array(vec![Value::Num(0.4)]));
+        let before = matrix(&v1, &object).unwrap();
+        let migrated = migrate(&v1, 7.0, "cel-new").unwrap();
+        assert_eq!(migrated.get("figure_type_id").and_then(Value::as_f64), Some(7.0));
+        assert_eq!(json::to_string(migrated.path(&["_styk", "drawing"]).unwrap()), r#"{"version":2,"celId":"cel-new","pixelsPerUnit":2,"revision":0,"bounds":null}"#);
+        let asset = migrated.get("image_assets").and_then(|a| a.item(0)).unwrap();
+        assert_eq!(json::to_string(asset.get("drawing_anchor").unwrap()), r#"{"x":50,"y":29}"#, "anchor_start + crop");
+        let after = matrix(&migrated, &object).unwrap();
+        // The old PNG's pixel p is the new cel's tile pixel p + crop: both land on the same document point.
+        let map = |m: &Matrix, (x, y): (f64, f64)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+        for p in [(0.0, 0.0), (95.0, 63.0), (17.0, 40.0)] {
+            let (a, b) = (map(&before, p), map(&after, (p.0 + 40.0, p.1 + 24.0)));
+            assert!((a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9, "{p:?}: {a:?} {b:?}");
+        }
+        assert!(matches!(source(&v1), Source::Legacy { crop: [40, 24], .. }), "the worker starts from the old PNG at its crop");
     }
 }

@@ -65,7 +65,7 @@ pub(crate) const STEPS: &[Step] = &[
     // The rail's tools and the zoom are stage events.
     Step::Claim(stage_command),
     // Going to the background must not wait for the panels: the system may end the application first.
-    Step::Owner(Owner::Lifecycle, None),
+    Step::Owner(Owner::Lifecycle, Some(super::lifecycle::route)),
     // Every panel finishes what it has open; what cannot run yet waits its turn.
     Step::Settle,
     // A page or dialog of the window: the front end shows it in this turn.

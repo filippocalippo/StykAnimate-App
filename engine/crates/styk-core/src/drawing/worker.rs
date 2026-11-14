@@ -288,16 +288,17 @@ pub struct Worker {
 impl Worker {
     /// Starts the worker over a cel of `tiles` (empty for a blank cel) as a task of `spawner`; its timings are read from `clock`.
     pub fn spawn(tiles: Vec<(i64, i64, Vec<u8>)>, waker: Waker, clock: Arc<dyn Clock>, spawner: &dyn Spawner) -> Result<Worker, SpawnError> {
-        Worker::start(tiles, None, waker, clock, spawner)
+        Worker::start(tiles, super::cel::Source::Blank, waker, clock, spawner)
     }
 
-    /// Starts the worker over a published cel: `blob` (its `styk_tiles`) is decoded on the worker's own thread, before
-    /// any request is taken. A blob that does not decode starts an empty cel and answers [`Reply::EncodeFailed`].
-    pub fn spawn_cel(blob: Option<Arc<[u8]>>, waker: Waker, clock: Arc<dyn Clock>, spawner: &dyn Spawner) -> Result<Worker, SpawnError> {
-        Worker::start(Vec::new(), blob, waker, clock, spawner)
+    /// Starts the worker over a cel as the document holds it: `source` (its `styk_tiles`, or a version 1 cel's PNG) is decoded on
+    /// the worker's own thread, before any request is taken. One that does not decode starts an empty cel and answers
+    /// [`Reply::EncodeFailed`].
+    pub fn spawn_cel(source: super::cel::Source, waker: Waker, clock: Arc<dyn Clock>, spawner: &dyn Spawner) -> Result<Worker, SpawnError> {
+        Worker::start(Vec::new(), source, waker, clock, spawner)
     }
 
-    fn start(tiles: Vec<(i64, i64, Vec<u8>)>, blob: Option<Arc<[u8]>>, waker: Waker, clock: Arc<dyn Clock>, spawner: &dyn Spawner) -> Result<Worker, SpawnError> {
+    fn start(tiles: Vec<(i64, i64, Vec<u8>)>, source: super::cel::Source, waker: Waker, clock: Arc<dyn Clock>, spawner: &dyn Spawner) -> Result<Worker, SpawnError> {
         let (requests, receiver) = channel();
         let (reply_sender, replies) = channel();
         let shared = Arc::new(Shared {
@@ -313,7 +314,7 @@ impl Worker {
         });
         let thread_shared = shared.clone();
         // The task is never joined: it ends when it sees the shutdown flag.
-        spawner.spawn("styk-drawing", Box::new(move || run(tiles, blob, receiver, reply_sender, thread_shared, waker, clock)))?;
+        spawner.spawn("styk-drawing", Box::new(move || run(tiles, source, receiver, reply_sender, thread_shared, waker, clock)))?;
         Ok(Worker { requests, replies: Mutex::new(replies), shared })
     }
 
@@ -547,26 +548,28 @@ struct State {
     clock: Arc<dyn Clock>,
 }
 
-fn run(tiles: Vec<(i64, i64, Vec<u8>)>, blob: Option<Arc<[u8]>>, requests: Receiver<Request>, replies: Sender<Reply>, shared: Arc<Shared>, waker: Waker, clock: Arc<dyn Clock>) {
+fn run(tiles: Vec<(i64, i64, Vec<u8>)>, source: super::cel::Source, requests: Receiver<Request>, replies: Sender<Reply>, shared: Arc<Shared>, waker: Waker, clock: Arc<dyn Clock>) {
     let mut cel = TileStore::new();
     for (tx, ty, pixels) in tiles {
         let _ = cel.set(tx, ty, Some(&pixels));
     }
     // The published PNG of each tile is kept: a publication encodes only the tiles a change touched.
     let mut encoded = HashMap::new();
-    if let Some(blob) = blob.filter(|blob| !blob.is_empty()) {
-        match styk_drawing::codec::decode_tile_blob(&blob, None, 1e12) {
-            Ok(decoded) => {
-                for tile in decoded {
-                    if cel.set(i64::from(tile.tx), i64::from(tile.ty), Some(&tile.pixels[..])).is_ok() && cel.has(i64::from(tile.tx), i64::from(tile.ty)) {
-                        encoded.insert((tile.tx, tile.ty), tile.png);
-                    }
+    match source.decode() {
+        Ok((legacy, decoded)) => {
+            // A version 1 cel's pixels: its first publication encodes every tile.
+            for tile in legacy.iter() {
+                let _ = cel.set(i64::from(tile.tx), i64::from(tile.ty), Some(&tile.pixels[..]));
+            }
+            for tile in decoded {
+                if cel.set(i64::from(tile.tx), i64::from(tile.ty), Some(&tile.pixels[..])).is_ok() && cel.has(i64::from(tile.tx), i64::from(tile.ty)) {
+                    encoded.insert((tile.tx, tile.ty), tile.png);
                 }
             }
-            Err(error) => {
-                let _ = replies.send(Reply::EncodeFailed { stroke: None, message: error.to_string() });
-                waker();
-            }
+        }
+        Err(message) => {
+            let _ = replies.send(Reply::EncodeFailed { stroke: None, message });
+            waker();
         }
     }
     let mut state = State { cel, engine: StrokeEngine::new(), current: None, seq: 0, stamp: 0, tile_stamp: HashMap::new(), undo: Vec::new(), redo: Vec::new(), external: false, encoded, encoder: styk_drawing::codec::TileEncoder::new(), replies, shared: shared.clone(), waker, clock };

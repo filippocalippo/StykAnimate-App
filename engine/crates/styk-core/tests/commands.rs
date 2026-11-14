@@ -44,12 +44,13 @@ fn registry_is_appendix_a_plus_the_native_layout_undo_command() {
     for absent in ["tutorials", "tutorial-leave", "privacy"] {
         assert!(expected.remove(absent), "Appendix A lists {absent}");
     }
-    // The VFX and Library panels' own actions (rows, popups, menus) are native registry entries Appendix A does not list.
-    expected.extend(product_commands().iter().filter(|id| matches!(id.info().owner, styk_core::commands::Owner::Vfx | styk_core::commands::Owner::Library)).map(|id| id.id()));
+    // The VFX and Library panels' own actions (rows, popups, menus) and what the device reports of the app's life (`styk_core::lifecycle`)
+    // are native registry entries Appendix A does not list.
+    expected.extend(product_commands().iter().filter(|id| matches!(id.info().owner, styk_core::commands::Owner::Vfx | styk_core::commands::Owner::Library | styk_core::commands::Owner::Lifecycle)).map(|id| id.id()));
     let actual: BTreeSet<_> = product_commands().iter().map(|id| id.id()).collect();
     assert_eq!(actual, expected);
     assert_eq!(actual.len(), product_commands().len());
-    assert_eq!(actual.len(), 327); // 34 VFX panel actions and nine Library panel actions extend the native registry.
+    assert_eq!(actual.len(), 334); // 34 VFX panel actions, nine Library panel actions and seven lifecycle commands extend the native registry.
     for entry in CommandId::ALL.iter().map(|id| id.info()) {
         assert_eq!(CommandId::from_id(entry.id.id()), Some(entry.id));
         assert!(!entry.label.is_empty(), "{}", entry.id.id());
@@ -117,7 +118,7 @@ fn executable_reference_matches_metadata_every_shortcut_and_both_polygon_gates()
     let commands = reference.get("commands").unwrap().as_arr().unwrap();
     assert_eq!(commands.len(), 276, "the executable reference still covers every legacy command");
     // Today's Tutorials, leave-the-tutorial and Privacy commands have no native counterpart (no tutorials, nothing collected).
-    assert_eq!(product_commands().len(), commands.len() + 54 - 3, "ten timeline actions, 34 VFX actions, layout undo and nine Library panel actions (the menu rows and keys today's panel runs directly) extend the registry");
+    assert_eq!(product_commands().len(), commands.len() + 61 - 3, "ten timeline actions, 34 VFX actions, layout undo, nine Library panel actions (the menu rows and keys today's panel runs directly) and seven lifecycle commands extend the registry");
     let safe = strings(&reference, "polygonActions");
     let keys = strings(&reference, "polygonKeys");
     let home = strings(&reference, "homeActions");

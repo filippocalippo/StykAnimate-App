@@ -203,6 +203,8 @@ drawing cel materializes as an ordinary PNG sprite covering its tile bounds
 (the engine's draw lists hold cels as tiles of one display level, so an SVG of a frame with a
 drawing is one embedded picture of the frame: [engine rendering](engine/rendering.md#exports)).
 Rasterization uses source resolution up to a 16 Mpx cap; beyond that the
-largest mip level that fits is used and the export stats record the
-downsampled count. Anchors are rewritten into flattened-pixel coordinates so
-world placement is identical.
+largest mip level that fits is used. Anchors are rewritten into flattened-pixel coordinates so
+world placement is identical. The engine does it while it makes the export
+(`styk_edit::export::drawings`, in the export worker, never on the interface thread). A picture of up to 1 MiB of
+pixels is encoded as tiles are; a larger one with its rows unfiltered and deflated as the browser's zlib does
+(`styk_zlib::compress_chromium`), the bytes the app wrote when it flattened in JavaScript.

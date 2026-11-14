@@ -1590,6 +1590,7 @@ dependencies = [
  "sha2",
  "styk-doc",
  "styk-math",
+ "styk-zlib",
 ]
 
 [[package]]
@@ -1608,6 +1609,7 @@ version = "0.1.0"
 dependencies = [
  "sha2",
  "styk-doc",
+ "styk-drawing",
  "styk-eval",
  "styk-math",
  "thiserror 2.0.21",
@@ -1704,6 +1706,7 @@ dependencies = [
  "sha2",
  "styk-doc",
  "styk-formats",
+ "styk-zlib",
 ]
 
 [[package]]
@@ -1782,6 +1785,10 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
 ]
+
+[[package]]
+name = "styk-zlib"
+version = "0.1.0"
 
 [[package]]
 name = "subtle"
