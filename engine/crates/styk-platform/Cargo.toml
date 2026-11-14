@@ -52,6 +52,11 @@ windows-sys = { version = "0.61", features = [
 ] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Performance", "Win32_System_Threading"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# The NDK's C libraries: AAudio (`audio`), the media extractor and codec (`media`), the font iterator and the
+# configuration (libandroid, always linked). The copy styk-android and wgpu's Android backend already link.
+ndk-sys = { version = "=0.6.0", features = ["audio", "media"] }
+
 [dev-dependencies]
 tiny_http = "0.12"
 

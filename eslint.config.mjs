@@ -42,7 +42,7 @@ const mistakes = {
 
 export default [
   // Generated, vendored or not this application's code.
-  {ignores: ['src/engine/pkg/**', 'vendor/**', 'build/**', 'release/**', 'artifacts/**', 'engine/**', 'experiments/**', 'web/node_modules/**', 'tmp/**']},
+  {ignores: ['src/engine/pkg/**', 'vendor/**', 'build/**', 'release/**', 'artifacts/**', 'engine/**', 'experiments/**', 'web/node_modules/**', 'tmp/**', 'android/**/build/**']},
   {
     files: ['**/*.{mjs,cjs,js}'],
     linterOptions: {reportUnusedDisableDirectives: 'error'},

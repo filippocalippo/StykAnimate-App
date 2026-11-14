@@ -22,6 +22,9 @@ pub mod unattended;
 pub mod window;
 pub mod fonts;
 pub mod diagnostics;
+// Android's services through the NDK; its plain-Rust parts are also built into the desktop's unit tests.
+#[cfg(any(target_os = "android", test))]
+pub mod android;
 
 pub mod screenshot;
 
@@ -131,6 +134,8 @@ pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, Str
         memory: memory::machine_memory(),
     };
     media(&mut services);
+    #[cfg(target_os = "android")]
+    android::install(&mut services);
     Ok(services)
 }
 

@@ -27,6 +27,16 @@ samples/
 native/bin/linux-*/
 native/bin/darwin-*/
 
+# The Android build (docs/ANDROID.md): Gradle's state and outputs (build/ above covers each module's), the IDE's, the SDK's
+# location, and the emulator `npm run android:test` makes. The engine library itself is under engine/target.
+/android/.gradle/
+/android/.kotlin/
+/android/.idea/
+/android/**/*.iml
+/android/local.properties
+/android/.emulator/
+/android/captures/
+
 # Local Python environments.
 .venv/
 
