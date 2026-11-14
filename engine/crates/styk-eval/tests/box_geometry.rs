@@ -163,29 +163,87 @@ fn close(a: f64, b: f64) -> bool {
 
 // ------------------------------------------------------------------ evaluation
 
-/// Turn adds down the chain, tilt does not, and every value is rounded to the pose's steps (`support/boxes.rs`, key B: facing
-/// 90 in 16 steps, the head turned −45 and tilted 22.5, the right arm tilted 45).
+/// A part is seen in its parent's orientation carrying its own view, every value rounded to the pose's steps: turns add up exactly
+/// while nothing above is tilted, and a tilt carries what hangs from it (`support/boxes.rs`, key B: facing 90 in 16 steps, the head
+/// turned −45 and tilted 22.5, the right arm tilted 45).
 #[test]
-fn a_part_is_seen_in_its_view_turn_adding_down_the_chain() {
+fn a_part_is_seen_in_its_parents_orientation_carrying_its_own_view() {
     let prepared = styk_eval::prepare(load(&support::tree(support::BLANK_PNG)));
     let frame = prepared.evaluate(support::DURATION as f64);
     let scene = geometry::build(&prepared.doc, &frame);
     let figure = prepared.doc.figure(support::FIGURE).unwrap();
     let boxed = figure.box_figure.as_ref().unwrap();
-    let view = |id: u32| {
+    let part = |id: u32| {
         let index = figure.segments.iter().position(|s| s.id == id).unwrap();
-        scene.objects[0].boxes[boxed.position[index] as usize].view
+        scene.objects[0].boxes[boxed.position[index] as usize]
     };
     let at = |turn, tilt| boxes::View { turn, tilt, steps: 16 };
-    assert_eq!(view(support::BODY), at(4, 0));
-    assert_eq!(view(support::HEAD), at(2, 1), "the head's turn adds to the facing; its tilt is its own");
-    assert_eq!(view(support::RIGHT_ARM), at(4, 2));
-    assert_eq!(view(support::RIGHT_HAND), at(4, 0), "a part below a tilted part is not tilted");
-    assert_eq!(view(support::LEFT_ARM), at(4, 0));
+    let seen = |turn, tilt| boxes::orientation(&boxes::IDENTITY, at(turn, tilt));
+    // Each part's own view, as the pose rounds it.
+    assert_eq!(part(support::BODY).view, at(0, 0));
+    assert_eq!(part(support::HEAD).view, at(14, 1));
+    assert_eq!(part(support::RIGHT_ARM).view, at(0, 2));
+    assert_eq!(part(support::RIGHT_HAND).view, at(0, 0));
+    // Where each is seen from: the facing turns the body, the head's turn adds to it exactly, its tilt is made after.
+    assert_eq!((part(support::BODY).orientation.turn, part(support::BODY).orientation.matrix), (4, seen(4, 0)));
+    assert_eq!((part(support::HEAD).orientation.turn, part(support::HEAD).orientation.matrix), (2, seen(2, 1)), "the head turns about the body's upright axis");
+    assert_eq!(part(support::RIGHT_ARM).orientation.matrix, seen(4, 2));
+    assert_eq!(part(support::RIGHT_HAND).orientation, part(support::RIGHT_ARM).orientation, "the hand is carried by the tilted arm");
+    assert_eq!(part(support::LEFT_ARM).orientation.matrix, seen(4, 0));
     // Stored values are kept as given and rounded when evaluated: 8 steps at key A, the head's 45 one step.
     let first = geometry::build(&prepared.doc, &prepared.evaluate(0.0));
     let index = figure.segments.iter().position(|s| s.id == support::HEAD).unwrap();
-    assert_eq!(first.objects[0].boxes[boxed.position[index] as usize].view, boxes::View { turn: 1, tilt: 0, steps: 8 });
+    let head = first.objects[0].boxes[boxed.position[index] as usize];
+    assert_eq!((head.view, head.orientation.turn), (boxes::View { turn: 1, tilt: 0, steps: 8 }, 2), "one step of eight is two sixteenths");
+}
+
+/// A neck that rests leaning, a mane with no rest of its own hanging from it, a head with a rest of its own under it, all made for
+/// the test. Pivots, ends and cubes are in the model's space before any rest.
+const LEANING: &str = r#"{"version":1,"name":"Leaning","texture":{"w":64,"h":64},"steps":8,"parts":[
+ {"id":"body","parent":null,"pivot":[0,10,0],"end":[0,20,0],"cubes":[{"origin":[-3,10,-6],"size":[6,6,12],"uv":[0,32]}]},
+ {"id":"neck","parent":"body","pivot":[0,14,5],"end":[0,24,5],"rest":[30,0,0],"cubes":[{"origin":[-1,14,4],"size":[2,10,2],"uv":[0,0]}]},
+ {"id":"mane","parent":"neck","pivot":[0,14,5],"end":[0,24,5],"cubes":[{"origin":[-0.5,14,3],"size":[1,10,1],"uv":[16,0]}]},
+ {"id":"head","parent":"neck","pivot":[0,24,5],"end":[0,24,11],"rest":[0,0,20],"cubes":[{"origin":[-2,22,4],"size":[4,4,7],"uv":[24,0]}]}]}"#;
+
+fn product(a: &boxes::Matrix, b: &boxes::Matrix) -> boxes::Matrix {
+    std::array::from_fn(|r| std::array::from_fn(|c| (0..3).map(|k| a[r][k] * b[k][c]).sum()))
+}
+
+fn near(a: &boxes::Matrix, b: &boxes::Matrix) -> bool {
+    (0..3).all(|r| (0..3).all(|c| (a[r][c] - b[r][c]).abs() < 1e-12))
+}
+
+/// A part carries what hangs from it: a mane without a rest of its own leans with the neck it hangs from and is drawn where the
+/// neck would draw its points; a head's own rest is made in the neck's frame, over the neck's; a tilt of the body tilts all three.
+#[test]
+fn a_part_carries_what_hangs_from_it() {
+    let (neck, mane, head) = (1usize, 2usize, 3usize);
+    let mut tilted = Key::new(0.0);
+    tilted.pose.parts.insert(1, boxes::PartPose { turn: 0.0, tilt: 45.0 });
+    for (key, body_tilt) in [(Key::new(0.0), 0), (Key::new(90.0), 0), (Key::new(225.0), 0), (tilted, 1)] {
+        let facing = key.pose.facing;
+        let prepared = styk_eval::prepare(load(&model_document(LEANING, support::BLANK_PNG, &[key])));
+        let object = &geometry::build(&prepared.doc, &prepared.evaluate(0.0)).objects[0];
+        let (neck_part, mane_part, head_part) = (placed(&prepared.doc, object, neck), placed(&prepared.doc, object, mane), placed(&prepared.doc, object, head));
+        let body = boxes::orientation(&boxes::IDENTITY, boxes::View { turn: boxes::step_index(facing, 8), tilt: body_tilt, steps: 8 });
+        let neck_seen = product(&body, &boxes::rotation_matrix([30.0, 0.0, 0.0]));
+        assert!(near(&neck_part.picture.orient, &neck_seen), "facing {facing}: the neck rests leaning in the body's frame");
+        assert_eq!(mane_part.orientation, neck_part.orientation, "facing {facing}: the mane leans with the neck");
+        assert!(near(&head_part.picture.orient, &product(&neck_seen, &boxes::rotation_matrix([0.0, 0.0, 20.0]))), "facing {facing}: the head's rest is made over the neck's");
+        // The mane hangs from the neck's pivot with no swing of its own: each of its points is drawn where the neck draws it.
+        let corners = prepared.doc.figure(1).unwrap().segments[mane].box_part.as_ref().unwrap().cubes[0].corners;
+        for corner in corners {
+            let (a, b) = (mane_part.picture.point(corner), neck_part.picture.point(corner));
+            assert!(close(a[0], b[0]) && close(a[1], b[1]), "facing {facing}: {a:?} {b:?}");
+        }
+        // Where each part is found along its chain alone is where the geometry placed it.
+        let figure = prepared.doc.figure(1).unwrap();
+        let pose = prepared.evaluate(0.0).objects[0].box_pose.clone();
+        for (index, part) in [(neck, neck_part), (mane, mane_part), (head, head_part)] {
+            let found = boxes::locate(figure, pose.as_deref(), None, index).unwrap();
+            assert_eq!((found.orientation, found.depth, found.end_depth), (part.orientation, part.depth, part.end_depth), "facing {facing}: part {index}");
+        }
+    }
 }
 
 /// A part starts where its pivot falls under its parent's orientation: the shoulders move onto the body's line, one in front and
@@ -231,7 +289,7 @@ fn a_turn_holds_and_the_swing_tweens() {
         let angle = frame.objects[0].angles[HEAD];
         assert!(close(angle, rest_right[HEAD]), "tick {tick}: the head is at {angle}, at rest it is at {}", rest_right[HEAD]);
         let scene = geometry::build(&prepared.doc, &frame);
-        assert_eq!(placed(&prepared.doc, &scene.objects[0], HEAD).view, boxes::View { turn: 4, tilt: 0, steps: 16 }, "tick {tick}: the view holds");
+        assert_eq!(placed(&prepared.doc, &scene.objects[0], HEAD).orientation.turn, 4, "tick {tick}: the view holds");
     }
     assert!(close(prepared.evaluate(10.0).objects[0].angles[HEAD], rest_left[HEAD]));
 
@@ -326,6 +384,32 @@ fn faces_point_at_the_viewer_and_nearer_parts_draw_later() {
     // Every record names its picture whole and is never smooth.
     let picture = faces(&side)[0].c;
     assert!(faces(&side).iter().all(|p| p.c == picture && p.kind & drawlist::F_SMOOTH == 0 && p.color == 0xffff_ffff));
+}
+
+/// A shell around a body, made for the test: one part whose first cube is a coat a texel wider than the cube inside it, which
+/// hangs lower. Both have the same centre across, so only the faces' own depths tell which side is nearer.
+const COATED: &str = r#"{"version":1,"name":"Coated","texture":{"w":64,"h":64},"steps":8,"parts":[
+ {"id":"body","parent":null,"pivot":[0,0,0],"end":[0,10,0],"cubes":[
+  {"origin":[-5,6,-5],"size":[10,8,10],"uv":[0,0]},{"origin":[-4.5,2,-4.5],"size":[9,11,9],"uv":[0,32]}]}]}"#;
+
+/// Within a part the faces are drawn back to front by their own depths, not by their cubes' centres: from every side a coat
+/// shows its own nearer face over the body inside it (a cube listed before another can be nearer).
+#[test]
+fn within_a_part_a_nearer_face_draws_later_whichever_cube_it_belongs_to() {
+    let keys = [Key::new(0.0), Key::new(90.0), Key::new(180.0), Key::new(270.0)];
+    let prepared = styk_eval::prepare(load(&model_document(COATED, &opaque_texture(), &keys)));
+    let model = boxes::parse_model(&json(COATED)).unwrap();
+    let rect = |cube: usize, face: Face| {
+        let c = &model.parts[0].part.cubes[cube];
+        let boxes::Uv::Layout(uv) = c.uv else { unreachable!() };
+        layout_rect(uv, c.size, face)
+    };
+    for (tick, face) in [(0.0, Face::Front), (10.0, Face::Right), (20.0, Face::Back), (30.0, Face::Left)] {
+        let (_, list) = draw_list(&prepared, tick, true);
+        let find = |rect: [f32; 4]| faces(&list).iter().position(|p| same_rect(row(&list, p), rect));
+        let (coat, inside) = (find(rect(0, face)).expect("the coat's face"), find(rect(1, face)).expect("the body's face"));
+        assert!(coat > inside, "tick {tick}: the coat's {face:?} side ({coat}) is drawn over the body's ({inside})");
+    }
 }
 
 /// Parts stack by the depth of their centres with the figure's own stacking values (seen from its right side, the left arm behind

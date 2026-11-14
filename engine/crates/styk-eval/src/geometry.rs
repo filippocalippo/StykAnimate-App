@@ -115,9 +115,12 @@ pub const ITEM_SOLID: u8 = 2;
 pub const ITEM_POLYLINE: u8 = 4;
 /// A polygon turned away from the view: only [`build_shapes`] keeps it (in [`Scene::measured`]).
 pub const ITEM_CULLED: u8 = 8;
-/// An image item that is a part of a box figure: it draws its cubes' faces ([`box_picture`]), its view in `faces.0`
-/// (`crate::boxes::View::pack`), not the picture along its segment.
+/// An image item that is a part of a box figure: it draws its cubes' faces ([`box_picture`]), not the picture along its segment.
+/// `faces.0` says where its orientation is: [`OWN_GEOMETRY`], its object's geometry (`ObjectGeometry::boxes`), or for movieclip
+/// content, which the clip placed, an index into [`Scene::box_orients`].
 pub const ITEM_BOX: u8 = 16;
+/// [`ITEM_BOX`]'s `faces.0`: the part's orientation is in its object's geometry.
+pub const OWN_GEOMETRY: u32 = u32::MAX;
 
 /// Query metadata of a segment before visible drawable/Stick Nodes expansion.
 /// Curves remain in [`Scene::points`]; a straight segment's empty range reads
@@ -339,6 +342,9 @@ pub struct Scene {
     pub meshes: Vec<crate::spatial::SharedMesh>,
     /// Depths of depth-tested surfaces ([`Item::depth`]).
     pub depths: Vec<f64>,
+    /// The orientations of the parts of box figures that are movieclip content ([`ITEM_BOX`]): the clip placed their items, whose
+    /// objects' geometry the scene does not hold. Empty without such content.
+    pub box_orients: Vec<crate::boxes::Matrix>,
     /// Colour transitions of the objects that have one ([`Item::transition`]).
     pub transitions: Vec<ColorTransition>,
     /// Built by [`build_only_measured`]: what the app's `boundsOf` measures of each object,
@@ -574,6 +580,8 @@ struct Built {
     /// Evaluated meshes and surface depths (local indices).
     meshes: Vec<crate::spatial::SharedMesh>,
     depths: Vec<f64>,
+    /// Movieclip content: the orientations of its box parts ([`Scene::box_orients`], local indices).
+    box_orients: Vec<crate::boxes::Matrix>,
     /// Colour transitions (local indices).
     transitions: Vec<ColorTransition>,
     /// [`Scene::measured`] of this object.
@@ -593,22 +601,27 @@ struct Kept {
     table: u32,
     root: [u64; 2],
     ik: Option<crate::ik::Solution>,
+    /// The orientation a box figure inherited from the part it is held by.
+    held: Option<crate::boxes::Orientation>,
     built: Arc<Built>,
     /// The build that made it ([`BuildMemory::serial`]).
     serial: u64,
 }
 
 impl Kept {
-    fn new(object: &Arc<Object>, figure: &Arc<Figure>, table: u32, root: [f64; 2], ik: Option<crate::ik::Solution>, built: Arc<Built>) -> Kept {
-        Kept { object: Arc::downgrade(object), figure: Arc::downgrade(figure), table, root: root.map(f64::to_bits), ik, built, serial: 0 }
+    #[allow(clippy::too_many_arguments)]
+    fn new(object: &Arc<Object>, figure: &Arc<Figure>, table: u32, root: [f64; 2], ik: Option<crate::ik::Solution>, held: Option<crate::boxes::Orientation>, built: Arc<Built>) -> Kept {
+        Kept { object: Arc::downgrade(object), figure: Arc::downgrade(figure), table, root: root.map(f64::to_bits), ik, held, built, serial: 0 }
     }
 }
 
 /// The build of an object the last build kept, when everything the build reads of it is what it read then: the object
-/// (the same node of the typed frame), its figure, the root it hangs from and the pose inverse kinematics gave it.
-fn reuse(previous: Option<&[Option<Kept>]>, slot: usize, object: &Arc<Object>, figure: &Arc<Figure>, table: u32, root: [f64; 2], ik: Option<&crate::ik::Solution>) -> Option<Arc<Built>> {
+/// (the same node of the typed frame), its figure, the root it hangs from, the pose inverse kinematics gave it and the
+/// orientation it inherits from the box part it is held by (which turns with its holder's view while the joint stays put).
+#[allow(clippy::too_many_arguments)]
+fn reuse(previous: Option<&[Option<Kept>]>, slot: usize, object: &Arc<Object>, figure: &Arc<Figure>, table: u32, root: [f64; 2], ik: Option<&crate::ik::Solution>, held: Option<&crate::boxes::Orientation>) -> Option<Arc<Built>> {
     let kept = previous?.get(slot)?.as_ref()?;
-    (kept.object.as_ptr() == Arc::as_ptr(object) && kept.figure.as_ptr() == Arc::as_ptr(figure) && kept.table == table && kept.root == root.map(f64::to_bits) && kept.ik.as_ref() == ik).then(|| kept.built.clone())
+    (kept.object.as_ptr() == Arc::as_ptr(object) && kept.figure.as_ptr() == Arc::as_ptr(figure) && kept.table == table && kept.root == root.map(f64::to_bits) && kept.ik.as_ref() == ik && kept.held.as_ref() == held).then(|| kept.built.clone())
 }
 
 /// Numbers the builds of every memory: an object's build is never taken for another memory's.
@@ -723,7 +736,7 @@ impl BuildMemory {
 
 impl Built {
     fn new(geometry: ObjectGeometry) -> Built {
-        Built { geometry, items: Vec::new(), points: Vec::new(), figures: Vec::new(), owners: Vec::new(), owner_scales: Vec::new(), chains: Vec::new(), clip_vfx: Vec::new(), meshes: Vec::new(), depths: Vec::new(), transitions: Vec::new(), measured: Vec::new(), measured_is_items: false }
+        Built { geometry, items: Vec::new(), points: Vec::new(), figures: Vec::new(), owners: Vec::new(), owner_scales: Vec::new(), chains: Vec::new(), clip_vfx: Vec::new(), meshes: Vec::new(), depths: Vec::new(), box_orients: Vec::new(), transitions: Vec::new(), measured: Vec::new(), measured_is_items: false }
     }
 
     /// The object's measured primitives, as [`Scene::measured`] holds them.
@@ -735,7 +748,7 @@ impl Built {
     /// are its measured primitives and the splice changes nothing in them that it does not change in those (no effects to export
     /// marked on the items, no colour transition moved, no movieclip content).
     fn shares_measured(&self, export_vfx: bool) -> bool {
-        self.measured_is_items && !export_vfx && self.transitions.is_empty() && self.figures.is_empty() && self.meshes.is_empty() && self.depths.is_empty()
+        self.measured_is_items && !export_vfx && self.transitions.is_empty() && self.figures.is_empty() && self.meshes.is_empty() && self.depths.is_empty() && self.box_orients.is_empty()
     }
 }
 
@@ -776,20 +789,41 @@ pub fn segment_pose(obj: &Object, seg: &crate::doc::Segment, i: usize) -> (f64, 
     (angle, bend, length)
 }
 
-/// The part a box item ([`ITEM_BOX`]) draws and where its points land, worked out from the item alone (its start, its stored
-/// angle, its scale, its mirror and its view), as the geometry placed it: what the encoder, the bounds and picking draw its faces
-/// with, also inside a movieclip, whose placement the item already carries. `None` for any other item.
-pub fn box_picture<'f>(fig: &'f Figure, it: &Item) -> Option<(&'f crate::boxes::Part, crate::boxes::Picture)> {
+/// The part a box item ([`ITEM_BOX`]) of `scene` draws and where its points land: what the encoder, the bounds and picking draw its
+/// faces with. The part's orientation is its object's geometry's, or for movieclip content the one the clip kept
+/// ([`Scene::box_orients`]); where the item lies (its start, stored angle, scale and mirror) is the item's own, which a movieclip
+/// has placed. An item where its object's geometry placed it is drawn with that geometry's picture. `None` for any other item.
+pub fn box_picture<'f>(scene: &Scene, fig: &'f Figure, it: &Item) -> Option<(&'f crate::boxes::Part, crate::boxes::Picture)> {
     if it.flags & ITEM_BOX == 0 {
         return None;
     }
     let boxes = fig.box_figure.as_deref()?;
     let part = fig.segments.get(it.index as usize)?.box_part.as_deref()?;
-    let view = crate::boxes::View::unpack(it.faces.0);
-    let orient = crate::boxes::orientation(&part.rest_matrix, view);
+    let orient = match it.faces.0 {
+        OWN_GEOMETRY => {
+            let object = scene.objects.get(it.slot as usize).filter(|object| object.figure == fig.id)?;
+            let placed = object.boxes.get(*boxes.position.get(it.index as usize)? as usize)?;
+            if placed.picture.start == it.start && object.scale == it.scale {
+                return Some((part, placed.picture));
+            }
+            placed.orientation.matrix
+        }
+        at => *scene.box_orients.get(at as usize)?,
+    };
+    Some((part, item_picture(boxes, part, orient, it)))
+}
+
+/// The picture of a box item ([`ITEM_BOX`]) of a part oriented `orient`, where the item lies.
+fn item_picture(boxes: &crate::boxes::BoxFigure, part: &crate::boxes::Part, orient: crate::boxes::Matrix, it: &Item) -> crate::boxes::Picture {
     let k = boxes.unit * it.scale;
     let rest = crate::boxes::rest(part, &orient, k, it.image_text_flags);
-    Some((part, crate::boxes::Picture::new(part, orient, &rest, it.start, [styk_math::cos(it.angle), styk_math::sin(it.angle)], k, it.image_text_flags)))
+    crate::boxes::Picture::new(part, orient, &rest, it.start, [styk_math::cos(it.angle), styk_math::sin(it.angle)], k, it.image_text_flags)
+}
+
+/// The orientation of the part a box item ([`ITEM_BOX`]) of `scene` draws ([`box_picture`]); `None` for any other item.
+fn box_orientation(scene: &Scene, it: &Item) -> Option<crate::boxes::Matrix> {
+    let fig = scene.figures.get(it.figure as usize)?;
+    box_picture(scene, fig, it).map(|(_, picture)| picture.orient)
 }
 
 /// Orders the parts of a box figure (its items among `items`, the figure's segments' items) by the depth of their centres, nearest
@@ -821,7 +855,7 @@ fn order_box_parts(fig: &Figure, obj: &Object, boxes: &[crate::boxes::PartGeomet
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure_slot: u32, fig: &Figure, root: [f64; 2], ik: Option<&crate::ik::Solution>, measure: Measure, render_output: bool, cancelled: &(dyn Fn() -> bool + Sync), spare: Option<Built>) -> Built {
+fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure_slot: u32, fig: &Figure, root: [f64; 2], ik: Option<&crate::ik::Solution>, held: Option<&crate::boxes::Orientation>, measure: Measure, render_output: bool, cancelled: &(dyn Fn() -> bool + Sync), spare: Option<Built>) -> Built {
     let obj = &frame.objects[slot];
     let n = fig.segments.len();
     let scale = obj.scale;
@@ -863,12 +897,14 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
     let mut depths: Vec<crate::spatial::JointDepth> = if has_spatial { vec![Default::default(); n] } else { Vec::new() };
     let mut authored: Vec<f64> = if has_spatial { vec![f64::NAN; n] } else { Vec::new() };
     let mut start_raws: Vec<Option<[f64; 3]>> = if has_spatial { vec![None; n] } else { Vec::new() };
-    // A box figure: each part placed under its parent's orientation and drawn in its view (`crate::boxes`, docs/engine/boxes.md).
+    // A box figure: each part carried by its parent and drawn in its own orientation (`crate::boxes`, docs/engine/boxes.md). Its root
+    // is turned by its facing, after the orientation of the part it is held by when it inherits one (`held`).
     let box_figure = fig.box_figure.as_deref();
     let box_pose = obj.box_pose.as_deref();
     let box_steps = box_figure.map_or(0, |boxes| box_pose.map_or(boxes.steps, |pose| pose.steps_in(boxes)));
     let box_k = box_figure.map_or(0.0, |boxes| boxes.unit * scale);
-    let box_root = crate::boxes::Picture::root(crate::boxes::View::facing(box_pose, box_steps), root, box_k, obj.image_text_flags);
+    let box_orientation = box_figure.map_or_else(Default::default, |boxes| crate::boxes::root_of(boxes, box_pose, held));
+    let box_root = crate::boxes::Picture::root(&box_orientation, root, box_k, obj.image_text_flags);
     let mut boxes = match box_figure {
         Some(figure) => refill(std::mem::take(&mut spare.geometry.boxes), figure.order.len(), Default::default()),
         None => Vec::new(),
@@ -925,18 +961,20 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         let end;
         let box_part = box_figure.zip(seg.box_part.as_deref());
         if let Some((figure, part)) = box_part {
-            // Where the part starts is where its pivot falls under its parent's orientation; its joint is its handle, along its
-            // stored angle (`crate::boxes::Rest`). A part is straight: its bend and stored length are not drawn.
+            // Where the part starts is where its pivot falls under its parent's orientation; it is seen in its parent's orientation
+            // carrying its own; its joint is its handle, along its stored angle (`crate::boxes::Rest`). A part is straight: its bend
+            // and stored length are not drawn.
             let position = figure.position[i] as usize;
-            let (above, above_depth, above_turn) = match figure.parent.get(position) {
+            let (above, above_depth, above_orientation) = match figure.parent.get(position) {
                 Some(&parent) if parent != u32::MAX => {
                     let parent = &boxes[parent as usize];
-                    (parent.picture, parent.depth, parent.view.turn)
+                    (parent.picture, parent.depth, parent.orientation)
                 }
-                _ => (box_root, 0.0, crate::boxes::View::facing(box_pose, box_steps).turn),
+                _ => (box_root, 0.0, box_orientation),
             };
-            let view = crate::boxes::View::of(above_turn, box_pose.map_or_else(Default::default, |pose| pose.part(seg.id)), box_steps);
-            let orient = crate::boxes::orientation(&part.rest_matrix, view);
+            let view = crate::boxes::View::of(box_pose.map_or_else(Default::default, |pose| pose.part(seg.id)), box_steps);
+            let orientation = above_orientation.carry(&part.rest_matrix, view);
+            let orient = orientation.matrix;
             let offset = above.view(part.pivot);
             let placed = above.place(offset);
             start = [fround(placed[0]), fround(placed[1])];
@@ -947,7 +985,7 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             let centres = part.cubes.iter().filter(|cube| cube.layer == 0);
             let count = centres.clone().count();
             let centre_depth = depth + if count == 0 { 0.0 } else { centres.map(|cube| picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2]).sum::<f64>() / count as f64 };
-            boxes[position] = crate::boxes::PartGeometry { view, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth };
+            boxes[position] = crate::boxes::PartGeometry { view, orientation, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth };
             bend = 0.0;
             length = rest.handle;
             end = [fround(start[0] + rest.handle * direction[0]), fround(start[1] + rest.handle * direction[1])];
@@ -1020,11 +1058,11 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             depth: (0, 0),
             export_vfx: false,
         });
-        // A part with cubes draws its faces in its view, which its item carries.
-        if let Some((figure, _)) = box_part.filter(|(_, part)| !part.cubes.is_empty() && kind == ItemKind::Image) {
+        // A part with cubes draws its faces in the orientation the object's geometry keeps.
+        if box_part.is_some_and(|(_, part)| !part.cubes.is_empty() && kind == ItemKind::Image) {
             let item = segment_items.last_mut().unwrap();
             item.flags |= ITEM_BOX;
-            item.faces = (boxes[figure.position[i] as usize].view.pack(), 0);
+            item.faces = (OWN_GEOMETRY, 0);
         }
         // A curved Stick Nodes segment draws along its sagitta curve.
         if let Some(shape) = crate::sticknodes::shape_for(seg, obj)
@@ -1072,8 +1110,8 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             if !seg.visible {
                 continue;
             }
-            match box_picture(fig, it) {
-                Some((part, picture)) => part.cubes.iter().flat_map(|cube| cube.corners).for_each(|corner| bounds.add(picture.point(corner), 0.0)),
+            match (it.flags & ITEM_BOX != 0).then(|| seg.box_part.as_deref().zip(box_figure.map(|figure| &boxes[figure.position[it.index as usize] as usize]))).flatten() {
+                Some((part, placed)) => part.cubes.iter().flat_map(|cube| cube.corners).for_each(|corner| bounds.add(placed.picture.point(corner), 0.0)),
                 None => bounds.segment(it, seg.prim, &points[it.points.0 as usize..it.points.1 as usize]),
             }
         }
@@ -1648,7 +1686,16 @@ fn build_clip(frame: &Frame, slot: usize, fig: &Figure, clip: &Movieclip, root: 
         let p1 = built.points.len() as u32;
         let d0 = built.depths.len() as u32;
         built.depths.extend_from_slice(source.depths_of(it));
+        // A box part keeps its orientation, which no placement in the picture plane changes; the clip moves its item.
+        let faces = match box_orientation(&source, it) {
+            Some(orient) => {
+                built.box_orients.push(orient);
+                (built.box_orients.len() as u32 - 1, 0)
+            }
+            None => it.faces,
+        };
         built.items.push(Item {
+            faces,
             slot: slot as u32,
             points: (p0, p1),
             depth: (d0, built.depths.len() as u32),
@@ -1741,7 +1788,7 @@ fn object_export_vfx(frame: &Frame, figures: &[Arc<Figure>], fig_of: &[u32], slo
 /// other object's parts lie where they lay, and are what a splice would write there.
 fn patch(over: &mut Scene, spliced: &Spliced, scene: &mut Scene, built: &[Option<Arc<Built>>], fig_of: &[u32], frame: &Frame) -> bool {
     let count = built.len();
-    let plain_scene = over.owners.is_empty() && over.owner_scales.is_empty() && over.chains.is_empty() && over.clip_vfx.is_empty() && over.meshes.is_empty() && over.depths.is_empty() && over.transitions.is_empty();
+    let plain_scene = over.owners.is_empty() && over.owner_scales.is_empty() && over.chains.is_empty() && over.clip_vfx.is_empty() && over.meshes.is_empty() && over.depths.is_empty() && over.box_orients.is_empty() && over.transitions.is_empty();
     let same_vfx = match (&over.vfx, &scene.vfx) {
         (None, None) => true,
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -1764,7 +1811,7 @@ fn patch(over: &mut Scene, spliced: &Spliced, scene: &mut Scene, built: &[Option
         let span = over.spans[slot];
         match built[slot].as_deref().filter(|_| placed[slot]) {
             None => SlotSpan { flags: 0, ..span } == SlotSpan::default(),
-            Some(b) => b.figures.is_empty() && b.owners.is_empty() && b.owner_scales.is_empty() && b.chains.is_empty() && b.clip_vfx.is_empty() && b.meshes.is_empty() && b.depths.is_empty() && b.transitions.is_empty()
+            Some(b) => b.figures.is_empty() && b.owners.is_empty() && b.owner_scales.is_empty() && b.chains.is_empty() && b.clip_vfx.is_empty() && b.meshes.is_empty() && b.depths.is_empty() && b.box_orients.is_empty() && b.transitions.is_empty()
                 && b.items.len() == SlotSpan::len(span.items) && b.points.len() == SlotSpan::len(span.points)
                 && match b.shares_measured(object_export_vfx(frame, &scene.figures, fig_of, slot)) {
                     true => span.flags & SPAN_MEASURED_ITEMS != 0,
@@ -2102,7 +2149,7 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             });
             // What an instance reads of its parent's geometry is not part of what a kept build is checked against.
             let remembered = previous.filter(|_| parent.is_none());
-            if let Some(kept) = reuse(remembered, i, &frame.objects[i], fig, fig_of[i], root, None) {
+            if let Some(kept) = reuse(remembered, i, &frame.objects[i], fig, fig_of[i], root, None, None) {
                 return Some((i, kept, None));
             }
             let built = if let Some(meshes) = &clip.meshes {
@@ -2112,7 +2159,7 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             };
             let built = Arc::new(built);
             // Kept whether or not it can be reused, so that the build is numbered: what reads the scene learns the instance changed.
-            return Some((i, built.clone(), previous.map(|_| Kept::new(&frame.objects[i], fig, fig_of[i], root, None, built))));
+            return Some((i, built.clone(), previous.map(|_| Kept::new(&frame.objects[i], fig, fig_of[i], root, None, None, built))));
         }
         // IK: a pinned object draws its derived pose, from its assembly or solved on its own (`evaluateIKPose`).
         let local;
@@ -2123,11 +2170,18 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
                 local.as_ref()
             }
         };
-        if let Some(kept) = reuse(previous, i, &frame.objects[i], fig, fig_of[i], root, ik) {
+        // A box figure that inherits takes the orientation of the box part it is joined to, as its holder's build placed it.
+        let held = fig.box_figure.as_deref().filter(|boxes| boxes.inherit).and(frame.objects[i].join).and_then(|j| {
+            let geometry = &built.get(j.slot as usize)?.as_ref()?.geometry;
+            let holder = figures.get(*fig_of.get(j.slot as usize)? as usize)?;
+            let index = *holder.plan.index_of.get(&j.handle)? as usize;
+            Some(geometry.boxes.get(*holder.box_figure.as_deref()?.position.get(index)? as usize)?.orientation)
+        });
+        if let Some(kept) = reuse(previous, i, &frame.objects[i], fig, fig_of[i], root, ik, held.as_ref()) {
             return Some((i, kept, None));
         }
-        let built = Arc::new(build_object(doc, doc.version, frame, i, fig_of[i], fig, root, ik, measure, render_output, cancelled, spare));
-        Some((i, built.clone(), previous.map(|_| Kept::new(&frame.objects[i], fig, fig_of[i], root, ik.cloned(), built))))
+        let built = Arc::new(build_object(doc, doc.version, frame, i, fig_of[i], fig, root, ik, held.as_ref(), measure, render_output, cancelled, spare));
+        Some((i, built.clone(), previous.map(|_| Kept::new(&frame.objects[i], fig, fig_of[i], root, ik.cloned(), held, built))))
     };
     // A frame without joins built for no memory and not in parallel is built and spliced one object at a time, in draw order: each object
     // is built in the buffers the one before it was built in, once its parts are in the scene.
@@ -2285,6 +2339,8 @@ fn splice_object(scene: &mut Scene, figure_slot: &mut std::collections::HashMap<
     scene.meshes.extend_from_slice(&b.meshes);
     let depth_base = scene.depths.len() as u32;
     scene.depths.extend_from_slice(&b.depths);
+    let orient_base = scene.box_orients.len() as u32;
+    scene.box_orients.extend_from_slice(&b.box_orients);
     let transition_base = scene.transitions.len() as u32;
     scene.transitions.extend_from_slice(&b.transitions);
     // Copied whole, then the numbers that are offsets into the scene's buffers are moved.
@@ -2300,6 +2356,9 @@ fn splice_object(scene: &mut Scene, figure_slot: &mut std::collections::HashMap<
         if it.mesh != NO_MESH {
             it.mesh += mesh_base;
         }
+        if it.flags & ITEM_BOX != 0 && it.faces.0 != OWN_GEOMETRY {
+            it.faces.0 += orient_base;
+        }
     }
     let first = scene.items.len();
     scene.items.extend_from_slice(&b.items);
@@ -2309,6 +2368,9 @@ fn splice_object(scene: &mut Scene, figure_slot: &mut std::collections::HashMap<
         it.depth = (it.depth.0 + depth_base, it.depth.1 + depth_base);
         if it.mesh != NO_MESH {
             it.mesh += mesh_base;
+        }
+        if it.flags & ITEM_BOX != 0 && it.faces.0 != OWN_GEOMETRY {
+            it.faces.0 += orient_base;
         }
         if !figure_map.is_empty() {
             it.figure = figure_map[it.figure as usize];

@@ -90,6 +90,8 @@ pub struct Prepared {
     /// Whether evaluation resolves effects: the document or one of its
     /// movieclips has effect clips or per-pose stacks.
     pub has_vfx: bool,
+    /// Whether the document has a box figure: only then does a frame put the figures its parts hold beside it ([`apply_box_holds`]).
+    holds: bool,
     tracks: HashMap<String, Arc<Seq>>,
     imported: HashMap<String, bool>,
     /// The pose track of each replaced movieclip, by layer and replaced uid (`patchChannels`), made when a replacement is tweened and
@@ -834,7 +836,8 @@ impl Prepared {
         let follow = crate::follow::Follow::new(&doc);
         let source = doc.movieclip_source.as_ref().map(|source| Arc::new(Prepared::new(source.document.clone())));
         let has_vfx = has_vfx || source.as_ref().is_some_and(|source| source.has_vfx);
-        let mut prepared = Prepared { doc, native, rows, total_ticks, has_vfx, tracks, imported, patches, patch_index, patch_seqs: Default::default(), presence: HashMap::new(), follow, channels, source };
+        let holds = doc.figures.iter().any(|figure| figure.box_figure.is_some());
+        let mut prepared = Prepared { doc, native, rows, total_ticks, has_vfx, holds, tracks, imported, patches, patch_index, patch_seqs: Default::default(), presence: HashMap::new(), follow, channels, source };
         prepared.presence = prepared.presence_index();
         prepared
     }
@@ -1087,6 +1090,9 @@ impl Prepared {
         self.apply_movieclips_checked(&mut frame, tick, cancelled);
         if cancelled() { return None; }
         apply_layer_order(&self.doc, &mut frame);
+        if self.holds {
+            apply_box_holds(&self.doc, &mut frame);
+        }
         // Where the camera travels (`cameraTravelAt`, follow clips included) moves parallax
         // layers; camera-motion impulses shake the finished shot on top of it. A movieclip's
         // own frame is drawn with its instance's camera and parallax, never its own.
@@ -1152,6 +1158,9 @@ impl Prepared {
         let mut frame = self.evaluate_raw(tick, false);
         self.apply_movieclips(&mut frame, tick);
         apply_layer_order(&self.doc, &mut frame);
+        if self.holds {
+            apply_box_holds(&self.doc, &mut frame);
+        }
         frame
     }
 
@@ -1243,6 +1252,9 @@ impl Prepared {
             }
         }
         apply_layer_order(&source.doc, &mut frame);
+        if source.holds {
+            apply_box_holds(&source.doc, &mut frame);
+        }
         frame
     }
 
@@ -1822,6 +1834,130 @@ pub fn apply_layer_order(doc: &Document, frame: &mut Frame) {
             group.sort_by(|&a, &b| frame.objects[a as usize].z_index.total_cmp(&frame.objects[b as usize].z_index));
         }
         next.extend(group);
+    }
+    frame.draw_order = next;
+}
+
+/// Puts every figure held by a part of a box figure next to its holder in painter order (docs/engine/boxes.md, "Joins"): just in
+/// front of it when the end of the part it is joined to is nearer the viewer than the holder's root (the model's origin, on its
+/// upright axis), just behind it when farther; level with it, a held box figure goes the way its first part points, and anything
+/// else is in front. It runs after [`apply_layer_order`], which groups the
+/// objects by layer and sorts each group by stacking order (`_stykZIndex`), stably; a figure is held only while it and its holder
+/// are on the same layer with the same stacking order, so moving it to its holder keeps both sorts, and a person who gives it
+/// another stacking order places it for good. Figures held by the same holder are ordered farther first, then as they were; a held
+/// figure brings what it holds with it, so chains (a sword in the hand of a rider on a horse) stay together. Nothing is stored:
+/// the evaluated frame alone is ordered, and a frame without a figure joined to a box figure is left as it is.
+pub fn apply_box_holds(doc: &Document, frame: &mut Frame) {
+    let count = frame.objects.len();
+    let figure_of = |slot: usize| -> Option<&Arc<Figure>> {
+        let object = frame.objects.get(slot)?;
+        object.figure_override.as_ref().or_else(|| doc.figure(object.figure))
+    };
+    let holder_of = |slot: usize| -> Option<(usize, &Arc<Figure>, usize)> {
+        let join = frame.objects.get(slot)?.join?;
+        let holder = join.slot as usize;
+        let figure = figure_of(holder).filter(|figure| figure.box_figure.is_some() && holder != slot)?;
+        let index = *figure.plan.index_of.get(&join.handle)? as usize;
+        figure.box_figure.as_deref()?.position.get(index).filter(|&&p| p != u32::MAX)?;
+        Some((holder, figure, index))
+    };
+    if !(0..count).any(|slot| holder_of(slot).is_some()) {
+        return;
+    }
+    let mut at = vec![u32::MAX; count];
+    for (position, &slot) in frame.draw_order.iter().enumerate() {
+        if let Some(entry) = at.get_mut(slot as usize) {
+            *entry = position as u32;
+        }
+    }
+    let layer = |slot: usize| doc.layers.as_ref().map(|layers| layers.layer_of(frame.objects[slot].uid));
+    // The orientation of each box figure's root, after what it inherits from the part it is held by: worked out once each, down
+    // its chain of holders (a ring of joins inherits nothing).
+    let mut roots: Vec<Option<Option<crate::boxes::Orientation>>> = vec![None; count];
+    #[allow(clippy::type_complexity)]
+    fn root<'f>(slot: usize, depth: usize, roots: &mut [Option<Option<crate::boxes::Orientation>>], frame: &Frame, figure_of: &dyn Fn(usize) -> Option<&'f Arc<Figure>>, holder_of: &dyn Fn(usize) -> Option<(usize, &'f Arc<Figure>, usize)>) -> Option<crate::boxes::Orientation> {
+        if let Some(known) = roots[slot] {
+            return known;
+        }
+        let boxes = figure_of(slot)?.box_figure.as_deref()?;
+        let pose = frame.objects[slot].box_pose.as_deref();
+        let held = match holder_of(slot).filter(|_| boxes.inherit && depth < roots.len()) {
+            Some((holder, figure, index)) => root(holder, depth + 1, roots, frame, figure_of, holder_of).and_then(|above| crate::boxes::locate_from(figure, frame.objects[holder].box_pose.as_deref(), &above, index)).map(|found| found.orientation),
+            None => None,
+        };
+        let found = Some(crate::boxes::root_of(boxes, pose, held.as_ref()));
+        roots[slot] = Some(found);
+        found
+    }
+    // Who holds whom, on which side, at what depth.
+    let mut held: Vec<Option<(u32, bool, f64)>> = vec![None; count];
+    for slot in 0..count {
+        let Some((holder, figure, index)) = holder_of(slot) else { continue };
+        let (object, by) = (&frame.objects[slot], &frame.objects[holder]);
+        if at[slot] == u32::MAX || at[holder] == u32::MAX || object.z_index != by.z_index || layer(slot) != layer(holder) {
+            continue;
+        }
+        let Some(above) = root(holder, 0, &mut roots, frame, &figure_of, &holder_of) else { continue };
+        let Some(found) = crate::boxes::locate_from(figure, by.box_pose.as_deref(), &above, index) else { continue };
+        // Level with the holder's axis (a hand at the side, seen from the front or the back), a held box figure goes the way it
+        // points: the end of its first part nearer than its root is in front (a sword held forward, seen from the front), farther is
+        // behind (the same seen from the back). Anything else level is in front.
+        let front = if found.end_depth != 0.0 {
+            found.end_depth > 0.0
+        } else {
+            let own = figure_of(slot).and_then(|own| {
+                let first = *own.box_figure.as_deref()?.order.first()? as usize;
+                let root = root(slot, 0, &mut roots, frame, &figure_of, &holder_of)?;
+                crate::boxes::locate_from(own, object.box_pose.as_deref(), &root, first)
+            });
+            own.is_none_or(|own| own.end_depth >= 0.0)
+        };
+        held[slot] = Some((holder as u32, front, found.end_depth));
+    }
+    // A ring of holds holds nothing: each figure's chain of holders must end at one that is not held.
+    for slot in 0..count {
+        let (mut up, mut steps) = (slot, 0);
+        while let Some((holder, _, _)) = held[up] {
+            up = holder as usize;
+            steps += 1;
+            if up == slot || steps > count {
+                held[slot] = None;
+                break;
+            }
+        }
+    }
+    let mut kids: Vec<Vec<u32>> = vec![Vec::new(); count];
+    for slot in 0..count {
+        if let Some((holder, _, _)) = held[slot] {
+            kids[holder as usize].push(slot as u32);
+        }
+    }
+    for list in &mut kids {
+        list.sort_by(|&a, &b| held[a as usize].map_or(0.0, |h| h.2).total_cmp(&held[b as usize].map_or(0.0, |h| h.2)).then(at[a as usize].cmp(&at[b as usize])));
+    }
+    // Each figure that is not held, with what it holds behind it before it and what it holds in front of it after it.
+    let mut next = Vec::with_capacity(frame.draw_order.len());
+    let mut stack: Vec<(u32, bool)> = Vec::new();
+    for &slot in &frame.draw_order {
+        if held.get(slot as usize).is_some_and(Option::is_some) {
+            continue;
+        }
+        stack.push((slot, false));
+        while let Some((slot, expanded)) = stack.pop() {
+            if expanded {
+                next.push(slot);
+                continue;
+            }
+            let list = &kids[slot as usize];
+            // Pushed in reverse: the figures behind, farther first; the holder; the figures in front, farther first.
+            for &kid in list.iter().rev().filter(|&&kid| held[kid as usize].is_some_and(|h| h.1)) {
+                stack.push((kid, false));
+            }
+            stack.push((slot, true));
+            for &kid in list.iter().rev().filter(|&&kid| held[kid as usize].is_some_and(|h| !h.1)) {
+                stack.push((kid, false));
+            }
+        }
     }
     frame.draw_order = next;
 }

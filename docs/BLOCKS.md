@@ -35,14 +35,15 @@ Two words are kept apart everywhere, in stored names, modules and commands: a **
 
 ## Box figures
 
-A box figure is an ordinary figure whose segments carry a box. What it stores, how it is evaluated and how it is drawn
-are built ([engine/boxes.md](engine/boxes.md)); its editing, its refusal by the Pivot export and its interface are
-planned.
+A box figure is an ordinary figure whose segments carry a box. What it stores, how it is evaluated and drawn, and
+how figures joined to it are placed and ordered are built ([engine/boxes.md](engine/boxes.md)); its editing, its
+refusal by the Pivot export and its interface are planned.
 
-**Stored.** On the figure: `_styk.box = {version: 1, unit, steps, texture: {w, h}, source?}` (`unit`: scene units
-per texel; `steps`: 8 or 16, the default for its poses; `source`: where its pictures came from, below). On a
-segment: `_stykBox = {pivot: [x, y, z], end: [x, y, z], rest?: [rx, ry, rz], node?: true, cubes: [{origin, size,
-uv, mirror?, rotation?, pivot?, layer?}]}` in texels, Y up, the front of the character toward +Z; `uv` is `[u, v]`
+**Stored.** On the figure: `_styk.box = {version: 1, unit, steps, texture: {w, h}, inherit?, item?, source?}`
+(`unit`: scene units per texel; `steps`: 8 or 16, the default for its poses; `inherit: true`: joined to a part of a box
+figure it takes that part's orientation, as an item does; `item: true` marks an item; `source`: where its pictures came
+from, below). On a segment: `_stykBox = {pivot: [x, y, z], end: [x, y, z], rest?: [rx, ry, rz], node?: true,
+cubes: [{origin, size, uv, mirror?, rotation?, pivot?, layer?}]}` in texels, Y up, the front of the character toward +Z; `uv` is `[u, v]`
 (the box layout) or one rectangle per face; `layer: 1` marks a skin's second layer; a `node` has no box and is a
 place to join to (a hand). The segment's primitive stays the image segment and names the figure's texture, so a
 build that does not know boxes still opens, saves and draws the document (wrongly, as one picture per part).
@@ -71,11 +72,17 @@ they then meet without a gap or a seam and nothing is drawn twice, so no edge is
 A face whose picture has no ink is not drawn once the texture has been decoded. An SVG export of a frame holding faces
 is one picture of the frame.
 
+**Joined.** A figure is joined to a box figure with the ordinary Join, to any part's handle; a node part (a hand) is a
+handle that exists for this. It starts at that handle as the pose evaluates it, in every view. It is drawn just in front
+of its holder when the end of the part it is joined to is nearer the viewer than the holder's upright axis, and just
+behind it when farther (level with it, a held box figure goes the way it points); this is worked out for each frame and
+never stored, and only while both have the same stacking order, so a person who gives the held figure another Order
+places it for good. A box figure that asks for it (`inherit`; an item does) takes the orientation of the part it is
+joined to, its rest, turn and tilt and all above it, and turns by its own facing within it, so a sword turns with the
+arm. A held stick figure follows the same order; a stick figure holds anything as it always did.
+
 **Edited** (Planned). `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are session commands, one history step
-each, part of an open gesture when there is one; a swing is today's pose edit. A figure joined to a node of a
-box part starts at that node, is ordered just in front of or behind its parent by the node's depth while both
-have the same stacking order, and, when it is a box figure that asks for it (an item does), adds the node's turn
-to its own.
+each, part of an open gesture when there is one; a swing is today's pose edit.
 
 **Refused** (Planned). A Pivot file cannot hold a box figure: the export names the feature, as it does for the others it
 cannot keep.
@@ -86,11 +93,16 @@ stage, holding the depth key (D) and dragging sideways turns what is under the p
 up or down tilts it; Q and E turn the selection a step, with Shift they tilt. Nothing is drawn on the stage for
 this; the stage header says the view while the key is held. Touch gets Turn in the modifier dock.
 
-## Items (Planned)
+## Items
 
-An item is a box figure with one thin part whose front and back are the item's picture, its origin at the grip.
-Dropped from the library onto a joint it is inserted and joined there in one history step; dropped elsewhere it
-is inserted, and Join works as for any figure. The interface figures (hotbar, hearts) are ordinary figures too.
+An item is a box figure with one thin part, one texel deep, made from the item's picture
+([engine/boxes.md](engine/boxes.md#items)): its front is the picture and its back the picture's mirror, its edges the
+texels at each edge, so turned edge-on it is a thin line in its own colours; its origin is at the grip (a tool's handle,
+a block's middle) and a node marks its tip. It inherits the orientation of the part it is joined to. A held block is the
+same thing with a block's picture. Join works for it as for any figure.
+
+(Planned) Dropped from the library onto a joint it is inserted and joined there in one history step, facing the way
+the hand holds it; dropped elsewhere it is inserted. The interface figures (hotbar, hearts) are ordinary figures too.
 
 ## Block layers
 
