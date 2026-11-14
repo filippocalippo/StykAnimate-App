@@ -2860,25 +2860,25 @@
   },
   "blocks.cardLabel": {
     "locations": [
-      "src/blocks/library-source.mjs:248"
+      "src/blocks/library-source.mjs:320"
     ],
-    "context": "const label = interfaceText('blocks.cardLabel', {name, group});"
+    "context": "setAttr(card, 'aria-label', interfaceText('blocks.cardLabel', {name, group}));"
   },
   "blocks.category.characters": {
     "locations": [
-      "src/blocks/library-source.mjs:33"
+      "src/blocks/library-source.mjs:34"
     ],
     "context": "const KIND_GROUP_KEYS = Object.freeze({ui: 'blocks.category.interface', mob: 'blocks.category.mobs', character: 'blocks.category.characters'});"
   },
   "blocks.category.interface": {
     "locations": [
-      "src/blocks/library-source.mjs:33"
+      "src/blocks/library-source.mjs:34"
     ],
     "context": "const KIND_GROUP_KEYS = Object.freeze({ui: 'blocks.category.interface', mob: 'blocks.category.mobs', character: 'blocks.category.characters'});"
   },
   "blocks.category.mobs": {
     "locations": [
-      "src/blocks/library-source.mjs:33"
+      "src/blocks/library-source.mjs:34"
     ],
     "context": "const KIND_GROUP_KEYS = Object.freeze({ui: 'blocks.category.interface', mob: 'blocks.category.mobs', character: 'blocks.category.characters'});"
   },
@@ -3001,56 +3001,56 @@
   },
   "blocks.empty.connect": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:99",
-      "src/blocks/library-source.mjs:179"
+      "src/blocks/blocks-settings.mjs:100",
+      "src/blocks/library-source.mjs:191"
     ],
     "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
   },
   "blocks.empty.line": {
     "locations": [
-      "src/blocks/library-source.mjs:179"
+      "src/blocks/library-source.mjs:191"
     ],
     "context": "localizedMarkup(this.stateBox, `<span class=\"blocks-empty-art\" aria-hidden=\"true\">${icon('tiles')}</span><p class=\"ui-empty-text\">${messageHTML('blocks.empty.li"
   },
   "blocks.empty.skin": {
     "locations": [
-      "src/blocks/library-source.mjs:178"
+      "src/blocks/library-source.mjs:190"
     ],
     "context": "const skin = cardKind('character').registered ? button('blocks.empty.skin', 'data-blocks-skin', 'ghost') : '';"
   },
   "blocks.gameArt": {
     "locations": [
-      "src/blocks/library-source.mjs:182",
-      "src/blocks/library-source.mjs:364"
+      "src/blocks/library-source.mjs:194",
+      "src/blocks/library-source.mjs:452"
     ],
     "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.unreadable')}</h3><p class=\"ui-empty-text\">${reason}</p><div class=\"ui-empty-ac"
   },
   "blocks.listLabel": {
     "locations": [
-      "src/blocks/library-source.mjs:53"
+      "src/blocks/library-source.mjs:54"
     ],
     "context": "localizedAttribute(this.grid, 'aria-label', 'blocks.listLabel');"
   },
   "blocks.noMatches": {
     "locations": [
-      "src/blocks/library-source.mjs:184"
+      "src/blocks/library-source.mjs:196"
     ],
     "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.noMatches')}</h3><div class=\"ui-empty-actions\">${button('userLibrary.clearSearc"
   },
   "blocks.notOfficial": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:116",
+      "src/blocks/blocks-settings.mjs:117",
       "src/blocks/game-art-dialog.mjs:76",
-      "src/blocks/library-source.mjs:59",
-      "src/blocks/library-source.mjs:179"
+      "src/blocks/library-source.mjs:60",
+      "src/blocks/library-source.mjs:191"
     ],
     "context": "+ `<p class=\"blocks-fineprint blocks-settings-fineprint\" ${messageAttributes('blocks.notOfficial')}>${escapeHTML(interfaceText('blocks.notOfficial'))}</p>`;"
   },
   "blocks.origin.more": {
     "locations": [
-      "src/blocks/library-source.mjs:220"
+      "src/blocks/library-source.mjs:244"
     ],
-    "context": "if (packs.length > 1) localizedText(label, 'blocks.origin.more', {label: packs[0].label, count: packs.length - 1}); else label.textContent = packs[0].label;"
+    "context": "if (packs.length > 1) localizedText(label, 'blocks.origin.more', {label: packs[0].label, count: packs.length - 1}); else setText(label, packs[0].label);"
   },
   "blocks.progress.download": {
     "locations": [
@@ -3066,146 +3066,146 @@
   },
   "blocks.settings.addPack": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:99"
+      "src/blocks/blocks-settings.mjs:100"
     ],
     "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
   },
   "blocks.settings.browserStorage": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:102"
+      "src/blocks/blocks-settings.mjs:103"
     ],
     "context": "const browser = status.platform === 'web' ? `<small class=\"styk-settings-hint\" ${messageAttributes('blocks.settings.browserStorage')}>${escapeHTML(interfaceText"
   },
   "blocks.settings.characters": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:115"
+      "src/blocks/blocks-settings.mjs:116"
     ],
     "context": "+ settings.group(interfaceText('blocks.settings.characters'), turn)"
   },
   "blocks.settings.kind.pack": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:75"
+      "src/blocks/blocks-settings.mjs:76"
     ],
     "context": "const key = pack.kind === 'game' ? `blocks.settings.kind.game.${['installed', 'download', 'file'].includes(pack.origin) ? pack.origin : 'file'}` : pack.kind ==="
   },
   "blocks.settings.kind.shapes": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:75"
+      "src/blocks/blocks-settings.mjs:76"
     ],
     "context": "const key = pack.kind === 'game' ? `blocks.settings.kind.game.${['installed', 'download', 'file'].includes(pack.origin) ? pack.origin : 'file'}` : pack.kind ==="
   },
   "blocks.settings.move": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:87"
+      "src/blocks/blocks-settings.mjs:88"
     ],
     "context": "const grip = several ? `<button type=\"button\" class=\"blocks-pack-grip\" data-blocks-grip=\"${escapeHTML(pack.id)}\" aria-label=\"${escapeHTML(interfaceText('blocks."
   },
   "blocks.settings.nothing": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:92"
+      "src/blocks/blocks-settings.mjs:93"
     ],
     "context": ": `<div class=\"styk-settings-row\">${settings.text(interfaceText('blocks.settings.nothing'))}</div>`;"
   },
   "blocks.settings.order": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:103"
+      "src/blocks/blocks-settings.mjs:104"
     ],
     "context": "const note = several ? `<small class=\"styk-settings-hint\" id=\"blocks-order-note\" ${messageAttributes('blocks.settings.order')}>${escapeHTML(interfaceText('block"
   },
   "blocks.settings.packs": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:114"
+      "src/blocks/blocks-settings.mjs:115"
     ],
     "context": "return settings.group(interfaceText('blocks.settings.packs'), packsHTML(settings), 'blocks-settings-packs')"
   },
   "blocks.settings.packsLabel": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:91"
+      "src/blocks/blocks-settings.mjs:92"
     ],
     "context": "? `<div class=\"blocks-packs\" role=\"list\" aria-label=\"${escapeHTML(interfaceText('blocks.settings.packsLabel'))}\">${rows}</div>`"
   },
   "blocks.settings.remove": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:88",
-      "src/blocks/blocks-settings.mjs:130"
+      "src/blocks/blocks-settings.mjs:89",
+      "src/blocks/blocks-settings.mjs:131"
     ],
     "context": "return `<div class=\"styk-settings-row blocks-pack\" role=\"listitem\" data-blocks-pack=\"${escapeHTML(pack.id)}\">${grip}<span class=\"styk-settings-text\"><span class"
   },
   "blocks.settings.removeBody": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:130"
+      "src/blocks/blocks-settings.mjs:131"
     ],
     "context": "body: interfaceText('blocks.settings.removeBody'), bodyKey: 'blocks.settings.removeBody', confirmLabel: interfaceText('blocks.settings.remove'), confirmLabelKey"
   },
   "blocks.settings.removeName": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:88"
+      "src/blocks/blocks-settings.mjs:89"
     ],
     "context": "return `<div class=\"styk-settings-row blocks-pack\" role=\"listitem\" data-blocks-pack=\"${escapeHTML(pack.id)}\">${grip}<span class=\"styk-settings-text\"><span class"
   },
   "blocks.settings.removeTitle": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:129"
+      "src/blocks/blocks-settings.mjs:130"
     ],
     "context": "const yes = await confirm({...ui(), title: interfaceText('blocks.settings.removeTitle', {name: pack.label}), titleKey: 'blocks.settings.removeTitle', titleParam"
   },
   "blocks.settings.showInFolder": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:99"
+      "src/blocks/blocks-settings.mjs:100"
     ],
     "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
   },
   "blocks.settings.storage": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:104"
+      "src/blocks/blocks-settings.mjs:105"
     ],
     "context": "const storage = `<div class=\"styk-settings-row blocks-storage\"><span class=\"styk-settings-text\">${note}<small class=\"styk-settings-hint\" ${messageAttributes('bl"
   },
   "blocks.settings.turnStep": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:112"
+      "src/blocks/blocks-settings.mjs:113"
     ],
     "context": "const turn = settings.select(interfaceText('blocks.settings.turnStep'), 'blocksTurnSteps',"
   },
   "blocks.settings.turnStepNote": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:113"
+      "src/blocks/blocks-settings.mjs:114"
     ],
     "context": "TURN_STEPS.map(steps => [steps, interfaceText(`blocks.settings.turn${steps}`)]), interfaceText('blocks.settings.turnStepNote'));"
   },
   "blocks.settings.update": {
     "locations": [
-      "src/blocks/blocks-settings.mjs:99"
+      "src/blocks/blocks-settings.mjs:100"
     ],
     "context": "actions = `<div class=\"styk-settings-row blocks-pack-actions\">${packs.length ? button('blocks.settings.addPack', 'data-blocks-add') : button('blocks.empty.conne"
   },
   "blocks.show.blocks": {
     "locations": [
-      "src/blocks/library-source.mjs:28"
+      "src/blocks/library-source.mjs:29"
     ],
     "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
   },
   "blocks.show.characters": {
     "locations": [
-      "src/blocks/library-source.mjs:28"
+      "src/blocks/library-source.mjs:29"
     ],
     "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
   },
   "blocks.show.interface": {
     "locations": [
-      "src/blocks/library-source.mjs:28"
+      "src/blocks/library-source.mjs:29"
     ],
     "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
   },
   "blocks.show.items": {
     "locations": [
-      "src/blocks/library-source.mjs:28"
+      "src/blocks/library-source.mjs:29"
     ],
     "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
   },
   "blocks.show.mobs": {
     "locations": [
-      "src/blocks/library-source.mjs:28"
+      "src/blocks/library-source.mjs:29"
     ],
     "context": "const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'bloc"
   },
@@ -3217,7 +3217,7 @@
   },
   "blocks.unreadable": {
     "locations": [
-      "src/blocks/library-source.mjs:182"
+      "src/blocks/library-source.mjs:194"
     ],
     "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.unreadable')}</h3><p class=\"ui-empty-text\">${reason}</p><div class=\"ui-empty-ac"
   },
@@ -7571,7 +7571,7 @@
       "src/app-dialogs.mjs:148",
       "src/app-dialogs.mjs:327",
       "src/app.mjs:5764",
-      "src/blocks/blocks-settings.mjs:96",
+      "src/blocks/blocks-settings.mjs:97",
       "src/blocks/game-art-dialog.mjs:90",
       "src/builder-surface-ui.mjs:23",
       "src/color-picker.mjs:155",
@@ -32462,10 +32462,10 @@
   },
   "userLibrary.actionsFor": {
     "locations": [
-      "src/blocks/library-source.mjs:250",
+      "src/blocks/library-source.mjs:328",
       "src/user-library.mjs:367"
     ],
-    "context": "? `<button type=\"button\" class=\"library-more\" tabindex=\"-1\" aria-label=\"${esc(interfaceText('userLibrary.actionsFor', {name}))}\" aria-haspopup=\"menu\">${icon('mo"
+    "context": "if (offers) setAttr(more, 'aria-label', interfaceText('userLibrary.actionsFor', {name}));"
   },
   "userLibrary.addFigures": {
     "locations": [
@@ -32495,7 +32495,7 @@
   },
   "userLibrary.all": {
     "locations": [
-      "src/blocks/library-source.mjs:151",
+      "src/blocks/library-source.mjs:162",
       "src/user-library.mjs:59"
     ],
     "context": "const options = [['all', 'userLibrary.all'], ...kinds.map(kind => [kind, SHOW_KEYS[kind]])].map(([value, key]) => {"
@@ -32541,7 +32541,7 @@
   },
   "userLibrary.clearSearch": {
     "locations": [
-      "src/blocks/library-source.mjs:184",
+      "src/blocks/library-source.mjs:196",
       "src/user-library.mjs:228"
     ],
     "context": "localizedMarkup(this.stateBox, `<h3 class=\"ui-empty-title\">${messageHTML('blocks.noMatches')}</h3><div class=\"ui-empty-actions\">${button('userLibrary.clearSearc"
@@ -32698,7 +32698,7 @@
   },
   "userLibrary.libraryActions": {
     "locations": [
-      "src/blocks/library-source.mjs:360",
+      "src/blocks/library-source.mjs:448",
       "src/user-library.mjs:503"
     ],
     "context": "let label = 'userLibrary.libraryActions', items = rows;"
@@ -32717,7 +32717,7 @@
   },
   "userLibrary.libraryOptions": {
     "locations": [
-      "src/blocks/library-source.mjs:363",
+      "src/blocks/library-source.mjs:451",
       "src/user-library.mjs:59",
       "src/user-library.mjs:503"
     ],
