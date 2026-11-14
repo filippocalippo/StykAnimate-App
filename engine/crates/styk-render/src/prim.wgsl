@@ -69,8 +69,9 @@ struct Group {
 // layer in a 2 by 2 square, and which pictures are in `sprites` (a hash table of [corner, page, layer + 1, 0]).
 @group(1) @binding(6) var soft_sprites: texture_2d_array<f32>;
 @group(1) @binding(7) var picture_table: texture_2d<u32>;
-// The cells of the chunks of block layers (styk-draw K_BLOCKS, blocks.rs): a slot of 64 by 64 texels a chunk, 8 by 8 slots
-// a layer of BLOCK_LAYER texels; slot 0 is this frame's table, the slot of each chunk of the list by its index (0: none).
+// The cells of the chunks of block layers (styk-draw K_BLOCKS, blocks.rs): a slot of 64 by 64 texels a chunk, BLOCK_SLOTS
+// by BLOCK_SLOTS slots a layer (blocks.rs LAYER); slot 0 is this frame's table, the slot of each chunk of the list by its
+// index (0: none).
 @group(1) @binding(8) var block_cells: texture_2d_array<u32>;
 
 const TABLE_WIDTH: u32 = 1024u;

@@ -211,7 +211,8 @@ pipeline, and either draws one instanced draw per pass (on a software rasterizer
 of primitives a simpler fragment shader holds, at most 64 runs besides the background's:
 [Without a graphics card](#without-a-graphics-card)); the material atlas is a
 placeholder texel until a list names a row, and the glyph atlas until a list has a
-lone glyph; glyph masks are filled only when first needed; WebGL2 limits (no storage buffers, one sampler
+lone glyph, and the cells of blocks are their table alone (16 KiB) until a frame draws a chunk; glyph masks are filled
+only when first needed; WebGL2 limits (no storage buffers, one sampler
 per texture, array textures of at least two layers, [D11](decisions/0011-array-textures-two-layers.md)).
 
 ### Uploads
@@ -448,9 +449,9 @@ by 64 texels, two layers: [D11](decisions/0011-array-textures-two-layers.md), 16
 layers), as many as a list may name, so a frame always finds room: a chunk not kept takes the slot of the least recently
 drawn chunk this frame does not draw. Another document's sprite texture lets it all go, and so does
 `Renderer::release_blocks` ([memory.md](memory.md#gpu-memory)). The texture is bound beside the sprites (`@group(1)
-@binding(8)`); with the table inside it the shader binds 12 textures (four tables in group 0, seven in group 1, the
-layers in group 2) and two samplers, all in the fragment stage: within WebGL2's 16 texture units, and the GL backend reads
-the integer texture (`gpu_parity.rs` draws every view on GL). On a software rasterizer chunks draw in a run of their own
+@binding(8)`); with the table inside it the shader binds 12 textures (four tables in group 0, which the vertex stage
+reads too, seven in group 1, the layers in group 2; 11 before) and two samplers: 12 of the 16 texture units WebGL2
+guarantees the fragment stage, and the GL backend reads the integer texture (`gpu_parity.rs` draws every view on GL). On a software rasterizer chunks draw in a run of their own
 (`fs_blocks`, `vs_blocks`: [D20](decisions/0020-software-rasterizer-shading-runs.md)), not the pictures', whose drawing
 tiles' filters each pixel of a chunk would otherwise run.
 

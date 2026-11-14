@@ -21,7 +21,7 @@ use styk_draw::{BlockCells, DrawList, Prim, BLOCK_CELLS, BLOCK_CHUNK, BLOCK_LIST
 use crate::effects::plan::Affine;
 use crate::Renderer;
 
-/// Texels along each side of a layer of the cell texture: 8 by 8 slots (`BLOCK_LAYER` in prim.wgsl).
+/// Texels along each side of a layer of the cell texture: 8 by 8 slots (`BLOCK_SLOTS` a side in prim.wgsl).
 pub(crate) const LAYER: u32 = 512;
 const PER_ROW: u32 = LAYER / BLOCK_CHUNK;
 const PER_LAYER: u32 = PER_ROW * PER_ROW;
@@ -53,7 +53,6 @@ pub(crate) struct BlockStore {
     layers: u32,
     /// By slot, from slot 1 (slot 0 is the table).
     slots: Vec<Option<Slot>>,
-    free: Vec<u32>,
     by_key: HashMap<usize, u32>,
     frame: u64,
     table: Vec<u16>,
@@ -108,7 +107,7 @@ impl BlockStore {
     /// The table alone, until a frame draws a chunk.
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> BlockStore {
         let (texture, view) = texture(device, queue, BLOCK_CHUNK, 2);
-        BlockStore { texture, view, layers: 0, slots: Vec::new(), free: Vec::new(), by_key: HashMap::new(), frame: 0, table: Vec::new(), written: Vec::new(), uploaded: 0 }
+        BlockStore { texture, view, layers: 0, slots: Vec::new(), by_key: HashMap::new(), frame: 0, table: Vec::new(), written: Vec::new(), uploaded: 0 }
     }
 
     /// GPU memory of the cell texture.
@@ -169,12 +168,9 @@ impl BlockStore {
         self.uploaded += 1;
     }
 
-    /// A slot for a chunk not kept: a free one, one past those used, or the least recently drawn one this frame does not
-    /// draw (`evictable`, oldest last, made at the first eviction of a frame).
+    /// A slot for a chunk not kept: one past those used, or the least recently drawn one this frame does not draw
+    /// (`evictable`, oldest last, made at the first eviction of a frame).
     fn take(&mut self, evictable: &mut Option<Vec<(u64, u32)>>) -> Option<u32> {
-        if let Some(slot) = self.free.pop() {
-            return Some(slot);
-        }
         if (self.slots.len() as u32) < self.capacity() {
             self.slots.push(None);
             return Some(self.slots.len() as u32);
