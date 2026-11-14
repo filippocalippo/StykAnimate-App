@@ -694,16 +694,40 @@ fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Op
     let plan = &fig.plan;
     let mut angles: Arc<[f64]> = (0..n).map(|i| o.angles.get(i).copied().unwrap_or(fig.segments[i].angle)).collect();
     let tweened = Arc::get_mut(&mut angles).expect("a slice made here has no other owner");
+    // A box figure tweens its parts' swings: each key's angles less the angles its parts have at rest in that key's views, so that a
+    // part keyed in two views never sweeps through the difference of its two rest directions (docs/engine/boxes.md, "A swing").
+    // The tweened swings are then laid on the rest angles of the view on show, the earlier key's (held).
+    // Keys seen in the same views as the one on show rest the same way: their swings tween as their angles do, so nothing is
+    // worked out (a walk in one view costs what any figure's tween costs).
+    fn views(x: &Object) -> (Option<&crate::boxes::Pose>, bool, bool) {
+        (x.box_pose.as_deref(), x.image_text_flags, x.scale.is_sign_negative())
+    }
+    let turning = fig.box_figure.is_some() && used.iter().flatten().any(|x| views(x) != views(o));
+    let rest = |x: &Object| -> Option<Vec<f64>> {
+        turning.then(|| {
+            let mut angles = vec![0.0; n];
+            crate::boxes::rest_angles(fig, x.box_pose.as_deref(), x.scale, x.image_text_flags, &mut angles);
+            angles
+        })
+    };
+    let key_rests: [Option<Vec<f64>>; 4] = used.map(|r| r.and_then(rest));
+    let swing = |x: &Object, rests: Option<&[f64]>, i: usize| -> f64 {
+        let angle = x.angles.get(i).copied().unwrap_or(fig.segments[i].angle);
+        match rests {
+            Some(rests) => angle - rests[i],
+            None => angle,
+        }
+    };
     for &i in &plan.order {
         if cancelled() { return out; }
         let i = i as usize;
         let parent = plan.parent[i];
-        let relative_of = |x: &Object| -> f64 {
-            let mut value = x.angles.get(i).copied().unwrap_or(fig.segments[i].angle);
+        let relative_of = |x: &Object, rests: Option<&[f64]>| -> f64 {
+            let mut value = swing(x, rests, i);
             if parent != u32::MAX {
                 let p = parent as usize;
                 let ps = &fig.segments[p];
-                value -= x.angles.get(p).copied().unwrap_or(ps.angle)
+                value -= swing(x, rests, p)
                     + match &x.bends {
                         Some(b) => b.get(p).copied().unwrap_or(f64::NAN),
                         None => ps.bend,
@@ -711,7 +735,8 @@ fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Op
             }
             value
         };
-        let relative = s.angle(used.map(|r| r.map(relative_of)), &|k| s.seq.keys.get(k).and_then(|f| f.frame.object(o.uid)).filter(|x| x.figure == o.figure).map(|x| relative_of(x)));
+        let values = [0, 1, 2, 3].map(|k| used[k].map(|x| relative_of(x, key_rests[k].as_deref())));
+        let relative = s.angle(values, &|k| s.seq.keys.get(k).and_then(|f| f.frame.object(o.uid)).filter(|x| x.figure == o.figure).map(|x| relative_of(x, rest(x).as_deref())));
         tweened[i] = if parent == u32::MAX {
             relative
         } else {
@@ -722,6 +747,11 @@ fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Op
             };
             tweened[p] + bend + relative
         };
+    }
+    if let Some(rests) = rest(&out) {
+        for (angle, rest) in tweened.iter_mut().zip(rests) {
+            *angle += rest;
+        }
     }
     out.angles = angles;
     finish_colors(s, o, next, &used, auto, out)

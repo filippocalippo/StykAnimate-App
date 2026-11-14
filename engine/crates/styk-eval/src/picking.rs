@@ -574,9 +574,16 @@ pub fn pick_segment(scene: &Scene, frame: &Frame, handles: &[Handle], point: [f6
         return Ok(None);
     }
     let pad = options.padding / max(0.01, options.scale.abs());
+    // A part of a box figure is picked by its faces; of the parts of one figure under the point, the nearest (docs/engine/boxes.md).
+    let mut part: Option<(u32, Hit, f64)> = None;
     for (index, handle) in handles.iter().enumerate().rev() {
         if options.uid.is_some_and(|uid| uid != handle.uid) || handle.action != Action::Pose || handle.joint < 0 {
             continue;
+        }
+        if let Some((uid, hit, _)) = part
+            && uid != handle.uid
+        {
+            return Ok(Some(hit));
         }
         let slot = handle.slot as usize;
         let (geometry, figure) = raw_ready(scene, frame, slot)?;
@@ -590,6 +597,21 @@ pub fn pick_segment(scene: &Scene, frame: &Frame, handles: &[Handle], point: [f6
         let segment = figure.segments.get(joint).ok_or(QueryError::NotReady { slot })?;
         if segment.id != handle.id {
             return Err(QueryError::NotReady { slot });
+        }
+        if let (Some(boxes), Some(shape)) = (figure.box_figure.as_deref(), segment.box_part.as_deref()) {
+            let position = boxes.position.get(joint).copied().unwrap_or(u32::MAX) as usize;
+            let Some(placed) = geometry.boxes.get(position) else { continue };
+            if !segment.visible || !(segment.alpha > 0.0) || !(geometry.opacity > 0.0) {
+                continue;
+            }
+            let ink = boxes.ink().map(|ink| (&**ink, boxes, position));
+            if crate::boxes::part_contains(shape, &placed.picture, ink, point, pad) && part.is_none_or(|(_, _, depth)| placed.centre_depth > depth) {
+                part = Some((handle.uid, Hit { handle: index, distance_squared: 0.0 }, placed.centre_depth));
+            }
+            continue;
+        }
+        if let Some((_, hit, _)) = part {
+            return Ok(Some(hit));
         }
         let raw = geometry.raw_segments[joint];
         if !matches!(segment.prim, crate::doc::Prim::Line | crate::doc::Prim::SquareLine) || !segment.visible
@@ -614,7 +636,7 @@ pub fn pick_segment(scene: &Scene, frame: &Frame, handles: &[Handle], point: [f6
             }
         }
     }
-    Ok(None)
+    Ok(part.map(|(_, hit, _)| hit))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -9,7 +9,7 @@
 //!
 //! What has no vector form is exported as one picture of the whole frame instead
 //! ([`picture`], drawn by the CPU rasterizer): filters and generated effects, 3D faces,
-//! drawing cels, conic and diamond gradients, and the frames the document's effects policy
+//! drawing cels, the faces of box figures, conic and diamond gradients, and the frames the document's effects policy
 //! composites ([`DrawList::composited_export`]). [`vector`] returns `None` for those.
 
 use std::collections::HashMap;
@@ -347,8 +347,9 @@ impl<'a> Writer<'a> {
                 self.stroke(p, &d, p.b[0], "round")
             }
             K_IMAGE => {
-                // A drawing cel is many tiles at several levels: the frame is exported as a picture.
-                if p.kind & F_DRAWING != 0 {
+                // A drawing cel is many tiles at several levels, a face (a side of a box figure's part) one piece of its picture
+                // over a parallelogram: the frame is exported as a picture.
+                if p.kind & (F_DRAWING | F_FACE) != 0 {
                     return None;
                 }
                 let (id, size) = self.sprite(p.b[2] as u32, p.c, p.kind & F_SMOOTH != 0)?;
