@@ -19,8 +19,9 @@
   .blocks-origin > svg { flex: none; inline-size: var(--icon-sm); block-size: var(--icon-sm); color: var(--tint-library-ink); }
   .blocks-origin > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   :where(#user-library[data-source="blocks"]) .library-foot > .library-add { display: none; }
-  :where(#user-library[data-source="blocks"]:is([data-blocks-state="cards"], [data-blocks-state="none"])) .library-foot > .blocks-notice { display: block; }
-  .library-foot > .blocks-notice { margin: 0; font: var(--type-micro); font-weight: var(--weight-medium); color: var(--text-3); text-wrap: pretty; }
+  /* The not-official line ends the list of cards (and a search without matches). */
+  :where(#user-library[data-source="blocks"]:is([data-blocks-state="cards"], [data-blocks-state="none"])) .blocks-view > .blocks-notice { display: block; }
+  .blocks-view > .blocks-notice { margin: var(--space-5) var(--space-0-5) 0; font: var(--type-micro); font-weight: var(--weight-medium); color: var(--text-3); text-wrap: pretty; }
   /* Nothing connected, or the art could not be read: the card alone, without a search or a count that mean nothing yet. */
   :where(#user-library[data-source="blocks"]:is([data-blocks-state="empty"], [data-blocks-state="failed"])) :is(.library-tools, .library-location) { display: none; }
   /* No hairline and no padding over nothing: the foot shows only a status line, when there is one. */

@@ -74,6 +74,7 @@ try {
   const count = () => page.locator('.library-count').textContent();
   // The cards drawn now: only the rows in sight (and a margin) exist, the rest of the pool waits out of sight.
   const drawn = () => page.evaluate(() => [...document.querySelectorAll('.blocks-card')].filter(card => card.style.display !== 'none').map(card => card.dataset.blocksKey));
+  check('the not-official line ends the list', await library.locator('.blocks-view > .blocks-notice').isVisible());
   check('every block, item and interface picture is listed, with the count and the pack in use',
     await count() === `${expected.listed} items` && (await drawn()).length > 0 && await library.locator('.blocks-origin').textContent() === 'test-1');
   check('the cards are one listbox with one tab stop', await page.locator('.blocks-grid[role="listbox"][tabindex="0"]').count() === 1
@@ -130,15 +131,17 @@ try {
     blocks.catalogue = {...real, entries}; blocks.rebuild();
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const content = document.querySelector('#user-library .library-content'), cards = () => document.querySelectorAll('.blocks-card').length;
-    const atTop = cards(), started = performance.now();
+    const atTop = cards();
     content.scrollTop = content.scrollHeight;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const keys = [...document.querySelectorAll('.blocks-card')].filter(card => card.style.display !== 'none').map(card => card.dataset.blocksKey);
-    const result = {atTop, atEnd: cards(), last: keys.includes('block/made_1999'), ms: performance.now() - started, count: document.querySelector('.library-count').textContent};
+    const ids = [...document.querySelectorAll('.blocks-card[id]')].map(card => card.id);
+    const result = {atTop, atEnd: cards(), last: keys.includes('block/made_1999'), unique: new Set(ids).size === ids.length && ids.length === keys.length, count: document.querySelector('.library-count').textContent};
     blocks.catalogue = real; blocks.rebuild(); content.scrollTop = 0;
     return result;
   });
   check('2,000 entries keep a few dozen cards, and the last is reached by scrolling', large.count === '2,000 items' && large.atTop < 80 && large.atEnd < 80 && large.last);
+  check('only the cards on show carry an id, each its own', large.unique);
 
   // ---- Settings › Blocks ----
   await page.getByRole('button', {name: 'Library options', exact: true}).click();

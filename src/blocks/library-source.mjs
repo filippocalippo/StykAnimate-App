@@ -25,7 +25,7 @@ import {connection} from './connection.mjs';
 import {openConnectDialog} from './game-art-dialog.mjs';
 import {CHARACTER_CARDS, characterCards, filterEntries, groupOf, kindsIn, layoutRows, libraryEntries, neighbourKey, searchIndex} from './library-list.mjs';
 
-const MIN_CARD = 68, GAP_X = 8, GAP_Y = 12, NAME = 34, LABEL = 32, GROUP_GAP = 4, OVERSCAN = 320, SKELETONS = 6, SPRITES = 64;
+const MIN_CARD = 64, GAP_X = 8, GAP_Y = 12, NAME = 34, LABEL = 32, GROUP_GAP = 4, OVERSCAN = 320, SKELETONS = 6, SPRITES = 64;
 const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'blocks.show.interface'});
 const CATEGORY_KEYS = Object.freeze({
   Building: 'building', Natural: 'natural', Wood: 'wood', Stone: 'stone', Ores: 'ores', Plants: 'plants', Coloured: 'coloured', Light: 'light',
@@ -52,13 +52,14 @@ export class BlocksLibrarySource {
     library.content.append(this.view);
     this.grid = this.view.querySelector('.blocks-grid'); this.rows = this.view.querySelector('.blocks-rows'); this.stateBox = this.view.querySelector('.blocks-state');
     localizedAttribute(this.grid, 'aria-label', 'blocks.listLabel');
-    // Where you are: the packs in use (the top one, and how many more), beside the count; the foot keeps the not-official line.
+    // Where you are: the packs in use (the top one, and how many more), beside the count. The not-official line ends the
+    // list: it is with the art, and costs the short panel no room at rest.
     this.origin = doc.createElement('span'); this.origin.className = 'blocks-origin';
     localizedMarkup(this.origin, `${icon('tiles')}<span></span>`);
     library.container.querySelector('.library-count')?.before(this.origin);
     this.notice = doc.createElement('p'); this.notice.className = 'blocks-notice';
     localizedText(this.notice, 'blocks.notOfficial');
-    library.container.querySelector('.library-foot')?.prepend(this.notice);
+    this.view.append(this.notice);
 
     this.active = false; this.service = null; this.status = null; this.catalogue = null; this.loading = null; this.stale = true; this.failure = null;
     this.entries = []; this.byKey = new Map(); this.index = null; this.indexLocale = null; this.filtered = []; this.layout = null;
@@ -296,7 +297,11 @@ export class BlocksLibrarySource {
     this.rows.append(element);
     return element;
   }
-  park(element) { if (element.style.display !== 'none') element.style.display = 'none'; if (element.dataset.blocksKey) delete element.dataset.blocksKey; }
+  /** Out of sight and out of the list: a parked card names nothing, so no id is ever held twice. */
+  park(element) {
+    if (element.style.display !== 'none') element.style.display = 'none';
+    if (element.dataset.blocksKey) { delete element.dataset.blocksKey; element.removeAttribute('id'); element.removeAttribute('aria-posinset'); }
+  }
   place(element, x, y) {
     // Right-to-left languages read the grid from the right: the cards start at the inline start and move toward the end.
     const translate = `${this.rtl ? -x : x}px ${y}px`;
@@ -331,7 +336,7 @@ export class BlocksLibrarySource {
   /** The card's picture: its atlas cell at a whole number of device pixels per texel; a sprite read on its own; else a glyph. */
   picture(card, entry) {
     const picture = card.querySelector('.blocks-picture'), glyph = card.querySelector('.blocks-glyph');
-    const ratio = globalThis.devicePixelRatio || 1, room = this.card * 0.7;
+    const ratio = globalThis.devicePixelRatio || 1, room = this.card * 0.74;
     const atlas = entry.atlas !== undefined ? this.atlasOf(entry.pack) : null;
     const show = (element, visible) => { const display = visible ? '' : 'none'; if (element.style.display !== display) element.style.display = display; };
     picture.removeAttribute('data-smooth');
