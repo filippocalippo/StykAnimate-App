@@ -12,14 +12,14 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | Rust owner | Modules | Source at start | js | partial | ported | verified | removed | Covered by Rust | Partly covered | Deleted |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `styk-doc` | 2 | 20 KiB | 1 | 1 | 0 | 0 | 0 | 0 % | 14 % | 0 % |
-| `styk-drawing` | 36 | 168 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
-| `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
+| `styk-drawing` | 35 | 165 KiB | 8 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
+| `styk-edit` | 94 | 601 KiB | 22 | 11 | 1 | 4 | 56 | 67 % | 9 % | 63 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
 | `styk-eval` | 80 | 314 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
-| `styk-formats` | 55 | 711 KiB | 20 | 7 | 1 | 22 | 5 | 68 % | 8 % | 7 % |
+| `styk-formats` | 55 | 710 KiB | 20 | 7 | 1 | 22 | 5 | 68 % | 8 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 357 | 2002 KiB | 82 | 61 | 12 | 28 | 174 | 53 % | 18 % | 27 % |
+| **Total** | 357 | 1997 KiB | 81 | 61 | 12 | 28 | 175 | 54 % | 18 % | 27 % |
 
 ## Engine modules
 
@@ -36,7 +36,6 @@ Engine logic: ported to Rust.
 | `src/drawing-composite-worker.mjs` | `styk-drawing` | removed | deleted: fills and the magic wand sample the artwork drawn by the engine (src/engine/engine-composite.mjs) |
 | `src/drawing-composite.mjs` | `styk-drawing` | removed | deleted: fills and the magic wand sample the artwork drawn by the engine (src/engine/engine-composite.mjs) |
 | `src/drawing-fill.mjs` | `styk-drawing` | removed | deleted: fill and wand run in styk-drawing (src/engine/engine-drawing-worker.mjs) |
-| `src/drawing-flatten.mjs` | `styk-drawing` | js |  |
 | `src/drawing-history-codec.mjs` | `styk-drawing` | ported | how a record splits into chunks; chunks are encoded and decoded by styk-drawing |
 | `src/drawing-history-database.mjs` | `styk-drawing` | js |  |
 | `src/drawing-history-worker.mjs` | `styk-drawing` | partial | Rust: the history worker encodes undo chunks with styk-drawing; the worker shell is JS |
@@ -76,6 +75,7 @@ Engine logic: ported to Rust.
 | `src/clipboard-worker-plan.mjs` | `styk-edit` | removed | deleted with the native frame clipboard (its worker pipeline) (7402 bytes) |
 | `src/clipboard-worker.mjs` | `styk-edit` | removed | deleted with the native frame clipboard (its worker pipeline) (8566 bytes) |
 | `src/demo.mjs` | `styk-edit` | js |  |
+| `src/drawing-flatten.mjs` | `styk-edit` | removed | deleted: the engine flattens a Pivot export's drawing cels (styk_edit::export::drawings, in the export worker) |
 | `src/editor-animation.mjs` | `styk-edit` | partial | Rust: every edit of the authored animation, the camera motion and the motion path, and the reads the session answers (animationValue, segmentAnimationTarget); the editor keeps the channel reads, the camera-motion clips and the motion-path gesture state the owner mirrors |
 | `src/editor-audio.mjs` | `styk-edit` | removed | Deleted with the editor command bodies: the session (styk-edit/src/audio.rs) is the only implementation |
 | `src/editor-authored-pose.mjs` | `styk-edit` | removed | deleted: the pose gestures and whole-frame transactions are commands of the engine session (styk-edit authored.rs) (10860 bytes) |

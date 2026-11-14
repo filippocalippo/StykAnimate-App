@@ -225,7 +225,8 @@ takes no part in the work (D7). The work is `styk_edit::export`:
 
 The answer is the container of a figure file (written by the engine: `styk_engine::save`) or the body of the codec's
 export request with the document in it (Pivot files, which the codec encodes). Drawing cels that Pivot cannot carry
-are flagged and flattened into pictures by the worker. The engine returns an error, never a panic, for what it
+are flattened into pictures in the engine first (`styk_edit::export::drawings`), on this route and on the one that writes
+the file from the tree (`Output::Pivot`, the application core's). The engine returns an error, never a panic, for what it
 refuses; the worker passes it on with its message key. The export asks `cancelled()` (a flag in shared memory) between
 the ticks it bakes, and a worker that joined gives its thread back before it ends (`release`).
 

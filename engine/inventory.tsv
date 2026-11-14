@@ -167,7 +167,7 @@ src/drawing-composite-worker.mjs	engine	styk-drawing	removed	deleted: fills and 
 src/drawing-composite.mjs	engine	styk-drawing	removed	deleted: fills and the magic wand sample the artwork drawn by the engine (src/engine/engine-composite.mjs)
 src/drawing-controller.mjs	ui	-	stays	
 src/drawing-fill.mjs	engine	styk-drawing	removed	deleted: fill and wand run in styk-drawing (src/engine/engine-drawing-worker.mjs)
-src/drawing-flatten.mjs	engine	styk-drawing	js	
+src/drawing-flatten.mjs	engine	styk-edit	removed	deleted: the engine flattens a Pivot export's drawing cels (styk_edit::export::drawings, in the export worker)
 src/drawing-gpu.mjs	engine	styk-render::drawing	removed	deleted: strokes rasterize in styk-drawing and the stage draws them as live cels (src/engine/engine-live-cels.mjs)
 src/drawing-history-codec.mjs	engine	styk-drawing	ported	how a record splits into chunks; chunks are encoded and decoded by styk-drawing
 src/drawing-history-database.mjs	engine	styk-drawing	js	

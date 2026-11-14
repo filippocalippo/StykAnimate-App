@@ -12649,7 +12649,7 @@
   },
   "errors.documentExportWorker.busy": {
     "locations": [
-      "src/document-export-worker.mjs:75"
+      "src/document-export-worker.mjs:57"
     ],
     "context": "if (running) { self.postMessage({id: message.id, ok: false, error: {message: 'The document export worker is busy.', messageKey:'errors.documentExportWorker.busy"
   },
@@ -12691,16 +12691,16 @@
   },
   "errors.documentExportWorker.theDocumentSnapshotWasNotInitialized": {
     "locations": [
-      "src/document-export-worker.mjs:25",
-      "src/document-export-worker.mjs:36",
-      "src/document-export-worker.mjs:86",
+      "src/document-export-worker.mjs:24",
+      "src/document-export-worker.mjs:35",
+      "src/document-export-worker.mjs:68",
       "src/document-export.mjs:233"
     ],
     "context": "if (!config.engine || !message.project) throw messageError(new Error(''), \"errors.documentExportWorker.theDocumentSnapshotWasNotInitialized\", {});"
   },
   "errors.documentExportWorker.unknownDocumentExportOperation": {
     "locations": [
-      "src/document-export-worker.mjs:140"
+      "src/document-export-worker.mjs:123"
     ],
     "context": "} else throw messageError(new Error(''), \"errors.documentExportWorker.unknownDocumentExportOperation\", {});"
   },

@@ -211,16 +211,3 @@ export function paintDrawingTiles(ctx,presenter,{tint,tintFn,filter='smooth'}={}
   if(presenter.owner?.previews&&presenter.store?.size>64)return;
   paintDrawingStrips(ctx,presenter,rect,presenter.level?8:0,{tint,tintFn,filter});
 }
-/** Flatten a tile store (or a {store,level} presenter) into a PNG data URL of
- * its bounds. Regions beyond maxPixels rasterize at the largest mip level
- * that fits; `scale` records the source pixels per PNG pixel and `x`,`y` the
- * source-space origin so callers can re-anchor placement. */
-export async function flattenedDrawingPNG(holder,{maxPixels=16*1024*1024}={}){
-  const entry=holder.store?holder:{store:holder,levels:[]},base=entry.store,bounds=base?.bounds;if(!bounds)return null;
-  let k=0,level=base;
-  while(bounds.width*bounds.height/(1<<(2*k))>maxPixels&&k<4){k++;level=holder.level?holder.level(k):levelStore(entry,k);if(!level)return null;}
-  const f=1<<k,x=Math.floor(bounds.x/f),y=Math.floor(bounds.y/f),w=Math.max(1,Math.ceil((bounds.x+bounds.width)/f)-x),h=Math.max(1,Math.ceil((bounds.y+bounds.height)/f)-y);
-  const pixels=level.readRect(x,y,w,h);
-  const {encodeDrawingPNG}=await import('./drawing-png.mjs');
-  return {dataUrl:await encodeDrawingPNG(pixels,w,h),width:w,height:h,scale:f,x:x*f,y:y*f,level:k};
-}
