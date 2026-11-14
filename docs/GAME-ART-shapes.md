@@ -55,8 +55,15 @@ pictures, shapes, animations and render controllers), `render_controllers/`, `an
   `uv_size` is the face's own size; the game mirrors only box layouts.
 - **Second layers.** A cube a little inflated (up to half a texel more) over a cube of the same box on the same
   bone becomes `layer: 1` at the size of the cube under it; so does a child bone that holds nothing but such
-  overlays (a humanoid's hat, jacket, sleeves). Any other inflation is applied to the box's size, and its box
-  layout, laid out from its own size, is written out face by face when the inflation changed its whole texels.
+  overlays (a humanoid's hat, jacket, sleeves). Each such layer is written right after the cube it lies on, since
+  the engine lays a second layer on the closest first-layer cube before it. Any other inflation is applied to the
+  box's size, and its box layout, laid out from its own size, is written out face by face when the inflation
+  changed its whole texels.
+- **Pictures inside the texture.** The engine leaves out a figure whose face pictures leave the texture, so every
+  picture that covers a texel is brought inside: one wholly beyond an edge moves back by whole texture sizes, as the
+  game's repeating sampler reads it (a flat sprite's back face); one across an edge is left out
+  (`faceOutsideTexture`), with the cube written face by face. A face that covers no texel (a plane's edge) is kept
+  as it is.
 - **Nodes.** Bones that hold items (`rightItem`, `leftItem`, `held_item`, …) become nodes named `Right hand`,
   `Left hand`, `Held item`, with ids `rightHand`, `leftHand`, `heldItem`. Locators that are places to join a
   figure (hands, seats) become nodes; the game's other locators (leash points, particle emitters, camera roots)
@@ -83,13 +90,16 @@ pictures, shapes, animations and render controllers), `render_controllers/`, `an
 - **Output.** Numbers rounded to six decimals, no −0; every object built in a fixed key order, per-face uv in the
   order front, back, right, left, top, bottom, locators by name: the same input gives the same bytes whatever the
   order of keys in the files.
-- **Limits.** 256 bones, 1,024 cubes, a texture of at most 4,096 texels a side, coordinates within ±4,096, 16
-  levels of inheritance. Beyond them, or with nothing left to draw, conversion throws a `ShapeError` with a code
-  (`missingGeometry`, `missingParent`, `inheritanceLoop`, `tooManyBones`, `tooManyCubes`, `textureSize`,
-  `coordinate`, `nothingToDraw`); it never returns half a model.
+- **Limits** (`SHAPE_LIMITS`), within the engine's (docs/engine/boxes.md): 256 bones and 256 parts with the
+  nodes, 64 cubes in a part, 1,024 in a shape, a texture of at most 1,024 texels a side, coordinates within
+  ±4,096, 16 levels of inheritance. Beyond them, or with nothing left to draw, conversion throws a `ShapeError`
+  with a code (`missingGeometry`, `missingParent`, `inheritanceLoop`, `tooManyBones`, `tooManyParts`,
+  `tooManyCubes`, `textureSize`, `coordinate`, `nothingToDraw`); it never returns half a model. Every model the
+  sample pack gives (749: each option of each mob, each geometry, both player shapes) meets every rule the engine
+  applies when it reads a box figure.
 - **Warnings** come with every model, one object per finding: `textureMeshes` and `polyMesh` (what the model
   cannot hold, left out per bone: only the bow, crossbow and spear items use them), `badCube`, `cubeWithoutUV`,
-  `uvOutsideTexture`, `unnamedBone`, `duplicateBone`, `missingParent`, `parentLoop`, `textureSizeAssumed`,
+  `faceOutsideTexture`, `unnamedBone`, `duplicateBone`, `missingParent`, `parentLoop`, `textureSizeAssumed`,
   `rigged`, `laidDown`.
 
 ### Mobs and their looks
@@ -161,25 +171,32 @@ an old skin is classic. A picture that is not a skin is refused with a message k
 
 Before the engine draws box figures, every shape of the game was drawn through these modules by a flat projector
 written for the trial (orthographic, nearest texel, back faces left out, parts ordered by the depth of their
-centres, no shading, second layers at the size of the face under them) at sixteen turns, eight tilts at four
-facings, and a rig view of pivots and ends. The tools and their output stay outside the repository with the
-downloaded samples (nothing of the game is committed); `report.md` there holds the per-mob verdicts. Against
+centres, no shading, second layers at the size of the face under them) at sixteen turns, four tilts at each of
+four facings, and a rig view of pivots and ends. The tools and their output stay outside the repository with
+the downloaded samples (nothing of the game is committed); `report.md` there holds the per-mob verdicts. Against
 `bedrock-samples` 1.26.60.5:
 
 - 243 geometries in 194 files: 232 convert; the other 11 hold only what the model cannot (`texture_meshes`: the
   bow, crossbow and spear items held in a hand).
-- 180 entity files list 122 entities: 90 mobs and 32 others. All 90 mobs' default looks and all 136 variants
-  drawn (babies, coats, professions, saddles, chests, sheared) convert; 4 of the others have no shape of their own.
-- What looks wrong, and why, is in "What is not right yet" below.
+- 180 entity files list 122 entities: 90 mobs and 32 others. All 90 mobs' default looks and all 137 variants
+  drawn (babies, coats, professions, saddles, chests, sheared) convert; 3 of the others have no shape of their own.
+- Judged from the pictures: 82 of the 90 mobs read right at every turn and tilt, 6 have a small flaw and 2 are
+  wrong (below); of all 227 looks, 202 are right, 20 have a small flaw and 5 are wrong. The player shapes are right
+  with a classic, a slim and an old 64 × 32 skin.
+- What the engine must draw, from the same 90 mobs: boxes turned by any angle (49 boxes in 22 mobs, 18 of them off
+  the 22.5° steps), parts turned at rest (281 in 62 mobs), per-face pictures larger or smaller than their face,
+  mirrored box layouts, second layers, fractional positions and sizes, and textures that are neither square nor a
+  power of two (64 × 32 to 128 × 448). Ordering parts by the depth of their centres gave no visible fault.
 
 ### What is not right yet
 
-- **Poses the game sets in code.** The cat's and ocelot's tail tips float behind them (the game raises the first
-  tail segment at run time); the wolf's tail stands straight up; the ender dragon's neck and tail are placed by
-  the game each frame, so its head stands apart from its body. Nothing in the files records these.
-- **Tints.** Dyed wool, leather armour, a tropical fish's colours and a tamed animal's collar show undyed.
-- **Glowing and animated pictures** are drawn as plain pictures (a spider's eyes, an enderman's, the charged
-  creeper's energy is a choice that draws only its shape).
+- **Poses the game sets in code.** The ender dragon's neck and tail are placed by the game each frame, so its head
+  stands apart from its body (wrong); the cat's and ocelot's second tail segment floats behind them (the game
+  raises the first at run time); the wolf's tail stands straight up. Nothing in the files records these.
+- **Tints.** A tropical fish's colours (wrong: almost white), dyed wool, leather armour and collars show undyed.
+- **Blocks the game draws on a mob in code**: the snow golem's pumpkin, the mooshroom's mushrooms.
+- **Glowing and animated pictures** are drawn as plain pictures (a spider's eyes, an enderman's; the breeze's wind
+  is a still, faint streak; the charged creeper's energy is a choice that draws only its shape).
 - Shapes made of a single textured quad (`texture_meshes`) are left out; the mobs do not use them.
 
 ### Not built yet

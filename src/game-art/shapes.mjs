@@ -10,8 +10,9 @@ import {composeRotation, decomposeRotation, applyRotation, roundTexel, boxFaceRe
 
 export const BOX_MODEL_VERSION = 1;
 /** Bounds on what one geometry may hold before it is refused: far above any mob of the game (the largest has 60
- * bones and 160 cubes), low enough that a hostile file cannot make the converter or the engine do unbounded work. */
-export const SHAPE_LIMITS = Object.freeze({bones: 256, cubes: 1024, inheritance: 16, texture: 4096, coordinate: 4096});
+ * bones and 160 cubes), low enough that a hostile file cannot make the converter do unbounded work, and within what
+ * the engine reads (parts, cubes of a part and of a figure, texture side: docs/engine/boxes.md, Limits). */
+export const SHAPE_LIMITS = Object.freeze({bones: 256, parts: 256, cubes: 1024, cubesPerPart: 64, inheritance: 16, texture: 1024, coordinate: 4096});
 
 /** Inflation up to this much over a cube of the same box is a second skin layer (a hat over a head, a jacket over a
  * body); anything larger is a bigger box of its own (a sheep's fleece). */
@@ -168,7 +169,7 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
     const bind = gameRotation(vector(raw.bind_pose_rotation, [0, 0, 0]));
     const drawn = raw.neverRender !== true && !hiddenBones.has(bone);
     if (drawn) for (const rawCube of Array.isArray(raw.cubes) ? raw.cubes : []) {
-      const cube = readCube(rawCube, raw, texture, warn, bone.name);
+      const cube = readCube(rawCube, raw, warn, bone.name);
       if (cube) part.cubes.push(isZero(bind) ? cube : foldRotation(cube, bind, part.pivot));
     }
     if (raw.locators && typeof raw.locators === 'object') for (const locator of Object.keys(raw.locators).sort()) {
@@ -193,8 +194,12 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
     parent.cubes.push(...overlays);
     part.cubes = []; part.mergedInto = parent;
   }
-  // 4. Any other inflation is applied to the box.
-  for (const part of parts) part.cubes = part.cubes.map(cube => cube.layerOf ? asLayer(cube) : inflated(cube));
+  // 4. Any other inflation is applied to the box. A second layer lies on the closest first-layer cube before it
+  //    (docs/engine/boxes.md), so each base is followed by its own layers.
+  for (const part of parts) {
+    const final = new Map(part.cubes.map(cube => [cube, cube.layerOf ? asLayer(cube) : inflated(cube)]));
+    part.cubes = part.cubes.filter(cube => !cube.layerOf).flatMap(base => [base, ...part.cubes.filter(cube => cube.layerOf === base)]).map(cube => final.get(cube));
+  }
 
   // 5. Holding points become nodes; parts with nothing to draw, hold or carry are left out.
   const keeps = part => !part.mergedInto && (part.cubes.length > 0 || part.hand || part.locators.length > 0
@@ -212,6 +217,9 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
     kept.push(node);
   }
   if (!kept.some(part => part.cubes.length)) throw shapeError('nothingToDraw', {identifier: resolved.identifier});
+  if (kept.length > SHAPE_LIMITS.parts) throw shapeError('tooManyParts', {identifier: resolved.identifier, count: kept.length});
+  const crowded = kept.find(part => part.cubes.length > SHAPE_LIMITS.cubesPerPart);
+  if (crowded) throw shapeError('tooManyCubes', {identifier: resolved.identifier, bone: crowded.name, count: crowded.cubes.length});
 
   // 6. Rig: a trunk takes the loose parts that hang from its upper half (a humanoid's head and arms) and turns about
   //    its lower end when parts stand below it (the legs), so a figure bends at the waist as people expect.
@@ -231,7 +239,7 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
       pivot: part.pivot.map(roundTexel), end: part.end.map(roundTexel)};
     if (!isZero(part.rest.map(roundTexel))) item.rest = part.rest.map(roundTexel);
     if (part.node) item.node = true;
-    item.cubes = part.cubes.map(writeCube);
+    item.cubes = part.cubes.map(cube => writeCube(withinTexture(cube, texture, warn, part.name)));
     return item;
   });
   return {model: {version: BOX_MODEL_VERSION, name: name ?? nameOfIdentifier(resolved.identifier), texture: {w: texture.w, h: texture.h}, steps: steps === 16 ? 16 : 8, parts: out}, warnings};
@@ -251,7 +259,7 @@ export function nameOfIdentifier(identifier) {
 
 // ---- cubes
 
-function readCube(raw, bone, texture, warn, boneName) {
+function readCube(raw, bone, warn, boneName) {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.uv == null) raw = {...raw, uv: [0, 0]}; // the game lays a cube without texture coordinates out from 0, 0
   const size = vector(raw.size, [NaN, NaN, NaN]), origin = vector(raw.origin, [NaN, NaN, NaN]);
@@ -274,8 +282,6 @@ function readCube(raw, bone, texture, warn, boneName) {
     cube.rotation = gameRotation(rotation);
     cube.pivot = raw.pivot ? gamePoint(vector(raw.pivot, [0, 0, 0])) : centreOf(cube);
   }
-  if (cube.uv && !outsideTexture(cube, texture)) return cube;
-  warn('uvOutsideTexture', {bone: boneName});
   return cube;
 }
 
@@ -298,9 +304,32 @@ function perFaceUV(raw, [w, h, d]) {
 }
 
 const centreOf = cube => cube.origin.map((n, i) => n + cube.size[i] / 2);
-function outsideTexture(cube, texture) {
-  const rects = Array.isArray(cube.uv) ? Object.values(boxFaceRects(cube.uv, cube.size, false)).map(([u, v, w, h]) => ({uv: [u, v], size: [w, h]})) : Object.values(cube.uv);
-  return rects.some(({uv: [u, v], size: [w, h]}) => Math.min(u, u + w) < -1e-6 || Math.min(v, v + h) < -1e-6 || Math.max(u, u + w) > texture.w + 1e-6 || Math.max(v, v + h) > texture.h + 1e-6);
+
+/** Every picture inside the texture, as the engine requires (a figure with one outside is not drawn at all). A
+ * face whose picture covers no texel (a flat plane's edge) is kept as it is. One wholly beyond an edge is moved
+ * back by whole texture sizes, as the game's repeating sampler reads it (a flat sprite's back face); one that
+ * still does not fit is left out (`faceOutsideTexture`). A cube that changes is written face by face. */
+function withinTexture(cube, texture, warn, partName) {
+  const rects = Array.isArray(cube.uv) ? boxFaceRects(cube.uv, cube.size, cube.mirror)
+    : Object.fromEntries(FACE_NAMES.filter(face => cube.uv[face]).map(face => [face, [...cube.uv[face].uv, ...cube.uv[face].size]]));
+  const inside = (lo, hi, limit) => lo >= -1e-6 && hi <= limit + 1e-6;
+  const out = {};
+  let changed = false;
+  for (const face of FACE_NAMES) {
+    if (!rects[face]) continue;
+    let [u, v, w, h] = rects[face];
+    if (Math.abs(w) < 1e-9 || Math.abs(h) < 1e-9) { out[face] = [u, v, w, h]; continue; }
+    const fit = () => inside(Math.min(u, u + w), Math.max(u, u + w), texture.w) && inside(Math.min(v, v + h), Math.max(v, v + h), texture.h);
+    if (!fit()) {
+      u -= Math.floor((Math.min(u, u + w) + 1e-6) / texture.w) * texture.w;
+      v -= Math.floor((Math.min(v, v + h) + 1e-6) / texture.h) * texture.h;
+      changed = true;
+      if (!fit()) { warn('faceOutsideTexture', {bone: partName, face}); continue; }
+    }
+    out[face] = [u, v, w, h];
+  }
+  if (!changed) return cube;
+  return {...cube, mirror: false, uv: Object.fromEntries(FACE_NAMES.filter(face => out[face]).map(face => [face, {uv: [out[face][0], out[face][1]], size: [out[face][2], out[face][3]]}]))};
 }
 
 /** A rotation about another point applied after the cube's own: one rotation about a moved pivot, the box moved

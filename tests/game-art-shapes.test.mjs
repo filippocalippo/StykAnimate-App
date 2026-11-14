@@ -180,13 +180,42 @@ test('what cannot be a shape is refused with a code, never half made', () => {
   assert.throws(() => convert(modern('geometry.empty', [{name: 'root', pivot: [0, 0, 0]}]), 'geometry.empty'), error => error.code === 'nothingToDraw');
   const many = Array.from({length: 300}, (_, i) => ({name: `b${i}`, pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0]}]}));
   assert.throws(() => convert(modern('geometry.many', many), 'geometry.many'), error => error.code === 'tooManyBones');
+  const crowded = [{name: 'crowd', pivot: [0, 0, 0], cubes: Array.from({length: 65}, () => ({origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0]}))}];
+  assert.throws(() => convert(modern('geometry.crowd', crowded), 'geometry.crowd'), error => error.code === 'tooManyCubes' && error.details.bone === 'crowd');
   const {model, warnings} = convert(modern('geometry.odd', [
     {name: 'a', parent: 'b', pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0]}]},
-    {name: 'b', parent: 'a', pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [2, 2, 2], uv: [0, 0]}, {origin: [0, 0, 0], size: [-1, 1, 1], uv: [0, 0]}, {origin: [0, 0, 0], size: [1, 1, 1], uv: [200, 0]}]},
+    {name: 'b', parent: 'a', pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [2, 2, 2], uv: [0, 0]}, {origin: [0, 0, 0], size: [-1, 1, 1], uv: [0, 0]}]},
     {name: 'c', parent: 'gone', pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0]}]},
   ]), 'geometry.odd');
-  assert.deepEqual(warnings.map(w => w.code).sort(), ['badCube', 'missingParent', 'parentLoop', 'uvOutsideTexture']);
+  assert.deepEqual(warnings.map(w => w.code).sort(), ['badCube', 'missingParent', 'parentLoop']);
   assert.equal(model.parts.length, 3);
+});
+
+test('every picture lies inside the texture: wholly beyond an edge it repeats, across an edge it is left out', () => {
+  const {model, warnings} = convert(modern('geometry.edges', [
+    {name: 'sprite', pivot: [0, 0, 0], cubes: [{origin: [-4, 0, 0], size: [8, 8, 0], uv: [0, 0]}]},
+    {name: 'block', pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [2, 2, 2], uv: [61, 0]}]},
+    {name: 'plane', pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [12, 0, 16], uv: [16, 0]}]},
+  ], [64, 16]), 'geometry.edges');
+  // An 8 × 8 × 0 sprite's back picture would start at u 8 on an 8-wide texture; on a 64-wide one it fits as laid out.
+  assert.deepEqual(part(model, 'sprite').cubes[0].uv, [0, 0]);
+  const block = part(model, 'block').cubes[0].uv;
+  assert.deepEqual(Object.keys(block), ['back', 'right', 'left', 'bottom'], 'top and front straddle the edge and are left out');
+  assert.deepEqual([block.left, block.bottom, block.back], [{uv: [1, 2], size: [2, 2]}, {uv: [1, 0], size: [2, 2]}, {uv: [3, 2], size: [2, 2]}]);
+  assert.deepEqual(warnings.filter(w => w.code === 'faceOutsideTexture'), [{code: 'faceOutsideTexture', bone: 'block', face: 'front'}, {code: 'faceOutsideTexture', bone: 'block', face: 'top'}]);
+  assert.deepEqual(part(model, 'plane').cubes[0].uv, [16, 0], 'a face that covers no texel may lie anywhere');
+  const narrow = convert(modern('geometry.narrow', [{name: 'sprite', pivot: [0, 0, 0], cubes: [{origin: [-4, 0, 0], size: [8, 8, 0], uv: [0, 0]}]}], [8, 8]), 'geometry.narrow');
+  assert.deepEqual(narrow.model.parts[0].cubes[0].uv.back, {uv: [0, 0], size: [8, 8]}, 'the back repeats the texture, as the game reads it');
+});
+
+test('a second layer follows the cube it lies on, whatever the order in the file', () => {
+  const {model} = convert(modern('geometry.order', [{name: 'body', pivot: [0, 0, 0], cubes: [
+    {origin: [0, 0, 0], size: [4, 4, 4], uv: [0, 16], inflate: 0.25},
+    {origin: [0, 4, 0], size: [2, 2, 2], uv: [32, 0]},
+    {origin: [0, 0, 0], size: [4, 4, 4], uv: [0, 0]},
+    {origin: [0, 4, 0], size: [2, 2, 2], uv: [32, 16], inflate: 0.25},
+  ]}]), 'geometry.order');
+  assert.deepEqual(model.parts[0].cubes.map(c => [c.uv, c.layer ?? 0]), [[[32, 0], 0], [[32, 16], 1], [[0, 0], 0], [[0, 16], 1]]);
 });
 
 test('the expression language answers what the entity files ask', () => {
@@ -210,7 +239,7 @@ test('the expression language answers what the entity files ask', () => {
 // glowing overlay shape with its own picture, and a standing pose from an always-on animation.
 function testPack() {
   const geometry = {format_version: '1.12.0', 'minecraft:geometry': [
-    {description: {identifier: 'geometry.test_beast', texture_width: 16, texture_height: 16}, bones: [
+    {description: {identifier: 'geometry.test_beast', texture_width: 32, texture_height: 16}, bones: [
       {name: 'body', pivot: [0, 4, 0], cubes: [{origin: [-2, 2, -3], size: [4, 4, 6], uv: [0, 0]}]},
       {name: 'leg', parent: 'body', pivot: [0, 2, 0], cubes: [{origin: [-1, 0, -1], size: [2, 2, 2], uv: [0, 10]}]},
       {name: 'saddle', parent: 'body', pivot: [0, 6, 0], cubes: [{origin: [-2, 6, -1], size: [4, 1, 2], uv: [8, 10]}]},
@@ -218,7 +247,7 @@ function testPack() {
     {description: {identifier: 'geometry.test_beast_baby', texture_width: 16, texture_height: 16}, bones: [
       {name: 'body', pivot: [0, 2, 0], cubes: [{origin: [-1, 0, -2], size: [2, 2, 4], uv: [0, 0]}]},
     ]},
-    {description: {identifier: 'geometry.test_beast_glow', texture_width: 16, texture_height: 8}, bones: [
+    {description: {identifier: 'geometry.test_beast_glow', texture_width: 32, texture_height: 16}, bones: [
       {name: 'body', pivot: [0, 4, 0], cubes: [{origin: [-2, 2, -3], size: [4, 4, 6], uv: [0, 0], inflate: 0.25}]},
     ]},
   ]};
@@ -261,10 +290,10 @@ test('a mob is named, its choices found, its look resolved into a shape and pict
 
   const built = mobLook(beast, context, {'query.variant': 1});
   assert.deepEqual(built.pictures, [
-    {layers: ['pictures/brown', 'pictures/marks'], at: {u: 0, v: 0}, size: {w: 16, h: 16}},
-    {layers: ['pictures/glow'], at: {u: 0, v: 16}, size: {w: 16, h: 8}},
+    {layers: ['pictures/brown', 'pictures/marks'], at: {u: 0, v: 0}, size: {w: 32, h: 16}},
+    {layers: ['pictures/glow'], at: {u: 0, v: 16}, size: {w: 32, h: 16}},
   ]);
-  assert.deepEqual(built.model.texture, {w: 16, h: 24});
+  assert.deepEqual(built.model.texture, {w: 32, h: 32});
   const body = built.model.parts.find(p => p.id === 'body');
   assert.deepEqual(body.cubes.map(c => [c.uv, c.layer ?? 0]), [[[0, 0], 0], [[0, 16], 1]], 'the glow shape is a second layer, its picture below the first');
   assert.deepEqual(built.model.parts.map(p => p.id), ['body', 'leg'], 'the saddle is hidden');
