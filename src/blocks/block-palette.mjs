@@ -51,6 +51,9 @@ export class BlockPalette {
     this.spacer = root.querySelector('.blocks-palette-spacer');
     this.hover = root.querySelector('.blocks-palette-hover');
     this.option = root.querySelector('[role=option]');
+    // The active option's words live in one text node that is rewritten, never replaced (a replaced node is an insertion).
+    this.optionText = doc.createTextNode('');
+    this.option.append(this.optionText);
     this.stateLine = root.querySelector('.blocks-palette-state');
     this.note = root.querySelector('.blocks-palette-note');
     localizedAttribute(this.search, 'placeholder', 'blocksWorld.searchBlocks');
@@ -122,7 +125,9 @@ export class BlockPalette {
     this.timings.filter = performance.now() - started;
     const empty = !this.list.length;
     this.stateLine.hidden = !empty;
-    if (empty) localizedText(this.stateLine.firstElementChild, this.category === 'recent' && !this.query ? 'blocksWorld.noRecentBlocks' : 'blocks.noMatches');
+    // The state's words are written when they change, not at each keystroke.
+    const stateKey = this.category === 'recent' && !this.query ? 'blocksWorld.noRecentBlocks' : 'blocks.noMatches';
+    if (empty && this.stateKey !== stateKey) { localizedText(this.stateLine.firstElementChild, stateKey); this.stateKey = stateKey; }
     this.layout();
     this.grid.scrollTop = 0;
     if (this.active > 0) this.reveal(this.active);
@@ -159,15 +164,13 @@ export class BlockPalette {
     const started = performance.now();
     const dpr = globalThis.devicePixelRatio || 1, w = Math.round(this.width * dpr), h = Math.round(this.height * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; this.canvas.style.inlineSize = `${this.width}px`; this.canvas.style.blockSize = `${this.height}px`; }
-    const ctx = this.canvas.getContext('2d'), style = getComputedStyle(this.root);
+    const ctx = this.canvas.getContext('2d'), colours = this.colours();
     ctx.clearRect(0, 0, w, h);
     const tile = this.tile, columns = this.columns, scroll = this.grid.scrollTop;
     const first = Math.floor(scroll / tile), last = Math.min(Math.ceil(this.list.length / columns), Math.ceil((scroll + this.height) / tile));
     const side = Math.max(16, Math.floor((tile - 4) * dpr / 16) * 16), pad = Math.floor((tile * dpr - side) / 2);
     const currentId = this.tools.current?.id, focused = globalThis.document.activeElement === this.grid;
-    const hover = style.getPropertyValue('--surface-hover').trim() || 'rgba(0,0,0,.06)';
-    const accent = style.getPropertyValue('--accent-line').trim() || '#0d99ff';
-    const ring = style.getPropertyValue('--focus-ring').trim() || accent;
+    const {hover, accent, ring} = colours;
     const left = Math.floor((this.width - columns * tile) / 2);
     for (let row = first; row < last; row++) {
       for (let column = 0; column < columns; column++) {
@@ -183,16 +186,29 @@ export class BlockPalette {
     this.timings.draw = performance.now() - started;
   }
 
+  /** The theme's colours for the tiles, read again only when the theme changes (a read per draw would restyle the page). */
+  colours() {
+    const html = globalThis.document.documentElement, dark = globalThis.matchMedia?.('(prefers-color-scheme: dark)')?.matches;
+    const key = `${html.dataset.theme ?? ''}|${html.className}|${dark}`;
+    if (this.colourKey !== key) {
+      const style = getComputedStyle(this.root), read = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+      const accent = read('--accent-line', '#0d99ff');
+      this.colourCache = {hover: read('--surface-hover', 'rgba(0,0,0,.06)'), accent, ring: read('--focus-ring', accent)};
+      this.colourKey = key;
+    }
+    return this.colourCache;
+  }
+
   /** The active option's words: the block it stands for and its place, read by a screen reader. */
   describe() {
     const block = this.list[this.active];
     if (block) {
-      clearTranslation(this.option);
-      this.option.textContent = blockName(block);
+      const name = blockName(block);
+      if (this.optionText.data !== name) this.optionText.data = name;
       this.option.setAttribute('aria-posinset', String(this.active + 1));
       this.option.setAttribute('aria-setsize', String(this.list.length));
       this.option.setAttribute('aria-selected', String(block.id === this.tools.current?.id));
-    } else { this.option.textContent = ''; this.option.removeAttribute('aria-posinset'); }
+    } else { this.optionText.data = ''; this.option.removeAttribute('aria-posinset'); }
   }
 
   indexAt(event) {

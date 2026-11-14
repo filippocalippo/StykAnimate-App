@@ -102,7 +102,12 @@ export class CurrentBlock {
     const {ctx, side} = prepare(this.canvas, 18);
     if (shown) drawBlockPicture(ctx, shown.block, 0, 0, side, {entry: shown.entry, onLoad: () => this.update()});
     const name = shown?.name ?? current?.name ?? '';
-    if (name) { clearTranslation(this.name); this.name.textContent = name; }
+    if (name) {
+      // A block's name is data: one text node, rewritten in place.
+      clearTranslation(this.name);
+      if (this.name.firstChild?.nodeType === 3 && !this.name.firstChild.nextSibling) { if (this.name.firstChild.data !== name) this.name.firstChild.data = name; }
+      else this.name.textContent = name;
+    }
     else localizedText(this.name, 'blocksWorld.chooseABlockShort');
     localizedAttribute(this.element, 'data-tooltip', name ? 'blocksWorld.currentBlockTip' : 'blocksWorld.chooseABlockTip', {name});
   }

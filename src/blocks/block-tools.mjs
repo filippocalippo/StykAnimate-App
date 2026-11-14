@@ -23,7 +23,7 @@ import {t as interfaceText} from '../localization.mjs';
 import {worldToScreen} from '../renderer-geometry.mjs';
 import {registerCardKind} from './card-kinds.mjs';
 import {gameArt} from './app-context.mjs';
-import {blockName, blockRecord, loadBlocks, plainRecord} from './block-catalogue.mjs';
+import {blockName, blockRecord, loadBlocks, makeSet, plainRecord} from './block-catalogue.mjs';
 import {BlockHotbar, CurrentBlock} from './block-hotbar.mjs';
 import {blockInspector, blockLayerChange, blockLayerValue} from './block-layer-settings.mjs';
 
@@ -150,6 +150,12 @@ export class BlockTools {
     this.loading = reading;
     reading.catch(error => this.onError(error));
     return reading;
+  }
+
+  /** Offers `blocks` (block-catalogue.mjs's shape) instead of what game art gives: a page that measures or tests the palette. */
+  useBlocks(blocks) {
+    this.set = makeSet(blocks, {source: 'plain'});
+    this.chip.update(); this.hotbar.update(); this.palette?.setSet(this.set); this.onUI();
   }
 
   /** `{id, name, block}` for a block id: the set's block, or the document's palette entry of that id. */
@@ -322,7 +328,7 @@ export class BlockTools {
     const kind = tool === 'box' ? 'box' : 'stroke';
     this.editor.beginBlockPaint({layer: layer.id, tool: tool === 'box' ? 'box' : erase ? 'break' : 'place', ...(block ? {block} : {})});
     capture();
-    this.gesture = {...base, kind, erase, points: [], frame: 0};
+    this.gesture = {...base, kind, erase, points: [], frame: 0, steps: [], revision: this.editor.revision};
     if (kind === 'stroke') {
       const last = this.lastPoint;
       // Shift continues from where the last stroke ended, in a straight line.
@@ -391,7 +397,9 @@ export class BlockTools {
     if (!g) return;
     if (g.kind === 'stroke' && g.points.length) {
       // The engine joins each update's points to the last point it was given.
+      const started = performance.now();
       this.editor.updateBlockPaint({points: g.points});
+      if (g.steps.length < 4096) g.steps.push(performance.now() - started);
       g.points = [];
     } else if (g.kind === 'box') this.editor.updateBlockPaint({corners: g.corners.map(p => [p.x, p.y])});
     else if (g.kind === 'move') {
@@ -410,7 +418,11 @@ export class BlockTools {
     try {
       if (g.kind === 'stroke' || g.kind === 'box') {
         this.flush0(g);
+        // What the last gesture cost (the performance scenarios read it): its steps, what was published while it lasted, its commit.
+        const published = this.editor.revision - g.revision, committing = performance.now();
         this.editor.commitBlockPaint();
+        const steps = [...(g.steps ?? [])].sort((a, b) => a - b);
+        this.lastGesture = {kind: g.kind, steps: steps.length, step: steps[steps.length >> 1] ?? 0, stepMax: steps.at(-1) ?? 0, published, commit: performance.now() - committing};
         if (g.kind === 'stroke') this.lastPoint = {layer: g.layer, point: g.last};
       } else if (g.kind === 'move') {
         this.flush0(g);

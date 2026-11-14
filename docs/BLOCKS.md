@@ -95,8 +95,8 @@ is inserted, and Join works as for any figure. The interface figures (hotbar, he
 ## Block layers
 
 A block layer holds a grid of cells, each empty or one block. It can be far larger than the stage. What a document
-stores, its limits, the structure commands, the editing of its cells, drawing and the reads below are built; the interface is
-planned.
+stores, its limits, the structure commands, the editing of its cells, drawing, the reads below and the interface that
+paints it in Draw are built.
 
 **Stored.** The layer: `_styk.layers.byId[id].blocks = {version: 1, cell, origin: {x, y}, shade: {darken, tint}}`
 (never together with `drawing`; `tint` `#rrggbb` or `null`). The document's palette: `_styk.blockPalette = [{id,
@@ -145,11 +145,63 @@ an edit carries forward into later keys wherever they still held the cell's old 
 `blockAt` answers the cell, block and square under a point, and `blockChanges` the cells that appear or vanish at a key
 ([engine/blocks.md](engine/blocks.md#queries)).
 
-**In the interface** (Planned). A block layer is made wherever a drawing layer is. While one is selected in Draw, the
-rail shows Place (B), Break (E), Fill (G), Box (U), Select (L), Pick (I) and Pan (H), and the stage header the current
-block and the hotbar. The palette is the Blocks section of Properties: search, a category, nine hotbar slots on
-the number keys, and one grid drawn on a canvas, only its visible rows. In the timeline the row reads as a
-drawing layer's does: a key wherever the world changes.
+**In the interface.** Built (`src/blocks/block-*.mjs`, their styles in `src/styles/features/blocks.css`; Draw asks them
+wherever the layer kind decides, [DRAWING.md](DRAWING.md#a-block-layer)):
+
+- **Making one.** *New block layer* is offered wherever a drawing layer is made: the second row of Draw's + corner list, the
+  timeline's New layer split and its menu's New layer rows, and the Layers popover's foot. The layer ("Blocks 1") is made,
+  selected (in the editor, the app and the timeline) and Draw opens on it; when the palette lacks the current block, the
+  block joins it in the same history step, so the first stroke is drawn as it goes. A layer's row in both timeline views
+  reads as a drawing layer's does: a key wherever the world changes, hollow keys over neutral cels, and a block glyph after
+  its name.
+- **The tools.** While a block layer is selected in Draw the rail shows **Place** (B), **Break** (E), **Fill** (G), **Box** (U),
+  **Select** (L), **Pick** (I) and **Pan** (H, and Space held), within the rail's eight; selecting a drawing layer gives the
+  painting tools back. Place paints the current block along the pointer, a right-drag breaks, Shift continues from where the
+  last stroke ended in a straight line and Alt picks; Box drags a rectangle (a right-drag is air); Fill fills the joined cells
+  of the block under the pointer (**Replace same**) or the joined empty cells (**Fill air**), up to 65,536 cells; Select drags
+  out a rectangle of cells, a drag inside it moves its blocks (**Copy** in the options, or Alt, leaves them where they were),
+  and **Flip horizontally**, **Flip vertically** and **Delete** act on it; Pick makes the block under the pointer the current
+  one. Each gesture is the session's paint or move gesture: a pointer's points are gathered and sent once a frame as one paint
+  step, drawn from the draft, and nothing is published until it lands as one history step. A quiet outline (the brush ring's
+  two lines) marks the cell under the pointer, the marquee's line a box in progress and Draw's pixel selection line a
+  selection. Points are the stage's scene points: the editing stage is not seen through the camera, so a layer's parallax
+  does not move it there.
+- **The stage header** shows, for Place, Box, Pick and Fill, the current block (its picture and name; a click goes to the
+  palette's search) and the **hotbar**: nine slots, chosen with the number keys 1 to 9 or a click; a block dragged from the
+  palette lands in a slot, and a slot's menu clears it. Choosing a block puts it in the active slot, as the game's inventory
+  does, unless a slot already holds it. Fill adds its mode; Select its commands while a selection exists. Slots and the
+  blocks used last are kept by block id between sessions (`blocksHotbar`, `blocksRecent` in the editor settings).
+- **A world wider than the stage.** Pan and zoom go anywhere on the layer (zoom down to 0.1%); the artboard stays drawn as
+  the camera's frame. Fit (Shift+1) frames the artboard; Fit selection (Shift+2, and the zoom menu's row) frames the
+  selection, or the blocks of the key on show. The canvas Grid, while a block layer is selected, draws the layer's cells
+  over the whole stage, coarsened below eight pixels as it always is.
+- **The palette** is the one **Blocks** section of Properties with Place, Fill or Box: a search field and a category
+  (Recent, All, then the catalogue's categories) on one row, then one grid of every block. The grid is one focusable
+  listbox whose active option is one fixed element, named after the block it stands for with its place in the list; it is
+  drawn on a canvas from the packs' atlases at a whole number of device pixels a texel, never smoothed, only its visible
+  rows, 36-pixel tiles (44 under touch). Typing, scrolling and changing category redraw the canvas and insert nothing; one
+  fixed hover element follows the pointer, so the app's tooltip names the block under it and a drag from it reaches a
+  hotbar slot. Arrow keys, Home, End and Page keys move, Enter chooses, Shift+F10 or a right-click opens the tile's menu
+  (Paint with this block, Put in slot). Search keeps the blocks that hold every word typed, by name, category or id, the
+  Library's own rule. A block chosen joins the document's palette then, as one history step, under its catalogue key
+  (the id a build brought in gives it), its palette entry made by the build reader's own function
+  (`src/blocks/structure-pictures.mjs`). With no game art connected the palette offers eighteen plain blocks the app makes
+  itself (flat colours with a simple generated texture) and one quiet line with **Connect game art…**.
+- **The layer's own settings**, in Properties with Break, Select, Pick or Pan: **Block layer** (Cell, Darken, Tint; its
+  title action clears the shade), the layer's **Parallax** (the layer's own control), and **Pictures**: how many blocks the
+  project holds and where their pictures came from ("18 blocks · 1.21.5", "made by the app", "3 without a picture"), with
+  **Use current pack**, which gives every block of the project the connected game art's picture for its id (and its
+  variant) as one history step (`replaceBlockPictures`). A scrub of a field lands as one `setBlockLayer` when it ends.
+- **Time.** With Auto key on, an edit away from a key makes a key at the playhead; off, it edits the world on show for its
+  whole hold, with the drawing layer's wording under the inspector ("Blocks · frames 1–20 · editing hold"). Blank keys,
+  copies and holds are the timeline's own commands.
+- **The Library's block cards** do what the palette does: a double-click or Enter chooses the block for painting, selecting
+  a block layer (or making one) and opening Draw when needed; their menu has *Paint with this block*.
+- **Touch.** One finger places and drags a line, two fingers pan and zoom; the modifier dock offers Line and **Pick** with
+  Place, Pick with Fill and Box, Copy with Select ([TOUCH.md](TOUCH.md)).
+- **A carrier is never a figure.** A click, a box selection in either mode, Select all and a block layer's timeline row
+  never select a carrier (`editor.isBlockCarrier`, the editor's selection leaves them out), no handle is drawn for one, and
+  the figure library never lists one (its figure row's kind is `Blocks`, `styk_edit::figure_row`).
 
 ## Bringing in a build
 
@@ -161,8 +213,15 @@ variant where a flat side view shows something else (a log's end or its side tur
 a block without a picture is a stand-in coloured by its name, under the id it would have, so the shape is always there
 and its picture can come later. `readBuild(file, options)` (`src/blocks/builds.mjs`) answers the packed world, its blocks,
 the counts, the blocks without a picture and a small preview, and `importBlockWorld` brings it in as one history step. The
-old numeric `.schematic` is refused with a message that says so. The dialog that asks for the view, the depth and the
-layer is planned.
+old numeric `.schematic` is refused with a message that says so.
+
+**The dialog** (`src/blocks/build-dialog.mjs`). A build file dropped on the stage or chosen through File › Import opens a
+small dialog: the reader's preview of the slice and the build's size, **View** (Front, Back, Left, Right), **Slice** (What
+shows, or One layer with its depth), **Into** (a new block layer named after the file, or the selected block layer), for a new
+layer a tick that adds the wall behind as a second, darker layer under it, and how many blocks have no picture yet. Each
+change reads the preview again; **Bring in** reads the slice and lands it, the new layers and their blocks, as one history
+step (the session's batch), standing on the artboard: its middle at the artboard's middle, its lowest row near its bottom.
+Draw opens on the layer, and the message says what came in, with Undo.
 
 ## Breaking, placing and drops (Planned)
 

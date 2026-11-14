@@ -5,7 +5,7 @@ block layer as a flat world: the slice a person chooses, seen from one side, wit
 as that picture. This page is the contract for the reading, the slicing, the mapping to blocks and what the interface
 receives; the feature as a whole is [BLOCKS.md](BLOCKS.md), the block layer and `importBlockWorld`
 [engine/blocks.md](engine/blocks.md), the catalogue and its pictures [GAME-ART.md](GAME-ART.md). The dialog that calls
-it is the interface's, and is not built yet.
+it is the interface's (`src/blocks/build-dialog.mjs`, [BLOCKS.md](BLOCKS.md#bringing-in-a-build)).
 
 | File | What it does |
 | --- | --- |
@@ -175,6 +175,5 @@ other jobs running, so the spread is wide):
 
 ## Not built yet
 
-The dialog (view, depth, the layer to bring it into, the count of blocks without a picture; the interface package's),
-statistics of the formats brought in, block entities (a chest's contents, a sign's text), entities, and sides other
+Statistics of the formats brought in, block entities (a chest's contents, a sign's text), entities, and sides other
 than a block's front where the catalogue keeps only one picture (a furnace seen from its side shows its front).

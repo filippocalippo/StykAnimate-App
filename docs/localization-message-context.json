@@ -3033,10 +3033,10 @@
   },
   "blocks.noMatches": {
     "locations": [
-      "src/blocks/block-palette.mjs:125",
+      "src/blocks/block-palette.mjs:129",
       "src/blocks/library-source.mjs:203"
     ],
-    "context": "if (empty) localizedText(this.stateLine.firstElementChild, this.category === 'recent' && !this.query ? 'blocksWorld.noRecentBlocks' : 'blocks.noMatches');"
+    "context": "const stateKey = this.category === 'recent' && !this.query ? 'blocksWorld.noRecentBlocks' : 'blocks.noMatches';"
   },
   "blocks.notOfficial": {
     "locations": [
@@ -3224,13 +3224,13 @@
   },
   "blocksWorld.all": {
     "locations": [
-      "src/blocks/block-palette.mjs:100"
+      "src/blocks/block-palette.mjs:103"
     ],
     "context": "const options = [['recent', interfaceText('blocksWorld.recent'), 'blocksWorld.recent'], ['all', interfaceText('blocksWorld.all'), 'blocksWorld.all'],"
   },
   "blocksWorld.allBlocks": {
     "locations": [
-      "src/blocks/block-palette.mjs:60"
+      "src/blocks/block-palette.mjs:63"
     ],
     "context": "localizedAttribute(this.grid, 'aria-label', 'blocksWorld.allBlocks');"
   },
@@ -3261,7 +3261,7 @@
   },
   "blocksWorld.blockNotOnOffer": {
     "locations": [
-      "src/blocks/block-tools.mjs:254"
+      "src/blocks/block-tools.mjs:260"
     ],
     "context": "if (!block) { this.onStatus?.(interfaceText('blocksWorld.blockNotOnOffer', {name: entry.name}), 'blocksWorld.blockNotOnOffer', {name: entry.name}); return; }"
   },
@@ -3424,8 +3424,8 @@
   },
   "blocksWorld.category": {
     "locations": [
-      "src/blocks/block-palette.mjs:58",
-      "src/blocks/block-palette.mjs:59"
+      "src/blocks/block-palette.mjs:61",
+      "src/blocks/block-palette.mjs:62"
     ],
     "context": "localizedAttribute(this.select, 'aria-label', 'blocksWorld.category');"
   },
@@ -3444,26 +3444,26 @@
   },
   "blocksWorld.chooseABlock": {
     "locations": [
-      "src/blocks/block-tools.mjs:321",
-      "src/blocks/block-tools.mjs:478"
+      "src/blocks/block-tools.mjs:327",
+      "src/blocks/block-tools.mjs:490"
     ],
     "context": "if (!erase && !block) { this.say('blocksWorld.chooseABlock'); return; }"
   },
   "blocksWorld.chooseABlockShort": {
     "locations": [
-      "src/blocks/block-hotbar.mjs:106"
+      "src/blocks/block-hotbar.mjs:111"
     ],
     "context": "else localizedText(this.name, 'blocksWorld.chooseABlockShort');"
   },
   "blocksWorld.chooseABlockTip": {
     "locations": [
-      "src/blocks/block-hotbar.mjs:107"
+      "src/blocks/block-hotbar.mjs:112"
     ],
     "context": "localizedAttribute(this.element, 'data-tooltip', name ? 'blocksWorld.currentBlockTip' : 'blocksWorld.chooseABlockTip', {name});"
   },
   "blocksWorld.clearSlot": {
     "locations": [
-      "src/blocks/block-hotbar.mjs:185"
+      "src/blocks/block-hotbar.mjs:190"
     ],
     "context": "items: [{label: interfaceText('blocksWorld.clearSlot'), labelKey: 'blocksWorld.clearSlot', icon: 'close', disabled: !this.ids[index],"
   },
@@ -3537,31 +3537,31 @@
   },
   "blocksWorld.connectGameArt": {
     "locations": [
-      "src/blocks/block-palette.mjs:63"
+      "src/blocks/block-palette.mjs:66"
     ],
     "context": "localizedText(this.note.querySelector('.ui-label'), 'blocksWorld.connectGameArt');"
   },
   "blocksWorld.copyOnMove": {
     "locations": [
-      "src/blocks/block-tools.mjs:597"
+      "src/blocks/block-tools.mjs:609"
     ],
     "context": "{id: 'blocks-copy', kind: 'toggle', icon: 'duplicate', label: say('blocksWorld.copyOnMove'), labelKey: 'blocksWorld.copyOnMove', tip: say('blocksWorld.copyOnMov"
   },
   "blocksWorld.copyOnMoveTip": {
     "locations": [
-      "src/blocks/block-tools.mjs:597"
+      "src/blocks/block-tools.mjs:609"
     ],
     "context": "{id: 'blocks-copy', kind: 'toggle', icon: 'duplicate', label: say('blocksWorld.copyOnMove'), labelKey: 'blocksWorld.copyOnMove', tip: say('blocksWorld.copyOnMov"
   },
   "blocksWorld.currentBlock": {
     "locations": [
-      "src/blocks/block-tools.mjs:591"
+      "src/blocks/block-tools.mjs:603"
     ],
     "context": "const current = {id: 'blocks-current', kind: 'custom', label: say('blocksWorld.currentBlock'), labelKey: 'blocksWorld.currentBlock', element: this.chip.element}"
   },
   "blocksWorld.currentBlockTip": {
     "locations": [
-      "src/blocks/block-hotbar.mjs:107"
+      "src/blocks/block-hotbar.mjs:112"
     ],
     "context": "localizedAttribute(this.element, 'data-tooltip', name ? 'blocksWorld.currentBlockTip' : 'blocksWorld.chooseABlockTip', {name});"
   },
@@ -3574,14 +3574,14 @@
   },
   "blocksWorld.deleteBlocks": {
     "locations": [
-      "src/blocks/block-tools.mjs:600"
+      "src/blocks/block-tools.mjs:612"
     ],
     "context": "], {id: 'blocks-delete', kind: 'button', icon: 'trash', label: say('blocksWorld.deleteBlocks'), labelKey: 'blocksWorld.deleteBlocks', shortcut: 'Del'}];"
   },
   "blocksWorld.emptySlotLabel": {
     "locations": [
-      "src/blocks/block-hotbar.mjs:177",
-      "src/blocks/block-hotbar.mjs:178"
+      "src/blocks/block-hotbar.mjs:182",
+      "src/blocks/block-hotbar.mjs:183"
     ],
     "context": "localizedAttribute(button, 'aria-label', shown ? 'blocksWorld.slotLabel' : 'blocksWorld.emptySlotLabel', {slot: index + 1, name: shown?.name ?? ''});"
   },
@@ -3593,39 +3593,39 @@
   },
   "blocksWorld.fillAir": {
     "locations": [
-      "src/blocks/block-tools.mjs:595"
+      "src/blocks/block-tools.mjs:607"
     ],
     "context": "options: [{value: 'same', label: say('blocksWorld.replaceSame'), labelKey: 'blocksWorld.replaceSame'}, {value: 'air', label: say('blocksWorld.fillAir'), labelKe"
   },
   "blocksWorld.fillAirOnABlock": {
     "locations": [
-      "src/blocks/block-tools.mjs:480"
+      "src/blocks/block-tools.mjs:492"
     ],
     "context": "if (changed === false && this.fillMode === 'air') this.say('blocksWorld.fillAirOnABlock');"
   },
   "blocksWorld.fillMode": {
     "locations": [
-      "src/blocks/block-tools.mjs:594"
+      "src/blocks/block-tools.mjs:606"
     ],
     "context": "if (tool === 'fill') return [[current, hotbar], {id: 'blocks-fill-mode', kind: 'segmented', label: say('blocksWorld.fillMode'), labelKey: 'blocksWorld.fillMode'"
   },
   "blocksWorld.flipHorizontally": {
     "locations": [
-      "src/blocks/block-tools.mjs:598"
+      "src/blocks/block-tools.mjs:610"
     ],
     "context": "{id: 'blocks-flip-x', kind: 'button', icon: 'flip', label: say('blocksWorld.flipHorizontally'), labelKey: 'blocksWorld.flipHorizontally'},"
   },
   "blocksWorld.flipVertically": {
     "locations": [
-      "src/blocks/block-tools.mjs:599"
+      "src/blocks/block-tools.mjs:611"
     ],
     "context": "{id: 'blocks-flip-y', kind: 'button', icon: 'flip-vertical', label: say('blocksWorld.flipVertically'), labelKey: 'blocksWorld.flipVertically'},"
   },
   "blocksWorld.hotbar": {
     "locations": [
-      "src/blocks/block-hotbar.mjs:122",
-      "src/blocks/block-hotbar.mjs:184",
-      "src/blocks/block-tools.mjs:592"
+      "src/blocks/block-hotbar.mjs:127",
+      "src/blocks/block-hotbar.mjs:189",
+      "src/blocks/block-tools.mjs:604"
     ],
     "context": "localizedAttribute(bar, 'aria-label', 'blocksWorld.hotbar');"
   },
@@ -3659,13 +3659,13 @@
   },
   "blocksWorld.noRecentBlocks": {
     "locations": [
-      "src/blocks/block-palette.mjs:125"
+      "src/blocks/block-palette.mjs:129"
     ],
-    "context": "if (empty) localizedText(this.stateLine.firstElementChild, this.category === 'recent' && !this.query ? 'blocksWorld.noRecentBlocks' : 'blocks.noMatches');"
+    "context": "const stateKey = this.category === 'recent' && !this.query ? 'blocksWorld.noRecentBlocks' : 'blocks.noMatches';"
   },
   "blocksWorld.nothingToFit": {
     "locations": [
-      "src/blocks/block-tools.mjs:527"
+      "src/blocks/block-tools.mjs:539"
     ],
     "context": "if (!box || !(box.maxX > box.minX)) { this.say('blocksWorld.nothingToFit'); return true; }"
   },
@@ -3683,7 +3683,7 @@
   },
   "blocksWorld.paintWith": {
     "locations": [
-      "src/blocks/block-palette.mjs:261",
+      "src/blocks/block-palette.mjs:277",
       "src/blocks/block-tools.mjs:73"
     ],
     "context": "items: [{label: interfaceText('blocksWorld.paintWith'), labelKey: 'blocksWorld.paintWith', icon: 'block', run: () => this.tools.choose(block)},"
@@ -3708,19 +3708,19 @@
   },
   "blocksWorld.plainNote": {
     "locations": [
-      "src/blocks/block-palette.mjs:62"
+      "src/blocks/block-palette.mjs:65"
     ],
     "context": "localizedText(this.note.querySelector('span'), 'blocksWorld.plainNote');"
   },
   "blocksWorld.putInSlot": {
     "locations": [
-      "src/blocks/block-palette.mjs:262"
+      "src/blocks/block-palette.mjs:278"
     ],
     "context": "{label: interfaceText('blocksWorld.putInSlot'), labelKey: 'blocksWorld.putInSlot', submenu: slots}]});"
   },
   "blocksWorld.recent": {
     "locations": [
-      "src/blocks/block-palette.mjs:100"
+      "src/blocks/block-palette.mjs:103"
     ],
     "context": "const options = [['recent', interfaceText('blocksWorld.recent'), 'blocksWorld.recent'], ['all', interfaceText('blocksWorld.all'), 'blocksWorld.all'],"
   },
@@ -3732,7 +3732,7 @@
   },
   "blocksWorld.replaceSame": {
     "locations": [
-      "src/blocks/block-tools.mjs:595"
+      "src/blocks/block-tools.mjs:607"
     ],
     "context": "options: [{value: 'same', label: say('blocksWorld.replaceSame'), labelKey: 'blocksWorld.replaceSame'}, {value: 'air', label: say('blocksWorld.fillAir'), labelKe"
   },
@@ -3744,8 +3744,8 @@
   },
   "blocksWorld.searchBlocks": {
     "locations": [
-      "src/blocks/block-palette.mjs:56",
-      "src/blocks/block-palette.mjs:57"
+      "src/blocks/block-palette.mjs:59",
+      "src/blocks/block-palette.mjs:60"
     ],
     "context": "localizedAttribute(this.search, 'placeholder', 'blocksWorld.searchBlocks');"
   },
@@ -3757,14 +3757,14 @@
   },
   "blocksWorld.slotLabel": {
     "locations": [
-      "src/blocks/block-hotbar.mjs:177",
-      "src/blocks/block-hotbar.mjs:178"
+      "src/blocks/block-hotbar.mjs:182",
+      "src/blocks/block-hotbar.mjs:183"
     ],
     "context": "localizedAttribute(button, 'aria-label', shown ? 'blocksWorld.slotLabel' : 'blocksWorld.emptySlotLabel', {slot: index + 1, name: shown?.name ?? ''});"
   },
   "blocksWorld.slotN": {
     "locations": [
-      "src/blocks/block-palette.mjs:258"
+      "src/blocks/block-palette.mjs:274"
     ],
     "context": "const slots = Array.from({length: 9}, (_, slot) => ({label: interfaceText('blocksWorld.slotN', {slot: slot + 1}), labelKey: 'blocksWorld.slotN', labelParams: {s"
   },
