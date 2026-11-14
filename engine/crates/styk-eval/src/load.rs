@@ -70,6 +70,14 @@ pub struct Loader {
     /// Box parts by the address of the segment's `_stykBox` record they were read from (or why it could not be read): a
     /// figure redefined around unchanged parts (a new name, a new picture) reads none of them again.
     box_parts: HashMap<usize, (Source, Result<Arc<crate::boxes::Part>, String>)>,
+    /// Block chunks by the address of the stored array of 4,096 numbers they were read from (`cells[i]` of a world record):
+    /// keys, history entries and copies that share a stored chunk share one typed chunk, read once.
+    block_chunks: HashMap<usize, (Node, Arc<styk_blocks::Chunk>)>,
+    /// Block worlds by the address of the world record (`None`: one that could not be read, noted when it was).
+    block_worlds: HashMap<usize, (Source, Option<Arc<crate::blocks::BlockWorld>>)>,
+    /// Palette entries by the address of the entry record, and the whole palette by the address of its array.
+    block_defs: HashMap<usize, (Source, crate::blocks::BlockDef)>,
+    block_palette: Option<(Node, Arc<[crate::blocks::BlockDef]>)>,
     /// Records converted (not reused) by the last [`Loader::document`] call.
     pub converted: Converted,
 }
@@ -99,6 +107,40 @@ impl Source {
     /// Whether something still holds the record.
     fn held(&self) -> bool {
         self.0.strong_count() > 0
+    }
+}
+
+/// An array a typed view was made from, held as [`Source`] holds a record: a packed array of numbers or an ordinary one.
+#[derive(Clone)]
+enum Node {
+    Nums(Weak<styk_doc::Nums>),
+    Arr(Weak<Vec<Value>>),
+}
+
+impl Node {
+    /// The array and its address; `None` for a value that is not an array.
+    fn of(value: &Value) -> Option<(usize, Node)> {
+        match value {
+            Value::Nums(numbers) => Some((Arc::as_ptr(numbers) as usize, Node::Nums(Arc::downgrade(numbers)))),
+            Value::Arr(items) => Some((Arc::as_ptr(items) as usize, Node::Arr(Arc::downgrade(items)))),
+            _ => None,
+        }
+    }
+
+    fn held(&self) -> bool {
+        match self {
+            Node::Nums(numbers) => numbers.strong_count() > 0,
+            Node::Arr(items) => items.strong_count() > 0,
+        }
+    }
+
+    /// Whether both name the same array.
+    fn same(&self, other: &Node) -> bool {
+        match (self, other) {
+            (Node::Nums(a), Node::Nums(b)) => a.ptr_eq(b),
+            (Node::Arr(a), Node::Arr(b)) => a.ptr_eq(b),
+            _ => false,
+        }
     }
 }
 
@@ -261,6 +303,10 @@ impl Loader {
             vfx_clips: HashMap::new(),
             animations: HashMap::new(),
             box_parts: HashMap::new(),
+            block_chunks: HashMap::new(),
+            block_worlds: HashMap::new(),
+            block_defs: HashMap::new(),
+            block_palette: None,
             converted: Converted::default(),
         }
     }
@@ -367,6 +413,8 @@ impl Loader {
             }
         }
         let layers = styk.get("layers").filter(|v| v.is_object()).map(|l| Arc::new(layers(l)));
+        let block_palette = self.block_palette(styk.get("blockPalette"));
+        let block_worlds = self.block_worlds(styk.get("blockWorlds"));
         let sheet = styk.get("layerSheet").filter(|v| v.is_object()).map(|s| Arc::new(self.sheet(s)));
         let camera_motion = styk
             .get("cameraMotion")
@@ -444,6 +492,8 @@ impl Loader {
             figure_index: HashMap::new(),
             origins: false,
             movieclip_source,
+            block_palette,
+            block_worlds,
         };
         doc.origins = doc.figures.iter().any(|f| f.origin.is_some());
         doc.reindex_figures();
@@ -497,6 +547,115 @@ impl Loader {
         let animation = crate::channels::parse(Some(v), &mut self.notes);
         self.animations.insert(address, (Source::of(v), animation.clone()));
         animation
+    }
+
+    /// `_styk.blockPalette`: each entry read once per record, its picture interned in the document's images; the whole palette
+    /// shared while its array is unchanged.
+    fn block_palette(&mut self, v: Option<&Value>) -> Arc<[crate::blocks::BlockDef]> {
+        let Some((_, node)) = v.and_then(Node::of) else { return Arc::from(Vec::new()) };
+        if let Some((held, palette)) = &self.block_palette
+            && held.same(&node)
+        {
+            return palette.clone();
+        }
+        let entries: Vec<Value> = v.and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
+        let mut palette = Vec::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            let cached = node_address(entry).and_then(|at| self.block_defs.get(&at)).map(|(_, def)| def.clone());
+            let def = match cached {
+                Some(def) => def,
+                None => {
+                    let image = self.image(entry, &["data_url"]);
+                    let Some(def) = crate::blocks::definition(entry, image) else {
+                        self.notes.push(format!("block {} of the palette has no id: it is drawn as nothing", index + 1));
+                        palette.push(crate::blocks::BlockDef { id: Arc::from(""), name: Arc::from(""), image: None, frames: 1, frametime: 1, order: Arc::from(Vec::new()), tint: None, mean: [0; 4] });
+                        continue;
+                    };
+                    if def.image.is_none() {
+                        self.notes.push(format!("the picture of block {} cannot be read", def.id));
+                    }
+                    if let Some(at) = node_address(entry) {
+                        self.block_defs.insert(at, (Source::of(entry), def.clone()));
+                    }
+                    def
+                }
+            };
+            palette.push(def);
+        }
+        let palette: Arc<[crate::blocks::BlockDef]> = Arc::from(palette);
+        self.block_palette = Some((node, palette.clone()));
+        palette
+    }
+
+    /// `_styk.blockWorlds`: every world read once per record, each chunk once per stored array, so worlds that share chunks
+    /// (the keys of a layer, a copied key) share them typed too. A world that cannot be read is left out and noted.
+    fn block_worlds(&mut self, v: Option<&Value>) -> HashMap<Arc<str>, Arc<crate::blocks::BlockWorld>> {
+        let mut worlds = HashMap::new();
+        let Some(Value::Obj(table)) = v else { return worlds };
+        for (id, record) in table.iter() {
+            let address = node_address(record);
+            let cached = address.and_then(|at| self.block_worlds.get(&at)).map(|(_, world)| world.clone());
+            let world = match cached {
+                Some(world) => world,
+                None => {
+                    let world = match self.block_world(record) {
+                        Ok(world) => Some(Arc::new(world)),
+                        Err(reason) => {
+                            self.notes.push(format!("block world {id} is left out: {reason}"));
+                            None
+                        }
+                    };
+                    if let Some(at) = address {
+                        self.block_worlds.insert(at, (Source::of(record), world.clone()));
+                    }
+                    world
+                }
+            };
+            if let Some(world) = world {
+                worlds.insert(id.clone(), world);
+            }
+        }
+        worlds
+    }
+
+    /// One world record: `{version: 1, layer, at, cells}`.
+    fn block_world(&mut self, record: &Value) -> Result<crate::blocks::BlockWorld, String> {
+        if record.get("version").and_then(Value::as_f64) != Some(1.0) {
+            return Err("its version is not 1".into());
+        }
+        let layer: Arc<str> = Arc::from(record.get("layer").and_then(Value::as_str).ok_or("it names no layer")?);
+        let at = match record.get("at") {
+            Some(at) => at.numbers().ok_or("its chunk places are not numbers")?,
+            None => Vec::new(),
+        };
+        let keys = styk_blocks::stored_keys(at).map_err(|error| error.to_string())?;
+        let cells: Vec<Value> = record.get("cells").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
+        if cells.len() != keys.len() {
+            return Err(format!("it places {} chunks and holds {}", keys.len(), cells.len()));
+        }
+        let mut chunks = Vec::with_capacity(keys.len());
+        for (index, (key, stored)) in keys.into_iter().zip(&cells).enumerate() {
+            let node = Node::of(stored);
+            let cached = node.as_ref().and_then(|(at, _)| self.block_chunks.get(at)).map(|(_, chunk)| chunk.clone());
+            let chunk = match cached {
+                Some(chunk) => chunk,
+                None => {
+                    let numbers: Box<dyn Iterator<Item = f64>> = match stored {
+                        Value::Nums(numbers) => Box::new(numbers.iter()),
+                        Value::Arr(items) => Box::new(items.iter().map(|v| v.as_f64().unwrap_or(f64::NAN))),
+                        _ => return Err(format!("chunk {index} is not a list of numbers")),
+                    };
+                    let chunk = Arc::new(styk_blocks::Chunk::from_stored(numbers, styk_blocks::MAX_VALUE, index).map_err(|error| error.to_string())?);
+                    if let Some((at, node)) = node {
+                        self.block_chunks.insert(at, (node, chunk.clone()));
+                    }
+                    chunk
+                }
+            };
+            chunks.push((key, chunk));
+        }
+        let world = styk_blocks::World::from_chunks(chunks).map_err(|error| error.to_string())?;
+        Ok(crate::blocks::BlockWorld { layer, world })
     }
 
     /// The views of `records`, in order: the cached ones as they are, the others converted (side by side when there are enough of
@@ -577,6 +736,11 @@ impl Loader {
         }
     }
 
+    /// How many block views the loader holds: chunks, worlds, palette entries, and whether it holds a palette.
+    pub fn cached_block_records(&self) -> [usize; 4] {
+        [self.block_chunks.len(), self.block_worlds.len(), self.block_defs.len(), self.block_palette.is_some() as usize]
+    }
+
     /// How many typed records the loader holds: figures, keyframes, effect clips, animations and styled figures.
     pub fn cached_records(&self) -> [usize; 5] {
         [self.figures.len(), self.keyframes.len(), self.vfx_clips.len(), self.animations.len(), self.styled.len()]
@@ -591,6 +755,12 @@ impl Loader {
         self.animations.retain(|_, (source, _)| source.held());
         self.tracks.retain(|_, (source, _)| source.held());
         self.box_parts.retain(|_, (source, _)| source.held());
+        self.block_chunks.retain(|_, (node, _)| node.held());
+        self.block_worlds.retain(|_, (source, _)| source.held());
+        self.block_defs.retain(|_, (source, _)| source.held());
+        if self.block_palette.as_ref().is_some_and(|(node, _)| !node.held()) {
+            self.block_palette = None;
+        }
         self.image_of.retain(|_, (payload, _)| payload.held());
         self.tile_sets.retain(|_, (payload, _)| payload.held());
         let live: std::collections::HashSet<usize> = self.figures.values().map(|(_, figure)| Arc::as_ptr(figure) as usize).collect();
@@ -627,6 +797,8 @@ impl Loader {
             });
         }
         let is_drawing = styk.get("drawing").is_some();
+        // A carrier of a block layer's key: it names the world the key shows (`crate::blocks`).
+        let block_world: Option<Arc<str>> = styk.path(&["blocks", "world"]).and_then(Value::as_str).filter(|id| !id.is_empty()).map(Arc::from);
         let pixels_per_unit = styk.get("drawing").and_then(|d| num(d, "pixelsPerUnit")).unwrap_or(1.0);
         let drawing_bounds = styk.path(&["drawing", "bounds"]).and_then(|b| Some([num(b, "x")?, num(b, "y")?, num(b, "width")?, num(b, "height")?]));
         let cel_id: Option<Arc<str>> = styk.path(&["drawing", "celId"]).and_then(Value::as_str).filter(|id| !id.is_empty()).map(Arc::from);
@@ -709,6 +881,7 @@ impl Loader {
             plan,
             base: None,
             box_figure,
+            block_world,
         })
     }
 
@@ -1268,6 +1441,7 @@ fn layers(l: &Value) -> Layers {
     // `parallaxResolver`: the layers of `order` whose parallax is on. The editor refuses a
     // file whose parallax is malformed (`validateParallax`); such a layer is left still here.
     let parallax = order_parallax(l, &order);
+    let blocks = order.iter().filter_map(|id| Some((id.clone(), crate::blocks::layer(l.path(&["byId", id])?)?))).collect();
     Layers {
         order,
         assignments,
@@ -1276,6 +1450,7 @@ fn layers(l: &Value) -> Layers {
         camera_visible: fixed_visible("camera"),
         scene_visible: fixed_visible("scene"),
         parallax,
+        blocks,
     }
 }
 

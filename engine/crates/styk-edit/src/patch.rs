@@ -33,8 +33,9 @@ pub fn diff(before: &Value, after: &Value) -> Value {
 
 /// The tables the read view fetches the records of when something reads them (src/lazy-table.mjs). The array tables are named by their key
 /// in the report (`keyframes`, `figure_types`: their records are told by index); the tables of records by key are named by their path with
-/// dots, and listed here with the path.
-const KEYED: [(&str, [&str; 2]); 1] = [("_styk.frameSources", ["_styk", "frameSources"])];
+/// dots, and listed here with the path. The block worlds (`_styk.blockWorlds`) are one the interface never reads: a patch names the worlds a
+/// call added or changed and never carries their cells.
+const KEYED: [(&str, [&str; 2]); 2] = [("_styk.frameSources", ["_styk", "frameSources"]), ("_styk.blockWorlds", ["_styk", "blockWorlds"])];
 
 /// The records of its lazy tables the read view holds, as the call's view names them (`lazy`). A table that is not named is held whole.
 #[derive(Default)]

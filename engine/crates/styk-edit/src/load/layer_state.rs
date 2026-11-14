@@ -158,6 +158,7 @@ pub(super) fn validate(state: V) -> Result<(), EditError> {
         if !missing(drawing) && !(is_record(drawing) && num(get(drawing, "version")) == Some(1.0)) {
             return fail("errors.layers.invalidDrawingLayerMetadata");
         }
+        super::blocks::layer_record(layer)?;
         let color = get(layer, "color");
         if !missing(color) && !color.and_then(property_key).is_some_and(|c| COLORS.contains(&c.as_str())) {
             return fail("errors.layers.invalidLayerColor");

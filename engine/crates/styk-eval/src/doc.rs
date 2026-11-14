@@ -308,6 +308,9 @@ pub struct Figure {
     /// `_styk.box`: a box figure, whose parts are its segments' [`Segment::box_part`] ([`crate::boxes`]). `None` for any
     /// other figure, and for one whose box records do not make sense (the load notes why).
     pub box_figure: Option<Arc<crate::boxes::BoxFigure>>,
+    /// `_styk.blocks.world`: this figure is the carrier a key of a block layer holds, and names the world it shows
+    /// (`Document::block_worlds`, [`crate::blocks`]). `None` for every other figure.
+    pub block_world: Option<Arc<str>>,
     pub plan: FigurePlan,
     /// For a figure resolved from an instance's style overlay: the definition it was resolved from.
     pub base: Option<Arc<Figure>>,
@@ -628,6 +631,8 @@ pub struct Layers {
     pub scene_visible: bool,
     /// The layers with parallax on (`byId[id].parallax.enabled`), in `order`.
     pub parallax: Vec<(String, LayerParallax)>,
+    /// The block layers (`byId[id].blocks`) and their settings, in `order` ([`crate::blocks`]).
+    pub blocks: Vec<(String, crate::blocks::BlockLayer)>,
 }
 
 /// `byId[id].parallax` of a layer whose parallax is on (src/layer-parallax.mjs).
@@ -643,6 +648,11 @@ pub struct LayerParallax {
 impl Layers {
     pub fn layer_of(&self, uid: u32) -> &str {
         self.assignments.get(&uid).map(String::as_str).unwrap_or(&self.default_layer)
+    }
+
+    /// The settings of the block layer `id`, or `None` when it is not one.
+    pub fn block_layer(&self, id: &str) -> Option<&crate::blocks::BlockLayer> {
+        self.blocks.iter().find(|(layer, _)| layer == id).map(|(_, settings)| settings)
     }
 }
 
@@ -690,6 +700,11 @@ pub struct Document {
     pub origins: bool,
     /// `_styk.movieclipSource`: exact source curves of a cropped movieclip.
     pub movieclip_source: Option<Arc<MovieclipSource>>,
+    /// `_styk.blockPalette`: the blocks a cell can hold, a cell value being an index here plus one ([`crate::blocks`]).
+    /// Shared between revisions while the palette record is unchanged; empty when the document has none.
+    pub block_palette: Arc<[crate::blocks::BlockDef]>,
+    /// `_styk.blockWorlds`: every world state by its id, each read once per record and its chunks once per stored array.
+    pub block_worlds: HashMap<Arc<str>, Arc<crate::blocks::BlockWorld>>,
 }
 
 #[derive(Clone, Debug)]

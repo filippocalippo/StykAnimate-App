@@ -10,6 +10,7 @@ autotests = false
 
 [dependencies]
 styk-alloc = { path = "../styk-alloc" }
+styk-blocks = { path = "../styk-blocks" }
 styk-piv = { path = "../styk-piv" }
 styk-draw = { path = "../styk-draw" }
 styk-drawing = { path = "../styk-drawing" }

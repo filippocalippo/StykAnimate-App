@@ -935,6 +935,12 @@ impl Editor {
 
     /// `createVfxClip`: its identities already drawn in the caller's ordering.
     fn new_vfx_clip(&self, target: Value, kind: &str, id: &str, effect_id: &str, options: &Obj) -> Result<Value, EditError> {
+        // A block layer's carrier takes no effect yet: an effect raster over a world of thousands of cells has no bound.
+        if let Some(uid) = target.get("uid").and_then(Value::as_f64).filter(|_| target.get("kind").and_then(Value::as_str) != Some("scene"))
+            && self.layer_kind(&self.layer_of(uid as u32)) == crate::content::LayerKind::Blocks
+        {
+            return Err(EditError::Invalid("errors.blocks.blockLayersHaveNoEffectsYet".into()));
+        }
         let mut clip = Obj::new();
         clip.set("id", Value::str(id));
         clip.set("name", Value::str(""));

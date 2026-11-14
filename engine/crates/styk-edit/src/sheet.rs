@@ -195,6 +195,8 @@ pub(crate) struct Plan {
     pub(crate) definitions: Vec<Value>,
     /// Scene backgrounds the command adds (`assets.backgrounds.added`).
     pub(crate) backgrounds: Vec<Value>,
+    /// Block worlds the command adds (a block key's) or takes away (a deleted block layer's).
+    pub(crate) blocks: crate::blocks::SheetBlocks,
     /// The document's figure definitions, which a drawing layer's one-cel check reads.
     pub(crate) figures: Value,
 }
@@ -209,8 +211,18 @@ pub(crate) struct Replacement<'a> {
 impl Plan {
     /// Whether the figure definition `type_id` (the document's or one the command adds) is a drawing cel.
     fn is_drawing(&self, type_id: Option<f64>) -> bool {
-        let Some(type_id) = type_id else { return false };
-        items(Some(&self.figures)).iter().chain(self.definitions.iter()).find(|figure| num(figure, "figure_type_id") == Some(type_id)).is_some_and(|figure| figure.path(&["_styk", "drawing"]).is_some_and(Value::truthy))
+        self.definition(type_id).is_some_and(|figure| crate::content::is_cel(&figure))
+    }
+
+    /// Whether the figure definition `type_id` is the carrier of a block layer's key.
+    fn is_carrier(&self, type_id: Option<f64>) -> bool {
+        self.definition(type_id).is_some_and(|figure| crate::content::carrier_world(&figure).is_some())
+    }
+
+    /// The figure definition `type_id`: the document's, or one the command adds.
+    fn definition(&self, type_id: Option<f64>) -> Option<Value> {
+        let type_id = type_id?;
+        items(Some(&self.figures)).into_iter().chain(self.definitions.iter().cloned()).find(|figure| num(figure, "figure_type_id") == Some(type_id))
     }
 
     /// The same sheet state used by publication and virtual motion previews.
@@ -395,12 +407,21 @@ impl Plan {
         }
         let layers = Some(&self.layers);
         let owned = |uid: Option<f64>| uid.is_some_and(|u| layer_of(layers, u as u32) == id);
-        // A drawing layer holds at most one figure per key, and it is a drawing cel.
-        if layers.and_then(|l| l.path(&["byId", id, "drawing", "version"])).and_then(Value::as_f64) == Some(1.0) {
-            let mine: Vec<Value> = objects_of(frame).into_iter().filter(|o| owned(num(o, "unique_id"))).collect();
-            if mine.len() > 1 || mine.iter().any(|o| !self.is_drawing(num(o, "figure_type_id"))) {
-                return Err(EditError::Invalid("errors.editorLayerSheet.drawingLayersAcceptOneDrawingCelAtA".into()));
+        // A drawing layer holds at most one figure per key, and it is a drawing cel; a block layer likewise one block carrier.
+        match crate::content::layer_kind(layers, id) {
+            crate::content::LayerKind::Drawing => {
+                let mine: Vec<Value> = objects_of(frame).into_iter().filter(|o| owned(num(o, "unique_id"))).collect();
+                if mine.len() > 1 || mine.iter().any(|o| !self.is_drawing(num(o, "figure_type_id"))) {
+                    return Err(EditError::Invalid("errors.editorLayerSheet.drawingLayersAcceptOneDrawingCelAtA".into()));
+                }
             }
+            crate::content::LayerKind::Blocks => {
+                let mine: Vec<Value> = objects_of(frame).into_iter().filter(|o| owned(num(o, "unique_id"))).collect();
+                if mine.len() > 1 || mine.iter().any(|o| !self.is_carrier(num(o, "figure_type_id"))) || continuations(frame).iter().any(|step| owned(num(step, "uid"))) {
+                    return Err(EditError::Invalid("errors.blocks.blockLayersHoldOnlyBlocks".into()));
+                }
+            }
+            crate::content::LayerKind::Figures => {}
         }
         let empty = options.blank || (!fixed(id) && !objects_of(frame).iter().any(|o| owned(num(o, "unique_id"))) && !continuations(frame).iter().any(|step| owned(num(step, "uid"))));
         let value = if empty {
@@ -1042,6 +1063,7 @@ impl Editor {
             next_frame: self.next_frame_identity,
             definitions: Vec::new(),
             backgrounds: Vec::new(),
+            blocks: Default::default(),
             figures: self.report.get("figure_types").cloned().unwrap_or(Value::Null),
         })
     }
@@ -1147,6 +1169,9 @@ impl Editor {
             }
         };
         let definition = definitions.is_some();
+        let blocks = std::mem::take(&mut plan.blocks);
+        self.apply_sheet_blocks(&blocks, Direction::After);
+        let blocks = blocks.recorded();
         self.set_sheet(&after, &after_layers);
         if !plan.sources.is_empty() {
             check()?;
@@ -1158,7 +1183,7 @@ impl Editor {
         let after_selection = self.selection_state();
         let source_ids: Vec<Value> = plan.sources.iter().map(|(id, _)| Value::str(id)).collect();
         self.record_checked(Command {
-            kind: CommandKind::LayerSheet { before, after, before_layers, after_layers, sources: plan.sources, definitions, backgrounds, retain_geometry },
+            kind: CommandKind::LayerSheet { before, after, before_layers, after_layers, sources: plan.sources, definitions, backgrounds, retain_geometry, blocks },
             label: label.to_string(),
             before_selection: selection,
             after_selection,
@@ -1296,7 +1321,7 @@ impl Editor {
     /// `applyLayerSheetCommand(editor, command, direction)`.
     pub(crate) fn apply_sheet_command(&mut self, command: &Command, direction: Direction) -> Result<(), EditError> {
         let _scope = crate::prof::scope("sheet::apply_command");
-        let CommandKind::LayerSheet { before, after, before_layers, after_layers, sources, definitions, backgrounds, .. } = &command.kind else { return Ok(()) };
+        let CommandKind::LayerSheet { before, after, before_layers, after_layers, sources, definitions, backgrounds, blocks, .. } = &command.kind else { return Ok(()) };
         let (sheet, layers, selection, revision) = match direction {
             Direction::Before => (before, before_layers, &command.before_selection, command.before_revision),
             Direction::After => (after, after_layers, &command.after_selection, command.after_revision),
@@ -1315,6 +1340,10 @@ impl Editor {
                     figures.splice(at..at, added.iter().cloned());
                 }
             }
+        }
+        // The worlds a block key added, or a deleted block layer took away.
+        if let Some(blocks) = blocks {
+            self.apply_sheet_blocks(blocks, direction);
         }
         // The backgrounds a paste brought with the scene likewise.
         if let Some((index, added)) = backgrounds

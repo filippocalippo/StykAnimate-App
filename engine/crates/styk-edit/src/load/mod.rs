@@ -15,6 +15,7 @@
 //! JavaScript and recorded against it (`tests/load.rs` replays the recordings).
 
 mod animation;
+mod blocks;
 mod drawings;
 mod figure;
 mod frames;
@@ -37,6 +38,7 @@ pub use self::js::{CANCELLED, TYPE_ERROR, WORKER_LOST};
 pub(crate) use self::object::{object_pose as validate_object_pose, spatial_pose};
 pub(crate) use self::layer_state::Sources as PoseSources;
 pub(crate) use self::drawings::keeps_its_image as drawing_keeps_its_image;
+pub(crate) use self::blocks::{valid_palette_entry as valid_block, MAX_ORIGIN as MAX_BLOCK_ORIGIN, MAX_PALETTE as MAX_BLOCK_PALETTE};
 pub(crate) use self::scene::projected_drawing;
 pub(crate) use self::sheet::initialize as initialize_layer_sheet;
 
@@ -342,6 +344,7 @@ fn prepare(report: &mut Value, fan: &dyn Fanout, mend: bool) -> Result<Prepared,
         repaired += drawings::repair_assignments(report);
     }
     drawings::validate(report)?;
+    blocks::validate(report)?;
     let audio = path(Some(report), &["_styk", "audio"]);
     if truthy(audio) {
         for (_, asset) in entries(get(audio, "assets")) {

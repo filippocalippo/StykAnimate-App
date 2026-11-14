@@ -13715,8 +13715,8 @@
   "errors.editorLoad.importCancelled": {
     "locations": [
       "src/editor.mjs:174",
-      "src/engine/engine-open.mjs:76",
-      "src/engine/engine-open.mjs:199",
+      "src/engine/engine-open.mjs:77",
+      "src/engine/engine-open.mjs:200",
       "src/import-wire.mjs:110",
       "src/import-worker.mjs:28"
     ],
@@ -13724,7 +13724,7 @@
   },
   "errors.editorLoad.importTimeSlicesMustBeGreaterThanZero": {
     "locations": [
-      "src/engine/engine-open.mjs:197"
+      "src/engine/engine-open.mjs:198"
     ],
     "context": "if (!Number.isFinite(sliceMs) || sliceMs <= 0 || sliceMs > 16) throw messageError(new Error(''), 'errors.editorLoad.importTimeSlicesMustBeGreaterThanZero', {});"
   },
@@ -14517,7 +14517,7 @@
   },
   "errors.importClient.theFileImporterStoppedUnexpectedly": {
     "locations": [
-      "src/engine/engine-open.mjs:263",
+      "src/engine/engine-open.mjs:264",
       "src/import-client.mjs:41"
     ],
     "context": "throw openFailure(new Error(JSON.stringify({message: 'A worker of the engine stopped while the document was being opened.', messageKey: 'errors.importClient.the"
@@ -14877,73 +14877,79 @@
   },
   "errors.layers.figureReferencesAMissingUserLayer": {
     "locations": [
-      "src/layers.mjs:77"
+      "src/layers.mjs:99"
     ],
     "context": "if (!group) throw messageError(new Error(''), \"errors.layers.figureReferencesAMissingUserLayer\", {});"
   },
+  "errors.layers.invalidBlockLayerMetadata": {
+    "locations": [
+      "src/layers.mjs:54"
+    ],
+    "context": "if (layer.blocks !== undefined && !validBlockLayer(layer)) throw messageError(new Error(''), \"errors.layers.invalidBlockLayerMetadata\", {});"
+  },
   "errors.layers.invalidDrawingLayerMetadata": {
     "locations": [
-      "src/layers.mjs:32"
+      "src/layers.mjs:53"
     ],
     "context": "if (layer.drawing !== undefined && (!record(layer.drawing) || layer.drawing.version !== 1)) throw messageError(new Error(''), \"errors.layers.invalidDrawingLayer"
   },
   "errors.layers.invalidFigureToLayerAssignment": {
     "locations": [
-      "src/layers.mjs:39"
+      "src/layers.mjs:61"
     ],
     "context": "if (!/^(0|[1-9]\\d*)$/.test(uid) || Number(uid) > 0xffffffff || !ids.has(state.assignments[uid])) throw messageError(new Error(''), \"errors.layers.invalidFigureT"
   },
   "errors.layers.invalidLayerColor": {
     "locations": [
-      "src/layers.mjs:33"
+      "src/layers.mjs:55"
     ],
     "context": "if (layer.color !== undefined && !Object.hasOwn(LAYER_COLORS, layer.color)) throw messageError(new Error(''), \"errors.layers.invalidLayerColor\", {});"
   },
   "errors.layers.invalidLayerProperties": {
     "locations": [
-      "src/layers.mjs:30"
+      "src/layers.mjs:51"
     ],
     "context": "typeof layer.visible !== 'boolean' || typeof layer.locked !== 'boolean') throw messageError(new Error(''), \"errors.layers.invalidLayerProperties\", {});"
   },
   "errors.layers.invalidNativeFigureOrder": {
     "locations": [
-      "src/layers.mjs:75"
+      "src/layers.mjs:97"
     ],
     "context": "const object = frame.objects[slot]; if (!object) throw messageError(new Error(''), \"errors.layers.invalidNativeFigureOrder\", {});"
   },
   "errors.layers.invalidPermanentTrackProperties": {
     "locations": [
-      "src/layers.mjs:45"
+      "src/layers.mjs:67"
     ],
     "context": "(typeof state.fixed[id].visible !== 'boolean' || typeof state.fixed[id].locked !== 'boolean')) throw messageError(new Error(''), \"errors.layers.invalidPermanent"
   },
   "errors.layers.invalidPermanentTracks": {
     "locations": [
-      "src/layers.mjs:43"
+      "src/layers.mjs:65"
     ],
     "context": "if (!record(state.fixed) || Object.keys(state.fixed).some(id => !FIXED_LAYER_IDS.includes(id))) throw messageError(new Error(''), \"errors.layers.invalidPermanen"
   },
   "errors.layers.invalidStykanimateLayerMetadata": {
     "locations": [
-      "src/layers.mjs:23"
+      "src/layers.mjs:44"
     ],
     "context": "throw messageError(new Error(''), \"errors.layers.invalidStykanimateLayerMetadata\", {});"
   },
   "errors.layers.invalidStykanimateMetadata": {
     "locations": [
-      "src/layers.mjs:52"
+      "src/layers.mjs:74"
     ],
     "context": "if (!record(report._styk)) throw messageError(new Error(''), \"errors.layers.invalidStykanimateMetadata\", {});"
   },
   "errors.layers.layerIdsAndOrderMustBeUnique": {
     "locations": [
-      "src/layers.mjs:26"
+      "src/layers.mjs:47"
     ],
     "context": "if (!isUserLayerId(id) || ids.has(id) || !owns(state.byId, id)) throw messageError(new Error(''), \"errors.layers.layerIdsAndOrderMustBeUnique\", {});"
   },
   "errors.layers.layerMetadataReferencesAMissingLayer": {
     "locations": [
-      "src/layers.mjs:37"
+      "src/layers.mjs:59"
     ],
     "context": "(state.activeId !== undefined && !ids.has(state.activeId) && !FIXED_LAYER_IDS.includes(state.activeId))) throw messageError(new Error(''), \"errors.layers.layerM"
   },

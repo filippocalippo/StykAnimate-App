@@ -46,7 +46,7 @@ export function figureRow(figure) {
 }
 
 /** The records each table holds at once: a frame on show and the ones around it; the types a frame on show draws (a document of a few hundred types keeps all it has drawn: scrubbing across it would otherwise fetch and rebuild what hangs on a definition at every seek). */
-const LIMITS = {keyframes: 64, figure_types: 1024, '_styk.frameSources': 64};
+const LIMITS = {keyframes: 64, figure_types: 1024, '_styk.frameSources': 64, '_styk.blockWorlds': 8};
 
 /**
  * Makes the tables created from now hold at most `limit` records, and gives records back even in verify mode (a test of the cache's
@@ -221,7 +221,7 @@ class Table {
 }
 
 /**
- * A table of records by key (`report._styk.frameSources`): an object to its readers (`Object.keys`, `Object.hasOwn`, `Object.values`, indexing by
+ * A table of records by key (`report._styk.frameSources`, `report._styk.blockWorlds`): an object to its readers (`Object.keys`, `Object.hasOwn`, `Object.values`, indexing by
  * key, `JSON.stringify`, `structuredClone`) whose entries are getters that fetch their record the first time, as a `Table`'s. A patch gives
  * it keys without records (`lz`): the entries it never held are the session's to answer.
  */
@@ -351,8 +351,12 @@ export function fetchedRecords(report) {
     const table = tableOf(report?.[name]);
     if (table) held[name] = table.fetched();
   }
-  // The pose sources are keys the view can always take without their records: none held is a table the patch may make.
-  if (recordsOf(report)) held['_styk.frameSources'] = tableOf(report?._styk?.frameSources)?.fetched() ?? [];
+  // The pose sources and the block worlds are keys the view can always take without their records: none held is a table the patch may
+  // make. The interface reads no world (docs/engine/blocks.md): a patch names the worlds a call changed.
+  if (recordsOf(report)) {
+    held['_styk.frameSources'] = tableOf(report?._styk?.frameSources)?.fetched() ?? [];
+    held['_styk.blockWorlds'] = tableOf(report?._styk?.blockWorlds)?.fetched() ?? [];
+  }
   return held;
 }
 

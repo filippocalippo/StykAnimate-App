@@ -1168,6 +1168,7 @@ name = "styk-edit"
 version = "0.1.0"
 dependencies = [
  "sha2",
+ "styk-blocks",
  "styk-doc",
  "styk-eval",
  "styk-math",
@@ -1204,6 +1205,7 @@ dependencies = [
  "lyon_tessellation",
  "rayon",
  "styk-alloc",
+ "styk-blocks",
  "styk-doc",
  "styk-draw",
  "styk-drawing",

@@ -5,7 +5,8 @@
 //! session pastes only what it copied itself (the facade checks that the editor's
 //! clipboard is that one). Movieclips on the presence clock carry on from where they were
 //! copied. Drawing keys paste as cels of their own (new cel identities, the pixels of the copied cels forked for
-//! the interface to copy) and the parts of a broken-apart movieclip follow the instance they belong to. A
+//! the interface to copy), block keys as worlds of their own (copies of the worlds the clipboard holds, sharing their
+//! chunks: `Editor::fork_content`), and the parts of a broken-apart movieclip follow the instance they belong to. A
 //! clipboard from another document is never the engine's.
 
 use styk_doc::{Obj, Value};
@@ -35,12 +36,23 @@ pub(crate) struct Clipboard {
     backgrounds: Vec<Value>,
     /// Copied in another document (or restored from the system's clipboard): every figure takes a new identity.
     foreign: bool,
+    /// The worlds the block carriers among the definitions show, by id, as they were when copied.
+    worlds: Worlds,
 }
 
-impl Clipboard {
-    /// The drawing cels among the definitions.
-    fn drawings(&self) -> impl Iterator<Item = &Value> {
-        self.figures.iter().filter(|figure| figure.path(&["_styk", "drawing"]).is_some_and(Value::truthy))
+/// Worlds by id, compared by the records they are (a world can hold a million cells: equal clipboards hold the same records).
+#[derive(Clone, Debug, Default)]
+struct Worlds(Vec<(String, Value)>);
+
+impl PartialEq for Worlds {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|((a, x), (b, y))| a == b && x.same_node(y))
+    }
+}
+
+impl Worlds {
+    fn get(&self, id: &str) -> Option<Value> {
+        self.0.iter().find(|(world, _)| world == id).map(|(_, record)| record.clone())
     }
 }
 
@@ -48,6 +60,8 @@ impl Clipboard {
 struct Row {
     id: String,
     drawing: bool,
+    /// Copied from a block layer: it pastes on block layers only.
+    blocks: bool,
     keys: Vec<Entry>,
 }
 
@@ -182,12 +196,14 @@ impl Editor {
                 entries.push(Entry { offset: tick - start, frame: owned, easing: Value::object(easing) });
             }
             let drawing = self.drawing_layer_id(id);
-            rows.push(Row { id: id.clone(), drawing, keys: entries });
+            let blocks = !fixed(id) && self.layer_kind(id) == crate::content::LayerKind::Blocks;
+            rows.push(Row { id: id.clone(), drawing, blocks, keys: entries });
         }
-        let figures = items(self.report.get("figure_types")).into_iter().filter(|f| num(f, "figure_type_id").is_some_and(|t| types.contains(&t))).collect();
+        let figures: Vec<Value> = items(self.report.get("figure_types")).into_iter().filter(|f| num(f, "figure_type_id").is_some_and(|t| types.contains(&t))).collect();
+        let worlds = Worlds(figures.iter().filter_map(|figure| crate::content::carrier_world(figure)).filter_map(|world| Some((world.to_string(), self.report.path(&["_styk", "blockWorlds", world])?.clone()))).collect());
         let backgrounds = items(self.report.get("backgrounds"));
         let phases = self.clip_phases(&rows, start)?;
-        self.sheet_clipboard = Some(Clipboard { start, duration: end - start + 1.0, rows, phases, figures, backgrounds, foreign: false });
+        self.sheet_clipboard = Some(Clipboard { start, duration: end - start + 1.0, rows, phases, figures, backgrounds, foreign: false, worlds });
         Ok(Value::Null)
     }
 
@@ -335,6 +351,9 @@ impl Editor {
         if destinations.len() != rows.len() {
             return Err(invalid("createEnoughDestinationLayersForThisRange"));
         }
+        if rows.iter().zip(&destinations).any(|(row, id)| row.blocks != (!fixed(id) && self.layer_kind(id) == crate::content::LayerKind::Blocks)) {
+            return Err(EditError::Invalid("errors.blocks.pasteBlockKeysIntoBlockLayers".into()));
+        }
         if rows.iter().zip(&destinations).any(|(row, id)| row.drawing != self.drawing_layer_id(id)) {
             return Err(invalid("pasteDrawingKeysIntoDrawingLayersAndFigure"));
         }
@@ -368,37 +387,23 @@ impl Editor {
                 }
             }
         }
-        // Every drawing cel is a cel of its own, with the pixels of the one it copies; copied from another document, every
-        // definition (and, with the scene, every background) is a new one.
+        // Every drawing cel is a cel of its own, with the pixels of the one it copies, and every block carrier shows a world of its
+        // own; copied from another document, every definition (and, with the scene, every background) is a new one.
         let mut type_map: Vec<(f64, f64)> = Vec::new();
         let mut background_map: Vec<(f64, f64)> = vec![(0.0, 0.0)];
-        let mut forks: Vec<(String, String)> = Vec::new();
-        if foreign || clipboard.drawings().next().is_some() {
+        let mut forks = crate::content::Forks::default();
+        if foreign || clipboard.figures.iter().any(crate::content::owns_content) {
             let figures = items(self.report.get("figure_types"));
             let mut next_type = figures.iter().filter_map(|f| num(f, "figure_type_id")).fold(0.0f64, f64::max) + 1.0;
             let mut definitions = Vec::with_capacity(clipboard.figures.len());
             for figure in &clipboard.figures {
-                let drawing = figure.path(&["_styk", "drawing"]).is_some_and(Value::truthy);
-                if !foreign && !drawing {
+                if !foreign && !crate::content::owns_content(figure) {
                     continue;
                 }
                 let old = num(figure, "figure_type_id").unwrap_or(f64::NAN);
                 type_map.push((old, next_type));
-                let mut copy = figure.clone();
-                let cel = if drawing { Some(format!("cel-{}", self.draw_uuid()?)) } else { None };
-                if let Some(record) = copy.make_obj() {
-                    record.set("figure_type_id", Value::Num(next_type));
-                    if let Some(cel) = &cel
-                        && let Some(drawing) = record.get_mut("_styk").and_then(Value::make_obj).and_then(|styk| styk.get_mut("drawing")).and_then(Value::make_obj)
-                    {
-                        if let Some(from) = drawing.get("celId").and_then(Value::as_str).filter(|_| !foreign) {
-                            forks.push((from.to_string(), cel.clone()));
-                        }
-                        drawing.set("celId", Value::str(cel));
-                    }
-                }
+                definitions.push(self.fork_content(figure, next_type, foreign, None, &|world| clipboard.worlds.get(world), &mut forks)?);
                 next_type += 1.0;
-                definitions.push(copy);
             }
             plan.definitions = definitions;
             if foreign && rows.iter().any(|row| row.id == "scene") {
@@ -536,6 +541,15 @@ impl Editor {
                     record.set("object_draw_order_unique_ids", Value::array(order));
                     frame = Value::object(record);
                 }
+                // The world each pasted carrier shows belongs to the layer its key lands on.
+                if row.blocks {
+                    for object in objects_of(&frame) {
+                        let world = plan.definitions.iter().find(|f| f.get("figure_type_id") == object.get("figure_type_id")).and_then(|f| crate::content::carrier_world(f)).map(str::to_string);
+                        if let Some(record) = world.and_then(|world| forks.world_mut(&world)).and_then(Value::make_obj) {
+                            record.set("layer", Value::str(id));
+                        }
+                    }
+                }
                 plan.write(id, tick + entry.offset, &frame, Write { easing: Some(&entry.easing), ..Write::default() })?;
             }
             let keys = plan.keys(id);
@@ -546,10 +560,11 @@ impl Editor {
             plan.set_end(id, end);
             plan.duration = plan.duration.max(end);
         }
+        plan.blocks.added = forks.worlds;
         let selection = self.selection_state();
         let published = self.publish(plan, "Paste frames", selection, None)?;
         self.next_uid = next_uid;
-        self.drawing_forks.extend(forks);
+        self.drawing_forks.extend(forks.cels);
         Ok(published)
     }
 }
@@ -566,6 +581,9 @@ impl Clipboard {
             let mut out = Obj::new();
             out.set("id", Value::str(&row.id));
             out.set("drawing", Value::Bool(row.drawing));
+            if row.blocks {
+                out.set("blocks", Value::Bool(true));
+            }
             let keys = row.keys.iter().map(|entry| {
                 let mut key = Obj::new();
                 key.set("offset", Value::Num(entry.offset));
@@ -584,6 +602,13 @@ impl Clipboard {
         wire.set("phases", Value::object(phases));
         wire.set("figures", Value::array(self.figures.clone()));
         wire.set("backgrounds", Value::array(self.backgrounds.clone()));
+        if !self.worlds.0.is_empty() {
+            let mut worlds = Obj::new();
+            for (id, record) in &self.worlds.0 {
+                worlds.set(id, record.clone());
+            }
+            wire.set("blockWorlds", Value::object(worlds));
+        }
         Value::object(wire)
     }
 
@@ -603,11 +628,12 @@ impl Clipboard {
                 let frame = key.get("frame").filter(|frame| frame.is_object())?.clone();
                 Some(Entry { offset: key.get("offset")?.as_f64()?, frame, easing: key.get("easing").cloned().unwrap_or(Value::Null) })
             }).collect::<Option<Vec<_>>>()?;
-            Some(Row { id: row.get("id")?.as_str()?.to_string(), drawing: row.get("drawing").is_some_and(Value::truthy), keys })
+            Some(Row { id: row.get("id")?.as_str()?.to_string(), drawing: row.get("drawing").is_some_and(Value::truthy), blocks: row.get("blocks").is_some_and(Value::truthy), keys })
         }).collect::<Option<Vec<_>>>().ok_or_else(invalid)?;
         let phases = data.get("phases").and_then(Value::as_obj).map(|phases| phases.iter().filter_map(|(uid, phase)| Some((uid.parse::<u32>().ok()?, phase.as_f64()?))).collect()).unwrap_or_default();
         let figures = list(data.get("figures")).filter(|figures| figures.iter().all(Value::is_object)).ok_or_else(invalid)?;
         let backgrounds = list(data.get("backgrounds")).unwrap_or_default();
-        Ok(Clipboard { start, duration, rows, phases, figures, backgrounds, foreign })
+        let worlds = Worlds(data.get("blockWorlds").and_then(Value::as_obj).map(|table| table.iter().map(|(id, record)| (id.to_string(), record.clone())).collect()).unwrap_or_default());
+        Ok(Clipboard { start, duration, rows, phases, figures, backgrounds, foreign, worlds })
     }
 }

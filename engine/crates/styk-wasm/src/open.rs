@@ -152,7 +152,7 @@ impl EngineHandle {
 
 /// Where the read view splits a document into pieces: tables and tables of records at these paths arrive one
 /// entry at a time, after the rest of the document.
-const SPLITS: [&[&str]; 5] = [&["figure_types"], &["keyframes"], &["backgrounds"], &["_styk", "frameSources"], &["_styk", "audio", "assets"]];
+const SPLITS: [&[&str]; 6] = [&["figure_types"], &["keyframes"], &["backgrounds"], &["_styk", "frameSources"], &["_styk", "blockWorlds"], &["_styk", "audio", "assets"]];
 
 /// The text of an opened document's `meta()`.
 fn build_meta(opened: &Opened) -> String {

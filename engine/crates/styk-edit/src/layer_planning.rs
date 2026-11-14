@@ -129,6 +129,7 @@ pub(crate) fn checked_plan(report: &Value, ids: &[String], identity: u64, focus:
         next_frame: identity,
         definitions: Vec::new(),
         backgrounds: Vec::new(),
+        blocks: Default::default(),
         figures: report.get("figure_types").cloned().unwrap_or(Value::Null),
     })
 }
@@ -414,6 +415,12 @@ pub fn sheet_layer_plan(
     }
     if std::iter::once(request.target_layer.to_string())
         .chain(request.uids.iter().map(|u| owner(report, *u)))
+        .any(|id| crate::content::layer_kind(Some(layers), &id) == crate::content::LayerKind::Blocks)
+    {
+        return Err(invalid("errors.blocks.blocksStayOnTheirBlockLayer"));
+    }
+    if std::iter::once(request.target_layer.to_string())
+        .chain(request.uids.iter().map(|u| owner(report, *u)))
         .any(|id| {
             layers
                 .path(&["byId", &id, "drawing", "version"])
@@ -585,9 +592,10 @@ fn deletion(
     if order.len() == 1 {
         return Err(invalid("errors.editorLayerAsync.keepAtLeastOneUserLayer"));
     }
-    let target = order
-        .iter()
-        .find(|owner| owner.as_str() != id)
+    let others = || order.iter().filter(|owner| owner.as_str() != id);
+    let target = others()
+        .find(|owner| crate::content::layer_kind(Some(layers), owner) != crate::content::LayerKind::Blocks)
+        .or_else(|| others().next())
         .ok_or_else(|| invalid("errors.layerSheet.invalidLayerTimeline"))?
         .clone();
     let mut removed: HashSet<_> = known(report)

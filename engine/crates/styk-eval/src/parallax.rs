@@ -36,8 +36,13 @@ impl Parallax {
     /// in this frame, or its own layer when it is not in the frame (generated effects look
     /// their targets up by identity).
     pub fn of_uid(&self, layers: &crate::doc::Layers, uid: u32) -> [f64; 2] {
-        let layer = layers.layer_of(self.roots.get(&uid).copied().unwrap_or(uid));
-        self.layers.iter().find(|(id, _)| id == layer).map_or([0.0, 0.0], |&(_, d)| d)
+        self.of_layer(layers.layer_of(self.roots.get(&uid).copied().unwrap_or(uid)))
+    }
+
+    /// The offset of the layer `id` in this frame: zero for a layer whose parallax is off. What places a block layer's cells,
+    /// which belong to the layer rather than to a figure.
+    pub fn of_layer(&self, id: &str) -> [f64; 2] {
+        self.layers.iter().find(|(layer, _)| layer == id).map_or([0.0, 0.0], |&(_, d)| d)
     }
 
     /// `drag` (the session's per-slot translations) with every object's parallax

@@ -38,8 +38,9 @@ const encoder = new TextEncoder();
 
 /** The tables of the read view whose records are fetched when something reads them (src/lazy-table.mjs). */
 const LAZY_TABLES = new Set(['keyframes', 'figure_types']);
-/** The tables of records by key that are fetched the same way (a split's path joined with dots). */
-const LAZY_KEYED = new Set(['_styk.frameSources']);
+/** The tables of records by key that are fetched the same way (a split's path joined with dots). The block worlds are never read by the
+ * interface: their records stay the session's. */
+const LAZY_KEYED = new Set(['_styk.frameSources', '_styk.blockWorlds']);
 
 /** A piece of the document (an `OpenedDocument.part` or `record`) as the view holds it. `shared`: the arrays that pieces asked for before define. */
 function restorePart(part, sections, shared) {

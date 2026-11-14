@@ -2,6 +2,7 @@
 //! `cargo test -p styk-edit --test suite <file>::` runs one file's tests. A file that needs the process to itself (its own
 //! allocator, a measurement) stays a binary of its own in Cargo.toml.
 mod damage;
+mod blocks;
 mod branch_thickness;
 mod camera_bake_order;
 mod camera_follow;

@@ -131,6 +131,9 @@ impl Editor {
             return Err(invalid("errors.editorVfx.selectAFigureNodeMovieclipOrScene"));
         }
         let layer = if kind == "scene" { "scene".to_string() } else { self.layer_of(target.get("uid").and_then(Value::as_f64).unwrap_or(0.0) as u32) };
+        if self.layer_kind(&layer) == crate::content::LayerKind::Blocks {
+            return Err(invalid("errors.blocks.blockLayersHaveNoEffectsYet"));
+        }
         if self.track_locked(&layer) {
             return Err(invalid("errors.editorVfx.unlockThisLayerBeforeEditingEffects"));
         }
