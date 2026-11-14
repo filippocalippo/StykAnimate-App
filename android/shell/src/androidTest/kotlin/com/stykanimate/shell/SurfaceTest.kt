@@ -84,6 +84,22 @@ class SurfaceTest {
         }
     }
 
+    /** The app's order when Vulkan fails to start on a phone: reported, and GLES (or the CPU) draws, with no crash. */
+    @Test
+    fun aVulkanThatFailsToStartFallsThroughToTheNextBackend() {
+        launch(refuse = Backend.VULKAN).use { scenario ->
+            val stage = scenario.stage()
+            val status = stage.waitFor("a frame from the next backend") { it.presented > 0 }
+            measure("refused Vulkan: ${stage.description}")
+            assertTrue("$status", !status.failed && status.backend != Backend.VULKAN && status.backend != null)
+            fixture("pose-native.json").use { document ->
+                stage.showAndWait(document, 6)
+                assertPasses("after Vulkan was refused", scenario.surfaceAgainstCpu(stage, "refused-vulkan"))
+            }
+            stage.show(null, 0)
+        }
+    }
+
     @Test
     fun aLostDeviceIsReportedAndTheFrameDrawnAgainOnANewOne() {
         launch().use { scenario ->

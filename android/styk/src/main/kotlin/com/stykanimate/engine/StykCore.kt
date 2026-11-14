@@ -1,5 +1,7 @@
 package com.stykanimate.engine
 
+import android.content.Context
+import android.content.res.Configuration
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import com.stykanimate.engine.generated.Facts
@@ -28,6 +30,7 @@ import com.stykanimate.engine.generated.run
 import com.stykanimate.engine.generated.seek
 import com.stykanimate.engine.generated.stageDensity
 import com.stykanimate.engine.generated.timelineWindow
+import com.stykanimate.engine.generated.workspace
 import com.stykanimate.engine.generated.trimMemory
 import com.stykanimate.engine.generated.zoom
 import java.io.File
@@ -79,6 +82,11 @@ class StykCore private constructor(
         val backends: List<Backend> = Backend.AUTO,
         /** A catalogue locale ("en", "it"), or empty for the system's. [StykCore.setLanguage] changes it later. */
         val language: String = "",
+        /**
+         * The app's context, on Android: the documents the person picks (`ContentResolver`), playback's audio focus, the
+         * display's density and the person's language for text. Null on a computer.
+         */
+        val context: Context? = null,
     )
 
     /** What the core tells the app, on the core's thread: return at once, never wait for the main thread there. */
@@ -88,6 +96,23 @@ class StykCore private constructor(
 
         /** Something happened to the stage (a backend opened, a device lost, the stage stopped). */
         fun onStageEvent(event: StageEvent) {}
+    }
+
+    /** Playback's audio focus on Android: held while the core plays, and a loss pauses it (docs/ANDROID.md, "Sound"). */
+    private var focus: AudioFocus? = null
+    @Volatile
+    private var playing = false
+
+    /** Each publish: the audio focus follows playback, then the app's listener hears of it. On the core's thread. */
+    internal fun published(serial: Long, listener: Listener?) {
+        focus?.let { focus ->
+            val now = runCatching { facts().playhead.playing }.getOrDefault(playing)
+            if (now != playing) {
+                playing = now
+                if (now) focus.request() else focus.abandon()
+            }
+        }
+        listener?.onFacts(serial)
     }
 
     private val decoder = FactsDecoder()
@@ -136,6 +161,11 @@ class StykCore private constructor(
     /** Plays, or pauses while playing. */
     fun play() = send { this.play() }
 
+    /** Pauses if it plays. */
+    fun pause() {
+        if (runCatching { facts().playhead.playing }.getOrDefault(false)) play()
+    }
+
     /** Opens a project file by its path (the app's own storage, a test's folder). Progress shows in the `jobs` facts. */
     fun open(file: File) = send { this.openFile(file.path) }
 
@@ -164,6 +194,18 @@ class StykCore private constructor(
 
     /** The interface's language: a catalogue locale, or empty for the system's. Labels in the facts follow it. */
     fun setLanguage(locale: String) = send { this.language(locale) }
+
+    /** Switches the workspace; the `stage` facts say which is on. */
+    fun setWorkspace(workspace: Workspace) = send { this.workspace(workspace.code) }
+
+    /**
+     * The activity's configuration (`onConfigurationChanged`, and once at start, which [start] does from its context): the
+     * display's density and the person's language reach the text tool's fonts.
+     */
+    fun configurationChanged(configuration: Configuration) {
+        val locale = if (configuration.locales.isEmpty) "" else configuration.locales[0].toLanguageTag()
+        NativeBridge.platformConfigure(configuration.densityDpi, locale)
+    }
 
     // --- Input ---------------------------------------------------------------------------------------------------------
 
@@ -255,6 +297,17 @@ class StykCore private constructor(
             NativeBridge.coreTestAttach(handle(), width, height)
         }
 
+        /**
+         * Compares a picture read back from the core's stage (`PixelCopy`, `width × height` ARGB words) with the core's own
+         * CPU picture of the frame it shows, by the app's parity rule (D13). When it fails and [dump] names a path in the
+         * app's own storage, both pictures are written beside it. Not on the main thread.
+         */
+        @JvmOverloads
+        fun compareWithCpu(argb: IntArray, width: Int, height: Int, dump: String? = null): Parity {
+            Threads.requireBackground("Comparing with the CPU's picture")
+            return Parity.fromNative(NativeBridge.coreTestCompare(handle(), argb, width, height, dump))
+        }
+
         /** The core's thread works for [millis] milliseconds, as a slow command would. */
         fun hold(millis: Int) = send { this.hold(millis) }
 
@@ -273,12 +326,23 @@ class StykCore private constructor(
         }
 
         /**
-         * The stage's picture at [width] × [height] physical pixels, drawn on the CPU from the frame the core shows, as
-         * ARGB words (`Bitmap.setPixels`): a screenshot test's picture, without a surface. Not on the main thread.
+         * The stage's picture drawn on the CPU from the frame the core shows, over the pasteboard, [width] × [height] pixels
+         * from the top left (the size [attach] gave), as ARGB words (`Bitmap.setPixels`): a screenshot test's picture. Waits
+         * for the frame the stage asked for, up to [timeoutMillis]. Not on the main thread.
          */
-        fun paint(width: Int, height: Int): IntArray {
+        @JvmOverloads
+        fun paint(width: Int, height: Int, timeoutMillis: Long = 10_000): IntArray {
             Threads.requireBackground("Painting the stage on the CPU")
-            return NativeBridge.coreTestPaint(handle(), width, height)
+            val deadline = System.nanoTime() + timeoutMillis * 1_000_000
+            while (true) {
+                try {
+                    return NativeBridge.coreTestPaint(handle(), width, height)
+                } catch (waiting: StykException) {
+                    // The frame the stage asked for is still being built: asked again shortly.
+                    if (waiting.message != "the stage has no frame yet" || System.nanoTime() > deadline) throw waiting
+                    Thread.sleep(5)
+                }
+            }
         }
     }
 
@@ -292,6 +356,7 @@ class StykCore private constructor(
     override fun close() {
         val closing = synchronized(this) { handle.also { handle = 0L } }
         if (closing == 0L) return
+        focus?.close()
         stage.close()
         NativeBridge.coreClose(closing)
     }
@@ -309,12 +374,28 @@ class StykCore private constructor(
         @JvmOverloads
         fun start(config: Config, listener: Listener? = null): StykCore {
             Threads.requireBackground("Starting the core")
-            val native = listener?.let { NativeCoreListener(it) }
-            val handle = NativeBridge.coreStart(config.dataDir.path, config.platform.code, config.backends.map { it.code }.toIntArray(), config.language, native)
-            return StykCore(handle, config.platform)
+            val context = config.context
+            context?.let { NativeBridge.platformConfigure(it.resources.configuration.densityDpi, it.resources.configuration.locales.let { l -> if (l.isEmpty) "" else l[0].toLanguageTag() }) }
+            val native = NativeCoreListener(listener)
+            val documents = context?.let { ContentBridge(it.contentResolver) }
+            val handle = NativeBridge.coreStart(config.dataDir.path, config.platform.code, config.backends.map { it.code }.toIntArray(), config.language, native, documents)
+            val core = StykCore(handle, config.platform)
+            native.core = core
+            if (context != null) {
+                // Another app taking the sound, or headphones pulled out, pauses playback (the core's play toggles it).
+                core.focus = AudioFocus(context, object : AudioFocus.Listener {
+                    override fun onFocusLost(transient: Boolean) = core.pause()
+
+                    override fun onBecomingNoisy() = core.pause()
+                })
+            }
+            return core
         }
     }
 }
+
+/** The workspaces (the band's Animate, Draw and Build). */
+enum class Workspace(internal val code: Int) { ANIMATE(0), DRAW(1), BUILD(2) }
 
 /** A pointer's phase, as [StykCore.pointer] sends it. */
 enum class PointerPhase(internal val code: Int) { DOWN(0), MOVE(1), UP(2), CANCEL(3) }

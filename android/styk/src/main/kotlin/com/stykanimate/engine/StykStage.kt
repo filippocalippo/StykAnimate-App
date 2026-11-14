@@ -113,6 +113,12 @@ class StykStage internal constructor(
     /** Panics on the render thread (tests of what a panic does). */
     fun failForTest() = NativeBridge.stageTestPanic(handle())
 
+    /**
+     * Makes [backend] fail to open from now on, as a driver that refuses it would (tests of falling through to the next
+     * backend). Called before the surface is handed over, the stage's first open meets it.
+     */
+    fun refuseBackendForTest(backend: Backend) = NativeBridge.stageTestRefuse(handle(), backend.code)
+
     /** Stops the render thread, which releases the device, the surface and the window; does not wait for it. */
     override fun close() {
         val closing = synchronized(this) { handle.also { handle = 0L } }

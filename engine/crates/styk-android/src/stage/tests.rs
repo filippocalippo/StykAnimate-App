@@ -18,11 +18,9 @@ mod gpu;
 
 const WAIT: Duration = Duration::from_secs(60);
 
-/// The tests count windows, surfaces and devices of the whole process: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
-
+/// The tests count windows, surfaces and devices of the whole process: one at a time (with the core's tests).
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    super::test_serial()
 }
 
 type Posted = Arc<Mutex<Option<(Vec<u8>, [u32; 2])>>>;
@@ -196,6 +194,29 @@ fn a_backend_that_cannot_open_is_refused_and_the_next_one_draws() {
     let events = events.lock().unwrap().clone();
     assert!(events.iter().any(|(kind, message)| *kind == 2 && message.starts_with("Vulkan")), "{events:?}");
     assert!(events.iter().any(|(kind, message)| *kind == 1 && message.starts_with("Cpu")), "{events:?}");
+    assert!(stage.close(WAIT));
+}
+
+/// The app's order (Vulkan, then GLES, then the CPU) when Vulkan fails to start: reported, never tried again, and the next
+/// backend draws the frame right, with no crash.
+#[test]
+fn a_vulkan_that_fails_to_start_falls_through_to_the_next_backend() {
+    let _serial = serial();
+    let (stage, shown) = stage(&Backend::AUTO);
+    let events: Arc<Mutex<Vec<(i32, String)>>> = Arc::default();
+    let kept = events.clone();
+    stage.set_listener(Some(Arc::new(move |event: &Event| kept.lock().unwrap().push(event.to_record()))));
+    stage.refuse_for_test(Backend::Vulkan).unwrap();
+    let (window, posted) = memory_window();
+    stage.attach(window, [96, 54]).unwrap();
+    let document = fixture("engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", "json");
+    stage.update(move |painter| painter.show(document, 0)).unwrap();
+    let status = stage.wait(WAIT, |status| status.presented > 0 && shown.lock().unwrap().is_some());
+    let next = if adapter_for(Backend::Gles).is_ok() { Backend::Gles } else { Backend::Cpu };
+    assert_eq!((status.backend, status.failure.is_none()), (Some(next), true), "{status:?}");
+    check_picture(&posted, &shown);
+    let events = events.lock().unwrap().clone();
+    assert!(events.iter().any(|(kind, message)| *kind == 2 && message.starts_with("Vulkan")), "{events:?}");
     assert!(stage.close(WAIT));
 }
 

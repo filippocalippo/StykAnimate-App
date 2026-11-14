@@ -35,9 +35,11 @@ class StageView : WireView() {
     val canvasHeight: Int get() = i32(20)
     /** The picture on the stage answers the newest demand. */
     val ready: Boolean get() = bool(24)
+    /** 0 Animate, 1 Draw, 2 Build. */
+    val workspace: Int get() = u8(25)
 
     companion object {
-        const val SIZE = 25
+        const val SIZE = 26
     }
 }
 
@@ -51,17 +53,19 @@ data class Stage(
     val canvasHeight: Int,
     /** The picture on the stage answers the newest demand. */
     val ready: Boolean,
+    /** 0 Animate, 1 Draw, 2 Build. */
+    val workspace: Int,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u64,f64,u32,u32,bool"
+        const val KINDS = "u64,f64,u32,u32,bool,u8"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Stage(0L, 0.0, 0, 0, false)
+        val EMPTY = Stage(0L, 0.0, 0, 0, false, 0)
 
         /** The value of the record [view] points at. */
         fun of(view: StageView): Stage {
-            return Stage(view.document, view.zoom, view.canvasWidth, view.canvasHeight, view.ready)
+            return Stage(view.document, view.zoom, view.canvasWidth, view.canvasHeight, view.ready, view.workspace)
         }
 
         /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */

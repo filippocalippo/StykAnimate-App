@@ -219,16 +219,33 @@ event's samples, nothing else.
 ### The lifecycle
 
 `onStart` → `core.foreground()`, `onStop` → `core.background()` (unsaved work gets its recovery copy now), `onTrimMemory(level)`
-→ `core.trimMemory(level)`. The surface needs nothing more than `core.surfaceCallback`: handed over, the stage draws on it and
-the core hears the surface is ready; destroyed, the stage lets go of it before `surfaceDestroyed` returns and the core hears
-it is lost. A lost graphics device is made again by the stage, and the core's stage paints again on the new one.
+→ `core.trimMemory(level)`, `onConfigurationChanged` → `core.configurationChanged(configuration)` (the display's density and
+the person's language for the text tool's fonts). The surface needs nothing more than `core.surfaceCallback`: handed over,
+the stage draws on it and the core hears the surface is ready; destroyed, the stage lets go of it before `surfaceDestroyed`
+returns and the core hears it is lost. A lost graphics device is made again by the stage, and the core's stage paints again
+on the new one. The shell's `CoreActivity` is wired exactly so, and is the pattern.
+
+**What the core does with the app's `Context`** (`Config.context`, on the device): the documents the person picks through the
+system's pickers are read and written through it (`ContentBridge`, registered once: a `content://` address given to `open` or
+to `answerDialog` then works, permissions kept across restarts as `docs/native/documents.md` says); playback holds the audio
+focus while it plays, and another app taking the sound or headphones pulled out pause it (`AudioFocus`); the display's
+density and language reach the fonts at start.
+
+**Backends.** The stage tries Vulkan, then GLES, then the CPU. A device whose Vulkan fails to start (a driver that refuses
+it) is reported (`StageEvent.Refused`) and the next backend draws, with no crash: `SurfaceTest` forces the refusal on a
+phone (`aVulkanThatFailsToStartFallsThroughToTheNextBackend`) and the stage's Rust tests on a computer.
+
+**Workspaces.** `setWorkspace(Workspace.DRAW)` (Animate, Draw, Build); the `stage` facts say which is on.
 
 ### Texts and icons
 
 `StykText.get(key, locale, args)` gives a text of the core's catalogue (the desktop's keys and translations, its plural rules
 and number formatting), from any thread, in microseconds. A text the interface needs that the catalogue lacks is added to the
 catalogue (`docs/LOCALIZATION.md`), never written in Kotlin. `StykIcons.drawable(name)` gives the design system's glyph by the
-name a command's `icon` carries, as an Android vector drawable generated from `styk-design`'s icon table.
+name or alias a command's `icon` carries: `cargo xtask android generate` writes every glyph of `styk-design`'s icon table as
+an Android vector drawable (`res/drawable/styk_icon_<name>.xml`, black on a 24-unit grid: tint it) and `generated/Icons.kt`
+maps names and aliases to them, so the phone draws the desktop's glyphs (Compose: `painterResource(StykIcons.drawable(id))`).
+A vector drawable has no dashes: the five dashed glyphs are drawn solid.
 
 ### Tests on a computer
 
@@ -237,8 +254,10 @@ module's JVM tests, with no device and no emulator. In them the core runs for re
 Platform.TEST, listOf(Backend.CPU)))` starts it on in-memory files, settings, palettes and recovery, without sound, with a
 clock that moves only when a test says so (`testing.advanceClock(ms)`), so the same messages give the same facts on every run.
 A test opens a repository fixture by its path (read from disk into the core's memory; nothing is written to disk), sends
-messages and touch input, waits with `testing.awaitFacts { … }`, and reads the stage's picture as ARGB words with
-`testing.paint(width, height)` for a screenshot test. Closing a core ends its thread, so Gradle's test worker exits.
+messages and touch input, gives the stage a phone's surface in memory with `testing.attach(width, height, density)` (its view,
+picking and drags then work), waits with `testing.awaitFacts { … }`, and reads the stage's picture as ARGB words with
+`testing.paint(width, height)` for a screenshot test: the core's frame drawn on the CPU (`styk_core::stage::CpuPictures`, the
+same view as the GPU painter's), over the pasteboard. Closing a core ends its thread, so Gradle's test worker exits.
 `android/styk/src/test/kotlin/com/stykanimate/engine/CoreTest.kt` is the pattern.
 
 ### Adding to the API
@@ -387,7 +406,7 @@ and `ANDROID_SERIAL` set; packaging the library needs the engine library for bot
 ## What CI runs
 
 `.github/workflows/android.yml`, for changes under `android/`, `engine/`, the script, the toolchain file or itself, on Ubuntu:
-the pinned toolchain with both Android targets, the pinned NDK (cached), `cargo test -p styk-android` (with
+the pinned toolchain with both Android targets, the pinned NDK (cached), `cargo xtask android check` (the generated Kotlin side and icons are current: a schema changed without `cargo xtask android generate` fails here), `cargo test -p styk-android` (with
 `STYK_ALLOW_NO_GPU=1`), the library for both ABIs with its 16 KB check, the debug library, the test host, the instrumented
 tests' package and the JVM tests, which call the binding built for the runner (so a Kotlin declaration that drifts from the Rust
 table fails CI); it uploads the two packages and the library, and writes their sizes to the run's summary.
@@ -448,11 +467,19 @@ touch one it could not put back; the gallery test saves into Pictures under a na
 
 ## What is left
 
-- The instrumented tests have been compiled but not yet run: the computer this was built on has hardware virtualization off in
-  its firmware, so no emulator starts there. Their first run on a device or an emulator is the next step.
-- On a real phone, before anyone calls the stage fast or correct: Vulkan and GLES on Adreno, Mali and PowerVR drivers (tile-based
-  GPUs, their MSAA and float-texture limits, the GLES fallback on devices whose Vulkan is 1.0 only); the swapchain's
-  pre-rotation in landscape (wgpu presents unrotated and the compositor turns the picture, which costs a pass); frame pacing and
-  thermal throttling; engine threads on big and little cores; picture budgets on 3 and 4 GiB devices; a device booted with 16 KB
-  pages loading the library; `onTrimMemory` and the process being killed in the background.
+- **Engine findings from the phone, not the binding's** (scheduled separately): `project-images.styk` on a letterboxed portrait
+  surface, where `styk-render` draws a strip of the background picture that `styk-raster` does not (an ignored test in
+  `stage/tests.rs` reproduces it on a desktop GPU); and Mali's GLES drawing none of `mesh-instances.json`'s 3D faces
+  (Vulkan on the same GPU does). `SurfaceTest` lists both as known gaps and fails when either starts to pass.
+- **Not bound yet:** editing a Properties row (`EditProperty` answers "not wired yet"), registry commands that take a text, the
+  modifier dock's state as facts (which buttons the core offers and which are latched), whether there is anything to undo
+  (the core does not track it), the clipboard and the export destination as core services (`Services` has no field for
+  them yet: the Kotlin halves exist, `SystemClipboard`, `ExportShare`, `Gallery`, `ExportService`), and the export
+  service started from the core's export job.
+- **The registry is the one heavy section** (about 36 KB): it crosses whole when any command's state changes. Splitting the
+  labels, which change only with the language, from the states would cut that to about 1 KB if the phone shows it matters.
+- On a real phone, before anyone calls the stage fast or correct: Vulkan and GLES on Adreno and PowerVR drivers as well as Mali;
+  the swapchain's pre-rotation in landscape; frame pacing and thermal throttling; engine threads on big and little cores;
+  picture budgets on 3 and 4 GiB devices; a device booted with 16 KB pages loading the library; the process being killed in
+  the background with unsaved work.
 - One library crate holding the D13 comparison for every caller.

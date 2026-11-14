@@ -38,6 +38,17 @@ pub fn generate(root: &Path) -> Result<(), String> {
         println!("removed {FOLDER}/{stale}");
     }
     println!("wrote {} files into {FOLDER}", files.len());
+    // The design system's icons as drawables.
+    let drawables = crate::android_icons::drawables()?;
+    let res = root.join(crate::android_icons::FOLDER);
+    std::fs::create_dir_all(&res).map_err(|e| format!("{}: {e}", res.display()))?;
+    for (name, text) in &drawables {
+        std::fs::write(res.join(name), text).map_err(|e| format!("{name}: {e}"))?;
+    }
+    for stale in crate::android_icons::leftovers(root, &drawables) {
+        std::fs::remove_file(&stale).map_err(|e| format!("{}: {e}", stale.display()))?;
+    }
+    println!("wrote {} icons into {}", drawables.len(), crate::android_icons::FOLDER);
     Ok(())
 }
 
@@ -55,6 +66,18 @@ pub fn check(root: &Path) -> Result<(), String> {
     }
     for stale in leftovers(&folder, &files) {
         problems.push(format!("{stale} belongs to no part of the schema"));
+    }
+    let drawables = crate::android_icons::drawables()?;
+    let res = root.join(crate::android_icons::FOLDER);
+    for (name, text) in &drawables {
+        match std::fs::read_to_string(res.join(name)).map(|found| found.replace("\r\n", "\n")) {
+            Ok(found) if found == *text => {}
+            Ok(_) => problems.push(format!("the icon {name} is stale")),
+            Err(_) => problems.push(format!("the icon {name} is missing")),
+        }
+    }
+    for stale in crate::android_icons::leftovers(root, &drawables) {
+        problems.push(format!("{} is no glyph's", stale.display()));
     }
     if problems.is_empty() {
         Ok(())
@@ -76,7 +99,7 @@ fn leftovers(folder: &Path, files: &[(String, String)]) -> Vec<String> {
 
 /// Every generated file: its name in the folder and its text.
 pub fn files() -> Vec<(String, String)> {
-    let mut out = vec![("Wire.kt".to_string(), wire())];
+    let mut out = vec![("Wire.kt".to_string(), wire()), ("Icons.kt".to_string(), crate::android_icons::kotlin())];
     for part in schema::PARTS {
         out.push((format!("{}Wire.kt", pascal(part.name)), part_file(part)));
     }

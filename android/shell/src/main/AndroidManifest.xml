@@ -15,5 +15,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- The application core's test host (CoreDeviceTest): the tests start the core and hand it over. -->
+        <activity
+            android:name=".CoreActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|locale|layoutDirection"
+            android:exported="false" />
     </application>
 </manifest>

@@ -28,17 +28,31 @@ object StykText {
  * The design system's icons (docs/ANDROID.md, "Texts and icons"): the desktop's glyphs, by the same names and aliases the
  * facts carry (`CommandState.icon`), as Android vector drawables that `cargo xtask android generate` writes from
  * `styk-design`'s icon table into this library's resources (`res/drawable/styk_icon_<name>.xml`), so the app draws the same
- * glyphs as the desktop. Each is drawn in black on a 24-unit grid: tint it.
+ * glyphs as the desktop. Each is drawn in black on a 24-unit grid: tint it. A vector drawable has no dashes: the five dashed
+ * glyphs (the Build tools' joint and split marks, the selection outlines, the tween) are drawn solid.
  */
 object StykIcons {
     /** The drawable resource of [name] (a glyph's name or alias); an unknown name gives the `file` glyph, as on the desktop. */
     @JvmStatic
-    fun drawable(name: String): Int = throw StykException("not wired yet: the design system's icons as drawables (StykIcons.drawable($name))")
+    fun drawable(name: String): Int = com.stykanimate.engine.generated.Icons.drawable(name)
+
+    /** Every glyph's name. */
+    @JvmStatic
+    val names: List<String> get() = com.stykanimate.engine.generated.Icons.NAMES
 }
 
 /** The listener the library calls on the core's thread (`onFacts`, `onStageEvent`), passed on to the app's. */
-internal class NativeCoreListener(private val listener: StykCore.Listener) : StageListener {
-    fun onFacts(serial: Long) = listener.onFacts(serial)
+internal class NativeCoreListener(private val listener: StykCore.Listener?) : StageListener {
+    /** Set once the core exists: a publish before it is the app's listener's alone. */
+    @Volatile
+    var core: StykCore? = null
 
-    override fun onStageEvent(kind: Int, message: String) = listener.onStageEvent(StageEvent.fromNative(kind, message))
+    fun onFacts(serial: Long) {
+        val core = core
+        if (core != null) core.published(serial, listener) else listener?.onFacts(serial)
+    }
+
+    override fun onStageEvent(kind: Int, message: String) {
+        listener?.onStageEvent(StageEvent.fromNative(kind, message))
+    }
 }
