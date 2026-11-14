@@ -28,6 +28,8 @@ pub(crate) struct Inputs<'a> {
     pub shown: &'a super::Shown,
     /// Whether the session holds a copied camera pose.
     pub can_paste: bool,
+    /// Build is open: a part shows its Rig sections (`rigSections`).
+    pub building: bool,
 }
 
 /// A selected figure as the facts lane's evaluation drew it for exactly this state, its style overlay resolved there
@@ -1157,6 +1159,12 @@ fn joint_context(document: &Document, records: &Value, figure: &Figure, object: 
         sections.push(second);
     }
     sections.push(section("figure", Some(msg("inspectorView.figure")), vec![grid(vec![layer_select(document, records, true)])]));
+    // Build: the part's rig, last (`rigSections`), open while the part has one; a connector's Slider has none. Its rows are
+    // Build's facts (`builder::rig::Panel`), which the slot stands for.
+    if inputs.building && !slider {
+        let title = segment.rig.as_ref().map_or("rigControls.rig", |rig| if rig.weighted.is_some() { "rigControls.weightedJoint" } else if rig.path.is_some() { "rigControls.angleDrivenPath" } else { "rigControls.rig" });
+        sections.push(section("rig", Some(msg(title)), vec![Row::Slot(Slot::Rig)]).titled(segment.rig.is_some()));
+    }
     Inspector {
         kind: Kind::Joint,
         target: Target { kind_label: Label::key("inspectorView.joint"), name: title, glyph: Some(if part.is_some() { "link" } else { "nodes" }), rename: None, selection: "joint" },

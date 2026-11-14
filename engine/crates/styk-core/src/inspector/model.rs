@@ -406,6 +406,8 @@ pub enum Slot {
     Spatial,
     DrawTools,
     BuilderSurface,
+    /// Build's Rig sections for the selected part: the Build facts' rig panel (builder::rig::Panel) fills it.
+    Rig,
 }
 
 #[derive(Clone, Debug, PartialEq)]

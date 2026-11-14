@@ -258,3 +258,19 @@ fn connector_guides_join_its_anchors_through_its_sliding_joint() {
     assert!(panel.sections[1].hidden, "a connector has no attachment");
     assert!(matches!(&panel.sections[0].rows[0], rig::Row::Group { rows, .. } if rows.len() == 2), "its anchors A and B, each picked on the canvas");
 }
+
+#[test]
+fn build_s_properties_carry_the_rig_slot_for_a_part() {
+    use crate::inspector::model::{Row, Slot};
+    let mut core = crate::testing::core_with_document(STARTUP, "Test.styk", Arc::new(crate::export::jobs::tests::Threads)).unwrap();
+    crate::testing::call(&mut core, "select", "[1,2]").unwrap();
+    crate::testing::settle_facts(&mut core).unwrap();
+    let rig = |core: &crate::app::Core| core.inspector().model().and_then(|model| model.sections.iter().find(|section| section.id == "rig").cloned());
+    assert!(rig(&core).is_none(), "Animate's joint has no Rig section");
+    core.dispatch(crate::commands::Command::Build(Event::Enter));
+    core.refresh();
+    crate::testing::settle_facts(&mut core).unwrap();
+    let section = rig(&core).expect("in Build a part shows its rig");
+    assert_eq!(section.rows, [Row::Slot(Slot::Rig)], "Build's facts fill it");
+    assert!(core.builder.model().rig.is_some());
+}

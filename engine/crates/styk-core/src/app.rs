@@ -709,6 +709,7 @@ impl Core {
         let cx = library_cx!(self);
         self.library.refresh(&cx, selection, seeking);
         let source = self.documents.active().and_then(|document| self.sources.get(&document.id())).cloned();
+        self.inspector.set_building(self.builder.active());
         self.inspector.refresh(&mut self.documents, &self.view, self.facts.as_mut(), source.clone(), &mut self.session);
         // Build follows the document: a replaced one ends the session, a create session adopts its first figure. Its aids
         // that are settings follow Settings.
