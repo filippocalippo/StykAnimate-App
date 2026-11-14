@@ -1,6 +1,7 @@
 //! Settings owns preferences; documents never contain them. Controls and transport use this same owner.
 //! The schema and mutation path are independent of the engine and toolkit.
 pub mod frontend;
+pub mod page;
 pub mod persistence;
 use styk_doc::{Obj, Value};
 
@@ -78,6 +79,8 @@ settings! {
     CanvasGrid => ("canvasGrid", "values"), CanvasGuideVertical => ("canvasGuideVertical", "values"), CanvasGuideHorizontal => ("canvasGuideHorizontal", "values"),
     CanvasGuidesLocked => ("canvasGuidesLocked", "values"), CanvasGridSpacing => ("canvasGridSpacing", "values"), CanvasGridOpacity => ("canvasGridOpacity", "values"),
     CanvasGuideX => ("canvasGuideX", "values"), CanvasGuideY => ("canvasGuideY", "values"),
+    UiScaleMode => ("uiScaleMode", "values"), RecentCommands => ("recentCommands", "values"),
+    HomeSort => ("homeSort", "view"), HomeLayout => ("homeLayout", "view"),
     // Front-end preferences (`frontend::KEYS`, in the same order).
     Hand => ("hand", "frontend"), Bar => ("bar", "frontend"), QuickFigure => ("quickFigure", "frontend"), QuickJoint => ("quickJoint", "frontend"),
     QuickSeveral => ("quickSeveral", "frontend"), GestureMultiTap => ("gestureMultiTap", "frontend"), GestureDoubleTapFit => ("gestureDoubleTapFit", "frontend"),
@@ -418,7 +421,13 @@ pub fn schema(id: SettingId) -> Schema {
         TimelineMode | LoopPlayback | FitViewOnPlayback | ReplaceKeyframesOnDrop | PlaybackQuality | AutoKey => Schema::Owned,
         Locale => Schema::Language,
         Theme => Schema::Choice(&["system", "light", "dark"], "system"),
-        UiScale => Schema::Number { min: 75.0, max: 150.0, step: 5.0, default: 100.0 },
+        // Today's `UI_SCALE` (src/ui-scale.mjs): 75 to 200 %, Automatic until the slider moves.
+        UiScale => Schema::Number { min: 75.0, max: 200.0, step: 5.0, default: 100.0 },
+        UiScaleMode => Schema::Choice(&["auto", "manual"], "auto"),
+        RecentCommands => Schema::Words { max: crate::palette::MAX_RECENT, default: &[] },
+        // Home's order and layout, today's `homeSort` and `homeLayout` (kept with the view's memory).
+        HomeSort => Schema::Choice(&["recent", "name", "modified"], "recent"),
+        HomeLayout => Schema::Choice(&["grid", "list"], "grid"),
         ShowHomeOnStartup => Schema::Switch(true),
         TouchInterface => Schema::Choice(&["auto", "on", "off"], "auto"),
         FingerDraw => Schema::Choice(&["auto", "always", "never"], "auto"),
@@ -436,7 +445,7 @@ pub fn schema(id: SettingId) -> Schema {
         CanvasGuideY => Schema::Number { min: 0.0, max: 1.0, step: 0.0001, default: 0.75 },
         HandleSize => Schema::Number { min: 3.0, max: 10.0, step: 1.0, default: 5.0 },
         BuilderCanvasColor => Schema::Color("#ffffff"),
-        AutosaveSeconds => Schema::Number { min: 0.0, max: 600.0, step: 0.5, default: 2.5 },
+        AutosaveSeconds => Schema::Number { min: 0.0, max: 300.0, step: 0.5, default: 2.5 },
         id => match frontend::key(id.key()).map(|key| key.kind) {
             Some(frontend::Kind::Switch(on)) => Schema::Switch(on),
             Some(frontend::Kind::Choice(words, default)) => Schema::Choice(words, default),

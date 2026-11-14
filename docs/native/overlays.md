@@ -96,3 +96,14 @@ rasterisation; the limits are in `screens/limits.toml`.
 **Not drawn, on purpose.** The stage header's `head` and `drop` message slots, the stepper's typeable value (it shows the value), and
 the split button's hover shared across its halves while a pointer moves over it (the screen holds it with a flag; the live halves
 each take their own). The entry fade is the page's colour over the box (iced has no group opacity), so the shadow is not faded.
+
+## Notices that expire, and the generic ask (2026-11-14)
+
+- `Core::show_notice` applies today's toast policy (`error_policy::classify`): a command's routine failure expires after
+  8 s and can be dismissed, a warning after 6 s; a failure that must stay (an open or a save refused) is the host's own
+  message, shown until dismissed.
+- `overlay::dialog` is the generic prompt, confirm and choose model: an owner opens an `Ask` for a `Purpose` with its words
+  in the interface's language, and `dialog::check` accepts an answer (what to do) or refuses it with the owner's message,
+  shown under the field while the sheet stays. Home's folders use it first (New folder, Rename folder, Delete folder, the
+  project list's own rules and messages); the binding's `home` part carries it (`askFolder`, `facts.home.ask`,
+  `answerAsk`). Work in progress with its progress and Cancel is the binding's `jobs` section, not a message of its own.

@@ -69,3 +69,19 @@ the others. Kotlin reads and writes them through the binding's `settings` part (
 `cargo xtask android generate` writes from the same table (`generated/Preferences.kt`; `docs/ANDROID.md`, "Settings and
 the front-end preferences"). A setting crosses in a text form (`settings::text`, `settings::parse`): `true`/`false`, a
 word, a number, `#rrggbb`, a language, or a list's ids joined by commas.
+
+## The Settings page, the palette and Home (2026-11-14)
+
+- **The page** is one declarative table (`settings/page.rs`, `SECTIONS`): today's Interface, Canvas and Animation tabs
+  (`src/settings.mjs`, `tabHTML`), row by row with today's catalogue keys, and Gestures; each row names its setting, label,
+  hint, control and the devices it shows on (the wheel's rows and the touch interface's own switch are a desktop's; the
+  phone's rows and Gestures the touch interface's). `page::section` gives a section's rows in the interface's language with
+  their values and options, `page::search` the rows a query finds (the palette reads it too). Left out: Shortcuts (custom
+  key bindings), Feedback and Privacy, the panel-layout reset. The interface scale goes to 200 % with an Automatic mode
+  (`uiScaleMode`), as today; the recovery interval stops at 300 s, as today.
+- **Recent commands** (`recentCommands`, at most 8) and **Home's order and layout** (`homeSort`, `homeLayout`, kept with the
+  view's memory) are settings of this owner too.
+- **Languages**: `i18n::resolve_locale` takes what Android reports (`LocaleList.toLanguageTags()`) and picks the first tag a
+  pack serves, as today's `supportedLocale`: the exact pack, its base name, an explicit alias (`i18n::ALIASES`, today's
+  index), then only the same script's pack or the bare language's; `pt-PT`, `zh-Hant` and `nn` fall back to English. Android's
+  legacy codes (`in`, `iw`, `ji`) are read as `Intl` reads them.

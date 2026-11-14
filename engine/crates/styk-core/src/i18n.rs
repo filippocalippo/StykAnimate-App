@@ -281,6 +281,15 @@ impl Presentation {
         Some(decimal)
     }
 
+    /// A number with exactly `digits` fraction digits, as `Intl.NumberFormat(locale, {minimumFractionDigits: digits,
+    /// maximumFractionDigits: digits}).format(value)` writes it ("2.5", "2.0" for one digit).
+    pub fn number_fixed(&self, value: f64, digits: i16) -> String {
+        let Ok(mut decimal) = fixed_decimal::FixedDecimal::try_from_f64(value, fixed_decimal::FloatPrecision::Floating) else { return String::new() };
+        decimal.half_expand(-digits);
+        decimal.pad_end(-digits);
+        self.decimal.format(&decimal).to_string()
+    }
+
     /// A number as `Intl.NumberFormat(locale).format(value)` writes it.
     pub fn number(&self, value: f64) -> String {
         match Presentation::decimal(value) {
@@ -388,9 +397,105 @@ pub fn format_number(value: f64) -> String {
     Presentation::english().number(value)
 }
 
+/// The explicit aliases of today's language index (`aliases` in `src/locales/locale-index.mjs`): a region or a bare language
+/// a pack serves on purpose. Nothing else crosses a region or a script.
+pub const ALIASES: &[(&str, &str)] = &[
+    ("es-AR", "es-419"), ("es-BO", "es-419"), ("es-CL", "es-419"), ("es-CO", "es-419"), ("es-CR", "es-419"), ("es-CU", "es-419"), ("es-DO", "es-419"),
+    ("es-EC", "es-419"), ("es-GT", "es-419"), ("es-HN", "es-419"), ("es-MX", "es-419"), ("es-NI", "es-419"), ("es-PA", "es-419"), ("es-PE", "es-419"),
+    ("es-PR", "es-419"), ("es-PY", "es-419"), ("es-SV", "es-419"), ("es-US", "es-419"), ("es-UY", "es-419"), ("es-VE", "es-419"),
+    ("no", "nb"), ("no-NO", "nb"), ("pt", "pt-BR"), ("zh", "zh-Hans"), ("zh-CN", "zh-Hans"), ("zh-SG", "zh-Hans"),
+];
+
+/// A BCP-47 tag's language, script and region in canonical case (`pt-pt` is `pt-PT`, `zh-hant-tw` is `zh-Hant-TW`), with
+/// the legacy codes Android still reports replaced as `Intl.getCanonicalLocales` does (`in` is `id`, `iw` is `he`, `ji`
+/// is `yi`); variants and extensions dropped. `None` for what is not a tag (`_` separators are taken as `-`).
+fn base_name(tag: &str) -> Option<(String, Option<String>, Option<String>)> {
+    let mut parts = tag.trim().split(['-', '_']).filter(|part| !part.is_empty());
+    let language = parts.next()?.to_ascii_lowercase();
+    if !(2..=8).contains(&language.len()) || !language.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let language = match language.as_str() {
+        "in" => "id".to_string(),
+        "iw" => "he".to_string(),
+        "ji" => "yi".to_string(),
+        _ => language,
+    };
+    let (mut script, mut region) = (None, None);
+    for part in parts {
+        if part.len() == 1 {
+            break; // an extension (`-u-…`, `-x-…`): the rest is not the base name
+        }
+        if script.is_none() && region.is_none() && part.len() == 4 && part.bytes().all(|b| b.is_ascii_alphabetic()) {
+            let lower = part.to_ascii_lowercase();
+            script = Some(format!("{}{}", lower[..1].to_ascii_uppercase(), &lower[1..]));
+        } else if region.is_none() && ((part.len() == 2 && part.bytes().all(|b| b.is_ascii_alphabetic())) || (part.len() == 3 && part.bytes().all(|b| b.is_ascii_digit()))) {
+            region = Some(part.to_ascii_uppercase());
+        }
+    }
+    Some((language, script, region))
+}
+
+/// The catalogue language for one requested tag, as today's `supportedLocale`: the exact pack, its base name, an explicit
+/// alias, then for a script request only that script's pack, otherwise the bare language's pack. `None` when no pack serves
+/// it (`pt-PT`, `zh-Hant`, `nn` do not become Brazilian Portuguese, Simplified Chinese or Bokmål).
+pub fn supported_locale(tag: &str) -> Option<&'static str> {
+    let ids = locales();
+    let known = |id: &str| ids.iter().map(|(locale, _)| *locale).find(|locale| *locale == id);
+    let (language, script, region) = base_name(tag)?;
+    let mut base = language.clone();
+    if let Some(script) = &script {
+        base = format!("{base}-{script}");
+    }
+    if let Some(region) = &region {
+        base = format!("{base}-{region}");
+    }
+    if let Some(id) = known(&base) {
+        return Some(id);
+    }
+    if let Some((_, id)) = ALIASES.iter().find(|(alias, _)| *alias == base) {
+        return known(id);
+    }
+    match script {
+        Some(script) => known(&format!("{language}-{script}")),
+        None => known(&language),
+    }
+}
+
+/// The interface's language for what the system reports (Android's `LocaleList.toLanguageTags()`, comma-separated, most
+/// preferred first): the first tag a pack serves, or English.
+pub fn resolve_locale(tags: &str) -> &'static str {
+    tags.split(',').find_map(supported_locale).unwrap_or("en")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Today's `supportedLocale` cases (tests/native-locales.test.mjs and docs/LOCALIZATION.md).
+    #[test]
+    fn what_android_reports_resolves_by_pack_alias_script_and_language_never_across_them() {
+        assert_eq!(supported_locale("it"), Some("it"));
+        assert_eq!(supported_locale("it-IT"), Some("it"), "a language pack serves its regions");
+        assert_eq!(supported_locale("pt-br"), Some("pt-BR"), "case is canonical");
+        assert_eq!(supported_locale("pt"), Some("pt-BR"), "an explicit alias");
+        assert_eq!(supported_locale("pt-PT"), None, "a regional pack needs an alias");
+        assert_eq!(supported_locale("es-MX"), Some("es-419"));
+        assert_eq!(supported_locale("es-ES"), Some("es"));
+        assert_eq!(supported_locale("zh-CN"), Some("zh-Hans"));
+        assert_eq!(supported_locale("zh-Hans-CN"), Some("zh-Hans"));
+        assert_eq!(supported_locale("zh-TW"), None, "Traditional Chinese never becomes Simplified");
+        assert_eq!(supported_locale("zh-Hant-TW"), None);
+        assert_eq!(supported_locale("nn-NO"), None, "Nynorsk is not Bokmål");
+        assert_eq!(supported_locale("no"), Some("nb"));
+        assert_eq!(supported_locale("in-ID"), Some("id"), "Android's legacy code for Indonesian");
+        assert_eq!(supported_locale("iw-IL"), Some("he"));
+        assert_eq!(supported_locale("de-DE-u-ca-gregory"), Some("de"), "extensions are not the base name");
+        assert_eq!(supported_locale("not a tag"), None);
+        assert_eq!(resolve_locale("pt-PT,fr-FR,en-US"), "fr", "the first tag a pack serves");
+        assert_eq!(resolve_locale("pt-PT,zh-TW"), "en");
+        assert_eq!(resolve_locale(""), "en");
+    }
 
     #[test]
     fn messages_read_today_s_english_catalogue() {
