@@ -240,3 +240,25 @@ memory is spent on them (with a counting allocator), and, when
 `sticknodes-project-lab` corpus), that each of them imports; without it that test
 says so and skips. The recorded text figures stand in for the text compiler,
 whose own tests are the core's.
+
+### The switch (14 November 2026)
+
+The app replaced the JavaScript decoder with this one once the two gave the same
+results. Through the switched importer (the codec module and the app's own text
+compiler) all 72 recorded files still give the recorded results, and a 3000-frame
+project built from the synthetic one gives main's document byte for byte. In the
+desktop app that project opened in 10.9 s before and in 3.3 s after (median of
+three fresh launches each, on one machine). The codec module grew by 337 KB
+(about 115 KB compressed); it is loaded by the import worker when a file is
+imported, not when the app starts.
+
+Pictures are the same bytes as before: Chrome's and Electron's
+`CompressionStream`, which the JavaScript importer used, write what Node writes
+for every size tested (`styk-zlib`'s `tests/chromium.rs`), and the browser test
+`tests/sticknodes-import.browser.mjs` and the desktop smoke
+`npm run test:native-formats` check each imported picture against the browser's
+own compressor and against the file's pixels. The pictures carry no colour profile
+and their alpha is not premultiplied, so no browser decoding enters the import.
+`tests/sticknodes-import.test.mjs` cancels an import of the 3000-frame project
+halfway on a thread of its own and checks that it stops within tens of
+milliseconds and gives no document.
