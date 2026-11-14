@@ -262,7 +262,7 @@ fn a_bone_seen_end_on_keeps_a_handle_that_does_not_jump() {
     assert!((reach - boxes::LEVER * full).abs() < 1e-4, "the head points at the viewer: its handle is a lever ({reach})");
     let rest = placed(&prepared.doc, object, HEAD).rest;
     assert_eq!(rest.length, 0.0);
-    assert!(rest.angle.is_finite() && rest.unit[0].hypot(rest.unit[1]) > 0.99);
+    assert!(rest.angle().is_finite() && rest.unit()[0].hypot(rest.unit()[1]) > 0.99);
     // Dragged round, the handle follows the angle a little at a time.
     let mut previous = end;
     for step in 1..=24 {

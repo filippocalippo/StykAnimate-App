@@ -789,7 +789,7 @@ pub fn box_picture<'f>(fig: &'f Figure, it: &Item) -> Option<(&'f crate::boxes::
     let orient = crate::boxes::orientation(&part.rest_matrix, view);
     let k = boxes.unit * it.scale;
     let rest = crate::boxes::rest(part, &orient, k, it.image_text_flags);
-    Some((part, crate::boxes::Picture::new(part, orient, &rest, it.start, it.angle, k, it.image_text_flags)))
+    Some((part, crate::boxes::Picture::new(part, orient, &rest, it.start, [styk_math::cos(it.angle), styk_math::sin(it.angle)], k, it.image_text_flags)))
 }
 
 /// Orders the parts of a box figure (its items among `items`, the figure's segments' items) by the depth of their centres, nearest
@@ -941,7 +941,8 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             let placed = above.place(offset);
             start = [fround(placed[0]), fround(placed[1])];
             let rest = crate::boxes::rest(part, &orient, box_k, obj.image_text_flags);
-            let picture = crate::boxes::Picture::new(part, orient, &rest, start, angle, box_k, obj.image_text_flags);
+            let direction = [styk_math::cos(angle), styk_math::sin(angle)];
+            let picture = crate::boxes::Picture::new(part, orient, &rest, start, direction, box_k, obj.image_text_flags);
             let depth = above_depth + offset[2];
             let centres = part.cubes.iter().filter(|cube| cube.layer == 0);
             let count = centres.clone().count();
@@ -949,7 +950,7 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             boxes[position] = crate::boxes::PartGeometry { view, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth };
             bend = 0.0;
             length = rest.handle;
-            end = [fround(start[0] + rest.handle * styk_math::cos(angle)), fround(start[1] + rest.handle * styk_math::sin(angle))];
+            end = [fround(start[0] + rest.handle * direction[0]), fround(start[1] + rest.handle * direction[1])];
         } else if let Some((h, true)) = rig_handle {
             end = [fround(h[0]), fround(h[1])];
         } else if bend.abs() < 1e-7 && start[0].is_finite() && start[1].is_finite() && angle.is_finite() && length.is_finite() {

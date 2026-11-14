@@ -344,27 +344,42 @@ pub fn orientation(rest: &[[f64; 3]; 3], view: View) -> [[f64; 3]; 3] {
 /// its stored angle minus [`Rest::angle`], and how far its handle is from its start.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rest {
-    /// The angle of the rest direction in the scene (radians, Y down, as every stored angle).
-    pub angle: f64,
-    /// Its unit vector: the cosine and sine of [`Rest::angle`].
-    pub unit: [f64; 2],
+    /// The rest direction in the scene (Y down), not of unit length: the bone as drawn with no swing, or for a bone that has no
+    /// direction there the axis across it.
+    pub direction: [f64; 2],
     /// How long the bone is drawn in the scene (0 for a bone that points at the viewer, or a node).
     pub length: f64,
     /// Where the handle is from the start: [`Rest::length`], but at least [`LEVER`] of the bone's full length in the scene.
     pub handle: f64,
 }
 
+impl Rest {
+    /// The angle of the rest direction (radians, Y down, as every stored angle), by `styk-math`: what a pose's angle is at rest,
+    /// and what a command that changes a view keeps a swing from. Drawing does not need it ([`Rest::unit`]).
+    pub fn angle(&self) -> f64 {
+        styk_math::atan2(self.direction[1], self.direction[0])
+    }
+
+    /// The rest direction as a unit vector (the cosine and sine of [`Rest::angle`]).
+    pub fn unit(&self) -> [f64; 2] {
+        let [x, y] = self.direction;
+        let norm = (x * x + y * y).sqrt();
+        if norm > 0.0 { [x / norm, y / norm] } else { [1.0, 0.0] }
+    }
+}
+
 /// The rest direction of `part` seen with orientation `orient` ([`orientation`]), drawn `k` scene units a texel (the figure's unit
 /// times the pose's scale) and mirrored when `mirror`. A bone whose picture has no direction (it points at the viewer, or it has
 /// no length) takes the direction of the axis of the model most across it (up first, then the character's left, then its front),
-/// so its swing is defined and its handle, a lever of [`LEVER`] its length, can still be dragged round. Angles by `styk-math`.
+/// so its swing is defined and its handle, a lever of [`LEVER`] its length, can still be dragged round. Lengths are square roots
+/// of sums of squares, the same bits on every platform; the angle is `styk-math`'s ([`Rest::angle`]).
 pub fn rest(part: &Part, orient: &[[f64; 3]; 3], k: f64, mirror: bool) -> Rest {
     let flip = if mirror { -k } else { k };
     let project = |v: [f64; 3]| [flip * v[0], -k * v[1]];
     let bone = minus(part.end, part.pivot);
     let full = (bone[0] * bone[0] + bone[1] * bone[1] + bone[2] * bone[2]).sqrt() * k.abs();
     let drawn = project(apply(orient, bone));
-    let length = styk_math::hypot(drawn[0], drawn[1]);
+    let length = (drawn[0] * drawn[0] + drawn[1] * drawn[1]).sqrt();
     let direction = if length > 0.0 && length > full * 1e-9 {
         drawn
     } else {
@@ -372,10 +387,7 @@ pub fn rest(part: &Part, orient: &[[f64; 3]; 3], k: f64, mirror: bool) -> Rest {
         let axis = if across[0] <= across[1] && across[0] <= across[2] { [0.0, 1.0, 0.0] } else if across[1] <= across[2] { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
         project(apply(orient, axis))
     };
-    let angle = styk_math::atan2(direction[1], direction[0]);
-    let norm = styk_math::hypot(direction[0], direction[1]);
-    let unit = if norm > 0.0 { [direction[0] / norm, direction[1] / norm] } else { [1.0, 0.0] };
-    Rest { angle, unit, length, handle: length.max(LEVER * full) }
+    Rest { direction, length, handle: length.max(LEVER * full) }
 }
 
 /// Where a part's points are drawn: a point `p` of the model lands at `start + linear · (orient · (p − pivot)).xy` in the scene
@@ -391,12 +403,13 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// The picture of a part whose orientation is `orient`, its pivot drawn at `start`, its stored angle `angle` (the swing is
-    /// `angle − rest.angle`), `k` scene units a texel, mirrored when `mirror`.
-    pub fn new(part: &Part, orient: [[f64; 3]; 3], rest: &Rest, start: [f64; 2], angle: f64, k: f64, mirror: bool) -> Picture {
-        let (sin, cos) = (styk_math::sin(angle), styk_math::cos(angle));
+    /// The picture of a part whose orientation is `orient`, its pivot drawn at `start`, its stored angle's cosine and sine
+    /// `direction` (`styk-math`'s; the swing is the stored angle less `rest.angle()`), `k` scene units a texel, mirrored when `mirror`.
+    pub fn new(part: &Part, orient: [[f64; 3]; 3], rest: &Rest, start: [f64; 2], direction: [f64; 2], k: f64, mirror: bool) -> Picture {
+        let [cos, sin] = direction;
         // The swing turns the rest direction onto the stored angle's.
-        let (c, s) = (rest.unit[0] * cos + rest.unit[1] * sin, rest.unit[0] * sin - rest.unit[1] * cos);
+        let unit = rest.unit();
+        let (c, s) = (unit[0] * cos + unit[1] * sin, unit[0] * sin - unit[1] * cos);
         let flip = if mirror { -k } else { k };
         Picture { orient, pivot: part.pivot, start, linear: [[c * flip, s * k], [s * flip, -c * k]] }
     }
@@ -449,7 +462,7 @@ pub fn rest_angles(figure: &crate::doc::Figure, pose: Option<&Pose>, scale: f64,
     walk(boxes, &figure.segments, pose, |position, part, _, orient| {
         let index = boxes.order[position] as usize;
         if let Some(slot) = out.get_mut(index) {
-            *slot = rest(part, orient, boxes.unit * scale, mirror).angle;
+            *slot = rest(part, orient, boxes.unit * scale, mirror).angle();
         }
     });
 }
@@ -489,13 +502,25 @@ fn walk_parts<'p>(parts: impl Iterator<Item = Option<(&'p Part, u32, u32)>>, ste
     }
 }
 
-/// The faces of `cube` that point at the viewer seen with orientation `orient`, as a mask of [`Face::bit`]s: the faces whose
-/// outward normal has a depth above 0 (a face seen edge-on has no area and is left out).
+/// A cube's eight corners as `picture` sees them ([`Picture::view`]: about the part's pivot, in the view), indexed as
+/// [`FACE_CORNERS`] says: what its faces' visibility ([`facing_in`]), its depth and its records ([`face_quads`]) are worked out
+/// from, each corner turned once.
+pub fn view_corners(picture: &Picture, cube: &Cube) -> [[f64; 3]; 8] {
+    cube.corners.map(|corner| picture.view(corner))
+}
+
+/// The faces of `cube` that point at the viewer seen with orientation `orient`, as a mask of [`Face::bit`]s ([`facing_in`]).
 pub fn facing_faces(cube: &Cube, orient: &[[f64; 3]; 3]) -> u8 {
+    facing_in(&cube.corners.map(|corner| apply(orient, corner)))
+}
+
+/// The faces of a cube whose corners in the view are `corners` ([`view_corners`]) that point at the viewer, as a mask of
+/// [`Face::bit`]s: the faces whose outward normal has a depth above 0 (a face seen edge-on has no area and is left out).
+pub fn facing_in(corners: &[[f64; 3]; 8]) -> u8 {
     let mut mask = 0;
     for face in Face::ALL {
-        let [ul, ur, _, ll] = face.corners().map(|c| cube.corners[c as usize]);
-        let (down, across) = (apply(orient, minus(ll, ul)), apply(orient, minus(ur, ul)));
+        let [ul, ur, _, ll] = face.corners().map(|c| corners[c as usize]);
+        let (down, across) = (minus(ll, ul), minus(ur, ul));
         // The outward normal is down × across, the other way round for the bottom, whose picture lies on it mirrored (placed as
         // the top's is: [`Face::corners`]); only its depth is needed.
         let depth = down[0] * across[1] - down[1] * across[0];
@@ -518,19 +543,20 @@ pub struct FaceQuad {
     pub rect: [f64; 4],
 }
 
-/// The faces of `cube` in `mask` drawn with `picture`, those that point at the viewer (`facing`, [`facing_faces`]) among them.
+/// The faces of `cube` in `mask` drawn with `picture`, those that point at the viewer (`facing`, [`facing_in`]) among them;
+/// `corners` are the cube's corners in the view ([`view_corners`]).
 /// Faces that meet share their corners exactly (styk-draw `F_FACE`): every face is written from the one corner they all have, the
 /// cube's corner nearest the viewer, with the cube's three edges from it as `f32` vectors, so a corner two faces share is the same
 /// sum in both. A second layer has the corners of the cube under it and the same faces pointing at the viewer, so it is written
 /// from the same corner and covers exactly what that cube covers.
-pub fn face_quads(picture: &Picture, cube: &Cube, facing: u8, mask: u8, mut visit: impl FnMut(FaceQuad)) {
+pub fn face_quads(picture: &Picture, cube: &Cube, corners: &[[f64; 3]; 8], facing: u8, mask: u8, mut visit: impl FnMut(FaceQuad)) {
     let drawn = facing & mask;
     if drawn == 0 {
         return;
     }
     // The corner every face pointing at the viewer has: on each axis, the side whose face points at the viewer.
     let near = (facing & Face::Left.bit() != 0) as usize | ((facing & Face::Top.bit() != 0) as usize) << 1 | ((facing & Face::Front.bit() != 0) as usize) << 2;
-    let world = |corner: usize| picture.point(cube.corners[corner]);
+    let world = |corner: usize| picture.place(corners[corner]);
     let o64 = world(near);
     let o = [o64[0] as f32, o64[1] as f32];
     let edges: [[f32; 2]; 3] = std::array::from_fn(|axis| {
@@ -559,7 +585,8 @@ pub fn part_contains(part: &Part, picture: &Picture, ink: Option<(&Ink, &BoxFigu
     let mut hit = false;
     for (at, cube) in part.cubes.iter().enumerate() {
         let mask = ink.map_or(ALL_FACES, |(ink, figure, position)| ink.faces(figure, position, at));
-        face_quads(picture, cube, facing_faces(cube, &picture.orient), mask, |quad| {
+        let corners = view_corners(picture, cube);
+        face_quads(picture, cube, &corners, facing_in(&corners), mask, |quad| {
             let f = |v: [f32; 2]| [v[0] as f64, v[1] as f64];
             let (o, u, v) = (f(quad.o), f(quad.u), f(quad.v));
             hit |= parallelogram_reaches(o, u, v, point, pad);
@@ -1066,7 +1093,7 @@ impl Model {
         let mut angles = vec![0.0; self.parts.len()];
         let steps = pose.and_then(|pose| pose.steps).unwrap_or(self.steps);
         let parts = self.parts.iter().enumerate().map(|(at, part)| Some((&*part.part, part.parent.map_or(u32::MAX, |p| p as u32), at as u32 + 1)));
-        walk_parts(parts, steps, pose, |position, part, _, orient| angles[position] = rest(part, orient, k, mirror).angle);
+        walk_parts(parts, steps, pose, |position, part, _, orient| angles[position] = rest(part, orient, k, mirror).angle());
         angles
     }
 }

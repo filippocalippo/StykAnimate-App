@@ -523,18 +523,25 @@ impl<'a> Ctx<'a> {
         let c = e.uv();
         let color = rgba8(self.tint.unwrap_or([255, 255, 255]), it.alpha);
         let kind = K_IMAGE | styk_draw::F_FACE | if self.tint.is_some() { F_TINT } else { 0 };
-        // The cubes back to front by the depth of their centres; a second layer after the cube under it (the same centre).
+        // The cubes back to front by the depth of their centres; a second layer after the cube under it (the same centre). A part
+        // with one cube of layer 0 (and second layers over it) is in that order as it stands.
         let mut order = [(0.0f64, 0u16); crate::boxes::MAX_CUBES_PER_PART];
         let cubes = part.cubes.len().min(order.len());
+        let sorted = part.cubes.iter().filter(|cube| cube.layer == 0).count() > 1;
         for (at, cube) in part.cubes.iter().take(cubes).enumerate() {
-            order[at] = (picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2], at as u16);
+            let depth = if sorted { picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2] } else { 0.0 };
+            order[at] = (depth, at as u16);
         }
-        order[..cubes].sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        if sorted {
+            order[..cubes].sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        }
+        out.prims.reserve(cubes * 3);
+        out.paints.reserve(cubes * 3);
         for &(_, at) in &order[..cubes] {
             let cube = &part.cubes[at as usize];
             let mask = ink.map_or(crate::boxes::ALL_FACES, |ink| ink.faces(boxes, position, at as usize));
-            let facing = crate::boxes::facing_faces(cube, &picture.orient);
-            crate::boxes::face_quads(&picture, cube, facing, mask, |quad| {
+            let corners = crate::boxes::view_corners(&picture, cube);
+            crate::boxes::face_quads(&picture, cube, &corners, crate::boxes::facing_in(&corners), mask, |quad| {
                 let (o, u, v) = (quad.o, quad.u, quad.v);
                 let xs = [o[0], o[0] + u[0], o[0] + v[0], o[0] + u[0] + v[0]];
                 let ys = [o[1], o[1] + u[1], o[1] + v[1], o[1] + u[1] + v[1]];
