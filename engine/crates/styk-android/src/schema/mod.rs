@@ -71,10 +71,10 @@ pub const PARTS: &[&Part] = &[
     &jobs::PART,
     &stage::PART,
     &lifecycle::PART,
-    &editor::PART,
-    &strip::PART,
     &home::PART,
     &settings::PART,
+    &editor::PART,
+    &strip::PART,
     &tools::PART,
 ];
 
