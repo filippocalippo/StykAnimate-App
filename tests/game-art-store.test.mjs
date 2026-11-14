@@ -185,3 +185,21 @@ test('a write the page abandons is cancelled after a while without a call, and l
   await assert.rejects(store.finishPackWrite(token), error => key(error) === 'desktop.gameArtStore.errors.thisPackWriteIsNoLongerActive');
   assert.deepEqual(await readdir(path.join(root, 'staging')), []);
 });
+
+test('files are written in batches, each file checked as when written alone', async t => {
+  const root = await scratch(t), store = new GameArtStore(root, { limits: { batchEntries: 4 } });
+  const { token } = await store.beginPackWrite(pack('batch'));
+  const files = [0, 1, 2].map(i => picture(`batch-${i}`)).map(({ bytes, name }) => ({ name, bytes }));
+  assert.deepEqual(await store.writePackEntries(token, [...files, files[0]]), { written: 3, bytes: files.reduce((n, file) => n + file.bytes.length, 0) },
+    'the same picture twice is kept once');
+  for (const batch of [null, [], 'nope', [{ name: 'catalog.json' }], Array.from({ length: 5 }, () => files[0])])
+    await assert.rejects(store.writePackEntries(token, batch), error => key(error) === 'desktop.gameArtStore.errors.aBatchOfEntriesIsNotValid', JSON.stringify(batch)?.slice(0, 40));
+  await assert.rejects(store.writePackEntries(token, [{ name: '../index.json', bytes: Buffer.from('{}') }]), error => key(error) === 'desktop.gameArtStore.errors.notAGameArtName');
+  await assert.rejects(store.writePackEntries(token, [{ name: `t/${'0'.repeat(64)}.png`, bytes: files[1].bytes }]), error => key(error) === 'desktop.gameArtStore.errors.aPictureMustBeNamedByItsSHA256');
+  await store.writePackEntries(token, [{ name: 'catalog.json', bytes: catalog() }, { name: 'geo/beast.json', bytes: Buffer.from('{"parts":[]}') }, { name: 'geo/beast.looks.json', bytes: Buffer.from('{"entity":{}}') }]);
+  const finished = await store.finishPackWrite(token);
+  assert.deepEqual(finished.counts, { pictures: 3, shapes: 2 });
+  const big = new GameArtStore(await scratch(t), { limits: { batchBytes: 64 } });
+  const write = await big.beginPackWrite(pack('big'));
+  await assert.rejects(big.writePackEntries(write.token, files), error => key(error) === 'desktop.gameArtStore.errors.aBatchOfEntriesIsTooLarge');
+});

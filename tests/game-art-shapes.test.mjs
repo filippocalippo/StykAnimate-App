@@ -5,7 +5,8 @@ import path from 'node:path';
 import {collectGeometries, resolveGeometry, convertGeometry, geometryToBoxModel, ShapeError, gamePoint, gameRotation} from '../src/game-art/shapes.mjs';
 import {composeRotation, decomposeRotation, boxFaceRects} from '../src/game-art/shapes-space.mjs';
 import {evaluate, namesIn, isReference} from '../src/game-art/shapes-molang.mjs';
-import {readMobShapes, mobLook, resolveLook, composeLayers, composeLook, alphaIsMask, visible} from '../src/game-art/shapes-catalogue.mjs';
+import {readMobShapes, mobLook, resolveLook, composeLayers, composeLook, alphaIsMask, visible, mobLookData, mobFromLookData} from '../src/game-art/shapes-catalogue.mjs';
+import {normalLook} from '../src/game-art/mobs.mjs';
 import {parseLooseJSON} from '../src/game-art/catalog.mjs';
 
 // Every shape here is made up for the tests; nothing comes from the game.
@@ -332,6 +333,94 @@ test('layered pictures compose into one, the larger size wins, a tint mask in al
   const stacked = composeLook(look, name => name === 'a' ? solid(4, 4, [1, 1, 1, 255]) : solid(2, 1, [9, 9, 9, 255]));
   assert.deepEqual([stacked.width, stacked.height], [4, 6], 'regions stacked at the finest density');
   assert.deepEqual([...stacked.data.subarray((5 * 4 + 3) * 4, (5 * 4 + 3) * 4 + 4)], [9, 9, 9, 255]);
+});
+
+test('a look is made again from what the store keeps of one mob: the same model and pictures as from the whole pack', () => {
+  const {mobs, context} = readMobShapes(testPack()), [beast] = mobs;
+  const kept = JSON.parse(JSON.stringify(mobLookData(beast, context)));
+  assert.deepEqual(Object.keys(kept.renderControllers), ['controller.render.test_beast', 'controller.render.test_beast_glow', 'controller.render.test_beast_marks']);
+  assert.deepEqual(kept.animations, {'animation.test_beast.stand': {bones: {leg: {rotation: ['30 - this', 0, 0]}}}}, 'only what the standing pose reads');
+  assert.deepEqual(kept.geometries.map(entry => entry.identifier), ['geometry.test_beast', 'geometry.test_beast_baby', 'geometry.test_beast_glow']);
+  const again = mobFromLookData(kept);
+  assert.equal(again.mob.key, 'mob/beast');
+  for (const selection of [{}, {'query.variant': 1}, {'query.is_baby': 1}, {'query.is_saddled': 1, 'query.variant': 1}]) {
+    const whole = mobLook(beast, context, selection), made = mobLook(again.mob, again.context, selection);
+    assert.deepEqual([made.model, made.pictures], [whole.model, whole.pictures], JSON.stringify(selection));
+  }
+  // The selection a figure records holds only what differs from the defaults, in order.
+  assert.deepEqual(normalLook(beast.choices, {'query.variant': 1, 'query.is_baby': 0, 'query.is_saddled': 7, 'variable.unknown': 1}), {'query.variant': 1});
+});
+
+test('tints: a colour multiplied into a whole layer, or into the part its alpha mask marks', () => {
+  const masked = solid(2, 1, [200, 100, 50, 255]);
+  masked.data.set([200, 100, 50, 8], 4);
+  const red = '#ff0000';
+  assert.deepEqual([...composeLayers([masked], [{color: red, where: 'mask'}]).data], [200, 0, 0, 255, 200, 100, 50, 255], 'only the marked part, the rest drawn opaque');
+  assert.deepEqual([...composeLayers([solid(1, 1, [200, 100, 50, 255])], [{color: '#808080', where: 'all'}]).data], [100, 50, 25, 255]);
+  assert.deepEqual([...composeLayers([solid(1, 1, [200, 100, 50, 255])], [{color: red, where: 'mask'}]).data], [200, 100, 50, 255], 'a layer without a mask is left as drawn');
+});
+
+test('a tail the game lays in its code is joined: its first segment turns to meet the second', () => {
+  const file = modern('geometry.test_cat', [
+    {name: 'body', pivot: [0, 6, 0], cubes: [{origin: [-2, 4, -6], size: [4, 4, 12], uv: [0, 0]}]},
+    {name: 'tail1', parent: 'body', pivot: [0, 8, 6], cubes: [{origin: [-0.5, 2, 6], size: [1, 6, 1], uv: [0, 20]}]},
+    {name: 'tail2', parent: 'tail1', pivot: [0, 8, 12], cubes: [{origin: [-0.5, 2, 12], size: [1, 6, 1], uv: [4, 20]}]},
+    {name: 'leg', parent: 'body', pivot: [0, 4, 0], cubes: [{origin: [-1, 0, -1], size: [2, 4, 2], uv: [8, 20]}]},
+  ]);
+  const {model, warnings} = convert(file, 'geometry.test_cat');
+  assert.deepEqual(warnings.filter(w => w.code === 'joined'), [{code: 'joined', bone: 'tail1'}]);
+  const tail1 = part(model, 'tail1').cubes[0], tail2 = part(model, 'tail2');
+  assert.deepEqual(tail1.rotation, [90, 0, 0]);
+  // Its far end is where the second hangs, but for the half texel its box stands beside its pivot.
+  assert.ok(Math.hypot(...part(model, 'tail1').end.map((n, i) => n - tail2.pivot[i])) <= 0.5 + 1e-6, `${part(model, 'tail1').end} ≈ ${tail2.pivot}`);
+  // A segment whose child already hangs from its end is left as it is.
+  const hanging = modern('geometry.test_rope', [
+    {name: 'top', pivot: [0, 12, 0], cubes: [{origin: [-0.5, 6, -0.5], size: [1, 6, 1], uv: [0, 0]}]},
+    {name: 'bottom', parent: 'top', pivot: [0, 6, 0], cubes: [{origin: [-0.5, 0, -0.5], size: [1, 6, 1], uv: [4, 0]}]},
+  ]);
+  assert.ok(!convert(hanging, 'geometry.test_rope').warnings.some(w => w.code === 'joined'));
+});
+
+test('a tail the game angles in its code takes the angle the game gives it at rest, raised when tamed or angry', () => {
+  const pack = testPack();
+  pack.animations = [{animations: {'animation.test_beast.stand': {loop: true, bones: {leg: {rotation: ['query.tail_angle * 57.3 - this', 0, 0]}}}}}];
+  pack.entities[0]['minecraft:client_entity'].description.render_controllers = ['controller.render.test_beast'];
+  const {mobs, context} = readMobShapes(pack), [beast] = mobs, angle = selection => mobLook(beast, context, selection).model.parts.find(p => p.id === 'leg').rest[0];
+  assert.ok(Math.abs(angle({}) - 36) < 0.01, `${angle({})}`);
+  assert.ok(Math.abs(angle({'query.is_tamed': 1}) - 99) < 0.02, `${angle({'query.is_tamed': 1})}`);
+  assert.ok(Math.abs(angle({'query.is_angry': 1}) - 88.2) < 0.02, `${angle({'query.is_angry': 1})}`);
+});
+
+test('the dragon, which the game assembles in its code, is put together by hand: one creature', () => {
+  const box = (origin, size) => ({origin, size, uv: [0, 0]});
+  const limb = (name, pivot, cube) => ({name, pivot, cubes: [cube]});
+  const bones = [
+    limb('head', [0, 24, 0], box([-8, 16, -10], [16, 16, 16])), {name: 'jaw', parent: 'head', pivot: [0, 20, -8], cubes: [box([-6, 16, -24], [12, 4, 16])]},
+    limb('neck', [0, 24, 0], box([-5, 19, -5], [10, 10, 10])), limb('body', [0, 20, 8], box([-12, -4, -8], [24, 24, 64])),
+    limb('wing', [-12, 19, 2], box([-68, 15, -2], [56, 8, 8])), limb('wingtip', [-56, 24, 0], box([-112, 22, -2], [56, 4, 4])),
+    limb('wing1', [12, 19, 2], box([-44, 15, -2], [56, 8, 8])), limb('wingtip1', [-56, 24, 0], box([-112, 22, -2], [56, 4, 4])),
+  ];
+  for (const side of ['', '1']) {
+    const x = side ? 1 : -1;
+    bones.push(limb(`rearleg${side}`, [16 * x, 8, 42], box([16 * x - 8, -20, 34], [16, 32, 16])), limb(`rearlegtip${side}`, [0, -8, -4], box([-6, -38, -4], [12, 32, 12])),
+      limb(`rearfoot${side}`, [0, -7, 4], box([-9, -13, -16], [18, 6, 24])), limb(`frontleg${side}`, [12 * x, 4, 2], box([12 * x - 4, -16, -2], [8, 24, 8])),
+      limb(`frontlegtip${side}`, [0, 4, -1], box([-3, -19, -4], [6, 24, 6])), limb(`frontfoot${side}`, [0, 1, 0], box([-4, -3, -12], [8, 4, 16])));
+  }
+  const geometries = collectGeometries([modern('geometry.dragon', bones, [256, 256])]).geometries;
+  const entity = {'minecraft:client_entity': {description: {identifier: 'test:dragon', spawn_egg: {}, textures: {default: 'pictures/dragon'},
+    geometry: {default: 'geometry.dragon'}, render_controllers: ['controller.render.test_dragon']}}};
+  const {mobs, context} = readMobShapes({entities: [entity], renderControllers: [{render_controllers: {'controller.render.test_dragon': {geometry: 'Geometry.default', textures: ['Texture.default']}}}], geometries});
+  const look = mobLook(mobs[0], context);
+  assert.ok(look.warnings.some(w => w.code === 'assembled'));
+  const ids = look.model.parts.map(p => p.id), parentOf = id => look.model.parts.find(p => p.id === id).parent;
+  for (const id of ['neck1', 'neck5', 'head', 'jaw', 'tail1', 'tail12', 'wingtip', 'wingtip1', 'rearfoot1']) assert.ok(ids.includes(id), id);
+  assert.deepEqual(['neck1', 'neck2', 'head', 'jaw', 'tail1', 'tail2', 'wingtip1', 'rearlegtip', 'rearfoot'].map(parentOf), ['body', 'neck1', 'neck5', 'head', 'body', 'tail1', 'wing1', 'rearleg', 'rearlegtip']);
+  const cubeOf = id => look.model.parts.find(p => p.id === id).cubes[0];
+  assert.ok(cubeOf('wing').origin[0] > 0 !== cubeOf('wing1').origin[0] > 0, 'the second wing is on the other side');
+  assert.ok(cubeOf('head').origin[2] > cubeOf('neck5').origin[2] && cubeOf('tail12').origin[2] < cubeOf('tail1').origin[2], 'the head in front, the tail behind');
+  // A geometry of that name that lacks the parts is left as the file has it.
+  const partial = collectGeometries([modern('geometry.dragon', bones.slice(0, 4), [256, 256])]).geometries;
+  assert.ok(!mobLook(readMobShapes({entities: [entity], renderControllers: [{render_controllers: {'controller.render.test_dragon': {geometry: 'Geometry.default', textures: ['Texture.default']}}}], geometries: partial}).mobs[0], {geometries: partial, renderControllers: context.renderControllers, animations: new Map(), animationControllers: new Map()}).warnings.some(w => w.code === 'assembled'));
 });
 
 // The game's own sample pack, when a developer has it: every shape converts and every mob's default look builds.

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {readdirSync, readFileSync} from 'node:fs';
+import path from 'node:path';
 import {extractGameArt} from '../src/game-art/extract.mjs';
 import {decodeTGA} from '../src/game-art/tga.mjs';
 import {createGameArtService} from '../src/game-art/service.mjs';
@@ -9,13 +11,14 @@ import {desktopPlatform, webPlatform} from '../src/game-art/platforms.mjs';
 import {MemoryBackend, WebGameArtStore, entryName, LIMITS} from '../src/game-art/web-store.mjs';
 import {SHA256, blobSha256} from '../src/game-art/sha256.mjs';
 import {downloadClient} from '../src/game-art/web-download.mjs';
-import {downloadShapes} from '../src/game-art/web-shapes.mjs';
+import {downloadShapes, storedZip} from '../src/game-art/web-shapes.mjs';
 import {openZip} from '../src/zip-reader.mjs';
 import {decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
 import english from '../src/locales/en.mjs';
 import {rgbaPNG} from './support/zip-fixture.mjs';
 import {COLORS, MOB_COLORS, javaGame, javaPack, mobShapes, mobShapesFiles} from './support/game-art-fixture.mjs';
 import {startGameArtServices} from './support/game-art-services.mjs';
+import {decodePNG as decodeGamePNG} from './support/png-decode.mjs';
 
 // The service (src/game-art/service.mjs) against the browser's store over memory (the same code as on IndexedDB, which
 // tests/game-art-service.browser.mjs runs), with jobs run in place instead of in a worker, and the made-up archives of
@@ -215,18 +218,19 @@ test('a job\'s shapes are written into the pack and listed (the seam the shapes 
   await failsWith(none.connect({type: 'download', what: 'shapes'}), 'not-a-shapes-archive');
 });
 
-test('on the desktop the service reads through the bridge in chunks and stops the read when cancelled', async () => {
+test('on the desktop the service reads through the bridge in chunks, stores in batches and stops the read when cancelled', async () => {
   const {store} = testPlatform();
-  const reads = new Map(), cancelled = [];
+  const reads = new Map(), cancelled = [], calls = {single: 0, batch: 0};
   let next = 0;
   const begin = (bytes, extra) => { const token = `t${next++}`; reads.set(token, {bytes, at: 0}); return {token, size: bytes.length, maxChunkBytes: 4096, ...extra}; };
   const bridge = {
-    gameArtStatus: () => store.status(), beginPackWrite: o => store.beginPackWrite(o), writePackEntry: (...a) => store.writePackEntry(...a),
+    gameArtStatus: () => store.status(), beginPackWrite: o => store.beginPackWrite(o),
+    writePackEntry: (...a) => { calls.single++; return store.writePackEntry(...a); }, writePackEntries: (...a) => { calls.batch++; return store.writePackEntries(...a); },
     finishPackWrite: t => store.finishPackWrite(t), cancelPackWrite: t => store.cancelPackWrite(t), readGameArt: (...a) => store.readGameArt(...a),
     setPackOrder: o => store.setPackOrder(o), removePack: id => store.removePack(id),
     findInstalledGame: async () => [{id: 'test-1', type: 'release', size: GAME.length, released: null}],
     beginGameRead: async version => begin(GAME, {version, type: 'release'}),
-    beginDownload: async () => begin(GAME, {version: 'test-1'}),
+    beginDownload: async ({kind}) => kind === 'shapes' ? begin(SHAPES, {version: 'v-test'}) : begin(GAME, {version: 'test-1'}),
     pickPack: async () => null,
     async readSourceChunk(token) {
       const read = reads.get(token);
@@ -239,17 +243,25 @@ test('on the desktop the service reads through the bridge in chunks and stops th
     async cancelSourceRead(token) { cancelled.push(token); reads.delete(token); return {cancelled: true}; },
     skinByName: async name => ({name, slim: false}),
   };
-  const service = createGameArtService({platform: desktopPlatform(bridge), runJob: inPlace()});
+  const service = createGameArtService({platform: desktopPlatform(bridge), runJob: inPlace(), decodePicture: decode});
   assert.deepEqual((await service.sources()).map(s => s.type + (s.version ?? s.what ?? '')), ['installedtest-1', 'downloadclient', 'downloadshapes', 'file']);
-  const pack = await service.connect({type: 'installed', version: 'test-1'}, {mobs: false});
+  const pack = await service.connect({type: 'installed', version: 'test-1'});
   assert.deepEqual({kind: pack.kind, origin: pack.origin, label: pack.label}, {kind: 'game', origin: 'installed', label: 'test-1'});
+  assert.deepEqual([pack.mobs.added, pack.mobs.pack.kind, pack.mobs.pack.version], [true, 'shapes', 'v-test'], 'the installed game brings its mobs');
+  assert.ok(calls.batch >= 2 && calls.single === 0, 'every file went in a batch');
+  const beast = (await service.catalogue()).get('mob/beast');
+  assert.deepEqual(await pixel((await service.character(beast, {'query.variant': 1})).picture.bytes, 0, 10), MOB_COLORS.brown);
+  // Connected again: the shapes release the store has is not downloaded again; its read is ended at once.
+  const again = await service.connect({type: 'installed', version: 'test-1'});
+  assert.deepEqual([again.mobs.added, again.mobs.pack.id], [false, pack.mobs.pack.id]);
+  assert.equal(cancelled.length, 1);
   assert.equal(await service.connect({type: 'file'}), null, 'a closed dialog connects nothing');
   assert.deepEqual(await service.skinByName('BlockBuilder'), {name: 'BlockBuilder', slim: false});
 
   const controller = new AbortController(), running = service.connect({type: 'download', what: 'client'}, {mobs: false, signal: controller.signal, onProgress: ({phase, done}) => { if (phase === 'source' && done >= 8192) controller.abort(); }});
   await failsWith(running, 'cancelled');
-  assert.equal(cancelled.length, 1, 'the read was ended');
-  assert.equal((await service.status()).packs.length, 1);
+  assert.equal(cancelled.length, 2, 'the read was ended');
+  assert.equal((await service.status()).packs.length, 2);
 });
 
 test('the browser store keeps the desktop store\'s names, limits and rules', async () => {
@@ -510,4 +522,55 @@ test("the browser reads the mob shapes from the release's tree, every listing an
     services.state.githubApi = 'limited';
     await assert.rejects(downloadShapes({services: services.origin}), error => error.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait');
   } finally { await services.close(); }
+});
+
+// The game's own sample pack, when a developer has it unpacked (the release folder that holds `resource_pack`): the
+// files a shapes download reads, packed as the browser packs them, connected through the service, and every mob taken
+// out as a character in its default look and in each look one choice gives. About a minute: it decodes some 600 of
+// the game's pictures and makes some 500 looks.
+const SAMPLES = process.env.STYK_GAME_ART_SAMPLES;
+test("the game's sample pack through the service: every mob in every look (STYK_GAME_ART_SAMPLES)", {skip: SAMPLES ? false : 'STYK_GAME_ART_SAMPLES is not set: the path of an unpacked Mojang/bedrock-samples release'}, async () => {
+  const root = path.join(SAMPLES, 'resource_pack'), files = [];
+  const walk = (folder, keep) => {
+    for (const entry of readdirSync(path.join(root, folder), {withFileTypes: true})) {
+      const name = `${folder}/${entry.name}`;
+      if (entry.isDirectory()) walk(name, keep); else if (keep(name)) files.push({name: `resource_pack/${name}`, bytes: new Uint8Array(readFileSync(path.join(root, name)))});
+    }
+  };
+  for (const folder of ['entity', 'models', 'render_controllers', 'animations', 'animation_controllers']) walk(folder, name => name.endsWith('.json'));
+  walk('textures/entity', name => /\.(png|tga)$/.test(name));
+  const archive = storedZip(files.sort((a, b) => a.name < b.name ? -1 : 1));
+  const {store} = testPlatform();
+  const platform = {...webPlatform({store}), open: async () => ({data: archive, size: archive.length, origin: 'download', expect: 'shapes', version: 'samples'})};
+  const readGamePicture = async (bytes, name) => /\.tga$/i.test(name) ? decodeTGA(bytes) : decodeGamePNG(bytes);
+  const runJob = async (job, {signal, onProgress}) => {
+    const {catalogue, pictures, shapes} = await extractGameArt(job, {decode: readGamePicture, signal, onProgress});
+    return {catalogue, pictures: [...pictures].map(([sha, bytes]) => ({sha256: sha, bytes})), shapes: [...shapes].map(([id, model]) => ({id, model}))};
+  };
+  const service = createGameArtService({platform, runJob, decodePicture: decode});
+  const pack = await service.connect({type: 'download', what: 'shapes'});
+  const mobs = (await service.catalogue()).entries.filter(entry => entry.kind === 'mob');
+  assert.equal(mobs.length, pack.counts.shapes / 2);
+  assert.ok(mobs.length >= 90, `${mobs.length} mobs`);
+  let looks = 0;
+  const characters = new Map();
+  for (const entry of mobs) {
+    const plain = await service.character(entry);
+    characters.set(entry.id, plain);
+    assert.ok(plain.model.parts.some(part => part.cubes.length) && plain.picture.width > 0, entry.key);
+    for (const choice of service.looks(entry)) for (const option of choice.options) {
+      if (option.value === choice.default) continue;
+      const made = await service.character(entry, {...choice.requires, [choice.id]: option.value});
+      assert.ok(made.model.parts.length && made.picture.width > 0, `${entry.key} ${choice.id}=${option.value}`);
+      looks++;
+    }
+  }
+  assert.ok(looks > 400, `${looks} looks`);
+  // The fixes the trial asked for: the dragon assembled, the cat's tail joined, the tropical fish coloured.
+  assert.ok(characters.get('ender_dragon').model.parts.some(part => part.id === 'neck5'));
+  assert.ok(characters.get('cat').model.parts.find(part => part.id === 'tail1').cubes[0].rotation);
+  const fish = await decode(characters.get('tropicalfish').picture.bytes);
+  let red = 0, blue = 0;
+  for (let i = 0; i < fish.data.length; i += 4) if (fish.data[i + 3]) { red += fish.data[i]; blue += fish.data[i + 2]; }
+  assert.ok(red > blue * 1.5, 'an orange fish, not an undyed white one');
 });
