@@ -86,8 +86,8 @@ class ShellTest {
     }
 
     /**
-     * A test core has no data folder, so no project list (`available` is false): Home's cards are tested in Rust
-     * (`styk_core::home`, `shell::library`) and on a device. Here: Home in front, a tab's menu, and the ask's rules.
+     * A test core keeps its project list in memory (`available`): Home's cards are tested in Rust (`styk_core::home`,
+     * `shell::library`) and by the app's Home tests. Here: Home in front, a tab's menu, and the ask's rules.
      */
     @Test
     fun homeComesToTheFrontATabHasItsMenuAndAFoldersNameIsChecked() {
@@ -102,7 +102,7 @@ class ShellTest {
             assertFalse("one project: nothing else to close", tab.last().enabled)
             core.run("home")
             val home = await(core) { it.home.shown }
-            assertFalse("no data folder, no project list", home.home.available)
+            assertTrue("the test core keeps a project list in memory", home.home.available)
             assertTrue(home.home.startsHere)
             assertEquals(listOf("landscape", "portrait", "square"), home.home.canvases.map { it.id })
             assertEquals(StykText.get("home.start.square"), home.home.canvases.last().label)

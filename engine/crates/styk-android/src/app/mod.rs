@@ -73,7 +73,11 @@ fn options(platform: Platform, data: &Path, halves: Option<PlatformHalves>) -> R
         Platform::Test => {
             let (services, stores) = styk_services::services::fake::services();
             let hooks = TestHooks { files: stores.files.clone(), clock: stores.clock.clone() };
-            Ok((styk_host::Options::new(services), Some(hooks)))
+            // The device's folders, in the test's memory: the project list and the projects a first save lands in.
+            let mut options = styk_host::Options::new(services);
+            options.user_data = Some(data.to_path_buf());
+            options.projects = Some(data.join("projects"));
+            Ok((options, Some(hooks)))
         }
     }
 }

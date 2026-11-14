@@ -57,12 +57,30 @@
   "native.tools.how.holdJoint": "Hold a joint",
   "native.tools.how.selectMore": "Hold a figure or a joint, then Select more",
   "native.tools.how.allTools": "The ≡ button",
-  "native.time.minutesAgo": {"one":"{count} minute ago","other":"{count} minutes ago"},
-  "native.time.hoursAgo": {"one":"{count} hour ago","other":"{count} hours ago"},
-  "native.time.daysAgo": {"one":"{count} day ago","other":"{count} days ago"},
-  "native.time.weeksAgo": {"one":"{count} week ago","other":"{count} weeks ago"},
-  "native.time.monthsAgo": {"one":"{count} month ago","other":"{count} months ago"},
-  "native.time.yearsAgo": {"one":"{count} year ago","other":"{count} years ago"},
+  "native.time.minutesAgo": {
+    "one": "{count} minute ago",
+    "other": "{count} minutes ago"
+  },
+  "native.time.hoursAgo": {
+    "one": "{count} hour ago",
+    "other": "{count} hours ago"
+  },
+  "native.time.daysAgo": {
+    "one": "{count} day ago",
+    "other": "{count} days ago"
+  },
+  "native.time.weeksAgo": {
+    "one": "{count} week ago",
+    "other": "{count} weeks ago"
+  },
+  "native.time.monthsAgo": {
+    "one": "{count} month ago",
+    "other": "{count} months ago"
+  },
+  "native.time.yearsAgo": {
+    "one": "{count} year ago",
+    "other": "{count} years ago"
+  },
   "native.size.kilobytes": "{value} kB",
   "native.size.megabytes": "{value} MB",
   "dock.savedWorkspaceUnreadable": "The saved {workspace} layout could not be read ({reason}); the default is shown.",
@@ -158,5 +176,81 @@
   "native.phone.gesture.stretch": "Length {value}",
   "native.phone.gesture.bend": "Bend {value}°",
   "native.phone.gesture.move": "Move",
-  "native.phone.gesture.transform": "Turn and scale"
+  "native.phone.gesture.transform": "Turn and scale",
+  "native.home.continue": "Continue",
+  "native.home.continueName": "Continue {name}",
+  "native.home.frames": {
+    "one": "{count} frame",
+    "other": "{count} frames"
+  },
+  "native.home.atFrame": "frame {frame}",
+  "native.home.saved": "saved",
+  "native.home.unsaved": "not saved yet",
+  "native.home.dropOnFolder": "Drop on a folder",
+  "native.home.fileUnder": "Into {name}",
+  "native.share.video": "Video",
+  "native.share.videoDetail": "MP4",
+  "native.share.gif": "GIF",
+  "native.share.gifDetail": "Loops anywhere",
+  "native.share.frame": "This frame",
+  "native.share.frameDetail": "PNG",
+  "native.share.frames": "Frames",
+  "native.share.framesDetail": "PNG sequence",
+  "native.share.project": "Project",
+  "native.share.projectDetail": ".styk file",
+  "native.share.pivot": "Pivot",
+  "native.share.pivotDetail": ".piv",
+  "native.share.figure": "Figure",
+  "native.share.figureDetail": ".stk or .stkz",
+  "native.share.quality": "Quality",
+  "native.share.small": "Small",
+  "native.share.great": "Great",
+  "native.share.best": "Best",
+  "native.share.sound": "With sound",
+  "native.share.pivotNote": "Opens in Pivot Animator. Effects, sound and drawings stay in the .styk file.",
+  "native.share.summary": "{width} × {height} · {seconds} s",
+  "native.share.summaryFrames": {
+    "one": "{frames} frame · {seconds} s",
+    "other": "{frames} frames · {seconds} s"
+  },
+  "native.share.go": "Share {way}",
+  "native.share.percent": "{percent} %",
+  "native.share.leftSeconds": {
+    "one": "{percent} % · about {count} second left",
+    "other": "{percent} % · about {count} seconds left"
+  },
+  "native.share.leftMinutes": {
+    "one": "{percent} % · about {count} minute left",
+    "other": "{percent} % · about {count} minutes left"
+  },
+  "native.share.ready": "{name} is ready",
+  "native.share.gallery": "Save to the gallery",
+  "native.share.saved": "Saved to the gallery",
+  "native.share.galleryFailed": "It could not be saved to the gallery.",
+  "native.share.notification": "Exporting your animation",
+  "native.share.channel": "Exports",
+  "native.add.onStage": "On the stage",
+  "native.add.layers": "Layers and movieclips",
+  "native.add.timeSound": "Sound, effects, camera",
+  "native.add.fromFile": "From a file",
+  "native.add.sound": "Sound",
+  "native.add.voice": "Record a voice",
+  "native.add.notOnDevice": "Not on this device yet",
+  "native.text.words": "Text",
+  "native.text.placeholder": "Type here",
+  "native.text.size": "Size",
+  "native.text.small": "Small",
+  "native.text.medium": "Medium",
+  "native.text.large": "Large",
+  "native.text.huge": "Huge",
+  "native.text.bold": "Bold",
+  "native.text.italic": "Italic",
+  "native.text.alignment": "Alignment",
+  "native.text.left": "Left",
+  "native.text.center": "Centre",
+  "native.text.right": "Right",
+  "native.text.colour": "Colour",
+  "native.text.add": "Add text",
+  "native.reason.workspace": "In another workspace",
+  "native.reason.selection": "Select something it works on first"
 }

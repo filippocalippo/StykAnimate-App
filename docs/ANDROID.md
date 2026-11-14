@@ -159,8 +159,8 @@ activity), the `testing` waits, and any loop that polls `facts()` waiting for a 
 ### Reading facts
 
 `facts()` returns a `Facts`: every section of the core as an immutable Kotlin value (data classes, generated), each section a
-property (`registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `build`, `effects`,
-`properties`, and the parts other areas add). A section that
+property (`registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `build`, `home`,
+`effects`, `properties`, …). A section that
 did not change since the previous `Facts` is **the same object**, so a screen compares by reference and skips its work:
 
 ```kotlin
@@ -333,7 +333,8 @@ tools and Home as an interface does.
 
 `npm run android:jvm` (`node scripts/android.mjs jvm [--tests PATTERN]`) builds the binding for this computer and runs every
 module's JVM tests, with no device and no emulator. In them the core runs for real: `StykCore.start(Config(folder,
-Platform.TEST, listOf(Backend.CPU)))` starts it on in-memory files, settings, palettes and recovery, without sound, with a
+Platform.TEST, listOf(Backend.CPU)))` starts it on in-memory files, settings, palettes, recovery and project list (the data and projects folders are the
+scratch folder's paths, in memory), without sound, with a
 clock that moves only when a test says so (`testing.advanceClock(ms)`), so the same messages give the same facts on every run.
 A test opens a repository fixture by its path (read from disk into the core's memory; nothing is written to disk), sends
 messages and touch input, gives the stage a phone's surface in memory with `testing.attach(width, height, density)` (its view,

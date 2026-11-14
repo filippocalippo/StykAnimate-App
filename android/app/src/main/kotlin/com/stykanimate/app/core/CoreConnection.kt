@@ -19,6 +19,9 @@ import com.stykanimate.engine.generated.Dialogs
 import com.stykanimate.engine.generated.Documents
 import com.stykanimate.engine.generated.Editor
 import com.stykanimate.engine.generated.Facts
+import com.stykanimate.engine.generated.Home
+import com.stykanimate.engine.generated.Recovery
+import com.stykanimate.engine.generated.Share
 import com.stykanimate.engine.generated.Jobs
 import com.stykanimate.engine.generated.Notices
 import com.stykanimate.engine.generated.Playhead
@@ -81,6 +84,15 @@ class CoreConnection private constructor() : AutoCloseable {
     /** The frames strip: the Simple timeline's cards in the timeline window's frames. */
     val strip = Section(Strip.EMPTY)
 
+    /** Home: whether it shows, the projects as the person arranged them (scopes, search, window), Start's canvases, its asks. */
+    val home = Section(Home.EMPTY)
+
+    /** Share's export: running, its progress and time left, and the file the last one made. */
+    val share = Section(Share.EMPTY)
+
+    /** The unsaved work an earlier run left: the recovery offer and its copies. */
+    val recovery = Section(Recovery.EMPTY)
+
     private val stageEventState = mutableStateOf<StageEvent?>(null, structuralEqualityPolicy())
 
     /** The last thing that happened to the stage's graphics (a backend opened or refused, a device lost, a failure). */
@@ -132,6 +144,9 @@ class CoreConnection private constructor() : AutoCloseable {
                 stage.publish(facts.stage)
                 editor.publish(facts.editor)
                 strip.publish(facts.strip)
+                home.publish(facts.home)
+                share.publish(facts.share)
+                recovery.publish(facts.recovery)
             }
         }
     }

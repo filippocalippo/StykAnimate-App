@@ -18,7 +18,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         holder.start()
+        // A file another app opened StykAnimate with: opened once the core runs.
+        com.stykanimate.app.home.IncomingFiles.receive(intent)
         setContent { AppRoot(holder) }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        com.stykanimate.app.home.IncomingFiles.receive(intent)
     }
 
     override fun onStart() {

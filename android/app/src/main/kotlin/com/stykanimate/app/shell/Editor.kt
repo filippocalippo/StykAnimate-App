@@ -133,7 +133,7 @@ private fun TopBar() {
             Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 AllToolsButton()
                 PanelsButton()
-                WordButton(text("native.phone.add"), onClick = {}, icon = "plus")
+                com.stykanimate.app.home.AddButton(words = true)
                 ShareButton(words = true)
             }
         }
@@ -148,11 +148,9 @@ private fun CommandIconBarButton(command: String) {
     IconButton(state.icon, state.label.ifEmpty { command }, { core.run(command) }, enabled = state.enabled)
 }
 
-/** **+**: add a figure, text, a picture, a sound (hold it for quick add). The adding itself belongs to its task. */
+/** **+**: add a figure, text, a picture, a sound (hold it for quick add): the Home and files task's sheet. */
 @Composable
-private fun AddButton() {
-    IconButton("plus", text("native.phone.add"), onClick = {})
-}
+private fun AddButton() = com.stykanimate.app.home.AddButton()
 
 /** The app rail of a phone on its side (`.side`): ≡, the switch as a column, Panels, + and Share. */
 @Composable
@@ -232,6 +230,8 @@ private fun OverlayLayer() {
     Box(Modifier.fillMaxSize()) {
         PanelsHost()
         AllToolsHost()
+        com.stykanimate.app.home.AddHost()
+        com.stykanimate.app.export.ShareHost()
         val menu = overlays.open.lastOrNull { it is Overlay.Menu } as Overlay.Menu?
         CommandMenu(menu != null, menu?.anchor ?: androidx.compose.ui.geometry.Offset.Zero, menu?.items.orEmpty(), { menu?.let { overlays.dismiss(it.key) } }, menu?.title.orEmpty())
         val hint = hints.shown

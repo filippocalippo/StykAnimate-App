@@ -9,16 +9,69 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Styk">
-        <!-- One activity for the whole app. It keeps itself across rotations, window resizes and theme changes (Compose lays
+        <!-- One activity for the whole app, single-task so a file opened from another app reaches the running one. It keeps itself across rotations, window resizes and theme changes (Compose lays
              out again), so the stage's surface is resized rather than made again. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- A file another app opens with StykAnimate (a file manager's Open with): a project opens in its own tab, a
+                 figure file is added to the project in front (home/IncomingFiles.kt). Providers rarely give these files a type
+                 of their own: by extension where the address shows one, and as any file's generic types. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.styk" />
+                <data android:pathPattern=".*\\..*\\.styk" />
+                <data android:pathPattern=".*\\..*\\..*\\.styk" />
+                <data android:pathPattern=".*\\.piv" />
+                <data android:pathPattern=".*\\..*\\.piv" />
+                <data android:pathPattern=".*\\..*\\..*\\.piv" />
+                <data android:pathPattern=".*\\.stk" />
+                <data android:pathPattern=".*\\..*\\.stk" />
+                <data android:pathPattern=".*\\..*\\..*\\.stk" />
+                <data android:pathPattern=".*\\.stkz" />
+                <data android:pathPattern=".*\\..*\\.stkz" />
+                <data android:pathPattern=".*\\..*\\..*\\.stkz" />
+                <data android:pathPattern=".*\\.stykmov" />
+                <data android:pathPattern=".*\\..*\\.stykmov" />
+                <data android:pathPattern=".*\\..*\\..*\\.stykmov" />
+                <data android:pathPattern=".*\\.nodes" />
+                <data android:pathPattern=".*\\..*\\.nodes" />
+                <data android:pathPattern=".*\\..*\\..*\\.nodes" />
+                <data android:pathPattern=".*\\.nodemc" />
+                <data android:pathPattern=".*\\..*\\.nodemc" />
+                <data android:pathPattern=".*\\..*\\..*\\.nodemc" />
+                <data android:pathPattern=".*\\.stknds" />
+                <data android:pathPattern=".*\\..*\\.stknds" />
+                <data android:pathPattern=".*\\..*\\..*\\.stknds" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <!-- Shared to StykAnimate from another app (one file or several). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
             </intent-filter>
         </activity>
     </application>

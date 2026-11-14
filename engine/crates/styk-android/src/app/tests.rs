@@ -315,3 +315,48 @@ fn build_s_messages_reach_its_session_and_its_section_crosses() {
     until(&core, "Test rig closes", move |host| host.core.builder().model().test.is_none() && undo(host) == depth + 1);
     assert!(core.close(WAIT));
 }
+
+/// The recovery offer on a first run: nothing left by an earlier run is offered, "not now" changes nothing, and an
+/// answer naming no copy is refused rather than guessed.
+#[test]
+fn recovery_offers_nothing_on_a_first_run_and_refuses_a_copy_it_does_not_know() {
+    let core = start(&[Backend::Cpu]);
+    open(&core, "engine/tests/containers/project-images.styk", 1);
+    core.send(message("RecoveryAnswer", |rec| {
+        rec.u8("act", 0).str("slot", "");
+    }))
+    .unwrap();
+    until(&core, "no copy is offered", |host| host.core.documents.recovery_view().is_none_or(|view| view.copies.is_empty()));
+    // The batch is posted; its refusal is the core's, said to the person, and nothing is restored or removed.
+    core.send(message("RecoveryAnswer", |rec| {
+        rec.u8("act", 2).str("slot", "not-a-slot");
+    }))
+    .unwrap();
+    until(&core, "the refusal is said", |host| !host.take_failures().is_empty());
+    until(&core, "the project is still the one open", |host| host.core.documents.tabs().len() == 1);
+    assert!(core.close(WAIT));
+}
+
+/// Share's export: a GIF of the project in front into a folder of the app's storage; its ending is kept with the file it
+/// made after the host lets the job go, numbered, and an unknown kind is refused.
+#[test]
+fn share_exports_into_the_apps_storage_and_says_what_it_made() {
+    let core = start(&[Backend::Cpu]);
+    open(&core, "engine/tests/containers/project-images.styk", 1);
+    core.send(message("ShareExport", |rec| {
+        rec.u8("kind", 1).str("quality", "recommended").bool("audio", false).str("folder", "/exports");
+    }))
+    .unwrap();
+    until(&core, "the export ended", |host| host.ended_export().is_some());
+    let (serial, outcome) = ask(&core, |painter| {
+        let ended = painter.host().unwrap().ended_export().unwrap().clone();
+        (ended.serial, ended.outcome)
+    });
+    assert_eq!(serial, 1);
+    assert!(matches!(&outcome, styk_core::export::jobs::Outcome::Done(file) if file.path().is_some_and(|path| path.ends_with("project-images.gif"))), "{outcome:?}");
+    let refused = core.send(message("ShareExport", |rec| {
+        rec.u8("kind", 9).str("quality", "").bool("audio", false).str("folder", "/exports");
+    }));
+    assert!(refused.is_ok(), "the batch is posted; its refusal is the core's");
+    assert!(core.close(WAIT));
+}

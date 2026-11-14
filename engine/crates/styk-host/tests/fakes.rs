@@ -53,6 +53,10 @@ fn a_host_on_fakes_opens_saves_and_exports_into_memory_files() {
     let first = stores.files.get(&FileTarget::new(Path::new("/exports").join("Walk-00001.png"))).expect("the first frame was written through Files");
     assert!(first.starts_with(b"\x89PNG\r\n\x1a\n"));
     assert_eq!(host.take_failures(), Vec::<String>::new());
+    // The ending is kept after the job is let go: what it made and how it ended, numbered.
+    let ended = host.ended_export().expect("the ended export is kept");
+    assert_eq!((ended.serial, ended.kind, ended.name.as_str()), (1, Kind::PngSequence, "Walk"));
+    assert!(matches!(&ended.outcome, styk_core::export::jobs::Outcome::Done(file) if file.path().is_some_and(|path| path.ends_with("Walk-00001.png"))), "{:?}", ended.outcome);
 
     // A platform without a video service refuses a video export, and says why.
     let refused = host.start_video_export(styk_core::export::jobs::Video { format: "mp4".into(), quality: "recommended".into(), audio: false }, FileTarget::new("/exports/Walk.mp4"));
