@@ -455,6 +455,40 @@ test("a player character from a person's skin, or from the app's own plain skin,
   await assert.rejects(service.playerCharacter(new Uint8Array([1, 2, 3])), error => error.messageKey === 'errors.skins.notAPicture');
 });
 
+test('items, blocks held as items and interface pictures come out as figures, made once and kept', async () => {
+  const service = createGameArtService({platform: testPlatform().platform, runJob: inPlace(), decodePicture: decode});
+  const pack = await service.connect({type: 'download', what: 'client'}, {mobs: false});
+  const view = await service.catalogue();
+  // A sword: held as a tool, at the lower left end of its blade, the node at its tip; it takes its holder's orientation.
+  const sword = view.get('item/ruby_sword'), held = await service.item(sword);
+  assert.deepEqual(held.source, {pack: pack.id, key: 'item/ruby_sword', sha256: sha256(held.picture.bytes)});
+  assert.equal(held.name, sword.name);
+  assert.deepEqual([held.model.item, held.model.inherit, held.model.parts.map(part => part.id)], [true, true, ['item', 'tip']]);
+  const tip = held.model.parts[1].pivot;
+  assert.ok(Math.hypot(tip[0], tip[1]) > 20, `the tip at the far end of the blade (15 texels each way): ${tip}`);
+  assert.deepEqual([held.picture.width, held.picture.height], [16, 16], 'the picture cropped to its ink (the diagonal)');
+  assert.deepEqual(await pixel(held.picture.bytes, 0, 0), COLORS.sword);
+  const again = await service.item(sword);
+  assert.equal(again.picture.bytes, held.picture.bytes, 'made once, then kept');
+  assert.notEqual(again.model, held.model, 'each caller has a model of its own');
+  // A block held as an item: one box, gripped at its middle; an animated one shows its first frame.
+  const block = await service.item(view.get('block/glimmer_stone'));
+  assert.equal(block.model.parts[0].cubes.length, 1);
+  assert.deepEqual(block.model.parts[0].cubes[0].origin, [-8, -8, -0.5]);
+  const slime = await service.item(view.get('block/glow_slime'));
+  assert.deepEqual([slime.picture.width, slime.picture.height], [16, 16]);
+  assert.deepEqual(await pixel(slime.picture.bytes), COLORS.frames[0]);
+  // An interface picture: one flat box the size of the picture, standing on the middle of its lower edge; not an item.
+  const hotbar = view.entries.find(entry => entry.kind === 'ui' && /hotbar$/.test(entry.key)), flat = await service.sprite(hotbar);
+  assert.deepEqual(flat.model.parts.map(part => [part.id, part.cubes.map(cube => [cube.origin, cube.size])]), [['picture', [[[-91, 0, 0], [182, 22, 0]]]]]);
+  assert.equal(flat.model.item ?? flat.model.inherit ?? false, false);
+  assert.deepEqual([flat.picture.width, flat.picture.height, flat.source.key], [182, 22, hotbar.key]);
+  assert.deepEqual(await pixel(flat.picture.bytes, 90, 10), COLORS.hotbar);
+  await failsWith(service.item(hotbar), 'not-an-item');
+  await failsWith(service.sprite(sword), 'not-a-sprite');
+  await failsWith(service.item({kind: 'item', key: 'item/x'}), 'not-an-item');
+});
+
 test('connecting the game brings its mobs in one connection; a failure there keeps the game and says what is missing', async () => {
   const {platform} = testPlatform({shapes: SHAPES});
   const service = createGameArtService({platform, runJob: inPlace(), decodePicture: decode});

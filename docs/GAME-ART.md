@@ -159,7 +159,7 @@ worker that has not stopped two seconds after a cancel.
 **Failures** carry a code and a message key: `not-a-game-archive` (not a ZIP, no block or item pictures, or a pack
 where the game was expected), `not-a-resource-pack`, `not-a-shapes-archive`, `too-large` (a budget ran out),
 `cancelled`, and `failed` for anything unexpected. The service adds `busy`, `source-changed`, `no-room`,
-`not-in-this-build`, `unknown-source`, `not-a-character` and `mobs-missing` ([The service](#the-service)). A single damaged picture or file does not fail
+`not-in-this-build`, `unknown-source`, `not-a-character`, `not-an-item`, `not-a-sprite` and `mobs-missing` ([The service](#the-service)). A single damaged picture or file does not fail
 the job: it is skipped and listed in `problems`.
 
 **Mobs in a job.** A job expecting `shapes` reads the archive with `READ_SHAPES` in `src/game-art/extract.mjs`,
@@ -227,6 +227,8 @@ branch beyond that choice; `createGameArtService({platform, runJob, decodePictur
 | `looks(entry)` | a mob's choices of look, from its catalogue entry ([Characters](#characters)) |
 | `character(entry, look?)` | a mob as `{model, picture: {bytes, sha256, width, height}, name, source}` |
 | `playerCharacter(skin \| 'default', {arms?})` | a player from a skin file's bytes, or from the app's own plain skin, as `character` answers |
+| `item(entry)` | an item, or a block held as one, as a figure: `{model, picture, name, source}` ([Items and interface pictures as figures](#items-and-interface-pictures-as-figures)) |
+| `sprite(entry)` | an interface picture (hearts, hunger, the hotbar, its selection) as a flat figure, answered as `item` answers |
 | `setOrder(ids)`, `remove(id)` | the new order; the packs left |
 | `skinByName(name)` | desktop: `{name, slim, width, height, bytes}` ([A skin by player name](#a-skin-by-player-name)) |
 | `reveal()` | desktop: the store's folder in the file manager (`revealGameArt`) |
@@ -346,6 +348,30 @@ the sixteen dye colours (and, for leather, its undyed brown) as options; any `#r
 A masked layer keeps an alpha of 255 where the colour goes and 16 or less where it does not: only the first is
 multiplied, then the layer is drawn opaque as before. This fixes the looks the trial found wrong for want of tints:
 the four tropical fish looks (almost white before), leather horse armour, collars and dyed wool.
+
+## Items and interface pictures as figures
+
+An item, a block held as an item and an interface picture are put on the stage as figures too, made by the service the
+way a character is: a box model and one picture.
+
+- `item(entry)`: `entry` is a merged catalogue entry of kind `item` or `block` (anything else fails with `not-an-item`,
+  "This is not an item or a block."). Its picture is read from its pack (an animated one at its first frame, a grey one
+  the game colours in its tint) and made a box model by `itemShape` (`src/game-art/item-shapes.mjs`, docs/engine/boxes.md,
+  Items): one part a texel deep that takes the orientation of the part it is joined to, its origin at the grip, a node at
+  its tip. How it is held is `heldKind`: a block at its middle, an item whose id names a tool (sword, pickaxe, axe,
+  shovel, hoe, spear, mace, trident, stick, rod, bone, brush; the game says so in item models a store does not keep) at
+  the lower end of its handle, any other item at its middle. Joined to a hand with no facing of its own, it lies as a
+  held tool does (the hand's rest, Shapes below).
+- `sprite(entry)`: `entry` is a merged entry of kind `ui` (else `not-a-sprite`, "This is not an interface picture.").
+  The model is `spriteShape`: one part, one box the size of the picture with no depth, its front the picture and its
+  back the picture's mirror, standing on the middle of its lower edge; it is not an item and takes no holder's
+  orientation. Its texture is the whole picture, margins kept, so a hotbar and its selection line up as the game draws
+  them.
+
+Both answer `{model, picture: {bytes, sha256, width, height}, name, source: {pack, key, sha256}}`: the model the caller's
+own copy, the picture's bytes shared and not to be changed. What they made is kept for the next ask, the last 64 or
+2 MB of pictures, least recently used first, and dropped with its pack; characters are kept the same way
+(`madeCache` in `service.mjs`, 16 and 4 MB).
 
 ## Browser
 

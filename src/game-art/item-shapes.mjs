@@ -147,3 +147,26 @@ export function itemShape(picture, {name = 'Item', kind, grip, steps = 8} = {}) 
     texture,
   };
 }
+
+/** Items the game holds as tools, by the words of their ids (the game says so in its item models, which a store does
+ * not keep): held at the lower left end of the handle, the bone running to the blade's tip. */
+const TOOL_WORDS = /(?:^|_)(?:sword|pickaxe|axe|shovel|hoe|spear|mace|trident|stick|rod|bone|brush)$/;
+/** How a catalogue entry is held: a block as a block, an item whose id names a tool as a tool, any other item at the
+ * middle of its picture. */
+export const heldKind = entry => entry?.kind === 'block' ? 'block' : TOOL_WORDS.test(String(entry?.id ?? '')) ? 'tool' : 'item';
+
+/** A box model of a flat picture that is put on the stage as it is (a heart, the hotbar and its selection): one part,
+ * one box the size of the picture and no depth, its front the picture and its back the picture's mirror, standing on
+ * the middle of its lower edge (the model's origin). It is not an item and does not inherit a holder's orientation.
+ * `{model, texture}`, the texture the picture itself; a picture larger than `ITEM_MAX_SIDE` is refused. */
+export function spriteShape(picture, {name = 'Picture', steps = 8} = {}) {
+  if (!picture || !(picture.width > 0) || !(picture.height > 0) || picture.data?.length !== picture.width * picture.height * 4) throw new RangeError('A picture needs a width, a height and RGBA data');
+  if (picture.width > ITEM_MAX_SIDE || picture.height > ITEM_MAX_SIDE) throw new RangeError(`A picture is at most ${ITEM_MAX_SIDE} texels a side`);
+  const {width: w, height: h} = picture;
+  const cube = {origin: [-w / 2, 0, 0], size: [w, h, 0], uv: {front: {uv: [0, 0], size: [w, h]}, back: {uv: [w, 0], size: [-w, h]}}};
+  return {
+    model: {version: BOX_MODEL_VERSION, name, texture: {w, h}, steps,
+      parts: [{id: 'picture', name, parent: null, pivot: [0, 0, 0], end: [0, h, 0], cubes: [cube]}]},
+    texture: {width: w, height: h, data: new Uint8ClampedArray(picture.data)},
+  };
+}

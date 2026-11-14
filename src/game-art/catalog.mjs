@@ -200,6 +200,8 @@ const ERROR_MESSAGES = {
   'not-in-this-build': 'errors.gameArt.onlyInTheDesktopApp',
   'unknown-source': 'errors.gameArt.thisIsNotAGameArtSource',
   'not-a-character': 'errors.gameArt.thisIsNotACharacter',
+  'not-an-item': 'errors.gameArt.thisIsNotAnItem',
+  'not-a-sprite': 'errors.gameArt.thisIsNotAnInterfacePicture',
   'mobs-missing': 'errors.gameArt.theMobsCouldNotBeAdded',
   failed: 'errors.gameArt.theGameArtStoppedUnexpectedly',
 };

@@ -1,13 +1,14 @@
 import {messageError} from '../localized-error.mjs';
 import {encodeRGBAPNG} from '../drawing-png.mjs';
-import {displayName, gameArtError, sortEntries} from './catalog.mjs';
+import {displayName, gameArtError, parseHex, sortEntries} from './catalog.mjs';
 import {readsShapes, runGameArtJob} from './extract-client.mjs';
 import {desktopPlatform, webPlatform} from './platforms.mjs';
-import {browserPictureDecoder} from './pictures.mjs';
 import {sha256Hex} from './sha256.mjs';
 import {MOBS_READER, makeLook, normalLook} from './mobs.mjs';
 import {playerShape, PLAYER_ARMS} from './player-shapes.mjs';
 import {defaultSkin, readSkin, SKIN_MAX_WIDTH} from './skins.mjs';
+import {heldKind, itemShape, spriteShape} from './item-shapes.mjs';
+import {browserPictureDecoder, crop, tinted} from './pictures.mjs';
 
 /**
  * The interface's one door to game art (docs/GAME-ART.md, "The service"), the same on the desktop and in the
@@ -16,8 +17,9 @@ import {defaultSkin, readSkin, SKIN_MAX_WIDTH} from './skins.mjs';
  * shapes to whoever shows or places them. Where the bytes come from and where they are kept is the platform's
  * (platforms.mjs); this module has no branch on it.
  *
- * It also **makes characters**: a mob in any of its looks, or a player from a skin, as a box model and one picture
- * (docs/GAME-ART.md, "Characters").
+ * It also **makes figures**: a mob in any of its looks, or a player from a skin, as a box model and one picture
+ * (docs/GAME-ART.md, "Characters"), and an item, a block held as one, or an interface picture the same way
+ * ("Items and interface pictures as figures").
  *
  * Events (`on(type, listener)`, which returns a function that stops listening): `progress` {phase, done, total,
  * part, fraction}, `connected` {pack}, `removed` {id}, `order` {order}, and `changed` after any of those or when
@@ -27,6 +29,8 @@ import {defaultSkin, readSkin, SKIN_MAX_WIDTH} from './skins.mjs';
 const PICTURE_CACHE = Object.freeze({bytes: 8 * 1024 * 1024, count: 512});
 /** Characters made for a look other than the default, and the parsed files they are made from. */
 const CHARACTER_CACHE = Object.freeze({bytes: 4 * 1024 * 1024, count: 16, looks: 16});
+/** Items and interface pictures made as figures. */
+const FIGURE_CACHE = Object.freeze({bytes: 2 * 1024 * 1024, count: 64});
 const WRITES_IN_FLIGHT = 4;
 /** Entries the merged view names from their ids again; a mob's name is its reader's (MOBS_READER reads it again). */
 const NAMED_KINDS = new Set(['block', 'item']);
@@ -39,6 +43,31 @@ const mib = bytes => Math.ceil(bytes / (1024 * 1024));
 /** How far one part of a connection is, by its phase: the source read or downloaded, unpacked, stored. */
 const PHASES = Object.freeze({source: [0, 0.5], base: [0.5, 0.05], reading: [0.55, 0.05], blocks: [0.6, 0.15], items: [0.75, 0.05],
   interface: [0.8, 0.02], atlas: [0.82, 0.03], shapes: [0.6, 0.25], storing: [0.85, 0.15], done: [1, 0]});
+/**
+ * What the service made, least recently used first, within a count and a total of picture bytes: `get(key, make)`
+ * answers the promise made for `key` or makes one (a failed one is forgotten), `prune(keep)` drops the keys `keep`
+ * refuses (those of packs no longer in the store).
+ */
+function madeCache({bytes: maxBytes, count: maxCount}) {
+  const made = new Map(); // key -> {made: promise, bytes}
+  let bytes = 0;
+  const drop = key => { const known = made.get(key); if (known) { made.delete(key); bytes -= known.bytes; } };
+  return {
+    get(key, make) {
+      let known = made.get(key);
+      if (known) { made.delete(key); made.set(key, known); return known.made; }
+      known = {made: make(), bytes: 0};
+      made.set(key, known);
+      known.made.then(result => {
+        if (made.get(key) !== known) return;
+        known.bytes = result.picture.bytes.byteLength; bytes += known.bytes;
+        for (const old of made.keys()) { if (bytes <= maxBytes && made.size <= maxCount) break; if (old !== key) drop(old); }
+      }, () => { if (made.get(key) === known) made.delete(key); });
+      return known.made;
+    },
+    prune(keep) { for (const key of [...made.keys()]) if (!keep(key)) drop(key); },
+  };
+}
 const partFraction = ({phase, done, total}) => { const [start, width] = PHASES[phase] ?? [0, 0]; return start + width * (total > 0 ? Math.min(1, done / total) : 0); };
 
 /** What the status says of a pack: no more than the interface needs to show and order it. */
@@ -65,8 +94,8 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   let pictureBytes = 0;
   const atlases = new Map();    // pack id -> promise of its atlas bitmap
   const lookFiles = new Map();  // `${pack}/${looks id}` -> promise of a mob's parsed looks file, least recently used first
-  const characters = new Map(); // `${pack}/${key}/${look}` -> promise of a made character, least recently used first
-  let characterBytes = 0;
+  const characters = madeCache(CHARACTER_CACHE); // `${pack}/${key}/${look}` -> a made character
+  const figures = madeCache(FIGURE_CACHE);        // `${pack}/${key}` -> a made item or interface picture
   let decoder = decodePicture;
   const decode = (bytes, name) => (decoder ??= browserPictureDecoder({maxPixels: SKIN_MAX_WIDTH * SKIN_MAX_WIDTH}))(bytes, name);
 
@@ -93,7 +122,7 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
     for (const cache of [catalogues, atlases]) for (const id of [...cache.keys()]) if (!packIds.has(id)) cache.delete(id);
     for (const [key, bytes] of [...pictures]) if (gone(key)) { pictures.delete(key); pictureBytes -= bytes.byteLength; }
     for (const key of [...lookFiles.keys()]) if (gone(key)) lookFiles.delete(key);
-    for (const key of [...characters.keys()]) if (gone(key)) dropCharacter(key);
+    for (const cache of [characters, figures]) cache.prune(key => !gone(key));
   }
   store.subscribe?.(() => { invalidate(); emit('changed', {}); });
 
@@ -391,12 +420,6 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
     return reading;
   }
 
-  function dropCharacter(key) {
-    const known = characters.get(key);
-    if (!known) return;
-    characters.delete(key); characterBytes -= known.bytes;
-  }
-
   /** The default look is read as the store keeps it; any other is made from the mob's looks file and pictures. */
   async function makeCharacter(entry, selection) {
     if (!Object.keys(selection).length) {
@@ -418,19 +441,7 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   async function character(entry, look = {}) {
     mobEntry(entry);
     const selection = normalLook(entry.choices, look);
-    const key = `${entry.pack}/${entry.key}/${JSON.stringify(selection)}`;
-    let known = characters.get(key);
-    if (known) { characters.delete(key); characters.set(key, known); }
-    else {
-      known = {made: makeCharacter(entry, selection), bytes: 0};
-      characters.set(key, known);
-      known.made.then(made => {
-        if (characters.get(key) !== known) return;
-        known.bytes = made.picture.bytes.byteLength; characterBytes += known.bytes;
-        for (const old of characters.keys()) { if (characterBytes <= CHARACTER_CACHE.bytes && characters.size <= CHARACTER_CACHE.count) break; if (old !== key) dropCharacter(old); }
-      }, () => { if (characters.get(key) === known) characters.delete(key); });
-    }
-    const made = await known.made;
+    const made = await characters.get(`${entry.pack}/${entry.key}/${JSON.stringify(selection)}`, () => makeCharacter(entry, selection));
     return {model: structuredClone(made.model), picture: {...made.picture}, name: entry.name,
       source: {pack: entry.pack, key: entry.key, look: {...selection}, sha256: made.picture.sha256}};
   }
@@ -459,6 +470,53 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
       source: own ? {kind: 'own-skin', sha256} : {kind: 'own-skin', sha256, default: true}};
   }
 
+  // ---- items and interface pictures as figures (docs/GAME-ART.md, "Items and interface pictures as figures")
+
+  /** An entry's picture as the catalogue describes it: its first frame (an animated picture is a strip of frames), in
+   * its tint where the game colours a grey picture. */
+  async function entryPicture(entry) {
+    const decoded = await decode(await picture(entry), 'picture.png');
+    const width = Math.min(entry.width ?? decoded.width, decoded.width), height = Math.min(entry.height ?? decoded.height, decoded.height);
+    const frame = width === decoded.width && height === decoded.height ? decoded : crop(decoded, 0, 0, width, height);
+    return entry.tint?.color && !entry.tint.baked ? tinted(frame, parseHex(entry.tint.color)) : frame;
+  }
+  /** A made shape as what a figure is built from: its texture encoded once and named by its SHA-256. */
+  async function figureOf({model, texture}) {
+    const bytes = encodeRGBAPNG(texture.data, texture.width, texture.height), sha256 = await sha256Hex(bytes);
+    return {model, picture: {bytes, sha256, width: texture.width, height: texture.height}};
+  }
+  const figureAnswer = (entry, made) => ({model: structuredClone(made.model), picture: {...made.picture}, name: entry.name,
+    source: {pack: entry.pack, key: entry.key, sha256: made.picture.sha256}});
+  const mergedEntry = (entry, kinds, code) => {
+    if (!kinds.includes(entry?.kind) || typeof entry.pack !== 'string' || typeof entry.picture !== 'string') throw gameArtError(code);
+    return entry;
+  };
+
+  /**
+   * An item, or a block held as one, as a figure: `{model, picture: {bytes, sha256, width, height}, name, source}`, the
+   * model made by `itemShape` (item-shapes.mjs: one part a texel deep that takes its holder's orientation, its origin at
+   * the grip, a node at its tip), held as a tool, a block or another item as `heldKind` says. `entry` is a merged
+   * catalogue entry of kind `item` or `block` (anything else fails with `not-an-item`); `source` is `{pack, key,
+   * sha256}`. The model is the caller's own copy; the picture's bytes are shared and must not be changed.
+   */
+  async function item(entry) {
+    mergedEntry(entry, ['item', 'block'], 'not-an-item');
+    const made = await figures.get(`${entry.pack}/${entry.key}`, async () =>
+      figureOf(itemShape(await entryPicture(entry), {name: entry.name, kind: heldKind(entry)})));
+    return figureAnswer(entry, made);
+  }
+
+  /**
+   * An interface picture (a heart, the hotbar, its selection) as a figure, answered as `item` answers: a flat model of
+   * one part and one box the size of the picture (`spriteShape`), standing on the middle of its lower edge. `entry` is a
+   * merged catalogue entry of kind `ui` (anything else fails with `not-a-sprite`).
+   */
+  async function sprite(entry) {
+    mergedEntry(entry, ['ui'], 'not-a-sprite');
+    const made = await figures.get(`${entry.pack}/${entry.key}`, async () => figureOf(spriteShape(await entryPicture(entry), {name: entry.name})));
+    return figureAnswer(entry, made);
+  }
+
   async function setOrder(order) {
     const next = await store.setPackOrder(order);
     invalidate();
@@ -483,7 +541,7 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
 
   function cancel() { job?.controller.abort(); }
 
-  return {status, sources, connect, cancel, catalogue, picture, atlas, shapes, shape, looks, character, playerCharacter, setOrder, remove, skinByName,
+  return {status, sources, connect, cancel, catalogue, picture, atlas, shapes, shape, looks, character, playerCharacter, item, sprite, setOrder, remove, skinByName,
     reveal: () => platform.reveal(), on, get busy() { return Boolean(job); }};
 }
 
