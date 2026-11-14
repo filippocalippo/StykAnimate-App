@@ -45,6 +45,8 @@ pub struct HomeView {
 pub struct State {
     pub window: Window,
     pub home: HomeView,
+    /// When the export Share started began (`ShareExport`): its elapsed time and time left are measured from it.
+    pub share_started: Option<std::time::Instant>,
     pub dialogs: Vec<(u64, DialogRequest)>,
     /// Physical pixels per logical pixel of the stage's surface.
     pub dpr: f64,
@@ -57,6 +59,6 @@ pub struct State {
 
 impl State {
     pub fn new(test: Option<TestHooks>) -> State {
-        State { window: Window::default(), home: HomeView::default(), dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test }
+        State { window: Window::default(), home: HomeView::default(), share_started: None, dialogs: Vec::new(), dpr: 1.0, down: Vec::new(), input: InputQueue::new(), test }
     }
 }

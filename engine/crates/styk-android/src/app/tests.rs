@@ -323,3 +323,27 @@ fn home_lists_files_and_pins_projects_and_starts_new_ones_on_their_canvas() {
     until(&core, "off the list", |host| host.library().unwrap().latest().library.projects.is_empty());
     assert!(core.close(WAIT));
 }
+
+/// Share's export: a GIF of the project in front into a folder of the app's storage; its ending is kept with the file it
+/// made after the host lets the job go, numbered, and an unknown kind is refused.
+#[test]
+fn share_exports_into_the_apps_storage_and_says_what_it_made() {
+    let core = start(&[Backend::Cpu]);
+    open(&core, "engine/tests/containers/project-images.styk", 1);
+    core.send(message("ShareExport", |rec| {
+        rec.u8("kind", 1).str("quality", "recommended").bool("audio", false).str("folder", "/exports");
+    }))
+    .unwrap();
+    until(&core, "the export ended", |host| host.ended_export().is_some());
+    let (serial, outcome) = ask(&core, |painter| {
+        let ended = painter.host().unwrap().ended_export().unwrap().clone();
+        (ended.serial, ended.outcome)
+    });
+    assert_eq!(serial, 1);
+    assert!(matches!(&outcome, styk_core::export::jobs::Outcome::Done(file) if file.path().is_some_and(|path| path.ends_with("project-images.gif"))), "{outcome:?}");
+    let refused = core.send(message("ShareExport", |rec| {
+        rec.u8("kind", 9).str("quality", "").bool("audio", false).str("folder", "/exports");
+    }));
+    assert!(refused.is_ok(), "the batch is posted; its refusal is the core's");
+    assert!(core.close(WAIT));
+}

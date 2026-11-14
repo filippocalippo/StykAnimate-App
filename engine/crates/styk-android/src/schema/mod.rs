@@ -33,6 +33,7 @@
 //! | 15    | `home`       | `home`     | Home: the project list, new canvases, recovery copies; going Home |
 //! | 20    | `editor`     | `editor`   | the editor's chrome: Undo and Redo, the gesture label, the frame box |
 //! | 21    | `strip`      | `strip`    | the frames strip's cards in the timeline window's frames     |
+//! | 26    | `share`      | `share`    | Share: an export into the app's storage, its progress, the file it made |
 //!
 //! **Layout.** A record is its fields one after the other, little-endian, unaligned, with no padding; a string is its UTF-8
 //! bytes elsewhere in the same buffer, a list its records one after the other there, each a `u32` offset and a `u32` count
@@ -50,6 +51,7 @@ pub mod notices;
 pub mod playhead;
 pub mod registry;
 pub mod selection;
+pub mod share;
 pub mod stage;
 pub mod strip;
 pub mod timeline;
@@ -68,6 +70,7 @@ pub const PARTS: &[&Part] = &[
     &stage::PART,
     &lifecycle::PART,
     &home::PART,
+    &share::PART,
     &editor::PART,
     &strip::PART,
 ];

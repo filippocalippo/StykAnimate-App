@@ -16,6 +16,7 @@ mod notices;
 mod playhead;
 mod registry;
 mod selection;
+mod share;
 mod stage;
 mod strip;
 mod timeline;
@@ -52,6 +53,7 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("editor", editor::encode),
     ("strip", strip::encode),
     ("home", home::encode),
+    ("share", share::encode),
 ];
 
 /// One section as published: its revision (it changes when its bytes do) and its bytes.
