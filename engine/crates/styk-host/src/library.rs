@@ -52,12 +52,15 @@ pub struct Lane {
     receive: Receiver<Snapshot>,
     latest: Snapshot,
     spawner: Arc<dyn Spawner>,
+    /// The list's folder (`<user data>/project-library`), where the pictures are.
+    pictures: PathBuf,
 }
 
 impl Lane {
     /// Starts the worker over `directory` (`<user data>/project-library`), reading and writing through `files`. Nothing
     /// is read until the first change.
     pub fn start(directory: PathBuf, files: Arc<dyn Files>, spawner: Arc<dyn Spawner>, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Lane, String> {
+        let pictures = directory.join("previews");
         let (send, inbox) = sync_channel::<Change>(64);
         let (outbox, receive) = sync_channel::<Snapshot>(4);
         spawner
@@ -80,7 +83,7 @@ impl Lane {
                 }),
             )
             .map_err(|error| error.to_string())?;
-        let lane = Lane { send, receive, latest: Snapshot::default(), spawner };
+        let lane = Lane { send, receive, latest: Snapshot::default(), spawner, pictures };
         lane.change(Change::Refresh);
         Ok(lane)
     }
@@ -112,6 +115,12 @@ impl Lane {
 
     pub fn latest(&self) -> &Snapshot {
         &self.latest
+    }
+
+    /// Where a listed project's picture is kept (a PNG, 320 points wide), whether or not one was made yet: an interface
+    /// decodes it there itself, off its main thread, when the project's card says it has one.
+    pub fn picture_path(&self, id: &str) -> PathBuf {
+        self.pictures.join(format!("{id}.png"))
     }
 
     /// Takes the refusal of the last snapshot, once.

@@ -5,6 +5,7 @@
 mod core;
 mod dialogs;
 mod documents;
+mod home;
 mod jobs;
 mod lifecycle;
 mod notices;
@@ -14,6 +15,7 @@ mod selection;
 mod settings;
 pub mod stage;
 mod timeline;
+mod tools;
 
 use styk_host::Host;
 
@@ -42,7 +44,9 @@ const HANDLERS: &[(&str, Handle)] = &[
     ("jobs", jobs::handle),
     ("stage", stage::handle),
     ("lifecycle", lifecycle::handle),
+    ("home", home::handle),
     ("settings", settings::handle),
+    ("tools", tools::handle),
 ];
 
 /// Runs the messages of a batch in order. One that cannot be read or run ends the batch with its reason (the messages

@@ -274,6 +274,39 @@ core.send { set(Preferences.QUICK_FIGURE, listOf("mirror", "copy")); addWord(Pre
 setting cannot hold is refused with a notice. `resetSetting(key)` puts one back to its default. `SettingsTest` is the
 pattern.
 
+**The Settings page** is the core's one declarative table (`styk_core::settings::page`): `showSettings(section, query)`
+fills `facts.settings.sections` (Interface, Canvas, Animation and, in the touch interface, Gestures) and `rows` (a
+section's, or a search's best first), each row with its label, hint, control (switch, choice, slider, numbers, colour,
+language), value, options and whether it holds its default; `hideSettings()` stops them crossing. Rows only a mouse or a
+window has (the wheel's zoom, the touch interface's own switch) are not on a phone; the phone's own (the hand, haptics,
+teaching, the timeline at start, dimming) and Gestures are not on a desktop.
+
+### All tools, Home, and the menus a long press shows
+
+**All tools** (`facts.tools`, `showTools(query)`, `runTool(id)`) is the command palette of a phone
+(`styk_core::palette`): the recent commands first, then every command by the registry's category in today's order, each
+tile with its label, glyph, state, why it cannot run now, and how a phone does it besides the tile (a gesture, a place:
+it follows Settings › Gestures); the commands a phone does not have (windows, updates, a keyboard's keys, docking,
+Tutorials and Privacy, which are product decisions) are the last group, disabled, with the reason. A search ranks
+commands, Settings rows and Go to frame as today's palette ranks; a command run from the page is remembered (the
+`recentCommands` setting).
+
+**Home** (`facts.home`, filled while Home is in front) is the project list as Home shows it (`styk_core::home`): the
+scopes with their counts, the search and the order (`homeView`, the `homeSort` setting), the window of cards the screen
+asked for (`homeWindow`), each card with its origin, when it was opened and changed, how long it plays, its size, whether
+its file is gone and whether it is open already, and the path of its picture (a PNG in the app's storage: decode it off
+the main thread). `openProject`, `pinProject`, `fileProject` and `removeProject` arrange it. A folder's name is asked
+through the core's generic ask (`askFolder`, `facts.home.ask`, `answerAsk`): a refused name comes back with today's
+message under the field. `starts_here` says whether Home shows at start; `canvases` are Start's (a tap sends
+`homeNew(id)`); `homeShow(shown)` shows Home over the open projects or leaves it; `homeZone(minutes)` gives the core the
+person's UTC offset. A card's `open` is the tab it is open in (0 when not), and opening it brings that tab to the front;
+`picture_stamp` changes when its picture does.
+
+**Menus.** A long press on the selection's name or its pill's more button shows the selection's menu, and one on a
+project in the switcher its tab menu: `styk_core::menus::object` and `menus::tab` (today's `objectMenuItems` and
+`projectMenuItems`); the stage's own long press is `actions.rs` ("what applies here"). `ShellTest` drives Settings, All
+tools and Home as an interface does.
+
 ### Tests on a computer
 
 `npm run android:jvm` (`node scripts/android.mjs jvm [--tests PATTERN]`) builds the binding for this computer and runs every

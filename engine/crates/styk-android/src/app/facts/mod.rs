@@ -9,6 +9,7 @@
 
 mod dialogs;
 mod documents;
+mod home;
 mod jobs;
 mod notices;
 mod playhead;
@@ -17,6 +18,7 @@ mod selection;
 mod settings;
 mod stage;
 mod timeline;
+mod tools;
 
 pub use jobs::EXPORT as EXPORT_JOB;
 
@@ -47,7 +49,9 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("dialogs", dialogs::encode),
     ("jobs", jobs::encode),
     ("stage", stage::encode),
+    ("home", home::encode),
     ("settings", settings::encode),
+    ("tools", tools::encode),
 ];
 
 /// One section as published: its revision (it changes when its bytes do) and its bytes.

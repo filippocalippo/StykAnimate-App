@@ -51,6 +51,10 @@ class SettingsTest {
             assertEquals(listOf("mirror", "copy"), Preferences.QUICK_FIGURE.of(changed.settings))
             assertEquals(false, Preferences.HAPTICS.of(changed.settings))
             assertEquals("a hint is seen once", listOf("pose"), Preferences.HINTS_SEEN.of(changed.settings))
+            // The settings the interface applies itself cross always.
+            assertEquals(listOf("theme", "uiScale", "uiScaleMode", "locale"), changed.settings.applied.map { it.key })
+            core.send { setSetting("uiScale", "120") }
+            core.testing.awaitFacts { facts -> facts.settings.applied.any { it.key == "uiScale" && it.value == "120" } }
 
             // A value the key cannot hold is refused with a notice, and the value stays.
             core.send { setSetting("hand", "middle") }
