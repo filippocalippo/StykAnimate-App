@@ -41,7 +41,7 @@ export const SUITES = Object.freeze({
     passes: 2, parts: MACHINES,
   },
   features: {
-    description: 'What each heavier feature costs, about ten minutes: the busy scene plain and with pictures, effects, movieclips, a camera, text and filled shapes, and a long animation, on what a feature can slow, 2 passes.',
+    description: 'What each heavier feature costs, about ten minutes: the busy scene plain and with pictures, effects, movieclips, a camera, text, filled shapes and a world of blocks, and a long animation, on what a feature can slow, 2 passes.',
     passes: 2, parts: FEATURES,
   },
   drawing: {
