@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use styk_doc::{Blob, Obj, Value};
-use styk_eval::boxes::{self, PartPose, Pose};
+use styk_eval::boxes::{self, Orientation, PartPose, Pose};
 use styk_eval::doc::Figure;
 
 use crate::record::{num, uid};
@@ -153,10 +153,11 @@ fn drawn_as(object: &Value) -> (f64, bool) {
     (num(object, "scale").unwrap_or(1.0), object.get("image_text_flags").is_some_and(Value::truthy))
 }
 
-/// The rest angle of every segment of `figure`, by index, in `pose`.
-fn rest_angles(figure: &Figure, pose: Option<&Pose>, (scale, mirror): (f64, bool)) -> Vec<f64> {
+/// The rest angle of every segment of `figure`, by index, in `pose`, its root inheriting `held` (the orientation of the part it is
+/// held by, [`held_orientation`]): what the evaluation draws its swings from.
+fn rest_angles(figure: &Figure, pose: Option<&Pose>, held: Option<&Orientation>, (scale, mirror): (f64, bool)) -> Vec<f64> {
     let mut out = vec![0.0; figure.segments.len()];
-    boxes::rest_angles(figure, pose, scale, mirror, &mut out);
+    boxes::rest_angles_held(figure, pose, held, scale, mirror, &mut out);
     out
 }
 
@@ -166,20 +167,72 @@ fn stored_angles(object: &Value, definition: &Value) -> Vec<f64> {
     items(definition.get("segments")).iter().enumerate().map(|(i, segment)| own.get(i).and_then(Value::as_f64).or_else(|| num(segment, "angle_rad")).unwrap_or(0.0)).collect()
 }
 
-/// `object`'s record with its pose `after` in place of `before`, every part keeping its swing: each stored angle moves by the
-/// change of its part's rest angle.
-fn reposed(object: &Value, definition: &Value, figure: &Figure, before: Option<&Pose>, after: &Pose) -> Obj {
-    let drawn = drawn_as(object);
-    let (old, new) = (rest_angles(figure, before, drawn), rest_angles(figure, Some(after), drawn));
-    let mut record = object.as_obj().cloned().unwrap_or_default();
-    if old != new {
+/// `object`'s angles moved by the change from the rest angles `old` to `new`, so every part keeps its swing; `None` when no rest
+/// angle changed.
+fn shifted_angles(object: &Value, definition: &Value, old: &[f64], new: &[f64]) -> Option<Value> {
+    (old != new).then(|| {
         let angles: Vec<f64> = stored_angles(object, definition).into_iter().enumerate().map(|(i, angle)| angle + (new.get(i).copied().unwrap_or(0.0) - old.get(i).copied().unwrap_or(0.0))).collect();
-        record.set("angles", Value::nums(&angles));
+        Value::nums(&angles)
+    })
+}
+
+/// `object`'s record with its pose `after` in place of `before`, every part keeping its swing: each stored angle moves by the
+/// change of its part's rest angle. `held` is what the figure inherits from the part it is held by, which this change leaves alone.
+fn reposed(object: &Value, definition: &Value, figure: &Figure, held: Option<&Orientation>, before: Option<&Pose>, after: &Pose) -> Obj {
+    let drawn = drawn_as(object);
+    let (old, new) = (rest_angles(figure, before, held, drawn), rest_angles(figure, Some(after), held, drawn));
+    let mut record = object.as_obj().cloned().unwrap_or_default();
+    if let Some(angles) = shifted_angles(object, definition, &old, &new) {
+        record.set("angles", angles);
     }
     let stored = object.get("_stykBox").filter(|_| before.is_some());
     record.set("_stykBox", pose_record(stored, after));
     record.remove("runtime_segments");
     record
+}
+
+/// How long a chain of figures holding one another is followed.
+const MAX_HOLD_DEPTH: usize = 64;
+
+/// The slot in `objects` of the figure `object` is joined to, and the segment id of the handle it is joined at (none at the root).
+fn holder(objects: &[Value], object: &Value) -> Option<(usize, u32)> {
+    let join = object.get("join").filter(|join| join.is_object())?;
+    let handle = num(join, "target_handle_id").filter(|h| *h >= 1.0)? as u32;
+    let slot = match num(join, "target_unique_id") {
+        Some(target) => objects.iter().position(|o| num(o, "unique_id") == Some(target)),
+        None => crate::record::join_target(object),
+    }?;
+    Some((slot, handle))
+}
+
+/// The orientation the figure at `slot` of `objects` inherits from the part of a box figure it is held by, as the evaluation gives
+/// it (`boxes::locate`, with what its holder inherits in turn): `None` for a figure that does not inherit (`_styk.box.inherit`) or
+/// is held by no part of a box figure.
+fn held_orientation(document: &styk_eval::doc::Document, objects: &[Value], slot: usize, depth: usize) -> Option<Orientation> {
+    let object = objects.get(slot).filter(|_| depth <= MAX_HOLD_DEPTH)?;
+    let figure = document.figure(num(object, "figure_type_id")? as u32)?;
+    if !figure.box_figure.as_ref()?.inherit {
+        return None;
+    }
+    let (at, handle) = holder(objects, object)?;
+    let holding = objects.get(at)?;
+    let holder_figure = document.figure(num(holding, "figure_type_id")? as u32)?;
+    let index = holder_figure.segments.iter().position(|s| s.id == handle)?;
+    let above = held_orientation(document, objects, at, depth + 1);
+    Some(boxes::locate(holder_figure, read_pose(holding).as_ref(), above.as_ref(), index)?.orientation)
+}
+
+/// Whether the figure at `slot` hangs, through one join or a chain of them, from the figure at `top`.
+fn held_below(objects: &[Value], slot: usize, top: usize) -> bool {
+    let mut at = slot;
+    for _ in 0..=MAX_HOLD_DEPTH {
+        match objects.get(at).and_then(|object| holder(objects, object)) {
+            Some((above, _)) if above == top => return true,
+            Some((above, _)) => at = above,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// For each part of a box figure (by position in its order), the part that is its mirror image across the character's middle
@@ -285,9 +338,11 @@ impl Editor {
     /// its swing, as one history entry or part of the open gesture. Answers whether a pose changed.
     fn change_box_poses(&mut self, label: &str, targets: Vec<Target>, change: impl Fn(&Pose, &Target, u32) -> Result<Pose, EditError>) -> Result<bool, EditError> {
         let changed = Cell::new(false);
+        let document = self.prepared()?.doc.clone();
         self.object_edit(label, |editor| {
-            let objects = editor.frame_objects();
             for target in &targets {
+                // The frame as the targets before this one left it: a figure held by one of them already took its change.
+                let objects = editor.frame_objects();
                 let Some(slot) = objects.iter().position(|o| uid(o) == Some(target.uid)) else { continue };
                 let before = read_pose(&objects[slot]);
                 let shown = before.clone().unwrap_or_default();
@@ -300,13 +355,42 @@ impl Editor {
                 if after == was {
                     continue;
                 }
-                let record = reposed(&objects[slot], &target.definition, &target.figure, before.as_ref(), &after);
+                let held = held_orientation(&document, &objects, slot, 0);
+                let record = reposed(&objects[slot], &target.definition, &target.figure, held.as_ref(), before.as_ref(), &after);
                 editor.replace_frame_object(slot, record);
                 changed.set(true);
+                editor.carry_to_held(&document, &objects, slot);
             }
             Ok(())
         })?;
         Ok(changed.get())
+    }
+
+    /// After the figure at `slot` changed its view (`before` is the frame as it was), every figure it holds that inherits the
+    /// orientation of the part holding it (an item in a hand), through a chain of them too, keeps its swings: its stored angles move
+    /// by the change of its rest angles from the orientation it inherited to the one it inherits now (`boxes::rest_angles_held`).
+    /// Their own poses do not change. Such figures are joined to the changed one, so the gesture holds them.
+    fn carry_to_held(&mut self, document: &styk_eval::doc::Document, before: &[Value], slot: usize) {
+        let now = self.frame_objects();
+        for (at, object) in now.iter().enumerate() {
+            if at == slot || !held_below(&now, at, slot) {
+                continue;
+            }
+            let (was, is) = (held_orientation(document, before, at, 0), held_orientation(document, &now, at, 0));
+            if was == is {
+                continue;
+            }
+            let Some(figure) = num(object, "figure_type_id").and_then(|id| document.figure(id as u32)) else { continue };
+            let definition = self.figure_value(object);
+            let (pose, drawn) = (read_pose(object), drawn_as(object));
+            let (old, new) = (rest_angles(figure, pose.as_ref(), was.as_ref(), drawn), rest_angles(figure, pose.as_ref(), is.as_ref(), drawn));
+            if let Some(angles) = shifted_angles(object, &definition, &old, &new) {
+                let mut record = object.as_obj().cloned().unwrap_or_default();
+                record.set("angles", angles);
+                record.remove("runtime_segments");
+                self.replace_frame_object(at, record);
+            }
+        }
     }
 
     /// The segment id `{segment}` names, a part of the target's figure.
@@ -414,7 +498,8 @@ impl Editor {
             }
         }
         let drawn = drawn_as(object);
-        let (old, new) = (rest_angles(&figure, before.as_ref(), drawn), rest_angles(&figure, Some(&after), drawn));
+        // A held item is flipped about its own pose's rest directions (docs/engine/boxes.md "Flip").
+        let (old, new) = (rest_angles(&figure, before.as_ref(), None, drawn), rest_angles(&figure, Some(&after), None, drawn));
         let stored = stored_angles(object, definition);
         let angles: Vec<f64> = (0..stored.len())
             .map(|index| {
@@ -436,7 +521,7 @@ impl Editor {
     /// `docs/engine/boxes.md`) and its picture (PNG bytes, or a PNG data URL), standing at `at` (the canvas's centre by default)
     /// with every part at rest in its view, on the active figure layer, as one history entry that keeps its new definition (the
     /// insertion a library figure takes). `source` (where its pictures came from, `docs/BLOCKS.md`) is stored on the figure, and a
-    /// model's `item` and `inherit` flags with it. Answers the new figure's pose record, selected.
+    /// model's `item` and `inherit` marks with it (`figure_from_model`). Answers the new figure's pose record, selected.
     fn insert_box_figure(&mut self, options: &Value) -> Result<Value, EditError> {
         self.refuse_on_content_layer()?;
         let record = options.get("model").filter(|m| m.is_object()).ok_or_else(|| invalid("errors.boxFigures.theShapeCannotBeRead"))?;
@@ -473,11 +558,6 @@ impl Editor {
         let mut header = styk.get("box").and_then(Value::as_obj).cloned().unwrap_or_default();
         if let Some(source) = source {
             header.set("source", source.clone());
-        }
-        for flag in ["item", "inherit"] {
-            if let Some(value @ Value::Bool(_)) = record.get(flag) {
-                header.set(flag, value.clone());
-            }
         }
         styk.set("box", Value::object(header));
         figure.set("_styk", Value::object(styk));
@@ -680,7 +760,7 @@ impl Editor {
             let before = read_pose(object);
             let shown = before.clone().unwrap_or_default();
             let drawn = drawn_as(object);
-            let old_rest = rest_angles(&old_figure, before.as_ref(), drawn);
+            let old_rest = rest_angles(&old_figure, before.as_ref(), None, drawn);
             let stored = stored_angles(object, &definition);
             let mut after = Pose { facing: shown.facing, steps: shown.steps, parts: BTreeMap::new() };
             for id in &new_ids {
@@ -711,9 +791,12 @@ impl Editor {
 
     /// `getBoxPose({object})` (the selected figure by default): what the Facing and Turn controls show of a box figure in the frame
     /// on show. `{object, figure, facing, steps, ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn,
-    /// tilt, view}]}`: `steps` the views a turn has in this pose, `ownSteps` the pose's own count (`null`: the figure's), each `view`
-    /// `{turn, tilt, steps, turnDegrees, tiltDegrees}` as the evaluation shows the part (the figure's own `view` its facing), each
-    /// `parent` the segment id of the part it hangs from (`null` at the root). `null` for a figure that is not a box figure.
+    /// tilt, view, seen}]}`: `steps` the views a turn has in this pose, `ownSteps` the pose's own count (`null`: the figure's); a
+    /// part's `view` `{turn, tilt, steps, turnDegrees, tiltDegrees}` is its own turn and tilt in its parent's frame as the evaluation
+    /// rounds them (`PartGeometry::view`; the figure's own `view` is its facing), and `seen` `{turnDegrees, upright}` where it is seen
+    /// from (`PartGeometry::orientation`): the turn about the upright axis after every part above it, and whether that turn is all
+    /// of it (no tilt or rest of it or above it turns it too); `parent` is the segment id of the part it hangs from (`null` at the
+    /// root). `null` for a figure that is not a box figure.
     pub(crate) fn interface_box_pose(&self, options: Option<Value>) -> Result<Option<Value>, EditError> {
         let frame = self.selection_frame()?;
         let named = options.as_ref().and_then(|o| o.get("object")).and_then(Value::as_f64);
@@ -758,7 +841,14 @@ impl Editor {
                 out.set("node", Value::Bool(segment.box_part.as_ref().is_some_and(|p| p.node)));
                 out.set("turn", Value::Num(part.turn));
                 out.set("tilt", Value::Num(part.tilt));
-                out.set("view", geometry.and_then(|g| g.get(position)).map_or(Value::Null, |g| view(g.view)));
+                let built = geometry.and_then(|g| g.get(position));
+                out.set("view", built.map_or(Value::Null, |g| view(g.view)));
+                out.set("seen", built.map_or(Value::Null, |g| {
+                    let mut seen = Obj::new();
+                    seen.set("turnDegrees", Value::Num(g.orientation.turn as f64 * 22.5));
+                    seen.set("upright", Value::Bool(g.orientation.before.is_none()));
+                    Value::object(seen)
+                }));
                 Value::object(out)
             })
             .collect();

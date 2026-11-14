@@ -84,7 +84,7 @@ arm. A held stick figure follows the same order; a stick figure holds anything a
 **Edited.** `insertBoxFigure` makes one from a box model and its picture (the picture handed over as bytes) on the
 active figure layer, as a library figure is inserted. `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are
 session commands, one history step each, part of an open gesture when there is one; a change of view keeps every
-part's swing, and a swing is today's pose edit. A flip turns a box figure to face the other way, its skin unmirrored,
+part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. A flip turns a box figure to face the other way, its skin unmirrored,
 and cannot turn it upside down. `replaceBoxPicture` gives every instance a new skin and `replaceBoxModel` a new shape
 (classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface reads of a pose. Every other
 command works on a box figure as on any figure, except those that would change its joints (Build, Set Origin,

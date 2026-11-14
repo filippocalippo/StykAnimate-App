@@ -99,7 +99,8 @@ test('a box figure is made from its model and picture, turned, tilted, stepped a
   assert.equal(pose.object, uid);
   assert.deepEqual(pose.view, {turn: 2, tilt: 0, steps: 8, turnDegrees: 90, tiltDegrees: 0}, '100 degrees shows the side');
   const head = pose.parts.find(entry => entry.segment === 2);
-  assert.deepEqual([head.name, head.node, head.turn, head.tilt, head.view.turn, head.view.turnDegrees], ['Head', false, 45, 22.5, 3, 135]);
+  assert.deepEqual([head.name, head.node, head.turn, head.tilt, head.view.turn, head.view.turnDegrees], ['Head', false, 45, 22.5, 1, 45], 'its own turn');
+  assert.deepEqual(head.seen, {turnDegrees: 135, upright: true}, 'seen from the side and a step round, as its body carries it');
   assert.equal(pose.parts.find(entry => entry.segment === 5).node, true, 'the hand is a place to join to');
 
   // A dragged turn of several steps is one undo.

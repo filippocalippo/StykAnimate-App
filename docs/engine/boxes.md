@@ -360,7 +360,7 @@ part's chain without placing anything, which is what the frame's order uses; bot
 
 **Between keys.** An item's turn holds as every turn does. Its swing tweens as its stored angle; the rest directions a
 tween subtracts are its own pose's (`boxes::rest_angles`), not the ones its inherited orientation gives
-(`boxes::rest_angles_held`, which a command that keeps an item's swing across a change of its holder's view can call).
+(`boxes::rest_angles_held`, which the [commands](#commands) that change a holder's view use to keep the item's swing).
 
 ## Items
 
@@ -458,7 +458,12 @@ A command that names an `object` acts on that figure, which must be selected; wi
 `boxes::rest_angles` (the pose's scale and mirror) and moves each stored angle by the change of its own rest angle. So the
 part whose view changed and every part whose view follows it keep their swings, whatever the evaluation's rule for what a
 part carries; nothing here works out a rest direction itself. A part whose rest angle does not change keeps its angle
-exactly: turning a figure whose bones all lie along the up axis changes no stored angle.
+exactly: turning a figure whose bones all lie along the up axis changes no stored angle. A figure that inherits the
+orientation of the part holding it (an item in a hand, [Joins](#joins)) has its rest angles worked out under that orientation
+(`boxes::rest_angles_held`, the holder's part found by `boxes::locate`), and when a holder's view changes, every figure it holds
+that inherits, through a chain of them too, keeps its swing the same way in the same entry (its own pose does not change). A
+flip and a new shape (`replaceBoxModel`) work a held item out from its own pose's rest directions, not the ones its holder
+gives it.
 
 **Flip.** A horizontal flip (`mirrorFigure`, `mirrorSelection`, `mirrorFiguresInFrames`; `Editor::box_mirror`) of a box
 figure turns it to face the other way instead of mirroring its pictures, which would mirror its skin: the facing and every
@@ -476,10 +481,11 @@ pictures of a file it opened. A PNG data URL is taken too. The picture must be a
 multiple of it, the same on both sides, at most 8,192 pixels a side.
 
 **What the interface reads.** `getBoxPose({object?})` (a session read, `SESSION_READS`): `{object, figure, facing, steps,
-ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn, tilt, view}]}`, each `view` `{turn, tilt, steps,
-turnDegrees, tiltDegrees}` as the evaluation's geometry shows the part (`PartGeometry::view`), the figure's own `view` its
-facing, each `parent` the segment id of the part it hangs from (`null` at the root); `null` for a figure that is not a box
-figure. A figure's row (`styk_edit::figure_row`, `figureRow` in `src/lazy-table.mjs`, held to the same rows by
+ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn, tilt, view, seen}]}`, a part's `view` `{turn, tilt, steps,
+turnDegrees, tiltDegrees}` its own turn and tilt in its parent's frame as the evaluation rounds them (`PartGeometry::view`; the
+figure's own `view` is its facing), its `seen` `{turnDegrees, upright}` where it is seen from (`PartGeometry::orientation`: the
+turn about the upright axis after every part above it, and whether that turn is all of it, no tilt or rest turning it too),
+its `parent` the segment id of the part it hangs from (`null` at the root); `null` for a figure that is not a box figure. A figure's row (`styk_edit::figure_row`, `figureRow` in `src/lazy-table.mjs`, held to the same rows by
 `tests/lazy-table.test.mjs`) has the kind `Box` for a box figure, `Item` for one whose `_styk.box.item` is true and
 `Blocks` for a block layer's carrier, so the interface tells them apart without the definition.
 

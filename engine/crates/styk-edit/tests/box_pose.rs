@@ -530,7 +530,7 @@ fn the_read_names_each_part_and_the_view_the_evaluation_shows() {
     let parts: Vec<Value> = read.get("parts").unwrap().elements().unwrap().iter().collect();
     assert_eq!(parts.len(), 7);
     let head = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(2.0)).unwrap();
-    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"view":{"turn":3,"tilt":0,"steps":8,"turnDegrees":135,"tiltDegrees":0}}"#);
+    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true}}"#);
     let hand = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(5.0)).unwrap();
     assert_eq!((hand.get("node"), hand.get("parent").and_then(Value::as_f64)), (Some(&Value::Bool(true)), Some(3.0)));
     let leg = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(6.0)).unwrap();
@@ -709,4 +709,48 @@ fn a_box_figure_moves_to_another_layer_and_into_a_movieclip_with_its_pose() {
     assert_eq!(inner.path(&["_styk", "box", "unit"]).and_then(Value::as_f64), Some(UNIT));
     let text_of = text(&document);
     assert!(text_of.contains(r#""_stykBox":{"facing":90,"parts":{"2":{"turn":45}}}"#), "the clip keeps the pose");
+}
+
+/// An item made for the test: one thin slab whose bone runs up and across its picture, marked an item that inherits.
+const ITEM: &str = r#"{"version":1,"name":"Test item","texture":{"w":32,"h":16},"steps":8,"item":true,"inherit":true,"parts":[
+ {"id":"blade","name":"Blade","pivot":[0,0,0],"end":[8,8,0],"cubes":[{"origin":[0,0,-0.5],"size":[8,8,1],"uv":[0,0]}]}]}"#;
+
+#[test]
+fn an_item_held_in_a_hand_keeps_its_swing_when_the_hand_or_the_item_turns() {
+    let mut editor = Editor::new();
+    let holder = editor.insert(UPRIGHT, "");
+    let item = editor.insert(ITEM, "");
+    // The item in the right hand (segment 5).
+    editor.ok("joinFigure", &format!("[{holder}, 5]"));
+    // Its swing as drawn: its stored angle less its rest angle under the orientation the hand gives it (the engine's functions).
+    let swing = |editor: &mut Editor| {
+        let tree = editor.report().clone();
+        let document = styk_eval::load::Loader::new().document(&tree, "").unwrap();
+        let (hand, sword) = (editor.object(holder), editor.object(item));
+        let figure = |object: &Value| document.figure(object.get("figure_type_id").and_then(Value::as_f64).unwrap() as u32).unwrap().clone();
+        let (holding, held) = (figure(&hand), figure(&sword));
+        let index = holding.segments.iter().position(|s| s.id == 5).unwrap();
+        let orientation = boxes::locate(&holding, Some(&pose(&hand)), None, index).unwrap().orientation;
+        let mut rest = vec![0.0; held.segments.len()];
+        boxes::rest_angles_held(&held, Some(&pose(&sword)), Some(&orientation), UNIT, false, &mut rest);
+        angles(&sword)[0] - rest[0]
+    };
+    let at_rest = swing(&mut editor);
+    let stored = angles(&editor.object(item))[0];
+    editor.ok("updateObject", &format!(r#"[{{"angles":[{}]}}]"#, stored + 0.3 - at_rest));
+    close(&[swing(&mut editor)], &[0.3], "the swing set");
+    // The arm turns and tilts: the item it holds keeps its swing, in the same entry.
+    editor.ok("select", &format!("[{holder}, -1]"));
+    for args in [r#"{"segment":3,"turn":45}"#, r#"{"segment":3,"tilt":45}"#, r#"{"segment":1,"turn":-90}"#] {
+        let before = editor.report().clone();
+        editor.ok("setBoxPart", &format!("[{args}]"));
+        editor.undo_redo(&before);
+        close(&[swing(&mut editor)], &[0.3], &format!("after the holder's {args}"));
+    }
+    editor.ok("setBoxFacing", r#"[{"facing":135}]"#);
+    close(&[swing(&mut editor)], &[0.3], "after the holder's facing");
+    // The item turns in the hand: its own swing, under what the hand gives it, is kept too.
+    editor.ok("select", &format!("[{item}, -1]"));
+    editor.ok("setBoxFacing", r#"[{"facing":90}]"#);
+    close(&[swing(&mut editor)], &[0.3], "after the item's own facing");
 }
