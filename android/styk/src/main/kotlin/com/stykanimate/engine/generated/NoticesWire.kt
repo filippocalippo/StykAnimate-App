@@ -12,6 +12,7 @@ object NoticesPart {
     /** Its section's index in a snapshot. */
     const val SECTION = 6
     const val DISMISS_NOTICE = 601
+    const val DISMISS_NOTICE_KINDS = "u64"
 }
 
 /** The notices a person is shown now, the one on show first. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -33,6 +34,8 @@ data class Notices(
     val notices: List<Notice>,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "list"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Notices(emptyList())
@@ -84,6 +87,8 @@ data class Notice(
     val task: Boolean,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u64,str,str,u8,bool,bool"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Notice(0L, "", "", 0, false, false)

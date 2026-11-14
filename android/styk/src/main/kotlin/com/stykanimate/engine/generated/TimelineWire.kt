@@ -12,6 +12,7 @@ object TimelinePart {
     /** Its section's index in a snapshot. */
     const val SECTION = 5
     const val TIMELINE_WINDOW = 501
+    const val TIMELINE_WINDOW_KINDS = "u32,u32,u32,u32"
 }
 
 /** The window of the timeline the screen asked for (`TimelineWindow`): its rows, and their exposures within its frames. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -61,6 +62,8 @@ data class Timeline(
     val window: List<TimelineRow>,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u64,u32,u32,u32,u32,u32,str,list"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Timeline(0L, 0, 0, 0, 0, 0, "", emptyList())
@@ -137,6 +140,8 @@ data class TimelineRow(
     val cells: List<Exposure>,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,u8,u8,bool,bool,bool,bool,i32,u64,list"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = TimelineRow("", "", 0, 0, false, false, false, false, 0, 0L, emptyList())
@@ -178,6 +183,8 @@ data class Exposure(
     val tween: Boolean,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u32,u32,bool,bool"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Exposure(0, 0, false, false)

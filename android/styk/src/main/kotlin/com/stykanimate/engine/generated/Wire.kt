@@ -43,6 +43,8 @@ abstract class WireView {
         val start = buffer.getInt(at + offset)
         val length = buffer.getInt(at + offset + 4)
         if (length == 0) return ""
+        // The facts are heap buffers over the bytes that crossed: the string is made from them in place.
+        if (buffer.hasArray()) return String(buffer.array(), buffer.arrayOffset() + start, length, Charsets.UTF_8)
         val bytes = ByteArray(length)
         for (i in 0 until length) bytes[i] = buffer.get(start + i)
         return String(bytes, Charsets.UTF_8)
@@ -116,7 +118,7 @@ class Facts internal constructor(
     /** Grows by one with every snapshot the core publishes. */
     val serial: Long,
     private val revisions: LongArray,
-    private val buffers: Array<ByteBuffer>,
+    internal val buffers: Array<ByteBuffer>,
     /** Every command, with what a menu, a sheet or a button shows of it; running one. */
     val registry: Registry,
     /** The open projects; opening, creating and switching. */
@@ -160,7 +162,7 @@ class FactsDecoder {
      */
     fun update(serial: Long, revisions: LongArray, changed: Array<ByteArray?>): Facts {
         val old = facts
-        val buffers = Array(Wire.SECTION_COUNT) { index -> changed.getOrNull(index)?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN) } ?: old.buffer(index) }
+        val buffers = Array(Wire.SECTION_COUNT) { index -> changed.getOrNull(index)?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN) } ?: old.buffers[index] }
         facts = Facts(
             serial,
             revisions.copyOf(),

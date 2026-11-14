@@ -12,7 +12,9 @@ object SelectionPart {
     /** Its section's index in a snapshot. */
     const val SECTION = 4
     const val EDIT_PROPERTY = 401
+    const val EDIT_PROPERTY_KINDS = "str,u32,u8,f64,str,bool"
     const val TOGGLE_SECTION = 402
+    const val TOGGLE_SECTION_KINDS = "str"
 }
 
 /** What is selected and what the Properties panel shows for it. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -62,6 +64,8 @@ data class Selection(
     val sections: List<PropertySection>,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u32,u32,i32,str,str,str,bool,list"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Selection(0, 0, 0, "", "", "", false, emptyList())
@@ -112,6 +116,8 @@ data class PropertySection(
     val rows: List<PropertyRow>,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,bool,list"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = PropertySection("", "", false, emptyList())
@@ -161,6 +167,8 @@ data class PropertyRow(
     val enabled: Boolean,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u8,u8,str,str,f64,bool,bool"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = PropertyRow(0, 0, "", "", 0.0, false, false)

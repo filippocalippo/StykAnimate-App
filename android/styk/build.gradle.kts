@@ -46,6 +46,8 @@ val repository = rootProject.file("..")
 tasks.withType<Test>().configureEach {
     systemProperty("styk.jvmLibrary", jvmLibrary.absolutePath)
     systemProperty("styk.repository", repository.absolutePath)
+    // The measurement's documents (`npm run android:jvm` generates them; CoreCostTest skips without them).
+    systemProperty("styk.testDocuments", layout.buildDirectory.dir("test-documents").get().asFile.absolutePath)
     systemProperty("java.library.path", jvmLibrary.parentFile.absolutePath)
     inputs.files(provider { listOf(jvmLibrary).filter { it.exists() } }).withPropertyName("jvmLibrary")
 }

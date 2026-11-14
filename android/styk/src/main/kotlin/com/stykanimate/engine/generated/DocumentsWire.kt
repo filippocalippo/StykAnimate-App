@@ -12,9 +12,13 @@ object DocumentsPart {
     /** Its section's index in a snapshot. */
     const val SECTION = 2
     const val OPEN_FILE = 201
+    const val OPEN_FILE_KINDS = "str"
     const val OPEN_ADDRESS = 202
+    const val OPEN_ADDRESS_KINDS = "str,str,str"
     const val NEW_DOCUMENT = 203
+    const val NEW_DOCUMENT_KINDS = ""
     const val ACTIVATE = 204
+    const val ACTIVATE_KINDS = "u64"
 }
 
 /** The open projects and what is being opened. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -46,6 +50,8 @@ data class Documents(
     val projects: List<Project>,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u64,bool,list"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Documents(0L, false, emptyList())
@@ -103,6 +109,8 @@ data class Project(
     val file: String,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u64,str,str,bool,bool,str"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Project(0L, "", "", false, false, "")

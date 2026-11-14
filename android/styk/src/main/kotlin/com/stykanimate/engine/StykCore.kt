@@ -244,6 +244,17 @@ class StykCore private constructor(
         /** Moves the core's clock forward (a [Platform.TEST] core only: its clock moves only so). */
         fun advanceClock(millis: Int) = send { this.advanceClock(millis) }
 
+        /**
+         * Gives the core's stage a surface in memory of [width] × [height] physical pixels at [density] physical pixels a
+         * logical one, as a phone's `SurfaceView` would: its view, picking and drags then work on a computer. Pointers are
+         * in logical pixels (`width / density` wide).
+         */
+        @JvmOverloads
+        fun attach(width: Int, height: Int, density: Float = 1f) {
+            setDensity(density)
+            NativeBridge.coreTestAttach(handle(), width, height)
+        }
+
         /** The core's thread works for [millis] milliseconds, as a slow command would. */
         fun hold(millis: Int) = send { this.hold(millis) }
 

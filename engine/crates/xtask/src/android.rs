@@ -188,6 +188,11 @@ fn putter(kind: Kind, at: &str, value: &str) -> String {
     }
 }
 
+/// A record's field kinds, comma-separated ("str,f64,list").
+fn kinds(record: &Record) -> String {
+    record.fields.iter().map(|field| if matches!(field.kind, Kind::List(_)) { "list" } else { field.kind.name() }).collect::<Vec<_>>().join(",")
+}
+
 fn doc(out: &mut String, indent: &str, text: &str) {
     if !text.is_empty() {
         let _ = writeln!(out, "{indent}/** {} */", text.replace("*/", "* /"));
@@ -252,6 +257,8 @@ fn value(out: &mut String, record: &Record, root: bool) {
     }
     let _ = writeln!(out, ") {{");
     let _ = writeln!(out, "    companion object {{");
+    let _ = writeln!(out, "        /** The schema's kinds of the fields, in order (the round-trip test reads them). */");
+    let _ = writeln!(out, "        const val KINDS = \"{}\"", kinds(record));
     let empties: Vec<String> = record.fields.iter().map(|field| empty_value(field.kind).to_string()).collect();
     let _ = writeln!(out, "        /** What the core published before it had anything to say. */");
     let _ = writeln!(out, "        @JvmField\n        val EMPTY = {}({})\n", record.name, empties.join(", "));
@@ -334,7 +341,9 @@ fn part_file(part: &Part) -> String {
         let _ = writeln!(out, "    const val SECTION = {}", part.block);
     }
     for message in part.messages {
+        let record = schema::record(message).expect("a record");
         let _ = writeln!(out, "    const val {} = {}", screaming(message), part.code(message).expect("its message"));
+        let _ = writeln!(out, "    const val {}_KINDS = \"{}\"", screaming(message), kinds(record));
     }
     let _ = writeln!(out, "}}\n");
     for record in part.records {
@@ -378,7 +387,7 @@ fn wire() -> String {
     let _ = writeln!(out, "    /** Grows by one with every snapshot the core publishes. */");
     let _ = writeln!(out, "    val serial: Long,");
     let _ = writeln!(out, "    private val revisions: LongArray,");
-    let _ = writeln!(out, "    private val buffers: Array<ByteBuffer>,");
+    let _ = writeln!(out, "    internal val buffers: Array<ByteBuffer>,");
     for (part, root) in &sections {
         doc(&mut out, "    ", part.doc);
         let _ = writeln!(out, "    val {}: {root},", camel(part.name));
@@ -402,7 +411,7 @@ fn wire() -> String {
     let _ = writeln!(out, "     */");
     let _ = writeln!(out, "    fun update(serial: Long, revisions: LongArray, changed: Array<ByteArray?>): Facts {{");
     let _ = writeln!(out, "        val old = facts");
-    let _ = writeln!(out, "        val buffers = Array(Wire.SECTION_COUNT) {{ index -> changed.getOrNull(index)?.let {{ ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN) }} ?: old.buffer(index) }}");
+    let _ = writeln!(out, "        val buffers = Array(Wire.SECTION_COUNT) {{ index -> changed.getOrNull(index)?.let {{ ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN) }} ?: old.buffers[index] }}");
     let args: Vec<String> = sections
         .iter()
         .map(|(part, root)| format!("            if (changed.getOrNull({}) != null) {root}.decode(buffers[{}]) else old.{},", part.block, part.block, camel(part.name)))
@@ -449,6 +458,8 @@ abstract class WireView {
         val start = buffer.getInt(at + offset)
         val length = buffer.getInt(at + offset + 4)
         if (length == 0) return ""
+        // The facts are heap buffers over the bytes that crossed: the string is made from them in place.
+        if (buffer.hasArray()) return String(buffer.array(), buffer.arrayOffset() + start, length, Charsets.UTF_8)
         val bytes = ByteArray(length)
         for (i in 0 until length) bytes[i] = buffer.get(start + i)
         return String(bytes, Charsets.UTF_8)

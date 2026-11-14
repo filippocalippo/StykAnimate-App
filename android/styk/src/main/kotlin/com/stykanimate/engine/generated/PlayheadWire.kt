@@ -12,7 +12,9 @@ object PlayheadPart {
     /** Its section's index in a snapshot. */
     const val SECTION = 3
     const val SEEK = 301
+    const val SEEK_KINDS = "f64"
     const val PLAY = 302
+    const val PLAY_KINDS = ""
 }
 
 /** The frame on show and playback. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -63,6 +65,8 @@ data class Playhead(
     val stageReady: Boolean,
 ) {
     companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u64,f64,u32,f64,bool,bool,bool,f64,u64,bool"
         /** What the core published before it had anything to say. */
         @JvmField
         val EMPTY = Playhead(0L, 0.0, 0, 0.0, false, false, false, 0.0, 0L, false)
