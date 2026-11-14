@@ -12,15 +12,15 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | Rust owner | Modules | Source at start | js | partial | ported | verified | removed | Covered by Rust | Partly covered | Deleted |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `styk-doc` | 2 | 20 KiB | 1 | 1 | 0 | 0 | 0 | 0 % | 14 % | 0 % |
-| `styk-drawing` | 37 | 167 KiB | 10 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
-| `styk-edit` | 94 | 602 KiB | 22 | 11 | 2 | 4 | 55 | 68 % | 9 % | 63 % |
+| `styk-drawing` | 37 | 170 KiB | 10 | 7 | 8 | 0 | 12 | 26 % | 23 % | 4 % |
+| `styk-edit` | 94 | 603 KiB | 22 | 11 | 2 | 4 | 55 | 67 % | 9 % | 62 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 312 KiB | 10 | 32 | 2 | 2 | 34 | 31 % | 56 % | 18 % |
-| `styk-export` | 14 | 58 KiB | 8 | 2 | 0 | 0 | 4 | 0 % | 9 % | 0 % |
+| `styk-eval` | 80 | 314 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
+| `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
 | `styk-formats` | 45 | 593 KiB | 10 | 7 | 1 | 22 | 5 | 81 % | 9 % | 8 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
 | `styk-sticknodes` | 9 | 100 KiB | 0 | 0 | 0 | 1 | 8 | 100 % | 0 % | 95 % |
-| **Total** | 356 | 1960 KiB | 71 | 61 | 13 | 29 | 182 | 60 % | 18 % | 32 % |
+| **Total** | 358 | 1988 KiB | 73 | 61 | 13 | 29 | 182 | 59 % | 18 % | 32 % |
 
 ## Engine modules
 
@@ -272,6 +272,8 @@ Engine logic: ported to Rust.
 | `src/export-frame-worker.mjs` | `styk-export` | removed | removed; the engine's export worker (src/engine/engine-export-worker.mjs) draws every export, and writes SVG with styk-export svg |
 | `src/export-memory.mjs` | `styk-export` | partial | Rust: engine exports bounded by 2,048-px tiles and read-back slots (styk-export); the interface keeps the allowance and tile plan it validates a request with |
 | `src/export-sampling.mjs` | `styk-export` | partial | Rust: the sampling limits mirrored in styk_export::settings; the JavaScript worker still reads these |
+| `src/gif-encode-worker.mjs` | `styk-export` | js |  |
+| `src/gif-frames.mjs` | `styk-export` | js |  |
 | `src/gif-options.mjs` | `styk-export` | js |  |
 | `src/gif-quantize.mjs` | `styk-export` | js |  |
 | `src/image-codecs.mjs` | `styk-export` | js |  |
@@ -473,6 +475,7 @@ Interface: stays in JS.
 | `src/canvas-context-menu.mjs` |  | stays |  |
 | `src/canvas-guides.mjs` |  | stays |  |
 | `src/canvas-handle-overlay.mjs` |  | stays |  |
+| `src/canvas-handle-sprites.mjs` |  | stays |  |
 | `src/canvas-handles.mjs` |  | stays |  |
 | `src/canvas-pinch.mjs` |  | stays |  |
 | `src/canvas-pose-input.mjs` |  | stays |  |
@@ -488,6 +491,7 @@ Interface: stays in JS.
 | `src/devtools/frames.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/grades.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/inspector.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
+| `src/devtools/memory.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/mutations.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/panels/chart.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/panels/dom.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |

@@ -55,16 +55,27 @@ pub fn open(path: &Path) -> Result<Document, Error> {
 }
 
 pub fn open_bytes(bytes: &[u8], ext: &str, name: &str) -> Result<Document, Error> {
+    open_bytes_until(bytes, ext, name, &|| false)
+}
+
+/// [`open_bytes`] that stops (an `Error::Format` of `"cancelled"`) when `cancelled` answers true: inside the Pivot
+/// decoder at its own checkpoints, and between decoding and reading for a container (whose decoder has none: its work is
+/// bounded by the bytes handed in, which the caller caps).
+pub fn open_bytes_until(bytes: &[u8], ext: &str, name: &str, cancelled: &dyn Fn() -> bool) -> Result<Document, Error> {
+    let stopped = || Error::Format("cancelled".into());
     match ext {
         // Pivot files decode exactly as the editor imports them (the Rust codec, styk-piv).
         "piv" | "stk" => {
-            let decoded = styk_piv::decode_document(bytes, &format!("{name}.{ext}"), &|| false).map_err(|e| Error::Format(e.to_string()))?;
+            let decoded = styk_piv::decode_document(bytes, &format!("{name}.{ext}"), cancelled).map_err(|e| if cancelled() { stopped() } else { Error::Format(e.to_string()) })?;
+            if cancelled() { return Err(stopped()); }
             from_value(&decoded.document, name)
         }
         "styk" | "stkz" | "stykmov" | "json" => {
             let kind = styk_formats::Kind::from_extension(ext).expect("matched above");
             let decoded = styk_formats::container::decode(bytes, kind).map_err(|e| Error::Format(e.to_string()))?;
+            if cancelled() { return Err(stopped()); }
             let document = styk_formats::native::normalize_decoded(decoded.document, kind).map_err(|e| Error::Format(e.to_string()))?;
+            if cancelled() { return Err(stopped()); }
             let document = from_value(&document, name)?;
             if document.keyframes.is_empty() {
                 return Err(Error::Format("The scene has no keyframes".into()));

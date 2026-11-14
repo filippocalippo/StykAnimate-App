@@ -13,6 +13,21 @@ StykAnimate is licensed under the GNU GPL, version 3 or later (see [LICENSE](LIC
 | [Inter and Inter Tight](https://rsms.me/inter/) | Interface fonts and the logo wordmark | SIL OFL 1.1 | [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt), [assets/fonts/OFL-InterTight.txt](assets/fonts/OFL-InterTight.txt), [assets/brand/Inter-LICENSE.txt](assets/brand/Inter-LICENSE.txt) |
 | [sticknodes-rs](https://github.com/vinceTheProgrammer/sticknodes-rs) | Adapted Stick Nodes format-reading logic (the engine's Stick Nodes importer) | MIT | [engine/crates/styk-sticknodes/THIRD_PARTY_NOTICES.md](engine/crates/styk-sticknodes/THIRD_PARTY_NOTICES.md) |
 
+## Compiled into native front ends
+
+The application core for native front ends (`engine/crates/styk-core` and the crates beside it, [docs/native/README.md](docs/native/README.md)) is not part of the desktop or browser app. An app built on it, such as the Android app, includes these besides the engine's:
+
+| Component | Use | License | License text |
+| --- | --- | --- | --- |
+| [ICU4X](https://github.com/unicode-org/icu4x) 1.4 (`icu_decimal`, `icu_plurals`, `icu_collator`, `icu_locid`, `icu_provider` and their data crates, with `fixed_decimal`, `tinystr`, `writeable`, `zerovec`, `yoke`, `zerofrom`, `litemap`) | Plural rules, number formats and sorting in the interface's languages (CLDR data) | Unicode-3.0 | [engine/licenses/icu4x.LICENSE](engine/licenses/icu4x.LICENSE) |
+| [unicode-normalization](https://github.com/unicode-rs/unicode-normalization), with `tinyvec` | Normalising text as the text tool's fonts expect it | MIT or Apache-2.0 (`tinyvec`: Zlib, Apache-2.0 or MIT) | In each crate's sources |
+| [ring](https://github.com/briansmith/ring) | Random numbers from the operating system; on Windows also the updater's checks of the feed's signature and the installer's hash | ISC and Apache-2.0 (code from BoringSSL) | [engine/licenses/ring.LICENSE](engine/licenses/ring.LICENSE) |
+| [rustls](https://github.com/rustls/rustls), `rustls-webpki`, `rustls-pki-types`, [ureq](https://github.com/algesten/ureq), `ureq-proto`, `http`, `httparse`, `bytes`, `base64`, `percent-encoding`, `utf8-zero`, `subtle`, `untrusted`, `zeroize` | The Windows updater's HTTPS downloads (Windows builds only) | Apache-2.0, ISC, MIT or BSD-3-Clause, as each crate states | In each crate's sources |
+| [webpki-roots](https://github.com/rustls/webpki-roots) | The root certificates the Windows updater trusts (Windows builds only) | CDLA-Permissive-2.0 | [engine/licenses/webpki-roots.LICENSE](engine/licenses/webpki-roots.LICENSE) |
+| `getrandom`, `ryu`, `itoa`, `stable_deref_trait`, `utf8_iter`, `utf16_iter`, `write16`, `utf_types`, and on Windows `windows-sys` 0.52 with `windows-targets` | Small helpers of the crates above | MIT or Apache-2.0 (`ryu`: Apache-2.0 or BSL-1.0) | In each crate's sources |
+| [Lucide](https://lucide.dev) icons (`engine/crates/styk-design/icons/`, the same set as `src/icons.mjs`) | Interface icons | ISC (some icons from Feather, MIT) | [engine/licenses/lucide.LICENSE](engine/licenses/lucide.LICENSE) |
+| [Inter and Inter Tight](https://rsms.me/inter/) as TrueType (`engine/crates/styk-design/fonts/`) | Interface fonts | SIL OFL 1.1 | [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt), [assets/fonts/OFL-InterTight.txt](assets/fonts/OFL-InterTight.txt) |
+
 ## Bundled in desktop releases
 
 | Component | Use | License | License text |
