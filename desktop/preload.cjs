@@ -131,6 +131,23 @@ contextBridge.exposeInMainWorld('stykDesktop', Object.freeze({
   savePublicLibraryAsset: options => ipcRenderer.invoke('styk:public-library-save', options),
   openPublicLibraryPage: id => ipcRenderer.invoke('styk:public-library-page', id),
   takePublicLibraryLink: () => ipcRenderer.invoke('styk:public-library-link'),
+  // Game art (docs/GAME-ART-desktop.md). Versions and packs are named by id, store files by their fixed names; a source
+  // (the installed game, a download, a chosen pack) is read in chunks through the token its begin call returns.
+  gameArtStatus: () => ipcRenderer.invoke('styk:game-art-status'),
+  findInstalledGame: () => ipcRenderer.invoke('styk:game-art-installed'),
+  beginGameRead: versionId => ipcRenderer.invoke('styk:game-art-game-read', versionId),
+  pickPack: () => ipcRenderer.invoke('styk:game-art-pick-pack'),
+  beginDownload: options => ipcRenderer.invoke('styk:game-art-download', { kind: options?.kind, version: options?.version }),
+  readSourceChunk: token => ipcRenderer.invoke('styk:game-art-source-read', token),
+  cancelSourceRead: token => ipcRenderer.invoke('styk:game-art-source-cancel', token),
+  skinByName: name => ipcRenderer.invoke('styk:game-art-skin', name),
+  beginPackWrite: options => ipcRenderer.invoke('styk:game-art-write-begin', { kind: options?.kind, origin: options?.origin, label: options?.label, version: options?.version, sourceHash: options?.sourceHash }),
+  writePackEntry: (token, name, bytes) => ipcRenderer.invoke('styk:game-art-write', token, name, bytes),
+  finishPackWrite: token => ipcRenderer.invoke('styk:game-art-write-finish', token),
+  cancelPackWrite: token => ipcRenderer.invoke('styk:game-art-write-cancel', token),
+  readGameArt: (pack, name) => ipcRenderer.invoke('styk:game-art-read', pack, name),
+  setPackOrder: order => ipcRenderer.invoke('styk:game-art-order', order),
+  removePack: pack => ipcRenderer.invoke('styk:game-art-remove', pack),
   // The page's listeners for what the main process pushes (menu actions, the launch file) are on.
   pageListening: () => ipcRenderer.invoke('styk:page-listening'),
   onPublicLibraryLink: callback => subscribe('styk:public-library-link', callback),

@@ -49,6 +49,8 @@ desktop/backend.cjs	platform	styk-formats::service	removed	started the Python co
 desktop/file-streams.cjs	platform	-	stays	Electron shell and services
 desktop/rename-retry.cjs	platform	-	stays	Electron shell and services
 desktop/font-service.cjs	platform	-	stays	Electron shell and services
+desktop/game-art-sources.cjs	platform	-	stays	Electron shell and services
+desktop/game-art-store.cjs	platform	-	stays	Electron shell and services
 desktop/gpu-switches.cjs	platform	-	stays	Electron shell and services
 desktop/library-store.cjs	platform	-	stays	Electron shell and services
 desktop/localization.cjs	platform	-	stays	Electron shell and services
