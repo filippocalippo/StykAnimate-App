@@ -33,9 +33,11 @@ Two words are kept apart everywhere, in stored names, modules and commands: a **
 - **Heavy work has limits.** Every cache is bounded and named in [engine/memory.md](engine/memory.md); reading
   and unpacking run on workers; a gesture publishes the document once, when it ends.
 
-## Box figures (Planned)
+## Box figures
 
-A box figure is an ordinary figure whose segments carry a box.
+A box figure is an ordinary figure whose segments carry a box. What it stores, how it is evaluated and how it is drawn
+are built ([engine/boxes.md](engine/boxes.md)); its editing, its refusal by the Pivot export and its interface are
+planned.
 
 **Stored.** On the figure: `_styk.box = {version: 1, unit, steps, texture: {w, h}, source?}` (`unit`: scene units
 per texel; `steps`: 8 or 16, the default for its poses; `source`: where its pictures came from, below). On a
@@ -48,29 +50,37 @@ In a pose, on the object: `_stykBox = {facing, steps?, parts: {"<segment id>": {
 degrees, keys ascending, an absent value 0. Values are stored as given and rounded to the step when evaluated,
 so changing the step count never invalidates a key.
 
-**Evaluated.** A part's turn is the figure's facing plus the turn of every part above it plus its own; its tilt
-is its own. Its orientation is its rest orientation, tilted, turned about the upright axis, then swung in the
-picture plane by its joint angle relative to its rest direction. A part starts where its pivot falls under its
-parent's orientation, which is how a shoulder moves when the body turns. Faces pointing away are left out; the
-rest are drawn back to front within the part; parts are ordered by the depth of their centres, then by the
-figure's own order. Trigonometry that reaches a stored value uses `styk-math`.
+**Evaluated.** A part carries everything that hangs from it: its orientation is its parent's orientation, then its
+own rest (stated relative to its parent, as the game's shapes state it), its turn and its tilt, and the figure's
+facing turns the root. So turning or tilting a body turns or tilts its head and arms with it. A part's own turn and tilt
+are made in its parent's frame, over its rest: a head turns about its body's upright axis, a leg that rests at an
+angle sweeps around its body. The part is then swung in the picture plane by its joint angle relative to its
+rest direction (the direction its bone is drawn in with no swing).
+A part starts where its pivot falls under its parent's orientation, which is how a shoulder moves when the body
+turns; the parts that hang from the root are placed by the model's origin, between the feet, at the figure's root.
+A part's handle is along its joint angle, at least four tenths of its bone's length from its start, so a bone seen
+end-on can still be grabbed. Faces pointing away are left out; the rest are drawn back to front within the part;
+parts are ordered by the depth of their centres, then by the figure's own order, and a stacking a pose sets for a
+part wins. Trigonometry that reaches a stored value uses `styk-math`.
 
 **Drawn.** Each visible face is one image record with `F_FACE`, whose face rectangle is a row of the list's
 paints while the record keeps naming the whole picture, so the atlas, residency and the picture table do not
 change. Both renderers clamp sampling inside the face rectangle, so faces need no gutter between them. Faces of
 a part are written so that the corners they share are the same points in both records (styk-draw `F_FACE`):
 they then meet without a gap or a seam and nothing is drawn twice, so no edge is ever extended under a neighbour.
+A face whose picture has no ink is not drawn once the texture has been decoded. An SVG export of a frame holding faces
+is one picture of the frame.
 
-**Edited.** `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are session commands, one history step
+**Edited** (Planned). `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are session commands, one history step
 each, part of an open gesture when there is one; a swing is today's pose edit. A figure joined to a node of a
 box part starts at that node, is ordered just in front of or behind its parent by the node's depth while both
 have the same stacking order, and, when it is a box figure that asks for it (an item does), adds the node's turn
 to its own.
 
-**Refused.** A Pivot file cannot hold a box figure: the export names the feature, as it does for the others it
+**Refused** (Planned). A Pivot file cannot hold a box figure: the export names the feature, as it does for the others it
 cannot keep.
 
-**In the interface.** A box figure's Properties show **Facing**, a part's show **Turn**: a dial with a notch per
+**In the interface** (Planned). A box figure's Properties show **Facing**, a part's show **Turn**: a dial with a notch per
 view and the current view drawn in its middle, with a step either way beside it and Tilt as a stepper. On the
 stage, holding the depth key (D) and dragging sideways turns what is under the pointer one view at a time, and
 up or down tilts it; Q and E turn the selection a step, with Shift they tilt. Nothing is drawn on the stage for

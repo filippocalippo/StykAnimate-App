@@ -175,7 +175,7 @@ impl Scene {
         let mut rigs = HashSet::new();
         let mut solutions = HashSet::new();
         for object in &self.objects {
-            bytes = bytes.saturating_add(buffer(&object.ends)).saturating_add(buffer(&object.starts)).saturating_add(buffer(&object.lengths)).saturating_add(buffer(&object.raw_segments)).saturating_add(buffer(&object.angles));
+            bytes = bytes.saturating_add(buffer(&object.ends)).saturating_add(buffer(&object.starts)).saturating_add(buffer(&object.lengths)).saturating_add(buffer(&object.raw_segments)).saturating_add(buffer(&object.angles)).saturating_add(buffer(&object.boxes));
             if let Some(value) = &object.solution && solutions.insert(Arc::as_ptr(value)) {
                 bytes = bytes.saturating_add(arc::<crate::ik::Solution>()).saturating_add(solution(value));
             }
@@ -234,7 +234,7 @@ impl super::BuildMemory {
             for n in [arc::<super::Built>(), buffer(&b.items), buffer(&b.points), buffer(&b.figures), buffer(&b.owners),
                 buffer(&b.owner_scales), buffer(&b.chains), buffer(&b.clip_vfx), buffer(&b.meshes), buffer(&b.depths),
                 buffer(&b.transitions), buffer(&b.measured), buffer(&g.ends), buffer(&g.starts), buffer(&g.lengths),
-                buffer(&g.raw_segments), buffer(&g.angles)] { bytes = bytes.saturating_add(n); }
+                buffer(&g.raw_segments), buffer(&g.angles), buffer(&g.boxes)] { bytes = bytes.saturating_add(n); }
             if let Some(v) = &g.spatial { bytes = bytes.saturating_add(spatial(v)); }
             if let Some(v) = &g.rig { bytes = bytes.saturating_add(arc_allocation::<RigJoint>(v.len()).unwrap_or(usize::MAX)); }
             if let Some(v) = &g.solution { bytes = bytes.saturating_add(arc::<crate::ik::Solution>()).saturating_add(solution(v)); }

@@ -393,6 +393,112 @@ function shapes(document, spec) {
   }
 }
 
+// --- Box figures ----------------------------------------------------------------------------------------------------
+
+/**
+ * The twelve parts of a `blocks-characters` figure (the box model's form, docs/engine/boxes.md): a body, a head with a second
+ * layer, arms and legs of two parts each, and a hand at the end of each arm (a node). Texels, +Y up, +Z the front; each cube's
+ * pictures in the box layout at `uv` of a 64 × 64 texture: the head and its second layer along the top, the body and its second
+ * layer in the middle, the eight limb parts in two columns.
+ */
+const BOX_PARTS = (() => {
+  const limb = (id, parent, x, top, uv) => ({id, parent, pivot: [x, top, 0], end: [x, top - 6, 0], cubes: [{origin: [x - 2, top - 6, -2], size: [4, 6, 4], uv}]});
+  return [
+    {id: 'body', parent: null, pivot: [0, 12, 0], end: [0, 24, 0], cubes: [{origin: [-4, 12, -2], size: [8, 12, 4], uv: [16, 16]}, {origin: [-4, 12, -2], size: [8, 12, 4], uv: [16, 32], layer: 1}]},
+    {id: 'head', parent: 'body', pivot: [0, 24, 0], end: [0, 32, 0], cubes: [{origin: [-4, 24, -4], size: [8, 8, 8], uv: [0, 0]}, {origin: [-4, 24, -4], size: [8, 8, 8], uv: [32, 0], layer: 1}]},
+    limb('rightArm', 'body', -6, 24, [0, 16]), limb('rightForearm', 'rightArm', -6, 18, [0, 26]),
+    {id: 'rightHand', parent: 'rightForearm', node: true, pivot: [-6, 12, 0], end: [-6, 12, 0], cubes: []},
+    limb('leftArm', 'body', 6, 24, [40, 16]), limb('leftForearm', 'leftArm', 6, 18, [40, 26]),
+    {id: 'leftHand', parent: 'leftForearm', node: true, pivot: [6, 12, 0], end: [6, 12, 0], cubes: []},
+    limb('rightThigh', null, -2, 12, [0, 36]), limb('rightShin', 'rightThigh', -2, 6, [0, 46]),
+    limb('leftThigh', null, 2, 12, [40, 36]), limb('leftShin', 'leftThigh', 2, 6, [40, 46]),
+  ];
+})();
+
+/** The box layout (docs/engine/boxes.md): each face's picture `[u, v, w, h]` of a cube of `size` at `uv`. */
+function boxLayout([u, v], [w, h, d]) {
+  return {top: [u + d, v, w, d], bottom: [u + d + w, v, w, d], right: [u, v + d, d, h], front: [u + d, v + d, w, h], left: [u + d + w, v + d, d, h], back: [u + 2 * d + w, v + d, w, h]};
+}
+
+/**
+ * Skin `index`: every part in a colour of its own with a little grain, its faces lighter on top and darker below; the second
+ * layer of the head has ink on the top and the upper rows of the front only (a fringe), that of the body none at all (most
+ * skins leave it empty).
+ */
+function boxSkin(index, next) {
+  const pixels = new Uint8Array(64 * 64 * 4), base = (index * 67) % 360;
+  BOX_PARTS.forEach((part, at) => {
+    const hue = (base + at * 29) % 360, rgb = [0, 120, 240].map(offset => Math.round(127 + 100 * Math.cos((hue - offset) * Math.PI / 180)));
+    for (const cube of part.cubes) {
+      if (cube.layer === 1 && part.id !== 'head') continue;
+      for (const [face, [u, v, w, h]] of Object.entries(boxLayout(cube.uv, cube.size))) {
+        if (cube.layer === 1 && face !== 'front' && face !== 'top') continue;
+        const shade = face === 'top' ? 1.15 : face === 'bottom' ? .7 : face === 'front' ? 1 : .9;
+        for (let y = v; y < v + h; y++) {
+          for (let x = u; x < u + w; x++) {
+            if (cube.layer === 1 && face === 'front' && y > v + 2) continue;
+            const at = (y * 64 + x) * 4, grain = (next() - .5) * 24;
+            for (let channel = 0; channel < 3; channel++) pixels[at + channel] = Math.max(0, Math.min(255, Math.round(rgb[channel] * shade + grain)));
+            pixels[at + 3] = 255;
+          }
+        }
+      }
+    }
+  });
+  return png(64, 64, pixels);
+}
+
+/**
+ * A box figure type of the parts above drawing `skin`, `unit` scene units a texel, as `styk_eval::boxes::figure_from_model` makes
+ * one of a model: segment `i + 1` for part `i`, each segment's `_stykBox` the part without its id and parent, its stored angle its
+ * rest direction seen from the front (every bone here is upright: up or down) and its length the bone's.
+ */
+function boxFigure(id, skin, unit) {
+  const position = new Map(BOX_PARTS.map((part, at) => [part.id, at]));
+  const segments = BOX_PARTS.map((part, at) => {
+    const image = part.cubes.length > 0, {id: name, parent, ...stored} = part, bone = part.end[1] - part.pivot[1];
+    return {segment_id: at + 1, parent_id: parent === null ? 0 : position.get(parent) + 1, length: fixed(Math.abs(bone) * unit), angle_rad: fixed(bone > 0 || !image ? -Math.PI / 2 : Math.PI / 2),
+      thickness: 0, bend_rad: 0, primitive_code: image ? 2 : 0, segment_type: image ? 'image' : 'line', segment_kind: image ? 'image' : 'line', ...(image ? {extra_u16: 0, extra_u8_a: 0, extra_u8_b: 0} : {}),
+      aux_code: 0, flags: image ? 2 : 0, color_rgb: [0, 0, 0], transparency: 0, visible: image, z_order: at + 1, name, _stykBox: stored};
+  });
+  return {figure_type_id: id, name: `Box character ${id}`, segment_count: segments.length, segments, polyfills: [], text_assets: [],
+    image_assets: [{kind: 'image', asset_index: 0, table_index: 0, mime_type: 'image/png', width: 64, height: 64, data_url: `data:image/png;base64,${skin.toString('base64')}`}],
+    _styk: {box: {version: 1, unit, steps: 16, texture: {w: 64, h: 64}}}};
+}
+
+/**
+ * `boxes`: every figure is a box character of twelve parts (`BOX_PARTS`) wearing one of `spec.skins` generated skins, walking:
+ * arms and legs swing, forearms and shins bend, the body and the head nod, each figure in its own view of sixteen (a quarter of
+ * them turn a quarter round every four keys, a third turn their head a step). Every bone is upright, so its rest direction is up
+ * or down in every view, and a pose's stored angle is that plus the part's swing (docs/engine/boxes.md, "A swing").
+ */
+function boxes(document, spec, next) {
+  const [width, height] = spec.canvas, columns = Math.ceil(Math.sqrt(spec.figures * width / height)), rows = Math.ceil(spec.figures / columns);
+  const cell = Math.min(width / columns, height / rows), unit = fixed(cell * .7 / 32);
+  document.figure_types = Array.from({length: spec.skins}, (_, index) => boxFigure(index + 1, boxSkin(index, next), unit));
+  const up = -Math.PI / 2, down = Math.PI / 2, at = new Map(BOX_PARTS.map((part, index) => [part.id, index]));
+  const actors = Array.from({length: spec.figures}, (_, index) => ({uid: index + 1, type: index % spec.skins + 1, facing: (index * 7 % 16) * 22.5, turns: index % 4 === 0, head: index % 3 === 0 ? 22.5 : 0,
+    x: (index % columns + .5) * width / columns, y: (Math.floor(index / columns) + .5) * height / rows + 16 * unit, phase: next() * 2 * Math.PI, stride: .35 + next() * .3}));
+  document.keyframes.forEach((frame, key) => {
+    const time = key / Math.max(1, document.keyframes.length - 1) * 4 * Math.PI;
+    frame.objects = actors.map((actor, slot) => {
+      const step = time + actor.phase, swing = Math.sin(step) * actor.stride, knee = Math.max(0, Math.sin(step + Math.PI / 2)) * .5, other = Math.max(0, Math.sin(step - Math.PI / 2)) * .5;
+      const angles = new Array(BOX_PARTS.length), set = (part, angle) => { angles[at.get(part)] = fixed(angle); };
+      set('body', up + Math.sin(step * 2) * .03);
+      set('head', up + Math.sin(step * 2) * .06);
+      set('rightArm', down - swing); set('rightForearm', down - swing - .25); set('rightHand', up - swing - .25);
+      set('leftArm', down + swing); set('leftForearm', down + swing - .25); set('leftHand', up + swing - .25);
+      set('rightThigh', down + swing); set('rightShin', down + swing - knee);
+      set('leftThigh', down - swing); set('leftShin', down - swing - other);
+      const facing = (actor.facing + (actor.turns ? Math.floor(key / 4) * 90 : 0)) % 360;
+      return {object_slot: slot, unique_id: actor.uid, figure_type_id: actor.type, root_x: fixed(actor.x + Math.sin(time * .5 + actor.phase) * cell * .1), root_y: fixed(actor.y), scale: 1,
+        color_override_raw: 0, field28: 0, angles, len_flag: 0, lengths: [], bend_flag: 0, bends: [], join: null, _stykBox: {facing, parts: actor.head ? {2: {turn: actor.head}} : {}}};
+    });
+    frame.object_draw_order = frame.objects.map((_, slot) => slot);
+    frame.object_draw_order_unique_ids = frame.objects.map(object => object.unique_id);
+  });
+}
+
 /**
  * The features by name: `apply(document, spec, next, build)` changes the plain document in place; `measure(spec)` is
  * what reports say the workload holds beyond figures and frames. `version` is part of a generated file's name: change
@@ -406,6 +512,7 @@ export const FEATURES = Object.freeze({
   camera: {version: 1, apply: camera, measure: spec => ({scene: spec.canvas, canvas: spec.shot, cameraKeys: spec.keyframes})},
   text: {version: 1, apply: text, measure: spec => ({labels: spec.figures, glyphsPerFrame: spec.figures * 7})},
   shapes: {version: 1, apply: shapes, measure: spec => ({fillsPerFrame: spec.figures * (Math.ceil(spec.segments / spec.chain) + 1)})},
+  boxes: {version: 1, apply: boxes, measure: spec => ({skins: spec.skins, parts: spec.figures * BOX_PARTS.length, cubes: spec.figures * BOX_PARTS.reduce((total, part) => total + part.cubes.length, 0)})},
   blocks: {version: 1, apply: blocks, measure: spec => ({worldCells: spec.world[0] * spec.world[1], blockKeys: spec.keys, blocks: BLOCK_KINDS.length})},
 });
 

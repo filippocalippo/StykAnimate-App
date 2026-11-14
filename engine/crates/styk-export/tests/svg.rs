@@ -68,6 +68,23 @@ fn a_frame_with_block_layers_is_one_picture_of_the_frame() {
     assert!(water[2] > water[0], "blue water, tinted and darkened: {water:?}");
 }
 
+#[path = "../../styk-eval/tests/support/boxes.rs"]
+mod boxes;
+
+/// A box figure's faces are pieces of its picture (styk-draw `F_FACE`), which an SVG `use` of the whole picture would draw wrong:
+/// a frame that holds any is one picture of the frame.
+#[test]
+fn a_frame_with_box_figures_is_one_picture() {
+    let engine = Engine::new(|| 0.0, Budgets::for_device(None));
+    engine.open(boxes::document(boxes::BLANK_PNG).as_bytes(), "json", "svg").unwrap();
+    let frames = engine.export_frames(0).unwrap();
+    let frame = frames.take(0).unwrap();
+    let generation = frames.generation().clone();
+    assert!(frame.list.prims.iter().any(|p| p.kind & styk_draw::F_FACE != 0), "the frame draws faces");
+    let args = Frame { doc: &generation.prepared.doc, assets: &generation.assets, list: &frame.list, camera: frame.camera.as_ref(), size: [640, 480], title: "frame" };
+    assert!(svg::vector(&args).is_none(), "exported as a picture");
+}
+
 #[test]
 fn numbers_are_short_and_stable() {
     let (_engine, frame, generation) = fixture("plain-vector", 0);

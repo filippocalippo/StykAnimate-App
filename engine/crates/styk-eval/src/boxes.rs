@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
-use styk_doc::Value;
+use styk_doc::{Obj, Value};
 
 use crate::doc::{FigurePlan, Prim, Segment};
 
@@ -185,6 +185,8 @@ pub struct BoxFigure {
     pub cube_start: Vec<u32>,
     /// The image asset (`Segment::asset`) every part with cubes draws: the figure's texture. `None` when no part has cubes.
     pub asset: Option<u32>,
+    /// By segment index: the segment's position in [`BoxFigure::order`], or `u32::MAX` for a segment that is not a part.
+    pub position: Vec<u32>,
     /// The faces with ink, once a decode of the texture has told ([`BoxFigure::resolve_ink`]).
     ink: OnceLock<Arc<Ink>>,
 }
@@ -237,6 +239,400 @@ pub fn step_index(degrees: f64, steps: u32) -> u32 {
     // The remainder of a whole number of steps is exact in f64 for any finite angle.
     let wrapped = step.rem_euclid(steps as f64);
     wrapped as u32 % steps
+}
+
+// ------------------------------------------------------------------ evaluation
+
+/// How far from its start a part's handle is at least, as a share of its bone's full length: a bone seen end-on (pointing at
+/// the viewer) is drawn short or not at all, and its handle must stay where a person can grab it ([`Rest::handle`]).
+pub const LEVER: f64 = 0.4;
+
+/// The view a part is seen in ([`View::of`]): its turn (the figure's facing, plus the turn of every part above it, plus its own)
+/// and its tilt, each a whole number of steps of `steps` views a full turn. The default (no steps) is no view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct View {
+    pub turn: u32,
+    pub tilt: u32,
+    pub steps: u32,
+}
+
+impl View {
+    /// The view of a part whose parent is turned `above` steps (the figure's facing for a part that hangs from the root), its own
+    /// turn and tilt `pose`, rounded to `steps` views a turn ([`step_index`]).
+    pub fn of(above: u32, pose: PartPose, steps: u32) -> View {
+        View { turn: (above + step_index(pose.turn, steps)) % steps.max(1), tilt: step_index(pose.tilt, steps), steps }
+    }
+
+    /// The whole figure's view: its facing, untilted (what its parts that hang from the root are placed in).
+    pub fn facing(pose: Option<&Pose>, steps: u32) -> View {
+        View { turn: step_index(pose.map_or(0.0, |pose| pose.facing), steps), tilt: 0, steps }
+    }
+
+    /// The turn in degrees, from 0 up to a full turn.
+    pub fn turn_degrees(self) -> f64 {
+        if self.steps == 0 { 0.0 } else { self.turn as f64 * 360.0 / self.steps as f64 }
+    }
+
+    /// The tilt in degrees, from 0 up to a full turn.
+    pub fn tilt_degrees(self) -> f64 {
+        if self.steps == 0 { 0.0 } else { self.tilt as f64 * 360.0 / self.steps as f64 }
+    }
+
+    /// The view as one word (`Item::faces` of a box part carries it): turn, tilt and steps a byte each.
+    pub fn pack(self) -> u32 {
+        (self.turn & 255) | (self.tilt & 255) << 8 | (self.steps & 255) << 16
+    }
+
+    /// The view [`View::pack`] made the word of.
+    pub fn unpack(word: u32) -> View {
+        View { turn: word & 255, tilt: word >> 8 & 255, steps: word >> 16 & 255 }
+    }
+}
+
+/// The sine and cosine of `index` steps of `steps` views a turn. A quarter turn and its multiples are exact (a face seen edge-on
+/// has no area, a bone pointing at the viewer has no length); the others are `styk-math`'s, so every platform has the same bits.
+pub fn step_trig(index: u32, steps: u32) -> (f64, f64) {
+    static SIXTEENTHS: OnceLock<[(f64, f64); 16]> = OnceLock::new();
+    if steps == 0 {
+        return (0.0, 1.0);
+    }
+    if 16 % steps != 0 {
+        let angle = (index % steps) as f64 * 2.0 * std::f64::consts::PI / steps as f64;
+        return (styk_math::sin(angle), styk_math::cos(angle));
+    }
+    let table = SIXTEENTHS.get_or_init(|| {
+        std::array::from_fn(|at| match at {
+            0 => (0.0, 1.0),
+            4 => (1.0, 0.0),
+            8 => (0.0, -1.0),
+            12 => (-1.0, 0.0),
+            _ => {
+                let angle = at as f64 * std::f64::consts::PI / 8.0;
+                (styk_math::sin(angle), styk_math::cos(angle))
+            }
+        })
+    });
+    table[((index % steps) * (16 / steps)) as usize]
+}
+
+fn product(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    std::array::from_fn(|r| std::array::from_fn(|c| a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c]))
+}
+
+fn apply(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2])
+}
+
+fn minus(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// A part's orientation in `view` before its swing (rows): its rest orientation `rest`, tilted, then turned about the upright
+/// axis, `Ry(turn) · Rx(−tilt) · rest` (a positive tilt raises the part's front). It takes a point of the model, about the part's
+/// pivot, to the view: X to the viewer's right, Y up, Z toward the viewer.
+pub fn orientation(rest: &[[f64; 3]; 3], view: View) -> [[f64; 3]; 3] {
+    let (st, ct) = step_trig(view.turn, view.steps);
+    let (sa, ca) = step_trig(view.tilt, view.steps);
+    // Ry(turn) · Rx(−tilt), multiplied out.
+    let turned = [[ct, -st * sa, st * ca], [0.0, ca, sa], [-st, -ct * sa, ct * ca]];
+    if *rest == IDENTITY { turned } else { product(&turned, rest) }
+}
+
+/// A part's rest direction as a view shows it ([`rest`]): the direction its bone is drawn in with no swing, so that its swing is
+/// its stored angle minus [`Rest::angle`], and how far its handle is from its start.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rest {
+    /// The rest direction in the scene (Y down), not of unit length: the bone as drawn with no swing, or for a bone that has no
+    /// direction there the axis across it.
+    pub direction: [f64; 2],
+    /// How long the bone is drawn in the scene (0 for a bone that points at the viewer, or a node).
+    pub length: f64,
+    /// Where the handle is from the start: [`Rest::length`], but at least [`LEVER`] of the bone's full length in the scene.
+    pub handle: f64,
+}
+
+impl Rest {
+    /// The angle of the rest direction (radians, Y down, as every stored angle), by `styk-math`: what a pose's angle is at rest,
+    /// and what a command that changes a view keeps a swing from. Drawing does not need it ([`Rest::unit`]).
+    pub fn angle(&self) -> f64 {
+        styk_math::atan2(self.direction[1], self.direction[0])
+    }
+
+    /// The rest direction as a unit vector (the cosine and sine of [`Rest::angle`]).
+    pub fn unit(&self) -> [f64; 2] {
+        let [x, y] = self.direction;
+        let norm = (x * x + y * y).sqrt();
+        if norm > 0.0 { [x / norm, y / norm] } else { [1.0, 0.0] }
+    }
+}
+
+/// The rest direction of `part` seen with orientation `orient` ([`orientation`]), drawn `k` scene units a texel (the figure's unit
+/// times the pose's scale) and mirrored when `mirror`. A bone whose picture has no direction (it points at the viewer, or it has
+/// no length) takes the direction of the axis of the model most across it (up first, then the character's left, then its front),
+/// so its swing is defined and its handle, a lever of [`LEVER`] its length, can still be dragged round. Lengths are square roots
+/// of sums of squares, the same bits on every platform; the angle is `styk-math`'s ([`Rest::angle`]).
+pub fn rest(part: &Part, orient: &[[f64; 3]; 3], k: f64, mirror: bool) -> Rest {
+    let flip = if mirror { -k } else { k };
+    let project = |v: [f64; 3]| [flip * v[0], -k * v[1]];
+    let bone = minus(part.end, part.pivot);
+    let full = (bone[0] * bone[0] + bone[1] * bone[1] + bone[2] * bone[2]).sqrt() * k.abs();
+    let drawn = project(apply(orient, bone));
+    let length = (drawn[0] * drawn[0] + drawn[1] * drawn[1]).sqrt();
+    let direction = if length > 0.0 && length > full * 1e-9 {
+        drawn
+    } else {
+        let across = [bone[1].abs(), bone[0].abs(), bone[2].abs()];
+        let axis = if across[0] <= across[1] && across[0] <= across[2] { [0.0, 1.0, 0.0] } else if across[1] <= across[2] { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+        project(apply(orient, axis))
+    };
+    Rest { direction, length, handle: length.max(LEVER * full) }
+}
+
+/// Where a part's points are drawn: a point `p` of the model lands at `start + linear · (orient · (p − pivot)).xy` in the scene
+/// ([`Picture::point`]), its depth is `(orient · (p − pivot)).z` (larger is nearer the viewer, in texels).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Picture {
+    pub orient: [[f64; 3]; 3],
+    pub pivot: [f64; 3],
+    /// Where the pivot is drawn.
+    pub start: [f64; 2],
+    /// The view's X and Y to the scene: scaled, mirrored, turned down (the scene's Y grows downward) and swung.
+    pub linear: [[f64; 2]; 2],
+}
+
+impl Picture {
+    /// The picture of a part whose orientation is `orient`, its pivot drawn at `start`, its stored angle's cosine and sine
+    /// `direction` (`styk-math`'s; the swing is the stored angle less `rest.angle()`), `k` scene units a texel, mirrored when `mirror`.
+    pub fn new(part: &Part, orient: [[f64; 3]; 3], rest: &Rest, start: [f64; 2], direction: [f64; 2], k: f64, mirror: bool) -> Picture {
+        let [cos, sin] = direction;
+        // The swing turns the rest direction onto the stored angle's.
+        let unit = rest.unit();
+        let (c, s) = (unit[0] * cos + unit[1] * sin, unit[0] * sin - unit[1] * cos);
+        let flip = if mirror { -k } else { k };
+        Picture { orient, pivot: part.pivot, start, linear: [[c * flip, s * k], [s * flip, -c * k]] }
+    }
+
+    /// A point of the model, about the part's pivot, in the view.
+    pub fn view(&self, p: [f64; 3]) -> [f64; 3] {
+        apply(&self.orient, minus(p, self.pivot))
+    }
+
+    /// Where a point of the view (about the pivot) is drawn.
+    pub fn place(&self, v: [f64; 3]) -> [f64; 2] {
+        [self.start[0] + self.linear[0][0] * v[0] + self.linear[0][1] * v[1], self.start[1] + self.linear[1][0] * v[0] + self.linear[1][1] * v[1]]
+    }
+
+    /// Where a point of the model is drawn.
+    pub fn point(&self, p: [f64; 3]) -> [f64; 2] {
+        self.place(self.view(p))
+    }
+
+    /// What the parts that hang from a figure's root are placed from: the model's origin (between the feet, on the ground) drawn
+    /// at the root `start`, turned by the figure's facing `view`, unswung.
+    pub fn root(view: View, start: [f64; 2], k: f64, mirror: bool) -> Picture {
+        let flip = if mirror { -k } else { k };
+        Picture { orient: orientation(&IDENTITY, view), pivot: [0.0; 3], start, linear: [[flip, 0.0], [0.0, -k]] }
+    }
+}
+
+/// A part of a box figure as a pose shows it, by position in [`BoxFigure::order`] (`ObjectGeometry::boxes`): what its children,
+/// its faces and a figure joined to it are placed from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PartGeometry {
+    pub view: View,
+    pub rest: Rest,
+    pub picture: Picture,
+    /// The depth of its pivot from the figure's root (the model's origin), in texels, larger nearer the viewer.
+    pub depth: f64,
+    /// The depth of the far end of its bone (where a figure joined to a node of it hangs).
+    pub end_depth: f64,
+    /// The depth its faces are ordered among the other parts' by: the centre of its cubes (its pivot without any).
+    pub centre_depth: f64,
+}
+
+/// The angle each segment of a box figure has at rest in `pose` (its swing is its stored angle minus it), by segment index into
+/// `out` (as long as the figure's segments): a segment that is not a part has 0, so its stored angle is its swing. `scale` and
+/// `mirror` are the pose's. What a command that changes a view keeps a pose's swings with, and what a tween interpolates swings
+/// relative to.
+pub fn rest_angles(figure: &crate::doc::Figure, pose: Option<&Pose>, scale: f64, mirror: bool, out: &mut [f64]) {
+    out.fill(0.0);
+    let Some(boxes) = &figure.box_figure else { return };
+    walk(boxes, &figure.segments, pose, |position, part, _, orient| {
+        let index = boxes.order[position] as usize;
+        if let Some(slot) = out.get_mut(index) {
+            *slot = rest(part, orient, boxes.unit * scale, mirror).angle();
+        }
+    });
+}
+
+/// The rest direction and drawn length of the part that is segment `index` of a box figure in `pose` ([`rest`]); `None` for a
+/// segment that is not a part.
+pub fn rest_of(figure: &crate::doc::Figure, pose: Option<&Pose>, scale: f64, mirror: bool, index: usize) -> Option<Rest> {
+    let boxes = figure.box_figure.as_ref()?;
+    let target = *boxes.position.get(index).filter(|&&p| p != u32::MAX)? as usize;
+    let mut found = None;
+    walk(boxes, &figure.segments, pose, |position, part, _, orient| {
+        if position == target {
+            found = Some(rest(part, orient, boxes.unit * scale, mirror));
+        }
+    });
+    found
+}
+
+/// Calls `visit` for each part of a figure in order with its position, its part, its view and its orientation in `pose`.
+fn walk(boxes: &BoxFigure, segments: &[Segment], pose: Option<&Pose>, visit: impl FnMut(usize, &Part, View, &[[f64; 3]; 3])) {
+    let steps = pose.map_or(boxes.steps, |pose| pose.steps_in(boxes));
+    let parts = boxes.order.iter().zip(&boxes.parent).map(|(&index, &parent)| segments.get(index as usize).and_then(|segment| Some((&**segment.box_part.as_ref()?, parent, segment.id))));
+    walk_parts(parts, steps, pose, visit);
+}
+
+/// [`walk`] over parts given in order, each with the position of its parent part (`u32::MAX` at the root) and its segment's id
+/// (`None` for a place that is not a part). Views of up to [`MAX_PARTS`] parts are kept on the stack.
+fn walk_parts<'p>(parts: impl Iterator<Item = Option<(&'p Part, u32, u32)>>, steps: u32, pose: Option<&Pose>, mut visit: impl FnMut(usize, &Part, View, &[[f64; 3]; 3])) {
+    let facing = View::facing(pose, steps);
+    let mut turns = [0u8; MAX_PARTS];
+    for (position, entry) in parts.enumerate().take(MAX_PARTS) {
+        let Some((part, parent, id)) = entry else { continue };
+        let above = if parent != u32::MAX { turns.get(parent as usize).copied().unwrap_or(0) as u32 } else { facing.turn };
+        let view = View::of(above, pose.map_or_else(PartPose::default, |pose| pose.part(id)), steps);
+        turns[position] = view.turn as u8;
+        visit(position, part, view, &orientation(&part.rest_matrix, view));
+    }
+}
+
+/// A cube's eight corners as `picture` sees them ([`Picture::view`]: about the part's pivot, in the view), indexed as
+/// [`FACE_CORNERS`] says: what its faces' visibility ([`facing_in`]), its depth and its records ([`face_quads`]) are worked out
+/// from, each corner turned once.
+pub fn view_corners(picture: &Picture, cube: &Cube) -> [[f64; 3]; 8] {
+    cube.corners.map(|corner| picture.view(corner))
+}
+
+/// The faces of `cube` that point at the viewer seen with orientation `orient`, as a mask of [`Face::bit`]s ([`facing_in`]).
+pub fn facing_faces(cube: &Cube, orient: &[[f64; 3]; 3]) -> u8 {
+    facing_in(&cube.corners.map(|corner| apply(orient, corner)))
+}
+
+/// The faces of a cube whose corners in the view are `corners` ([`view_corners`]) that point at the viewer, as a mask of
+/// [`Face::bit`]s: the faces whose outward normal has a depth above 0 (a face seen edge-on has no area and is left out).
+pub fn facing_in(corners: &[[f64; 3]; 8]) -> u8 {
+    let mut mask = 0;
+    for face in Face::ALL {
+        let [ul, ur, _, ll] = face.corners().map(|c| corners[c as usize]);
+        let (down, across) = (minus(ll, ul), minus(ur, ul));
+        // The outward normal is down × across, the other way round for the bottom, whose picture lies on it mirrored (placed as
+        // the top's is: [`Face::corners`]); only its depth is needed.
+        let depth = down[0] * across[1] - down[1] * across[0];
+        if if face == Face::Bottom { depth < 0.0 } else { depth > 0.0 } {
+            mask |= face.bit();
+        }
+    }
+    mask
+}
+
+/// One face of a cube as it is drawn ([`face_quads`]): the corner `o` and the edges `u` and `v` of its parallelogram in `f32`, as a
+/// renderer places corner `(s, t)` at `(o + s·u) + t·v`, and its picture's rectangle `[u0, v0, u1, v1]` in texels: `(u0, v0)` lands
+/// on `o`, `u1` at the end of `u`, `v1` at the end of `v` (a reversed pair mirrors the picture).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceQuad {
+    pub face: Face,
+    pub o: [f32; 2],
+    pub u: [f32; 2],
+    pub v: [f32; 2],
+    pub rect: [f64; 4],
+}
+
+/// The faces of `cube` in `mask` drawn with `picture`, those that point at the viewer (`facing`, [`facing_in`]) among them;
+/// `corners` are the cube's corners in the view ([`view_corners`]).
+/// Faces that meet share their corners exactly (styk-draw `F_FACE`): every face is written from the one corner they all have, the
+/// cube's corner nearest the viewer, with the cube's three edges from it as `f32` vectors, so a corner two faces share is the same
+/// sum in both. A second layer has the corners of the cube under it and the same faces pointing at the viewer, so it is written
+/// from the same corner and covers exactly what that cube covers.
+pub fn face_quads(picture: &Picture, cube: &Cube, corners: &[[f64; 3]; 8], facing: u8, mask: u8, mut visit: impl FnMut(FaceQuad)) {
+    let drawn = facing & mask;
+    if drawn == 0 {
+        return;
+    }
+    // The corner every face pointing at the viewer has: on each axis, the side whose face points at the viewer.
+    let near = (facing & Face::Left.bit() != 0) as usize | ((facing & Face::Top.bit() != 0) as usize) << 1 | ((facing & Face::Front.bit() != 0) as usize) << 2;
+    let world = |corner: usize| picture.place(corners[corner]);
+    let o64 = world(near);
+    let o = [o64[0] as f32, o64[1] as f32];
+    let edges: [[f32; 2]; 3] = std::array::from_fn(|axis| {
+        let p = world(near ^ 1 << axis);
+        [(p[0] - o64[0]) as f32, (p[1] - o64[1]) as f32]
+    });
+    for face in Face::ALL {
+        let Some(rect) = cube.faces[face as usize].filter(|_| drawn & face.bit() != 0) else { continue };
+        let [ul, ur, lr, ll] = face.corners().map(usize::from);
+        // The picture's corner at each corner of the face.
+        let texel = |corner: usize| -> [f64; 2] {
+            let across = corner == ur || corner == lr;
+            let down = corner == ll || corner == lr;
+            [rect.u + if across { rect.w } else { 0.0 }, rect.v + if down { rect.h } else { 0.0 }]
+        };
+        // The face's picture runs across along the axis from its upper-left to its upper-right corner, down along the other.
+        let (across, down) = ((ul ^ ur).trailing_zeros() as usize, (ul ^ ll).trailing_zeros() as usize);
+        let (start, end_u, end_v) = (texel(near), texel(near ^ 1 << across), texel(near ^ 1 << down));
+        visit(FaceQuad { face, o, u: edges[across], v: edges[down], rect: [start[0], start[1], end_u[0], end_v[1]] });
+    }
+}
+
+/// Whether `point` (scene units) lies on a face of `part` drawn with `picture`, or within `pad` of one: a face that points at
+/// the viewer and has ink (`ink`: the figure's, when known, and the part's position in [`BoxFigure::order`]).
+pub fn part_contains(part: &Part, picture: &Picture, ink: Option<(&Ink, &BoxFigure, usize)>, point: [f64; 2], pad: f64) -> bool {
+    let mut hit = false;
+    for (at, cube) in part.cubes.iter().enumerate() {
+        let mask = ink.map_or(ALL_FACES, |(ink, figure, position)| ink.faces(figure, position, at));
+        let corners = view_corners(picture, cube);
+        face_quads(picture, cube, &corners, facing_in(&corners), mask, |quad| {
+            let f = |v: [f32; 2]| [v[0] as f64, v[1] as f64];
+            let (o, u, v) = (f(quad.o), f(quad.u), f(quad.v));
+            hit |= parallelogram_reaches(o, u, v, point, pad);
+        });
+        if hit {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `p` lies in the parallelogram `o + s·u + t·v` (s, t in 0..1), or within `pad` of its edges.
+fn parallelogram_reaches(o: [f64; 2], u: [f64; 2], v: [f64; 2], p: [f64; 2], pad: f64) -> bool {
+    let d = [p[0] - o[0], p[1] - o[1]];
+    let det = u[0] * v[1] - u[1] * v[0];
+    if det != 0.0 {
+        let s = (d[0] * v[1] - d[1] * v[0]) / det;
+        let t = (u[0] * d[1] - u[1] * d[0]) / det;
+        if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) {
+            return true;
+        }
+    }
+    let corners = [o, [o[0] + u[0], o[1] + u[1]], [o[0] + u[0] + v[0], o[1] + u[1] + v[1]], [o[0] + v[0], o[1] + v[1]]];
+    (0..4).any(|k| {
+        let (a, b) = (corners[k], corners[(k + 1) % 4]);
+        let e = [b[0] - a[0], b[1] - a[1]];
+        let length = e[0] * e[0] + e[1] * e[1];
+        let along = if length > 0.0 { (((p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1]) / length).clamp(0.0, 1.0) } else { 0.0 };
+        let (x, y) = (p[0] - a[0] - along * e[0], p[1] - a[1] - along * e[1]);
+        x * x + y * y <= pad * pad
+    })
+}
+
+/// The ink hook's call where image `image` of `doc` is decoded (`crate::assets`): every box figure of the document whose texture
+/// it is learns which of its faces have ink ([`BoxFigure::resolve_ink`]), once. `pixels` are the decoded picture as the atlas
+/// stores it: `size` pixels with a gutter of one pixel around them, four bytes a pixel, alpha last.
+pub fn resolve_ink_of(doc: &crate::doc::Document, image: usize, size: [u32; 2], pixels: &[u8]) {
+    let stride = size[0] as usize + 2;
+    for figure in &doc.figures {
+        let Some(boxes) = figure.box_figure.as_ref().filter(|boxes| boxes.ink().is_none()) else { continue };
+        let Some(asset) = boxes.asset.and_then(|asset| figure.image(asset)) else { continue };
+        if asset.image != Some(image as u32) || asset.tiles.is_some() {
+            continue;
+        }
+        boxes.resolve_ink(&figure.segments, size, |x, y| pixels.get(((y as usize + 1) * stride + x as usize + 1) * 4 + 3).copied().unwrap_or(255));
+    }
 }
 
 // ------------------------------------------------------------------ reading
@@ -527,7 +923,11 @@ pub fn compile(header: Option<&Value>, parts: &[Option<Result<Arc<Part>, String>
         }
     }
     cube_start.push(cubes);
-    Ok(Some(BoxFigure { version: VERSION, unit, steps, texture, order, parent, cube_start, asset, ink: OnceLock::new() }))
+    let mut at = vec![u32::MAX; segments.len()];
+    for (position, &index) in order.iter().enumerate() {
+        at[index as usize] = position as u32;
+    }
+    Ok(Some(BoxFigure { version: VERSION, unit, steps, texture, order, parent, cube_start, asset, position: at, ink: OnceLock::new() }))
 }
 
 impl BoxFigure {
@@ -682,4 +1082,89 @@ pub fn parse_model(v: &Value) -> Result<Model, String> {
     }
     check_parts(texture, parts.iter().map(|p| (format!("part {:?}", p.id), &*p.part)))?;
     Ok(Model { version: VERSION, name, texture, steps, parts })
+}
+
+// ------------------------------------------------------------------ a figure from a box model
+
+impl Model {
+    /// The angle each part has at rest in `pose` (by part: the segment index of [`figure_from_model`]'s figure), drawn `k` scene
+    /// units a texel and mirrored when `mirror`: a pose whose stored angles are these shows every part unswung.
+    pub fn rest_angles(&self, pose: Option<&Pose>, k: f64, mirror: bool) -> Vec<f64> {
+        let mut angles = vec![0.0; self.parts.len()];
+        let steps = pose.and_then(|pose| pose.steps).unwrap_or(self.steps);
+        let parts = self.parts.iter().enumerate().map(|(at, part)| Some((&*part.part, part.parent.map_or(u32::MAX, |p| p as u32), at as u32 + 1)));
+        walk_parts(parts, steps, pose, |position, part, _, orient| angles[position] = rest(part, orient, k, mirror).angle());
+        angles
+    }
+}
+
+/// A figure's definition made from a box model: `record` is the model's JSON, which [`parse_model`] read into `model`. Part `i` is
+/// segment `i + 1`, hanging from its parent's segment (or the root) and stacked in the model's order; a part with cubes is an image
+/// segment drawing the texture `data_url` (the figure's one picture), a node an invisible line. Each segment's stored angle and
+/// length are its rest direction and handle seen from the front, `unit` scene units a texel. A segment's `_stykBox` is its part's
+/// record without `id`, `name` and `parent`, every other field kept, read or not. The figure is `figure_type_id` `id`, named as
+/// the model.
+pub fn figure_from_model(record: &Value, model: &Model, id: u32, data_url: &str, unit: f64) -> Value {
+    let records = record.get("parts").and_then(Value::as_arr).unwrap_or(&[]);
+    let angles = model.rest_angles(None, unit, false);
+    let mut segments = Vec::with_capacity(model.parts.len());
+    for (at, part) in model.parts.iter().enumerate() {
+        let image = !part.part.cubes.is_empty();
+        let mut stored = records.get(at).and_then(Value::as_obj).cloned().unwrap_or_default();
+        for key in ["id", "name", "parent"] {
+            stored.remove(key);
+        }
+        let view = View::facing(None, model.steps);
+        let handle = rest(&part.part, &orientation(&part.part.rest_matrix, view), unit, false).handle;
+        let mut segment = Obj::new();
+        let number = |n: f64| Value::Num(n);
+        segment.set("segment_id", number(at as f64 + 1.0));
+        segment.set("parent_id", number(part.parent.map_or(0.0, |p| p as f64 + 1.0)));
+        segment.set("length", number(handle));
+        segment.set("angle_rad", number(angles[at]));
+        segment.set("thickness", number(0.0));
+        segment.set("bend_rad", number(0.0));
+        segment.set("primitive_code", number(if image { 2.0 } else { 0.0 }));
+        segment.set("segment_type", Value::str(if image { "image" } else { "line" }));
+        segment.set("segment_kind", Value::str(if image { "image" } else { "line" }));
+        if image {
+            for key in ["extra_u16", "extra_u8_a", "extra_u8_b"] {
+                segment.set(key, number(0.0));
+            }
+        }
+        segment.set("aux_code", number(0.0));
+        segment.set("flags", number(if image { 2.0 } else { 0.0 }));
+        segment.set("color_rgb", Value::nums(&[0.0, 0.0, 0.0]));
+        segment.set("transparency", number(0.0));
+        segment.set("visible", Value::Bool(image));
+        segment.set("z_order", number(at as f64 + 1.0));
+        segment.set("name", Value::str(&part.name));
+        segment.set("_stykBox", Value::object(stored));
+        segments.push(Value::object(segment));
+    }
+    let mut asset = Obj::new();
+    asset.set("kind", Value::str("image"));
+    asset.set("asset_index", Value::Num(0.0));
+    asset.set("table_index", Value::Num(0.0));
+    asset.set("data_url", Value::str(data_url));
+    asset.set("width", Value::Num(model.texture[0] as f64));
+    asset.set("height", Value::Num(model.texture[1] as f64));
+    let mut texture = Obj::new();
+    texture.set("w", Value::Num(model.texture[0] as f64));
+    texture.set("h", Value::Num(model.texture[1] as f64));
+    let mut header = Obj::new();
+    header.set("version", Value::Num(VERSION as f64));
+    header.set("unit", Value::Num(unit));
+    header.set("steps", Value::Num(model.steps as f64));
+    header.set("texture", Value::object(texture));
+    let mut styk = Obj::new();
+    styk.set("box", Value::object(header));
+    let mut figure = Obj::new();
+    figure.set("figure_type_id", Value::Num(id as f64));
+    figure.set("name", Value::str(&model.name));
+    figure.set("segment_count", Value::Num(segments.len() as f64));
+    figure.set("segments", Value::array(segments));
+    figure.set("image_assets", Value::array(vec![Value::object(asset)]));
+    figure.set("_styk", Value::object(styk));
+    Value::object(figure)
 }

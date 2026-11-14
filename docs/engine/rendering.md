@@ -1248,7 +1248,7 @@ opacity, sprites embedded once (a PNG, JPEG or GIF as it is stored, other format
 sprites as PNG) and used where they appear, a background picture with its edge pixels stretched over
 the rest of the view, and one group carrying the scene camera. Frames that have no vector form
 become one embedded picture of the frame, drawn by the CPU rasterizer at the output's size: filter
-and generated effects, 3D faces, drawing cels, conic and diamond gradients, and the frames the
+and generated effects, 3D faces, drawing cels, picture faces (`F_FACE`), conic and diamond gradients, and the frames the
 document's effects policy composites (`DrawList::composited_export`). The markup differs from
 the JavaScript exporter's that this replaced (no `data-object-id` groups, text as triangles rather
 than glyph outlines, one element a circle, no edge-extension seams); the picture is the stage's.

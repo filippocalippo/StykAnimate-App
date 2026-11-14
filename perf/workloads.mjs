@@ -42,6 +42,8 @@ export const WORKLOADS = Object.freeze({
     figures: 80, segments: 40, chain: 8, keyframes: 17, hold: 8, canvas: [1920, 1080], feature: 'text'},
   shapes: {id: 'shapes', title: 'Busy scene of filled shapes', description: 'The busy scene with half-transparent filled polygons over every limb and through the limbs\' tips: 480 a frame.',
     figures: 80, segments: 40, chain: 8, keyframes: 17, hold: 8, canvas: [1920, 1080], feature: 'shapes'},
+  'blocks-characters': {id: 'blocks-characters', title: 'Box characters walking', description: '200 box characters of twelve parts (box figures: flat pictures on the faces of boxes), eight generated skins, walking in their own views: 2,400 parts a frame.',
+    figures: 200, segments: 12, chain: 12, keyframes: 17, hold: 8, canvas: [1920, 1080], feature: 'boxes', skins: 8},
   'blocks-world': {id: 'blocks-world', title: 'Busy scene in a world of blocks', description: 'The busy scene in front of a block layer of 2,000 by 256 cells of generated terrain with twenty keys (each one chunk changed) and animated water and lava, and a darkened wall layer with parallax behind it.',
     figures: 80, segments: 40, chain: 8, keyframes: 17, hold: 8, canvas: [1920, 1080], feature: 'blocks', world: [2000, 256], keys: 20},
   long: {id: 'long', title: 'Long animation', description: '12 figures of 20 segments over 4,001 frames (2 min 47 s at 24 fps, 401 keyframes): what the timeline costs when it is long.',

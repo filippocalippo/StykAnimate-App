@@ -2,6 +2,7 @@
 //! `cargo test -p styk-eval --test suite <file>::` runs one file's tests. A file that needs the process to itself (its own
 //! allocator, a measurement) stays a binary of its own in Cargo.toml.
 mod blocks;
+mod box_geometry;
 mod boxes;
 mod build_memory;
 mod build_memory_stale;

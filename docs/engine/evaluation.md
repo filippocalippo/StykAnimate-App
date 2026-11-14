@@ -16,10 +16,11 @@ the JavaScript keeps only what a document stores (the validation of its records,
   movieclips, where each pose came from (`origins`, for editing) and the frame's
   effects (`vfx`, see [vfx.md](vfx.md)).
 - `geometry::build(document, frame)` resolves joins, rigs ([rigs-ik.md](rigs-ik.md)),
-  IK, movieclip instances, Stick Nodes shapes and 3D ([spatial.md](spatial.md):
-  perspective, one-sided surfaces, figure and attached movieclip meshes) into a
-  `Scene`: per object its joints and drawable items in world units, and the
-  scene's evaluated meshes and surface depths.
+  IK, movieclip instances, Stick Nodes shapes, 3D ([spatial.md](spatial.md):
+  perspective, one-sided surfaces, figure and attached movieclip meshes) and box
+  figures ([boxes.md](boxes.md#evaluation): each part in its view, placed under its
+  parent, ordered by depth) into a `Scene`: per object its joints and drawable items
+  in world units, and the scene's evaluated meshes and surface depths.
 - `drawlist::encode_composed(document, assets, scene, overrides, ghosts, order)`
   turns a scene into a draw list ([rendering.md](rendering.md)): translucent
   figures and outlines become isolation groups; onion ghosts are tinted,
@@ -31,7 +32,9 @@ the JavaScript keeps only what a document stores (the validation of its records,
 ## Order of evaluation
 
 1. Native keyframes tween with Pivot's rules: easing,
-   Auto curves, colour and background transitions, IK controllers. Property
+   Auto curves, colour and background transitions, IK controllers. A box figure's
+   pose holds its views and, between keys seen in different views, tweens its parts'
+   swings rather than their angles ([boxes.md](boxes.md#evaluation)). Property
    channels then apply ([below](#property-channels)).
 2. A layer sheet samples each layer's own pose track,
    applies its keys' movieclip replacements and
