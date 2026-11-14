@@ -11,15 +11,18 @@ mod dialogs;
 mod documents;
 pub(crate) mod effects;
 mod editor;
+mod home;
 mod jobs;
 mod notices;
 mod playhead;
 mod properties;
 mod registry;
 pub(crate) mod selection;
+mod settings;
 mod stage;
 mod strip;
 mod timeline;
+mod tools;
 
 pub use jobs::EXPORT as EXPORT_JOB;
 
@@ -53,6 +56,9 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("effects", effects::encode),
     ("editor", editor::encode),
     ("strip", strip::encode),
+    ("home", home::encode),
+    ("settings", settings::encode),
+    ("tools", tools::encode),
     ("properties", properties::encode),
 ];
 

@@ -9,7 +9,8 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
     match message {
         "Language" => {
             let locale = read.str("locale")?;
-            let locale = if locale.is_empty() { "en" } else { locale };
+            // A catalogue locale, or what the system reports (`LocaleList.toLanguageTags()`): the first tag a pack serves.
+            let locale = styk_core::i18n::resolve_locale(locale);
             if !turn.host.core.set_locale(locale) {
                 turn.host.notify_failure(format!("there is no language {locale} in the catalogue"));
             }

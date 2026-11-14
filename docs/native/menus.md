@@ -43,11 +43,9 @@ Nothing in `styk-ui` decides what a menu holds. The shell no longer keeps a mark
 
 ## Not built, and why
 
-- The stage's overlay flags (Joints, Motion paths, Onion skin, Grid) have no owner in the core yet: the rows show their starting
-  state (Joints and Onion skin on) until the stage owns them (`menus::Facts::default`).
 - At the minimal tier today's Animation menu also lists Audio and Edit together (folded from the timeline header); the dock
   has no such tier yet.
-- A project tab's menu (`SH-071`) and the context menus of the stage and the panels are other chunks'.
+- The panels' own menus (dock, float, collapse) are the desktop's docking; a phone opens panels as sheets.
 - Desktop capabilities (`Desktop::FULL`): New window, Open recent, feedback, updates and diagnostics are shown as the packaged
   desktop shows them; their services belong to their chunks, and the rows answer `NotAvailable` until then.
 
@@ -91,3 +89,16 @@ opens Windows' native pop-up menus.
   click). A pointer-opened menu lights only the row under the pointer; the keys light the current row.
 - Tooltips are Rune's drawn ones with today's look and timing (`shell::tooltip_look`): the ink pill, 12 px medium words, 0.5 s,
   then 0.3 s for the next.
+
+## Today's rows, live checks, and the menus a long press shows (2026-11-14)
+
+- **Help** is today's (12 November): Keyboard shortcuts, Tutorials, Performance; Feedback with the support service; the updates
+  group with updates; Privacy and the website only with the packaged app's statistics (`Desktop::statistics`). A phone has
+  none of those services, so its Help is the first three. Tutorials and Privacy are registry commands (`tutorials`,
+  `tutorial-leave`, `privacy`) whose owners are product decisions for Android: they answer as not available, and All tools
+  lists them as not on this device yet (`palette::absent_on_phone`). `tests/menus.rs` compares Help with today's again.
+- **The View checks are live** (`Core::menu_facts`): Joints, Motion paths and Grid read the stage's settings, Onion skin
+  the timeline's switch, Loop the playback setting.
+- **The selection's menu** (`menus::object`, today's `objectMenuItems` in Animate: Edit, Arrange, Movieclip, Add to library,
+  Edit in Build, Delete) and **a project tab's menu** (`menus::tab`, today's `projectMenuItems`) are built for a long press on
+  a phone and reach Kotlin through the binding's `tools` part (`ShowMenu`, `facts.tools.menu`). Build's own menu is Build's.

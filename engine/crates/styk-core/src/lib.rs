@@ -50,6 +50,7 @@ pub mod focus;
 pub mod frames;
 #[cfg(feature = "engine")]
 pub mod history;
+pub mod home;
 pub mod i18n;
 pub mod color_picker;
 pub mod inspector;
@@ -63,6 +64,7 @@ pub mod menus;
 #[cfg(feature = "engine")]
 pub mod movieclips;
 pub mod number;
+pub mod palette;
 pub mod overlay;
 pub mod recovery;
 #[cfg(feature = "engine")]

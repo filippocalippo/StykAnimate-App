@@ -753,9 +753,10 @@ mod core_side {
             }
         }
 
-        /// Two fingers undo and three redo: not while playing, not during a stroke (today's guards).
+        /// Two fingers undo and three redo: not while playing, not during a stroke (today's guards), and not when
+        /// Settings › Gestures turned the taps off.
         fn multi_tap(&mut self, taps: usize) -> Vec<Effect> {
-            if self.timeline.playing() || self.draw.busy() { return Vec::new(); }
+            if self.timeline.playing() || self.draw.busy() || self.settings.value(SettingId::GestureMultiTap).as_bool() == Some(false) { return Vec::new(); }
             self.dispatch(Command::Run(if taps == 2 { CommandId::Undo } else { CommandId::Redo }))
         }
     }

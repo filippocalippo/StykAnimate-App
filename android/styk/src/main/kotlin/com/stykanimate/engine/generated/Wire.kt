@@ -8,10 +8,10 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = -249941820908999871L
+    const val SCHEMA_HASH: Long = 4789557722079562724L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
-    const val SECTION_COUNT = 25
+    const val SECTION_COUNT = 26
 }
 
 /** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
@@ -137,6 +137,10 @@ class Facts internal constructor(
     val jobs: Jobs,
     /** The stage's view; what fingers, pens and the mouse do on it. */
     val stage: Stage,
+    /** Home: the project list as Home shows it (scopes with counts, search, order, each project's card) and arranging it (pins, folders, removing from the list). */
+    val home: Home,
+    /** Settings: the page (its sections and a section's rows, or a search's), the front-end preferences an interface keeps through the core (the hand, the bar, quick tools, gestures, haptics, hints), and setting any setting. */
+    val settings: Settings,
     /** Effects: their lanes on the timeline, the Effects tab, the chosen effect's values, adding one. */
     val effects: Effects,
     /** What the editor shows around the stage: whether Undo and Redo have something to do, the label beside the fingers while a drag acts, and the Simple timeline's frame on show. */
@@ -145,6 +149,8 @@ class Facts internal constructor(
     val strip: Strip,
     /** Movieclips (the dialog that makes one, the scope path) and what Properties adds to `selection`: the header's rename and scope line, pressing a row's buttons, a section's switch, the Background dialog. */
     val properties: Properties,
+    /** All tools: every command a person can run, grouped as the registry groups them, each with how it is done on a phone, what a phone does not have with the reason, and a search over the commands, Settings and Go to frame; and the menus a long press shows (the selection's, a project tab's). */
+    val tools: Tools,
 ) {
     /** The revision of section [index] (`<Part>Part.SECTION`): it changes when the section's bytes do. */
     fun revision(index: Int): Long = revisions[index]
@@ -155,7 +161,7 @@ class Facts internal constructor(
     companion object {
         /** Before the core published anything. */
         @JvmField
-        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Effects.EMPTY, Editor.EMPTY, Strip.EMPTY, Properties.EMPTY)
+        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Home.EMPTY, Settings.EMPTY, Effects.EMPTY, Editor.EMPTY, Strip.EMPTY, Properties.EMPTY, Tools.EMPTY)
     }
 }
 
@@ -184,10 +190,13 @@ class FactsDecoder {
             if (changed.getOrNull(7) != null) Dialogs.decode(buffers[7]) else old.dialogs,
             if (changed.getOrNull(8) != null) Jobs.decode(buffers[8]) else old.jobs,
             if (changed.getOrNull(9) != null) Stage.decode(buffers[9]) else old.stage,
+            if (changed.getOrNull(15) != null) Home.decode(buffers[15]) else old.home,
+            if (changed.getOrNull(16) != null) Settings.decode(buffers[16]) else old.settings,
             if (changed.getOrNull(19) != null) Effects.decode(buffers[19]) else old.effects,
             if (changed.getOrNull(20) != null) Editor.decode(buffers[20]) else old.editor,
             if (changed.getOrNull(21) != null) Strip.decode(buffers[21]) else old.strip,
             if (changed.getOrNull(24) != null) Properties.decode(buffers[24]) else old.properties,
+            if (changed.getOrNull(25) != null) Tools.decode(buffers[25]) else old.tools,
         )
         return facts
     }

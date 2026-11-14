@@ -163,6 +163,32 @@ impl Parsed {
     pub fn rust(&self) -> String {
         print(&self.expression)
     }
+
+    /// The value, when the expression reads no run-time property (`calc(44px * 2 + 4px)` is 92): computed in `f32`, as
+    /// the generated function would.
+    pub fn constant(&self) -> Option<f32> {
+        if self.params.is_empty() { Some(evaluate(&self.expression)) } else { None }
+    }
+}
+
+fn evaluate(expression: &Expr) -> f32 {
+    match expression {
+        Expr::Number(value) => *value as f32,
+        Expr::Param(_) => unreachable!("a constant reads no parameter"),
+        Expr::Binary(left, operator, right) => {
+            let (left, right) = (evaluate(left), evaluate(right));
+            match operator {
+                '+' => left + right,
+                '-' => left - right,
+                '*' => left * right,
+                _ => left / right,
+            }
+        }
+        Expr::Call(Function::Calc, arguments) => evaluate(&arguments[0]),
+        Expr::Call(Function::Max, arguments) => arguments.iter().map(evaluate).fold(f32::NEG_INFINITY, f32::max),
+        Expr::Call(Function::Min, arguments) => arguments.iter().map(evaluate).fold(f32::INFINITY, f32::min),
+        Expr::Call(Function::Clamp, arguments) => evaluate(&arguments[0]).max(evaluate(&arguments[1]).min(evaluate(&arguments[2]))),
+    }
 }
 
 fn print(expression: &Expr) -> String {
@@ -204,6 +230,14 @@ mod tests {
         assert_eq!(parse("calc(10px - 4px)").unwrap().rust(), "(10.0_f32 - 4.0_f32)");
         assert_eq!(parse("clamp(8px, var(--a), 20px)").unwrap().rust(), "(8.0_f32).max((a).min(20.0_f32))");
         assert_eq!(parse("min(1px, 2px, -3px)").unwrap().rust(), "((1.0_f32).min(2.0_f32)).min(-3.0_f32)");
+    }
+
+    #[test]
+    fn an_expression_without_runtime_inputs_is_a_constant() {
+        assert_eq!(parse("calc(44px * 2 + 4px + 8px * 2)").unwrap().constant(), Some(108.0));
+        assert_eq!(parse("max(52px, calc(88px / 2), 30px)").unwrap().constant(), Some(52.0));
+        assert_eq!(parse("clamp(8px, 30px, 20px)").unwrap().constant(), Some(20.0));
+        assert_eq!(parse("max(52px, calc(44px / var(--ui-scale)))").unwrap().constant(), None);
     }
 
     #[test]

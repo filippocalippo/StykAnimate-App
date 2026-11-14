@@ -428,39 +428,7 @@ pub fn matches(project: &Project, query: &str) -> bool {
     fold(query).split_whitespace().all(|word| haystack.contains(word))
 }
 
-/// The projects Home shows, in order: those that match `query` and are in `folder` (when one is chosen).
-pub fn arrange<'a>(library: &'a Library, facts: &dyn Fn(&Project) -> FileFacts, query: &str, folder: Option<&str>, sort: Sort) -> Vec<&'a Project> {
-    let mut shown: Vec<&Project> = library.projects.iter().filter(|p| folder.is_none_or(|folder| p.folder == folder) && matches(p, query)).collect();
-    shown.sort_by(|a, b| {
-        b.pinned.cmp(&a.pinned).then_with(|| match sort {
-            Sort::Opened => b.opened_at.total_cmp(&a.opened_at),
-            Sort::Name => fold(a.name()).cmp(&fold(b.name())),
-            Sort::Changed => facts(b).modified.unwrap_or(0.0).total_cmp(&facts(a).modified.unwrap_or(0.0)),
-        })
-    });
-    shown
-}
-
-/// A time relative to `now` in the catalogue's words: the key and its count (`home.time.*`).
-pub fn relative_time(then: f64, now: f64) -> (&'static str, u64) {
-    let seconds = ((now - then) / 1000.0).max(0.0);
-    let minutes = seconds / 60.0;
-    let hours = minutes / 60.0;
-    let days = hours / 24.0;
-    if seconds < 60.0 {
-        ("justNow", 0)
-    } else if minutes < 60.0 {
-        ("minutes", minutes.floor() as u64)
-    } else if hours < 24.0 {
-        ("hours", hours.floor() as u64)
-    } else if days < 30.0 {
-        ("days", days.floor() as u64)
-    } else if days < 365.0 {
-        ("months", (days / 30.0).floor() as u64)
-    } else {
-        ("years", (days / 365.0).floor() as u64)
-    }
-}
+// The order Home shows, its scopes and its cards' words are Home's view model: `crate::home`.
 
 #[cfg(test)]
 mod tests {
@@ -554,9 +522,10 @@ mod tests {
         library.pin(&b.id, true).unwrap();
         let none = |_: &Project| FileFacts::default();
         let names = |shown: Vec<&Project>| shown.iter().map(|p| p.name().to_string()).collect::<Vec<_>>();
-        assert_eq!(names(arrange(&library, &none, "", None, Sort::Name)), ["zebra", "apple", "Café fight"]);
-        assert_eq!(names(arrange(&library, &none, "", None, Sort::Opened)), ["zebra", "apple", "Café fight"]);
-        assert_eq!(names(arrange(&library, &none, "CAFE fig", None, Sort::Opened)), ["Café fight"]);
+        let all = crate::home::Scope::All;
+        assert_eq!(names(crate::home::visible(&library, &none, &all, "", Sort::Name)), ["zebra", "apple", "Café fight"]);
+        assert_eq!(names(crate::home::visible(&library, &none, &all, "", Sort::Opened)), ["zebra", "apple", "Café fight"]);
+        assert_eq!(names(crate::home::visible(&library, &none, &all, "CAFE fig", Sort::Opened)), ["Café fight"]);
     }
 
     #[test]
@@ -576,14 +545,6 @@ mod tests {
         // A provider's document that is not a project is not listed, as a path's is not.
         assert!(library.remember(&FileTarget::content("content://provider/document/8", "photo.png"), 3.0, 3).is_none());
         assert!(listable("content://provider/document/9", Some("Old.piv")) && !listable("content://provider/document/9", None));
-    }
-
-    #[test]
-    fn relative_times_use_the_largest_whole_unit() {
-        assert_eq!(relative_time(0.0, 30_000.0), ("justNow", 0));
-        assert_eq!(relative_time(0.0, 5.0 * 60_000.0), ("minutes", 5));
-        assert_eq!(relative_time(0.0, 3.0 * 3_600_000.0), ("hours", 3));
-        assert_eq!(relative_time(0.0, 2.0 * 86_400_000.0), ("days", 2));
     }
 
     #[test]

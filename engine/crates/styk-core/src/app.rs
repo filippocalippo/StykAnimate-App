@@ -698,6 +698,17 @@ impl Core {
         let tone = match notice.severity { Severity::Info => Tone::Info, Severity::Warning => Tone::Warning, Severity::Error => Tone::Error };
         let mut message = Message::new(self.overlays.fresh_id(), "notice", tone, false, Vec::new());
         message.text = self.presentation.text(&notice.message);
+        // Today's toast policy for a command's notice (`error_policy::classify`): a routine failure expires after 8 s and can be
+        // dismissed, a warning after 6 s. A failure that must stay (an open or a save refused) is the host's own message.
+        let policy = match notice.severity {
+            Severity::Error => crate::error_policy::classify(crate::error_policy::Kind::Failure, crate::error_policy::Operation::Command),
+            Severity::Warning => crate::error_policy::classify(crate::error_policy::Kind::User, crate::error_policy::Operation::Command),
+            Severity::Info => None,
+        };
+        if let Some(policy) = policy {
+            message.timeout = match policy.lifetime { crate::error_policy::Lifetime::Timed { milliseconds } => u64::from(milliseconds), crate::error_policy::Lifetime::UntilDismissed => 0 };
+            message.dismissible = policy.dismissible;
+        }
         self.overlay_event(crate::overlay::host::Event::ShowMessage(message), self.overlays.now())
     }
 

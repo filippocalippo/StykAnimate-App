@@ -61,11 +61,13 @@ pub struct Desktop {
     pub recent_files: bool,
     pub feedback: bool,
     pub updates: bool,
+    /// The packaged app's anonymous statistics (today's `getStatsState`): Help then offers Privacy and the website.
+    pub statistics: bool,
 }
 
 impl Desktop {
     /// The desktop application with every capability (the packaged app).
-    pub const FULL: Desktop = Desktop { new_window: true, recent_files: true, feedback: true, updates: true };
+    pub const FULL: Desktop = Desktop { new_window: true, recent_files: true, feedback: true, updates: true, statistics: true };
 }
 
 /// A panel of the View > Panels submenu.
@@ -102,6 +104,12 @@ pub struct Facts {
     pub projects: Vec<Project>,
     /// The project in front.
     pub front: Option<DocumentId>,
+    /// The selected figure is a movieclip.
+    pub movieclip: bool,
+    /// How many figures are selected.
+    pub count: usize,
+    /// Isolate is on (`toggle-isolate`): a joint's drag poses it alone.
+    pub isolating: bool,
 }
 
 impl Facts {
@@ -114,7 +122,7 @@ impl Default for Facts {
     /// A window with no selection and nothing open, on the packaged desktop; the stage's overlay flags at their starting
     /// state (Joints, Onion skin and Loop on).
     fn default() -> Facts {
-        Facts { figure: false, joint: false, desktop: Desktop::FULL, on: vec![C::ToggleHandles, C::ToggleOnion, C::ToggleLoop], panels: Vec::new(), projects: Vec::new(), front: None }
+        Facts { figure: false, joint: false, desktop: Desktop::FULL, on: vec![C::ToggleHandles, C::ToggleOnion, C::ToggleLoop], panels: Vec::new(), projects: Vec::new(), front: None, movieclip: false, count: 0, isolating: false }
     }
 }
 
@@ -261,14 +269,17 @@ impl Builder<'_> {
                 self.on(C::DeleteFrame, "trash", "applicationMenu.deleteKeyframe"),
             ],
             AppMenu::Help => {
-                let mut rows = vec![self.on(C::Help, "help", "applicationMenu.keyboardShortcuts"), self.on(C::Performance, "activity", "applicationMenu.performance")];
+                // Today's Help (12 November): Tutorials after the shortcuts; Privacy and the website only with statistics.
+                let mut rows = vec![self.on(C::Help, "help", "applicationMenu.keyboardShortcuts"), self.on(C::Tutorials, "learn", "commands.tutorials"), self.on(C::Performance, "activity", "applicationMenu.performance")];
                 if desktop.feedback {
                     rows.extend([Rule, self.on(C::Feedback, "help", "applicationMenu.sendFeedbackReportABug")]);
                 }
                 if desktop.updates {
                     rows.extend([Rule, self.on(C::CheckUpdates, "import", "applicationMenu.checkForUpdates"), self.on(C::ReleaseNotes, "file", "applicationMenu.whatSNew"), self.on(C::Donate, "help", "applicationMenu.supportDevelopment")]);
                 }
-                rows.extend([Rule, self.on(C::Website, "help", "applicationMenu.stykanimateWebsite")]);
+                if desktop.statistics {
+                    rows.extend([Rule, self.on(C::Privacy, "settings", "commands.privacy"), self.on(C::Website, "help", "applicationMenu.stykanimateWebsite")]);
+                }
                 rows
             }
         }
@@ -313,6 +324,62 @@ impl Builder<'_> {
         rows.extend([Rule, self.on(C::Settings, "settings", "app.settings")]);
         rows
     }
+}
+
+/// The selection's menu (Properties' more button on the desktop; on a phone, its pill's more button and a long press on its
+/// name): today's `objectMenuItems` in Animate, its less frequent commands under names, a family in a submenu, Delete last.
+/// Build's own menu is Build's.
+pub fn object(facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
+    use Entry::Separator as Rule;
+    let builder = Builder { presentation, facts };
+    let none = !facts.figure;
+    let label = |key: &'static str| Entry::Label(builder.text(key));
+    let mut rows = vec![
+        label("studioShell.edit"),
+        builder.row(C::Duplicate, "duplicate", "common.duplicate", none),
+        builder.row(C::Mirror, "flip", "studioShell.flipHorizontally", none),
+        builder.row(C::Rotate, "rotate", "studioShell.rotate15", none),
+        builder.row(C::Center, "center", "studioShell.center", none),
+        builder.row(C::ResetPose, "undo", "studioShell.resetPose", none),
+        builder.row(C::ToggleIsolate, "detach", if facts.isolating { "studioShell.stopIsolatingJoint" } else { "studioShell.isolateJoint" }, none),
+        Rule,
+        label("studioShell.arrange"),
+        builder.row(C::SelectionUp, "bring-to-front", "studioShell.bringForward", none),
+        builder.row(C::SelectionDown, "send-to-back", "studioShell.sendBackward", none),
+        Rule,
+        builder.submenu(builder.text("studioShell.movieclip"), Some("frame"), false, vec![
+            builder.row(C::MovieclipCreate, "frame", "studioShell.createMovieclip", none),
+            builder.row(C::MovieclipEdit, "frame", "studioShell.editMovieclip", !facts.movieclip),
+            builder.on(C::MovieclipRange, "frame", "studioShell.movieclipFromFrames"),
+        ]),
+        builder.row(C::AddToLibrary, "plus", "studioShell.addToLibrary", none),
+    ];
+    if facts.figure && !facts.movieclip {
+        rows.push(builder.row(C::EditInBuildMode, "nodes", "studioShell.editInBuild", facts.count != 1));
+    }
+    rows.extend([Rule, builder.row(C::Delete, "trash", "common.delete", none)]);
+    rows
+}
+
+/// A project tab's menu (today's `projectMenuItems`; on a phone, a long press on a project in the switcher): another tab
+/// offers to switch to it or close it, the one in front Save, Save as, Rename, Close and Close saved projects.
+pub fn tab(project: DocumentId, facts: &Facts, presentation: &Presentation) -> Vec<Entry> {
+    use Entry::Separator as Rule;
+    let builder = Builder { presentation, facts };
+    if facts.front != Some(project) {
+        return vec![
+            Entry::Item(Item { icon: Some("layers".into()), ..Item::new(RowAction::Document(project), builder.text("projectTabs.switchToThisProject")) }),
+            builder.on(C::CloseProject, "close", "commands.closeProject"),
+        ];
+    }
+    vec![
+        builder.on(C::Save, "save", "common.save"),
+        builder.on(C::SaveAs, "save", "common.saveAs"),
+        builder.on(C::Rename, "file", "commands.rename"),
+        Rule,
+        builder.on(C::CloseProject, "close", "commands.closeProject"),
+        builder.row(C::CloseSavedProjects, "close", "commands.closeSavedProjects", facts.projects.len() < 2),
+    ]
 }
 
 /// The rows of one application menu.
@@ -424,17 +491,25 @@ impl crate::app::Core {
     /// disabled, as the Inspector's own controls are (today's menu always has the frame at hand; the other answer, no selection,
     /// would be wrong for a figure that is selected).
     ///
-    /// The stage's overlay flags (Joints, Motion paths, Onion skin, Grid) have no owner in the core yet: the menu shows their
-    /// starting state until the stage owns them.
+    /// The View checks are live: Joints, Motion paths and Grid are the stage's settings, Onion skin the timeline's switch,
+    /// Loop the playback setting.
     pub fn menu_facts(&self) -> Facts {
         use crate::inspector::facts;
-        let mut on: Vec<C> = Facts::default().on.into_iter().filter(|command| *command != C::ToggleLoop).collect();
-        if self.settings().animation().loop_playback {
-            on.push(C::ToggleLoop);
-        }
+        use crate::settings::SettingId as S;
+        let setting = |id| self.settings().value(id).as_bool().unwrap_or(false);
+        let on: Vec<C> = [
+            (C::ToggleHandles, setting(S::ShowHandles)),
+            (C::ToggleMotionPaths, setting(S::MotionPaths)),
+            (C::ToggleGrid, setting(S::CanvasGrid)),
+            (C::ToggleOnion, self.timeline().model().onion.on),
+            (C::ToggleLoop, self.settings().animation().loop_playback),
+        ]
+        .into_iter()
+        .filter_map(|(command, on)| on.then_some(command))
+        .collect();
         let panels = [(Panel::Properties, "properties"), (Panel::Vfx, "vfx"), (Panel::Library, "library"), (Panel::Structure, "structure"), (Panel::Timeline, "timeline")];
         let visible = &self.dock().solution().visible;
-        let (mut figure, mut joint) = (false, false);
+        let (mut figure, mut joint, mut movieclip, mut count) = (false, false, false, 0);
         if let Some(document) = self.documents.active() {
             let selection = facts::selection(document);
             figure = selection.uid.is_some() || !selection.uids.is_empty();
@@ -443,6 +518,8 @@ impl crate::app::Core {
             // Joint rows are disabled until they land: nothing is evaluated or scanned here.
             let instance = selection.uid.or_else(|| selection.uids.first().copied()).and_then(|uid| self.inspector().instance_of(document, uid));
             joint = figure && selection.joint >= 0 && selection.uids.len() <= 1 && instance.is_some_and(|figure| figure.movieclip.is_none());
+            movieclip = instance.is_some_and(|figure| figure.movieclip.is_some());
+            count = selection.uids.len().max(usize::from(selection.uid.is_some()));
         }
         Facts {
             figure,
@@ -452,6 +529,9 @@ impl crate::app::Core {
             panels: panels.into_iter().filter(|(_, kind)| visible.contains(&crate::layout::PanelId::new(kind))).map(|(panel, _)| panel).collect(),
             projects: self.documents.tabs().iter().map(|document| Project { id: document.id(), name: document.name().to_owned() }).collect(),
             front: self.documents.active().map(|document| document.id()),
+            movieclip,
+            count,
+            isolating: self.tools.as_ref().is_some_and(|tools| tools.hold(crate::tools::Hold::IsolateMode)),
         }
     }
 }
@@ -530,16 +610,48 @@ mod tests {
     }
 
     #[test]
+    fn the_selections_menu_is_todays_object_menu_and_a_tab_offers_what_its_place_allows() {
+        let english = Presentation::english();
+        let labels = |entries: &[Entry]| entries.iter().map(|entry| match entry { Entry::Separator => "-".to_string(), Entry::Label(text) => format!("[{text}]"), Entry::Item(item) => item.label.clone() }).collect::<Vec<_>>();
+        let figure = Facts { figure: true, count: 1, ..Facts::default() };
+        let rows = object(&figure, &english);
+        let edit = english.label(&Label::key("studioShell.edit"));
+        assert_eq!(labels(&rows)[0], format!("[{edit}]"));
+        assert_eq!(labels(&rows).len(), 17, "{:?}", labels(&rows));
+        assert!(items(&rows).iter().filter(|item| item.submenu.is_none()).all(|item| !item.disabled), "a figure: every row works");
+        let nothing = object(&Facts::default(), &english);
+        assert!(items(&nothing).iter().filter(|item| item.submenu.is_none()).all(|item| item.disabled), "nothing selected: the rows wait, disabled");
+        let build = english.label(&Label::key("studioShell.editInBuild"));
+        assert!(!labels(&nothing).contains(&build));
+        assert!(labels(&rows).contains(&build));
+        let clip = object(&Facts { movieclip: true, ..figure.clone() }, &english);
+        assert!(!labels(&clip).contains(&build), "a movieclip is not built");
+        let isolating = object(&Facts { isolating: true, ..figure.clone() }, &english);
+        assert!(labels(&isolating).contains(&english.label(&Label::key("studioShell.stopIsolatingJoint"))));
+        let (front, other) = (DocumentId::preview(1), DocumentId::preview(2));
+        let two = Facts { front: Some(front), projects: vec![Project { id: front, name: "A".into() }, Project { id: other, name: "B".into() }], ..Facts::default() };
+        let mine = tab(front, &two, &english);
+        assert_eq!(labels(&mine).len(), 6);
+        assert!(items(&mine).iter().all(|item| !item.disabled), "two projects: Close saved projects works");
+        let alone = Facts { projects: vec![Project { id: front, name: "A".into() }], ..two.clone() };
+        assert!(items(&tab(front, &alone, &english)).last().unwrap().disabled, "one project: nothing else to close");
+        let theirs = tab(other, &two, &english);
+        assert_eq!(items(&theirs)[0].action, RowAction::Document(other));
+    }
+
+    #[test]
     fn the_desktop_decides_new_window_recent_files_and_the_help_groups() {
         let english = Presentation::english();
         let web = Facts { desktop: Desktop::default(), ..Facts::default() };
         let file = application(AppMenu::File, &web, &english);
         let disabled: Vec<&str> = items(&file).iter().filter(|item| item.disabled).map(|item| item.label.as_str()).collect();
         assert_eq!(disabled, ["New window", "Open recent…", "Save figure…"]);
-        // Keyboard shortcuts, Performance and the website; no tutorials and no privacy row (the native app collects nothing).
+        // Today's Help: Keyboard shortcuts, Tutorials, Performance; Feedback, the updates group, and Privacy with the website
+        // only on a desktop that has them (a phone has none of them).
         let help: Vec<String> = items(&application(AppMenu::Help, &web, &english)).iter().map(|item| item.label.clone()).collect();
-        assert_eq!(help.len(), 3, "{help:?}");
-        assert_eq!(items(&application(AppMenu::Help, &Facts::default(), &english)).len(), 2 + 1 + 3 + 1);
-        assert!(!help.iter().any(|label| label.contains("Tutorial") || label.contains("Privacy")));
+        assert_eq!(help, ["Keyboard shortcuts", "Tutorials", "Performance"], "{help:?}");
+        let full: Vec<String> = items(&application(AppMenu::Help, &Facts::default(), &english)).iter().map(|item| item.label.clone()).collect();
+        assert_eq!(full.len(), 3 + 1 + 3 + 2, "{full:?}");
+        assert!(full.iter().any(|label| label == "Privacy"));
     }
 }

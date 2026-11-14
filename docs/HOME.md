@@ -20,6 +20,10 @@ as soon as a project comes to the front or a command works on the animation. The
 - `app.mjs` creates Home before the action wrapper loop and tells it which command is about to run
   (`home.before(name)`), asks it whether a key press is the editor's (`home.blocksKey(command)`), and calls
   `home.start()` once the settings are read.
+- The Android app's Home reads the same model ported to the application core: `styk-core/src/home.rs` (scopes, order,
+  relative times, length, size and the cards' words, with `home-model.mjs`'s tests), over the project list of
+  `styk-core/src/shell/library.rs` (`docs/ANDROID.md`, "All tools, Home, and the menus a long press shows"). A change to
+  one of the two models is made to both while the desktop keeps its JavaScript.
 
 ## Showing and leaving
 
