@@ -59,26 +59,30 @@ export async function unwrapNbt(bytes, {maxBytes = NBT_LIMITS.maxBytes, signal} 
     return bytes;
   }
   const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(wrapping === 'gzip' ? 'gzip' : 'deflate')).getReader();
-  const parts = [];
-  let total = 0;
+  // A gzip file ends with its unpacked size (modulo 2^32): taken as a first guess of the room to make, so the pieces go
+  // straight into one buffer instead of being held twice while they are joined. Never trusted past `maxBytes` or past
+  // what deflate can expand the file to (1,032 to 1), so a false size cannot make the reader take memory.
+  const hint = wrapping === 'gzip' && bytes.length >= 18 ? new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 4, 4).getUint32(0, true) : 0;
+  let out = new Uint8Array(Math.min(maxBytes, bytes.length * 1032, Math.max(64 * 1024, hint))), total = 0;
   try {
     for (;;) {
       if (signal?.aborted) throw nbtError('cancelled');
       let step;
       try { step = await reader.read(); } catch { throw nbtError('damaged'); }
       if (step.done) break;
+      if (total + step.value.length > maxBytes) throw nbtError('too-large', 0, {value: maxBytes});
+      if (total + step.value.length > out.length) {
+        const grown = new Uint8Array(Math.min(maxBytes, Math.max(total + step.value.length, out.length * 2)));
+        grown.set(out.subarray(0, total));
+        out = grown;
+      }
+      out.set(step.value, total);
       total += step.value.length;
-      if (total > maxBytes) throw nbtError('too-large', 0, {value: maxBytes});
-      parts.push(step.value);
     }
   } finally {
     reader.cancel().catch(() => {});
   }
-  if (parts.length === 1) return parts[0];
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const part of parts) { out.set(part, at); at += part.length; }
-  return out;
+  return out.subarray(0, total);
 }
 
 /** Reads one named root tag from unpacked bytes: `{name, type, value}`. Bytes after the root are allowed (some

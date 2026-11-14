@@ -95,6 +95,8 @@ test('the tag reader trusts no length it reads, and keeps to its limits', async 
   await assert.rejects(readNbt(good.subarray(0, good.length - 6)), refused('errors.builds.theFileIsDamaged'));
   const flipped = good.slice(); flipped[flipped.length - 8] ^= 0xff;
   await assert.rejects(readNbt(flipped), refused('errors.builds.theFileIsDamaged'), 'a gzip checksum that does not match');
+  const lying = good.slice(); new DataView(lying.buffer).setUint32(lying.length - 4, 0xffffffff, true);
+  await assert.rejects(readNbt(lying, {limits: {maxBytes: 1024}}), refused('errors.builds.theFileIsDamaged'), 'an unpacked size in the trailer that is false');
   await assert.rejects(readNbt(new TextEncoder().encode('hello world')), refused('errors.builds.thisFileIsNotABuild'));
 });
 
