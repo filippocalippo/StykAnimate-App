@@ -440,7 +440,10 @@ fn panel_commands_run_through_the_session() {
     assert!((value(&core, PropertyKey::Rotation) - 15.0).abs() < 1e-9);
     run(&mut core, CommandId::Undo);
     assert_eq!(records(&core), before);
-    assert!(matches!(run(&mut core, CommandId::CombineFigures).as_slice(), [Effect::NotAvailable(CommandId::CombineFigures)]), "a later chunk's command says so");
+    // Combine runs (`styk_core::figures`): the startup figure has nothing joined to it, so it is refused, and nothing changes.
+    let combined = run(&mut core, CommandId::CombineFigures);
+    assert!(!combined.contains(&Effect::NotAvailable(CommandId::CombineFigures)) && !notices(&combined).is_empty(), "{combined:?}");
+    assert_eq!(records(&core), before);
 
     core.view_state_mut().set_context(InspectorContext::Camera);
     testing::settle_facts(&mut core).unwrap();

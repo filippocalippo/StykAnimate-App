@@ -43,16 +43,26 @@ impl Platform {
     }
 }
 
+/// What the binding hands in of the platform's Kotlin halves on the device: the core's services for them.
+pub struct PlatformHalves {
+    pub clipboard: Arc<dyn styk_services::clipboard::SystemClipboard>,
+    pub export_destination: Arc<dyn styk_services::share::ExportDestination>,
+}
+
 pub struct Core {
     pub stage: Stage<CorePainter>,
     published: Arc<Published>,
 }
 
 /// The services and options a core starts on, and a test core's stores.
-fn options(platform: Platform, data: &Path) -> Result<(styk_host::Options, Option<TestHooks>), Failure> {
+fn options(platform: Platform, data: &Path, halves: Option<PlatformHalves>) -> Result<(styk_host::Options, Option<TestHooks>), Failure> {
     match platform {
         Platform::Device => {
-            let services = styk_platform::services(Some(data)).map_err(Failure::Error)?;
+            let mut services = styk_platform::services(Some(data)).map_err(Failure::Error)?;
+            if let Some(halves) = halves {
+                services.clipboard = Some(halves.clipboard);
+                services.export_destination = Some(halves.export_destination);
+            }
             let mut options = styk_host::Options::new(services);
             options.user_data = Some(data.to_path_buf());
             options.projects = Some(data.join("projects"));
@@ -70,8 +80,8 @@ fn options(platform: Platform, data: &Path) -> Result<(styk_host::Options, Optio
 impl Core {
     /// Starts the core's thread, then the host on it with the platform's services. Waits up to a minute for the host to
     /// start: call it from a background thread. `notify` hears the serial of every snapshot published.
-    pub fn start(platform: Platform, data: PathBuf, locale: String, backends: &[Backend], notify: Option<Notify>) -> Result<Core, Failure> {
-        let (options, test) = options(platform, &data)?;
+    pub fn start(platform: Platform, data: PathBuf, locale: String, backends: &[Backend], notify: Option<Notify>, halves: Option<PlatformHalves>) -> Result<Core, Failure> {
+        let (options, test) = options(platform, &data, halves)?;
         let published = Published::new();
         // The host cannot cross threads: the painter that owns it is made on the core's thread.
         let shared = published.clone();

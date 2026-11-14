@@ -4,7 +4,7 @@
 
 mod app;
 #[cfg(target_os = "android")]
-mod content;
+mod platform;
 mod exports;
 mod glue;
 

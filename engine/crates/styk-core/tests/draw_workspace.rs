@@ -296,7 +296,7 @@ fn a_drawing_exported_to_a_pivot_file_and_opened_again_shows_the_drawing() {
     let records = core.documents.active().unwrap().records().unwrap().clone();
     let files = Arc::new(MemoryFiles::default());
     let target = FileTarget::new("Drawn.piv");
-    let job = Job::start(Kind::Pivot, records, "Drawn".into(), target.clone(), Place { spawner: Arc::new(Threads), files: files.clone() }, Arc::new(|| {})).unwrap();
+    let job = Job::start(Kind::Pivot, records, "Drawn".into(), target.clone(), Place { spawner: Arc::new(Threads), files: files.clone(), stage: None }, Arc::new(|| {})).unwrap();
     let started = Instant::now();
     let outcome = loop {
         if let Some(outcome) = job.outcome() { break outcome; }

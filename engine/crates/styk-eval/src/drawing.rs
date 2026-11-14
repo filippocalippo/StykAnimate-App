@@ -27,9 +27,24 @@ pub const TILE_BYTES: usize = (TILE * TILE * 4) as usize;
 /// Display levels 0..=MAX_LEVEL.
 pub const MAX_LEVEL: u32 = 8;
 
+/// [`parse_tiles`] of a cel published anew over `previous` (its tiles as the same cel last held them): a tile whose bytes are
+/// the previous tile's at its place is that tile, shared, so a stroke's republication copies only the tiles it changed
+/// (copying every tile of a large cel cost tens of milliseconds a stroke), and [`dirty_tiles`] finds the others unchanged at once.
+pub fn parse_tiles_over(bytes: &[u8], previous: &[(i32, i32, Arc<[u8]>)]) -> Option<Vec<(i32, i32, Arc<[u8]>)>> {
+    let held: HashMap<(i32, i32), &Arc<[u8]>, CoordBuild> = previous.iter().map(|(x, y, png)| ((*x, *y), png)).collect();
+    tiles_of(bytes, |tx, ty, png| match held.get(&(tx, ty)) {
+        Some(was) if was[..] == *png => Arc::clone(was),
+        _ => Arc::from(png),
+    })
+}
+
 /// Parses a tile blob: the cel's level-0 tiles as `(tx, ty, PNG bytes)`, in tile
 /// coordinates. `None` when the blob is not a version 1 blob of 64-pixel tiles.
 pub fn parse_tiles(bytes: &[u8]) -> Option<Vec<(i32, i32, Arc<[u8]>)>> {
+    tiles_of(bytes, |_, _, png| Arc::from(png))
+}
+
+fn tiles_of(bytes: &[u8], mut keep: impl FnMut(i32, i32, &[u8]) -> Arc<[u8]>) -> Option<Vec<(i32, i32, Arc<[u8]>)>> {
     if bytes.len() < 16 || u32::from_be_bytes(bytes[0..4].try_into().ok()?) != 0x5459_5453 {
         return None;
     }
@@ -51,7 +66,7 @@ pub fn parse_tiles(bytes: &[u8]) -> Option<Vec<(i32, i32, Arc<[u8]>)>> {
         if offset + length > bytes.len() {
             return None;
         }
-        tiles.push((tx, ty, Arc::from(&bytes[offset..offset + length])));
+        tiles.push((tx, ty, keep(tx, ty, &bytes[offset..offset + length])));
         offset += length;
     }
     (offset == bytes.len()).then_some(tiles)

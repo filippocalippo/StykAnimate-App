@@ -67,6 +67,16 @@ class CoreActivity : Activity() {
         core?.foreground()
     }
 
+    override fun onResume() {
+        super.onResume()
+        core?.setActivity(this)
+    }
+
+    override fun onPause() {
+        core?.setActivity(null)
+        super.onPause()
+    }
+
     override fun onStop() {
         core?.background()
         super.onStop()

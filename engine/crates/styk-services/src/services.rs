@@ -64,6 +64,12 @@ pub struct Services {
     pub text_environment: Option<Arc<dyn TextEnvironment>>,
     /// The machine's memory, read once at start: it sizes the engine's caches. `None`: the engine's middle budget.
     pub memory: Option<MachineMemory>,
+    /// The system clipboard: text and the app's own packet between apps. `None`: the core's own clipboard only. Not consumed
+    /// by the core yet; kept for it (`Host::clipboard`).
+    pub clipboard: Option<Arc<dyn crate::clipboard::SystemClipboard>>,
+    /// Where a finished export goes besides its file: the share sheet, the gallery. `None`: an export is a file only. Not
+    /// consumed by the core yet; kept for it (`Host::export_destination`).
+    pub export_destination: Option<Arc<dyn crate::share::ExportDestination>>,
 }
 
 /// Services made of fakes, for tests of the host and the core: nothing touches the machine, files live in memory.
@@ -267,6 +273,8 @@ pub mod fake {
             fonts: None,
             text_environment: None,
             memory: None,
+            clipboard: None,
+            export_destination: None,
         }
     }
 }

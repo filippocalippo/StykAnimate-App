@@ -73,6 +73,28 @@ always acknowledges success, even if optional metadata deletion fails, so the ho
 obsolete data record. Closing or discarding a tab releases its copy; QuitReady follows completion of
 queued copy cleanup.
 
+## In step with the person, and the app's life on a device
+
+`Core::drive_recovery(exporting)` runs once per frame, before the documents are polled (`styk_host::Host::frame`
+calls it): the autosave interval setting (0 to 300 s, as today) reaches `Documents::set_autosave_seconds`, and
+`Activity` says what the person is doing: playing, scrubbing, a held drag or stroke, a save, the host's export, and
+work on its way into a document (a stroke the drawing worker is encoding, a drag's commit). A copy waits while any of
+them lasts, and a front copy being written is interrupted when one begins.
+
+On a phone the system ends a stopped app without asking. The front end reports the app's life with the registry
+commands of `Owner::Lifecycle` (`styk_core::lifecycle`), answered before the panels settle:
+
+| Command | Android | What the core does |
+| --- | --- | --- |
+| `app-background` | `onStop` | Ends what the person was doing as a lost focus does, commits an open panel edit, writes the preferences, and writes a copy of every project with unsaved changes now (`Documents::checkpoint_all`), one after another, past the quiet-moment rules (a save in flight or a question on screen does not hold it; only work on its way into a document does), until each is written or has failed once or `lifecycle::BACKGROUND_BUDGET` (5 s) has passed. Nothing quits. `Recovery::background_checkpoint()` answers `Some(Some(Checkpoint))` when it ends; keep calling the host's frame on its wakes until then. |
+| `app-foreground` | `onStart` | Back in front; a checkpoint still running finishes. |
+| `memory-moderate`, `memory-low`, `memory-critical` | `onTrimMemory` (`RUNNING_MODERATE`/`UI_HIDDEN`; `RUNNING_LOW`/`BACKGROUND`; `RUNNING_CRITICAL`/`MODERATE`/`COMPLETE`, `onLowMemory`) | The frames kept for projects not in front go; then every kept frame and the pictures of the stages behind; at the highest level the picture on show too (drawn again on the next frame). |
+| `surface-lost`, `surface-ready` | `surfaceDestroyed`, `surfaceCreated` | The stage lets go of its painter without touching the device again; the next `prepare` makes one on the context it is handed. |
+
+`surface-lost` and the memory commands also run after a quit was accepted. What a person is told about saves and copies
+(Project saved, Save cancelled, Saved a copy, the repairs on open and on save, a copy that could not be written) and the
+band's save start and end come from the documents host's effects (`recovery::messages`).
+
 ## Disk compatibility and selection safety
 
 `styk_platform::recovery::LocalRecovery::new(directory)` accepts an explicit directory and does no

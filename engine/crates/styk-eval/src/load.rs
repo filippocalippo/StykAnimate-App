@@ -49,6 +49,9 @@ pub struct Loader {
     /// The tiles of a drawing cel by the address of the payload they were read from (a figure record that changed only in
     /// its bounds or revision names the same payload): read once, shared by every view of them.
     tile_sets: HashMap<usize, (Payload, Arc<TileSet>)>,
+    /// The tiles each drawing cel was last read with, by cel identity: a cel published anew is read over them
+    /// ([`crate::drawing::parse_tiles_over`]), sharing the tiles it did not change.
+    cel_tiles: HashMap<Arc<str>, Arc<TileSet>>,
     /// The images with the same length and hash, to find an image whose payload was made anew.
     images_by_content: HashMap<(usize, u64), Vec<u32>>,
     /// Typed views by the address of the record they were built from. The source
@@ -248,6 +251,7 @@ impl Loader {
             notes: Vec::new(),
             image_of: HashMap::new(),
             tile_sets: HashMap::new(),
+            cel_tiles: HashMap::new(),
             images_by_content: HashMap::new(),
             figures: HashMap::new(),
             keyframes: HashMap::new(),
@@ -588,6 +592,8 @@ impl Loader {
         self.tracks.retain(|_, (source, _)| source.held());
         self.image_of.retain(|_, (payload, _)| payload.held());
         self.tile_sets.retain(|_, (payload, _)| payload.held());
+        let read: std::collections::HashSet<usize> = self.tile_sets.values().map(|(_, set)| Arc::as_ptr(set) as usize).collect();
+        self.cel_tiles.retain(|_, set| read.contains(&(Arc::as_ptr(set) as usize)));
         let live: std::collections::HashSet<usize> = self.figures.values().map(|(_, figure)| Arc::as_ptr(figure) as usize).collect();
         self.styled.retain(|(base, _), _| live.contains(base));
     }
@@ -786,10 +792,18 @@ impl Loader {
             let set = match self.tile_sets.get(&identity) {
                 Some((_, set)) => set.clone(),
                 None => {
-                    let tiles = crate::drawing::parse_tiles(&field.payload_bytes()?)?;
-                    let levels = crate::drawing::level_tiles(&tiles);
+                    // A cel published anew (a stroke) shares the tiles it did not change, and the levels when its tiles are where they were.
+                    let previous = cel_id.and_then(|cel| self.cel_tiles.get(cel)).cloned();
+                    let bytes = field.payload_bytes()?;
+                    let tiles = match &previous {
+                        Some(previous) => crate::drawing::parse_tiles_over(&bytes, &previous.tiles)?,
+                        None => crate::drawing::parse_tiles(&bytes)?,
+                    };
+                    let same_places = previous.as_ref().is_some_and(|previous| previous.tiles.len() == tiles.len() && previous.tiles.iter().zip(&tiles).all(|(a, b)| (a.0, a.1) == (b.0, b.1)));
+                    let levels = match &previous { Some(previous) if same_places => previous.levels.clone(), _ => crate::drawing::level_tiles(&tiles) };
                     let set = Arc::new(TileSet { tiles, levels, identity: Arc::new(()), decoded_bounds: Arc::default(), tile_ink: Arc::default() });
                     self.tile_sets.insert(identity, (payload, set.clone()));
+                    if let Some(cel) = cel_id { self.cel_tiles.insert(cel.clone(), set.clone()); }
                     set
                 }
             };
