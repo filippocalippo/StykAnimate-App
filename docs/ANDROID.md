@@ -24,15 +24,18 @@ Nothing here changes the desktop or browser app: `styk-android` is a crate of it
 ## Commands
 
 From the repository root. They need the Android SDK (`ANDROID_HOME` or `ANDROID_SDK_ROOT`) with the pinned NDK (or
-`ANDROID_NDK_HOME` pointing at that version), rustup, and a JDK 17 or newer for Gradle; nothing depends on Android Studio or
+`ANDROID_NDK_HOME` pointing at that version), rustup, and a JDK 21 for Gradle (the app's screenshot plugin is built for it); nothing depends on Android Studio or
 on where these are on a machine, and each says what to install when something is missing.
 
 | Command | Does |
 | --- | --- |
 | `npm run android:engine` | `libstyk_android.so` for `arm64-v8a` and `x86_64` (`-- --abi x86_64` for one): `cargo rustc --crate-type cdylib` of `styk-android` with the `android` profile, linked by the NDK's clang for API 26 with 16 KB pages, then checked: the script reads every LOAD segment's alignment and fails below 16 KB. Adds the Rust targets to the pinned toolchain when they are missing. Output: `engine/target/android/jniLibs/<abi>/` (stripped, what Gradle packages) and `engine/target/android/symbols/<abi>/` (with debug information, for symbolizing a crash). |
-| `npm run android:build` | The library, the binding built for this computer (`cargo rustc --crate-type cdylib --features jni`, the dev profile, into `engine/target/debug/`), then Gradle: the debug library (`styk-debug.aar`), the test host (`shell-debug.apk`), the instrumented tests' package, and the JVM tests, which load that binding. `-- --skip-engine` reuses the Android libraries. |
+| `npm run android:build` | The library, the binding built for this computer (`cargo rustc --crate-type cdylib --features jni`, the dev profile, into `engine/target/debug/`), then Gradle: the debug library (`styk-debug.aar`), the app (`app-debug.apk`), the test host (`shell-debug.apk`), the instrumented tests' packages, and the JVM tests (not the app's screenshots), which load that binding; it prints the app's size and the engine's share of it. `-- --skip-engine` reuses the Android libraries. |
 | `npm run android:test` | The instrumented tests on a device (below). `-- --repeat 3`, `--serial <id>`, `--keep`, `--gpu host`, `--skip-build`. |
-| `npm run android:jvm` | The binding for this computer, then every module's JVM tests: the application core runs in them, no device (`-- --tests '*CoreTest*'` for some). |
+| `npm run android:jvm` | The binding for this computer, then every module's JVM tests but the app's screenshots: the application core runs in them, no device (`-- --tests '*CoreTest*'` for some). |
+| `npm run android:ui-test` | The app's JVM tests on the real core (its presenters and flows): [ANDROID-INTERFACE.md](ANDROID-INTERFACE.md), "Testing". |
+| `npm run android:shots` | The app's screenshots at every size and theme, into `android/app/build/shots/` (`-- --record`, `-- --compare`). |
+| `npm run android:app-test` | The app's instrumented tests on a device, with the options of `android:test`; its screenshots come back to `android/app/build/device-shots-N/`. |
 | `cargo xtask android generate` (from `engine/`) | The Kotlin side of the schema (`android/styk/.../generated/`); `check` fails when it is stale. |
 | `node scripts/android.mjs gradle <tasks>` | The project's Gradle wrapper with the SDK set. |
 | `node scripts/android.mjs native-test -p <crate> [--test <name>] [--lib] --serial <id>` | A crate's Rust tests on a device, without the app or Gradle: `cargo test --no-run` for the device's ABI (`--abi`, `arm64-v8a` by default) with the NDK's linker, each test executable (and every `--file`) pushed into a folder of its own under `/data/local/tmp`, run there through adb (arguments after `--` go to the test harness), and the folder removed afterwards whatever happened. It never starts an emulator. |

@@ -44,13 +44,15 @@ A component a screen needs and `design/` lacks is added to `design/` (look first
 starts, kept across activities and rotations. `MainActivity` passes the lifecycle on: `onStart` → `foreground()`, `onStop`
 → `background()` (unsaved work gets its recovery copy), `onTrimMemory` → `trimMemory(level)`. The activity keeps itself
 across rotations and resizes (`configChanges` in the manifest), so the stage's surface is resized, not made again. The root
-(`shell/AppRoot.kt`) shows Home when no project is in front (`documents.active == 0`) and the editor otherwise.
+(`shell/AppRoot.kt`) shows Home when no project is in front (`documents.active == 0`) and the editor otherwise. Home's one
+real tile opens the sample (`engine/tests/edit/motion-path.document.json`, copied into the app's assets at build time)
+until the Home task brings the real list.
 
 `CoreConnection` (`LocalCore.current` in a composable) is the only way to the core:
 
 | What | How |
 | --- | --- |
-| A section of facts | `core.registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`: each a `Section<T>`, Compose state holding the generated value |
+| A section of facts | `core.registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `editor` (Undo and Redo, the gesture label, the frame box): each a `Section<T>`, Compose state holding the generated value |
 | A command's state | `val undo by rememberCommand("undo")`: its label, icon, enabled, why not (`reason`), toggle and checked; recomposes only when that command changes |
 | Running a command | `core.run("add-frame")`, `core.run(id, number)`, `core.run(id, text)` |
 | Any message | `core.send { seek(12.0); timelineWindow(0, 12, 0, 48) }` (the generated writers) |
@@ -93,15 +95,16 @@ side is under 600 dp is a phone (the core's `stage::touch::PHONE_MAX` too), and 
 | --- | --- |
 | `PHONE_UPRIGHT` (the main case) | top bar 56 · stage (message band 44, surface, pill band 76) · timeline · bar 64 |
 | `PHONE_SIDE` | app rail 72 (≡, the switch as a column, Panels, +, Share) · stage at full height over the timeline (the frames strip alone) · tool rail 72 on the thumb side; the pill stands in the artboard's side margin |
-| `TABLET` | top bar 60 with words and the frame readout · stage over the timeline · tool rail 84 on the thumb side; panels open beside the stage |
-| `TABLET_UPRIGHT` | top bar 60 · stage · timeline · bar 72 with its tools centred |
+| `TABLET` | top bar 60 with words, the switch centred and the frame readout · stage (its two bands) over the timeline · tool rail 84 on the thumb side; panels open beside the stage |
+| `TABLET_UPRIGHT` | top bar 60 (the switch beside the title, glyph buttons) · stage · timeline · bar 72 with its tools centred |
 
 **The left hand** (`WindowLayout.leftHand`) mirrors every rail and row; time still reads forward (the interface never
 mirrors with the layout direction for it). **Edge to edge**: the activity draws behind the system bars; the shell pads the
 chrome with the safe-drawing insets, so the field colour runs under the bars.
 
 **The split** (`Split`): the timeline's height is its ruler and a whole number of rows. At rest the stage gets the room the
-artboard needs at the full width with its two bands (`stagePreferredHeight`); the timeline puts `Modifier.boundaryDrag` on
+artboard needs at the full width with its two bands (`stagePreferredHeight`) and the timeline takes all the rest (rows are
+52 dp, 44 on a phone on its side; the frames strip is its ruler and one row); the timeline puts `Modifier.boundaryDrag` on
 its ruler, so dragging the ruler up or down moves the boundary with the finger, and letting go snaps it to a row.
 
 **Overlays and Back** (`shell/Overlays.kt`): menus, sheets and modes stand in a stack (`LocalOverlays.current`). An area
@@ -124,7 +127,7 @@ buttons, the files `styk-design` holds, copied into the app's font resources at 
 Material parts used (text fields, ripple). The look is the app's own, not Material's defaults.
 
 **Icons**: `StykIcon(name)` draws the design system's glyph by the name a command's `icon` carries (`StykIcons.drawable`,
-generated from `styk-design`'s table). Until the binding generates the drawables the icon keeps its place empty.
+generated from `styk-design`'s table into the library's resources).
 
 ### Components
 
@@ -174,14 +177,64 @@ Every text comes from the core's catalogue: labels arrive translated in the fact
 
 ## Testing
 
-A screen is done when three levels hold:
+A screen is done when three levels hold. Each has one command (from the repository's root) and an example to copy.
 
-1. **On the computer, the real core**: JVM tests in `android/app/src/test` run the real core through the binding built for
-   this computer (`StykCore.Platform.TEST`: in-memory services, a clock that moves only when the test says, the CPU
-   painter), open a fixture, send what the screen sends and assert the facts the screen shows.
-2. **On the computer, pictures**: screenshot tests render composables at a phone upright, a phone on its side and a tablet,
-   light and dark, with the stage's place painted by the core's CPU painter, and write PNGs. Look at them.
-3. **On the phone**: instrumented tests in `android/app/src/androidTest` drive the flows with real multi-touch injected
-   through the Compose test rule, take a screenshot of the end state and time the drags.
+| Level | Command | Where | Example |
+| --- | --- | --- | --- |
+| 1. On the computer, the real core | `npm run android:ui-test` (`-- --tests '*FirstFlowTest*'` for some) | `android/app/src/test/kotlin/…/core`, `…/flow` | `CoreConnectionTest` (a presenter test), `FirstFlowTest` (a flow) |
+| 2. On the computer, pictures | `npm run android:shots`; `-- --record` keeps them as the recorded pictures, `-- --compare` compares with those | `android/app/src/test/kotlin/…/shots`; PNGs in `android/app/build/shots/` | `FirstFlowShots` |
+| 3. On the phone | `npm run android:app-test -- --serial SERIAL` (the options of `android:test`; through `perf/device.sh` on the shared machine) | `android/app/src/androidTest` | `FirstFlowTest` |
 
-The commands and helpers of each level are listed in the harness's section below as it lands.
+`npm run android:jvm` and `npm run android:build` (and so CI) run every JVM test but the screenshots; the screenshots take
+about a minute and a half and run on a computer.
+
+**Level 1.** `TestCore.start()` (`testing/TestCore.kt`) starts the real core through the binding built for this computer
+(`StykCore.Platform.TEST`: in-memory services, a clock that moves only when the test says, the CPU for the stage) and
+connects to it with the same `CoreConnection` the app uses; a test skips, saying so, when the binding is not built. Send
+what the screen sends, wait with `core.testing.await { facts -> … }` (it publishes the facts to the sections on the test's
+thread, and fails with the facts as they last were), and assert what the screen reads. Helpers: `openSample()`,
+`fingers(phase, points…)` (fingers on the stage, as a `MotionEvent` brings them), `multiTap(count)`, `stageAt(width,
+height, density)` (the stage given a surface in memory of that size, fitted, its picture as ARGB words), `strokesIn` and
+`poseAStick(…)` (a figure found in the picture as a person finds it, tapped and dragged until a joint poses; the finger
+stays down until `release`).
+
+**Level 2.** `shots()` is the Paparazzi rule (layoutlib on the JVM, beside the real core); `paparazzi.shoot(name, size,
+dark, core) { AppScreens(core) }` renders the real screens from the core's facts at a `ShotSize` (`PHONE` 1080 × 2340 at
+420 dpi, the owner's Galaxy A26; `PHONE_SIDE`; `TABLET` 2560 × 1600 at 320 dpi; `TABLET_UPRIGHT`), light or dark, as
+`<name>-<size>-<theme>.png`. The stage's place is the core's own CPU picture at the stage's size (`LocalStagePicture`).
+Open the PNGs and look at them against the mockup's shots: a screen nobody looked at is not done. A recorded picture
+differs when more than 0.1 % of its pixels are more than 16 levels off; the recorded pictures stay on the computer that
+recorded them (fonts render a level or two differently elsewhere), so compare before and after a change on one machine.
+What a screenshot cannot show: the stage's overlays (joint handles, origins, onion skins: the CPU picture is the frame
+alone), what moves (animations show their first frame), and the system's own windows (the file pickers).
+
+**Level 3.** `createAndroidComposeRule<MainActivity>()` runs the app on the phone. Helpers (`Phone.kt`): `rule.core()`,
+`rule.onStage { down(…); moveTo(…); up() }` (real multi-touch injected in the app's process by the Compose test rule, never
+`adb shell input`), `rule.stagePixels()` (the surface as the system shows it, `PixelCopy`), `rule.findJoint()`,
+`rule.timeFrames(what) { … }` (the window's frame metrics during a gesture: count, median, 95th percentile, frames over the
+refresh, logged as `StykMeasure` lines that the script prints), `rule.shot(name)` (the whole screen, kept in the app's
+storage and taken back to `android/app/build/device-shots-N/`). The stage carries the test tag `stage`, the frames strip
+`frames-strip`.
+
+## What the area tasks can rely on, and what they must not do
+
+- **Rely on:** the module, its versions and its three testing levels; `CoreConnection` and its sections, `rememberCommand`,
+  `text`; the theme, the tokens and the components above with these names and parameters; `WindowLayout` and its forms;
+  `EditorShell`'s slots, `Split` and `boundaryDrag`; `Overlays` (open a sheet or a menu by key) and Back; `Hints`;
+  `Haptics`; the stage's surface with its touches going to the core and the gesture label from the `editor` facts; the
+  frames strip's window of frames; Home's sample.
+- **Must not:** compute anything about the document in Kotlin; write interface text in Kotlin or `strings.xml`; add a
+  component outside `design/` (or change one there without a `Design system: …` commit); allocate per frame in a drag or a
+  scrub; block the main thread; read `facts()` in a loop; add a dependency to the stack without saying why.
+
+## What the core does not tell the interface yet
+
+Gaps found while building the first flow, for the binding (`android/styk`, `styk-android`) and the core:
+
+- The stage's pasteboard (the ground around the artboard) is one dark grey in both themes: the light theme needs its own.
+- The core's CPU picture is the frame without the stage's overlays (joint handles, origins): screenshots and the JVM tests
+  cannot see them.
+- A notice carries no action (the mockup's "Deleted frame 3 · Undo").
+- The workspace switch has no message (Draw and Build are their task's).
+- The library's main-thread guard (`Threads.isMainThread`) is internal, so a JVM test of another module replaces it by
+  reflection (`TestCore`).
