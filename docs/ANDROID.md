@@ -467,10 +467,20 @@ touch one it could not put back; the gallery test saves into Pictures under a na
 
 ## What is left
 
-- **Engine findings from the phone, not the binding's** (scheduled separately): `project-images.styk` on a letterboxed portrait
-  surface, where `styk-render` draws a strip of the background picture that `styk-raster` does not (an ignored test in
-  `stage/tests.rs` reproduces it on a desktop GPU); and Mali's GLES drawing none of `mesh-instances.json`'s 3D faces
-  (Vulkan on the same GPU does). `SurfaceTest` lists both as known gaps and fails when either starts to pass.
+- **Mali's GLES draws none of `mesh-instances.json`'s 3D faces** (Vulkan on the same GPU does; an engine finding, scheduled
+  separately). The best guess: the one part only the faces use, a 4-sample `Depth24Plus` depth buffer in a layer pass whose
+  4-sample colour resolves into a page of an array texture. The next phone run tells: `SurfaceTest`'s
+  `glesDrawsTheMeshFacesWithOneSampleAndWithFour` draws the same frame on GLES with four samples and with one
+  (`StykStage.singleSampleForTest`) and prints both comparisons. `SurfaceTest` lists the four-sample case as a known gap and
+  fails when it starts to pass.
+- **Closed:** the "renderer difference" on `project-images.styk` was the proof's stage keeping the previous document's frame
+  when a new document was shown at the same tick (`DocumentPainter::show`); fixed with its test. The core's stage does not
+  have it: each project has its own stage and frames, and the CPU picture keeps its pictures by document and generation
+  (`a_project_opened_after_another_at_the_same_tick_draws_its_own_pictures`).
+- **Draw makes its layer at the press** (found here, a core finding for Draw's owner): on a document with no drawing layer, a
+  palm the system cancels leaves an empty layer and an unsaved project, because the layer is made, as a recorded edit, before
+  the contact is known to draw. On a document with a drawing layer a cancelled palm leaves nothing. The ignored test
+  `a_palm_cancelled_on_a_document_without_a_drawing_layer_leaves_no_layer` states what should happen.
 - **Not bound yet:** editing a Properties row (`EditProperty` answers "not wired yet"), registry commands that take a text, the
   modifier dock's state as facts (which buttons the core offers and which are latched), whether there is anything to undo
   (the core does not track it), the clipboard and the export destination as core services (`Services` has no field for

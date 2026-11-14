@@ -223,3 +223,57 @@ fn the_core_stage_draws_on_the_gpu_what_its_cpu_picture_shows() {
     assert!(difference.passes(), "{difference:?}");
     assert!(core.close(WAIT));
 }
+
+fn fixture_path(path: &str) -> String {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(path).to_string_lossy().into_owned()
+}
+
+/// Opens a repository file in the core and waits until it is the one in front.
+fn open(core: &Core, path: &str, projects: usize) {
+    let path = fixture_path(path);
+    core.send(message("OpenFile", |rec| {
+        rec.str("path", &path);
+    }))
+    .unwrap();
+    until(core, "the project opens", move |host| host.core.documents.tabs().len() == projects && !host.opening());
+}
+
+/// The CPU picture of the stage's frame, once the scheduler has it.
+fn cpu_frame(core: &Core, size: [u32; 2]) -> Vec<u8> {
+    let started = Instant::now();
+    loop {
+        if let Some(picture) = ask(core, move |painter| painter.cpu_frame(size)) {
+            return picture;
+        }
+        assert!(started.elapsed() < WAIT, "no CPU picture within a minute");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A project opened while another is shown at the same tick draws with its own pictures: the core's CPU picture of it is
+/// the one it has opened alone (the phone's order of the proof's stage bug: a drawing, then a project with pictures).
+#[test]
+fn a_project_opened_after_another_at_the_same_tick_draws_its_own_pictures() {
+    let _serial = crate::stage::test_serial();
+    let size = [480, 270];
+    let alone = {
+        let core = start(&[Backend::Cpu]);
+        core.stage.attach(Box::new(MemoryWindow { posted: Default::default() }), size).unwrap();
+        open(&core, "engine/tests/containers/project-images.styk", 1);
+        std::thread::sleep(Duration::from_millis(300));
+        let picture = cpu_frame(&core, size);
+        assert!(core.close(WAIT));
+        picture
+    };
+    let core = start(&[Backend::Cpu]);
+    core.stage.attach(Box::new(MemoryWindow { posted: Default::default() }), size).unwrap();
+    open(&core, "engine/crates/styk-eval/tests/fixtures/drawlist/drawing-cel.json", 1);
+    let first = cpu_frame(&core, size);
+    open(&core, "engine/tests/containers/project-images.styk", 2);
+    std::thread::sleep(Duration::from_millis(300));
+    let second = cpu_frame(&core, size);
+    assert_ne!(first, second, "the second project is on show");
+    let differing = second.chunks_exact(4).zip(alone.chunks_exact(4)).filter(|(a, b)| a != b).count();
+    assert_eq!(differing, 0, "the second project's picture is the one it has alone");
+    assert!(core.close(WAIT));
+}

@@ -38,6 +38,7 @@ internal object NativeBridge {
     @JvmStatic external fun stageTestLoseDevice(stage: Long)
     @JvmStatic external fun stageTestPanic(stage: Long)
     @JvmStatic external fun stageTestRefuse(stage: Long, backend: Int)
+    @JvmStatic external fun stageTestSingleSample(stage: Long, single: Boolean)
     @JvmStatic external fun stageCompare(stage: Long, argb: IntArray, width: Int, height: Int, dump: String?): DoubleArray
     @JvmStatic external fun stageRelease(stage: Long)
 

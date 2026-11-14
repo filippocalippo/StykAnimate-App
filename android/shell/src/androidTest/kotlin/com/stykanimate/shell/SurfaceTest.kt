@@ -80,6 +80,31 @@ class SurfaceTest {
         }
     }
 
+    /**
+     * The Mali GLES experiment (docs/ANDROID.md, "What is left"): `mesh-instances.json`'s 3D faces with the renderer's four
+     * samples per pixel and with one. The faces are the only part drawn with a 4-sample depth buffer whose colour resolves
+     * into a page of an array texture; if they appear with one sample, that is where Mali's GLES fails. Reported, not
+     * asserted: one phone run tells.
+     */
+    @Test
+    fun glesDrawsTheMeshFacesWithOneSampleAndWithFour() {
+        launch(listOf(Backend.GLES)).use { scenario ->
+            val stage = scenario.stage()
+            val opened = stage.waitFor("GLES opens", allowFailure = true) { it.presented > 0 }
+            assumeTrue("GLES cannot draw on this device: ${stage.failure}", !opened.failed && opened.backend == Backend.GLES)
+            fixture("mesh-instances.json").use { document ->
+                for (single in listOf(false, true)) {
+                    stage.singleSampleForTest(single)
+                    stage.show(null, 0)
+                    stage.showAndWait(document, 1)
+                    val parity = scenario.surfaceAgainstCpu(stage, "GLES-mesh-instances-${if (single) 1 else 4}-samples")
+                    measure("GLES mesh-instances tick 1 with ${if (single) 1 else 4} samples on ${stage.description}: solid ${parity.solid}, mean ${"%.4f".format(parity.mean)}, max ${parity.max}, passes ${parity.passes}")
+                }
+            }
+            stage.show(null, 0)
+        }
+    }
+
     /** The app's order when Vulkan fails to start on a phone: reported, and GLES (or the CPU) draws, with no crash. */
     @Test
     fun aVulkanThatFailsToStartFallsThroughToTheNextBackend() {

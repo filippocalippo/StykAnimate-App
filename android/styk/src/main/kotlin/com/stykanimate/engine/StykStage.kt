@@ -119,6 +119,9 @@ class StykStage internal constructor(
      */
     fun refuseBackendForTest(backend: Backend) = NativeBridge.stageTestRefuse(handle(), backend.code)
 
+    /** Draws with one sample per pixel instead of four (tests: whether a GPU's multisampled depth is what fails it). */
+    fun singleSampleForTest(single: Boolean) = NativeBridge.stageTestSingleSample(handle(), single)
+
     /** Stops the render thread, which releases the device, the surface and the window; does not wait for it. */
     override fun close() {
         val closing = synchronized(this) { handle.also { handle = 0L } }

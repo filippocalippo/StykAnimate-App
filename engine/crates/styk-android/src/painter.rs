@@ -50,6 +50,8 @@ pub struct DocumentPainter {
     /// Pictures were taken by a renderer that is gone: the document decodes them again before the next frame.
     stale: bool,
     shown: ShownSlot,
+    /// A test's: draw with one sample per pixel instead of the renderer's four (the Mali GLES experiment).
+    single_sample: bool,
 }
 
 impl Default for DocumentPainter {
@@ -71,6 +73,15 @@ impl DocumentPainter {
             taken: false,
             stale: false,
             shown: Arc::default(),
+            single_sample: false,
+        }
+    }
+
+    /// Draws with one sample per pixel from now on (tests: whether a GPU's multisampled depth is what fails it).
+    pub fn set_single_sample(&mut self, single: bool) {
+        self.single_sample = single;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_multisampled(!single);
         }
     }
 
@@ -178,6 +189,9 @@ impl Painter for DocumentPainter {
                 let renderer = self.renderer.get_or_insert_with(|| {
                     let mut renderer = Renderer::new(gpu.device, gpu.queue, gpu.format);
                     renderer.prepare_sprites(&generation.assets);
+                    if self.single_sample {
+                        renderer.set_multisampled(false);
+                    }
                     renderer
                 });
                 loop {

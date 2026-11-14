@@ -315,6 +315,16 @@ extern "system" fn stage_test_lose_device<'local>(mut env: JNIEnv<'local>, _: JC
     call(&mut env, (), |_| STAGES.get(id(handle)?)?.control().lose_device())
 }
 
+/// Draws the proof's stage with one sample per pixel, or the renderer's four again (the Mali GLES experiment).
+extern "system" fn stage_test_single_sample<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, single: jboolean) {
+    call(&mut env, (), |_| {
+        let object = STAGES.get(id(handle)?)?;
+        let (stage, _) = object.proof()?;
+        let single = single != JNI_FALSE;
+        stage.update(move |painter| painter.set_single_sample(single))
+    })
+}
+
 /// Makes a backend fail to open from now on (the tests of falling through to the next one).
 extern "system" fn stage_test_refuse<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, backend: jint) {
     call(&mut env, (), |_| STAGES.get(id(handle)?)?.control().refuse_for_test(Backend::from_code(backend)?))
@@ -368,7 +378,7 @@ extern "system" fn stage_release<'local>(mut env: JNIEnv<'local>, _: JClass<'loc
 }
 
 /// Name, signature and function of every native method, in `NativeBridge.kt`'s order.
-const METHODS: [(&str, &str); 22] = [
+const METHODS: [(&str, &str); 23] = [
     ("version", "()Ljava/lang/String;"),
     ("registered", "()[Ljava/lang/String;"),
     ("liveResources", "()[J"),
@@ -389,6 +399,7 @@ const METHODS: [(&str, &str); 22] = [
     ("stageTestLoseDevice", "(J)V"),
     ("stageTestPanic", "(J)V"),
     ("stageTestRefuse", "(JI)V"),
+    ("stageTestSingleSample", "(JZ)V"),
     ("stageCompare", "(J[IIILjava/lang/String;)[D"),
     ("stageRelease", "(J)V"),
 ];
@@ -415,6 +426,7 @@ fn function(name: &str) -> *mut c_void {
         "stageTestLoseDevice" => stage_test_lose_device as *mut c_void,
         "stageTestPanic" => stage_test_panic as *mut c_void,
         "stageTestRefuse" => stage_test_refuse as *mut c_void,
+        "stageTestSingleSample" => stage_test_single_sample as *mut c_void,
         "stageCompare" => stage_compare as *mut c_void,
         "stageRelease" => stage_release as *mut c_void,
         other => unreachable!("{other} has no function"),
