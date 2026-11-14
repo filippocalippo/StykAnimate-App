@@ -816,6 +816,8 @@ fn decode_image_checked(doc: &Document, assets: &Assets, index: usize, cancelled
     let data = doc.images.get(index)?;
     let entry = assets.atlas.get(index).filter(|entry| entry.valid)?;
     let rgba = stored_pixels_checked(&data.bytes, data.color_key, (entry.w, entry.h), cancelled)?;
+    // The box figures whose texture this is learn which faces have ink (docs/engine/boxes.md, Ink).
+    crate::boxes::resolve_ink_of(doc, index, [entry.w, entry.h], &rgba);
     Some(DecodedImage { index: index as u32, drawing: false, soft: false, width: entry.w + 2, height: entry.h + 2, rgba, placement: 0 })
 }
 

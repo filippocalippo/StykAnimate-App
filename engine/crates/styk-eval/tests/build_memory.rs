@@ -144,11 +144,13 @@ fn a_plain_build_over_the_last_is_the_build_whole() {
 }
 
 /// What a scene holds, hashed: the splice that copies each object's items whole and moves their offsets in place makes the scene the earlier
-/// splice made (one item at a time). The hashes were taken from the scenes that splice built.
+/// splice made (one item at a time). The hashes were taken from the scenes that splice built. An object's box parts (`boxes`, empty for
+/// these figures, none of which is a box figure) came later: an empty list is left out, so the scenes still hash as they did.
 fn scene_hash(scene: &geometry::Scene) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for text in [format!("{:?}", scene.items), format!("{:?}", scene.measured_items().collect::<Vec<_>>()), format!("{:?}", scene.points), format!("{:?}", scene.objects), format!("{:?}", (&scene.owners, &scene.owner_scales, &scene.chains, &scene.depths, &scene.transitions, &scene.figure_of))] {
+    let objects = format!("{:?}", scene.objects).replace(", boxes: [] }", " }");
+    for text in [format!("{:?}", scene.items), format!("{:?}", scene.measured_items().collect::<Vec<_>>()), format!("{:?}", scene.points), objects, format!("{:?}", (&scene.owners, &scene.owner_scales, &scene.chains, &scene.depths, &scene.transitions, &scene.figure_of))] {
         text.hash(&mut hasher);
     }
     hasher.finish()

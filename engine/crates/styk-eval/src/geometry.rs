@@ -115,6 +115,9 @@ pub const ITEM_SOLID: u8 = 2;
 pub const ITEM_POLYLINE: u8 = 4;
 /// A polygon turned away from the view: only [`build_shapes`] keeps it (in [`Scene::measured`]).
 pub const ITEM_CULLED: u8 = 8;
+/// An image item that is a part of a box figure: it draws its cubes' faces ([`box_picture`]), its view in `faces.0`
+/// (`crate::boxes::View::pack`), not the picture along its segment.
+pub const ITEM_BOX: u8 = 16;
 
 /// Query metadata of a segment before visible drawable/Stick Nodes expansion.
 /// Curves remain in [`Scene::points`]; a straight segment's empty range reads
@@ -160,6 +163,9 @@ pub struct ObjectGeometry {
     pub angles: Vec<f64>,
     /// What inverse kinematics solved for the object, recorded by [`build_shapes`].
     pub solution: Option<Arc<crate::ik::Solution>>,
+    /// A box figure's parts as the pose shows them, by position in `BoxFigure::order` (`crate::boxes::PartGeometry`: each part's
+    /// view, depths and where its points are drawn); empty for any other figure.
+    pub boxes: Vec<crate::boxes::PartGeometry>,
 }
 
 /// What a build collects besides the scene that is drawn.
@@ -271,8 +277,9 @@ impl ObjectGeometry {
     /// in the buffers this one holds: a scene written over in place ([`build_remembering_shared`]) allocates nothing for an object whose
     /// parts are as long as they were.
     fn assign_from(&mut self, source: &ObjectGeometry, base: u32) {
-        let ObjectGeometry { slot, uid, figure, root, scale, ends, starts, lengths, raw_segments, opacity, resolved, spatial, rig, extent, angles, solution } = source;
+        let ObjectGeometry { slot, uid, figure, root, scale, ends, starts, lengths, raw_segments, opacity, resolved, spatial, rig, extent, angles, solution, boxes } = source;
         (self.slot, self.uid, self.figure, self.root, self.scale, self.opacity, self.resolved, self.extent) = (*slot, *uid, *figure, *root, *scale, *opacity, *resolved, *extent);
+        self.boxes.clone_from(boxes);
         self.ends.clone_from(ends);
         self.starts.clone_from(starts);
         self.lengths.clone_from(lengths);
@@ -769,6 +776,50 @@ pub fn segment_pose(obj: &Object, seg: &crate::doc::Segment, i: usize) -> (f64, 
     (angle, bend, length)
 }
 
+/// The part a box item ([`ITEM_BOX`]) draws and where its points land, worked out from the item alone (its start, its stored
+/// angle, its scale, its mirror and its view), as the geometry placed it: what the encoder, the bounds and picking draw its faces
+/// with, also inside a movieclip, whose placement the item already carries. `None` for any other item.
+pub fn box_picture<'f>(fig: &'f Figure, it: &Item) -> Option<(&'f crate::boxes::Part, crate::boxes::Picture)> {
+    if it.flags & ITEM_BOX == 0 {
+        return None;
+    }
+    let boxes = fig.box_figure.as_deref()?;
+    let part = fig.segments.get(it.index as usize)?.box_part.as_deref()?;
+    let view = crate::boxes::View::unpack(it.faces.0);
+    let orient = crate::boxes::orientation(&part.rest_matrix, view);
+    let k = boxes.unit * it.scale;
+    let rest = crate::boxes::rest(part, &orient, k, it.image_text_flags);
+    Some((part, crate::boxes::Picture::new(part, orient, &rest, it.start, it.angle, k, it.image_text_flags)))
+}
+
+/// Orders the parts of a box figure (its items among `items`, the figure's segments' items) by the depth of their centres, nearest
+/// last, then by the figure's own order: the parts take the stacking values the figure gives them, sorted, the nearest part the
+/// highest, so a part stacks with the figure's other segments as it did. A part whose stacking the pose sets (`SegmentStyle::z`)
+/// keeps it. Up to [`crate::boxes::MAX_PARTS`] parts, on the stack: a steady frame allocates nothing here.
+fn order_box_parts(fig: &Figure, obj: &Object, boxes: &[crate::boxes::PartGeometry], items: &mut [Item]) {
+    let Some(figure) = fig.box_figure.as_deref() else { return };
+    const NONE: (f64, f64, u32) = (0.0, 0.0, 0);
+    let mut parts = [NONE; crate::boxes::MAX_PARTS];
+    let mut stacking = [0.0f64; crate::boxes::MAX_PARTS];
+    let mut count = 0;
+    for (at, it) in items.iter().enumerate() {
+        let Some(&position) = figure.position.get(it.index as usize).filter(|&&p| p != u32::MAX) else { continue };
+        let set = obj.style.as_ref().and_then(|style| style.segments.get(&fig.segments[it.index as usize].id)).is_some_and(|style| style.z.is_some());
+        if set || count == parts.len() {
+            continue;
+        }
+        parts[count] = (boxes[position as usize].centre_depth, it.z, at as u32);
+        stacking[count] = it.z;
+        count += 1;
+    }
+    let (parts, stacking) = (&mut parts[..count], &mut stacking[..count]);
+    parts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+    stacking.sort_unstable_by(f64::total_cmp);
+    for (&(_, _, at), &z) in parts.iter().zip(stacking.iter()) {
+        items[at as usize].z = z;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure_slot: u32, fig: &Figure, root: [f64; 2], ik: Option<&crate::ik::Solution>, measure: Measure, render_output: bool, cancelled: &(dyn Fn() -> bool + Sync), spare: Option<Built>) -> Built {
     let obj = &frame.objects[slot];
@@ -812,6 +863,16 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
     let mut depths: Vec<crate::spatial::JointDepth> = if has_spatial { vec![Default::default(); n] } else { Vec::new() };
     let mut authored: Vec<f64> = if has_spatial { vec![f64::NAN; n] } else { Vec::new() };
     let mut start_raws: Vec<Option<[f64; 3]>> = if has_spatial { vec![None; n] } else { Vec::new() };
+    // A box figure: each part placed under its parent's orientation and drawn in its view (`crate::boxes`, docs/engine/boxes.md).
+    let box_figure = fig.box_figure.as_deref();
+    let box_pose = obj.box_pose.as_deref();
+    let box_steps = box_figure.map_or(0, |boxes| box_pose.map_or(boxes.steps, |pose| pose.steps_in(boxes)));
+    let box_k = box_figure.map_or(0.0, |boxes| boxes.unit * scale);
+    let box_root = crate::boxes::Picture::root(crate::boxes::View::facing(box_pose, box_steps), root, box_k, obj.image_text_flags);
+    let mut boxes = match box_figure {
+        Some(figure) => refill(std::mem::take(&mut spare.geometry.boxes), figure.order.len(), Default::default()),
+        None => Vec::new(),
+    };
     for &i in order {
         if cancelled() { return Built::new(ObjectGeometry::default()); }
         let i = i as usize;
@@ -862,7 +923,34 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         }
         let p0 = points.len() as u32;
         let end;
-        if let Some((h, true)) = rig_handle {
+        let box_part = box_figure.zip(seg.box_part.as_deref());
+        if let Some((figure, part)) = box_part {
+            // Where the part starts is where its pivot falls under its parent's orientation; its joint is its handle, along its
+            // stored angle (`crate::boxes::Rest`). A part is straight: its bend and stored length are not drawn.
+            let position = figure.position[i] as usize;
+            let (above, above_depth, above_turn) = match figure.parent.get(position) {
+                Some(&parent) if parent != u32::MAX => {
+                    let parent = &boxes[parent as usize];
+                    (parent.picture, parent.depth, parent.view.turn)
+                }
+                _ => (box_root, 0.0, crate::boxes::View::facing(box_pose, box_steps).turn),
+            };
+            let view = crate::boxes::View::of(above_turn, box_pose.map_or_else(Default::default, |pose| pose.part(seg.id)), box_steps);
+            let orient = crate::boxes::orientation(&part.rest_matrix, view);
+            let offset = above.view(part.pivot);
+            let placed = above.place(offset);
+            start = [fround(placed[0]), fround(placed[1])];
+            let rest = crate::boxes::rest(part, &orient, box_k, obj.image_text_flags);
+            let picture = crate::boxes::Picture::new(part, orient, &rest, start, angle, box_k, obj.image_text_flags);
+            let depth = above_depth + offset[2];
+            let centres = part.cubes.iter().filter(|cube| cube.layer == 0);
+            let count = centres.clone().count();
+            let centre_depth = depth + if count == 0 { 0.0 } else { centres.map(|cube| picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2]).sum::<f64>() / count as f64 };
+            boxes[position] = crate::boxes::PartGeometry { view, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth };
+            bend = 0.0;
+            length = rest.handle;
+            end = [fround(start[0] + rest.handle * styk_math::cos(angle)), fround(start[1] + rest.handle * styk_math::sin(angle))];
+        } else if let Some((h, true)) = rig_handle {
             end = [fround(h[0]), fround(h[1])];
         } else if bend.abs() < 1e-7 && start[0].is_finite() && start[1].is_finite() && angle.is_finite() && length.is_finite() {
             end = [fround(start[0] + length * angle.cos()), fround(start[1] + length * angle.sin())];
@@ -931,6 +1019,12 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             depth: (0, 0),
             export_vfx: false,
         });
+        // A part with cubes draws its faces in its view, which its item carries.
+        if let Some((figure, _)) = box_part.filter(|(_, part)| !part.cubes.is_empty() && kind == ItemKind::Image) {
+            let item = segment_items.last_mut().unwrap();
+            item.flags |= ITEM_BOX;
+            item.faces = (boxes[figure.position[i] as usize].view.pack(), 0);
+        }
         // A curved Stick Nodes segment draws along its sagitta curve.
         if let Some(shape) = crate::sticknodes::shape_for(seg, obj)
             && shape.sagitta != 0.0
@@ -949,7 +1043,7 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
     // Shape queries keep the same segment arithmetic and curve samples. Polygon
     // points, colors and drawable ordering do not change the joints just built.
     if !render_output {
-        let mut built = Built::new(ObjectGeometry { slot: slot as u32, uid: obj.uid, figure: fig.id, root, scale, ends, starts, lengths, raw_segments, opacity, resolved: true, spatial: None, rig: None, extent: None, angles, solution: None });
+        let mut built = Built::new(ObjectGeometry { slot: slot as u32, uid: obj.uid, figure: fig.id, root, scale, ends, starts, lengths, raw_segments, opacity, resolved: true, spatial: None, rig: None, extent: None, angles, solution: None, boxes });
         built.points = kept(points);
         return built;
     }
@@ -974,10 +1068,19 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
     if measure == Measure::Follow {
         for it in &segment_items {
             let seg = &fig.segments[it.index as usize];
-            if seg.visible {
-                bounds.segment(it, seg.prim, &points[it.points.0 as usize..it.points.1 as usize]);
+            if !seg.visible {
+                continue;
+            }
+            match box_picture(fig, it) {
+                Some((part, picture)) => part.cubes.iter().flat_map(|cube| cube.corners).for_each(|corner| bounds.add(picture.point(corner), 0.0)),
+                None => bounds.segment(it, seg.prim, &points[it.points.0 as usize..it.points.1 as usize]),
             }
         }
+    }
+    // A box figure's parts are ordered by the depth of their centres, then by the figure's own order: the parts take the figure's
+    // own stacking values, nearest part the highest. A part whose stacking the pose sets (its style's `zIndex`) keeps it.
+    if box_figure.is_some() {
+        order_box_parts(fig, obj, &boxes, &mut segment_items);
     }
     if !fig.polyfills.is_empty() {
         items.reserve(n + fig.polyfills.len());
@@ -1261,7 +1364,7 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             .collect()
     });
     let extent = bounds.extent();
-    let mut built = Built::new(ObjectGeometry { slot: slot as u32, uid: obj.uid, figure: fig.id, root, scale, ends, starts, lengths, raw_segments, opacity, resolved: true, spatial, rig, extent, angles, solution: ik.filter(|_| measure == Measure::Shapes).map(|solution| Arc::new(solution.clone())) });
+    let mut built = Built::new(ObjectGeometry { slot: slot as u32, uid: obj.uid, figure: fig.id, root, scale, ends, starts, lengths, raw_segments, opacity, resolved: true, spatial, rig, extent, angles, solution: ik.filter(|_| measure == Measure::Shapes).map(|solution| Arc::new(solution.clone())), boxes });
     built.items = kept(items);
     built.points = kept(points);
     built.meshes = meshes;
@@ -1314,7 +1417,7 @@ fn build_clip_mesh(frame: &Frame, slot: usize, figure_slot: u32, fig: &Figure, c
     };
     let angle = attachment.as_ref().map_or(local_angle, |a| a.figure_angle);
     let end = [root[0] + 40.0 * scale * styk_math::cos(angle), root[1] + 40.0 * scale * styk_math::sin(angle)];
-    let mut built = Built::new(ObjectGeometry { slot: slot as u32, uid: obj.uid, figure: fig.id, root, scale, ends: vec![end], starts: vec![root], lengths: vec![40.0 * scale], raw_segments: vec![RawSegment { drawing_end: end, ..Default::default() }], opacity, resolved: true, spatial: None, rig: None, extent: handle_extent(root, end), angles: vec![angle], solution: None });
+    let mut built = Built::new(ObjectGeometry { slot: slot as u32, uid: obj.uid, figure: fig.id, root, scale, ends: vec![end], starts: vec![root], lengths: vec![40.0 * scale], raw_segments: vec![RawSegment { drawing_end: end, ..Default::default() }], opacity, resolved: true, spatial: None, rig: None, extent: handle_extent(root, end), angles: vec![angle], solution: None, boxes: Vec::new() });
     let Some(local) = obj.clip_time else { return Some(built) };
     let transition = match &obj.color_transition {
         Some(c) => {
@@ -1494,7 +1597,7 @@ fn build_clip(frame: &Frame, slot: usize, fig: &Figure, clip: &Movieclip, root: 
     let (a, b) = (angle.cos() * scale, angle.sin() * scale);
     let end = [root[0] + 40.0 * angle.cos() * scale, root[1] + 40.0 * angle.sin() * scale];
     let opacity = 1.0 - obj.transparency / 255.0;
-    let mut built = Built::new(ObjectGeometry { slot: slot as u32, uid: obj.uid, figure: fig.id, root, scale, ends: vec![end], starts: vec![root], lengths: vec![40.0 * scale], raw_segments: vec![RawSegment { drawing_end: end, ..Default::default() }], opacity, resolved: true, spatial: None, rig: None, extent: handle_extent(root, end), angles: vec![angle], solution: None });
+    let mut built = Built::new(ObjectGeometry { slot: slot as u32, uid: obj.uid, figure: fig.id, root, scale, ends: vec![end], starts: vec![root], lengths: vec![40.0 * scale], raw_segments: vec![RawSegment { drawing_end: end, ..Default::default() }], opacity, resolved: true, spatial: None, rig: None, extent: handle_extent(root, end), angles: vec![angle], solution: None, boxes: Vec::new() });
     let Some(local) = obj.clip_time else { return Some(built) };
     // A rotated drawing shows the frame its bone selects, whatever the clip's own time.
     let local = drawing.as_ref().map_or(local, |d| d.frame);
@@ -1738,8 +1841,8 @@ impl SceneSpares {
     pub fn recycle(&mut self, scene: Scene) {
         let Scene { mut objects, mut items, mut points, mut spans, .. } = scene;
         for object in &mut objects {
-            let ObjectGeometry { ends, starts, lengths, raw_segments, angles, .. } = std::mem::take(object);
-            *object = ObjectGeometry { ends, starts, lengths, raw_segments, angles, ..Default::default() };
+            let ObjectGeometry { ends, starts, lengths, raw_segments, angles, boxes, .. } = std::mem::take(object);
+            *object = ObjectGeometry { ends, starts, lengths, raw_segments, angles, boxes, ..Default::default() };
         }
         items.clear();
         points.clear();
