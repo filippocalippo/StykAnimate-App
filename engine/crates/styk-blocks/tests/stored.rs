@@ -90,3 +90,43 @@ fn a_world_put_together_from_chunks_read_one_at_a_time_shares_them() {
     assert_eq!(Chunk::from_stored(cells.iter().copied(), 6, 4), Err(Error::ValueOutOfRange { value: 7, max: 6 }));
     assert_eq!(stored_keys([0.0]), Err(Error::Stored { what: "at holds an odd count of numbers", index: 1 }));
 }
+
+#[test]
+fn a_world_round_trips_through_its_packed_form() {
+    let world = world_of(&[(5, -70, 1), (-1, -1, 2), (64, -1, 3), (-65_536, 65_535, MAX_VALUE)]);
+    let packed = world.to_packed();
+    assert_eq!(packed.len(), packed_len(4));
+    assert_eq!(&packed[..4], &PACKED_MAGIC);
+    assert_eq!(World::from_packed(&packed, MAX_VALUE).unwrap(), world);
+    assert_eq!(World::from_packed(&World::new().to_packed(), MAX_VALUE).unwrap(), World::new());
+}
+
+#[test]
+fn a_packed_world_that_breaks_a_limit_is_refused() {
+    let world = world_of(&[(0, 0, 1), (64, 0, 3)]);
+    let packed = world.to_packed();
+    let stored = |what| Error::Stored { what, index: 0 };
+    let mut magic = packed.clone();
+    magic[0] = b'X';
+    assert_eq!(World::from_packed(&magic, MAX_VALUE).unwrap_err(), stored("the packed form does not start with SBW1 and a count"));
+    assert!(matches!(World::from_packed(&packed[..packed.len() - 1], MAX_VALUE), Err(Error::Stored { .. })), "one byte short");
+    let mut long = packed.clone();
+    long.push(0);
+    assert!(matches!(World::from_packed(&long, MAX_VALUE), Err(Error::Stored { .. })), "one byte over");
+    let mut many = packed.clone();
+    many[4..8].copy_from_slice(&(MAX_CHUNKS as u32 + 1).to_le_bytes());
+    assert_eq!(World::from_packed(&many, MAX_VALUE).unwrap_err(), Error::TooManyChunks { limit: MAX_CHUNKS });
+    let mut order = packed.clone();
+    order.swap(8, 12);
+    assert!(matches!(World::from_packed(&order, MAX_VALUE), Err(Error::Stored { what: "chunks are out of order (row, then column) or listed twice", index: 1 })));
+    let mut outside = packed.clone();
+    outside[8..10].copy_from_slice(&2000i16.to_le_bytes());
+    assert_eq!(World::from_packed(&outside, MAX_VALUE).unwrap_err(), Error::ChunkOutOfRange { cx: 2000, cy: 0 });
+    assert_eq!(World::from_packed(&packed, 2).unwrap_err(), Error::ValueOutOfRange { value: 3, max: 2 }, "a value beyond the palette");
+    // A chunk packed all empty is dropped.
+    let mut empty = World::new().to_packed();
+    empty[4..8].copy_from_slice(&1u32.to_le_bytes());
+    empty.extend_from_slice(&[0; 4]);
+    empty.extend_from_slice(&[0; CHUNK_CELLS * 2]);
+    assert_eq!(World::from_packed(&empty, MAX_VALUE).unwrap().chunk_count(), 0);
+}
