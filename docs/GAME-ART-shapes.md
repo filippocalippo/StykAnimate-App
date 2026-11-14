@@ -41,7 +41,8 @@ pictures, shapes, animations and render controllers), `render_controllers/`, `an
   negates Z, and a rotation `[rx, ry, rz]` becomes `[rx, −ry, −rz]` in the model's `Rz · Ry · Rx` convention.
   The pictures confirmed this for every mob (the trial below): fronts face the viewer at facing 0, a figure at
   facing 90 looks to the viewer's right, spider legs bend down and back.
-- **Bones** become parts, parents before children, with their pivot and rotation (the part's `rest`). A bone's
+- **Bones** become parts, parents before children, with their pivot and rotation (the part's `rest`). Bone names
+  do not depend on case, as in the game (an item bone may name `leftArm` for a bone called `leftarm`). A bone's
   `mirror` and `inflate` apply to its cubes that do not set their own. `neverRender` bones draw nothing; a bone
   that draws nothing, holds nothing and carries nothing is left out, its children handed to the nearest kept
   ancestor. `bind_pose_rotation` turns the bone's own cubes about its pivot and not its children, which is what
@@ -105,10 +106,12 @@ which it draws, through the game's expressions:
   and lists (an array index: a horse's coat and markings, a villager's biome and profession, a llama's carpet,
   the warm and cold variants). Each list option is named after the picture it picks ("Farmer", "Warm"). A value
   that draws the same as the default, or nothing (a spectator, a mob drawn in a menu), is not offered. A choice
-  is `{id, name, kind: 'toggle' | 'list', options: [{value, name?}]}`; the default is 0 everywhere.
+  is `{id, name, kind: 'toggle' | 'list', default, options: [{value, name?}]}`: `default` is the value a look
+  has when nothing is chosen (a query's resting answer, or what the entity's scripts make a variable).
 - **A look** (`resolveLook`, `mobLook(mob, context, selection)`) evaluates the controllers with the selection,
-  every other query at rest (0, except full health, alive, on the ground), the entity's own scripts first, and an
-  array index variable at its first picture. The mob is the first controller that draws a whole shape, its own
+  every other query at rest (0, except full health, alive, on the ground), the entity's own scripts first. An array
+  index the scripts work out from the entity's properties (a climate, which only the game's server knows) starts
+  at its array's first picture. The mob is the first controller that draws a whole shape, its own
   (`Geometry.default` or the baby's) before another. Controllers over the same shape add their pictures on top,
   bottom first: a villager's biome, profession and level, a horse's markings and armour, a saddle. A controller
   that hides every part adds nothing (a level badge on a baby). Its part rules hide bones (the last rule whose

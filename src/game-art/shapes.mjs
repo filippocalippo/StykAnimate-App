@@ -89,7 +89,7 @@ export function resolveGeometry(geometries, identifier) {
     const merged = bones.map(bone => ({...bone}));
     for (const bone of entry.bones) {
       if (!bone || typeof bone.name !== 'string') continue;
-      const at = merged.findIndex(known => known.name === bone.name);
+      const at = merged.findIndex(known => typeof known?.name === 'string' && known.name.toLowerCase() === bone.name.toLowerCase());
       if (at < 0 || bone.reset === true) { if (at < 0) merged.push({...bone}); else merged[at] = {...bone}; continue; }
       const known = merged[at], cubes = [...(Array.isArray(known.cubes) ? known.cubes : [])];
       for (const cube of Array.isArray(bone.cubes) ? bone.cubes : []) if (!cubes.some(other => sameJSON(other, cube))) cubes.push(cube);
@@ -129,16 +129,19 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
   const cubeCount = source.reduce((n, bone) => n + (Array.isArray(bone?.cubes) ? bone.cubes.length : 0), 0);
   if (cubeCount > SHAPE_LIMITS.cubes) throw shapeError('tooManyCubes', {identifier: resolved.identifier, count: cubeCount});
 
-  // 1. Bones, by name, in the file's order; a repeated name keeps the first.
-  const bones = [], byName = new Map();
+  // 1. Bones, by name, in the file's order; a repeated name keeps the first. The game's bone names do not depend
+  //    on case ("leftItem" may hang from "leftarm"); a parent is written with the name of the bone it finds.
+  const bones = [], byName = new Map(), byLowerName = new Map();
   for (const raw of source) {
     if (!raw || typeof raw.name !== 'string' || !raw.name) { warn('unnamedBone'); continue; }
-    if (byName.has(raw.name)) { warn('duplicateBone', {bone: raw.name}); continue; }
+    if (byLowerName.has(raw.name.toLowerCase())) { warn('duplicateBone', {bone: raw.name}); continue; }
     const bone = {raw, name: raw.name, parent: typeof raw.parent === 'string' && raw.parent ? raw.parent : null, children: []};
-    bones.push(bone); byName.set(bone.name, bone);
+    bones.push(bone); byName.set(bone.name, bone); byLowerName.set(bone.name.toLowerCase(), bone);
   }
   for (const bone of bones) {
-    if (bone.parent && !byName.has(bone.parent)) { warn('missingParent', {bone: bone.name, parent: bone.parent}); bone.parent = null; }
+    if (!bone.parent) continue;
+    const parent = byLowerName.get(bone.parent.toLowerCase());
+    if (parent) bone.parent = parent.name; else { warn('missingParent', {bone: bone.name, parent: bone.parent}); bone.parent = null; }
   }
   for (const bone of bones) { // a loop in the parents is cut at the bone that closes it
     const seen = new Set([bone]);
@@ -578,5 +581,14 @@ function placeLimbs(parts) {
   }
   return out;
 }
-const words = name => String(name).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2').split(/[\s_.\-]+/).filter(Boolean).map(word => word.toLowerCase());
+/** Words of a bone name: camel case and digits split, a side glued to the front ("rightarm") split off, and a
+ * trailing L or R spelled out where the sides go ("backLegL" is back, left, leg). */
+function words(name) {
+  const list = String(name).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2').split(/[\s_.\-]+/).filter(Boolean)
+    .map(word => word.toLowerCase()).flatMap(word => /^(right|left)(?=[a-z]{2,})/.test(word) ? word.replace(/^(right|left)/, '$1 ').split(' ') : [word]);
+  const side = {l: 'left', r: 'right'}[list.at(-1)];
+  if (!side || list.length < 2) return list;
+  const rest = list.slice(0, -1), at = /^(front|back|hind|fore|upper|lower|top|bottom)$/.test(rest[0]) ? 1 : 0;
+  return [...rest.slice(0, at), side, ...rest.slice(at)];
+}
 const sentence = list => { const text = list.join(' '); return text ? text[0].toUpperCase() + text.slice(1) : 'Part'; };

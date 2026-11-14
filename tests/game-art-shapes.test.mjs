@@ -121,7 +121,7 @@ test('holding points become nodes; the trunk takes the loose head and arms and b
     {name: 'body', pivot: [0, 24, 0], cubes: [{origin: [-4, 12, -2], size: [8, 12, 4], uv: [16, 16]}]},
     {name: 'head', pivot: [0, 24, 0], cubes: [{origin: [-4, 24, -4], size: [8, 8, 8], uv: [0, 0]}]},
     {name: 'rightArm', pivot: [-5, 22, 0], cubes: [{origin: [-8, 12, -2], size: [4, 12, 4], uv: [40, 16]}]},
-    {name: 'rightItem', parent: 'rightArm', pivot: [-6, 15, 1], neverRender: true},
+    {name: 'rightItem', parent: 'RightArm', pivot: [-6, 15, 1], neverRender: true}, // the game's names do not depend on case
     {name: 'leftArm', pivot: [5, 22, 0], mirror: true, cubes: [{origin: [4, 12, -2], size: [4, 12, 4], uv: [40, 16]}], locators: {left_hand: [6, 12, 0], lead: [0, 0, 0]}},
     {name: 'rightLeg', pivot: [-2, 12, 0], cubes: [{origin: [-4, 0, -2], size: [4, 12, 4], uv: [0, 16]}]},
     {name: 'leftLeg', pivot: [2, 12, 0], mirror: true, cubes: [{origin: [0, 0, -2], size: [4, 12, 4], uv: [0, 16]}]},
@@ -249,9 +249,9 @@ test('a mob is named, its choices found, its look resolved into a shape and pict
   assert.deepEqual(mobs.map(m => [m.key, m.name, m.kind]), [['mob/beast', 'Beast', 'mob']]);
   const [beast] = mobs;
   assert.deepEqual(beast.choices, [
-    {id: 'query.is_baby', name: 'Baby', kind: 'toggle', options: [{value: 0}, {value: 1}]},
-    {id: 'query.is_saddled', name: 'Saddled', kind: 'toggle', options: [{value: 0}, {value: 1}]},
-    {id: 'query.variant', name: 'Variant', kind: 'list', options: [{value: 0, name: 'Grey'}, {value: 1, name: 'Brown'}]},
+    {id: 'query.is_baby', name: 'Baby', kind: 'toggle', default: 0, options: [{value: 0}, {value: 1}]},
+    {id: 'query.is_saddled', name: 'Saddled', kind: 'toggle', default: 0, options: [{value: 0}, {value: 1}]},
+    {id: 'query.variant', name: 'Variant', kind: 'list', default: 0, options: [{value: 0, name: 'Grey'}, {value: 1, name: 'Brown'}]},
   ]);
   const look = resolveLook(beast, context, {});
   assert.equal(look.geometry, 'geometry.test_beast');
@@ -270,6 +270,21 @@ test('a mob is named, its choices found, its look resolved into a shape and pict
   assert.deepEqual(built.model.parts.map(p => p.id), ['body', 'leg'], 'the saddle is hidden');
   assert.deepEqual(built.model.parts.find(p => p.id === 'leg').rest, [30, 0, 0], 'the always-on animation stands the leg at 30°');
   assert.deepEqual(mobLook(beast, context, {'query.is_saddled': 1}).model.parts.map(p => p.id), ['body', 'leg', 'saddle']);
+});
+
+test('a choice the scripts of an entity work out starts where they leave it; one from a server property at the first picture', () => {
+  const shape = {format_version: '1.12.0', 'minecraft:geometry': [{description: {identifier: 'geometry.test_box', texture_width: 16, texture_height: 16}, bones: [{name: 'body', pivot: [0, 0, 0], cubes: [{origin: [-1, 0, -1], size: [2, 2, 2], uv: [0, 0]}]}]}]};
+  const entity = (identifier, script) => ({format_version: '1.10.0', 'minecraft:client_entity': {description: {identifier, spawn_egg: {},
+    textures: {plain: 'pictures/plain', spotted: 'pictures/spotted', striped: 'pictures/striped'}, geometry: {default: 'geometry.test_box'},
+    scripts: {pre_animation: [script]}, render_controllers: ['controller.render.test_box']}}});
+  const controllers = {render_controllers: {'controller.render.test_box': {arrays: {textures: {'Array.coats': ['Texture.plain', 'Texture.spotted', 'Texture.striped']}}, geometry: 'Geometry.default', textures: ['Array.coats[variable.coat]']}}};
+  const {mobs, context} = readMobShapes({entities: [entity('test:fresh', 'variable.coat = query.is_old ? 0 : 2;'), entity('test:local', "t.c = query.property('test:climate'); variable.coat = t.c == 'mild' ? 0 : 1;")],
+    renderControllers: [controllers], geometries: collectGeometries([shape]).geometries});
+  const [fresh, local] = mobs;
+  assert.deepEqual(resolveLook(fresh, context).layers, ['pictures/striped']);
+  assert.deepEqual(fresh.choices, [{id: 'variable.coat', name: 'Coat', kind: 'list', default: 2, options: [{value: 0, name: 'Plain'}, {value: 1, name: 'Spotted'}, {value: 2, name: 'Striped'}]}]);
+  assert.deepEqual(resolveLook(local, context).layers, ['pictures/plain'], 'a property only the server knows: the first picture');
+  assert.equal(local.choices[0].default, 0);
 });
 
 const solid = (width, height, rgba) => ({width, height, data: Uint8ClampedArray.from({length: width * height * 4}, (_, i) => rgba[i % 4])});

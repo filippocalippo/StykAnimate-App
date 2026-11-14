@@ -63,7 +63,9 @@ export function readMobShapes({entities = [], renderControllers = [], animations
     const mob = {key: entity.key, identifier: entity.identifier, name: displayName(entity.identifier.replace(/_v\d+$/, '')),
       kind: entity.spawnEgg ? 'mob' : 'other', source: entity.source, entity};
     const {domains, pinned} = namesOfLooks(mob, context);
-    entity.pinned = pinned;
+    // A variable worked out from the entity's properties (a climate), which only the game's server knows, starts
+    // at its array's first picture; one the scripts work out from queries keeps their resting answer.
+    entity.pinned = entity.scripts.some(script => /\bq(?:uery)?\.property\s*\(/i.test(String(script))) ? pinned : new Set();
     mob.choices = choicesOf(mob, context, domains);
     mobs.push(mob);
   }
@@ -95,8 +97,9 @@ const DEFAULT_CONTROLLER = Object.freeze({geometry: 'Geometry.default', textures
 const entryOf =entry => typeof entry === 'string' ? [entry, null] : entry && typeof entry === 'object' ? Object.entries(entry)[0] ?? [null, null] : [null, null];
 
 /** The state a look is evaluated in: queries and variables from the selection (`{"query.is_baby": 1}`), every
- * other query 0, the entity's own scripts run first. A variable that picks a picture from an array starts at the
- * array's first picture, whatever the scripts made of queries the game answers and we do not (a climate). */
+ * other query at rest, the entity's own scripts run first. A variable that picks a picture from an array and that
+ * the scripts work out from the entity's properties (which only the game's server knows, such as a climate)
+ * starts at the array's first picture. */
 function scopeFor(entity, selection) {
   const values = new Map(Object.entries(selection).map(([key, value]) => [lower(key).replace(/^q\./, 'query.').replace(/^v\./, 'variable.'), value]));
   const variables = new Map();
@@ -311,21 +314,25 @@ function choicesOf(mob, context, domains) {
     try { mobLook(mob, context, selection); } catch (error) { if (error instanceof ShapeError) return null; throw error; }
     return JSON.stringify([look.geometry, look.layers, look.visibility, look.extra]);
   };
-  const base = signature({});
+  const base = signature({}), resting = scopeFor(mob.entity, {});
   const choices = [];
   for (const [name, options] of [...domains].sort(([a], [b]) => a < b ? -1 : 1)) {
+    // The value a look has when nothing is chosen: a query's resting answer, or what the scripts make a variable.
+    const own = name.startsWith('variable.') ? resting.variables.get(name.slice(9)) : resting.query(name.slice(6));
+    const fallback = typeof own === 'number' && Number.isFinite(own) ? own : 0;
+    if (!options.has(fallback)) options.set(fallback, null);
     const kept = [...options].sort(([a], [b]) => a - b).filter(([value]) => {
-      if (value === 0) return true;
+      if (value === fallback) return true;
       const other = signature({[name]: value});
       return other !== null && other !== base;
     });
     if (kept.length < 2) continue;
     const toggle = /^(?:query|variable)\.(?:is|has)_/.test(name) && kept.every(([value]) => value === 0 || value === 1);
     const named = kept.map(([value, label]) => {
-      const own = toggle ? null : pictureName(mob, context, {[name]: value}, kept.find(([other]) => other !== value)?.[0]);
-      return own ?? label ? {value, name: own ?? label} : {value};
+      const picked = toggle ? null : pictureName(mob, context, {[name]: value}, kept.find(([other]) => other !== value)?.[0]);
+      return picked ?? label ? {value, name: picked ?? label} : {value};
     });
-    choices.push({id: name, name: humanChoice(name), kind: toggle ? 'toggle' : 'list', options: named});
+    choices.push({id: name, name: humanChoice(name), kind: toggle ? 'toggle' : 'list', default: fallback, options: named});
   }
   return choices;
 }
