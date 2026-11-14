@@ -64,6 +64,15 @@ impl Chunk {
     }
 }
 
+/// The cells, row-major, as a draw list takes them: a chunk the world shares (`Arc<Chunk>`) is handed to a renderer as it is
+/// (`styk_draw::BlockCells` takes any `Arc` of an owner of `[u16]`), so drawing a chunk never copies it and a renderer keeps
+/// what it made of it by the chunk's own allocation.
+impl AsRef<[u16]> for Chunk {
+    fn as_ref(&self) -> &[u16] {
+        &self.cells
+    }
+}
+
 impl PartialEq for Chunk {
     fn eq(&self, other: &Self) -> bool {
         self.cells == other.cells

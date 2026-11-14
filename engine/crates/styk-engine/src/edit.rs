@@ -57,6 +57,10 @@ struct Pose {
     /// `scene` is the session's scene of the frame (`styk_eval::geometry::build_shapes` of it, [`EditScene::update_shown`]), not a
     /// plain build: what a click on artwork reads ([`EditScene::shapes`]).
     shapes: bool,
+    /// Worlds of block layers drawn in place of the stored ones, by world id: the draft of the session's block gesture that came with
+    /// the frame ([`EditScene::update_shown`], `ShownScene::block_worlds`). Drawn in this pose alone, never in an onion skin (another
+    /// moment, which the commit may not change) and never by playback or exports (which draw prepared frames).
+    blocks: Arc<[(String, styk_eval::blocks::World)]>,
 }
 
 #[cfg(test)]
@@ -110,7 +114,7 @@ impl Pose {
     }
 
     fn shared(frame: Arc<Frame>, used: u64, times: Times) -> Pose {
-        Pose { frame, scene: None, built_for: 0, used, motion_tick: times.motion, shot: None, vfx_tick: times.vfx, generators: None, record: None, prepared: None, memory: BuildMemory::default(), shapes: false }
+        Pose { frame, scene: None, built_for: 0, used, motion_tick: times.motion, shot: None, vfx_tick: times.vfx, generators: None, record: None, prepared: None, memory: BuildMemory::default(), shapes: false, blocks: Arc::from(Vec::new()) }
     }
 
     /// What the scene camera does to this pose, worked out once per document generation
@@ -197,6 +201,8 @@ struct ListKey {
     camera: bool,
     /// Per onion skin: its frame and scene, opacity, tint, whether it is drawn on top and its hidden slots.
     ghosts: Vec<(Arc<Frame>, Arc<Scene>, u64, Option<[u8; 3]>, bool, Vec<u32>)>,
+    /// The worlds drawn in place of stored ones (the pose's block gesture draft; its chunks are shared).
+    block_worlds: Arc<[(String, styk_eval::blocks::World)]>,
 }
 
 impl ListKey {
@@ -219,6 +225,8 @@ impl ListKey {
             && self.camera == other.camera
             && self.ghosts.len() == other.ghosts.len()
             && self.ghosts.iter().zip(&other.ghosts).all(|(a, b)| Arc::ptr_eq(&a.0, &b.0) && Arc::ptr_eq(&a.1, &b.1) && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5)
+            // Worlds compare chunk by chunk, by identity first: a draft's step costs the chunks it changed.
+            && (Arc::ptr_eq(&self.block_worlds, &other.block_worlds) || self.block_worlds == other.block_worlds)
     }
 }
 
@@ -355,6 +363,7 @@ impl EditScene {
         pose.scene = Some(shown.scene.clone());
         pose.built_for = generation.id;
         pose.shapes = true;
+        pose.blocks = shown.block_worlds().map(|(id, world)| (id.to_string(), world.clone())).collect::<Vec<_>>().into();
         self.current = Some(pose);
         true
     }
@@ -494,7 +503,10 @@ impl EditScene {
                 });
             }
         }
-        let overrides = Overrides { hidden: &hidden, translations, background: options.background, bypass_effects: options.bypass_effects, generators: batch.as_deref(), live: options.live.map(|cels| styk_eval::live::LiveView { cels, base: generation.assets.pages }) };
+        // A block gesture's draft, drawn in place of its stored world in this frame (not in its onion skins: the encoder draws ghosts' stored worlds).
+        let drafts = current.blocks.clone();
+        let block_worlds: Vec<(&str, &styk_eval::blocks::World)> = drafts.iter().map(|(id, world)| (id.as_str(), world)).collect();
+        let overrides = Overrides { hidden: &hidden, translations, background: options.background, bypass_effects: options.bypass_effects, generators: batch.as_deref(), live: options.live.map(|cels| styk_eval::live::LiveView { cels, base: generation.assets.pages }), block_worlds: &block_worlds, tick: current.frame.tick };
         let frame = current.frame.clone();
         let mut scenes = Vec::with_capacity(options.onions.len());
         let mut ghost_keys = Vec::with_capacity(options.onions.len());
@@ -520,6 +532,7 @@ impl EditScene {
             bypass_effects: options.bypass_effects,
             camera: options.camera,
             ghosts: ghost_keys,
+            block_worlds: drafts.clone(),
         });
         if let (Some(key), Some((held, list))) = (&key, &self.last)
             && key.same(held)

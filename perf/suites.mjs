@@ -13,7 +13,7 @@ export const CORE = Object.freeze(['file.open', 'playback.play', 'timeline.step'
   'history.undo', 'selection.click', 'selection.move-many', 'interface.inspector-drag', 'drawing.brush', 'file.save-as']);
 
 /** What a feature workload is compared on against the plain busy scene: opening, playing (with the feature off too), stepping, panning, posing. */
-const FEATURE = ['file.open', 'playback', 'timeline.step', 'canvas.pan', 'pose.drag-joint'];
+const FEATURE = ['file.open', 'playback', 'timeline.step', 'canvas.pan', 'pose.drag-joint', 'blocks'];
 
 const STANDARD = [
   {environments: ['gpu'], workloads: ['medium'], scenarios: []},
@@ -23,7 +23,7 @@ const MACHINES = [
   {environments: ['gpu', 'webgl', 'software', 'low-end'], workloads: ['small'], scenarios: CORE},
   {environments: ['software'], workloads: ['medium'], scenarios: CORE},
 ];
-const FEATURES = [{environments: ['gpu'], workloads: ['medium', 'sprites', 'effects', 'movieclips', 'camera', 'text', 'shapes', 'blocks-characters', 'long'], scenarios: FEATURE}];
+const FEATURES = [{environments: ['gpu'], workloads: ['medium', 'sprites', 'effects', 'movieclips', 'camera', 'text', 'shapes', 'blocks-characters', 'blocks-world', 'long'], scenarios: FEATURE}];
 const DRAWING = [{environments: ['gpu', 'software'], workloads: ['small', 'medium'], scenarios: ['drawing']}];
 
 /** id → {description, passes, parts: [{environments, workloads, scenarios}]}. An empty `scenarios` is every scenario. */
@@ -41,7 +41,7 @@ export const SUITES = Object.freeze({
     passes: 2, parts: MACHINES,
   },
   features: {
-    description: 'What each heavier feature costs, about eleven minutes: the busy scene plain and with pictures, effects, movieclips, a camera, text and filled shapes, box characters, and a long animation, on what a feature can slow, 2 passes.',
+    description: 'What each heavier feature costs, about twelve minutes: the busy scene plain and with pictures, effects, movieclips, a camera, text and filled shapes, box characters, a world of blocks, and a long animation, on what a feature can slow, 2 passes.',
     passes: 2, parts: FEATURES,
   },
   drawing: {

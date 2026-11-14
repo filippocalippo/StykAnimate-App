@@ -104,6 +104,10 @@ impl<'a> Frame<'a> {
         };
         let palette = &mut palettes[at];
         let (paints, images, width, side) = (&self.list.paints, self.images, target.width, BLOCK_CHUNK as f32);
+        // The colour a pixel takes is a function of its cell's value and, when the cells show pictures, of the texel it falls on:
+        // a run of pixels on one texel (about three a texel at 45 pixels a cell) or, in mean colours, on one block takes the colour
+        // worked out for the pixel before it, the same numbers, without looking the block and its texel up again.
+        let mut last: Option<(u16, f32, [i64; 2], [f32; 4])> = None;
         // The quad's two triangles as `coverage::quad` splits it, which cover each sample once.
         for (v, st) in [([c[0], c[1], c[2]], [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]), ([c[2], c[1], c[3]], [[0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])] {
             let (Some(triangle), Some(to_uv)) = (Triangle::new(v), snapped_map(v, st)) else { continue };
@@ -113,16 +117,28 @@ impl<'a> Frame<'a> {
                 let at = [uv[0] * side + tie[0], uv[1] * side + tie[1]];
                 // WGSL's clamp (the upper bound wins), which never panics.
                 let cell = [at[0].floor().max(0.0).min(side - 1.0), at[1].floor().max(0.0).min(side - 1.0)];
-                let Some(block) = palette.block(cells[cell[1] as usize * BLOCK_CHUNK as usize + cell[0] as usize], paints, images) else { return };
-                let tex = match block.picture.filter(|_| !mean) {
+                let value = cells[cell[1] as usize * BLOCK_CHUNK as usize + cell[0] as usize];
+                // Where in the block's picture the pixel falls: a texel of its frame, or nowhere in mean colours. Its picture's place
+                // is the block's (the frame and the side), so with the value it names the texel.
+                let texel = |side: f32| [((at[0] - cell[0]) * side).floor().max(0.0).min(side - 1.0) as i64, ((at[1] - cell[1]) * side).floor().max(0.0).min(side - 1.0) as i64];
+                if let Some((held, held_side, place, src)) = last
+                    && held == value
+                    && (place[0] < 0 || texel(held_side) == place)
+                {
+                    target.blend(y as usize * width + x as usize, mask, src, false);
+                    return;
+                }
+                let Some(block) = palette.block(value, paints, images) else { return };
+                let (tex, place) = match block.picture.filter(|_| !mean) {
                     Some(picture) => {
-                        let t = [((at[0] - cell[0]) * block.side).floor().max(0.0).min(block.side - 1.0), ((at[1] - cell[1]) * block.side).floor().max(0.0).min(block.side - 1.0)];
-                        picture.texel(block.origin[0] + t[0] as i64, block.origin[1] + t[1] as i64)
+                        let t = texel(block.side);
+                        (picture.texel(block.origin[0] + t[0], block.origin[1] + t[1]), t)
                     }
-                    None => block.mean,
+                    None => (block.mean, [-1, -1]),
                 };
                 let tex = [tex[0] * block.tint[0], tex[1] * block.tint[1], tex[2] * block.tint[2], tex[3]];
                 let src = if tint { scale([base[0] * tex[3], base[1] * tex[3], base[2] * tex[3], tex[3]], base[3]) } else { scale([tex[0] * base[0], tex[1] * base[1], tex[2] * base[2], tex[3]], base[3]) };
+                last = Some((value, block.side, place, src));
                 target.blend(y as usize * width + x as usize, mask, src, false);
             });
         }

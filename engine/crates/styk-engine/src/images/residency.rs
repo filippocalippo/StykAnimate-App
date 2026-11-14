@@ -38,8 +38,9 @@ impl PlaceIndex {
     }
 }
 
-/// The pictures (indices into the document's images) `list` draws, in ascending order: its images and backgrounds, not
-/// the drawing cels' tiles (their pages stay resident).
+/// The pictures (indices into the document's images) `list` draws, in ascending order: its images and backgrounds, the
+/// pictures of the blocks its chunks hold (`DrawList::block_pictures`), not the drawing cels' tiles (their pages stay
+/// resident).
 pub fn pictures_of(list: &DrawList, index: &PlaceIndex) -> Vec<u32> {
     let mut pictures: Vec<u32> = Vec::new();
     let mut last = u32::MAX;
@@ -55,6 +56,13 @@ pub fn pictures_of(list: &DrawList, index: &PlaceIndex) -> Vec<u32> {
             pictures.push(picture);
         }
         last = picture;
+    }
+    for (page, x, y) in super::block_places(list) {
+        if let Some(&picture) = index.pictures.get(&super::place(page, x, y))
+            && !pictures.contains(&picture)
+        {
+            pictures.push(picture);
+        }
     }
     pictures.sort_unstable();
     pictures
@@ -432,6 +440,40 @@ mod tests {
         // A face (styk-draw `F_FACE`) names its whole picture in `c`, as any image does: that picture is drawn.
         let faces = DrawList { prims: vec![prim(K_IMAGE | styk_draw::F_FACE, 0), prim(K_IMAGE | styk_draw::F_FACE | styk_draw::F_TINT, 0), prim(K_IMAGE, 1)], ..Default::default() };
         assert_eq!(pictures_of(&faces, &index), vec![0, 1]);
+    }
+
+    /// A list of one chunk of blocks whose cells hold blocks 1 and 3 of a palette of three: block 1 shows the picture at
+    /// `entries[0]`, block 2 (in no cell) `entries[1]`, block 3 has no picture.
+    fn blocks_list(assets: &Assets) -> DrawList {
+        use styk_draw::{BlockRow, Blocks};
+        let row = |entry: Option<usize>| {
+            let place = entry.map(|e| &assets.atlas[e]);
+            BlockRow { page: place.map_or(u32::MAX, |p| p.layer), x: place.map_or(0, |p| p.x), y: place.map_or(0, |p| p.y), side: 16, mean: [0.5; 4], tint: [1.0; 3], frame: 0 }
+        };
+        let paints: Vec<[f32; 4]> = [row(Some(0)), row(Some(1)), row(None)].iter().flat_map(BlockRow::rows).collect();
+        let mut cells = [0u16; styk_draw::BLOCK_CELLS];
+        cells[0] = 1;
+        cells[77] = 3;
+        let fields = Blocks { o: [0.0; 2], u: [1024.0, 0.0], v: [0.0, 1024.0], at: [0.0; 2], chunk: 0, palette: 0, count: 3, mean_below: 2.0 };
+        DrawList { prims: vec![fields.record(0, u32::MAX, 0)], paints, blocks: vec![std::sync::Arc::new(cells).into()], ..Default::default() }
+    }
+
+    #[test]
+    fn the_pictures_a_list_draws_include_the_blocks_its_chunks_hold() {
+        use styk_eval::assets::AtlasEntry;
+        let mut assets = Assets::default();
+        for (layer, x) in [(6, 1), (7, 1)] {
+            assets.atlas.push(AtlasEntry { layer, x, y: 1, w: 16, h: 64, source_w: 16, source_h: 64, valid: true });
+        }
+        let index = PlaceIndex::new(&assets);
+        let list = blocks_list(&assets);
+        assert_eq!(pictures_of(&list, &index), vec![0], "block 1's picture; block 2 is in no cell and block 3 has none");
+        // Residency keeps the page of a block's picture: a frame of blocks asks for it like any picture.
+        let mut uploaded = super::super::Uploaded::default();
+        assert!(uploaded.lacks(&list), "block 1's picture is not in the atlas yet");
+        let decoded = DecodedImage { index: 0, drawing: false, soft: false, width: 16, height: 64, rgba: Vec::new(), placement: 0 };
+        assert!(uploaded.record(&assets, &decoded));
+        assert!(!uploaded.lacks(&list), "once it is, nothing is missing: a block without a picture draws its mean colour and is not waited for");
     }
 
     #[test]

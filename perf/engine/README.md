@@ -35,6 +35,7 @@ rate here as what each worker adds, and a time as what one thread spends.
 | `save` | files | `save_project` through `makeProjectFile`: the `.styk` file with its phases (lift, check, sections, assemble) and its size. |
 | `export` | files | `export_document` as the Pivot export asks (`output: 'codec'`): the document as opened (its keyframes kept), and a copy edited once, which bakes every tick into a stored frame, per baked frame. |
 | `raster` | CPU rasterizer | `ExportRenderer.create_cpu`: a frame prepared, drawn tile by tile and read out, at 1280×720 and 1920×1080. |
+| `blocks` | block layers | On a workload with block layers (`blocks-world`; nothing elsewhere): a frame at a key of the ground layer and one inside its hold (`frame_info`, with its chunk records), `blockAt` and `blockChanges` as the interface reads them. |
 
 Every benchmark also reports `memory.peak`: the most engine memory a round added above what the engine held when it
 began (`EngineHandle.memory()`, `reset_memory_peak()`). Each workload reports what the engine holds for it once open.

@@ -25,7 +25,9 @@ the JavaScript keeps only what a document stores (the validation of its records,
   turns a scene into a draw list ([rendering.md](rendering.md)): translucent
   figures and outlines become isolation groups; onion ghosts are tinted,
   faded groups placed in `composeSceneGroups` order (`onion.rs`); session
-  state (hidden figures, drag offsets, the canvas colour) comes in `Overrides`.
+  state (hidden figures, drag offsets, the canvas colour, a gesture's draft of a block world) comes in `Overrides`, with the
+  frame's tick, which animated blocks advance by (a scene does not carry its tick; [blocks.md](blocks.md#drawn)). A block
+  layer's carrier is drawn as its world's chunks.
 
 ## Order of evaluation
 

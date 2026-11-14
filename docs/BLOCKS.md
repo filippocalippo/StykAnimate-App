@@ -95,7 +95,7 @@ is inserted, and Join works as for any figure. The interface figures (hotbar, he
 ## Block layers
 
 A block layer holds a grid of cells, each empty or one block. It can be far larger than the stage. What a document
-stores, its limits, the structure commands and the editing of its cells below are built; drawing and the interface are
+stores, its limits, the structure commands, the editing of its cells, drawing and the reads below are built; the interface is
 planned.
 
 **Stored.** The layer: `_styk.layers.byId[id].blocks = {version: 1, cell, origin: {x, y}, shade: {darken, tint}}`
@@ -114,14 +114,20 @@ store's copy-on-write, and written to a file once.
 a document; `cell` a whole number of scene units from 4 to 128; the origin whole scene units within ±8,388,608, so
 every cell corner is exact in single precision. Opening refuses what breaks one, with a message saying which.
 
-**Drawn.** One `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and edges and its
-place in chunks, so chunks meet exactly under any transform. The GPU keeps the chunks' cells in an integer texture
+**Drawn.** In the stage, playback, onion skins, thumbnails, the camera monitor and every export, a key's world is drawn in
+its carrier's place among the layers: one `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and
+edges and its place in chunks, so chunks meet exactly under any transform (a movieclip around the layer turns and scales
+it, the layer's parallax and the camera move it). The GPU keeps the chunks' cells in an integer texture
 across frames, within a budget of as many chunks as a document may hold, and looks each pixel's cell up, then the
 block's picture in the sprite atlas, at the nearest texel: exact at any zoom, without seams inside a chunk or between
 chunks. A cell smaller than two device pixels is drawn in its block's mean colour, and so is a block whose picture is
 not loaded yet. Animated blocks advance with the scene's time, by the palette's rows alone. The layer's darken and
-tint multiply the result. The CPU rasterizer does the same arithmetic. (The record and both renderers are built,
-[engine/rendering.md](engine/rendering.md#blocks); the encoding is not yet.)
+tint multiply the result. The CPU rasterizer does the same arithmetic. A frame names the pictures its blocks show, so a
+document whose pictures load on demand keeps their pages. A world is drawn from the document's own chunks, never a copy,
+each chunk once a frame however many keys and onion skins show it, so a chunk that did not change is never uploaded again
+([engine/blocks.md](engine/blocks.md#drawn), [engine/rendering.md](engine/rendering.md#blocks)). A click on artwork never
+picks a block layer's carrier; measured for alignment or a camera fitted to a selection, it is its world's filled cells. An
+SVG of a frame with blocks is one picture of the frame; a Pivot file cannot keep block layers, and the export says so.
 
 **Edited.** Built: `createBlockLayer` (with its first key showing an empty world), `setBlockLayer`,
 `addBlockDefinitions` and `replaceBlockPictures` (by id), a blank or copied key through the timeline's own key
@@ -129,14 +135,15 @@ commands, and `deleteLayer` taking the layer's worlds, each one history step; a 
 that do not hold, and for now effects on its blocks. Also built, each one history step with undo and redo
 ([engine/blocks.md](engine/blocks.md#editing)): a paint gesture for Place, Break and Box (`beginBlockPaint`,
 `updateBlockPaint`, `commitBlockPaint`, `cancelBlockPaint`) and a move gesture for a selected rectangle that moves, copies
-and flips it (`beginBlockMove` and the rest) keep a draft in the session for the stage to draw, and nothing is stored,
-published or patched until they end; `fillBlocks` (the joined cells of one value, or air only, up to 65,536 cells),
-`clearBlocks` (a rectangle or the whole key), `replaceBlocks` (one block by another in a key or the whole layer) and
-`importBlockWorld` for a world built on a worker, which crosses as bytes with its own palette. A block the palette lacks is
+and flips it (`beginBlockMove` and the rest) keep a draft in the session that the stage draws in place of the stored world,
+and nothing is stored, published or patched until they end; `fillBlocks` (the joined cells of one value, or air only, up to
+65,536 cells), `clearBlocks` (a rectangle or the whole key), `replaceBlocks` (one block by another in a key or the whole layer)
+and `importBlockWorld` for a world built on a worker, which crosses as bytes with its own palette. A block the palette lacks is
 added by the edit that places it, in the same step. With Auto key on, an edit away from a key makes a key at the
 playhead whose world starts as a share of the one on show; off, it edits the state on show for its whole hold. Either way
 an edit carries forward into later keys wherever they still held the cell's old value; a blank key is an empty world.
-Planned: the stage drawing the draft (it comes with the encoding), and `blockAt`, which answers what is at a point.
+`blockAt` answers the cell, block and square under a point, and `blockChanges` the cells that appear or vanish at a key
+([engine/blocks.md](engine/blocks.md#queries)).
 
 **In the interface** (Planned). A block layer is made wherever a drawing layer is. While one is selected in Draw, the
 rail shows Place (B), Break (E), Fill (G), Box (U), Select (L), Pick (I) and Pan (H), and the stage header the current
@@ -248,3 +255,26 @@ A scene of 200 box characters of twelve parts: evaluation and geometry within 2 
 of a million cells: a paint step within 0.3 ms, a commit within 5 ms with a patch under 2 KB, a 10,000-cell
 fill or its undo within 100 ms, at most 1 ms added to a seek, 8 MB of memory and about a byte a cell on disk.
 The `blocks` workload and scenarios of `npm run perf` ([PERFORMANCE.md](PERFORMANCE.md)) measure them.
+
+**Drawing a world, measured** (`blocks-world`: the busy scene before a 2,000 by 256 world of 85 chunks a key, twenty keys,
+a darkened parallax wall; `npm run perf -- run --workload blocks-world`, 2026-11-14, two passes each, RTX 4070 SUPER and
+software rendering (SwiftShader) on a machine other builds were loading):
+
+| | Graphics card | No graphics card |
+| --- | ---: | ---: |
+| Play: frames delivered | 99.8% | 100% |
+| Pan over the whole world zoomed out (every chunk on show, mean colours): frame as seen | 7.6 ms | 7.2 ms, picture 21 ms |
+| Paint a stroke, a step a frame from the session's draft: frame as seen | 7.3 ms | 7.9 ms |
+| A paint step through the interface (median, slowest) | 0.54, 1.9 ms | 0.48, 1.9 ms |
+| Publications while the stroke is drawn | 0 | 0 |
+| The commit, carried into nineteen later keys | 10 ms | 10 ms |
+| Open the workload's JSON (15.7 MB, every key's chunks written out), save as `.styk` | 1.0 s, 0.24 s | 1.0 s, 0.64 s |
+
+A paint step is drawn in the next frame on both: the frame stays within one display period and nothing is published
+until the commit. The step as the interface makes it is 0.5 ms, above the 0.3 ms planned for the session's step alone (which
+[engine/blocks.md](engine/blocks.md#editing) measures inside the session); the commit, which carries the stroke into every later
+key, takes about twice the 5 ms planned. Without a graphics card a frame covered in blocks costs what one picture covering it
+costs (0.98 to 1.17 times, [engine/rendering.md](engine/rendering.md#blocks)): the planned 1, 5 and 25 ms for 1,000, 20,000 and
+200,000 visible cells on the processor cannot be held, because they are below what any picture over those pixels costs there;
+what holds is "no more than a picture over the same pixels", and on the stage's processor path (a third of the pixels) a pan
+over the whole world showed its picture within 21 ms.

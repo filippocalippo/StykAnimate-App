@@ -7,12 +7,17 @@
 //! copies that share a chunk share its typed form too. A key names its world through a carrier figure
 //! (`_styk.blocks.world`, [`crate::doc::Figure::block_world`]), as a drawing layer's key names its cel.
 //!
-//! Nothing here is drawn yet: the draw list knows no block record, and a carrier draws its one transparent pixel.
+//! The encoder draws a carrier as its world's chunks (`drawlist::blocks`); the queries that map a scene point to a cell are
+//! `styk_edit`'s (`blockAt`, `blockChanges`).
 
 use std::sync::Arc;
 
-use styk_blocks::{Grid, World};
+use styk_blocks::{Cell, Grid};
 use styk_doc::Value;
+
+/// The grid of cells a world holds (`styk_blocks::World`), for crates that hand worlds to the encoder without depending on the
+/// grid's crate (`drawlist::Overrides::block_worlds`).
+pub use styk_blocks::World;
 
 /// Game ticks a second: a block picture's frame time counts them.
 pub const GAME_TICKS_PER_SECOND: f64 = 20.0;
@@ -125,4 +130,95 @@ pub fn definition(entry: &Value, image: Option<u32>) -> Option<BlockDef> {
         .map(|m| [m[0] as u8, m[1] as u8, m[2] as u8, m[3] as u8])
         .unwrap_or([0, 0, 0, 0]);
     Some(BlockDef { id, name, image, frames, frametime, order, tint: hex_colour(entry.get("tint")), mean })
+}
+
+/// Where a carrier puts its world: the point of the scene that layer space's origin lands on, and layer space's unit along x
+/// and along y there. A carrier rests at the origin with its one segment along x, so outside movieclips this is the identity
+/// and a world's corners are its grid's own, exactly; inside one, the movieclip's turn, scale and mirroring come with the
+/// carrier's item. Drags and parallax move the carrier's object as a whole and are not part of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub origin: [f64; 2],
+    pub x: [f64; 2],
+    pub y: [f64; 2],
+}
+
+impl Placement {
+    /// The placement of the carrier item `it` of `figure` (its one picture segment), or `None` for a segment of no length.
+    pub fn of(figure: &crate::doc::Figure, it: &crate::geometry::Item) -> Option<Placement> {
+        let rest = figure.segments.get(it.index as usize).map_or(1.0, |s| s.length);
+        if !(rest.is_finite() && rest != 0.0) {
+            return None;
+        }
+        let x = [(it.end[0] - it.start[0]) / rest, (it.end[1] - it.start[1]) / rest];
+        let flip = if it.image_text_flags { -1.0 } else { 1.0 };
+        let y = [-x[1] * flip, x[0] * flip];
+        let placed = Placement { origin: it.start, x, y };
+        placed.origin.iter().chain(&placed.x).all(|v| v.is_finite()).then_some(placed)
+    }
+
+    /// The identity: layer space is the scene's.
+    pub const IDENTITY: Placement = Placement { origin: [0.0, 0.0], x: [1.0, 0.0], y: [0.0, 1.0] };
+
+    /// A point of layer space in the scene.
+    pub fn point(&self, p: [f64; 2]) -> [f64; 2] {
+        [self.origin[0] + p[0] * self.x[0] + p[1] * self.y[0], self.origin[1] + p[0] * self.x[1] + p[1] * self.y[1]]
+    }
+
+    /// A point of the scene in layer space, or `None` where the placement squeezes the plane flat.
+    pub fn inverse(&self, p: [f64; 2]) -> Option<[f64; 2]> {
+        let det = self.x[0] * self.y[1] - self.x[1] * self.y[0];
+        if det == 0.0 || !det.is_finite() {
+            return None;
+        }
+        let (dx, dy) = (p[0] - self.origin[0], p[1] - self.origin[1]);
+        Some([(dx * self.y[1] - dy * self.y[0]) / det, (self.x[0] * dy - self.x[1] * dx) / det])
+    }
+
+    /// The scene rectangle `[x0, y0, x1, y1]` that holds a rectangle of layer space.
+    pub fn bounds(&self, r: styk_blocks::Rect) -> [f64; 4] {
+        let corners = [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]].map(|c| self.point(c));
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for c in corners {
+            for axis in 0..2 {
+                lo[axis] = lo[axis].min(c[axis]);
+                hi[axis] = hi[axis].max(c[axis]);
+            }
+        }
+        [lo[0], lo[1], hi[0], hi[1]]
+    }
+}
+
+/// The document among `root` and its movieclips' documents that holds `figure` (by identity).
+pub fn document_of<'d>(root: &'d crate::doc::Document, figure: &Arc<crate::doc::Figure>) -> Option<&'d crate::doc::Document> {
+    let mut stack = vec![root];
+    while let Some(at) = stack.pop() {
+        if at.figures.iter().any(|f| Arc::ptr_eq(f, figure)) {
+            return Some(at);
+        }
+        stack.extend(at.figures.iter().filter_map(|f| f.movieclip.as_ref()).map(|clip| &*clip.document));
+    }
+    None
+}
+
+/// The world a carrier item shows, with the document that holds it and its layer's settings: a carrier outside movieclips is
+/// `root`'s, one inside is the movieclip document's that holds its figure.
+pub fn carrier_world<'d>(root: &'d crate::doc::Document, figure: &Arc<crate::doc::Figure>, it: &crate::geometry::Item) -> Option<(&'d crate::doc::Document, &'d BlockWorld, &'d BlockLayer)> {
+    let id = figure.block_world.as_deref()?;
+    let doc = if it.chain == crate::geometry::NO_CHAIN { root } else { document_of(root, figure)? };
+    let world = doc.block_worlds.get(id)?;
+    let layer = doc.layers.as_deref()?.block_layer(&world.layer)?;
+    Some((doc, world, layer))
+}
+
+/// The scene rectangle `[x0, y0, x1, y1]` the cells a carrier's world holds cover (its filled cells' bounds, placed), or `None`
+/// for an empty world or one that is not there: what measuring the carrier's artwork reads (alignment, a camera fitted to a
+/// selection) in place of its transparent pixel.
+pub fn carrier_bounds(root: &crate::doc::Document, figure: &Arc<crate::doc::Figure>, it: &crate::geometry::Item) -> Option<[f64; 4]> {
+    let (_, world, layer) = carrier_world(root, figure, it)?;
+    let cells = world.world.bounds()?;
+    let grid = layer.grid();
+    let (a, b) = (grid.cell_rect(Cell::new(cells.x0, cells.y0)), grid.cell_rect(Cell::new(cells.x1, cells.y1)));
+    let rect = styk_blocks::Rect { x: a.x, y: a.y, w: b.x + b.w - a.x, h: b.y + b.h - a.y };
+    Some(Placement::of(figure, it)?.bounds(rect))
 }

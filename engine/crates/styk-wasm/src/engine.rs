@@ -139,7 +139,9 @@ impl EngineHandle {
     /// For tests and tools: the interface never needs a frame's contents.
     pub fn frame_info(&self, tick: u32) -> Option<String> {
         let frame = self.engine.frame_now(tick)?;
-        Some(format!("{{\"prims\":{},\"groups\":{},\"passes\":{},\"ms\":{:.3}}}", frame.list.prims.len(), frame.list.groups.len() - 1, frame.list.passes.len(), frame.ms))
+        // `blocks`: the chunk records of block layers, `chunks` the chunks they name (each once).
+        let blocks = frame.list.prims.iter().filter(|p| p.kind & 255 == styk_draw::K_BLOCKS).count();
+        Some(format!("{{\"prims\":{},\"groups\":{},\"passes\":{},\"blocks\":{},\"chunks\":{},\"ms\":{:.3}}}", frame.list.prims.len(), frame.list.groups.len() - 1, frame.list.passes.len(), blocks, frame.list.blocks.len(), frame.ms))
     }
 
     /// A per-object description of an evaluated tick, for comparing engine builds.

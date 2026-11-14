@@ -9,6 +9,11 @@
 export const VIEW_CALLS = Object.freeze(new Set(['select', 'selectMany', 'selectPolygon', 'toggleSegment', 'selectBranch', 'selectConnected', 'selectMarquee',
   'selectSameDefinition', 'invertSelection', 'seek', 'setActiveLayer', 'selectSheetLayer', 'selectFrame', 'keepSelectionOnSeek']));
 
+/** Reads the session answers about the document beyond the frame on show, which the interface makes through `editor._shown`
+ * (engine-shown.mjs): they change nothing. Block layers' reads (`styk-edit/src/blocks/queries.rs`, docs/engine/blocks.md "Queries"):
+ * `blockAt` (the cell under a scene point and its square) and `blockChanges` (the cells that appear or vanish at a key). */
+export const SESSION_QUERIES = Object.freeze(['blockAt', 'blockChanges']);
+
 /** The commands of the session that edit the document, its history or the gesture in progress. The calls that only move the view
  * (`select`, `seek`, …) and the reads stay the editor's (`VIEW_CALLS` in the owner). `movieclipBatch`, `bakeMovieclip`
  * (the session's `bakeMovieclipBegin`, `bakeMovieclipSample` and `bakeMovieclipPublish`, with the thread given back between them) and

@@ -410,7 +410,8 @@ SwiftShader is slowed too, the processor stage gains more than this says.
 ## Blocks
 
 A block layer ([BLOCKS.md](../BLOCKS.md), [blocks.md](blocks.md)) is drawn as one `K_BLOCKS` record a chunk of 64 by 64
-cells that is not empty. What a record names (styk-draw `K_BLOCKS`, `Blocks`):
+cells that is not empty, in its carrier's place (the encoder, `styk-eval/src/drawlist/blocks.rs`: [blocks.md](blocks.md#drawn)).
+What a record names (styk-draw `K_BLOCKS`, `Blocks`):
 
 - **Where.** The world's corner `o`, its edges of one chunk `u` (along a row of cells) and `v` (down a column), any
   parallelogram (a layer's or a movieclip's transform), and the chunk's place in chunks `(cx, cy)`. A corner `(s, t)` is
@@ -458,8 +459,12 @@ tiles' filters each pixel of a chunk would otherwise run.
 **On the CPU** (`styk-raster/src/blocks.rs`). The same arithmetic per pixel: each of the chunk's two triangles covers
 its samples by the rasterization rules and shades each pixel at its centre with the place it interpolates from its
 corners snapped to a 256th of a pixel, as a card does; a palette's pictures are looked up once a frame (a band), not once
-a pixel. `Images::places` (what a frame must hold) names the pictures of the blocks the list's chunks hold
-(`DrawList::block_pictures`).
+a pixel, and a run of pixels on one texel of one block (about three a texel at 45 pixels a cell), or on one block drawn in
+its mean colour, takes the colour worked out for the pixel before it. `Images::places` (what a frame must hold) names the
+pictures of the blocks the list's chunks hold (`DrawList::block_pictures`), and so do residency, the stage's check that a
+frame's pictures are in (`Uploaded::lacks`) and the table of what each tick draws (`styk_engine::pictures_of`): a block
+whose picture is on a page that has left draws its mean colour until the page is back, and a frame waits for it as for any
+picture. An SVG of a frame with blocks is one picture of the frame (`styk_export::svg`), drawn by the CPU.
 
 **What a chunk costs.** In the list: its 64-byte record and a 16-byte handle in `DrawList::blocks`; 48 bytes a block of
 the palette, shared by every chunk of the world. On the GPU: 8 KiB of the cell texture while it is kept, uploaded once.
@@ -482,7 +487,11 @@ planned with (negligible, 0.5 and 1 ms). On the processor it costs what any prim
 to 1.3 times one picture over it: the cost is the pixels and their four samples, not the cells), above those targets
 (about 1 and 5 ms, and at most 25 ms on four workers, at 1,920 by 1,080); the processor stage draws the canvas's device
 pixels, about a third of these at 1,160 by 540. In the test profile (`opt-level` 1) the same rows took 160 to 190 ms
-whole.
+whole. What is the blocks' own on top of that floor is a cell, palette and texel lookup a pixel; reusing a run's colour
+(above) saves the lookups of most pixels, and measured again in the test profile on the same loaded machine (2026-11-14,
+two runs each, other builds running) a frame of blocks stayed within 0.98 to 1.17 times one picture over the frame before
+and after it, inside the runs' own spread: the floor is the frame's pixels and their samples, which a picture pays as well.
+The targets are restated in [BLOCKS.md](../BLOCKS.md#measured-against) as that ratio.
 
 `tests/blocks.rs` (styk-render: a chunk uploaded once, only by frames that draw it, rows not cells for an animated block,
 room made from the least recently drawn, released with another document or on request), `tests/shading.rs` (chunks in
@@ -813,7 +822,8 @@ on the interface thread, so that time was the frame's: a cel painted over the ca
 The stage's renderer keeps each frame (`Renderer::set_keep_frames`: the frame pass stores its multisampled picture instead of discarding it
 after the resolve), and the stage says where the next edit frame differs from it (`Renderer::redraw_within`): around the drawing tiles whose
 slot or parent's slot was written since the frame on show and the primitives the list differs in, before and after (`styk_engine::LiveWrites`,
-filled by `Stage::flush_live`; `None`, the whole frame, when a changed primitive is anything but a drawing tile of the root). The renderer
+filled by `Stage::flush_live`; `None`, the whole frame, when a changed primitive is anything but a drawing tile of the root; a chunk of
+blocks counts as changed when the chunk or palette rows behind it did, though its record's bytes did not: [blocks.md](blocks.md#drawn)). The renderer
 draws that part alone where it can: over a frame it kept, of the same view, size, sample count, orientation, painter, shading and background,
 with no picture uploaded or table replaced since (each of those forgets the kept frame), for a list with no isolation groups, effects, faces,
 added light or glyphs, cleared to transparency. Then the frame pass loads the kept samples, draws a triangle over the target that writes

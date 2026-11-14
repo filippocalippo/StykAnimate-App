@@ -10,6 +10,7 @@
 //! one nesting depth into an atlas in a single pass, then composites each with
 //! a `COMPOSITE` record at its place in the parent's painter order.
 
+mod blocks;
 mod generators;
 mod retained;
 mod cull;
@@ -30,7 +31,7 @@ use crate::vfx::{Effect, FrameVfx, ObjectVfx};
 
 pub use styk_draw::{
     argb8, CameraPose, EffectLayer, Effects, GlyphInstance, GlyphMask, LayerKind, F_FACE, F_GLYPH_VECTOR, K_GLYPH, NO_LAYER, rgba8, sample_paint, window_depth, DrawList, Group, Pass, Prim, SharedDrawList, F_CLOSED, F_DEPTH, F_DRAWING, F_RING_FILL, F_SMOOTH, F_TINT, K_ARC, K_BG_IMAGE, K_BOX, K_CAPSULE,
-    K_COMPOSITE, K_DEPTH_RESET, K_DISC, K_FILL_VIEW, K_IMAGE, K_POLYLINE, K_RING, K_TRI, NO_PAINT, P_ANGULAR, P_DIAMOND, P_LINEAR, P_RADIAL, P_RADIAL_RING, K_PARTICLE, K_BEAM, F_ADD,
+    K_BLOCKS, K_COMPOSITE, K_DEPTH_RESET, K_DISC, K_FILL_VIEW, K_IMAGE, K_POLYLINE, K_RING, K_TRI, NO_PAINT, P_ANGULAR, P_DIAMOND, P_LINEAR, P_RADIAL, P_RADIAL_RING, K_PARTICLE, K_BEAM, F_ADD,
 };
 
 /// The quads a live drawing cel's block holds for `quads` of its own ([`Out::reserve_live_room`]): at least 64, doubling.
@@ -59,12 +60,14 @@ struct Out {
     /// Lone glyphs drawn from masks; `K_GLYPH` and `F_GLYPH_VECTOR` records hold local
     /// indices, fixed up when merged.
     glyphs: Vec<GlyphInstance>,
+    /// What `K_BLOCKS` records name, local to this list ([`blocks::BlockRef`]), mapped when merged.
+    block_refs: Vec<blocks::BlockRef>,
     bounds: [f32; 4],
 }
 
 impl Out {
     fn new() -> Out {
-        Out { prims: Vec::new(), paints: Vec::new(), points: Vec::new(), glyphs: Vec::new(), bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY] }
+        Out { prims: Vec::new(), paints: Vec::new(), points: Vec::new(), glyphs: Vec::new(), block_refs: Vec::new(), bounds: [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY] }
     }
     /// [`Out::new`] with room for `prims` primitives.
     fn with_room(prims: usize) -> Out {
@@ -183,6 +186,11 @@ struct Ctx<'a> {
     live: Option<LiveView<'a>>,
     /// An onion skin's colour: every primitive is drawn in it, flat.
     tint: Option<[u8; 3]>,
+    /// The worlds block layers' carriers draw ([`blocks`]).
+    blocks: &'a blocks::Source<'a>,
+    /// This is the frame being edited, which draws a gesture's draft in place of its stored world (`Overrides::block_worlds`); an
+    /// onion skin draws stored worlds.
+    drafts: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -322,6 +330,12 @@ impl<'a> Ctx<'a> {
             }
             ItemKind::Image => {
                 if outline > 0.0 {
+                    return;
+                }
+                // A block layer's carrier draws the world it names in place of its transparent pixel.
+                if fig.block_world.is_some()
+                    && blocks::carrier(self.blocks, out, &self.scene.figures[it.figure as usize], it, self.tint, self.drafts)
+                {
                     return;
                 }
                 let seg = &fig.segments[it.index as usize];
@@ -921,6 +935,12 @@ pub struct Overrides<'a> {
     pub generators: Option<&'a crate::vfx::generated::Batch>,
     /// Drawing cels the interface holds live: drawn in place of their published tiles.
     pub live: Option<LiveView<'a>>,
+    /// Worlds drawn in place of the stored ones, by world id: a block layer's carrier naming one draws the world given (a paint
+    /// gesture's draft, which the session holds until it commits). Empty: every carrier draws its stored world
+    /// (docs/engine/blocks.md, "What the session draws instead").
+    pub block_worlds: &'a [(&'a str, &'a styk_blocks::World)],
+    /// The frame's tick: what animated blocks advance by (`BlockDef::frame_at`). Onion skins draw their worlds at it too.
+    pub tick: f64,
 }
 
 impl Out {
@@ -937,7 +957,8 @@ impl Out {
                     p.b[0] += dx;
                     p.b[1] += dy;
                 }
-                K_ARC | K_DISC | K_RING | K_IMAGE => {
+                // A chunk of blocks: the world's corner (its edges and its place in chunks stay).
+                K_ARC | K_DISC | K_RING | K_IMAGE | K_BLOCKS => {
                     p.a[0] += dx;
                     p.a[1] += dy;
                 }
@@ -1223,8 +1244,9 @@ fn node_stack<'s>(fx: &'s ObjectVfx, fig: &Figure, it: &Item) -> Option<&'s [Arc
     fx.segments.iter().find(|(h, _)| *h == handle).map(|(_, stack)| &stack[..]).filter(|s| !s.is_empty())
 }
 
-fn encode_scene(assets: &Assets, live: Option<LiveView<'_>>, scene: &Scene, hidden: &[bool], translations: &[(u32, [f64; 2])], tint: Option<[u8; 3]>, bypass: bool, current_drawing: bool, memory: Option<&mut EncodeMemory>) -> Encoded {
-    encode_scene_span(assets, live, scene, hidden, translations, tint, bypass, current_drawing, memory, (0, scene.items.len()), has_text(scene))
+#[allow(clippy::too_many_arguments)]
+fn encode_scene(assets: &Assets, live: Option<LiveView<'_>>, blocks: &blocks::Source<'_>, scene: &Scene, hidden: &[bool], translations: &[(u32, [f64; 2])], tint: Option<[u8; 3]>, bypass: bool, current_drawing: bool, memory: Option<&mut EncodeMemory>) -> Encoded {
+    encode_scene_span(assets, live, blocks, scene, hidden, translations, tint, bypass, current_drawing, memory, (0, scene.items.len()), has_text(scene))
 }
 
 /// Whether any item of `scene` is text (its objects are then measured as they are encoded): what [`encode_composed_span`] is told.
@@ -1249,8 +1271,9 @@ fn runs_of_spans(scene: &Scene, span: (usize, usize)) -> Option<Vec<(usize, usiz
 /// [`encode_scene`] of the items in `span` alone: every item outside it must be of a hidden object, so the objects encoded are the ones
 /// the whole scene's encoding gives.
 #[allow(clippy::too_many_arguments)]
-fn encode_scene_span(assets: &Assets, live: Option<LiveView<'_>>, scene: &Scene, hidden: &[bool], translations: &[(u32, [f64; 2])], tint: Option<[u8; 3]>, bypass: bool, current_drawing: bool, memory: Option<&mut EncodeMemory>, span: (usize, usize), text: bool) -> Encoded {
-    let ctx = Ctx { scene, assets, live, tint };
+#[allow(clippy::too_many_arguments)]
+fn encode_scene_span(assets: &Assets, live: Option<LiveView<'_>>, blocks: &blocks::Source<'_>, scene: &Scene, hidden: &[bool], translations: &[(u32, [f64; 2])], tint: Option<[u8; 3]>, bypass: bool, current_drawing: bool, memory: Option<&mut EncodeMemory>, span: (usize, usize), text: bool) -> Encoded {
+    let ctx = Ctx { scene, assets, live, tint, blocks, drafts: current_drawing };
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut of_slot: std::collections::HashMap<u32, (usize, usize)> = std::collections::HashMap::new();
     // A scene that says where its objects lie is not read item by item to find them (a dense frame's items are tens of megabytes).
@@ -1394,6 +1417,10 @@ fn encode_scene_span(assets: &Assets, live: Option<LiveView<'_>>, scene: &Scene,
         let moved = moved.get(first.slot as usize).copied().flatten().is_some();
         let build = scene.built_in[first.slot as usize];
         if first.chain != crate::geometry::NO_CHAIN || moved || build == 0 || hidden.get(first.slot as usize).copied().unwrap_or(false) {
+            return None;
+        }
+        // A block layer's carrier draws a world, a draft or the palette's animation, none of which its build says: never kept.
+        if scene.figures[first.figure as usize].block_world.is_some() {
             return None;
         }
         // A cel the interface holds live is drawn from slots that change between frames: its object is never kept. The items of an
@@ -1805,7 +1832,12 @@ pub fn encode_composed_shared(doc: &Document, assets: &Assets, scene: &Scene, ov
         _ => assembled.into_list(),
     };
     let list = Arc::new(list);
-    let changes = memory.lists.last().filter(|(_, held)| held.same_shape(&layout)).map(|(last, held)| ListChanges { since: last.clone(), prims: layout.changed_since(held, &list.prims, &last.prims) });
+    let changes = memory.lists.last().filter(|(_, held)| held.same_shape(&layout)).map(|(last, held)| {
+        let mut prims = layout.changed_since(held, &list.prims, &last.prims);
+        // A chunk record that is byte for byte the one before can name another chunk or palette rows of another frame.
+        blocks::changed(&list, last, &mut prims);
+        ListChanges { since: last.clone(), prims }
+    });
     memory.lists.push((list.clone(), layout));
     (list, changes)
 }
@@ -1826,7 +1858,7 @@ struct Layout {
 struct Placed {
     group: u32,
     len: u32,
-    part: Option<(Arc<ObjectOut>, u32, (u32, u32), (u32, u32, u32))>,
+    part: Option<(Arc<ObjectOut>, u32, (u32, u32), Bases)>,
 }
 
 impl Placed {
@@ -1874,6 +1906,7 @@ struct Assembled {
     passes: Vec<Pass>,
     layers: Vec<EffectLayer>,
     glyphs: Vec<GlyphInstance>,
+    refs: blocks::Refs,
     composited_export: bool,
     background_prims: u32,
     materials: u32,
@@ -1896,7 +1929,7 @@ impl Assembled {
     fn into_list(self) -> DrawList {
         let mut prims = Vec::with_capacity(self.total);
         for (group, piece) in &self.pieces {
-            piece.extend(*group, &mut prims);
+            piece.extend(*group, &mut prims, &self.refs.map);
         }
         self.list(prims)
     }
@@ -1910,7 +1943,7 @@ impl Assembled {
             let kept = matches!((piece, &old.part), (Piece::Part { object, out, range, bases }, Some((held, held_out, held_range, held_bases)))
                 if old.group == *group && Arc::ptr_eq(object, held) && out == held_out && range == held_range && bases == held_bases);
             if !kept {
-                piece.write(*group, &mut prims[at..end]);
+                piece.write(*group, &mut prims[at..end], &self.refs.map);
             }
             at = end;
         }
@@ -1918,7 +1951,7 @@ impl Assembled {
     }
 
     fn list(self, prims: Vec<Prim>) -> DrawList {
-        DrawList { composited_export: self.composited_export, prims, paints: self.paints, points: self.points, groups: self.groups, passes: self.passes, background_prims: self.background_prims, layers: self.layers, materials: self.materials, glyphs: self.glyphs, blocks: Vec::new() }
+        DrawList { composited_export: self.composited_export, prims, paints: self.paints, points: self.points, groups: self.groups, passes: self.passes, background_prims: self.background_prims, layers: self.layers, materials: self.materials, glyphs: self.glyphs, blocks: self.refs.chunks }
     }
 }
 
@@ -1937,9 +1970,10 @@ pub fn encode_composed_span(doc: &Document, assets: &Assets, scene: &Scene, over
 #[allow(clippy::too_many_arguments)]
 fn assemble_composed(doc: &Document, assets: &Assets, scene: &Scene, overrides: &Overrides<'_>, ghosts: &[Ghost<'_>], order: Option<&[Layer]>, mut memory: Option<&mut EncodeMemory>, span: (usize, usize), text: bool) -> Assembled {
     let bypass = overrides.bypass_effects;
-    let current = encode_scene_span(assets, overrides.live, scene, overrides.hidden, overrides.translations, None, bypass, true, memory.as_deref_mut(), span, text);
+    let blocks = blocks::Source::new(doc, assets, overrides.block_worlds, overrides.tick);
+    let current = encode_scene_span(assets, overrides.live, &blocks, scene, overrides.hidden, overrides.translations, None, bypass, true, memory.as_deref_mut(), span, text);
     let camera_stack = if bypass { None } else { scene.vfx.as_ref().map(|v| &v.scene).filter(|s| !s.is_empty()) };
-    let ghost_scenes = encode_ghosts(assets, overrides.live, ghosts, bypass, memory);
+    let ghost_scenes = encode_ghosts(assets, overrides.live, &blocks, ghosts, bypass, memory);
     // Generated effects: each draw encoded once, placed in the frame and in the camera image.
     let batch = overrides.generators.filter(|_| !bypass);
     // The exportSVG predicate runs on visible source drawables, not on emitted
@@ -2043,7 +2077,7 @@ fn assemble_composed(doc: &Document, assets: &Assets, scene: &Scene, overrides: 
 
 /// The ghosts encoded, each as the last frame encoded it when it is the same scene under the same settings. A live cel is drawn in
 /// the ghosts too, so nothing is kept while there is one.
-fn encode_ghosts(assets: &Assets, live: Option<LiveView<'_>>, ghosts: &[Ghost<'_>], bypass: bool, mut memory: Option<&mut EncodeMemory>) -> Vec<Arc<Encoded>> {
+fn encode_ghosts(assets: &Assets, live: Option<LiveView<'_>>, blocks: &blocks::Source<'_>, ghosts: &[Ghost<'_>], bypass: bool, mut memory: Option<&mut EncodeMemory>) -> Vec<Arc<Encoded>> {
     let cacheable = live.is_none();
     let before = memory.as_deref_mut().filter(|_| cacheable).map(|memory| std::mem::take(&mut memory.ghosts)).unwrap_or_default();
     let mut now = Vec::with_capacity(ghosts.len());
@@ -2052,9 +2086,10 @@ fn encode_ghosts(assets: &Assets, live: Option<LiveView<'_>>, ghosts: &[Ghost<'_
         let kept = (cacheable && key.stamp != 0).then(|| before.iter().position(|(held, _)| *held == key)).flatten();
         let out = match kept {
             Some(at) => before[at].1.clone(),
-            None => Arc::new(encode_scene(assets, live, ghost.scene, ghost.hidden, &[], ghost.tint, bypass, false, None)),
+            None => Arc::new(encode_scene(assets, live, blocks, ghost.scene, ghost.hidden, &[], ghost.tint, bypass, false, None)),
         };
-        if cacheable && key.stamp != 0 {
+        // A ghost that draws a world is encoded every frame, as the frame's carriers are (`blocks`).
+        if cacheable && key.stamp != 0 && !out.objects.iter().flatten().any(|o| !o.items.block_refs.is_empty()) {
             now.push((key, out.clone()));
         }
         out
@@ -2085,11 +2120,15 @@ fn place_ghost(b: &mut Builder, open: &mut Option<(u32, usize)>, ghosts: &[Ghost
     place(b, source.scene, &scenes[ghost as usize], range, open.expect("opened above").1, source.hidden, None);
 }
 
+/// Where an `Out`'s tables were appended to the list's: its paints, polyline points and glyphs, and where its block references'
+/// list indices start in the list's map ([`blocks::Refs`]; 0 for an `Out` without any).
+type Bases = (u32, u32, u32, u32);
+
 /// What a group's primitives are made of until the list is put together ([`Builder::finish`]): primitives made for this list
 /// (backgrounds, composites, generated effects), or a part of an encoded object, as it was encoded, its tables at `bases`.
 enum Piece {
     Own(Vec<Prim>),
-    Part { object: Arc<ObjectOut>, out: u32, range: (u32, u32), bases: (u32, u32, u32) },
+    Part { object: Arc<ObjectOut>, out: u32, range: (u32, u32), bases: Bases },
 }
 
 impl Piece {
@@ -2100,16 +2139,16 @@ impl Piece {
         }
     }
 
-    /// Appends the piece's primitives, in group `group`, to `to`.
-    fn extend(&self, group: u32, to: &mut Vec<Prim>) {
+    /// Appends the piece's primitives, in group `group`, to `to` (`map`: where block references land, [`blocks::Refs::map`]).
+    fn extend(&self, group: u32, to: &mut Vec<Prim>, map: &[u32]) {
         match self {
             Piece::Own(prims) => to.extend(prims.iter().map(|p| Prim { group, ..*p })),
-            Piece::Part { object, out, range, bases } => to.extend(object_part(object, *out).prims[range.0 as usize..range.1 as usize].iter().map(|p| Prim { group, ..placed(p, *bases) })),
+            Piece::Part { object, out, range, bases } => to.extend(object_part(object, *out).prims[range.0 as usize..range.1 as usize].iter().map(|p| Prim { group, ..placed(p, *bases, map) })),
         }
     }
 
     /// Writes the piece's primitives, in group `group`, to `to` (as long as the piece).
-    fn write(&self, group: u32, to: &mut [Prim]) {
+    fn write(&self, group: u32, to: &mut [Prim], map: &[u32]) {
         match self {
             Piece::Own(prims) => {
                 for (to, p) in to.iter_mut().zip(prims) {
@@ -2118,7 +2157,7 @@ impl Piece {
             }
             Piece::Part { object, out, range, bases } => {
                 for (to, p) in to.iter_mut().zip(&object_part(object, *out).prims[range.0 as usize..range.1 as usize]) {
-                    *to = Prim { group, ..placed(p, *bases) };
+                    *to = Prim { group, ..placed(p, *bases, map) };
                 }
             }
         }
@@ -2134,10 +2173,13 @@ fn object_part(object: &ObjectOut, out: u32) -> &Out {
     }
 }
 
-/// A primitive of an `Out` whose tables were appended at `bases` (paints, polyline points, glyphs), pointing at them.
-fn placed(p: &Prim, (paint_base, point_base, glyph_base): (u32, u32, u32)) -> Prim {
+/// A primitive of an `Out` whose tables were appended at `bases` (paints, polyline points, glyphs, block references through
+/// `map`), pointing at them.
+fn placed(p: &Prim, (paint_base, point_base, glyph_base, block_base): Bases, map: &[u32]) -> Prim {
     let mut p = *p;
-    if p.paint != NO_PAINT {
+    if blocks::is_blocks(&p) {
+        blocks::placed(&mut p, map, block_base);
+    } else if p.paint != NO_PAINT {
         p.paint += paint_base;
     }
     if p.kind & 255 == K_POLYLINE {
@@ -2159,6 +2201,8 @@ struct Builder {
     points: Vec<[f32; 2]>,
     glyphs: Vec<GlyphInstance>,
     layers: Vec<EffectLayer>,
+    /// The list's chunks and where each object's block references land.
+    refs: blocks::Refs,
 }
 
 impl Builder {
@@ -2171,6 +2215,7 @@ impl Builder {
             points: Vec::new(),
             glyphs: Vec::new(),
             layers: Vec::new(),
+            refs: blocks::Refs::default(),
         }
     }
 
@@ -2243,13 +2288,14 @@ impl Builder {
         self.add_part(target, out, 0..out.prims.len(), bases);
     }
 
-    /// Appends the paint, polyline and glyph tables of `out`; returns where they start.
-    fn tables(&mut self, out: &Out) -> (u32, u32, u32) {
+    /// Appends the paint, polyline and glyph tables of `out` and maps its block references; returns where they start.
+    fn tables(&mut self, out: &Out) -> Bases {
         let base = (self.paints.len() as u32, self.points.len() as u32, self.glyphs.len() as u32);
         self.paints.extend_from_slice(&out.paints);
         self.points.extend_from_slice(&out.points);
         self.glyphs.extend_from_slice(&out.glyphs);
-        base
+        let refs = self.refs.table(&out.block_refs, &mut self.paints);
+        (base.0, base.1, base.2, refs)
     }
 
     /// A primitive made for this list, at the end of `target`'s.
@@ -2261,13 +2307,13 @@ impl Builder {
     }
 
     /// Adds primitives `range` of `out`, whose tables start at the given bases.
-    fn add_part(&mut self, target: usize, out: &Out, range: std::ops::Range<usize>, bases: (u32, u32, u32)) {
+    fn add_part(&mut self, target: usize, out: &Out, range: std::ops::Range<usize>, bases: Bases) {
         // A part of an object grows its group by the whole object's bounds, which cover it.
         if (!range.is_empty() || out.prims.is_empty()) && out.bounds[0] <= out.bounds[2] {
             self.grow(target, out.bounds);
         }
         for p in &out.prims[range] {
-            self.own(target, placed(p, bases));
+            self.own(target, placed(p, bases, &self.refs.map));
         }
     }
 
@@ -2278,7 +2324,7 @@ impl Builder {
     }
 
     /// [`Builder::add_part`] of part `out` of an encoded object.
-    fn add_object_part(&mut self, target: usize, object: &Arc<ObjectOut>, out: u32, range: std::ops::Range<usize>, bases: (u32, u32, u32)) {
+    fn add_object_part(&mut self, target: usize, object: &Arc<ObjectOut>, out: u32, range: std::ops::Range<usize>, bases: Bases) {
         let part = object_part(object, out);
         if (!range.is_empty() || part.prims.is_empty()) && part.bounds[0] <= part.bounds[2] {
             self.grow(target, part.bounds);
@@ -2360,7 +2406,7 @@ impl Builder {
             }
             passes.push(Pass { depth, start, end: total as u32 });
         }
-        Assembled { pieces, total, paints: self.paints, points: self.points, groups: self.groups, passes, layers: self.layers, glyphs: self.glyphs, composited_export: false, background_prims: 0, materials: 0 }
+        Assembled { pieces, total, paints: self.paints, points: self.points, groups: self.groups, passes, layers: self.layers, glyphs: self.glyphs, refs: self.refs, composited_export: false, background_prims: 0, materials: 0 }
     }
 }
 
@@ -2426,7 +2472,7 @@ mod tests {
                     if let Some(first) = hidden.first_mut() {
                         *first = ghosts_hidden;
                     }
-                    let encoded = encode_scene(&assets, None, &scene, &hidden, &[], None, false, true, None);
+                    let encoded = encode_scene(&assets, None, &blocks::Source::none(&assets), &scene, &hidden, &[], None, false, true, None);
                     let whole = (0, encoded.runs.len());
                     let plain = !encoded.fx && (0..encoded.runs.len()).all(|k| scene.items[encoded.runs[k].0].chain == crate::geometry::NO_CHAIN);
                     short += usize::from(plain);

@@ -20,7 +20,7 @@ fn outline_triangles(doc: styk_eval::doc::Document) -> usize {
     let assets = Assets::build(&doc);
     let prepared = styk_eval::prepare(doc);
     let scene = build(&prepared.doc, &prepared.evaluate(0.0));
-    let list = encode_composed(&prepared.doc, &assets, &scene, &Overrides { hidden: &[], translations: &[], background: None, bypass_effects: false, generators: None, live: None }, &[], None);
+    let list = encode_composed(&prepared.doc, &assets, &scene, &Overrides { hidden: &[], translations: &[], background: None, bypass_effects: false, generators: None, live: None, ..Default::default() }, &[], None);
     let red = rgba8([220, 30, 30], 1.0);
     list.prims.iter().filter(|p| p.kind & 255 == K_TRI && p.color == red).count()
 }
@@ -47,7 +47,7 @@ fn frame(edit: impl FnOnce(&mut styk_eval::doc::Document)) -> styk_eval::drawlis
     let assets = Assets::build(&doc);
     let prepared = styk_eval::prepare(doc);
     let scene = build(&prepared.doc, &prepared.evaluate(0.0));
-    encode_composed(&prepared.doc, &assets, &scene, &Overrides { hidden: &[], translations: &[], background: None, bypass_effects: false, generators: None, live: None }, &[], None)
+    encode_composed(&prepared.doc, &assets, &scene, &Overrides { hidden: &[], translations: &[], background: None, bypass_effects: false, generators: None, live: None, ..Default::default() }, &[], None)
 }
 
 /// The raster layer each glyph triangle of `list` is drawn on, outermost first.

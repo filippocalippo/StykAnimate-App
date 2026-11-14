@@ -132,6 +132,18 @@ fn what_pivot_cannot_keep_is_refused_and_a_cancelled_export_stops() {
     assert!(matches!(&stopped, EditError::Invalid(message) if message == CANCELLED), "{stopped:?}");
 }
 
+#[path = "../../../styk-eval/tests/support/blocks.rs"]
+mod blocks_doc;
+
+#[test]
+fn a_document_with_block_layers_is_refused_by_pivot_and_names_them() {
+    let tree = blocks_doc::tree();
+    for format in [Format::Piv, Format::Stk] {
+        let refused = export(&tree, &request(format)).unwrap_err();
+        assert!(matches!(&refused, EditError::Invalid(key) if key == "errors.documentExportWorker.pivotCannotKeepBlockLayers"), "{refused:?}");
+    }
+}
+
 #[test]
 fn a_figure_is_a_document_of_its_own_with_the_pose_it_shows() {
     let (document, _, _) = tape("channels-pose-sheet");

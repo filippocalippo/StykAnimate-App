@@ -370,7 +370,7 @@ fn encode_frame(p: &Prepared, assets: &styk_eval::assets::Assets, tick: f64, fra
     if let (Some(batch), Some(parallax), Some(layers)) = (batch.as_mut(), parallax, p.doc.layers.as_deref()) {
         batch.offset(|uid| Some(parallax.of_uid(layers, uid)));
     }
-    let overrides = styk_eval::drawlist::Overrides { translations: &translations, bypass_effects: no_effects, generators: batch.as_ref(), ..Default::default() };
+    let overrides = styk_eval::drawlist::Overrides { translations: &translations, bypass_effects: no_effects, generators: batch.as_ref(), tick, ..Default::default() };
     styk_eval::drawlist::encode_with(&p.doc, assets, scene, &overrides)
 }
 

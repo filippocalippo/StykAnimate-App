@@ -200,6 +200,12 @@ impl Editor {
         text(&answer)
     }
 
+    /// The session's answer to the read `kind` (a query: nothing changes), parsed; the refusal's text as an error.
+    fn read(&mut self, kind: &str, args: &str) -> Result<Value, String> {
+        let view = format!(r#"{{"tick":{},"frameIndex":0,"activeLayerId":"{}"}}"#, self.tick, self.active);
+        self.session.query(kind, args, &view).map(|answer| parse(&answer))
+    }
+
     fn opens(&self) {
         let prepared = prepare_for_editor(self.session.report().clone(), true).unwrap_or_else(|e| panic!("the document no longer opens: {e}"));
         assert_eq!(prepared.repairs, 0, "nothing needs mending");
@@ -420,4 +426,49 @@ fn a_drawing_layer_copies_its_cels_as_before() {
     editor.ok("drawingKey", &format!(r#"[["{ink}"],4,{{"blank":true}}]"#));
     assert_eq!(editor.report().get("figure_types").and_then(Value::array_len), Some(figures), "no cel is made for a blank drawing key");
     assert!(editor.worlds().len() == 2, "and no world");
+}
+
+// ------------------------------------------------------------------ the reads
+
+#[test]
+fn block_at_answers_the_cell_under_a_point_as_the_stage_draws_it() {
+    let mut editor = Editor::new();
+    let revision = text(editor.report());
+    let at = |editor: &mut Editor, x: f64, y: f64| editor.read("blockAt", &format!(r#"{{"layer":"{BLOCK_LAYER}","x":{x},"y":{y}}}"#)).unwrap();
+    // Cell (5, 5) of world 1 holds water: 16 units a cell from the layer's origin (-32, 8).
+    let water = at(&mut editor, 56.0, 96.0);
+    assert_eq!(text(&water), r#"{"cell":[5,5],"value":2,"id":"test:water","name":"Water","rect":[48,88,16,16],"world":"world-1","parallax":[0,0]}"#);
+    // A border belongs to the cell right of it and below it; an empty cell answers its square with no block.
+    assert_eq!(text(&at(&mut editor, 64.0, 104.0).get("cell").unwrap().clone()), "[6,6]");
+    let empty = at(&mut editor, 70.0, 96.0);
+    assert_eq!((empty.get("value").and_then(Value::as_f64), empty.get("id").cloned()), (Some(0.0), Some(Value::Null)));
+    // Negative cells: (-64, 128) holds grass.
+    assert_eq!(at(&mut editor, -32.0 - 64.0 * 16.0 + 1.0, 8.0 + 128.0 * 16.0 + 1.0).get("id").and_then(Value::as_str), Some("test:grass"));
+    // At the second key the layer shows world 2.
+    let second = editor.read("blockAt", &format!(r#"{{"layer":"{BLOCK_LAYER}","tick":{SECOND_KEY},"x":{},"y":{}}}"#, -32.0 + 64.0 * 16.0 + 1.0, 8.0 + 16.0 + 1.0)).unwrap();
+    assert_eq!((second.get("world").and_then(Value::as_str), second.get("id").and_then(Value::as_str)), (Some("world-2"), Some("test:stone")));
+    // The point is in the layer's own space whatever the camera does; through the camera the answer says how far the layer moves
+    // (at rest here: nowhere).
+    let camera = editor.read("blockAt", &format!(r#"{{"layer":"{BLOCK_LAYER}","x":56,"y":96,"camera":true}}"#)).unwrap();
+    assert_eq!(text(&camera), text(&water));
+    // Not a block layer, or no point: refused. Nothing changed.
+    let refused = editor.read("blockAt", &format!(r#"{{"layer":"{FIGURE_LAYER}","x":0,"y":0}}"#)).unwrap_err();
+    assert!(refused.contains("errors.blocks.chooseABlockLayer"), "{refused}");
+    assert!(editor.read("blockAt", &format!(r#"{{"layer":"{BLOCK_LAYER}","x":"left"}}"#)).is_err());
+    assert_eq!(text(editor.report()), revision, "a read changes nothing");
+}
+
+#[test]
+fn block_changes_lists_the_cells_that_appear_and_vanish_at_a_key() {
+    let mut editor = Editor::new();
+    let changes = |editor: &mut Editor, tick: u32| editor.read("blockChanges", &format!(r#"{{"layer":"{BLOCK_LAYER}","tick":{tick}}}"#)).unwrap();
+    // World 2 shares world 1's first chunk (skipped unread), adds a stone at (64, 1) and lacks the grass at (-64, 128).
+    let at_key = changes(&mut editor, SECOND_KEY);
+    assert_eq!(text(&at_key), r#"{"key":true,"world":"world-2","before":"world-1","total":2,"cells":[64,1,0,1,-64,128,3,0]}"#);
+    // Inside a hold nothing changes.
+    assert_eq!(text(&changes(&mut editor, 5)), r#"{"key":false,"world":"world-1","before":"world-1","total":0,"cells":[]}"#);
+    // At the first key every cell of its world appears.
+    let first = changes(&mut editor, 0);
+    assert_eq!(first.get("total").and_then(Value::as_f64), Some(WORLD_A.len() as f64));
+    assert!(first.get("cells").and_then(Value::numbers).unwrap().chunks(4).all(|c| c[2] == 0.0 && c[3] > 0.0), "all appear");
 }

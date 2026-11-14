@@ -93,6 +93,8 @@ impl AllocationObservation {
         self.buffer(&list.passes)?;
         self.buffer(&list.layers)?;
         self.buffer(&list.glyphs)?;
+        // The handles of the chunks blocks records draw; the cells are the document's, shared, and not counted.
+        self.buffer(&list.blocks)?;
         for (layer, value) in list.layers.iter().enumerate() {
             if !check() {
                 return Ok(false);
@@ -155,6 +157,9 @@ impl AllocationObservation {
     fn out(&mut self, out: &super::Out) -> Result<(), RetainedBytesError> {
         self.buffer(&out.prims)?; self.buffer(&out.paints)?; self.buffer(&out.points)?; self.buffer(&out.glyphs)?;
         for g in &out.glyphs { self.slice(&g.triangles)?; }
+        // Block references: chunk handles (cells shared with the document, not counted) and palette rows, shared by every object of a list.
+        self.buffer(&out.block_refs)?;
+        for r in &out.block_refs { if let super::blocks::BlockRef::Palette(rows) = r { self.slice(rows)?; } }
         Ok(())
     }
     fn fx(&mut self, fx: &super::Fx) -> Result<(), RetainedBytesError> {

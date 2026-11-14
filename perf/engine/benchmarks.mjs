@@ -420,8 +420,36 @@ export const raster = {
   },
 };
 
+/** The block layer the `blocks-world` workload's reads ask about (perf/workload-features.mjs). */
+const GROUND = 'layer-2';
+
+export const blocks = {
+  id: 'blocks', layer: 'block layers', title: 'Block layers: frames across a key, the cell under a point, the cells a key changes',
+  description: 'On a workload with block layers (`blocks-world`; nothing is measured on the others): a frame at a key of the ground layer and one inside its hold '
+    + '(`EngineHandle.frame_info`, with the chunk records in its list), the interface\'s read of the cell under a point (`blockAt`, as Pick and the hover outline ask) '
+    + 'and of the cells a key changes (`blockChanges`, the chunks the two keys share skipped unread).',
+  metrics: {key: ms('A frame at a key of the block layer'), hold: ms('A frame inside the hold'), at: ms('blockAt: the cell under a point'), changes: ms('blockChanges at a key'),
+    records: count('Chunk records in the frame'), changed: count('Cells the key changes')},
+  headline: ['key', 'hold', 'at', 'changes', 'records'],
+  // A new publication: none of the frames below is prepared.
+  prepare(context) { context.publish(); },
+  run(context) {
+    if (context.spec.feature !== 'blocks') return {};
+    const {handle} = context.engine, every = Math.max(1, Math.floor(context.measured.frames / context.spec.keys)), key = every * 3, shown = context.editor._shown;
+    const frame = tick => { const started = performance.now(), info = JSON.parse(handle.frame_info(tick)); return {ms: performance.now() - started, info}; };
+    const atKey = frame(key), inHold = frame(key + Math.floor(every / 2));
+    let started = performance.now();
+    const cell = shown.blockAt({layer: GROUND, tick: key, x: 960, y: 700});
+    const at = performance.now() - started;
+    if (!cell) throw new Error('blockAt found no world on the ground layer.');
+    started = performance.now();
+    const changes = shown.blockChanges({layer: GROUND, tick: key});
+    return {key: atKey.ms, hold: inHold.ms, at, changes: performance.now() - started, records: atKey.info.blocks, changed: changes.total};
+  },
+};
+
 /** Every benchmark, in the order a workload runs them. */
-export const BENCHMARKS = Object.freeze([open, session, frame, playback, reads, pose, move, moveMany, save, pivot, raster]);
+export const BENCHMARKS = Object.freeze([open, session, frame, playback, reads, pose, move, moveMany, save, pivot, raster, blocks]);
 
 /** What a scaling run measures at every size: how opening, a frame and an edit grow with the scene. */
 export const SCALING_BENCHMARKS = Object.freeze([open, frame, pose]);

@@ -19,6 +19,7 @@ mod gesture;
 mod landing;
 mod layer;
 mod palette;
+mod queries;
 mod worlds;
 
 use std::sync::Arc;
