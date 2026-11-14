@@ -177,6 +177,17 @@ pub struct History {
     pub redo: bool,
 }
 
+impl History {
+    /// What Undo and Redo can do on the project in front: nothing while its session is on its worker (`Busy`).
+    #[cfg(feature = "engine")]
+    pub fn of(documents: &Documents) -> History {
+        match documents.active() {
+            Some(document) => document.view().map_or(History { open: true, undo: false, redo: false }, |view| History { open: true, undo: view.history.undo > 0, redo: view.history.redo > 0 }),
+            None => History::default(),
+        }
+    }
+}
+
 /// What the interface tells the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -459,11 +470,7 @@ impl Shell {
             })
             .collect();
         let tabs = self.preview.clone().unwrap_or(tabs);
-        self.history = match documents.active() {
-            // A project on its worker (`Busy`) shows no history until its session is back.
-            Some(document) => document.view().map_or(History { open: true, undo: false, redo: false }, |view| History { open: true, undo: view.history.undo > 0, redo: view.history.redo > 0 }),
-            None => History::default(),
-        };
+        self.history = History::of(documents);
         self.layout_tabs(tabs);
     }
 

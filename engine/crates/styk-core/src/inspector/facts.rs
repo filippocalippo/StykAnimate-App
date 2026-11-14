@@ -50,6 +50,33 @@ pub(crate) fn degrees(radians: f64) -> f64 {
     radians * 180.0 / std::f64::consts::PI
 }
 
+/// A joint's pose as its Properties show it: its Angle and Bend in degrees and its Length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JointValues {
+    pub angle: f64,
+    pub length: f64,
+    pub bend: f64,
+}
+
+/// Joint `joint` (segment `segment`) of a figure's pose `object`: the pose's own length and bend where its flags say it
+/// keeps them, else the figure's.
+pub(crate) fn joint_values(object: &Value, segment: &styk_eval::doc::Segment, joint: usize) -> JointValues {
+    let len_flag = num(object.get("len_flag")).unwrap_or(0.0) != 0.0;
+    let bend_flag = num(object.get("bend_flag")).unwrap_or(0.0) != 0.0;
+    JointValues {
+        angle: degrees(item_f64(object.get("angles"), joint).unwrap_or(segment.angle)),
+        length: if len_flag { item_f64(object.get("lengths"), joint).unwrap_or(segment.length) } else { segment.length },
+        bend: degrees(if bend_flag { item_f64(object.get("bends"), joint).unwrap_or(0.0) } else { segment.bend }),
+    }
+}
+
+/// The selected joint's values in the frame on show (the session's, live gestures included), or `None` without one.
+pub(crate) fn joint_of_selection(document: &Document) -> Option<JointValues> {
+    let joint = usize::try_from(selection(document).joint).ok()?;
+    let (figure, object) = figure_of_selection(document)?;
+    Some(joint_values(&object, figure.segments.get(joint)?, joint))
+}
+
 /// How many times this thread scanned a frame's whole object list (what tests count to show an interface-thread read does not).
 #[cfg(any(test, feature = "testing"))]
 thread_local! { pub(crate) static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }

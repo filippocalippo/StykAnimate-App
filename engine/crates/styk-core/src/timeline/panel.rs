@@ -187,6 +187,14 @@ impl Panel {
     pub fn model(&self) -> &Model {
         &self.model
     }
+    /// The Simple timeline's cards (the scene's frames) that reach into ticks `from..to`, in order: what a front end's
+    /// strip draws for the window it shows (the model's `cards` are the sheet's own window, laid out for the desktop).
+    pub fn cards_in(&self, from: u32, to: u32) -> &[Card] {
+        let Some(projection) = &self.projection else { return &[] };
+        let first = projection.cards.partition_point(|card| card.end <= from);
+        let last = projection.cards.partition_point(|card| card.tick < to).max(first);
+        &projection.cards[first..last]
+    }
     pub(crate) fn quality_changed(&mut self, quality: crate::settings::PlaybackQuality, stage: Option<&Surface>) {
         self.quality = Default::default();
         self.automatic_quality = quality == crate::settings::PlaybackQuality::Auto;

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dark theme's field colour behind Compose until the first frame. -->
+<resources>
+    <style name="Theme.Styk" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/styk_field</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="styk_field">#0A0B0F</color>
+</resources>

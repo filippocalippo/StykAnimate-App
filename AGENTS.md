@@ -32,6 +32,7 @@ Several agents and people work in this repository at the same time. Run `git sta
 | The browser build | `docs/WEB.md`; Linux: `docs/LINUX.md` |
 | Packaging, updates, releases | `docs/DESKTOP-RELEASE.md`, `docs/UPDATES.md`, `docs/RELEASING.md` |
 | Android: the library Kotlin loads, the stage on a `Surface`, the Gradle project | `docs/ANDROID.md` |
+| The Android app's interface (Kotlin, Compose: `android/app`) | `docs/ANDROID-INTERFACE.md`, then `docs/ANDROID.md` ("The Kotlin API") |
 | Anything for speed, or how speed is measured | `docs/PERFORMANCE.md` |
 | The developer tools inside the app | `docs/DEVTOOLS.md` |
 | Statistics: what is sent, the numbers | `docs/STATISTICS.md` |
