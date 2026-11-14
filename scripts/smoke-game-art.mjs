@@ -2,7 +2,9 @@
 // desktop/preload.cjs; docs/GAME-ART.md, "Desktop") in a real window, against a stand-in for the game's services on loopback
 // (tests/support/game-art-services.mjs), an installed game made by the script and a scratch store. The page finds the
 // game, reads it, downloads the client and the shapes, opens a resource pack, looks up a skin, and writes, orders,
-// reads and removes packs, all through window.stykDesktop; the window itself still cannot reach the network.
+// reads and removes packs, all through window.stykDesktop; the window itself still cannot reach the network. Then the
+// page's game art service (src/game-art/service.mjs) connects the downloaded client from start to finish: the
+// stand-in serves a made-up client archive, the worker unpacks it, and the pack lands in the scratch store.
 // Nothing of the game is used and nothing leaves the machine.
 import { _electron as electron } from '../tests/support/playwright.mjs';
 import assert from 'node:assert/strict';
@@ -10,6 +12,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { madeBytes, startGameArtServices } from '../tests/support/game-art-services.mjs';
+import { buildZip } from '../tests/support/zip-fixture.mjs';
+import { COLORS, javaGameFiles } from '../tests/support/game-art-fixture.mjs';
 
 const root = process.cwd();
 const run = path.join(root, 'artifacts', `game-art-${Date.now()}`);
@@ -27,7 +31,9 @@ await writeFile(path.join(game, 'versions', '4.5.6', '4.5.6.json'), JSON.stringi
 const packFile = path.join(run, 'Bright Pack.zip'), packBytes = madeBytes(90 * 1024, 41);
 await writeFile(packFile, packBytes);
 
-const services = await startGameArtServices({ clientSize: 5 * 1024 * 1024 + 123, shapesSize: 300 * 1024 });
+// The client is a made-up archive of the game's layout, stored with a few MB of padding so it arrives in several chunks.
+const clientArchive = buildZip([...javaGameFiles(), { name: 'padding.bin', data: madeBytes(5 * 1024 * 1024 + 123, 7), method: 'store' }]);
+const services = await startGameArtServices({ client: clientArchive, shapesSize: 300 * 1024 });
 const checks = [], errors = [], check = (name, value = true) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
 let app, page;
 try {
@@ -141,6 +147,30 @@ try {
   const removed = await page.evaluate(id => window.stykDesktop.removePack(id), written.second.id);
   check('removing a pack deletes its folder', removed.packs.length === 1 && JSON.stringify((await onDisk()).packs) === JSON.stringify([written.first.id]));
   check('nothing of the downloads is left behind once read', (await readdir(path.join(store, 'downloads'))).length === 0);
+
+  // One whole connection through the service, as the interface will make it: download, unpack, store.
+  const connected = await page.evaluate(async () => {
+    const { gameArtService } = await import('/src/game-art/service.mjs');
+    const service = gameArtService(), phases = new Set();
+    const pack = await service.connect({ type: 'download', what: 'client' }, { onProgress: ({ phase }) => phases.add(phase) });
+    const status = await service.status(), view = await service.catalogue(), stone = view.get('block/glimmer_stone');
+    const bitmap = await service.picture(stone, { as: 'bitmap' }), canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    return { pack, phases: [...phases], platform: status.platform, can: status.can, top: status.packs[0].id, sources: (await service.sources()).map(source => source.type),
+      entries: view.entries.length, stonePack: stone.pack, stone: [...context.getImageData(1, 1, 1, 1).data] };
+  });
+  check('the service connects the downloaded game from start to finish', connected.platform === 'desktop' && connected.pack.kind === 'game' && connected.pack.origin === 'download'
+    && connected.pack.label === '9.1' && connected.pack.sourceHash === services.clientSha256 && connected.top === connected.pack.id);
+  check('it reported reading, unpacking and storing', ['source', 'blocks', 'atlas', 'storing', 'done'].every(phase => connected.phases.includes(phase)));
+  check("the merged catalogue lists the new pack's entries and its pictures read back", connected.entries > 0 && connected.stonePack === connected.pack.id && JSON.stringify(connected.stone) === JSON.stringify(COLORS.stone));
+  check('on the desktop the service offers the installed game, the download and a pack', connected.sources.join() === 'installed,download,file' && connected.can.installed && connected.can.skinByName && connected.can.reveal);
+  const packFolder = path.join(store, 'packs', connected.pack.id);
+  check('the pack is on disk: its catalogue and one file per picture', (await readdir(packFolder)).includes('catalog.json')
+    && (await readdir(path.join(packFolder, 't'))).length === connected.pack.counts.pictures && (await readdir(path.join(store, 'staging'))).length === 0);
+  check('the download is gone once unpacked', (await readdir(path.join(store, 'downloads'))).length === 0);
+  await app.evaluate(({ shell }) => { shell.openPath = async target => { globalThis.__gameArtRevealed = target; return ''; }; });
+  await page.evaluate(() => window.stykDesktop.revealGameArt());
+  check('"Show in folder" opens the folder of the store in the main process', path.resolve(await app.evaluate(() => globalThis.__gameArtRevealed)) === path.resolve(store));
   assert.deepEqual(errors, []); check('no browser errors');
   await writeFile(path.join(run, 'evidence.json'), JSON.stringify({ checks, requests: services.requests.length, errors }, null, 2));
   console.log(JSON.stringify({ run, checks: checks.length }, null, 2));
