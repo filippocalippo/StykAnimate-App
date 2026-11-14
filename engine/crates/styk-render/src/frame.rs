@@ -222,7 +222,7 @@ fn depth_attachment(view: &wgpu::TextureView) -> wgpu::RenderPassDepthStencilAtt
 /// of the flat and vector fragment shaders and the list's runs of prims each draws (`crate::shading`).
 struct Shaders {
     full: wgpu::RenderPipeline,
-    runs: Option<([Option<wgpu::RenderPipeline>; 5], Arc<[(u32, u32, Shading)]>)>,
+    runs: Option<([Option<wgpu::RenderPipeline>; Shading::SIMPLER.len()], Arc<[(u32, u32, Shading)]>)>,
 }
 
 impl Shaders {
@@ -478,6 +478,19 @@ impl Renderer {
         if self.groups.write(&self.device, &self.queue, bytemuck::cast_slice(&placed)) {
             self.rebind();
         }
+        // Chunks of block layers: those this frame draws, where each group is drawn (the frame, or a layer's place in its atlas).
+        let targets: Vec<Option<(plan::Affine, [f64; 4])>> = if self.block_records.is_empty() {
+            Vec::new()
+        } else {
+            (0..n)
+                .map(|g| match g {
+                    0 => Some((view.matrix, [0.0, 0.0, size[0] as f64, size[1] as f64])),
+                    _ if placed[g].0[6] < 0.0 => None,
+                    _ => Some((matrices[g], [8, 9, 10, 11].map(|k| placed[g].0[k] as f64))),
+                })
+                .collect()
+        };
+        self.prepare_blocks(&list, &targets);
         if list.layers.iter().any(|layer| layer.effects.is_some()) {
             let exact = self.exact_sizes;
             let executor = self.executor.get_or_insert_with(|| { let mut e = Executor::new(&self.device); e.set_exact(exact); e });
@@ -789,6 +802,9 @@ impl Renderer {
             glyph_masks: self.glyphs.count() as u32,
             glyph_masks_filled: self.glyphs.filled,
             glyph_bytes: self.glyphs.bytes(),
+            block_chunks: self.blocks.count() as u32,
+            block_uploads: self.blocks.uploaded,
+            block_bytes: self.blocks.bytes(),
             part: part.is_some(),
         };
     }

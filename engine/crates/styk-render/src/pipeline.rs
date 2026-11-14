@@ -94,7 +94,9 @@ impl Renderer {
                 table_entry(5),
                 // The soft copies of the document's pictures, and which of them are in the sprite texture (prim.wgsl `picture_layer`).
                 texture_entry(6, wgpu::TextureViewDimension::D2Array),
-                uint_table_entry(7),
+                uint_texture_entry(7, wgpu::TextureViewDimension::D2),
+                // The cells of block layers' chunks, and the frame's table of their slots (blocks.rs).
+                uint_texture_entry(8, wgpu::TextureViewDimension::D2Array),
             ],
         });
         let layout2 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -152,7 +154,8 @@ impl Renderer {
         let glyphs = crate::glyphs::GlyphMasks::new(&device);
         let sprite_map = crate::images::SpriteMap::new(&device);
         let pictures = crate::pictures::PictureState::new(&device, &queue, &styk_eval::assets::Assets::default(), 0, false, |_| None);
-        let sprite_bind = Self::sprite_bind(&device, &layout1, &sprite_view, &linear, &materials.view, &material_sampler, &glyphs.view, &sprite_map.view, &pictures);
+        let blocks = crate::blocks::BlockStore::new(&device, &queue);
+        let sprite_bind = Self::sprite_bind(&device, &layout1, &sprite_view, &linear, &materials.view, &material_sampler, &glyphs.view, &sprite_map.view, &pictures, &blocks.view);
         let make_layers = |label: &str| {
             let (texture, view) = array_texture(&device, label, [1, 1], 1, true);
             LayerAtlas { texture, view, size: [1, 1], pages: 1 }
@@ -205,6 +208,8 @@ impl Renderer {
             materials,
             material_sampler,
             glyphs,
+            blocks,
+            block_records: Vec::new(),
             pipeline_add: None,
             add_ranges: Vec::new(),
             nearest,
@@ -223,7 +228,7 @@ impl Renderer {
             page_frame: [0, 0],
             exact_sizes: false,
             executor: None,
-            stats: Stats { prims: 0, groups: 0, passes: 0, downscaled: false, rounds: 0, effect_layers: 0, effect_passes: 0, effect_bytes: 0, layer_bytes: 0, depth_bytes: 0, material_bytes: 0, glyph_masks: 0, glyph_masks_filled: 0, glyph_bytes: 0, part: false },
+            stats: Stats { prims: 0, groups: 0, passes: 0, downscaled: false, rounds: 0, effect_layers: 0, effect_passes: 0, effect_bytes: 0, layer_bytes: 0, depth_bytes: 0, material_bytes: 0, glyph_masks: 0, glyph_masks_filled: 0, glyph_bytes: 0, block_chunks: 0, block_uploads: 0, block_bytes: 0, part: false },
         }
     }
 }
@@ -306,10 +311,10 @@ impl Renderer {
 
     /// The pipelines of the simpler fragment shaders the current list's runs draw with ([`crate::shading`]), in their `plain`
     /// form or the one for any view, each created with the first frame that draws with it; `None` for those the list does not use.
-    pub(crate) fn shading_pipelines(&mut self, plain: bool) -> [Option<wgpu::RenderPipeline>; 5] {
+    pub(crate) fn shading_pipelines(&mut self, plain: bool) -> [Option<wgpu::RenderPipeline>; Shading::SIMPLER.len()] {
         let (device, layout, shader, samples) = (&self.device, &self.prim_layout, &self.prim_shader, self.samples);
         let made = &mut self.shading_pipelines[usize::from(plain)];
-        let mut used = [false; 5];
+        let mut used = [false; Shading::SIMPLER.len()];
         for &(_, _, shading) in self.shading_runs.iter() {
             if let Some(i) = shading.simpler() {
                 used[i] = true;

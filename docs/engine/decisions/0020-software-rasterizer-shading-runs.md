@@ -65,3 +65,6 @@ tiles, glyphs, gradients, composites and generated effects. Measured in the app,
   device: the next step if their per-pixel cost matters there is another entry point beside these.
 - The live parameter `stage.shadingRuns` (developer tools) turns the runs on (1) or off (0) over the device's choice, so
   the two can be measured and compared in the app.
+- 2026-11-14: chunks of block layers (`K_BLOCKS`, [rendering.md](../rendering.md#blocks)) got an entry point of their own,
+  `fs_blocks` with `vs_blocks`, rather than joining the pictures' run: a chunk covers much of a frame, and in `fs_image`
+  each of its pixels would run a drawing tile's filters too. Up to twelve simpler pipelines can now be built.

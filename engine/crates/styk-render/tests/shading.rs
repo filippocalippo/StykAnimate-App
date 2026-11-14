@@ -1,5 +1,6 @@
 //! Runs of primitives draw with the simplest fragment shader that holds their kinds (`src/shading.rs`): the frame is the
-//! same, byte for byte, as when every primitive draws with the general shader, for every kind, background (opaque,
+//! same, byte for byte, as when every primitive draws with the general shader, for every kind (picture faces and chunks
+//! of blocks among them), background (opaque,
 //! translucent, a gradient), drawing tiles, isolated groups, view (fitted, the canvas smaller than the view, partly off screen, through the camera,
 //! turned and mirrored), paint context and edge mode. Compared on every adapter that draws one frame the same way twice
 //! (Direct3D 12 multisampling on some drivers does not: docs/native/frame-parity.md); at least one must.
@@ -10,6 +11,8 @@ mod gpu;
 #[path = "support/face_scene.rs"]
 #[allow(dead_code)]
 mod face_scene;
+#[path = "support/block_scene.rs"]
+mod block_scene;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -279,6 +282,52 @@ fn faces_draw_in_the_pictures_run_as_the_general_shader_draws_them() {
                     break 'edges;
                 }
                 assert!(general.chunks_exact(4).any(|p| p[3] == 255 && p[1] == 0), "{name}, {edges:?}, {look:?}: the faces are drawn");
+                let shaded = draw(&mut renderer, &device, &queue, &list, WORLD, None, look, true);
+                assert!(shaded == general, "{name}, {edges:?}, {look:?}: {}", first_difference(&shaded, &general));
+            }
+        }
+        if repeatable {
+            compared.push(name);
+        }
+    }
+    eprintln!("compared on: {compared:?}");
+    if compared.is_empty() {
+        gpu::missing("no software rasterizer or Vulkan adapter that draws a frame the same way twice");
+    }
+}
+
+#[test]
+fn chunks_of_blocks_draw_in_a_run_of_their_own_as_the_general_shader_draws_them() {
+    // Chunks of blocks (styk-draw `K_BLOCKS`) name their palette with `paint`, which is not a paint: they draw in a run of
+    // their own (decision 20), and that run draws what the general shader draws, the world opaque over a background and an
+    // onion skin of it beside, in every look (cells from about one pixel, their means, to five) and edge mode.
+    let chunks = block_scene::chunks();
+    let placement = block_scene::Placement::mapped([0.12, 0.0, 0.0, 0.12, 50.0, 30.0]);
+    let beside = block_scene::Placement::mapped([0.08, 0.03, -0.03, 0.08, 22.0, 41.0]);
+    let mut list = block_scene::scene(&chunks, &placement, 0, styk_draw::BLOCK_MEAN_BELOW);
+    list.prims.extend(beside.records(0, 0x9900_80ff, F_TINT, styk_draw::BLOCK_MEAN_BELOW));
+    list.prims.insert(0, prim(K_FILL_VIEW, 0xff_f0_e8_e0, [0.0; 4], [0.0; 4]));
+    list.background_prims = 1;
+    list.passes[0].end = list.prims.len() as u32;
+    let list = Arc::new(list);
+    let assets = block_scene::assets();
+    let pictures = block_scene::pictures();
+    let mut compared = Vec::new();
+    for (name, device, queue, software) in adapters() {
+        let mut repeatable = true;
+        'edges: for edges in if software { &[Edges::Smooth][..] } else { &[Edges::Smooth, Edges::Crisp][..] } {
+            let mut renderer = Renderer::with_edges(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, *edges);
+            renderer.prepare_sprites(&assets);
+            renderer.upload_images(&assets, &pictures);
+            for look in LOOKS {
+                let general = draw(&mut renderer, &device, &queue, &list, WORLD, None, look, false);
+                if draw(&mut renderer, &device, &queue, &list, WORLD, None, look, false) != general {
+                    eprintln!("{name}: the same frame differs between two draws ({look:?}); not compared there");
+                    repeatable = false;
+                    break 'edges;
+                }
+                let solid = block_scene::texel(block_scene::SOLID, 0, 0, 0);
+                assert!(general.chunks_exact(4).any(|p| p == solid), "{name}, {edges:?}, {look:?}: the world is drawn");
                 let shaded = draw(&mut renderer, &device, &queue, &list, WORLD, None, look, true);
                 assert!(shaded == general, "{name}, {edges:?}, {look:?}: {}", first_difference(&shaded, &general));
             }

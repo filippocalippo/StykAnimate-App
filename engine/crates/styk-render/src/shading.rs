@@ -4,7 +4,7 @@
 //! where there is no usable graphics card) runs a fragment through both sides of every branch, so each pixel of a solid
 //! rectangle paid for pictures, glyphs, gradients and generated effects: the document's background alone cost 61 ms of a
 //! 78 ms frame. So the shader has entry points over the same functions (`fs_flat`, `fs_stroke`, `fs_vector`, `fs_image`,
-//! `fs_composite`, `fs_main`), each holding the code of fewer kinds, and a pass draws each run of primitives with the
+//! `fs_composite`, `fs_blocks`, `fs_main`), each holding the code of fewer kinds, and a pass draws each run of primitives with the
 //! simplest one that holds all of the run's kinds, with the vertex entry point of the same kinds (`vs_flat`, …); an upright
 //! view with the native painter takes the `_plain` form of the simpler fragment ones, without the turned artboard's clip
 //! and the Canvas painter's masks. The pixels are the same whichever
@@ -25,13 +25,16 @@ pub(crate) enum Shading {
     Image,
     /// `fs_composite`: isolated groups' layers composited into their parents.
     Composite,
+    /// `fs_blocks`: chunks of block layers. A run of its own rather than the pictures': a chunk covers much of the frame,
+    /// and in `fs_image` each of its pixels would run a drawing tile's filters too.
+    Blocks,
     /// `fs_main`: every kind.
     Full,
 }
 
 impl Shading {
     /// The simpler entry points, in the order a renderer keeps their pipelines.
-    pub(crate) const SIMPLER: [Shading; 5] = [Shading::Flat, Shading::Stroke, Shading::Vector, Shading::Image, Shading::Composite];
+    pub(crate) const SIMPLER: [Shading; 6] = [Shading::Flat, Shading::Stroke, Shading::Vector, Shading::Image, Shading::Composite, Shading::Blocks];
 
     /// The entry point's name in `prim.wgsl`; `plain` for an upright view with the native painter (no turned artboard to clip
     /// to, no Canvas masks), which the general one has no form of its own for.
@@ -47,6 +50,8 @@ impl Shading {
             (Shading::Image, true) => "fs_image_plain",
             (Shading::Composite, false) => "fs_composite",
             (Shading::Composite, true) => "fs_composite_plain",
+            (Shading::Blocks, false) => "fs_blocks",
+            (Shading::Blocks, true) => "fs_blocks_plain",
             (Shading::Full, _) => "fs_main",
         }
     }
@@ -59,6 +64,7 @@ impl Shading {
             Shading::Vector => "vs_vector",
             Shading::Image => "vs_image",
             Shading::Composite => "vs_composite",
+            Shading::Blocks => "vs_blocks",
             Shading::Full => "vs_main",
         }
     }
@@ -91,7 +97,7 @@ impl Shading {
 /// The simplest shader that draws `p` as `fs_main` does. A paint record (a gradient), a face of a depth run and a
 /// record that adds light need the general one; so do lone glyphs, the background picture and generated effects. A
 /// drawing tile's `paint` names its parent tile and a picture face's its rectangle, not a paint record
-/// ([`Prim::paint_record`]): both stay with the pictures.
+/// ([`Prim::paint_record`]): both stay with the pictures; a chunk of blocks' names its palette.
 pub(crate) fn shading(p: &Prim) -> Shading {
     let kind = p.kind & 255;
     if p.paint_record().is_some() || p.kind & (F_DEPTH | F_ADD) != 0 {
@@ -103,6 +109,7 @@ pub(crate) fn shading(p: &Prim) -> Shading {
         K_BOX | K_ARC | K_POLYLINE => Shading::Vector,
         K_IMAGE => Shading::Image,
         K_COMPOSITE => Shading::Composite,
+        K_BLOCKS => Shading::Blocks,
         _ => Shading::Full,
     }
 }
@@ -184,6 +191,10 @@ mod tests {
             assert_eq!(shading(&prim(kind)), Shading::Image, "kind {kind}");
         }
         assert_eq!(shading(&prim(K_COMPOSITE)), Shading::Composite);
+        // Decision 20: a chunk's `paint` is its palette, so it is not a gradient's; chunks draw in a run of their own.
+        for kind in [K_BLOCKS, K_BLOCKS | F_TINT] {
+            assert_eq!(shading(&Prim { paint: 7, ..prim(kind) }), Shading::Blocks, "kind {kind}");
+        }
         for kind in [K_GLYPH, K_BG_IMAGE, K_PARTICLE, K_BEAM, K_DEPTH_RESET, K_TRI | F_DEPTH, K_PARTICLE | F_ADD] {
             assert_eq!(shading(&prim(kind)), Shading::Full, "kind {kind}");
         }
@@ -199,7 +210,7 @@ mod tests {
     #[test]
     fn a_join_holds_both() {
         use Shading::*;
-        let all = [Flat, Stroke, Vector, Image, Composite, Full];
+        let all = [Flat, Stroke, Vector, Image, Composite, Blocks, Full];
         for a in all {
             for b in all {
                 let j = a.join(b);
@@ -213,6 +224,8 @@ mod tests {
         assert_eq!(Stroke.join(Image), Full);
         assert_eq!(Vector.join(Image), Full);
         assert_eq!(Image.join(Composite), Full);
+        assert_eq!(Blocks.join(Image), Full);
+        assert_eq!(Blocks.join(Blocks), Blocks);
     }
 
     #[test]

@@ -17,7 +17,7 @@
 //! Modules: [`pipeline`] (the shader's pipelines and bind layouts), [`shading`] (which fragment
 //! entry point draws a run of primitives), [`frame`]
 //! (passes of one frame), [`isolation`] (layer atlas and rounds), [`images`]
-//! (sprite and drawing atlas), [`resources`] (record layouts, lookup tables),
+//! (sprite and drawing atlas), [`blocks`] (the cells of block layers' chunks), [`resources`] (record layouts, lookup tables),
 //! [`present`] (surface copy and read-back), [`view`], [`effects`].
 //!
 //! The renderer is the `gpu` feature (on by default). Without it the crate is what both
@@ -36,6 +36,8 @@ pub use wgpu;
 
 pub mod effects;
 pub mod paint;
+#[cfg(feature = "gpu")]
+mod blocks;
 #[cfg(feature = "gpu")]
 mod frame;
 #[cfg(feature = "gpu")]
@@ -66,6 +68,8 @@ mod view;
 
 #[cfg(feature = "gpu")]
 pub use images::{decode_images, DecodedImage, MAX_PAGES};
+#[cfg(feature = "gpu")]
+pub use blocks::{BUDGET as BLOCK_BUDGET, MAX_CHUNKS as MAX_BLOCK_CHUNKS};
 #[cfg(feature = "gpu")]
 pub use frame::FramePlan;
 #[cfg(feature = "gpu")]
@@ -111,6 +115,11 @@ pub struct Stats {
     pub glyph_masks: u32,
     pub glyph_masks_filled: u32,
     pub glyph_bytes: u64,
+    /// Chunks of block layers (styk-draw `K_BLOCKS`): those kept on the GPU, those the last frame uploaded, and the GPU
+    /// memory of their texture.
+    pub block_chunks: u32,
+    pub block_uploads: u32,
+    pub block_bytes: u64,
     /// The frame was drawn in a part of it ([`Renderer::redraw_within`]).
     pub part: bool,
 }
@@ -156,6 +165,10 @@ pub struct Renderer {
     pub(crate) material_sampler: wgpu::Sampler,
     /// The masks of lone glyphs (styk-draw `K_GLYPH`) and where each instance is drawn from.
     pub(crate) glyphs: glyphs::GlyphMasks,
+    /// The cells of block layers' chunks kept across frames, and the frame's table of their slots (styk-draw `K_BLOCKS`).
+    pub(crate) blocks: blocks::BlockStore,
+    /// Of the current list: where its `K_BLOCKS` records are.
+    pub(crate) block_records: Vec<u32>,
     /// Additive blending (generated effects), created with the first list that has any.
     pub(crate) pipeline_add: Option<wgpu::RenderPipeline>,
     /// Ranges of the current list's prims drawn additively; empty when it has none.
@@ -194,7 +207,7 @@ pub struct Renderer {
     /// the default but on a software rasterizer), every prim draws with the general one.
     pub(crate) shading_runs: Arc<[(u32, u32, shading::Shading)]>,
     /// By form (`[general view, plain]`, `shading::Shading::entry`), then by simpler shader.
-    pub(crate) shading_pipelines: [[Option<wgpu::RenderPipeline>; 5]; 2],
+    pub(crate) shading_pipelines: [[Option<wgpu::RenderPipeline>; shading::Shading::SIMPLER.len()]; 2],
     pub(crate) shading_on: bool,
     pub(crate) prim_shader: wgpu::ShaderModule,
     pub(crate) prim_layout: wgpu::PipelineLayout,
@@ -283,7 +296,7 @@ impl Renderer {
             && since.groups.len() == list.groups.len()
             && ranges.iter().all(|&(start, end)| start <= end && end as usize <= list.prims.len())
         {
-            let structural = |p: &styk_draw::Prim| p.kind & (styk_draw::F_DEPTH | styk_draw::F_ADD) != 0 || p.kind & 255 == styk_draw::K_COMPOSITE;
+            let structural = |p: &styk_draw::Prim| p.kind & (styk_draw::F_DEPTH | styk_draw::F_ADD) != 0 || matches!(p.kind & 255, styk_draw::K_COMPOSITE | styk_draw::K_BLOCKS);
             let mut same = since.background_prims == list.background_prims;
             for &(start, end) in &ranges {
                 let (start, end) = (start as usize, end as usize);
@@ -327,18 +340,22 @@ impl Renderer {
         self.derive(list);
     }
 
-    /// What is worked out of a list's primitives when it is set: each group's run, where its composites, faces and additive draws are.
+    /// What is worked out of a list's primitives when it is set: each group's run, where its composites, chunks of blocks, faces
+    /// and additive draws are.
     fn derive(&mut self, list: &Arc<DrawList>) {
         self.group_runs.clear();
         self.group_runs.resize(list.groups.len(), (u32::MAX, 0));
         self.composites.clear();
+        self.block_records.clear();
         for (i, p) in list.prims.iter().enumerate() {
             if let Some(run) = self.group_runs.get_mut(p.group as usize) {
                 run.0 = run.0.min(i as u32);
                 run.1 = i as u32 + 1;
             }
-            if p.kind & 255 == styk_draw::K_COMPOSITE {
-                self.composites.push(i as u32);
+            match p.kind & 255 {
+                styk_draw::K_COMPOSITE => self.composites.push(i as u32),
+                styk_draw::K_BLOCKS => self.block_records.push(i as u32),
+                _ => {}
             }
         }
         // Generated effects: the materials their sprites sample.

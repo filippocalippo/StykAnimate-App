@@ -156,6 +156,7 @@ pub fn payload(list: &DrawList) -> Vec<u8> {
         layers,
         materials,
         glyphs,
+        blocks,
     } = list;
     let mut bytes = Bytes::default();
     bytes.flag(*composited_export);
@@ -229,6 +230,13 @@ pub fn payload(list: &DrawList) -> Vec<u8> {
         bytes.count(triangles.len());
         for point in triangles.iter() {
             bytes.floats(point);
+        }
+    }
+    bytes.count(blocks.len());
+    for chunk in blocks {
+        bytes.count(chunk.cells().len());
+        for &cell in chunk.cells() {
+            bytes.word(u32::from(cell));
         }
     }
     bytes.0

@@ -2,7 +2,11 @@
 //! (`Renderer::prepare_sprites_resident`, docs/engine/memory.md) draws every picture of the layout: the picture
 //! itself when it is in the sprite texture, its soft copy (a texel to eight of the page's, always resident) when it is
 //! not, and nothing while it has neither. A picture that was taken away and uploaded again draws exactly as it did,
-//! and the swap from soft to sharp is a change of the table, not of any other pixel. Skipped where no GPU adapter exists.
+//! and the swap from soft to sharp is a change of the table, not of any other pixel. A block of a block layer draws its
+//! mean colour while its picture is not in. Skipped where no GPU adapter exists.
+
+#[path = "support/block_scene.rs"]
+mod block_scene;
 
 use std::sync::Arc;
 
@@ -456,4 +460,38 @@ fn live_pages_of_a_whole_layout_draw_whether_or_not_the_texture_had_room() {
     let frame = draw(&mut renderer_three, &device, &queue, &list(vec![tile_on(PAGES, 0.0), tile_on(PAGES + 1, 32.0)]));
     assert!(close(frame[((8 * SIZE[0] + 8) * 4) as usize..][..4].try_into().unwrap(), [220, 60, 30, 255]), "the first live page draws");
     assert!(close(frame[((40 * SIZE[0] + 40) * 4) as usize..][..4].try_into().unwrap(), [60, 220, 30, 255]), "the second live page draws");
+}
+
+/// A chunk of blocks (styk-draw `K_BLOCKS`) whose blocks' pictures are not in the sprite texture draws each cell in its
+/// block's mean colour, not nothing; once the pictures are in, their texels.
+#[test]
+fn a_block_draws_its_mean_colour_until_its_picture_is_in() {
+    let Some((device, queue)) = device() else { return };
+    let assets = block_scene::assets();
+    let chunks = block_scene::chunks();
+    let list = Arc::new(block_scene::scene(&chunks, &block_scene::UPRIGHT, 0, 2.0));
+    // Twelve pixels a cell, around the seams.
+    let m = [3.0, 0.0, 0.0, 3.0, 32.0 - 3.0 * 4.5, 32.0 + 3.0 * 7.25];
+    let draw_at = |renderer: &mut Renderer| {
+        renderer.set_list(&list);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.render(&mut encoder, &ViewParams { matrix: m, ..view() }, SIZE);
+        queue.submit([encoder.finish()]);
+        read_frame(&device, &queue, renderer.frame_texture().expect("a frame")).2
+    };
+    let mut kept = renderer(&device, &queue);
+    kept.prepare_sprites_resident(&assets, 0, 2);
+    let soft = draw_at(&mut kept);
+    let checked = block_scene::violations(&soft, SIZE[0] as usize, m, &block_scene::UPRIGHT, 0, true, 1.0 / 32.0);
+    assert!(checked.failures.is_empty() && checked.cells > 500, "the means while the pictures are not in: {:#?}", &checked.failures[..checked.failures.len().min(5)]);
+    kept.map_sprite_page(0, Some(0));
+    kept.flush_sprite_map();
+    kept.upload_images(&assets, &block_scene::pictures());
+    for entry in &assets.atlas {
+        kept.set_picture(entry, Some(0));
+    }
+    kept.flush_pictures();
+    let sharp = draw_at(&mut kept);
+    let checked = block_scene::violations(&sharp, SIZE[0] as usize, m, &block_scene::UPRIGHT, 0, false, 1.0 / 32.0);
+    assert!(checked.failures.is_empty() && checked.cells > 500, "the texels once they are in: {:#?}", &checked.failures[..checked.failures.len().min(5)]);
 }

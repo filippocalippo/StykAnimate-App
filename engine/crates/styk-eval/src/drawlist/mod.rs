@@ -1854,7 +1854,7 @@ impl Assembled {
     }
 
     fn list(self, prims: Vec<Prim>) -> DrawList {
-        DrawList { composited_export: self.composited_export, prims, paints: self.paints, points: self.points, groups: self.groups, passes: self.passes, background_prims: self.background_prims, layers: self.layers, materials: self.materials, glyphs: self.glyphs }
+        DrawList { composited_export: self.composited_export, prims, paints: self.paints, points: self.points, groups: self.groups, passes: self.passes, background_prims: self.background_prims, layers: self.layers, materials: self.materials, glyphs: self.glyphs, blocks: Vec::new() }
     }
 }
 

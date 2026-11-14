@@ -70,6 +70,8 @@ pub(crate) struct Frame<'a> {
     /// Bytes the targets being drawn hold now.
     pub held: usize,
     paint_context: styk_render::paint::PaintContext,
+    /// The palettes of the chunks of blocks drawn so far, their pictures looked up (`blocks.rs`).
+    pub(crate) palettes: crate::blocks::Palettes<'a>,
 }
 
 impl<'a> Frame<'a> {
@@ -135,7 +137,7 @@ impl<'a> Frame<'a> {
             let (xs, ys) = (q.map(|p| p[0] as f64), q.map(|p| p[1] as f64));
             [xs.into_iter().fold(f64::INFINITY, f64::min), ys.into_iter().fold(f64::INFINITY, f64::min), xs.into_iter().fold(f64::NEG_INFINITY, f64::max), ys.into_iter().fold(f64::NEG_INFINITY, f64::max)]
         });
-        Frame { cancelled: &|| false, list, images, crisp, samples: if crisp { 1 } else { 4 }, layers, runs, glyphs, orient_quad, artboard, view, stats: Stats::default(), held: 0, paint_context }
+        Frame { cancelled: &|| false, list, images, crisp, samples: if crisp { 1 } else { 4 }, layers, runs, glyphs, orient_quad, artboard, view, stats: Stats::default(), held: 0, paint_context, palettes: Default::default() }
     }
 
     /// Draws the frame: group 0 into a target of the view's size cleared to `clear`.
@@ -199,6 +201,7 @@ impl<'a> Frame<'a> {
                 K_POLYLINE => self.polyline(target, &layer, clip, &p),
                 K_TRI => self.triangle(target, &layer, clip, &p),
                 K_IMAGE => self.image(target, &layer, clip, &p),
+                K_BLOCKS => self.blocks(target, &layer, clip, &p),
                 K_GLYPH => self.glyph(target, &layer, clip, &p),
                 K_COMPOSITE => self.composite(target, clip, &p),
                 K_FILL_VIEW | K_BG_IMAGE => self.fill(target, g, &layer, clip, &p),

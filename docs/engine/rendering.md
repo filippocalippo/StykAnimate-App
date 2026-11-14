@@ -24,7 +24,7 @@ tested against each other and placed as a whole in painter order
 ([spatial.md](spatial.md#drawing)).
 Paint records live in `DrawList::paints`; `sample_paint` is the reference
 evaluation every renderer reproduces. The same table holds rows that are not paints: a drawing tile's parent, a
-face's rectangle and a generated effect's draw (`Prim::paint_record` says which records name a paint).
+face's rectangle, a generated effect's draw and a block palette (`Prim::paint_record` says which records name a paint).
 A picture **face** (`F_FACE` on a `K_IMAGE`: a side of a box part, [BLOCKS.md](../BLOCKS.md)) draws one rectangle
 of its picture over any parallelogram (`u` and `v` are free vectors). Its `c` still names the whole picture, so the
 picture table, residency, the soft copies and the CPU's atlas key are the picture's as for any image; its `paint`
@@ -39,7 +39,9 @@ world and its constants), `F_ADD` marks those blended additively, and
 ([vfx.md](vfx.md#generated-effects-on-screen)). An object that is one solid glyph
 is a `K_GLYPH` record drawn from a mask of the glyph, followed by the glyph's own
 triangles flagged `F_GLYPH_VECTOR`; `DrawList::glyphs` holds each record's
-`GlyphMask` and triangles ([Text](#text)).
+`GlyphMask` and triangles ([Text](#text)). A chunk of a block layer ([BLOCKS.md](../BLOCKS.md)) is one `K_BLOCKS`
+record: 64 by 64 cells, its cell array in `DrawList::blocks` (shared with the document, never copied), its blocks in
+palette rows of `paints` ([Blocks](#blocks)).
 
 ## GPU (`styk-render`)
 
@@ -56,6 +58,7 @@ triangles flagged `F_GLYPH_VECTOR`; `DrawList::glyphs` holds each record's
 | `effects/` | effect layers ([vfx.md](vfx.md#rendering)): `plan.rs` places each group for the view (density, crop, composite), `mod.rs` writes its group record, `executor.rs` and `passes.wgsl` run effect stacks on pooled slots |
 | `materials.rs` | the particle material atlas of generated effects: a placeholder texel until a list names a row, then the editor's procedural rows with their reduced levels (5.9 MB), sampled trilinearly |
 | `glyphs.rs`, `glyph.wgsl` | the masks of lone glyphs ([Text](#text)): each glyph filled once per mask size into an atlas of one-channel pages kept across frames (at most 64 MiB), and the per-frame table that tells each `K_GLYPH` record where its mask is |
+| `blocks.rs` | the cells of block layers' chunks ([Blocks](#blocks)): an integer texture kept across frames by the cell array's identity (at most 4,096 chunks, 32.5 MiB), uploaded for the chunks a frame draws, and the frame's table of their slots |
 
 Drawing cels: every display level's tiles are in the list; the vertex shader
 keeps the level `floor(-log2(pixels per cel pixel))` (0–8), using exact comparisons
@@ -275,8 +278,8 @@ rectangle over the frame) cost 61 of a 78 ms frame on the small scene, and an ea
 So `prim.wgsl` has fragment entry points over the same functions, each holding fewer kinds: `fs_flat` (triangles and the
 view's fill in their own colour), `fs_stroke` (those and segments, discs and rings: what stick figures are drawn with),
 `fs_vector` (those and the other shapes covered by distance: boxes, arcs, polylines), `fs_image` (pictures and drawing
-tiles), `fs_composite` (isolated groups' layers composited into their parents: translucent figures, onion skins, effects)
-and `fs_main` (every kind). Each simpler one has a `_plain` form for an upright view with the native painter, the stage's,
+tiles), `fs_composite` (isolated groups' layers composited into their parents: translucent figures, onion skins, effects),
+`fs_blocks` (chunks of block layers) and `fs_main` (every kind). Each simpler one has a `_plain` form for an upright view with the native painter, the stage's,
 which leaves out the turned artboard's clip and the Canvas painter's masks: both are off there, but a software rasterizer
 ran their code for every fragment all the same. The vertex stage is split the same way (`vs_flat`, `vs_stroke`,
 `vs_vector`, `vs_image`, `vs_composite` beside `vs_main`, over shared corner functions): with every primitive off screen
@@ -402,6 +405,91 @@ of them the browser's style, layout and paint of the interface), and the picture
 ms from request to showing for the small scene, a few of them drawing). The environment cannot slow the graphics process, so
 there SwiftShader keeps the machine's full speed while the processor renderer runs slowed: on a real slow computer, where
 SwiftShader is slowed too, the processor stage gains more than this says.
+
+## Blocks
+
+A block layer ([BLOCKS.md](../BLOCKS.md), [blocks.md](blocks.md)) is drawn as one `K_BLOCKS` record a chunk of 64 by 64
+cells that is not empty. What a record names (styk-draw `K_BLOCKS`, `Blocks`):
+
+- **Where.** The world's corner `o`, its edges of one chunk `u` (along a row of cells) and `v` (down a column), any
+  parallelogram (a layer's or a movieclip's transform), and the chunk's place in chunks `(cx, cy)`. A corner `(s, t)` is
+  `(o + (cx + s)·u) + (cy + t)·v` in `f32` in both renderers (`Blocks::corner`), so a corner several chunks share is the
+  same arithmetic on the same numbers in each: chunks meet exactly under any transform. (Writing a chunk's corner from
+  its neighbour's, the rule faces follow, cannot do this for a grid: the corner four chunks share would be summed in four
+  orders.)
+- **What.** The chunk's index in `DrawList::blocks`: an array of 4,096 `u16` (0 empty, otherwise a palette index plus
+  one) that the list shares with the document's typed view (`BlockCells`, any `Arc` of an owner of `[u16]`), at most
+  4,096 a list (`BLOCK_LIST_CHUNKS`, each chunk once however many records draw it). The palette: `paint` names its first
+  row in `paints`, three rows a block (`BlockRow`): `[page, x, y, side]` (where the block's picture starts in the atlas,
+  which finds it in the picture table, and the side of a frame), its mean colour premultiplied, and `[tint, frame row]`
+  (a colour map's tint, and where the current frame starts: an animated block advances by its rows, so a list at another
+  tick shares every cell array). `b.w` holds the palette's size.
+- **How.** `c.x`: the cell size in target pixels, along the chunk's shorter edge, under which cells draw their blocks'
+  mean colours (`BLOCK_MEAN_BELOW`, 2); `color`: a multiply (a layer's darken and tint) and the opacity; `F_TINT` an
+  onion skin's coverage in that colour.
+
+Each pixel the chunk covers takes, at its centre, its place in the chunk, then the cell there, the block's rows, and the
+texel of the block's frame there, read exactly (`textureLoad`, no filter), clamped inside the chunk, the cell and the
+frame: no seam between cells at any zoom, offset or turn, an empty cell (or a value past the palette) draws nothing, and
+a block whose picture is not in the sprite texture draws its mean colour, not nothing (`tests/sprite_pages.rs`). The
+place is moved by a 256th of a target pixel along both edges first (`BLOCK_TIE`, `Blocks::tie`): a world on whole units
+at a whole zoom puts pixel centres exactly on texel edges, and there a graphics card (which interpolates the place from
+corners snapped to a 256th of a pixel), WARP (from the corners as placed) and the CPU took different texels (D13 failed
+in the views of zoom 0.6, 1 and 1.7 at whole offsets until it was added).
+
+**On the GPU** (`blocks.rs`). The cells live in one `R16Uint` array texture of 512-texel layers, 64 slots of 64 by 64 a
+layer, kept across frames by the cell array's allocation (the renderer holds the handle, so the address stays the
+chunk's). Before the passes, `BlockStore::prepare` finds the chunks the frame draws (a record whose quad meets the target
+of its group by two pixels: the frame, or the place of an isolation layer, an effect layer or the camera image in its
+atlas, through that group's map), uploads those not kept (8 KiB each, `write_texture`), and writes the frame's table into
+slot 0: the slot of each chunk of the list by its index, 0 for one not drawn. The texture starts as the table alone (64
+by 64 texels, two layers: [D11](decisions/0011-array-textures-two-layers.md), 16 KiB) and grows by doubling its layers
+(the copy submitted before the frame's uploads, so they land over it); it holds at most 4,096 chunks (32.5 MiB, 65
+layers), as many as a list may name, so a frame always finds room: a chunk not kept takes the slot of the least recently
+drawn chunk this frame does not draw. Another document's sprite texture lets it all go, and so does
+`Renderer::release_blocks` ([memory.md](memory.md#gpu-memory)). The texture is bound beside the sprites (`@group(1)
+@binding(8)`); with the table inside it the shader binds 12 textures (four tables in group 0, seven in group 1, the
+layers in group 2) and two samplers, all in the fragment stage: within WebGL2's 16 texture units, and the GL backend reads
+the integer texture (`gpu_parity.rs` draws every view on GL). On a software rasterizer chunks draw in a run of their own
+(`fs_blocks`, `vs_blocks`: [D20](decisions/0020-software-rasterizer-shading-runs.md)), not the pictures', whose drawing
+tiles' filters each pixel of a chunk would otherwise run.
+
+**On the CPU** (`styk-raster/src/blocks.rs`). The same arithmetic per pixel: each of the chunk's two triangles covers
+its samples by the rasterization rules and shades each pixel at its centre with the place it interpolates from its
+corners snapped to a 256th of a pixel, as a card does; a palette's pictures are looked up once a frame (a band), not once
+a pixel. `Images::places` (what a frame must hold) names the pictures of the blocks the list's chunks hold
+(`DrawList::block_pictures`).
+
+**What a chunk costs.** In the list: its 64-byte record and a 16-byte handle in `DrawList::blocks`; 48 bytes a block of
+the palette, shared by every chunk of the world. On the GPU: 8 KiB of the cell texture while it is kept, uploaded once.
+A fragment reads the table, the cell, the block's three rows, the picture table (a hash, usually one probe) and one
+texel: about seven texture reads and a few multiplies; a cell in its mean colour skips the last two. Culled prepared
+frames leave out a chunk outside the artboard by its quad (`cull.rs`). Measured (`cargo test -p styk-raster --test
+blocks -- timing --nocapture`, a frame of 1,920 by 1,080 pixels all covered, RTX 4070 SUPER, 2026-11-14):
+
+| Visible cells (pixels a cell) | Processor, whole frame | Processor, bands on 4 threads | Graphics card |
+| --- | ---: | ---: | ---: |
+| 1,008 (45) | 160.7 ms | 150.7 ms | 0.33 ms |
+| 20,034 (10) | 178.8 ms | 142.4 ms | 1.58 ms |
+| 200,256 (3.2) | 189.9 ms | 101.8 ms | 1.99 ms |
+| nothing (the frame alone) | 6.7 ms | 46.1 ms | 1.38 ms |
+| one picture over the frame | 139.5 ms | 128.2 ms | 2.47 ms |
+
+The test profile (`opt-level` 1) on a machine at 100% load from other work, so read the ratios: on the processor a frame
+of blocks costs what any primitive covering the frame costs there (1.2 to 1.4 times one picture over it: the cost is the
+pixels and their four samples, not the cells), far above the targets the feature was planned with (about 1 and 5 ms,
+and at most 25 ms on four workers, at 1,920 by 1,080); on the card it is within the noise of the empty frame (the
+targets: negligible, 0.5 and 1 ms).
+
+`tests/blocks.rs` (styk-render: a chunk uploaded once, only by frames that draw it, rows not cells for an animated block,
+room made from the least recently drawn, released with another document or on request), `tests/shading.rs` (chunks in
+their own run, byte for byte the general shader's), `tests/sprite_pages.rs` (the mean colour until a picture is in), and
+in styk-raster `tests/gpu_parity.rs` (a world of four chunks with solid, patterned, translucent, animated and tinted
+blocks and empty cells, upright and in a turned and squeezed movieclip, in 216 views from 1.4 to 48 pixels a cell,
+turned, mirrored, at fractional offsets, smooth and crisp, on the CPU and every adapter: every pixel inside a cell is the
+texel under its centre or its mean, empty cells are empty, the solid cross along the seams has no gap and no line of
+another colour, CPU and GPU by D13; the mean colours below two pixels a cell and texels above; an onion skin, a
+translucent group and a raster layer), `tests/blocks.rs` (bands, pictures not held, timing) and `tests/cull.rs`.
 
 ## Text
 
@@ -530,6 +618,7 @@ faces before compositing it.
 | `shade.rs` | `prim.wgsl`'s fragment arithmetic: coverage by distance, the strokes' distance functions, texture sampling |
 | `effects.rs` | effect recipes run pass by pass with the arithmetic of `passes.wgsl` |
 | `glyphs.rs` | masks of lone glyphs, kept across frames |
+| `blocks.rs` | chunks of block layers, cell by cell and texel by texel ([Blocks](#blocks)) |
 | `generators.rs` | generated effects: the GPU's quads, its fragment arithmetic |
 
 **One plan for both renderers.** What does not need a GPU lives in styk-render without its
@@ -1352,8 +1441,8 @@ diagnostic that may fail, not a guarantee that this backend repeats every frame.
 against per-pixel shading; strokes covered by distance, no seams between adjacent triangles,
 translucent faces blending in drawing order, filtered layers; each fails on the tiny-skia
 rasterizer; on a GPU, six repository documents by D13 against styk-render, the generator
-fixture, and a box of picture faces in 60 views on every adapter, with their seams, as an onion skin, in a
-translucent group and on a raster layer of its own: [GPU](#gpu-styk-render)), `styk raster-parity [--export] [--crisp] [--library] [--census] [--ticks N]
+fixture, a box of picture faces in 60 views on every adapter, with their seams, as an onion skin, in a
+translucent group and on a raster layer of its own: [GPU](#gpu-styk-render), and a world of chunks of blocks: [Blocks](#blocks)), `styk raster-parity [--export] [--crisp] [--library] [--census] [--ticks N]
 [--out dir] --list …` (the CPU against the GPU over a corpus, above);
 `cargo test -p styk-render -p styk-raster`; text: `cargo test -p styk-eval --test suite -- text::`
 (raster entries, glyph records and their mask layouts against numbers the editor printed,
