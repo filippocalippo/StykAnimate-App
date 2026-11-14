@@ -8,6 +8,9 @@ export default Object.freeze({
   "assetLibrary.movieclip": "Movieclip",
   "assetLibrary.image": "Image",
   "assetLibrary.figure": "Figure",
+  "assetLibrary.boxFigure": "Box figure",
+  "assetLibrary.item": "Item",
+  "assetLibrary.blocks": "Blocks",
   "assetLibrary.previewUnavailable": "Preview unavailable",
   "assetLibrary.complexFigureAddToCanvasToView": "Complex figure · add to canvas to view",
   "assetLibrary.emptyFigure": "Empty figure"

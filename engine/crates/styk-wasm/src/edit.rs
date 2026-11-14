@@ -255,6 +255,33 @@ impl EditSession {
         self.measured(method, |session| session.call(method, args, view))
     }
 
+    /// [`EditSession::call`] with byte payloads beside the arguments: `bytes` holds them one after another, `lengths` how long each is,
+    /// and each `{"@bytes": i}` among the arguments is payload `i` (`Session::call_with_bytes`). A picture the interface holds as bytes
+    /// crosses so, copied once into the module and kept by the document as it arrived, never as base64 text.
+    pub fn call_with_bytes(&mut self, method: &str, args: &str, view: &str, bytes: &[u8], lengths: &[u32]) -> String {
+        let mut payloads: Vec<Arc<[u8]>> = Vec::with_capacity(lengths.len());
+        let mut at = 0usize;
+        for &length in lengths {
+            let end = at.saturating_add(length as usize);
+            let Some(payload) = bytes.get(at..end) else { return "{\"status\":\"error\",\"error\":\"the call's bytes are shorter than their lengths\"}".to_string() };
+            payloads.push(Arc::from(payload));
+            at = end;
+        }
+        let Ok(_working) = styk_alloc::reserve(CALL_WORKING_BYTES.max(self.working.get(method).copied().unwrap_or(0)).saturating_add(bytes.len())) else { return out_of_memory_answer() };
+        styk_alloc::reset_peak();
+        let began = styk_alloc::live_bytes();
+        let depths = self.session().history_marks();
+        let answer = self.session.as_mut().expect("a session is open until it is dropped").call_with_bytes(method, args, view, &payloads);
+        self.publish();
+        let took = styk_alloc::peak_bytes().saturating_sub(began);
+        let wanted = (took + took / 4).min(styk_alloc::ceiling() / 2);
+        let learned = self.working.entry(method.to_string()).or_default();
+        *learned = (*learned).max(wanted);
+        let after = self.session().history_marks();
+        self.costs.note(method, depths, after, wanted);
+        answer
+    }
+
     /// [`EditSession::call`] of a command whose second argument is the document of another session: `args` has a placeholder there, and
     /// the document is `document`'s, as it is now. Leaving a movieclip gives the clip the session of its own edited to the session of the
     /// document it was entered from (`publishMovieclipEdit`), the tree handed over as it stands, not as JSON.

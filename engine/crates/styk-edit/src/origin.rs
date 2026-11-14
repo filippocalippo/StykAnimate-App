@@ -268,7 +268,7 @@ impl Editor {
         for &slot in slots {
             let object = &objects[slot];
             let Some(figure) = figure_of(object).filter(|figure| figure.path(&["_styk", "animationOrigin"]).is_some_and(Value::truthy)) else { continue };
-            if ["spatialMesh", "movieclip", "drawing"].iter().any(|key| figure.path(&["_styk", key]).is_some_and(Value::truthy)) ||
+            if ["spatialMesh", "movieclip", "drawing", "box"].iter().any(|key| figure.path(&["_styk", key]).is_some_and(Value::truthy)) ||
                 object.get("_stykSpatial").is_some_and(Value::truthy) ||
                 object.get("_stykIK").and_then(Value::as_obj).is_some_and(|controllers| controllers.iter().any(|(_, controller)| controller.get("spatialTarget").is_some_and(Value::truthy))) {
                 return Err(EditError::Unported("an animation-origin figure with a 3D pose, mesh, movieclip or drawing".into()));

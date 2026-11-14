@@ -20,7 +20,8 @@ const MAX_PATH_CHARS = 160000;
 const nameMessage=row=>row.name||{messageKey:'assetLibrary.figureNumber',messageParams:{id:String(row.id)}};
 const nameOf=row=>String(row.name||interfaceText('assetLibrary.figureNumber',{id:String(row.id)}));
 // Canonical preview kinds never depend on the interface language.
-const kindMessage=kind=>({messageKey:{Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure'}[kind]});
+const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxFigure',Item:'assetLibrary.item',Blocks:'assetLibrary.blocks'};
+const kindMessage=kind=>({messageKey:KIND_MESSAGES[kind]});
 const escapeHTML = (value) =>
   String(value).replace(
     /[&<>"']/g,
@@ -207,7 +208,7 @@ export class AssetLibrary {
 
   filter() {
     // Keep translated kind searches while preview classification stays canonical.
-    const kinds = this.query && new Map(['Movieclip', 'Text', 'Image', 'Figure'].map(kind => [kind, interfaceText(kindMessage(kind).messageKey).toLocaleLowerCase()]));
+    const kinds = this.query && new Map(Object.keys(KIND_MESSAGES).map(kind => [kind, interfaceText(kindMessage(kind).messageKey).toLocaleLowerCase()]));
     this.filtered = this.query
       ? this.records.filter((record) => record.search.includes(this.query) || kinds.get(record.kind).includes(this.query))
       : this.records;

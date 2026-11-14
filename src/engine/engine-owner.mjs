@@ -46,15 +46,20 @@ import {createOwnedDrawings, DRAWING_COMMITS} from './engine-owner-drawing.mjs';
 import {appBoundsMarker} from './engine-edit-bounds.mjs';
 import {createShown} from './engine-shown.mjs';
 import {createClipboards} from './engine-clipboards.mjs';
-import {SESSION_COMMANDS, VIEW_CALLS} from './engine-commands.mjs';
+import {SESSION_COMMANDS, SESSION_READS, VIEW_CALLS} from './engine-commands.mjs';
 import {yieldLoadTask} from '../yield-task.mjs';
 import {drawingFigures} from '../figure-types.mjs';
 
-/** One call of an edit session, with or without another session's document (`clip`) or a block world's bytes (`packed`): the span the
- * profiler shows per method. */
-function sessionCall(live, method, args, view, clip, packed) {
+/** One call of an edit session, with or without another session's document (`clip`), a block world's bytes (`packed`) or bytes beside
+ * its arguments (`bytes`, from `sessionPayload`): the span the profiler shows per method. */
+function sessionCall(live, method, args, view, clip, packed, bytes) {
   const span = traceBegin('edit session call');
-  try { return clip ? live.call_with_document(method, args, view, clip) : packed ? live.call_with_world(method, args, view, packed) : live.call(method, args, view); }
+  try {
+    if (clip) return live.call_with_document(method, args, view, clip);
+    if (packed) return live.call_with_world(method, args, view, packed);
+    if (bytes?.length) return live.call_with_bytes(method, args, view, joinBytes(bytes), Uint32Array.from(bytes, part => part.byteLength));
+    return live.call(method, args, view);
+  }
   // The span's arguments are built only for the developer tools; statistics hear its name and duration (src/trace.mjs).
   finally { if (span !== 0) traceEnd(span, tracing ? {method} : undefined); }
 }
@@ -69,9 +74,6 @@ const BAKE_SLICE_MS = 6;
  * nothing and answer false, which the owner knows without asking the session. */
 const ENDS_EDIT = {commitVfxClipEdit: '_vfxClipEdit', cancelVfxClipEdit: '_vfxClipEdit', commitAnimationEdit: '_animationEdit', cancelAnimationEdit: '_animationEdit'};
 
-/** The editor's reads the session answers (`Editor::interface_query`): the values the interface shows of the frame on show,
- * from the engine's own evaluation. */
-const SESSION_READS = ['animationValue', 'vfxEffects', 'segmentAnimationTarget', 'getIKSettings', 'getSpatialPose', 'getSpatialMotion', 'sampleVfxClip'];
 /** Where the values a refusal names start in its message (`styk_edit::PARAMS`). */
 const PARAMS = '\u001f';
 
@@ -82,12 +84,16 @@ const PARAMS = '\u001f';
  * (`styk-edit/src/args.rs`): an object member that is `undefined` (a command may remove what it names) and a number that is not
  * finite (the editor's own validation refuses it); `encoded` says the session has to decode them. Trailing arguments that are
  * `undefined` are not sent: the call is the editor's call without them, whose parameters then take their defaults (JSON would
- * have made each one `null`, which a command can read as a value: no folder, no layer).
- * @returns {{text: string, encoded: boolean}|null}
+ * have made each one `null`, which a command can read as a value: no folder, no layer). Bytes (a `Uint8Array` or an
+ * `ArrayBuffer`: a picture) are not text at all: each is `{"@bytes": i}` there and crosses as itself beside it (`bytes`,
+ * `EditSession.call_with_bytes`), never as base64.
+ * @returns {{text: string, encoded: boolean, bytes: Uint8Array[]}|null}
  */
 function sessionPayload(args) {
   let data = true, encoded = false;
+  const bytes = [];
   const replacer = function (key, value) {
+    if (value instanceof Uint8Array || value instanceof ArrayBuffer) { bytes.push(value instanceof ArrayBuffer ? new Uint8Array(value) : value); return {'@bytes': bytes.length - 1}; }
     if (typeof value === 'function') { const marker = appBoundsMarker(value); data &&= Boolean(marker); return marker; }
     if (typeof value === 'number' && !Number.isFinite(value)) { encoded = true; return {'@number': String(value)}; }
     if (value === undefined && !Array.isArray(this)) { encoded = true; return {'@undefined': true}; }
@@ -95,7 +101,16 @@ function sessionPayload(args) {
   };
   let count = args.length;
   while (count && args[count - 1] === undefined) count--;
-  try { const text = JSON.stringify(count === args.length ? args : args.slice(0, count), replacer); return data ? {text, encoded} : null; } catch { return null; }
+  try { const text = JSON.stringify(count === args.length ? args : args.slice(0, count), replacer); return data ? {text, encoded, bytes} : null; } catch { return null; }
+}
+
+/** The payloads of a call one after another, as the session takes them. */
+function joinBytes(parts) {
+  if (parts.length === 1) return parts[0];
+  const joined = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
+  let at = 0;
+  for (const part of parts) { joined.set(part, at); at += part.byteLength; }
+  return joined;
 }
 const selectionMetadata = state => Object.fromEntries(['polygonSelection', 'segmentIds', 'branch'].filter(key => Object.hasOwn(state, key)).map(key => [key, state[key]]));
 
@@ -646,7 +661,7 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
     const pastes = name === 'pasteSelection' ? {figureClipboardPastes: true} : {};
     const encoded = payload.encoded ? {encoded: true} : {};
     const viewText = more => JSON.stringify({...view(), patch: true, changesOnly: true, draws: pool(more), drawPool: true, ...pastes, ...encoded});
-    const run = more => sessionCall(live, name, payload.text, viewText(more), clipSession, packed);
+    const run = more => sessionCall(live, name, payload.text, viewText(more), clipSession, packed, payload.bytes);
     let text = run();
     // A call that makes more identities than the pool holds (rippling the audio cuts many clips) changed nothing: it asks again with enough.
     if (text.includes('"unported"') && JSON.parse(text).reason?.startsWith('a call that draws more than the pool')) text = run(MANY_DRAWS);

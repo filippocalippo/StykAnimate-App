@@ -22,6 +22,7 @@ mod drawing_structure;
 mod disconnect;
 mod duplicate_drag;
 mod bounds;
+mod box_pose;
 mod camera_bake;
 mod camera_commands;
 mod camera_motion;
@@ -102,13 +103,26 @@ use std::sync::Arc;
 use styk_doc::{Obj, Value};
 
 /// What the interface's read view knows of a figure type without holding it (src/lazy-table.mjs `figureRow`): `id`, `name`, the drawing
-/// `cel` it carries, its `kind` (`Movieclip`, `Text`, `Image` or `Figure`, as the figure library classifies it), its `segments` count and
+/// `cel` it carries, its `kind` (`Movieclip`; `Box` for a box figure, `Item` for an item, `docs/engine/boxes.md`; `Blocks` for the carrier of a
+/// block layer's key; else `Text`, `Image` or `Figure`, as the figure library classifies it), its `segments` count and
 /// whether it draws `pictures`. A field the figure lacks is `null`, a segment count included.
 pub fn figure_row(figure: &Value) -> Value {
     let present = |key: &str| figure.get(key).cloned().unwrap_or(Value::Null);
     let has = |key: &str| figure.get(key).and_then(Value::elements).is_some_and(|items| !items.is_empty());
     let segments = figure.get("segments").and_then(Value::elements);
-    let kind = if figure.path(&["_styk", "movieclip"]).is_some_and(Value::truthy) { "Movieclip" } else if has("text_assets") { "Text" } else if has("image_assets") { "Image" } else { "Figure" };
+    let kind = if figure.path(&["_styk", "movieclip"]).is_some_and(Value::truthy) {
+        "Movieclip"
+    } else if let Some(kind) = box_pose::box_row_kind(figure) {
+        kind
+    } else if crate::content::carrier_world(figure).is_some() {
+        "Blocks"
+    } else if has("text_assets") {
+        "Text"
+    } else if has("image_assets") {
+        "Image"
+    } else {
+        "Figure"
+    };
     let count = match figure.get("segment_count") { Some(Value::Null) | None => segments.map_or(Value::Null, |items| Value::Num(items.len() as f64)), Some(other) => other.clone() };
     let image_segment = segments.is_some_and(|items| items.iter().any(|segment| {
         segment.get("segment_type").and_then(Value::as_str) == Some("image") || segment.get("segment_kind").and_then(Value::as_str) == Some("image") || segment.get("primitive_code").and_then(Value::as_f64) == Some(2.0)
@@ -932,6 +946,9 @@ impl Editor {
             "updateBuilderSegmentStyle" => return self.update_builder_segment_style_checked(args.first(), args.get(1), check),
             "replaceFigureColor" => return self.replace_figure_color_checked(args.first(), args.get(1), &arg(2), check),
             _ => {}
+        }
+        if let Some(result) = self.box_call(method, args) {
+            return result;
         }
         if let Some(result) = self.range_call(method, args) {
             return result;

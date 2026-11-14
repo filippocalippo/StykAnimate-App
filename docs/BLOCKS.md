@@ -35,9 +35,9 @@ Two words are kept apart everywhere, in stored names, modules and commands: a **
 
 ## Box figures
 
-A box figure is an ordinary figure whose segments carry a box. What it stores, how it is evaluated and drawn, and
-how figures joined to it are placed and ordered are built ([engine/boxes.md](engine/boxes.md)); its editing, its
-refusal by the Pivot export and its interface are planned.
+A box figure is an ordinary figure whose segments carry a box. What it stores, how it is evaluated and drawn,
+how figures joined to it are placed and ordered, its commands and its refusal by the Pivot export are built
+([engine/boxes.md](engine/boxes.md)); its interface is planned.
 
 **Stored.** On the figure: `_styk.box = {version: 1, unit, steps, texture: {w, h}, inherit?, item?, source?}`
 (`unit`: scene units per texel; `steps`: 8 or 16, the default for its poses; `inherit: true`: joined to a part of a box
@@ -81,11 +81,17 @@ places it for good. A box figure that asks for it (`inherit`; an item does) take
 joined to, its rest, turn and tilt and all above it, and turns by its own facing within it, so a sword turns with the
 arm. A held stick figure follows the same order; a stick figure holds anything as it always did.
 
-**Edited** (Planned). `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are session commands, one history step
-each, part of an open gesture when there is one; a swing is today's pose edit.
+**Edited.** `insertBoxFigure` makes one from a box model and its picture (the picture handed over as bytes) on the
+active figure layer, as a library figure is inserted. `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are
+session commands, one history step each, part of an open gesture when there is one; a change of view keeps every
+part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. A flip turns a box figure to face the other way, its skin unmirrored,
+and cannot turn it upside down. `replaceBoxPicture` gives every instance a new skin and `replaceBoxModel` a new shape
+(classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface reads of a pose. Every other
+command works on a box figure as on any figure, except those that would change its joints (Build, Set Origin,
+Disconnect, copying a branch of it) and Combine, which refuse it with a message.
 
-**Refused** (Planned). A Pivot file cannot hold a box figure: the export names the feature, as it does for the others it
-cannot keep.
+**Refused.** A Pivot file cannot hold a box figure: the export names the feature, as it does for the others it
+cannot keep (a Pivot figure file refuses only when the figure it saves is one).
 
 **In the interface** (Planned). A box figure's Properties show **Facing**, a part's show **Turn**: a dial with a notch per
 view and the current view drawn in its middle, with a step either way beside it and Tilt as a stepper. On the

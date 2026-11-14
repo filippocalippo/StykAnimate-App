@@ -454,6 +454,18 @@ impl Session {
         answer
     }
 
+    /// [`Session::call`] with byte payloads beside the arguments: each `{"@bytes": i}` among them is `bytes[i]` (`crate::args::with_bytes`).
+    /// A picture the interface holds as bytes crosses so (`insertBoxFigure`, `replaceBoxPicture`, `replaceBoxModel`), never as base64
+    /// text: the document keeps the bytes as a blob, as it keeps the pictures of a file it opened.
+    pub fn call_with_bytes(&mut self, method: &str, args: &str, view: &str, bytes: &[Arc<[u8]>]) -> String {
+        let parsed = (styk_doc::json::parse(args.as_bytes()), styk_doc::json::parse(view.as_bytes()));
+        let (Ok(args), Ok(view)) = parsed else {
+            return styk_doc::json::to_string(&response_value(vec![("status", Value::str("error")), ("error", Value::str("the call's arguments are not JSON"))]));
+        };
+        let args = crate::args::with_bytes(&args, bytes);
+        styk_doc::json::to_string(&self.call_values(method, &args, &view))
+    }
+
     /// The frame on show stays on show: what is kept to build the next frame over a dense one is let go of ([`Editor::rest`]).
     pub fn rest(&mut self) {
         self.editor.rest();

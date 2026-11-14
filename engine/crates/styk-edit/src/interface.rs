@@ -118,6 +118,8 @@ impl Editor {
             // The reads of the 3D rig inspector and the effect clips' sampling (the interface never evaluates them itself).
             "getSpatialPose" => self.interface_spatial(arg(0), false),
             "getSpatialMotion" => self.interface_spatial(arg(0), true),
+            // What the Facing and Turn controls show of a box figure (box_pose.rs).
+            "getBoxPose" => self.interface_box_pose(arg(0)),
             "sampleVfxClip" => (|| {
                 let id = arg(0).ok_or_else(|| EditError::Invalid("errors.editorVfxClips.selectAnEffectClip".into()))?;
                 let tick = arg(1).and_then(|tick| tick.as_f64()).unwrap_or(self.tick);

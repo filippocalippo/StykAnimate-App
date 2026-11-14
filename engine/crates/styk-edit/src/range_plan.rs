@@ -137,6 +137,8 @@ pub(crate) struct Context<'a> {
     pub bounds: &'a BoundsOf<'a>,
     /// The origin owner reflects retained support and local offsets in JS order.
     pub mirror_origin: &'a dyn Fn(&Value, &Value, &mut Obj, bool) -> Result<(), EditError>,
+    /// A box figure's flip (`Editor::box_mirror`): its angles and box pose, `None` for a figure flipped as a picture.
+    pub mirror_box: &'a dyn Fn(&Value, &Value, bool) -> Result<Option<(Value, Value)>, EditError>,
 }
 
 /// A planned frame (`{frame, changedUids, structural}`).
@@ -970,11 +972,25 @@ pub(crate) fn plan(context: &Context, frame: &Value, uids: &[u32], operation: &O
                                 patch.push(("root_y", Value::Num(native_finite(Some(2.0 * center[1] - y), "Figure Y")?)));
                             }
                         }
-                        let angles = numbers(object.get("angles")).into_iter().map(|a| Value::Num(if horizontal { std::f64::consts::PI - a } else { -a }));
-                        patch.push(("angles", Value::array(angles.collect())));
+                        // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
+                        let boxed = match figure { Some(figure) => (context.mirror_box)(figure, object, horizontal)?, None => None };
+                        let pose = match boxed {
+                            Some((angles, pose)) => {
+                                patch.push(("angles", angles));
+                                Some(pose)
+                            }
+                            None => {
+                                let angles = numbers(object.get("angles")).into_iter().map(|a| Value::Num(if horizontal { std::f64::consts::PI - a } else { -a }));
+                                patch.push(("angles", Value::array(angles.collect())));
+                                None
+                            }
+                        };
                         patch.push(("bend_flag", Value::Num(1.0)));
                         patch.push(("bends", Value::array(held_bends().into_iter().map(|b| Value::Num(-b)).collect())));
-                        patch.push(("image_text_flags", Value::Num(if object.get("image_text_flags").is_some_and(Value::truthy) { 0.0 } else { 1.0 })));
+                        match pose {
+                            Some(pose) => patch.push(("_stykBox", pose)),
+                            None => patch.push(("image_text_flags", Value::Num(if object.get("image_text_flags").is_some_and(Value::truthy) { 0.0 } else { 1.0 }))),
+                        }
                     }
                 }
                 let changed = changes.patch(slot, patch, &["runtime_segments"]);

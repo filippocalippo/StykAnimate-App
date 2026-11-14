@@ -4,6 +4,7 @@
 mod damage;
 mod blocks;
 mod blocks_edit;
+mod box_pose;
 mod branch_thickness;
 mod camera_bake_order;
 mod camera_follow;

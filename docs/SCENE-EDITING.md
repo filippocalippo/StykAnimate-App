@@ -305,6 +305,24 @@ bends around their parent joints; explicit branch selection includes descendants
 and figures attached to that branch. Unselected segment poses stay unchanged,
 and connected children follow their parent endpoints. Each command is one undo step.
 
+A box figure ([BLOCKS.md](BLOCKS.md)) flips by turning to face the other way rather than
+by mirroring its pictures, so its skin stays the right way round: its facing and its
+parts' turns are mirrored, and each part takes the pose of its mirror-image part (an arm
+the other arm's). The figure's mirror flag is left as it was. A box figure cannot be
+flipped upside down: the flip is refused with a message. A segment or branch flip of a
+box figure reflects those parts' angles as it does for any figure.
+
+## Box figure commands
+
+Box figures are made, turned and re-skinned by their own commands ([engine/boxes.md](engine/boxes.md#commands)):
+`insertBoxFigure` places one on the active figure layer, `setBoxFacing`, `setBoxPart`,
+`stepBoxTurn` and `setBoxSteps` change its views (one undo step each, or part of an open
+gesture: a turn dragged across many views is one undo step), and `replaceBoxPicture` and
+`replaceBoxModel` change the skin or shape of every instance. Copy, paste, duplicate,
+delete, layers, stacking, scale, opacity, joining, the library, movieclips and range edits
+treat a box figure as any figure. Build cannot change its joints, and Combine and the
+Pivot export refuse it, each with a message.
+
 ## Alt-drag figure transforms
 
 Alt-dragging a figure joint preserves an existing multiple-figure selection and

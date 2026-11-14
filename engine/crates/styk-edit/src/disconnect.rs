@@ -221,6 +221,10 @@ impl Editor {
         if self.layer_locked(id) {
             return Err(invalid("errors.editorDisconnect.unlockTheFigureBeforeDisconnectingASegment"));
         }
+        // A box figure's parts come from its shape (docs/engine/boxes.md): a part taken away would be a part of no box figure.
+        if crate::box_pose::is_box_figure(&figure) {
+            return Err(invalid("errors.boxFigures.aBoxFiguresJointsComeFromItsShape"));
+        }
         let segments = items(figure.get("segments"));
         if segments.iter().any(|s| s.get("_stykRig").is_some_and(Value::truthy)) || figure.path(&["_styk", "spatialMesh"]).is_some_and(Value::truthy) {
             return Err(invalid("errors.editorDisconnect.figuresWithRigRelationshipsCannotBeSplit"));

@@ -407,6 +407,8 @@ impl Editor {
         let (center, selected_only) = transform_options(options)?;
         self.transform_selection("Flip figures", center, selected_only, |editor, object, pivot, root, figure| {
             let previous = editor.origin_rotation(figure, &Value::object(object.clone()))?;
+            // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
+            let boxed = editor.box_mirror(figure, &Value::object(object.clone()), horizontal)?;
             if root {
                 if horizontal {
                     object.set("root_x", Value::Num(2.0 * pivot[0] - field(object, "root_x")));
@@ -414,7 +416,13 @@ impl Editor {
                     object.set("root_y", Value::Num(2.0 * pivot[1] - field(object, "root_y")));
                 }
             }
-            map_numbers(object, "angles", |a| if horizontal { std::f64::consts::PI - a } else { -a });
+            match &boxed {
+                Some((angles, pose)) => {
+                    object.set("angles", angles.clone());
+                    object.set("_stykBox", pose.clone());
+                }
+                None => map_numbers(object, "angles", |a| if horizontal { std::f64::consts::PI - a } else { -a }),
+            }
             if object.get("bend_flag").is_some_and(Value::truthy) {
                 map_numbers(object, "bends", |b| -b);
             } else {
@@ -422,8 +430,10 @@ impl Editor {
                 object.set("bends", Value::array(segments.iter().map(|s| Value::Num(-s.get("bend_rad").and_then(Value::as_f64).unwrap_or(0.0))).collect()));
             }
             object.set("bend_flag", Value::Num(1.0));
-            let flipped = !object.get("image_text_flags").is_some_and(Value::truthy);
-            object.set("image_text_flags", Value::Num(if flipped { 1.0 } else { 0.0 }));
+            if boxed.is_none() {
+                let flipped = !object.get("image_text_flags").is_some_and(Value::truthy);
+                object.set("image_text_flags", Value::Num(if flipped { 1.0 } else { 0.0 }));
+            }
             crate::origin::mirror_support(figure, object, horizontal);
             editor.reflect_origin_offset(figure, object, horizontal, previous)?;
             Ok(())

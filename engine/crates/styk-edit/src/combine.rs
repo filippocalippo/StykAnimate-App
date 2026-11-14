@@ -182,6 +182,10 @@ impl Editor {
         let mut scale: Option<f64> = None;
         for &slot in &slots {
             let (object, figure) = (&objects[slot], figure_of(&objects[slot]));
+            // A box figure's parts hang from its shape: combined into another figure they would be parts of none (docs/engine/boxes.md).
+            if crate::box_pose::is_box_figure(&figure) {
+                return Err(invalid("errors.boxFigures.boxFiguresCannotBeCombined"));
+            }
             // The editor combines a Stick Nodes shape, a 3D mesh, a movieclip, a drawing or an origin as it happens to leave them.
             if segments_of(&figure).iter().any(|s| truthy(s, "_sticknodes"))
                 || ["spatialMesh", "movieclip", "drawing", "animationOrigin"].iter().any(|k| figure.path(&["_styk", k]).is_some_and(Value::truthy))

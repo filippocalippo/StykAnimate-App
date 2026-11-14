@@ -37,9 +37,19 @@ export function frameSummary(frames, index) {
   return table ? table.rowAt(index) : frameRow(frames[index]);
 }
 
+/** What kind of figure a definition is, as its row says (styk_edit::figure_row): a movieclip; a box figure (`Box`) or an item (`Item`,
+ * docs/engine/boxes.md); the carrier of a block layer's key (`Blocks`); else text, a picture or a figure. */
+function figureKind(figure) {
+  const styk = figure?._styk, box = styk?.box;
+  if (styk?.movieclip) return 'Movieclip';
+  if (box && typeof box === 'object' && !Array.isArray(box)) return box.item ? 'Item' : 'Box';
+  if (typeof styk?.blocks?.world === 'string') return 'Blocks';
+  return figure?.text_assets?.length ? 'Text' : figure?.image_assets?.length ? 'Image' : 'Figure';
+}
+
 /** The row of a figure type (see `ROW`). */
 export function figureRow(figure) {
-  const kind = figure?._styk?.movieclip ? 'Movieclip' : figure?.text_assets?.length ? 'Text' : figure?.image_assets?.length ? 'Image' : 'Figure';
+  const kind = figureKind(figure);
   const imageSegment = figure?.segments?.some?.(segment => segment.segment_type === 'image' || segment.segment_kind === 'image' || segment.primitive_code === 2);
   return {id: figure?.figure_type_id ?? null, name: figure?.name ?? null, cel: figure?._styk?.drawing?.celId ?? null, kind,
     segments: figure?.segment_count ?? figure?.segments?.length ?? null, pictures: Boolean(figure?.image_assets?.length || imageSegment)};

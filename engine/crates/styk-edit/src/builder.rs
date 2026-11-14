@@ -624,6 +624,11 @@ impl Editor {
     pub(crate) fn builder_call(&mut self, method: &str, args: &[Value]) -> Option<Result<Value, EditError>> {
         if let Some(result) = self.native_property_call(method, args) { return Some(result); }
         let given = |i: usize| args.get(i);
+        // A box part is the picture its shape draws: its kind of segment cannot change (docs/engine/boxes.md).
+        let reshapes = method == "convertSegment" || (matches!(method, "updateBuilderSegmentStyle" | "updateSegmentStyle" | "updateSegmentBranchStyle") && given(0).is_some_and(|patch| patch.get("shape").is_some()));
+        if reshapes && self.selected_box_figure() {
+            return Some(Err(EditError::Invalid("errors.boxFigures.aBoxFiguresJointsComeFromItsShape".into())));
+        }
         Some(match method {
             "updateBuilderSegmentStyle" => self.update_builder_segment_style(given(0), given(1)),
             "updateSegmentStyle" => self.update_builder_segment_style(Some(given(0).unwrap_or(&Value::object(Obj::new()))), None),

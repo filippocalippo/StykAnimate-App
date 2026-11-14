@@ -1,0 +1,756 @@
+//! Box figures edited through the session (docs/engine/boxes.md "Commands", docs/BLOCKS.md "Box figures"): a figure made from a
+//! box model and its picture, its views turned, tilted and stepped, its flip, a new skin or shape, the read the interface shows, and
+//! what every other command does with one: works, or refuses with a message. Every edit is one history entry that undoes and redoes,
+//! and the document opens as it is after each. Swings are stated through the engine's own rest-angle functions
+//! (`boxes::Model::rest_angles`), never as numbers worked out here, so they hold whatever the evaluation's rule for what a part
+//! carries; exact numbers are stated only for a figure whose parts all rest upright. Shapes and pictures are made by the tests.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use styk_doc::{Value, json};
+use styk_edit::load::prepare_for_editor;
+use styk_edit::session::Session;
+use styk_eval::boxes::{self, Model, PartPose, Pose};
+
+#[path = "../../styk-eval/tests/support/boxes.rs"]
+mod box_support;
+
+fn parse(text: &str) -> Value {
+    json::parse(text.as_bytes()).unwrap()
+}
+
+fn text(value: &Value) -> String {
+    json::to_string(value)
+}
+
+/// A character whose parts all rest upright: every bone along the up axis, no rest orientation. Turning it about the upright
+/// axis changes no rest direction (each bone is drawn straight up or down in every view).
+const UPRIGHT: &str = r#"{"version":1,"name":"Upright","texture":{"w":64,"h":64},"steps":8,"parts":[
+ {"id":"body","name":"Body","pivot":[0,12,0],"end":[0,24,0],"cubes":[{"origin":[-4,12,-2],"size":[8,12,4],"uv":[16,16]}]},
+ {"id":"head","name":"Head","parent":"body","pivot":[0,24,0],"end":[0,32,0],"cubes":[{"origin":[-4,24,-4],"size":[8,8,8],"uv":[0,0]}]},
+ {"id":"rightArm","name":"Right arm","parent":"body","pivot":[-6,22,0],"end":[-6,12,0],"cubes":[{"origin":[-8,12,-2],"size":[4,12,4],"uv":[40,16]}]},
+ {"id":"leftArm","name":"Left arm","parent":"body","pivot":[6,22,0],"end":[6,12,0],"cubes":[{"origin":[4,12,-2],"size":[4,12,4],"uv":[40,16],"mirror":true}]},
+ {"id":"rightHand","name":"Right hand","parent":"rightArm","node":true,"pivot":[-6,12,0],"end":[-6,12,0]},
+ {"id":"rightLeg","name":"Right leg","pivot":[-2,12,0],"end":[-2,0,0],"cubes":[{"origin":[-4,0,-2],"size":[4,12,4],"uv":[0,16]}]},
+ {"id":"leftLeg","name":"Left leg","pivot":[2,12,0],"end":[2,0,0],"cubes":[{"origin":[0,0,-2],"size":[4,12,4],"uv":[0,16],"mirror":true}]}]}"#;
+
+/// The same character with slim arms: three texels wide, their pictures elsewhere on the skin (a new shape with the same parts).
+fn slim() -> String {
+    UPRIGHT.replace(r#""origin":[-8,12,-2],"size":[4,12,4],"uv":[40,16]"#, r#""origin":[-7,12,-2],"size":[3,12,4],"uv":[40,32]"#).replace(r#""origin":[4,12,-2],"size":[4,12,4],"uv":[40,16],"mirror":true"#, r#""origin":[4,12,-2],"size":[3,12,4],"uv":[32,48]"#).replace(r#""name":"Upright""#, r#""name":"Slim""#)
+}
+
+/// An animal whose head and snout lie along its facing: the head's bone points at the viewer at facing 0 and across the picture
+/// seen from the side, the tail's away from the viewer, and the legs hang from a body that lies along it too.
+const SNOUT: &str = r#"{"version":1,"name":"Snout","texture":{"w":64,"h":32},"steps":8,"parts":[
+ {"id":"body","name":"Body","pivot":[0,8,-6],"end":[0,8,6],"cubes":[{"origin":[-4,6,-6],"size":[8,6,12],"uv":[0,0]}]},
+ {"id":"head","name":"Head","parent":"body","pivot":[0,10,6],"end":[0,10,12],"cubes":[{"origin":[-3,8,6],"size":[6,6,6],"uv":[40,0]}]},
+ {"id":"snout","name":"Snout","parent":"head","pivot":[0,9,12],"end":[0,9,14],"cubes":[{"origin":[-1,8,12],"size":[2,2,2],"uv":[40,12]}]},
+ {"id":"tail","name":"Tail","parent":"body","pivot":[0,10,-6],"end":[0,12,-10],"cubes":[{"origin":[-1,10,-10],"size":[2,2,4],"uv":[0,20]}]},
+ {"id":"frontLeg","name":"Front leg","parent":"body","pivot":[-2,6,4],"end":[-2,0,4],"cubes":[{"origin":[-3,0,3],"size":[2,6,2],"uv":[20,20]}]}]}"#;
+
+/// The stated default: scene units a texel.
+const UNIT: f64 = 4.0;
+
+/// A PNG of `width` × `height` pixels, `pixel(x, y)` each: stored (uncompressed) blocks, so the test needs no encoder.
+fn png(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in bytes {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { 0xedb8_8320 ^ (crc >> 1) } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+    let mut raw = Vec::new();
+    for y in 0..height {
+        raw.push(0);
+        for x in 0..width {
+            raw.extend_from_slice(&pixel(x, y));
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (at, block) in blocks.iter().enumerate() {
+        zlib.push(u8::from(at + 1 == blocks.len()));
+        let length = block.len() as u16;
+        zlib.extend_from_slice(&length.to_le_bytes());
+        zlib.extend_from_slice(&(!length).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    let mut chunk = |kind: &[u8], data: &[u8]| {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(data);
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&crc(&body).to_be_bytes());
+    };
+    let mut header = Vec::new();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(b"IHDR", &header);
+    chunk(b"IDAT", &zlib);
+    chunk(b"IEND", &[]);
+    out
+}
+
+/// A skin made for the test: each 8 × 8 block of texels its own colour.
+fn skin(width: u32, height: u32) -> Vec<u8> {
+    png(width, height, |x, y| [(x / 8 * 30) as u8, (y / 8 * 30) as u8, 128, 255])
+}
+
+/// A session on the document a recorded tape starts from (a layer sheet holding one stick figure), with the view the interface
+/// would send: the selection the session answers with is the next call's.
+struct Editor {
+    session: Session,
+    tick: f64,
+    uid: Option<u32>,
+    uids: Vec<u32>,
+    joint: f64,
+    active: String,
+    /// The last call made, for what an assertion says.
+    last: String,
+    /// What the selection holds besides figures and a joint (a branch, segments), as the interface sends it back.
+    metadata: String,
+}
+
+impl Editor {
+    fn new() -> Editor {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/edit/startup-sheet.reference.json");
+        let reference = parse(&std::fs::read_to_string(file).unwrap());
+        let first = reference.get("steps").unwrap().item(0).unwrap();
+        let mut state = first.get("state").unwrap().as_obj().unwrap().clone();
+        for (key, value) in reference.get("editor").unwrap().as_obj().unwrap().iter() {
+            state.set(key, value.clone());
+        }
+        let document = parse(first.get("document").unwrap().as_str().unwrap());
+        let session = Session::start(document, &text(&Value::object(state))).unwrap();
+        Editor { session, tick: 0.0, uid: Some(1), uids: vec![1], joint: -1.0, active: "layer-1".into(), last: String::new(), metadata: String::new() }
+    }
+
+    fn view(&self) -> String {
+        let uuids: Vec<String> = (1..=24).map(|i| format!("[\"uuid\",\"00000000-0000-4000-8000-{i:012}\"]")).collect();
+        format!(
+            r#"{{"tick":{},"frameIndex":0,"selectedUid":{},"selectedUids":{},"selectedJoint":{},"activeLayerId":"{}","draws":[{}],"drawPool":true,"patch":true{}}}"#,
+            self.tick,
+            self.uid.map_or("null".into(), |u| u.to_string()),
+            text(&Value::array(self.uids.iter().map(|&u| Value::Num(u as f64)).collect())),
+            self.joint,
+            self.active,
+            uuids.join(","),
+            self.metadata
+        )
+    }
+
+    fn adopt(&mut self, answer: &Value) {
+        if let Some(state) = answer.get("state") {
+            self.uid = state.get("selectedUid").and_then(Value::as_f64).map(|u| u as u32);
+            self.uids = state.get("selectedUids").and_then(Value::numbers).unwrap_or_default().into_iter().map(|u| u as u32).collect();
+            self.joint = state.get("selectedJoint").and_then(Value::as_f64).unwrap_or(-1.0);
+            self.metadata = ["polygonSelection", "segmentIds", "branch"].iter().filter_map(|key| Some(format!(r#","{key}":{}"#, text(state.get(key)?)))).collect();
+        }
+    }
+
+    fn call(&mut self, method: &str, args: &str) -> Value {
+        if !matches!(method, "undo" | "redo") {
+            self.last = format!("{method}({args})");
+        }
+        let answer = parse(&self.session.call(method, args, &self.view()));
+        self.adopt(&answer);
+        answer
+    }
+
+    fn call_bytes(&mut self, method: &str, args: &str, bytes: Vec<u8>) -> Value {
+        let payloads: Vec<Arc<[u8]>> = vec![Arc::from(bytes)];
+        let answer = parse(&self.session.call_with_bytes(method, args, &self.view(), &payloads));
+        self.adopt(&answer);
+        answer
+    }
+
+    /// A call that must succeed, after which the document opens as it is.
+    fn ok(&mut self, method: &str, args: &str) -> Value {
+        let answer = self.call(method, args);
+        assert_eq!(answer.get("status").and_then(Value::as_str), Some("ok"), "{method}({args}): {}", text(&answer));
+        self.opens();
+        answer.get("result").cloned().unwrap_or(Value::Null)
+    }
+
+    /// The message key a refused call answers with.
+    fn refused(&mut self, method: &str, args: &str) -> String {
+        let answer = self.call(method, args);
+        assert_eq!(answer.get("status").and_then(Value::as_str), Some("error"), "{method} should be refused: {}", text(&answer));
+        answer.get("error").and_then(Value::as_str).unwrap_or_default().to_string()
+    }
+
+    fn opens(&self) {
+        let prepared = prepare_for_editor(self.report().clone(), true).unwrap_or_else(|e| panic!("the document no longer opens: {e}"));
+        assert_eq!(prepared.repairs, 0, "nothing needs mending");
+    }
+
+    fn report(&self) -> &Value {
+        self.session.report()
+    }
+
+    /// A box figure made from `model` with a skin of its texture's size, at `at`, selected. Answers its identity.
+    fn insert(&mut self, model: &str, extra: &str) -> u32 {
+        let parsed = boxes::parse_model(&parse(model)).unwrap();
+        let picture = skin(parsed.texture[0], parsed.texture[1]);
+        let answer = self.call_bytes("insertBoxFigure", &format!(r#"[{{"model":{model},"picture":{{"@bytes":0}},"at":{{"x":200,"y":300}}{extra}}}]"#), picture);
+        assert_eq!(answer.get("status").and_then(Value::as_str), Some("ok"), "insertBoxFigure: {}", text(&answer));
+        self.opens();
+        self.uid.expect("the new figure is selected")
+    }
+
+    /// The pose record of figure `uid` in the frame on show.
+    fn object(&mut self, uid: u32) -> Value {
+        let frame = parse(&self.session.query("frame", "[]", &self.view()).unwrap());
+        frame.get("objects").unwrap().elements().unwrap().iter().find(|o| o.get("unique_id").and_then(Value::as_f64) == Some(uid as f64)).expect("the figure is on show")
+    }
+
+    fn definition(&self, type_id: f64) -> Value {
+        self.report().get("figure_types").unwrap().elements().unwrap().iter().find(|f| f.get("figure_type_id").and_then(Value::as_f64) == Some(type_id)).expect("the definition")
+    }
+
+    fn read(&mut self, name: &str, args: &str) -> Value {
+        parse(&self.session.query(name, args, &self.view()).unwrap()).get("v").cloned().unwrap_or(Value::Null)
+    }
+
+    /// Undoes and redoes the last call: undo puts back `before`, redo the document as it is now.
+    fn undo_redo(&mut self, before: &Value) {
+        let after = text(self.report());
+        self.ok("undo", "[]");
+        assert_eq!(text(self.report()), text(before), "undo puts the document back after {}", self.last);
+        self.ok("redo", "[]");
+        assert_eq!(text(self.report()), after, "redo makes the change again");
+    }
+}
+
+fn angles(object: &Value) -> Vec<f64> {
+    object.get("angles").and_then(Value::numbers).unwrap()
+}
+
+fn pose(object: &Value) -> Pose {
+    object.get("_stykBox").map(|p| boxes::parse_pose(p).unwrap()).unwrap_or_default()
+}
+
+/// Each part's swing in `object`: its stored angle less its rest angle in the pose it holds (the engine's own function).
+fn swings(model: &Model, object: &Value) -> Vec<f64> {
+    let rest = model.rest_angles(Some(&pose(object)), UNIT * object.get("scale").and_then(Value::as_f64).unwrap_or(1.0), object.get("image_text_flags").is_some_and(Value::truthy));
+    angles(object).iter().zip(rest).map(|(angle, rest)| angle - rest).collect()
+}
+
+fn close(a: &[f64], b: &[f64], what: &str) {
+    assert_eq!(a.len(), b.len(), "{what}");
+    for (i, (x, y)) in a.iter().zip(b).enumerate() {
+        let d = (x - y).rem_euclid(std::f64::consts::TAU);
+        assert!(d.min(std::f64::consts::TAU - d) < 1e-9, "{what}: part {i}: {x} against {y}");
+    }
+}
+
+fn model(json: &str) -> Model {
+    boxes::parse_model(&parse(json)).unwrap()
+}
+
+// ------------------------------------------------------------------ making one
+
+#[test]
+fn a_box_figure_is_made_from_its_model_and_picture_on_the_active_layer_as_one_entry() {
+    let mut editor = Editor::new();
+    let before = editor.report().clone();
+    let source = r#","source":{"pack":"test-pack","key":"upright","sha256":"00"}"#;
+    let uid = editor.insert(UPRIGHT, &format!(r#","name":"Hero","facing":45,"steps":16{source}"#));
+    editor.undo_redo(&before);
+
+    let object = editor.object(uid);
+    assert_eq!((object.get("root_x").and_then(Value::as_f64), object.get("root_y").and_then(Value::as_f64)), (Some(200.0), Some(300.0)), "it stands where it was placed");
+    assert_eq!(text(object.get("_stykBox").unwrap()), r#"{"facing":45,"steps":16}"#);
+    let parsed = model(UPRIGHT);
+    let at_rest = parsed.rest_angles(Some(&pose(&object)), UNIT, false);
+    close(&angles(&object), &at_rest, "every part at rest in its view");
+    assert_eq!(angles(&object), parsed.rest_angles(None, UNIT, false), "an upright figure's rest is the same in every view");
+
+    let type_id = object.get("figure_type_id").and_then(Value::as_f64).unwrap();
+    let figure = editor.definition(type_id);
+    assert_eq!(figure.get("name").and_then(Value::as_str), Some("Hero"));
+    assert_eq!(text(figure.path(&["_styk", "box"]).unwrap()), r#"{"version":1,"unit":4,"steps":8,"texture":{"w":64,"h":64},"source":{"pack":"test-pack","key":"upright","sha256":"00"}}"#);
+    assert_eq!(figure.get("segments").and_then(Value::array_len), Some(7));
+    // The picture is kept as the bytes that were handed over, the data URL a picture of an opened file has.
+    match figure.get("image_assets").unwrap().item(0).unwrap().get("data_url") {
+        Some(Value::Blob(blob)) => assert!(&*blob.prefix == "data:image/png;base64," && *blob.bytes == *skin(64, 64)),
+        other => panic!("the picture is not the bytes handed over: {other:?}"),
+    }
+    let layer = editor.report().path(&["_styk", "layers", "assignments", &uid.to_string()]).and_then(Value::as_str).map(str::to_string);
+    assert!(layer.as_deref().is_none_or(|l| l == "layer-1"), "on the active figure layer: {layer:?}");
+    assert_eq!(editor.read("getBoxPose", "[]").get("steps").and_then(Value::as_f64), Some(16.0));
+
+    // A data URL is taken too, a picture drawn twice as fine, and a model's item flag goes with the figure.
+    let url = format!("data:image/png;base64,{}", Value::Blob(Arc::new(styk_doc::Blob { prefix: Arc::from(""), bytes: Arc::from(skin(128, 128)) })).text().unwrap());
+    let item = UPRIGHT.replacen(r#""steps":8,"#, r#""steps":8,"item":true,"#, 1);
+    editor.ok("insertBoxFigure", &format!(r#"[{{"model":{item},"picture":"{url}"}}]"#));
+    let second = editor.object(editor.uid.unwrap());
+    assert_eq!(editor.definition(second.get("figure_type_id").and_then(Value::as_f64).unwrap()).path(&["_styk", "box", "item"]), Some(&Value::Bool(true)));
+}
+
+#[test]
+fn what_cannot_be_a_box_figure_is_refused_and_changes_nothing() {
+    let mut editor = Editor::new();
+    let before = text(editor.report());
+    let refusal = |editor: &mut Editor, model: &str, picture: Vec<u8>| {
+        let answer = editor.call_bytes("insertBoxFigure", &format!(r#"[{{"model":{model},"picture":{{"@bytes":0}}}}]"#), picture);
+        answer.get("error").and_then(Value::as_str).unwrap_or_default().to_string()
+    };
+    assert_eq!(refusal(&mut editor, r#"{"version":2}"#, skin(64, 64)), "errors.boxFigures.theShapeCannotBeRead");
+    assert_eq!(refusal(&mut editor, UPRIGHT, b"GIF89a, not a PNG at all".to_vec()), "errors.boxFigures.thePictureIsNotAPngOfTheShapesSize");
+    assert_eq!(refusal(&mut editor, UPRIGHT, skin(64, 32)), "errors.boxFigures.thePictureIsNotAPngOfTheShapesSize");
+    assert_eq!(refusal(&mut editor, UPRIGHT, skin(96, 96)), "errors.boxFigures.thePictureIsNotAPngOfTheShapesSize");
+    assert_eq!(editor.refused("insertBoxFigure", &format!(r#"[{{"model":{UPRIGHT},"picture":"data:image/jpeg;base64,AAAA"}}]"#)), "errors.boxFigures.thePictureIsNotAPngOfTheShapesSize");
+    assert_eq!(text(editor.report()), before);
+
+    // A drawing layer and a block layer hold no figures.
+    let drawing = editor.ok("createDrawingLayer", r#"["Ink"]"#);
+    editor.active = drawing.get("id").and_then(Value::as_str).unwrap().to_string();
+    assert_eq!(refusal(&mut editor, UPRIGHT, skin(64, 64)), "errors.editorLayerSheet.drawingLayersAcceptOneDrawingCelAtA");
+    let blocks = editor.ok("createBlockLayer", r#"["Ground",{}]"#);
+    editor.active = blocks.get("id").and_then(Value::as_str).unwrap().to_string();
+    assert_eq!(refusal(&mut editor, UPRIGHT, skin(64, 64)), "errors.blocks.blockLayersHoldOnlyBlocks");
+}
+
+// ------------------------------------------------------------------ turning
+
+#[test]
+fn turning_an_upright_figure_changes_no_stored_angle() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, "");
+    editor.ok("updateObject", r#"[{"angles":[-1.2,-1.9,1.0,2.4,1.0,1.7,1.4]}]"#);
+    let posed = angles(&editor.object(uid));
+    for facing in [45.0, 90.0, 135.0, 180.0, -45.0, 30.0] {
+        let before = editor.report().clone();
+        assert_eq!(editor.ok("setBoxFacing", &format!(r#"[{{"facing":{facing}}}]"#)), Value::Bool(true));
+        editor.undo_redo(&before);
+        let object = editor.object(uid);
+        assert_eq!(pose(&object).facing, facing, "stored as given");
+        assert_eq!(angles(&object), posed, "facing {facing}: every bone is still drawn up or down");
+    }
+    assert_eq!(editor.ok("setBoxFacing", r#"[{"facing":30}]"#), Value::Bool(false), "the same facing changes nothing");
+}
+
+#[test]
+fn a_change_of_view_keeps_every_swing_of_a_figure_whose_bones_lie_along_its_facing() {
+    let parsed = model(SNOUT);
+    let mut editor = Editor::new();
+    let uid = editor.insert(SNOUT, "");
+    // Each part swung away from its rest.
+    let rest = parsed.rest_angles(None, UNIT, false);
+    let posed: Vec<f64> = rest.iter().enumerate().map(|(i, r)| r + 0.1 * (i as f64 + 1.0)).collect();
+    editor.ok("updateObject", &format!(r#"[{{"angles":{}}}]"#, text(&Value::nums(&posed))));
+    let swung = swings(&parsed, &editor.object(uid));
+    close(&swung, &[0.1, 0.2, 0.3, 0.4, 0.5], "the swings set");
+
+    let views: [(&str, &str); 8] = [
+        ("setBoxFacing", r#"{"facing":90}"#),
+        ("setBoxFacing", r#"{"facing":-135}"#),
+        ("setBoxPart", r#"{"segment":2,"turn":45}"#),
+        ("setBoxPart", r#"{"segment":1,"tilt":45}"#),
+        ("setBoxPart", r#"{"segment":2,"turn":-90,"tilt":-45}"#),
+        ("stepBoxTurn", r#"{"segment":1,"turn":1}"#),
+        ("stepBoxTurn", r#"{"turn":-3}"#),
+        ("setBoxSteps", r#"{"steps":16}"#),
+    ];
+    for (method, args) in views {
+        let before = editor.report().clone();
+        assert_eq!(editor.ok(method, &format!("[{args}]")), Value::Bool(true), "{method}({args})");
+        editor.undo_redo(&before);
+        let object = editor.object(uid);
+        close(&swings(&parsed, &object), &swung, &format!("after {method}({args})"));
+    }
+    let shown = pose(&editor.object(uid));
+    assert_eq!(shown.facing, -135.0 - 135.0 + 360.0, "three steps back from -135, wrapped");
+    assert_eq!(shown.parts.get(&1), Some(&PartPose { turn: 45.0, tilt: 45.0 }));
+    assert_eq!(shown.parts.get(&2), Some(&PartPose { turn: -90.0, tilt: -45.0 }));
+    assert_eq!(shown.steps, Some(16));
+    assert_eq!(editor.ok("setBoxSteps", r#"[{"steps":null}]"#), Value::Bool(true));
+    assert_eq!(pose(&editor.object(uid)).steps, None, "the figure's own count again");
+    close(&swings(&parsed, &editor.object(uid)), &swung, "after the figure's count again");
+}
+
+#[test]
+fn a_dragged_turn_of_many_steps_is_one_undo() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(SNOUT, "");
+    let before = editor.report().clone();
+    editor.ok("beginDrag", r#"["Turn"]"#);
+    for _ in 0..3 {
+        editor.ok("stepBoxTurn", r#"[{"turn":1}]"#);
+        editor.ok("stepBoxTurn", r#"[{"segment":2,"turn":1,"tilt":-1}]"#);
+    }
+    editor.ok("commitDrag", "[]");
+    let object = editor.object(uid);
+    assert_eq!(pose(&object).facing, 135.0, "whole steps from the front");
+    assert_eq!(pose(&object).parts.get(&2), Some(&PartPose { turn: 135.0, tilt: -135.0 }));
+    editor.ok("undo", "[]");
+    assert_eq!(text(editor.report()), text(&before), "one undo takes the whole gesture back");
+}
+
+#[test]
+fn turn_commands_refuse_what_they_cannot_turn() {
+    let mut editor = Editor::new();
+    assert_eq!(editor.refused("setBoxFacing", r#"[{"facing":45}]"#), "errors.boxFigures.selectABoxFigure", "a stick figure is selected");
+    let uid = editor.insert(UPRIGHT, "");
+    assert_eq!(editor.refused("setBoxFacing", r#"[{"facing":"left"}]"#), "errors.boxFigures.anglesMustBeFiniteDegrees");
+    assert_eq!(editor.refused("setBoxPart", r#"[{"segment":40,"turn":45}]"#), "errors.boxFigures.chooseAPartOfTheBoxFigure");
+    assert_eq!(editor.refused("stepBoxTurn", r#"[{"turn":0.5}]"#), "errors.boxFigures.turnByWholeSteps");
+    assert_eq!(editor.refused("setBoxSteps", r#"[{"steps":12}]"#), "errors.boxFigures.chooseEightOrSixteenViews");
+    assert_eq!(editor.refused("setBoxFacing", r#"[{"object":1,"facing":45}]"#), "errors.boxFigures.selectTheBoxFigureFirst", "a figure that is not selected");
+    editor.ok("select", &format!("[{uid}, -1]"));
+    editor.ok("setLayerLocked", r#"["layer-1", true]"#);
+    assert_eq!(editor.refused("setBoxFacing", r#"[{"facing":45}]"#), "errors.boxFigures.unlockTheLayerBeforeTurningTheFigure");
+}
+
+// ------------------------------------------------------------------ flip
+
+#[test]
+fn a_flipped_box_figure_faces_the_other_way_looking_the_same() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":45"#);
+    editor.ok("setBoxPart", r#"[{"segment":3,"turn":45,"tilt":-45}]"#);
+    let rest = parsed.rest_angles(Some(&pose(&editor.object(uid))), UNIT, false);
+    let posed: Vec<f64> = rest.iter().enumerate().map(|(i, r)| r + [0.1, 0.2, 0.7, -0.3, 0.0, 0.25, -0.15][i]).collect();
+    editor.ok("updateObject", &format!(r#"[{{"angles":{}}}]"#, text(&Value::nums(&posed))));
+    let original = editor.object(uid);
+    let before = editor.report().clone();
+    editor.ok("mirrorFigure", r#"["horizontal"]"#);
+    editor.undo_redo(&before);
+    let flipped = editor.object(uid);
+    assert!(!flipped.get("image_text_flags").is_some_and(Value::truthy), "the skin is not mirrored");
+    let shown = pose(&flipped);
+    assert_eq!(shown.facing, -45.0);
+    // The right arm (3) takes the left arm's pose (none) and the left arm (4) the right arm's, turned the other way.
+    assert_eq!(shown.parts.get(&3), None);
+    assert_eq!(shown.parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0 }));
+    let (was, now) = (swings(&parsed, &original), swings(&parsed, &flipped));
+    let twin = [0, 1, 3, 2, 4, 6, 5];
+    close(&now, &twin.map(|t| -was[t]), "each part has its mirror image's swing, mirrored");
+    assert_eq!(flipped.get("root_x").and_then(Value::as_f64), Some(200.0), "it flips where it stands");
+
+    // Flipped back, it is as it was; upside down it cannot go.
+    editor.ok("mirrorFigure", r#"["horizontal"]"#);
+    let back = editor.object(uid);
+    close(&angles(&back), &angles(&original), "flipped twice");
+    assert_eq!(pose(&back), pose(&original));
+    assert_eq!(editor.refused("mirrorFigure", r#"["vertical"]"#), "errors.boxFigures.boxFiguresFlipSidewaysOnly");
+    // A flip of the selection, and across frames, are the same flip.
+    editor.ok("mirrorSelection", r#"["horizontal", {}]"#);
+    assert_eq!(pose(&editor.object(uid)), shown);
+    editor.ok("mirrorFiguresInFrames", r#"["horizontal"]"#);
+    assert_eq!(pose(&editor.object(uid)), pose(&original));
+}
+
+// ------------------------------------------------------------------ a new skin, a new shape
+
+#[test]
+fn a_new_skin_reaches_every_instance_in_one_entry() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, "");
+    editor.ok("duplicateSelection", r#"[{}]"#);
+    let type_id = editor.object(uid).get("figure_type_id").and_then(Value::as_f64).unwrap();
+    let before = editor.report().clone();
+    let answer = editor.call_bytes("replaceBoxPicture", &format!(r#"[{{"figure":{type_id},"picture":{{"@bytes":0}},"source":{{"pack":"other"}}}}]"#), png(64, 64, |_, _| [9, 9, 9, 255]));
+    assert_eq!(answer.get("result"), Some(&Value::Bool(true)), "{}", text(&answer));
+    editor.opens();
+    editor.undo_redo(&before);
+    let figure = editor.definition(type_id);
+    assert_eq!(*figure.get("image_assets").unwrap().item(0).unwrap().get("data_url").unwrap().payload_bytes().unwrap(), *png(64, 64, |_, _| [9, 9, 9, 255]));
+    assert_eq!(text(figure.path(&["_styk", "box", "source"]).unwrap()), r#"{"pack":"other"}"#);
+    let objects = editor.report().path(&["_styk", "frameSources"]).map(text).unwrap_or_default() + &text(editor.report().get("keyframes").unwrap());
+    assert!(objects.matches(&format!(r#""figure_type_id":{type_id}"#)).count() >= 2, "both figures draw the definition");
+    let wrong = editor.call_bytes("replaceBoxPicture", &format!(r#"[{{"figure":{type_id},"picture":{{"@bytes":0}}}}]"#), skin(32, 32));
+    assert_eq!(wrong.get("error").and_then(Value::as_str), Some("errors.boxFigures.thePictureIsNotAPngOfTheShapesSize"));
+    assert_eq!(editor.refused("replaceBoxPicture", r#"[{"figure":1,"picture":"data:image/png;base64,AAAA"}]"#), "errors.boxFigures.chooseABoxFigure");
+}
+
+#[test]
+fn a_new_shape_keeps_poses_by_part_and_what_is_joined_to_them() {
+    let (classic, thin) = (model(UPRIGHT), model(&slim()));
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":90"#);
+    editor.ok("setBoxPart", r#"[{"segment":3,"turn":45}]"#);
+    let rest = classic.rest_angles(Some(&pose(&editor.object(uid))), UNIT, false);
+    let posed: Vec<f64> = rest.iter().enumerate().map(|(i, r)| r + 0.05 * i as f64).collect();
+    editor.ok("updateObject", &format!(r#"[{{"angles":{}}}]"#, text(&Value::nums(&posed))));
+    let swung = swings(&classic, &editor.object(uid));
+    // The stick figure holds on to the right hand (segment 5).
+    editor.ok("select", "[1, -1]");
+    editor.ok("joinFigure", &format!("[{uid}, 5]"));
+    editor.ok("select", &format!("[{uid}, -1]"));
+    let type_id = editor.object(uid).get("figure_type_id").and_then(Value::as_f64).unwrap();
+    let before = editor.report().clone();
+    let slim = slim();
+    let answer = editor.call_bytes("replaceBoxModel", &format!(r#"[{{"figure":{type_id},"model":{slim},"picture":{{"@bytes":0}}}}]"#), skin(64, 64));
+    assert_eq!(answer.get("status").and_then(Value::as_str), Some("ok"), "{}", text(&answer));
+    editor.opens();
+    editor.undo_redo(&before);
+    let object = editor.object(uid);
+    assert_eq!(pose(&object).parts.get(&3), Some(&PartPose { turn: 45.0, tilt: 0.0 }), "the right arm keeps its turn");
+    close(&swings(&thin, &object), &swung, "every part keeps its swing");
+    let figure = editor.definition(type_id);
+    assert_eq!(figure.path(&["_styk", "box", "unit"]).and_then(Value::as_f64), Some(UNIT));
+    assert_eq!(figure.get("name").and_then(Value::as_str), Some("Upright"), "the figure keeps its name");
+    let arm = figure.get("segments").unwrap().item(2).unwrap();
+    assert_eq!(arm.path(&["_stykBox", "cubes"]).and_then(|c| c.item(0)).map(|c| text(c.get("size").unwrap())), Some("[3,12,4]".into()));
+    let stick = editor.object(1);
+    assert_eq!(stick.path(&["join", "target_handle_id"]).and_then(Value::as_f64), Some(5.0), "the stick figure still holds the hand");
+    // A shape on another texture needs its picture.
+    let wide = UPRIGHT.replace(r#""texture":{"w":64,"h":64}"#, r#""texture":{"w":128,"h":64}"#);
+    assert_eq!(editor.refused("replaceBoxModel", &format!(r#"[{{"figure":{type_id},"model":{wide}}}]"#)), "errors.boxFigures.aNewShapeNeedsItsPicture");
+}
+
+// ------------------------------------------------------------------ the read
+
+#[test]
+fn the_read_names_each_part_and_the_view_the_evaluation_shows() {
+    let mut editor = Editor::new();
+    assert!(editor.read("getBoxPose", "[]").is_null(), "a stick figure has no box pose");
+    let uid = editor.insert(UPRIGHT, r#","facing":100"#);
+    editor.ok("setBoxPart", r#"[{"segment":2,"turn":45,"tilt":22}]"#);
+    let read = editor.read("getBoxPose", &format!(r#"[{{"object":{uid}}}]"#));
+    assert_eq!(read.get("facing").and_then(Value::as_f64), Some(100.0), "as stored");
+    assert_eq!(text(read.get("view").unwrap()), r#"{"turn":2,"tilt":0,"steps":8,"turnDegrees":90,"tiltDegrees":0}"#, "100 degrees shows the side");
+    assert_eq!((read.get("steps").and_then(Value::as_f64), read.get("ownSteps").cloned(), read.get("figureSteps").and_then(Value::as_f64)), (Some(8.0), Some(Value::Null), Some(8.0)));
+    let parts: Vec<Value> = read.get("parts").unwrap().elements().unwrap().iter().collect();
+    assert_eq!(parts.len(), 7);
+    let head = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(2.0)).unwrap();
+    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true}}"#);
+    let hand = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(5.0)).unwrap();
+    assert_eq!((hand.get("node"), hand.get("parent").and_then(Value::as_f64)), (Some(&Value::Bool(true)), Some(3.0)));
+    let leg = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(6.0)).unwrap();
+    assert_eq!(leg.get("parent"), Some(&Value::Null), "a leg hangs from the root");
+}
+
+// ------------------------------------------------------------------ every other command
+
+#[test]
+fn box_figures_refuse_what_would_change_their_joints_and_combining() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, "");
+    let shape = "errors.boxFigures.aBoxFiguresJointsComeFromItsShape";
+    editor.joint = 2.0;
+    for (method, args) in [
+        ("addSegment", r#"[{}]"#),
+        ("deleteSegment", "[]"),
+        ("splitSegment", "[]"),
+        ("duplicateSegment", "[]"),
+        ("mirrorSegment", "[]"),
+        ("setOrigin", "[3]"),
+        ("disconnectSegment", "[]"),
+        ("convertSegment", r#"["curve"]"#),
+    ] {
+        let before = text(editor.report());
+        assert_eq!(editor.refused(method, args), shape, "{method}");
+        assert_eq!(text(editor.report()), before, "{method} changed nothing");
+    }
+    editor.ok("selectBranch", &format!("[{uid}, 2]"));
+    assert_eq!(editor.refused("copySelection", "[{}]"), "errors.boxFigures.copyTheWholeBoxFigure", "a branch of it");
+    editor.ok("select", &format!("[{uid}, -1]"));
+}
+
+#[test]
+fn a_box_figure_is_not_combined_with_the_figures_joined_to_it() {
+    // Combining reads the stored keyframes: the shared box document stores its figures there, the plain figure joined to the hand.
+    let joined = r#""join":{"target_object_slot":0,"target_unique_id":1,"target_handle_id":5}"#;
+    let document = box_support::document(box_support::BLANK_PNG);
+    let plain = format!(r#""unique_id":{},"figure_type_id":{}"#, box_support::PLAIN, box_support::PLAIN_FIGURE);
+    let at = document.find(&plain).unwrap();
+    let end = at + document[at..].find(r#""join":null"#).unwrap();
+    let tree = parse(&format!("{}{joined}{}", &document[..end], &document[end + r#""join":null"#.len()..]));
+    let state = r#"{"tick":0,"frameIndex":0,"selectedUid":2,"selectedUids":[2],"selectedJoint":-1,"nextUid":10}"#;
+    let mut editor = Editor { session: Session::start(tree, state).unwrap(), tick: 0.0, uid: Some(box_support::PLAIN), uids: vec![box_support::PLAIN], joint: -1.0, active: String::new(), last: String::new(), metadata: String::new() };
+    let before = text(editor.report());
+    assert_eq!(editor.refused("combineJoinedFigure", &format!("[{}]", box_support::BOXED)), "errors.boxFigures.boxFiguresCannotBeCombined");
+    assert_eq!(text(editor.report()), before);
+}
+
+#[test]
+fn a_box_figure_is_copied_pasted_duplicated_stacked_scaled_and_deleted_as_any_figure() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":-90"#);
+    editor.ok("setBoxPart", r#"[{"segment":2,"turn":45}]"#);
+    let original = editor.object(uid);
+    let swung = swings(&parsed, &original);
+    for (method, args) in [("copySelection", "[{}]"), ("pasteSelection", "[{}]"), ("duplicateSelection", "[{}]")] {
+        editor.ok(method, args);
+    }
+    let copy = editor.object(editor.uid.unwrap());
+    assert_ne!(copy.get("unique_id"), original.get("unique_id"));
+    assert_eq!(text(copy.get("_stykBox").unwrap()), text(original.get("_stykBox").unwrap()), "a copy keeps its pose");
+    for (method, args) in [("scaleSelection", "[2, {}]"), ("updateObject", r#"[{"field28":128}]"#), ("rotateFigure", "[0.5]")] {
+        let before = editor.report().clone();
+        editor.ok(method, args);
+        editor.undo_redo(&before);
+    }
+    // Brought to the front (a layer of its own above the others), it keeps its pose.
+    editor.ok("bringToFront", "[]");
+    assert_eq!(pose(&editor.object(editor.uid.unwrap())), pose(&original));
+    let scaled = editor.object(editor.uid.unwrap());
+    assert_eq!(scaled.get("scale").and_then(Value::as_f64), Some(2.0));
+    assert_eq!(pose(&scaled), pose(&original), "scaled, it keeps its views");
+    let rest = parsed.rest_angles(Some(&pose(&scaled)), UNIT * 2.0, false);
+    assert_eq!(angles(&scaled).len(), rest.len());
+    close(&swings(&parsed, &original), &swung, "the original is untouched");
+    let before = editor.report().clone();
+    editor.ok("deleteSelection", "[]");
+    editor.undo_redo(&before);
+}
+
+#[test]
+fn a_box_figure_leaves_and_reenters_as_a_figure_file_and_a_clipboard_from_another_document() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(SNOUT, r#","facing":45"#);
+    editor.ok("setBoxPart", r#"[{"segment":3,"tilt":45}]"#);
+    let original = editor.object(uid);
+    // The figure file (a library save): the figure with its pose, as a document of its own.
+    let file = parse(&editor.session.query("figureDocument", &format!(r#"{{"figureUid":{uid}}}"#), &editor.view()).unwrap());
+    let figure = file.get("figure_types").unwrap().item(0).unwrap();
+    assert!(figure.path(&["_styk", "box"]).is_some(), "the figure file keeps the box figure");
+    let object = file.get("keyframes").unwrap().item(0).unwrap().get("objects").unwrap().item(0).unwrap();
+    assert_eq!(text(object.get("_stykBox").unwrap()), text(original.get("_stykBox").unwrap()));
+    // Loaded back (a library load), into another document.
+    let mut other = Editor::new();
+    let result = other.ok("importFigure", &format!(r#"[{}, {{}}]"#, text(&file)));
+    assert_eq!(text(result.get("_stykBox").unwrap()), text(original.get("_stykBox").unwrap()));
+    assert_eq!(angles(&result), angles(&original), "the same pose");
+
+    // The clipboard between two documents: copied in one, handed to the other, pasted.
+    editor.ok("select", &format!("[{uid}, -1]"));
+    let copied = editor.call("copySelection", "[{}]");
+    let clipboard = copied.get("clipboard").and_then(|c| c.get("data")).cloned().or_else(|| parse(&editor.session.query("clipboard", r#"["figures"]"#, &editor.view()).unwrap()).get("v").cloned()).expect("the copy's clipboard");
+    let handed = other.call("@setClipboard", &format!(r#"["figures", {}, true]"#, text(&clipboard)));
+    assert_eq!(handed.get("status").and_then(Value::as_str), Some("ok"), "{}", text(&handed));
+    other.ok("pasteSelection", "[{}]");
+    let pasted = other.object(other.uid.unwrap());
+    assert_eq!(text(pasted.get("_stykBox").unwrap()), text(original.get("_stykBox").unwrap()));
+    let pasted_figure = other.definition(pasted.get("figure_type_id").and_then(Value::as_f64).unwrap());
+    assert_eq!(text(pasted_figure.path(&["_styk", "box"]).unwrap()), text(editor.definition(original.get("figure_type_id").and_then(Value::as_f64).unwrap()).path(&["_styk", "box"]).unwrap()));
+}
+
+#[test]
+fn a_pivot_file_cannot_keep_a_box_figure_and_says_so() {
+    use styk_edit::export::{FigureRequest, Format, Hold, Request, export_document};
+    let mut editor = Editor::new();
+    editor.insert(UPRIGHT, "");
+    let tree = editor.report().clone();
+    let export = |format: Format| {
+        let mut loader = styk_eval::load::Loader::new();
+        let document = loader.document(&tree, "").unwrap();
+        let prepared = Arc::new(styk_eval::eval::Prepared::new(Arc::new(document)));
+        let request = Request { format, name: Some("Test".into()), figure: FigureRequest { figure_type_id: Some(1.0), figure_uid: Some(1.0), figure_uids: Vec::new(), tick: 0.0 } };
+        export_document(&tree, &loader, &prepared, &request, &Hold { cancel: &|| false }).map(|_| ()).map_err(|error| error.to_string())
+    };
+    assert_eq!(export(Format::Piv), Err("errors.documentExportWorker.pivotCannotKeepBoxFigures".into()));
+    assert_eq!(export(Format::Stk), Ok(()), "the stick figure beside it still saves as a Pivot figure");
+    assert_eq!(export(Format::Stkz), Ok(()), "a figure file keeps it");
+}
+
+#[test]
+fn a_tweened_pose_takes_the_views_its_angles_were_tweened_in() {
+    let parsed = model(SNOUT);
+    let mut editor = Editor::new();
+    let uid = editor.insert(SNOUT, "");
+    // Keys at 0 (facing 0) and 8 (facing 90), and a key at 4 turned on its own to 45.
+    editor.tick = 8.0;
+    editor.ok("sheetInsertKey", r#"[["layer-1"], 8, {"blank":false}]"#);
+    editor.ok("setBoxFacing", r#"[{"facing":90}]"#);
+    editor.tick = 4.0;
+    editor.ok("sheetInsertKey", r#"[["layer-1"], 4, {"blank":false}]"#);
+    editor.ok("setBoxFacing", r#"[{"facing":45}]"#);
+    editor.ok("beginTween", "[]");
+    editor.ok("updateTween", r#"[0.5, "breakdown"]"#);
+    editor.ok("commitDrag", "[]");
+    let tweened = editor.object(uid);
+    assert_eq!(pose(&tweened).facing, 0.0, "the breakdown holds the earlier key's view, as the evaluation does between keys");
+    let swung = swings(&parsed, &tweened);
+    close(&swung, &vec![0.0; swung.len()], "both keys rest, so the breakdown rests in the view it shows");
+}
+
+#[test]
+fn a_box_figure_moves_to_another_layer_and_into_a_movieclip_with_its_pose() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":90"#);
+    editor.ok("setBoxPart", r#"[{"segment":2,"turn":45}]"#);
+    let pose_before = pose(&editor.object(uid));
+    let layer = editor.ok("createLayer", r#"["Back", {}]"#);
+    let id = layer.get("id").and_then(Value::as_str).unwrap().to_string();
+    editor.ok("select", &format!("[{uid}, -1]"));
+    let before = editor.report().clone();
+    editor.ok("assignFiguresToLayer", &format!(r#"[[{uid}], "{id}"]"#));
+    editor.undo_redo(&before);
+    assert_eq!(editor.report().path(&["_styk", "layers", "assignments", &uid.to_string()]).and_then(Value::as_str), Some(id.as_str()));
+    assert_eq!(pose(&editor.object(uid)), pose_before, "on another layer it keeps its pose");
+    // A movieclip made of it holds the box figure and its pose.
+    editor.ok("select", &format!("[{uid}, -1]"));
+    let clip = editor.ok("createMovieclip", "[{}]");
+    let document = clip.path(&["_styk", "movieclip", "document"]).cloned().or_else(|| {
+        let type_id = clip.get("figure_type_id").and_then(Value::as_f64)?;
+        editor.definition(type_id).path(&["_styk", "movieclip", "document"]).cloned()
+    });
+    let document = document.expect("the movieclip's document");
+    let inner = document.get("figure_types").unwrap().elements().unwrap().iter().find(|f| f.path(&["_styk", "box"]).is_some()).expect("the box figure in the clip");
+    assert_eq!(inner.path(&["_styk", "box", "unit"]).and_then(Value::as_f64), Some(UNIT));
+    let text_of = text(&document);
+    assert!(text_of.contains(r#""_stykBox":{"facing":90,"parts":{"2":{"turn":45}}}"#), "the clip keeps the pose");
+}
+
+/// An item made for the test: one thin slab whose bone runs up and across its picture, marked an item that inherits.
+const ITEM: &str = r#"{"version":1,"name":"Test item","texture":{"w":32,"h":16},"steps":8,"item":true,"inherit":true,"parts":[
+ {"id":"blade","name":"Blade","pivot":[0,0,0],"end":[8,8,0],"cubes":[{"origin":[0,0,-0.5],"size":[8,8,1],"uv":[0,0]}]}]}"#;
+
+#[test]
+fn an_item_held_in_a_hand_keeps_its_swing_when_the_hand_or_the_item_turns() {
+    let mut editor = Editor::new();
+    let holder = editor.insert(UPRIGHT, "");
+    let item = editor.insert(ITEM, "");
+    // The item in the right hand (segment 5).
+    editor.ok("joinFigure", &format!("[{holder}, 5]"));
+    // Its swing as drawn: its stored angle less its rest angle under the orientation the hand gives it (the engine's functions).
+    let swing = |editor: &mut Editor| {
+        let tree = editor.report().clone();
+        let document = styk_eval::load::Loader::new().document(&tree, "").unwrap();
+        let (hand, sword) = (editor.object(holder), editor.object(item));
+        let figure = |object: &Value| document.figure(object.get("figure_type_id").and_then(Value::as_f64).unwrap() as u32).unwrap().clone();
+        let (holding, held) = (figure(&hand), figure(&sword));
+        let index = holding.segments.iter().position(|s| s.id == 5).unwrap();
+        let orientation = boxes::locate(&holding, Some(&pose(&hand)), None, index).unwrap().orientation;
+        let mut rest = vec![0.0; held.segments.len()];
+        boxes::rest_angles_held(&held, Some(&pose(&sword)), Some(&orientation), UNIT, false, &mut rest);
+        angles(&sword)[0] - rest[0]
+    };
+    let at_rest = swing(&mut editor);
+    let stored = angles(&editor.object(item))[0];
+    editor.ok("updateObject", &format!(r#"[{{"angles":[{}]}}]"#, stored + 0.3 - at_rest));
+    close(&[swing(&mut editor)], &[0.3], "the swing set");
+    // The arm turns and tilts: the item it holds keeps its swing, in the same entry.
+    editor.ok("select", &format!("[{holder}, -1]"));
+    for args in [r#"{"segment":3,"turn":45}"#, r#"{"segment":3,"tilt":45}"#, r#"{"segment":1,"turn":-90}"#] {
+        let before = editor.report().clone();
+        editor.ok("setBoxPart", &format!("[{args}]"));
+        editor.undo_redo(&before);
+        close(&[swing(&mut editor)], &[0.3], &format!("after the holder's {args}"));
+    }
+    editor.ok("setBoxFacing", r#"[{"facing":135}]"#);
+    close(&[swing(&mut editor)], &[0.3], "after the holder's facing");
+    // The item turns in the hand: its own swing, under what the hand gives it, is kept too.
+    editor.ok("select", &format!("[{item}, -1]"));
+    editor.ok("setBoxFacing", r#"[{"facing":90}]"#);
+    close(&[swing(&mut editor)], &[0.3], "after the item's own facing");
+}

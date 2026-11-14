@@ -249,6 +249,11 @@ pub(crate) fn has_surfaces(report: &Value) -> bool {
     }))
 }
 
+/// Whether a document, or a movieclip it holds, has a box figure: a Pivot file holds pictures, not their shapes (docs/engine/boxes.md).
+pub(crate) fn has_box_figures(report: &Value) -> bool {
+    any_document(report, &|document| items(document.get("figure_types")).iter().any(crate::box_pose::is_box_figure))
+}
+
 /// `hasSourceShapes(document)`: Stick Nodes shapes and sprites, which Pivot cannot retain.
 fn has_stick_nodes_shapes(report: &Value) -> bool {
     any_document(report, &|document| {
@@ -503,6 +508,14 @@ pub fn export_document(tree: &Value, loader: &Loader, prepared: &Arc<Prepared>, 
         figure_type_id = variant.or(figure_type_id);
         document
     };
+    // What the file would hold: a Pivot figure the one figure, a Pivot animation every figure.
+    let holds_boxes = match request.format {
+        Format::Stk => items(document.get("figure_types")).iter().any(|figure| number(figure, "figure_type_id") == figure_type_id && crate::box_pose::is_box_figure(figure)),
+        _ => has_box_figures(&document),
+    };
+    if holds_boxes {
+        return Err(unsupported("errors.documentExportWorker.pivotCannotKeepBoxFigures"));
+    }
     if has_unsupported_gradients(&document, request.format, figure_type_id) {
         return Err(unsupported("errors.documentExportWorker.pivotFilesCannotRepresentTheseGradientFillsSave"));
     }

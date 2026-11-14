@@ -535,6 +535,11 @@ impl Editor {
         if figure.path(&["_styk", "movieclip"]).is_some_and(Value::truthy) {
             return Err(invalid("errors.editor.openTheMovieclipToEditItsFigures"));
         }
+        // A box figure's joints are its shape's parts (docs/engine/boxes.md): Build changes none of them. A whole definition replaced
+        // (`replaceFigureDefinition`, a new shape) is not a joint edit.
+        if !options.replaced && crate::box_pose::is_box_figure(&figure) {
+            return Err(invalid("errors.boxFigures.aBoxFiguresJointsComeFromItsShape"));
+        }
         if self.report.path(&["_styk", "simpleFrameDraft"]).is_some() {
             return Err(EditError::Unported("topology edits with a frame draft".into()));
         }
@@ -2278,34 +2283,7 @@ impl Editor {
         let old = figures[index].clone();
         let old_segments = items(old.get("segments"));
         let old_index = |id: Option<f64>| id.and_then(|id| old_segments.iter().rposition(|s| handle(s.get("segment_id")) == Some(id)));
-        let handles: HashSet<u64> = new_segments.iter().filter_map(|s| handle(s.get("segment_id"))).map(key_of).chain([0]).collect();
-        let selected_type = self.object()?.and_then(|(_, o)| o.get("figure_type_id").cloned());
-        let stored = replacement.clone();
-        let options = TopologyOptions { replaced: true, ..TopologyOptions::default() };
-        self.topology_edit_of(Some(index), &label, options, |editor, at| {
-            for place in places(&editor.report) {
-                let objects = items(frame_at(&editor.report, &place).and_then(|f| f.get("objects")));
-                let detached: Vec<usize> = (0..objects.len())
-                    .filter(|&slot| {
-                        let join = objects[slot].get("join").filter(|j| j.truthy());
-                        join.is_some_and(|j| !handle(j.get("target_handle_id")).is_some_and(|h| handles.contains(&key_of(h))))
-                            && join_target(&objects[slot]).and_then(|p| objects.get(p)).is_some_and(|p| p.get("figure_type_id").is_some_and(|id| crate::history::js_strict_eq(id, &type_id)))
-                    })
-                    .collect();
-                let joints = if detached.is_empty() { HashMap::new() } else { editor.component_joints(&place, &detached)? };
-                let Some(list) = objects_mut(&mut editor.report, &place) else { continue };
-                for slot in detached {
-                    if let Some(geometry) = joints.get(&slot) {
-                        let root = geometry.root();
-                        set(&mut list[slot], "root_x", Value::Num(root[0]));
-                        set(&mut list[slot], "root_y", Value::Num(root[1]));
-                    }
-                    set(&mut list[slot], "join", Value::Null);
-                }
-                for object in list.iter_mut() {
-                    if !object.get("figure_type_id").is_some_and(|id| crate::history::js_strict_eq(id, &type_id)) {
-                        continue;
-                    }
+        self.replace_definition_reposing(index, replacement, &label, &|object: &mut Value| {
                     let pose = Pose::of(object);
                     let at_old = |s: &Value| old_index(handle(s.get("segment_id")));
                     let angles = new_segments
@@ -2347,17 +2325,55 @@ impl Editor {
                             .collect()
                     });
                     Pose { angles, lengths, bends }.write(object);
+        })?;
+        Ok(self.figure_at(index))
+    }
+
+    /// The definition at `index` replaced by `replacement` (its `figure_type_id` and `segment_count` set) as one history entry: every
+    /// pose of it changed by `repose` (`replaceFigureDefinition` keeps each handle's offset from the old definition; a box figure's new
+    /// shape keeps each part's swing, `replaceBoxModel`), and figures joined to a handle the replacement lacks staying where they were
+    /// drawn.
+    pub(crate) fn replace_definition_reposing(&mut self, index: usize, replacement: Value, label: &str, repose: &dyn Fn(&mut Value)) -> Result<(), EditError> {
+        let type_id = self.report.get("figure_types").and_then(|f| f.item(index)).and_then(|f| f.get("figure_type_id").cloned()).unwrap_or(Value::Null);
+        let new_segments = items(replacement.get("segments"));
+        let handles: HashSet<u64> = new_segments.iter().filter_map(|s| handle(s.get("segment_id"))).map(key_of).chain([0]).collect();
+        let selected_type = self.object()?.and_then(|(_, o)| o.get("figure_type_id").cloned());
+        let options = TopologyOptions { replaced: true, ..TopologyOptions::default() };
+        self.topology_edit_of(Some(index), label, options, |editor, at| {
+            for place in places(&editor.report) {
+                let objects = items(frame_at(&editor.report, &place).and_then(|f| f.get("objects")));
+                let detached: Vec<usize> = (0..objects.len())
+                    .filter(|&slot| {
+                        let join = objects[slot].get("join").filter(|j| j.truthy());
+                        join.is_some_and(|j| !handle(j.get("target_handle_id")).is_some_and(|h| handles.contains(&key_of(h))))
+                            && join_target(&objects[slot]).and_then(|p| objects.get(p)).is_some_and(|p| p.get("figure_type_id").is_some_and(|id| crate::history::js_strict_eq(id, &type_id)))
+                    })
+                    .collect();
+                let joints = if detached.is_empty() { HashMap::new() } else { editor.component_joints(&place, &detached)? };
+                let Some(list) = objects_mut(&mut editor.report, &place) else { continue };
+                for slot in detached {
+                    if let Some(geometry) = joints.get(&slot) {
+                        let root = geometry.root();
+                        set(&mut list[slot], "root_x", Value::Num(root[0]));
+                        set(&mut list[slot], "root_y", Value::Num(root[1]));
+                    }
+                    set(&mut list[slot], "join", Value::Null);
+                }
+                for object in list.iter_mut() {
+                    if object.get("figure_type_id").is_some_and(|id| crate::history::js_strict_eq(id, &type_id)) {
+                        repose(object);
+                    }
                 }
             }
             if let Some(slot) = editor.report.make_obj().and_then(|r| r.get_mut("figure_types")).and_then(Value::make_arr).and_then(|f| f.get_mut(at)) {
-                *slot = stored.clone();
+                *slot = replacement.clone();
             }
             if selected_type.as_ref().is_some_and(|t| crate::history::js_strict_eq(t, &type_id)) {
                 editor.selection.joint = editor.selection.joint.min(new_segments.len() as i64 - 1);
             }
             Ok(())
         })?;
-        Ok(self.figure_at(index))
+        Ok(())
     }
 
     /// `appendRigJoint(editor, definition, label)`: a rig joint (a connector, a weighted joint)
@@ -2539,6 +2555,7 @@ fn reverse_overrides(style: &Value, swap: bool) -> Value {
 impl Editor {
     fn set_origin(&mut self, requested: Option<&Value>) -> Result<bool, EditError> {
         let Some((index, figure)) = self.topology_figure()? else { return Ok(false) };
+        if crate::box_pose::is_box_figure(&figure) { return Err(invalid("errors.boxFigures.aBoxFiguresJointsComeFromItsShape")); }
         let segments = items(figure.get("segments"));
         if segments.iter().any(|s| truthy(s, "_stykRig")) { return Err(invalid("errors.editor.setTheFigureOriginBeforeConfiguringRigRelationships")); }
         let selected = usize::try_from(self.selection.joint).ok().and_then(|i| segments.get(i)).and_then(|s| handle(s.get("segment_id")));
