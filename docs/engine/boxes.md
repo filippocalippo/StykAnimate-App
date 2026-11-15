@@ -629,12 +629,26 @@ part a frame costs a view, a 3 × 3 product (two below a rest or a tilt, which c
 geometry placed and adds, per cube, its faces' normals and four corners. A walk in one view costs its tween what any
 figure's tween costs. A steady frame allocates nothing for box figures: the per-part geometry lives in the object's
 buffers, which a build over the last reuses, and the order of the parts uses the thread's own lists, as do a walk's
-orientations (at most 256) and the faces of a part with several cubes (at most 192): kept between frames, a few tens of
+orientations (at most 256) and the corners of a part with several cubes (at most 64): kept between frames, a few tens of
 KiB a thread. A figure without a roll pays two comparisons a part for it; a rolled one, a rolled copy of each part's matrix
 for its rest direction and a 2 × 2 product for its picture. A roll tweened works out each key's rest angles, as keys in
 different views do, and a held item's tween locates its hand at each key it reads. A part moved from where it hangs costs a
 2 × 2 product for its start; a tween whose keys move a part tweens two numbers for it and holds a copy of the earlier key's pose
 with them, as a tweened roll does. A pose without offsets pays one comparison a part.
+
+**The order** ([above](#the-order-of-faces-and-parts)) costs, each frame, a box of each part with cubes (its centre, three
+half-edges and its outline), and for each pair of boxes of two parts whose pictures' bounds overlap a test of the overlap by
+the outlines' sides, a point of both pictures (a centre inside the other picture, else the centroid of the one outline clipped
+by the other) and the two surfaces nearest the viewer there: about twenty pairs a character a frame on the workload, whose
+limbs swing across the body. The exact split of an overlap is worked out only where the boxes of two parts disagree; a part's
+own face order once for each view it is seen in, then kept with the part. Measured 2026-11-15 by the engine tier
+(`npm run perf -- engine --workload blocks-characters`: WebAssembly, one thread, the machine 45 to 62% busy with other work,
+runs before and after interleaved), a frame took 3.5 to 3.75 ms before the order and 5.3 to 5.6 ms after, playback on one
+thread 249 to 257 frames a second before and 155 to 160 after (an earlier form that split every overlap exactly took 9.2 ms).
+In the app (`npm run perf -- run --workload blocks-characters --env gpu`), whose workers share a frame's work, the grades stay
+as they were within the runs' noise: playback delivers 99.9% of frames, a scrub's frame is seen in 7.3 ms (95th percentile
+7.0), a joint drag's in 9.6 ms; a click's selection took 101 ms against 96 (fair, the limit 100) and the frames while a file
+opens 97 ms against 75, the machine busy throughout. A document without box figures runs none of it.
 
 A drag of a part's base costs what a swing of it by its end costs: each pointer move is one `moveBoxPart` of the open
 gesture, the same session call as a joint drag's `poseJoint` and as long (0.4 to 0.6 ms in the app), and one redraw; the
