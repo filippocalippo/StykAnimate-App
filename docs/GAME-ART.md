@@ -901,5 +901,5 @@ left out instead of drawn as still streaks.
 
 ### Not built yet
 
-The Library's Blocks source, building a figure from a character (the engine's command), and the skin dialog are later
-packages (docs/BLOCKS.md). Where the box models and pictures are stored is [Characters](#characters).
+Nothing here: the Library's Blocks source, building a figure from a character (`insertBoxFigure`) and the skin dialog are
+built (docs/BLOCKS.md, "Box figures"). Where the box models and pictures are stored is [Characters](#characters).

@@ -120,6 +120,7 @@ impl Editor {
             "getSpatialMotion" => self.interface_spatial(arg(0), true),
             // What the Facing and Turn controls show of a box figure (box_pose.rs).
             "getBoxPose" => self.interface_box_pose(arg(0)),
+            "boxFigureRecord" => self.interface_box_figure_record(arg(0)),
             "sampleVfxClip" => (|| {
                 let id = arg(0).ok_or_else(|| EditError::Invalid("errors.editorVfxClips.selectAnEffectClip".into()))?;
                 let tick = arg(1).and_then(|tick| tick.as_f64()).unwrap_or(self.tick);
@@ -291,6 +292,18 @@ impl Editor {
             packet.reserve(styk_eval::geometry::packed_size_with(&shown.scene, &slots, &light));
             let bounds = styk_eval::drawlist::app_bounds_of(&shown.scene, shown.prepared.doc.as_ref(), &slots);
             styk_eval::geometry::pack_groups_with(&shown.scene, &slots, &bounds, &light, &mut packet);
+        }
+        // The order the frame is drawn in, after the groups, where it is not the record's: a figure a box figure holds is drawn
+        // beside its holder (`eval::apply_box_holds`), and the joints the interface draws and picks follow what is drawn.
+        let recorded = shown.record.get("object_draw_order").and_then(Value::numbers);
+        let drawn = &shown.frame.draw_order;
+        let same = match recorded {
+            Some(recorded) => recorded.len() == drawn.len() && recorded.iter().zip(drawn).all(|(a, b)| *a == f64::from(*b)),
+            None => drawn.iter().enumerate().all(|(at, slot)| at == *slot as usize),
+        };
+        if !same {
+            packet.push(drawn.len() as f64);
+            packet.extend(drawn.iter().map(|slot| f64::from(*slot)));
         }
         Ok(packet)
     }

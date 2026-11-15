@@ -25,6 +25,9 @@ const check = (name, value, seen = '') => { assert.ok(value, `${name} ${seen}`);
 try {
   browser = await chromium.launch({channel: 'chrome', headless: true});
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  // The browser build fetches the mob shapes from the samples' repository when a game is connected: this test's game is its own
+  // made-up one, so nothing of the real game is fetched and the packs it counts are only the ones it connects.
+  await page.route(/^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//, route => route.abort());
   const errors = []; page.on('pageerror', error => errors.push(error.stack));
   await page.goto(origin);
   await page.waitForFunction(() => window.styk?.ready);
@@ -40,18 +43,30 @@ try {
   await page.getByText('Characters, mobs, items and blocks from the game you own.').waitFor();
   check('nothing connected: one calm card says what Blocks is, with Connect game art… and the not-official line',
     await page.getByRole('button', {name: 'Connect game art…'}).isVisible() && await library.locator('.blocks-state').getByText('Not an official Minecraft product.', {exact: false}).isVisible() && await library.locator('.blocks-notice').isHidden());
-  check('nothing connected: no search, no count and no Use your skin… while nothing makes a character',
-    !(await page.getByLabel('Search library').isVisible()) && !(await page.locator('.library-count').isVisible()) && await page.getByRole('button', {name: 'Use your skin…'}).count() === 0);
+  check('nothing connected: no search and no count',
+    !(await page.getByLabel('Search library').isVisible()) && !(await page.locator('.library-count').isVisible()));
 
-  // Once the characters register their kind, the card offers Use your skin…, which asks them.
+  // The characters register their kind when the app starts (src/blocks/characters.mjs), so the card offers Use your skin…
+  // from the start, and it opens their skin dialog.
+  await page.getByRole('button', {name: 'Use your skin…'}).click();
+  const skinDialog = page.locator('#blocks-skin');
+  await skinDialog.waitFor();
+  check('Use your skin… is offered from the start and opens the skin dialog', await skinDialog.isVisible());
+  await skinDialog.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await skinDialog.waitFor({state: 'detached'});
+  // It asks whoever registered the kind, and leaves with the registration (the app's is put back after).
   await page.evaluate(async () => {
-    const {registerCardKind} = await import('/src/blocks/card-kinds.mjs');
-    window.__skin = []; window.__unregisterSkin = registerCardKind('character', {activate: entry => window.__skin.push(entry.id)});
+    const {registerCardKind, cardKind} = await import('/src/blocks/card-kinds.mjs');
+    const app = cardKind('character');
+    window.__skin = [];
+    const unregister = registerCardKind('character', {activate: entry => window.__skin.push(entry.id)});
+    window.__unregisterSkin = () => { unregister(); window.__restoreSkin = () => registerCardKind('character', app); };
   });
   await page.getByRole('button', {name: 'Use your skin…'}).click();
-  check('Use your skin… shows once the characters register, and asks them for the skin', JSON.stringify(await page.evaluate(() => window.__skin)) === '["skin"]');
+  check("Use your skin… asks the kind's registration for the skin", JSON.stringify(await page.evaluate(() => window.__skin)) === '["skin"]');
   await page.evaluate(() => window.__unregisterSkin());
   check('and leaves with their registration', await page.getByRole('button', {name: 'Use your skin…'}).count() === 0);
+  await page.evaluate(() => window.__restoreSkin());
 
   // ---- Connect game art ----
   await page.getByRole('button', {name: 'Connect game art…'}).click();
@@ -93,9 +108,11 @@ try {
 
   // ---- Browsing ----
   const expected = await page.evaluate(async () => {
-    const {gameArt} = await import('/src/blocks/app-context.mjs');
-    const view = await (await gameArt()).catalogue();
-    return {listed: view.entries.filter(entry => entry.kind !== 'effect').length, items: view.entries.filter(entry => entry.kind === 'item').length,
+    const [{gameArt}, {characterCards}] = await Promise.all([import('/src/blocks/app-context.mjs'), import('/src/blocks/library-list.mjs')]);
+    const service = await gameArt(), view = await service.catalogue();
+    // The characters' own cards (Your skin…, a player by name) lead the list: the app registers their kind at launch.
+    const cards = characterCards({registered: true, can: (await service.status()).can ?? {}}).length;
+    return {cards, listed: view.entries.filter(entry => entry.kind !== 'effect').length + cards, items: view.entries.filter(entry => entry.kind === 'item').length,
       amber: view.entries.filter(entry => /amber/.test(entry.key)).length, packs: view.packs.length};
   });
   const count = () => page.locator('.library-count').textContent();
@@ -108,11 +125,11 @@ try {
   check('the cards are one listbox with one tab stop', await page.locator('.blocks-grid[role="listbox"][tabindex="0"]').count() === 1
     && await page.locator('.blocks-card[tabindex="0"]').count() === 0);
   check('each card draws its picture from its pack\'s atlas, never smoothed', await page.evaluate(() => {
-    const picture = document.querySelector('.blocks-card .blocks-picture');
+    const picture = document.querySelector('.blocks-card:not([data-blocks-key^="character/"]) .blocks-picture');
     return /^url\("?blob:/.test(picture.style.backgroundImage) && getComputedStyle(picture).imageRendering === 'pixelated';
   }));
   const options = await page.getByLabel('Show', {exact: true}).locator('option').allTextContents();
-  check('Show offers All and the kinds that exist', JSON.stringify(options) === JSON.stringify(['All', 'Items', 'Blocks', 'Interface']));
+  check('Show offers All and the kinds that exist', JSON.stringify(options) === JSON.stringify(['All', 'Characters', 'Items', 'Blocks', 'Interface']));
   await page.getByLabel('Show', {exact: true}).selectOption('item');
   check('Show: Items keeps the items', await count() === `${expected.items} items` && (await drawn()).length === expected.items && (await drawn()).every(key => key.startsWith('item/')));
   await page.getByLabel('Show', {exact: true}).selectOption('all');
@@ -123,6 +140,13 @@ try {
   await page.getByRole('button', {name: 'Clear search', exact: true}).click();
   check('Clear search shows everything again', await count() === `${expected.listed} items`);
 
+  // The app registers every kind (the characters character, mob, item and ui; the palette block): for the quiet check none is
+  // registered, and the app's own registrations come back after the next one.
+  await page.evaluate(async () => {
+    const {registerCardKind, cardKind} = await import('/src/blocks/card-kinds.mjs');
+    window.__appKinds = Object.fromEntries(['character', 'mob', 'item', 'block', 'ui'].map(kind => [kind, cardKind(kind)]));
+    for (const kind of Object.keys(window.__appKinds)) registerCardKind(kind, {})();
+  });
   const first = page.locator('.blocks-card:visible').first();
   await first.scrollIntoViewIfNeeded();
   await first.click();
@@ -151,6 +175,10 @@ try {
   const calls = await page.evaluate(() => { window.__unregister(); return window.__blocksCalls; });
   check('a registered kind activates on a double-click and fills the card\'s menu', calls.length === 2 && calls[0][0] === 'activate' && calls[1][0] === 'menu' && calls[0][1] === calls[1][1]);
   await page.getByLabel('Show', {exact: true}).selectOption('all');
+  await page.evaluate(async () => {
+    const {registerCardKind} = await import('/src/blocks/card-kinds.mjs');
+    for (const [kind, handler] of Object.entries(window.__appKinds)) if (handler.registered) registerCardKind(kind, handler);
+  });
 
   // ---- 2,000 entries: only the rows in sight exist ----
   const large = await page.evaluate(async () => {
@@ -168,7 +196,7 @@ try {
     blocks.catalogue = real; blocks.rebuild(); content.scrollTop = 0;
     return result;
   });
-  check('2,000 entries keep a few dozen cards, and the last is reached by scrolling', large.count === '2,000 items' && large.atTop < 80 && large.atEnd < 80 && large.last);
+  check('2,000 entries keep a few dozen cards, and the last is reached by scrolling', large.count === `${(2000 + expected.cards).toLocaleString('en')} items` && large.atTop < 80 && large.atEnd < 80 && large.last);
   check('only the cards on show carry an id, each its own', large.unique);
 
   // ---- Settings › Blocks ----

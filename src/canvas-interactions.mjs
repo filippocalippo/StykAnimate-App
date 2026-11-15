@@ -261,8 +261,11 @@ export function getPivotHandles(geometry, {
   viewScale = 1, autoSize = true, minDiameter = 4, maxDiameter = 10, descriptorCache,
 } = {}) {
   if (!geometry?.objects) return [];
-  const order = frame?.object_draw_order
-    ? frame.object_draw_order.map(slot => geometry.objects.get(Number(slot)))
+  // The order the frame is drawn in: the engine's where a box figure's hold moved a figure beside its holder (a sword drawn
+  // behind the hand that holds it has its joints under its holder's too), else the record's.
+  const drawn = geometry.drawOrder ?? frame?.object_draw_order;
+  const order = drawn
+    ? drawn.map(slot => geometry.objects.get(Number(slot)))
     : geometry.orderedObjects || [...geometry.objects.values()].sort((a, b) => (a?.slot ?? 0) - (b?.slot ?? 0));
   // Empty artwork is absent from geometry.orderedObjects but retains handles.
   // A frame argument places these at their authoritative native draw position.
@@ -412,9 +415,18 @@ export function pickCanvasHandle(geometry, point, options = {}) {
 /** Click-only expansion of movable line targets. Reuse evaluated curves and
  * handle permissions; the endpoint remains the pose target even at mid-segment.
  * A painted body can restrict the search to its owner to avoid picking through it.
+ * `parts` are every part of a box figure under the point, nearest first, and `keep` the selected part of that figure: it stays
+ * the one a press takes while it is among them, though another is in front of it.
  */
-export function pickCanvasSegment(geometry, point, {handles = getPivotHandles(geometry), uid, scale = 1, padding = 8} = {}) {
+export function pickCanvasSegment(geometry, point, {handles = getPivotHandles(geometry), uid, part, parts, keep = -1, scale = 1, padding = 8} = {}) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  // A part of a box figure is found by the engine from its faces (the artwork pick's `part`, docs/engine/boxes.md): the click is
+  // on that part's body, as a click on a limb's stroke is, so its joint is selected and a drag swings it.
+  if (uid !== undefined && Number.isInteger(part)) {
+    const chosen = keep >= 0 && parts?.includes(keep) ? keep : part;
+    const handle = handles.findLast(handle => handle.uid === uid && handle.joint === chosen && handle.action === 'pose');
+    if (handle) return {...handle, kind: 'segment-body', parts: parts ?? [part], distanceSquared: 0};
+  }
   const pad = padding / Math.max(.01, Math.abs(scale));
   for (let i = handles.length - 1; i >= 0; i--) {
     const handle = handles[i];

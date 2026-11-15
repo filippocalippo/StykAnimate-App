@@ -121,13 +121,14 @@ try {
   await fixture(); await page.locator('#inspector input').first().focus(); await page.keyboard.press('j');
   check('J does not run while typing in a property field', await page.evaluate(() => styk.state.tool === 'select'));
   await page.locator('#viewport').focus();
-  await page.evaluate(() => styk.settingsUI.commit({hotkeys: {...styk.hotkeys.bindings, 'join-figure': ['KeyQ']}}));
+  // A key no scope uses (Animate's Q and E turn a block character, and a scope's key comes before a general one).
+  await page.evaluate(() => styk.settingsUI.commit({hotkeys: {...styk.hotkeys.bindings, 'join-figure': ['KeyY']}}));
   await page.keyboard.press('j'); check('Custom binding removes J', await page.evaluate(() => styk.state.tool === 'select'));
-  await page.keyboard.press('q'); check('Custom binding starts joining', await page.evaluate(() => styk.state.tool === 'attach'));
+  await page.keyboard.press('y'); check('Custom binding starts joining', await page.evaluate(() => styk.state.tool === 'attach'));
   await page.keyboard.press('Escape'); await click(707, 6, {button: 'right'});
-  check('Context menu displays the custom shortcut', /Q/.test(await menu().innerText()));
+  check('Context menu displays the custom shortcut', /Y/.test(await menu().innerText()));
   await page.keyboard.press('Escape');
-  await page.evaluate(() => styk.builder.enter()); await page.keyboard.press('q');
+  await page.evaluate(() => styk.builder.enter()); await page.keyboard.press('y');
   check('Join shortcut is inactive inside the figure builder', await page.evaluate(() => styk.state.tool !== 'attach'));
   check('No uncaught browser errors', errors.length === 0);
   await writeFile(path.join(out, 'report.json'), JSON.stringify({checks, errors}, null, 2));

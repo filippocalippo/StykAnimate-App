@@ -7,7 +7,7 @@ import { emptyDocument, createObject, createFrame } from "./demo.mjs";
 import { engineDocumentPicture, placement } from "./engine/engine-pictures.mjs";
 import {movieclipAssetFigures} from './movieclips.mjs';
 import {drawingMetadata} from './drawing-model.mjs';
-import {figureRows} from './figure-types.mjs';
+import {figureRows, isListedFigureRow} from './figure-types.mjs';
 import {figureRow} from './lazy-table.mjs';
 
 const ROW_HEIGHT = 74;
@@ -142,7 +142,7 @@ export class AssetLibrary {
     this.selectedId = selectedId == null ? null : String(selectedId);
     if (
       figures !== this.figures ||
-      figures.length !== this.records.length ||
+      figures.length !== this.rowCount ||
       this.indexDirty
     ) {
       const start = performance.now();
@@ -153,8 +153,9 @@ export class AssetLibrary {
         this.activeIndex = -1;
       }
       this.figures = figures;
-      // The list is the rows the table keeps of its figures (src/figure-types.mjs): a figure is fetched when a row needs it.
-      // A block layer's carriers (kind Blocks) show worlds: they are no figures to list or insert.
+      // The list is the rows the table keeps of its figures (src/figure-types.mjs): a figure is fetched when a row needs it. A
+      // drawing's cels and a block layer's carriers are those layers' contents, not figures to insert (isListedFigureRow).
+      this.rowCount = figures.length;
       this.records = figureRows(figures).map((row, index) => ({
         row,
         get figure() { return figures[index]; },
@@ -164,7 +165,7 @@ export class AssetLibrary {
         segmentCount: row.segments ?? 0,
         search:
           `${nameOf(row)} ${row.id} ${row.kind}`.toLocaleLowerCase(),
-      })).filter(record => record.kind !== 'Blocks');
+      })).filter(record => isListedFigureRow(record.row));
       this.byId = new Map(this.records.map((record) => [record.id, record]));
       for (const [id, preview] of this.previews) {
         if (this.byId.get(id)?.figure !== preview.figure)

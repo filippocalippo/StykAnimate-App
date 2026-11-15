@@ -877,4 +877,24 @@ fn bounds_and_picking_read_the_faces() {
     assert_eq!(pick([x, y - 18.0 * UNIT]), Some(support::BODY), "the body's face");
     assert_eq!(pick([x - 6.0 * UNIT, y - 18.0 * UNIT]), Some(support::RIGHT_ARM), "the arm beside the body");
     assert_eq!(pick([x + 30.0 * UNIT, y - 18.0 * UNIT]), None);
+    // What a click on artwork asks of the figure it hit (`box_part_at`): the same parts, by segment index, with no handles.
+    let segment_id = |index: usize| prepared.doc.figure(frame.objects[0].figure).unwrap().segments[index].id;
+    let part = |point: [f64; 2]| picking::box_part_at(&scene, &frame, 0, point, 0.0).map(segment_id);
+    assert_eq!(part([x, y - 28.0 * UNIT]), Some(support::HEAD));
+    assert_eq!(part([x, y - 18.0 * UNIT]), Some(support::BODY));
+    assert_eq!(part([x - 6.0 * UNIT, y - 18.0 * UNIT]), Some(support::RIGHT_ARM));
+    assert_eq!(part([x + 30.0 * UNIT, y - 18.0 * UNIT]), None);
+    assert_eq!(picking::box_part_at(&scene, &frame, 0, [f64::NAN, 0.0], 0.0), None);
+
+    // Seen from the side the arms and the body overlap: every part under the point, nearest first (`box_parts_at`), the near arm,
+    // the body, the far arm; what a click again on the place goes through.
+    let prepared = styk_eval::prepare(load(&model_document(support::MODEL, &opaque_texture(), &[Key::new(90.0)])));
+    let frame = prepared.evaluate(0.0);
+    let scene = geometry::build_only_measured(&prepared.doc, &frame, &[0]);
+    let segment_id = |index: usize| prepared.doc.figure(frame.objects[0].figure).unwrap().segments[index].id;
+    let behind: Vec<u32> = picking::box_parts_at(&scene, &frame, 0, [x, y - 18.0 * UNIT], 0.0).into_iter().map(segment_id).collect();
+    assert_eq!(behind.len(), 3, "{behind:?}");
+    assert_eq!(behind[1], support::BODY, "the body between the arms: {behind:?}");
+    assert!([support::RIGHT_ARM, support::LEFT_ARM].contains(&behind[0]) && [support::RIGHT_ARM, support::LEFT_ARM].contains(&behind[2]) && behind[0] != behind[2]);
+    assert_eq!(picking::box_part_at(&scene, &frame, 0, [x, y - 18.0 * UNIT], 0.0).map(segment_id), Some(behind[0]), "the nearest is the one a click takes");
 }

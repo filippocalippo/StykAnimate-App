@@ -4,9 +4,9 @@ A box figure is a character whose parts are boxes with pictures on their faces, 
 turned views ([BLOCKS.md](../BLOCKS.md) is the contract of the whole feature). This page is the engine's side: the
 exact meaning of what a document stores, the typed views `styk_eval::boxes` reads it into, what is refused and the
 limits, how a pose of one is evaluated and drawn, how figures joined to one are placed and ordered, items, and the
-commands that make and change one. Built so far: reading, validating and keeping the records, evaluation, drawing, joins,
-items as box models, what the interface reads of it, a tool that draws a model at every view, the [commands](#commands) and
-the Pivot export's refusal. Not built yet: the interface ([below](#not-built-yet)).
+commands that make and change one. Built: reading, validating and keeping the records, evaluation, drawing, joins,
+items as box models, what the interface reads of it, a tool that draws a model at every view, the [commands](#commands),
+the Pivot export's refusal, and the interface ([BLOCKS.md](../BLOCKS.md#box-figures)).
 
 ## Contract
 
@@ -380,7 +380,9 @@ It is a step of the frame's evaluation, after `eval::apply_layer_order`: that gr
 and sorts each group by stacking order (`_stykZIndex`), stably; then a held figure moves next to its holder only while
 both are on the same layer with the same stacking order. Moving it there keeps both sorts, and a person who wants a held
 figure always in front or always behind gives it another stacking order (the inspector's Order), which wins. The frame's
-draw order is what the geometry splices, the encoder draws and both pickers walk, so drawing and picking agree. It is
+draw order is what the geometry splices, the encoder draws and both pickers walk, so drawing and picking agree. The frame
+the stage shows while editing is ordered the same way (`styk_edit::shown`, after the edit frame is read), so editing,
+playback and export agree, and the interface lays its joints out in that order ([What the interface reads](#what-the-interface-reads)). It is
 never stored: a key keeps the order a person gave it. A document without a box figure never runs it (`Prepared` knows
 when it is made), and a frame without a figure joined to a box figure is left exactly as it was (one pass over the
 objects' joins finds none).
@@ -454,8 +456,14 @@ sixteen views for the player, a zombie and a skeleton holding a sword and a pick
   about that base. `getBoxPose` gives both for each part (`base`, `end`) with the segment they belong to.
 - **Bounds** (`drawlist::app_bounds`, `vfx::layers::item_extent`, a follow camera's extent): a part covers its cubes'
   corners, not its picture laid along its segment.
-- **Picking**: the artwork pick draws the figure's faces, so a click on a face selects the figure; `picking::pick_segment`
-  finds the part whose faces are under the point (with ink, pointing at the viewer), the nearest of a figure's parts there.
+- **Picking**: the artwork pick draws the figure's faces, so a click on a face selects the figure, and answers the part
+  under the point too (`picking::box_part_at`: the part whose faces are under the point, with ink and pointing at the
+  viewer, the nearest of the figure's parts there; `styk_export::pick::Hit::part`, `part` in the stage's `pick_artwork`):
+  a click on a head selects the head. Where parts overlap it lists them all, nearest first (`picking::box_parts_at`,
+  `Hit::parts`, `parts` in `pick_artwork`'s answer when there are two or more), so a click again reaches the part behind. `picking::pick_segment` finds the same part among the handles' segments.
+- **Order**: a frame whose figures a box figure's hold reordered (`eval::apply_box_holds`) is drawn in that order; the
+  session's geometry read sends it after the groups (`interface_geometry`) where it is not the record's, and the
+  interface lays out and picks joints by it.
 
 ## Judging a model: `styk boxsheet`
 
@@ -518,6 +526,7 @@ A command that names an `object` acts on that figure, which must be selected; wi
 | `stepBoxTurn({object?, segment?, turn?, tilt?})` | Whole steps either way from the view on show (at most 64): the part's turn and tilt, or without a segment the facing. A stepped value lands on a whole step within half a turn of the front. |
 | `setBoxSteps({object?, steps})` | The pose's own view count, 8 or 16; `null` gives it the figure's again. |
 | `replaceBoxPicture({figure, picture, source?})` | A new skin for figure type `figure`, every instance drawing it; `source` replaces the stored one (none given: removed). |
+| `boxFigureRecord({model, picture?, name?, facing?, steps?, unit?})` | A read (`SESSION_READS`): `{figure, object}`, the definition and pose `insertBoxFigure` would insert, without inserting anything or reading the document (`box_figure_record`, which the insertion uses too). The picture may be left out (the definition then names none): the skin dialog's preview gives it its own. |
 | `replaceBoxModel({figure, model, picture?, source?})` | A new shape, with its skin (or the one it has, when the textures are the same size). A part takes the place of the old part of the same name (by segment id where names repeat) and keeps that segment's id, so figures joined to it, its effects and every pose's turn, tilt, offset and swing of it stay with it; a new part stands at rest; a figure joined to a part that is gone stays where it was drawn. The figure keeps its name, unit and settings. |
 
 **A change of view keeps every swing.** Each pose command works out every segment's rest angle before and after with
@@ -529,7 +538,8 @@ orientation of the part holding it (an item in a hand, [Joins](#joins)) has its 
 (`boxes::rest_angles_held`, the holder's part found by `boxes::locate`), and when a holder's view changes, every figure it holds
 that inherits, through a chain of them too, keeps its swing the same way in the same entry (its own pose does not change). A
 flip and a new shape (`replaceBoxModel`) work a held item out from the rest directions its hand gives it: before, and after
-(a flip of its holder by the same command flipped with it, `box_pose::holder_orientation`).
+(a flip of its holder by the same command flipped with it, `box_pose::holder_orientation`; held by the hand that is the
+mirror image of its own after such a flip, `box_pose::mirrored_hold`).
 
 **The whole figure turned.** Every command that turns a whole figure moves each stored angle by the turn, as for any figure,
 and for a box figure turns its roll by as much (`transform::turn_with_angles`, `box_pose::roll_with_angles`): rotate figure
@@ -541,14 +551,18 @@ drawn mirrored has its roll turned the other way. A figure that takes its orient
 a hand, `box_pose::inherits_holder`) is not rolled: the part's orientation carries its holder's roll, and its own turn is a
 swing of it. Scaling (`scaleSelection`, `scaleFiguresInFrames`, the inspector's Scale) scales a box figure about its origin
 and changes nothing of its pose. Reset pose stands a box figure upright again, its roll and its offsets taken away and every part at rest in
-the views it has (facing, turns and tilts kept, as a flipped figure stays flipped).
+the views it has (facing, turns and tilts kept, as a flipped figure stays flipped), in the orientation its hand gives it when
+it is held; across frames (`resetPoseInFrames`, the range plan's `reset_box`, `Editor::box_reset`) it does the same on each.
 
 **Flip.** A horizontal flip (`mirrorFigure`, `mirrorSelection`, `mirrorFiguresInFrames`; `Editor::box_mirror`) of a box
 figure turns it to face the other way instead of mirroring its pictures, which would mirror its skin: the facing, the roll
 and every turn are negated, tilts kept, and each part takes the turn, tilt, offset (its x negated) and swing (negated) of its
 mirror-image part, the
 part whose pivot, end and rest are its own mirrored across X = 0 and whose parent is its parent's mirror image (a part on the
-middle, or one without such a part, is its own). A symmetric shape then shows the mirror image of its picture (a figure
+middle, or one without such a part, is its own; two nodes pair whatever their rests, which say how what they hold lies and
+which a game gives both hands alike, `box_pose::twins`). What a part of the flipped figure holds is then held by that part's
+mirror image (`Editor::mirrored_join`, the join's `target_handle_id` moved, whatever kind of figure is held), which the flip
+gave the part's pose: a sword raised in the right hand is raised in the left, and the flipped picture is the mirror image. A symmetric shape then shows the mirror image of its picture (a figure
 lying on its back, flipped, faces the other way still lying on its back), flipped twice it is as it was, and the mirror flag
 (`image_text_flags`) is left as it was. A vertical flip is the same turned a half turn more (its roll `180 − roll`): the
 mirror image across the other axis, its skin unmirrored; turned over twice it is as it was. A segment that is not a part is
@@ -589,8 +603,7 @@ definition replaced (`replaceFigureDefinition`, `replaceBoxModel`) is not a join
 
 ## Not built yet
 
-The interface, with the drop of an item from the library onto a joint (a hand's rest makes an item lie as a held tool with no facing
-of its own).
+Nothing of the engine's side. The interface ([BLOCKS.md](../BLOCKS.md#box-figures)) says what it does not do yet.
 
 ## Testing
 

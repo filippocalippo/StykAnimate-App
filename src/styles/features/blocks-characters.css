@@ -1,0 +1,45 @@
+/* Block characters (src/blocks/box-dial.mjs, box-sections.mjs, skin-dialog.mjs; docs/BLOCKS.md "Box figures"):
+ *
+ *   the turn dial   one canvas the module paints: its colours come from here, resolved for both themes (the canvas reads
+ *                   `color` for the notches, `accent-color` for the mark of the view on show, `border-top-color` for the
+ *                   ring, `caret-color` for the well under the picture and `text-decoration-color` for a notch under the
+ *                   pointer); nothing of it is painted by the stylesheet itself
+ *   Facing / Turn   the dial, then the view's words and a step either way, in the inspector's rhythm
+ *   Skin            the skin's picture beside Replace…
+ *   the skin dialog the preview's dial beside the file, or the name, and the arms
+ *   a drag          a Blocks card's picture on the cursor, drawn as the card draws it */
+@layer features {
+  .box-dial {
+    --box-dial: 96px;
+    position: relative; flex: none; inline-size: var(--box-dial); block-size: var(--box-dial); border-radius: 50%;
+    color: var(--text-3); accent-color: var(--accent); border-top-color: var(--line-3); caret-color: var(--surface-sunken);
+    text-decoration-color: var(--text-1); cursor: pointer; touch-action: none; outline: none;
+  }
+  .box-dial:where([data-size="lg"]) { --box-dial: 160px; }
+  .box-dial:where(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  .box-dial:where([aria-disabled="true"]) { cursor: default; }
+  .box-dial-canvas { display: block; inline-size: 100%; block-size: 100%; pointer-events: none; }
+
+  .box-turn { display: flex; align-items: center; gap: var(--space-3); padding-block: var(--space-0-5); }
+  .box-turn-side { display: grid; justify-items: start; gap: var(--space-0-5); min-inline-size: 0; }
+  .box-turn-view { font: var(--type-ui-strong); color: var(--text-1); }
+  .box-turn-degrees { font: var(--type-small); color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .box-turn-steps { display: flex; gap: var(--space-0-5); margin-block-start: var(--space-1); margin-inline-start: calc(-1 * var(--space-1)); }
+
+  .box-skin-row { display: flex; align-items: center; gap: var(--space-2); }
+  .box-skin-picture { flex: none; inline-size: 32px; block-size: 32px; border-radius: var(--radius-xs); background: var(--surface-sunken); image-rendering: pixelated; object-fit: contain; }
+
+  .blocks-skin { display: flex; align-items: center; gap: var(--space-4); }
+  .blocks-skin-preview { flex: none; }
+  .blocks-skin-side { display: grid; flex: 1; justify-items: start; gap: var(--space-2); min-inline-size: 0; }
+  .blocks-skin-side > .ui-row { justify-self: stretch; }
+  .blocks-skin-file { max-inline-size: 100%; overflow: hidden; font: var(--type-ui-strong); color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
+  .blocks-skin-row { display: flex; align-items: center; gap: var(--space-2); justify-self: stretch; }
+  .blocks-skin-name { flex: 1; min-inline-size: 0; }
+  .blocks-skin-side > .blocks-fineprint { margin: 0; }
+
+  /* Connect game art: what one connection of the game brings besides it (game-art-dialog.mjs). */
+  .blocks-connect-mobs { margin: 0; font: var(--type-small); color: var(--text-2); text-wrap: pretty; }
+
+  .library-drag-ghost > .blocks-picture { margin-inline: auto; background-repeat: no-repeat; image-rendering: pixelated; }
+}

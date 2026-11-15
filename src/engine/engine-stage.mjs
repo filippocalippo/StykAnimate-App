@@ -469,8 +469,9 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
     },
     /**
      * The figure whose artwork the frame last drawn shows at `point` (scene units), for a click: `{slot, uid}` of the topmost
-     * one, or null. `hiddenUids` and `lockedUids` list the figures that cannot be picked (docs/engine/rendering.md,
-     * "Picking artwork").
+     * one, with `part` (the index of the part under the point) for a box figure and, where parts overlap, `parts` (every one there,
+     * nearest first), or null. `hiddenUids` and `lockedUids` list the
+     * figures that cannot be picked (docs/engine/rendering.md, "Picking artwork"; docs/engine/boxes.md).
      */
     pickArtwork(point, {scale = 1, hiddenUids = [], lockedUids = []} = {}) {
       if (destroyed || lost || side.failed || !engineShown) return null;

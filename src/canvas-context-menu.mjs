@@ -40,9 +40,10 @@ export function selectionMoreItems({join = null} = {}) {
 /**
  * The menu for a right-click on the canvas. `hit` is false for empty canvas; otherwise `title` names the selection,
  * `join` is the Join or Unjoin row, `joint` says a single joint of a posable figure was clicked, `canDisconnect`
- * whether its branch can come off, and `building`/`movieclip` leave out what does not apply there.
+ * whether its branch can come off, and `building`/`movieclip` leave out what does not apply there. `part` are the rows of a
+ * selected part of a box figure, which take the joint's place (its joints are its shape's, so nothing there comes off).
  */
-export function canvasMenuItems({hit, title = '', join = null, joint = false, canDisconnect = false, building = false, movieclip = false, single = true}) {
+export function canvasMenuItems({hit, title = '', join = null, joint = false, canDisconnect = false, building = false, movieclip = false, single = true, part = []}) {
   if (!hit) return [
     row('paste', 'clipboard', 'common.paste', 'Ctrl V'),
     {label: interfaceText('app.pasteAs'), labelKey: 'app.pasteAs', icon: 'clipboard', submenu: pasteKindItems()},
@@ -63,7 +64,8 @@ export function canvasMenuItems({hit, title = '', join = null, joint = false, ca
       row('mirror-vertical', 'flip-vertical', 'app.flipVertically', 'Shift V'),
     ]},
     ...(join ? [join] : []),
-    ...(joint ? [row('disconnect-segment', 'cut', 'app.disconnectSegment', '', !canDisconnect), row('segment-values', 'sliders', 'app.exactValues', 'I')] : []),
+    // A part of a box figure has no joint of its own to cut: it is put back in place or reset (src/blocks/part-handles.mjs).
+    ...(part.length ? part : joint ? [row('disconnect-segment', 'cut', 'app.disconnectSegment', '', !canDisconnect), row('segment-values', 'sliders', 'app.exactValues', 'I')] : []),
     row('camera-follow', 'camera', 'app.followWithCamera', '', building),
     {label: interfaceText('app.moreFigureActions2'), labelKey: 'app.moreFigureActions2', icon: 'more', submenu: [
       {label: interfaceText('common.paste'), labelKey: 'common.paste'},

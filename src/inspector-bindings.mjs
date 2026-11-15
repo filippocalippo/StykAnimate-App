@@ -26,6 +26,7 @@ import {installInspectorChrome} from './inspector-header.mjs';
 import {changeSurfaceSide} from './builder-surface-ui.mjs';
 import {layerIdForUid} from './layers.mjs';
 import {shortest} from './pivot/read-view.mjs';
+import {figureAngleDegrees} from './blocks/box-turn.mjs';
 
 /** The handlers in the order they are tried. Each is [selector, (target, event) => false | anything]. */
 export function inspectorBindings(ctx) {
@@ -150,13 +151,7 @@ function fieldChange(ctx, key, target, event) {
       editor.scaleSelection(value / old);
     }
   } else if (key === "rotation")
-    editor.rotateFigure(
-      shortest(
-        (value * Math.PI) / 180 -
-          ((editor.object.angles[0] ?? 0) -
-            (editor.figure.segments[0]?.angle_rad ?? 0)),
-      ),
-    );
+    editor.rotateFigure(shortest(((value - figureAngleDegrees(editor)) * Math.PI) / 180));
   else if (key === "scale") editor.updateObject({ scale: value / 100 });
   else if (["root_x", "root_y"].includes(key)) {
     if (ctx.rangeFrames())

@@ -111,6 +111,8 @@ import { UserLibrary } from './user-library.mjs';
 import { LocalLibrary, createBrowserLibraryApi } from './web-library.mjs';
 import { CommunityLibrary, DownloadLedger, localStorageLedgerStorage } from './community-library.mjs';
 import { installLibraryDrag, installLibraryDrop } from './library-drag.mjs';
+import { installBlocksCharacters } from './blocks/characters.mjs';
+import { addMenuItems } from './add-menu.mjs';
 import { SharedClipboard } from './shared-clipboard.mjs';
 import { PropertyControls } from "./property-controls.mjs";
 import {VfxInspector} from './vfx-inspector.mjs';
@@ -176,7 +178,7 @@ import {
   gradientAngleFromBackground,
   inverseCameraScale,
 } from "./pivot/background.mjs";
-import {findFigureType, figureRows} from './figure-types.mjs';
+import {findFigureType, figureRows, listedFigureRows} from './figure-types.mjs';
 import {traceBegin, traceComplete, traceEnd, tracePhase, tracing, tuned} from './trace.mjs';
 import {tableOf} from './lazy-table.mjs';
 import {startDevtools} from './devtools-gate.mjs';
@@ -367,7 +369,7 @@ const toasts = createToasts({
     : null,
 });
 let drawingController, timelineUI, timelineHost,
-  studioShell,
+  studioShell, blocksCharacters,
   builderMode,
   propertyControls, cameraMotionControls,
   vfxInspector,
@@ -530,7 +532,7 @@ function falloffModeMessage() {
   return { key: "falloff", icon: "motion-path", title: interfaceText("app.reshapingFrames", {radius: falloff.radius}), titleKey: "app.reshapingFrames", titleParams: {radius: falloff.radius}, message: interfaceText("app.scrollToResizeEscCancels"), messageKey: "app.scrollToResizeEscCancels" };
 }
 function syncModeMessage() {
-  stageHead.showMode(modeMessage() ?? falloffModeMessage());
+  stageHead.showMode(modeMessage() ?? falloffModeMessage() ?? blocksCharacters?.message() ?? null);
 }
 /** The workspace chrome: the rail, the stage's context, and the band's session buttons. */
 function syncShell() {
@@ -2183,7 +2185,7 @@ function pickedArtwork(p, geometry) {
   }
   const hit = state.renderer.pickArtwork?.(p, {scale: state.view.scale, hiddenUids: hidden, lockedUids: locked});
   const g = hit && geometry.objects.get(hit.slot);
-  return g ? {g, uid: hit.uid, joint: -1, id: 0, kind: 'body', point: g.root, action: 'select'} : null;
+  return g ? {g, uid: hit.uid, part: hit.part, parts: hit.parts, joint: -1, id: 0, kind: 'body', point: g.root, action: 'select'} : null;
 }
 function pick(p, {preferSelected = false, artwork = false} = {}) {
   const geometry = editor.geometry;
@@ -2191,7 +2193,7 @@ function pick(p, {preferSelected = false, artwork = false} = {}) {
     if (!artwork || builderMode?.active || !['select','pose','tweener'].includes(state.tool) || state.handleEditHeld) return null;
     const hit = pickedArtwork(p, geometry);
     return (state.handles && state.tool !== 'tweener' && pickCanvasSegment(geometry, p,
-      {handles: canvasHandles(geometry), uid: hit?.uid, scale: state.view.scale})) || hit;
+      {handles: canvasHandles(geometry), uid: hit?.uid, part: hit?.part, parts: hit?.parts, keep: hit && hit.uid === editor.selectedUid ? editor.selectedJoint : -1, scale: state.view.scale})) || hit;
   };
   if (!state.handles) return body();
   const options = {
@@ -3507,6 +3509,7 @@ async function importFilesTracked(files) {
       const started = performance.now();
       try { if (/\.(schem|schematic|nbt|litematic)$/i.test(file.name)) { status({messageKey: "app.ready", messageParams: {}}); await drawingController?.blocks?.bringInBuild(file); continue; }
       if (/\.(png|jpe?g|gif|bmp|webp)$/i.test(file.name)) {
+        if (/\.png$/i.test(file.name) && (await blocksCharacters?.offerSkin(file) ?? 'picture') !== 'picture') continue;
         if (
           !(await importMediaFile(file, {
             isCurrent: () => seq === importSequence,
@@ -3990,43 +3993,13 @@ function addProjectFigure(id) {
   if ($("insert-dialog").open) $("insert-dialog").close();
   setTool("select");
 }
-// The Add menu lists at most this many of the project's figures; All in this project… shows every one, with search.
-const ADD_MENU_PROJECT_ROWS = 10;
-/**
- * The Add menu (experience.md §3.3): the rail's + in Animate, and in Draw the +'s corner tick, led there by New
- * drawing layer. What today's Insert dialog added, one list: a stick figure, text, an image, figures from a file,
- * a movieclip; another copy of a figure already in the project; the examples.
- */
-function addMenuItems({ draw = false } = {}) {
-  const figureIcon = (figure) => (isMovieclip(figure) ? "frame" : figure.text_assets?.length ? "text" : figure.image_assets?.length ? "image" : "person");
-  const figures = editor.report.figure_types ?? [];
-  const project = figures.slice(0, ADD_MENU_PROJECT_ROWS).map((figure) => ({
-    label: String(figure.name || `Figure ${figure.figure_type_id}`), icon: figureIcon(figure), run: () => addProjectFigure(figure.figure_type_id),
-  }));
-  const samples = (state.samples ?? []).map((sample) => ({ label: sample.name, icon: sample.kind === "stk" ? "person" : "file",
-    run: () => { if (builderMode?.active) return toast(interfaceText("app.finishTheFigureOrReturnToAnimateTo3"), "app.finishTheFigureOrReturnToAnimateTo3", {}); openSample(sample.path).catch(fail); } }));
-  return [
-    ...(draw ? [{ label: interfaceText("app.newDrawingLayer"), labelKey: "app.newDrawingLayer", icon: "brush", run: () => drawingController?.run(() => drawingController.action("new")) }, { label: interfaceText("blocksWorld.newBlockLayer"), labelKey: "blocksWorld.newBlockLayer", icon: "block", run: () => drawingController?.blocks?.newLayer().catch(fail) }, null] : []),
-    messageTuple(["add-figure", "person", interfaceText("app.stickFigure")], {2: {key: "app.stickFigure", params: {}}}),
-    // The Add menu's own short names (today's Insert dialog: Text, Image), not the File menu's longer ones.
-    { command: "add-text", icon: "text", label: interfaceText("app.text"), labelKey: "app.text", shortcut: menuShortcut("add-text", "T") },
-    { command: "import-sprite", icon: "image", label: interfaceText("app.image"), labelKey: "app.image", shortcut: "" },
-    messageTuple(["import", "import", interfaceText("app.importFigures")], {2: {key: "app.importFigures", params: {}}}),
-    messageTuple(["movieclip-new", "frame", interfaceText("app.movieclip")], {2: {key: "app.movieclip", params: {}}}),
-    messageTuple(["movieclip-create", "frame", interfaceText("app.movieclipFromSelection"), "", !editor.object], {2: {key: "app.movieclipFromSelection", params: {}}}),
-    messageTuple(["movieclip-range", "frame", interfaceText("app.movieclipFromFrames")], {2: {key: "app.movieclipFromFrames", params: {}}}),
-    null,
-    ...(project.length ? [{ label: interfaceText("app.inThisProject"), labelKey: "app.inThisProject" }, ...project] : []),
-    { label: figures.length > ADD_MENU_PROJECT_ROWS ? interfaceText('app.allLengthInThisProject', {length: figures.length}) : interfaceText("app.allInThisProject"), labelKey: (figures.length > ADD_MENU_PROJECT_ROWS ? 'app.allLengthInThisProject' : "app.allInThisProject"), labelParams: (figures.length > ADD_MENU_PROJECT_ROWS ? {length: figures.length} : {}), icon: "layers",
-      run: () => studioShell?.showInsertDialog() },
-    null,
-    { label: interfaceText("app.examples"), labelKey: "app.examples", icon: "layers", submenu: [{ command: "rig-examples", icon: "person", label: interfaceText("app.rigExamples2"), labelKey: "app.rigExamples2" }, ...(samples.length ? [{ label: interfaceText("app.animations"), labelKey: "app.animations" }, ...samples] : [])] },
-  ];
-}
+// The Add menu (src/add-menu.mjs) and what it reaches of the app; Blocks adds its rows after Image… (src/blocks/characters.mjs).
+const addMenuApp = { editor, samples: () => state.samples, drawing: () => drawingController, builderActive: () => Boolean(builderMode?.active), toast, fail, openSample, menuShortcut, addProjectFigure,
+  showInsertDialog: () => studioShell?.showInsertDialog(), extraRows: () => blocksCharacters?.addMenuRows() ?? [] };
 /** Opens the Add menu beside the rail's +. */
 function showAddMenu(anchor) {
   if (builderMode?.active) return;
-  return showCommandMenu(addMenuItems({ draw: Boolean(drawingController?.active) }), anchor, { label: interfaceText("app.add"), labelKey: "app.add", placement: "right-start" });
+  return showCommandMenu(addMenuItems(addMenuApp, { draw: Boolean(drawingController?.active) }), anchor, { label: interfaceText("app.add"), labelKey: "app.add", placement: "right-start" });
 }
 /** The variants a rail tool's corner tick lists (experience.md §3.2): Select pixels' shapes, and Shapes' kinds. */
 const RAIL_VARIANTS = {
@@ -4087,7 +4060,7 @@ overlay.addEventListener(
     const joint = hit && hit.joint >= 0 && !editor.figure?._styk?.movieclip && selection().size <= 1;
     const items = canvasMenuItems({ hit: Boolean(hit), join: hit && joinMenuItem(), joint, canDisconnect: joint && canDisconnectSegment(),
       title: selection().size > 1 ? interfaceText('counts.figures', {count: selection().size}) : editor.figure?.name || interfaceText("app.figure"),
-      building: Boolean(builderMode?.active), movieclip: Boolean(editor.figure?._styk?.movieclip), single: selection().size === 1 });
+      building: Boolean(builderMode?.active), movieclip: Boolean(editor.figure?._styk?.movieclip), single: selection().size === 1, part: joint ? blocksCharacters?.menuRows() ?? [] : [] });
     showCommandMenu(items, { left: e.clientX, bottom: e.clientY });
   }),
 );
@@ -5028,6 +5001,7 @@ function hotkeyScopes(event) {
   if (isBuilderContext(state.tool) || builderMode?.active) scopes.push('builder');
   if (event.target.closest?.('.layer-timeline')) scopes.push('timeline');
   if (state.settings.timelineMode === 'simple') scopes.push('simple');
+  if (!drawingController?.active && !builderMode?.active && !isBuilderContext(state.tool)) scopes.push('animate');
   return scopes;
 }
 function cancelKeyboardCommand() {
@@ -5039,6 +5013,7 @@ function cancelKeyboardCommand() {
     keyboardHandleGesture = null; heldArrows.clear();
   }
   hotkeys.releaseAll();
+  blocksCharacters?.cancel();
   timelineUI?._cancelGesture?.();
   cancelDrag();
   // Pointer-up may already have cleared the UI gesture before its commit failed.
@@ -5085,7 +5060,8 @@ function runKeyboardCommand(id, event, modifiers = {shift: event.shiftKey}) {
   if (id === 'recent-project') return projectSwitcher.open(event);
   if (id === 'handle-edit-hold') { state.handleEditHeld = true; requestRender(); return; }
   if (id === 'isolate-hold') { flushPoseMove(); state.isolateHeld = true; return; }
-  if (id === 'depth-hold') { flushPoseMove(); state.depthHeld = true; return; }
+  if (id === 'depth-hold') { flushPoseMove(); state.depthHeld = true; blocksCharacters?.held(true); return; }
+  if (id.startsWith('box-turn-')) return blocksCharacters?.run(id, event, modifiers);
   if (id === 'play-pan') {
     state.space = true; state.spacePanned = false; viewport.classList.add('panning'); return;
   }
@@ -5112,7 +5088,8 @@ function runKeyboardCommand(id, event, modifiers = {shift: event.shiftKey}) {
 function releaseKeyboardCommand(id, event) {
   if (id === 'handle-edit-hold') { state.handleEditHeld = false; requestRender(); }
   else if (id === 'isolate-hold') { flushPoseMove(); state.isolateHeld = false; }
-  else if (id === 'depth-hold') { flushPoseMove(); state.depthHeld = false; }
+  else if (id === 'depth-hold') { flushPoseMove(); state.depthHeld = false; blocksCharacters?.held(false); }
+  else if (id.startsWith('box-turn-')) blocksCharacters?.release(id);
   else if (id.startsWith('handle-')) {
     heldArrows.delete('arrow' + id.slice(7));
     if (!heldArrows.size) finishKeyboardHandle();
@@ -5218,7 +5195,7 @@ const projectProvider = {
     }
     if (context?.mode !== "draw") {
       // The rows of the figure types say which are movieclips, with no type fetched from the engine.
-      const types = new Map(figureRows(editor.report.figure_types).map((row) => [row.id, row]));
+      const types = new Map(listedFigureRows(editor.report.figure_types).map((row) => [row.id, row]));
       for (const object of editor.selectionFrame?.objects ?? []) {
         const type = types.get(object.figure_type_id), name = type?.name;
         const match = name && fuzzyMatch(query, name);
@@ -5941,11 +5918,11 @@ async function init() {
   window.styk.touchModifiers = touchModifiers = installModifierDock({
     touch: touchMode, host: workspaceElement, viewport,
     context: () => ({ workspace: workspaceElement.dataset.mode, tool: workspaceElement.querySelector(".shell-rail .tool-dock [data-tool].active")?.dataset.tool ?? state.tool,
-      spatial: Boolean(editor.figure?.segments?.some((segment) => segment._stykRig?.spatial)) }),
+      spatial: Boolean(editor.figure?.segments?.some((segment) => segment._stykRig?.spatial)), box: Boolean(editor.figure?._styk?.box) }),
     // The held keys the modifiers stand in for (hotkeys.mjs: hold R, hold D).
     setHeld: (command, down) => {
       if (command === "handle-edit-hold") { state.handleEditHeld = down; requestRender(); }
-      else if (command === "depth-hold") { flushPoseMove(); state.depthHeld = down; }
+      else if (command === "depth-hold") { flushPoseMove(); state.depthHeld = down; blocksCharacters?.held(down); }
     },
   });
   const shellAnnouncer = document.createElement("div");
@@ -6064,7 +6041,7 @@ async function init() {
   const libraryInsert = (asset, point) =>
     builderMode?.active ? toast(interfaceText("app.finishTheFigureOrReturnToAnimateTo2"), "app.finishTheFigureOrReturnToAnimateTo2", {}) : window.styk.library.insert(asset, point);
   installLibraryDrop(viewport, {position: worldPoint, insert: libraryInsert, onError: fail});
-  installLibraryDrag(window.styk.library.grid, viewport, {
+  installLibraryDrag(window.styk.library.content, viewport, { scroller: window.styk.library.content,
     getAsset: card => window.styk.library.assetFor(card),
     onStart: asset => window.styk.library.dragStarted(asset),
     getDestination: (hit, asset) => window.styk.library.dragDestination(hit, asset),
@@ -6072,6 +6049,9 @@ async function init() {
     position: worldPoint, insert: libraryInsert, onError: fail,
   });
   $('library-tab')?.addEventListener('click', () => stats.feature('library'));
+  blocksCharacters = installBlocksCharacters({ editor, state, viewport, overlay, inspector: $("inspector"), actions, worldPoint, pick, isLocked, pause, finishEdit: finishCurrentEdit, setTool, queueUI, requestRender, syncModeMessage, fail, guarded,
+    jointAt: p => pickCanvasHandle(editor.geometry, p, { handles: canvasHandles(editor.geometry), project: screenPoint, projectionScale: state.view.scale, minRadius: 8, nearest: true }), rangeFrames: () => rangeFrames(),
+    builderActive: () => Boolean(builderMode?.active), workspace: () => drawingController?.active ? "draw" : builderMode?.active ? "rig" : "animate", settings: () => state.settings, library: () => window.styk.library, depthHeld: () => state.depthHeld });
   actions['add-to-library'] = () => window.styk.library.run(() => window.styk.library.save());
   window.styk.movieclips = installMovieclipUI({editor,actions,pause,finishEdit:finishCurrentEdit,
     getTimeline:()=>timelineUI,setTool,onError:fail,queueUI,exportClip:()=>exportFlow.exportPivot('stykmov'),

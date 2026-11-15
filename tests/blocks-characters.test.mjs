@@ -1,0 +1,465 @@
+// Block characters in the app (docs/BLOCKS.md, "Box figures" and "Items"; src/blocks/characters.mjs, box-turn.mjs, box-sections.mjs):
+// on an editor the engine owns, in verify mode, what the interface does with the game art service and the box commands. A player from
+// a skin and a mob are added, each one history step; Q and E turn the selection a view and a held key is one step; a drag with the
+// depth key held turns a part a view every 24 px, without flicker at a boundary, a flick turning one view and the body turning the
+// whole figure; a mob's look is changed in one step that keeps its pose; an item dropped on a hand is inserted and held in one step
+// that undo takes back whole, at rest in a rolled hand, and goes to the other hand when its holder flips; Properties shows Facing, Turn
+// and Looks for box figures only, and a box figure's roll as its Angle. The service reads the made-up game and mob
+// shapes of tests/support/game-art-fixture.mjs, and the skin is drawn by the test: nothing of any game.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {createGameArtService} from '../src/game-art/service.mjs';
+import {webPlatform} from '../src/game-art/platforms.mjs';
+import {MemoryBackend, WebGameArtStore} from '../src/game-art/web-store.mjs';
+import {extractGameArt} from '../src/game-art/extract.mjs';
+import {decodeTGA} from '../src/game-art/tga.mjs';
+import {decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
+import {gameArt} from '../src/blocks/app-context.mjs';
+import {placeFigure} from '../src/blocks/characters.mjs';
+import {createTurnTracker, installBoxTurning, signedDegrees, stepOptions, tiltWordsKey, turnTarget, turnWordsKey} from '../src/blocks/box-turn.mjs';
+import {viewDegrees, viewIndex} from '../src/blocks/box-dial.mjs';
+import {boxLookSections, boxSections, forgetSources, nextLook} from '../src/blocks/box-sections.mjs';
+import {looksLikeSkin} from '../src/blocks/skin-dialog.mjs';
+import {inspectorDescriptor} from '../src/inspector-view.mjs';
+import {applyInspectorChange, inspectorBindings} from '../src/inspector-bindings.mjs';
+import {listedFigureRows} from '../src/figure-types.mjs';
+import {modifiersFor} from '../src/touch/modifier-dock.mjs';
+import {PIVOT_HANDLE_COLORS, getPivotHandles, pickCanvasSegment} from '../src/canvas-interactions.mjs';
+import {appendBaseHandle, offsetFor, partOffsets, positionOf, resetPart, selectedBase} from '../src/blocks/part-handles.mjs';
+import {HOTKEY_BY_ID, HotkeyManager} from '../src/hotkeys.mjs';
+import {javaGame, mobShapes} from './support/game-art-fixture.mjs';
+import {rgbaPNG} from './support/zip-fixture.mjs';
+import {ownedEditorSync} from './support/owned-editor.mjs';
+import './support/engine-node.mjs';
+
+const options = {demo: false, layerTimeline: true, propertyChannels: true};
+const fixture = JSON.parse(readFileSync(new URL('../engine/tests/edit/sheet-movieclip.document.json', import.meta.url), 'utf8'));
+const editorOn = () => ownedEditorSync(options, fixture, {recorded: false}).editor;
+
+// ---- A game art service on a store in memory, its downloads the made-up game and mob shapes (as tests/game-art-service.test.mjs).
+
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const decode = async (bytes, name) => {
+  if (/\.tga$/i.test(name)) return decodeTGA(bytes);
+  const {width, height, pixels} = await decodeDrawingPNGBytes(bytes);
+  return {width, height, data: pixels};
+};
+const inPlace = () => async (job, {signal, onProgress, base}) => {
+  const {catalogue, pictures, shapes} = await extractGameArt(job, {decode, signal, onProgress, base});
+  return {catalogue, pictures: [...pictures].map(([sha, bytes]) => ({sha256: sha, bytes})), shapes: [...shapes].map(([id, model]) => ({id, model}))};
+};
+const GAME = javaGame(), SHAPES = mobShapes();
+let connecting = null;
+/** One service for the file (connecting reads the archives once): the made-up game and its mobs, the one the interface asks. */
+function connected() {
+  connecting ??= (async () => {
+    const store = new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null});
+    const platform = webPlatform({store, download: async request => request.what === 'shapes'
+      ? {bytes: SHAPES.slice().buffer, size: SHAPES.length, sha256: sha256(SHAPES), version: 'v-test'}
+      : {bytes: GAME.slice().buffer, size: GAME.length, sha256: sha256(GAME), version: 'test-1', type: 'release'}});
+    const service = createGameArtService({platform, runJob: inPlace(), decodePicture: decode});
+    await service.connect({type: 'download', what: 'client'}, {mobs: false});
+    await service.connect({type: 'download', what: 'shapes'});
+    gameArt({use: service});
+    return service;
+  })();
+  return connecting;
+}
+
+/** A skin made for the test: each 8 × 8 block its own colour. */
+const skin = () => rgbaPNG(64, 64, (x, y) => [x * 4 % 256, y * 4 % 256, 128, 255]);
+
+/** The document's state after `run`, undone, and redone: one history entry. */
+function undoable(editor, run) {
+  const before = JSON.stringify(editor.serialize());
+  const result = run();
+  const after = JSON.stringify(editor.serialize());
+  assert.notEqual(after, before, 'the call changed the document');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'undo puts the document back');
+  editor.redo();
+  assert.equal(JSON.stringify(editor.serialize()), after, 'redo makes the change again');
+  return result;
+}
+const definition = (editor, typeId) => editor.report.figure_types.find(figure => figure.figure_type_id === typeId);
+const shown = (editor, uid) => editor.evaluatedFrame.objects.find(object => object.unique_id === uid);
+const partNamed = (editor, name) => editor.getBoxPose().parts.find(entry => entry.name === name);
+const segmentIndex = (editor, name) => editor.figure.segments.findIndex(segment => segment.name === name);
+
+/** A player added to a new editor, selected. */
+async function withPlayer() {
+  const service = await connected(), editor = editorOn();
+  const object = placeFigure(editor, await service.playerCharacter(skin()), {name: 'Steve'});
+  return {service, editor, uid: object.unique_id};
+}
+
+test('a player from a skin and a mob are added, each one history step, at the centre or where they were dropped', async () => {
+  const service = await connected(), editor = editorOn();
+  const player = await service.playerCharacter(skin());
+  const added = undoable(editor, () => placeFigure(editor, player, {name: 'Steve', steps: 16}));
+  assert.equal(editor.selectedUid, added.unique_id, 'the new figure is selected');
+  const own = definition(editor, added.figure_type_id);
+  assert.equal(own.name, 'Steve');
+  assert.equal(own._styk.box.source.kind, 'own-skin', 'a skin is the person\'s own');
+  assert.equal(editor.getBoxPose().ownSteps, 16, 'the turn step the setting asks for (blocksTurnSteps)');
+  assert.deepEqual([shown(editor, added.unique_id).root_x, shown(editor, added.unique_id).root_y], [editor.report.canvas_width / 2, editor.report.canvas_height / 2], 'at the stage\'s centre');
+
+  const beast = (await service.catalogue()).get('mob/beast');
+  const made = await service.character(beast);
+  const mob = undoable(editor, () => placeFigure(editor, made, {at: {x: 120, y: 340}, steps: 8}));
+  assert.deepEqual([shown(editor, mob.unique_id).root_x, shown(editor, mob.unique_id).root_y], [120, 340], 'where it was dropped');
+  const header = definition(editor, mob.figure_type_id)._styk.box;
+  assert.deepEqual([definition(editor, mob.figure_type_id).name, header.source.key, header.source.look], ['Beast', 'mob/beast', {}]);
+  assert.equal(editor.getBoxPose().ownSteps, null, 'eight views is the figure\'s own count: nothing is stored on the pose');
+});
+
+test('Q and E turn the selection a view, Shift tilts a part, the body turns the whole figure, and a held key is one history step', async () => {
+  const {editor, uid} = await withPlayer();
+  const app = fakeApp(editor);
+  const turning = installBoxTurning(app);
+  // The figure: E turns it right a view, as one step of history, said in the message slot.
+  undoable(editor, () => { turning.run('box-turn-right', {timeStamp: 0}); turning.release('box-turn-right'); });
+  assert.equal(editor.getBoxPose().view.turnDegrees, 45);
+  // A held Q: the press turns at once, repeats faster than a view's time are not views, the release commits all of it as one step.
+  const before = JSON.stringify(editor.serialize());
+  turning.run('box-turn-left', {timeStamp: 1000});
+  assert.equal(turning.message().message, '· front · 0°', 'the message slot names the view while the key is down');
+  turning.run('box-turn-left', {timeStamp: 1050});
+  turning.run('box-turn-left', {timeStamp: 1160});
+  turning.run('box-turn-left', {timeStamp: 1320});
+  turning.release('box-turn-left');
+  assert.equal(signedDegrees(editor.getBoxPose().view.turnDegrees), -90, 'three views: the repeat 50 ms after the press is none');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'one undo takes the whole hold back');
+
+  // The head: E turns it, Shift+E tilts it up; the body (which carries the head and arms) turns the whole figure.
+  editor.select(uid, segmentIndex(editor, 'Head'));
+  turning.run('box-turn-right', {timeStamp: 2000}); turning.release('box-turn-right');
+  turning.run('box-turn-right', {timeStamp: 3000}, {shift: true}); turning.release('box-turn-right');
+  assert.deepEqual([partNamed(editor, 'Head').view.turnDegrees, partNamed(editor, 'Head').view.tiltDegrees], [45, 45]);
+  editor.select(uid, segmentIndex(editor, 'Body'));
+  const target = turnTarget(editor);
+  assert.equal(target.whole, true, 'the body is the figure');
+  assert.deepEqual(stepOptions(target, 1), {turn: 1});
+  assert.deepEqual(stepOptions(target, -1, true), {segment: partNamed(editor, 'Body').segment, tilt: -1}, 'its tilt is its own: a lean');
+  // Nothing to turn says so for a moment.
+  editor.select(null);
+  turning.run('box-turn-right', {timeStamp: 4000});
+  assert.equal(turning.message().titleKey, 'blocksCharacters.turn.selectFirst');
+  turning.cancel();
+});
+
+test('a drag with the depth key held turns a part a view every 24 px and tilts it up or down, as one history step', async () => {
+  const {editor, uid} = await withPlayer();
+  const app = fakeApp(editor);
+  installBoxTurning(app);
+  const head = segmentIndex(editor, 'Head');
+  app.hit = {uid, joint: head, id: editor.figure.segments[head].segment_id, g: {obj: {figure_type_id: editor.object.figure_type_id}}};
+  app.held = true;
+  const before = JSON.stringify(editor.serialize());
+  pointer(app.overlay, 'pointerdown', 100, 100, 0);
+  // Slowly to the right: a view at 16 px, two at 40, none added by trembling at the boundary.
+  for (const [x, time] of [[110, 300], [117, 320], [139, 340], [142, 360], [138, 380], [141, 400]]) pointer(app.overlay, 'pointermove', x, 100, time);
+  assert.equal(partNamed(editor, 'Head').view.turnDegrees, 90, 'two views at 40 px; 38 to 42 px stays two');
+  pointer(app.overlay, 'pointerup', 141, 100, 420);
+  assert.equal(partNamed(editor, 'Head').view.turnDegrees, 90);
+  assert.equal(editor.getBoxPose().object, uid);
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'the drag is one step of history');
+  editor.redo();
+  // Up tilts it up (its front raised).
+  pointer(app.overlay, 'pointerdown', 100, 100, 1000);
+  for (const [y, time] of [[95, 1300], [80, 1320]]) pointer(app.overlay, 'pointermove', 100, y, time);
+  pointer(app.overlay, 'pointerup', 100, 80, 1340);
+  assert.equal(partNamed(editor, 'Head').view.tiltDegrees, 45);
+  // A quick flick turns one view however far it goes.
+  pointer(app.overlay, 'pointerdown', 100, 100, 2000);
+  pointer(app.overlay, 'pointermove', 180, 100, 2040);
+  pointer(app.overlay, 'pointerup', 190, 100, 2060);
+  assert.equal(partNamed(editor, 'Head').view.turnDegrees, 135, 'one view more');
+  // Over the body: the whole figure turns, its facing.
+  app.hit = {uid, joint: segmentIndex(editor, 'Body'), id: 1, g: {obj: {figure_type_id: editor.object.figure_type_id}}};
+  pointer(app.overlay, 'pointerdown', 100, 100, 3000);
+  for (const [x, time] of [[80, 3300], [55, 3320]]) pointer(app.overlay, 'pointermove', x, 100, time);
+  pointer(app.overlay, 'pointerup', 55, 100, 3340);
+  assert.equal(signedDegrees(editor.getBoxPose().view.turnDegrees), -90, 'the facing turned left two views');
+  // Without the key, or over a figure that is not a box figure, the stage's own handling is left alone.
+  app.held = false;
+  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 4000).defaultPrevented, false);
+});
+
+test('a turning drag: the axis is chosen once, a boundary needs 4 px past it either way, and a flick is one view', () => {
+  const tracker = createTurnTracker({x: 0, y: 0, time: 0});
+  assert.deepEqual(tracker.move(3, 4, 200), {axis: null, steps: 0}, 'no axis before 6 px');
+  assert.deepEqual(tracker.move(10, 1, 300), {axis: 'x', steps: 0});
+  assert.equal(tracker.move(16, 30, 320).steps, 0, 'the first view at 12 + 4 px, and up or down is not a turn once sideways is chosen');
+  assert.equal(tracker.move(17, 0, 340).steps, 1);
+  assert.equal(tracker.move(9, 0, 360).steps, 1, 'back to 9 px keeps the view');
+  assert.equal(tracker.move(7, 0, 380).steps, 0, 'and 7 px leaves it');
+  assert.equal(tracker.move(-100, 0, 400).steps, -4);
+  const flick = createTurnTracker({x: 0, y: 0, time: 0});
+  assert.equal(flick.move(200, 0, 50).steps, 1, 'a young drag passes no more than a view');
+  assert.equal(flick.move(210, 0, 400).steps, 1, 'and what it travelled further is let go of: the next view is a whole view on');
+  assert.equal(flick.move(222, 0, 420).steps, 2);
+  const short = createTurnTracker({x: 0, y: 0, time: 0, axes: 'x'});
+  short.move(8, 0, 40);
+  assert.deepEqual(short.end(60), {axis: 'x', steps: 1}, 'a flick too short for a boundary still turns its view');
+  const up = createTurnTracker({x: 0, y: 0, time: 0});
+  assert.deepEqual(up.move(2, -30, 300), {axis: 'y', steps: 1}, 'up tilts up');
+});
+
+test('views are named as the viewer sees them, and the dial counts them from the front toward the viewer\'s right', () => {
+  assert.deepEqual([0, 45, 90, 135, 180, -45, -90, 270, 22.5].map(degrees => turnWordsKey(degrees).split('.').at(-1)),
+    ['front', 'turnedRight', 'facingRight', 'awayRight', 'back', 'turnedLeft', 'facingLeft', 'facingLeft', 'turnedRight']);
+  assert.equal(turnWordsKey(45, 'viewLabel'), 'blocksCharacters.viewLabel.turnedRight');
+  assert.deepEqual([0, 45, -22.5].map(degrees => tiltWordsKey(degrees).split('.').at(-1)), ['level', 'tiltedUp', 'tiltedDown']);
+  assert.deepEqual([0, 1, 4, 7].map(index => viewDegrees(index, 8)), [0, 45, 180, -45]);
+  assert.deepEqual([0, 44, -45, 100, 22.5, -22.5].map(degrees => viewIndex(degrees, 8)), [0, 1, 7, 2, 1, 7], 'the nearest view, a half away from zero');
+  assert.equal(viewIndex(33.75, 16), 2);
+});
+
+test('a turn is part of the pose key: it holds between keys even when they ease, and Auto key keys it at the playhead', async () => {
+  const {editor, uid} = await withPlayer();
+  const layer = editor.layerForUid(uid), facing = tick => { editor.seek(tick, {allowBeyondEnd: true}); editor.select(uid, -1); return editor.getBoxPose().view.turnDegrees; };
+  const keys = () => editor.layerFrameKeys(layer).map(key => key.tick);
+  // The player was added to the key at 0; a copy of that key at 4 holds it too (the fixture's next key is at 6).
+  editor.sheetInsertKey([layer], 4, {blank: false});
+  editor.sheetSetEasing([layer], 0, 4, {interpolation: 'linear'});
+  editor.seek(4); editor.select(uid, -1);
+  editor.setBoxFacing({facing: 90});
+  assert.deepEqual([facing(0), facing(2), facing(3), facing(4)], [0, 0, 0, 90], 'the view holds until the next key, never sliding');
+  editor.autoKey = true;
+  editor.seek(2); editor.select(uid, -1);
+  const before = JSON.stringify(editor.serialize());
+  editor.stepBoxTurn({turn: -1});
+  assert.ok(keys().includes(2), `Auto key made a key at the playhead: ${JSON.stringify(keys())}`);
+  assert.deepEqual([facing(0), facing(2), facing(4)], [0, 315, 90], 'the key before keeps its view');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'one undo step');
+});
+
+test('a mob\'s look changes in one history step that re-skins it and keeps its pose', async () => {
+  const service = await connected(), editor = editorOn();
+  const beast = (await service.catalogue()).get('mob/beast');
+  const mob = placeFigure(editor, await service.character(beast), {});
+  editor.setBoxFacing({facing: 90});
+  const typeId = mob.figure_type_id, source = definition(editor, typeId)._styk.box.source;
+  const coat = service.looks(beast).find(choice => choice.id === 'query.variant');
+  const look = nextLook(source, coat, '1');
+  assert.deepEqual(look, {'query.variant': 1}, 'a select\'s text is the choice\'s number');
+  const made = await service.character(beast, look);
+  undoable(editor, () => editor.replaceBoxModel({figure: typeId, model: made.model, picture: made.picture.bytes, source: made.source}));
+  assert.deepEqual(definition(editor, typeId)._styk.box.source.look, {'query.variant': 1});
+  assert.equal(editor.getBoxPose().facing, 90, 'the pose is kept');
+  assert.deepEqual(nextLook({look: {'query.variant': 1}}, {id: 'tint.leather', default: 0}, '#ff0000'), {'query.variant': 1, 'tint.leather': '#ff0000'}, 'a colour typed stays a colour');
+});
+
+test('an item dropped on a hand is inserted and held there in one history step, and undo takes both away', async () => {
+  const {service, editor, uid} = await withPlayer();
+  const hand = editor.getBoxPose().parts.find(entry => entry.node && entry.name === 'Right hand');
+  const sword = await service.item((await service.catalogue()).get('item/ruby_sword'));
+  const before = JSON.stringify(editor.serialize());
+  const held = placeFigure(editor, sword, {at: {x: 50, y: 50}, hold: {uid, id: hand.segment}});
+  const join = shown(editor, held.unique_id).join;
+  assert.equal(join?.target_handle_id, hand.segment, 'joined to the hand');
+  assert.equal(editor.evaluatedFrame.objects[join.target_object_slot].unique_id, uid);
+  assert.deepEqual(shown(editor, held.unique_id)._stykBox ?? {}, {}, 'no facing of its own: the hand holds it as a tool');
+  const holder = editor.geometry.objects.get(join.target_object_slot), item = [...editor.geometry.objects.values()].find(g => g.obj?.unique_id === held.unique_id);
+  const at = holder.joints.get(hand.segment);
+  assert.ok(Math.hypot(item.root.x - at.x, item.root.y - at.y) < 1e-6, 'its grip is at the hand');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'one undo takes the item and its join away');
+  editor.redo();
+  assert.equal(shown(editor, held.unique_id)?.join?.target_handle_id, hand.segment);
+
+  // Dropped on the hand of a figure lying down, an item lies at rest in that hand as one held before the fall does.
+  const slotOfHolder = () => editor.evaluatedFrame.objects.findIndex(object => object.unique_id === uid);
+  const pointing = id => { const g = [...editor.geometry.objects.values()].find(entry => entry.obj?.unique_id === id); return g.segments[0].angle; };
+  editor.select(uid, -1);
+  editor.rotateFigure(Math.PI / 2);
+  const second = placeFigure(editor, sword, {at: {x: 300, y: 50}, hold: {uid, id: hand.segment}});
+  assert.ok(Math.abs(Math.atan2(Math.sin(pointing(second.unique_id) - pointing(held.unique_id)), Math.cos(pointing(second.unique_id) - pointing(held.unique_id)))) < 1e-9,
+    'at rest in the hand of a rolled figure, whatever way it pointed before');
+  editor.undo();
+  editor.select(uid, -1);
+  editor.rotateFigure(-Math.PI / 2);
+
+  // Flipped, the holder holds it in the other hand, which the flip gives the first hand's pose: the picture's mirror image.
+  const leftHand = editor.getBoxPose({object: uid}).parts.find(entry => entry.node && entry.name === 'Left hand');
+  editor.select(uid, -1);
+  editor.mirrorFigure('horizontal');
+  assert.equal(shown(editor, held.unique_id).join.target_handle_id, leftHand.segment, 'in the left hand after a flip');
+  const flipped = editor.geometry.objects.get(slotOfHolder()), grip = [...editor.geometry.objects.values()].find(g => g.obj?.unique_id === held.unique_id).root;
+  assert.ok(Math.hypot(grip.x - flipped.joints.get(leftHand.segment).x, grip.y - flipped.joints.get(leftHand.segment).y) < 1e-6, 'its grip at that hand');
+  editor.undo();
+
+  // Turned so that the sword points away, the holder draws it behind itself (as playback does): its joints are drawn and
+  // picked under the holder's too. Turned the other way it is drawn in the order the key gives, in front.
+  const slotOf = id => editor.evaluatedFrame.objects.findIndex(object => object.unique_id === id);
+  const seen = [0, 90, 180, 270].map(facing => {
+    editor.select(uid, -1);
+    editor.setBoxFacing({facing});
+    const order = editor.geometry.drawOrder;
+    const handles = getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: uid});
+    const firstOf = id => handles.findIndex(handle => handle.uid === id);
+    return {facing, behind: Boolean(order) && order.indexOf(slotOf(held.unique_id)) < order.indexOf(slotOf(uid)), order, jointsUnder: firstOf(held.unique_id) < firstOf(uid)};
+  });
+  assert.ok(seen.some(view => view.behind) && seen.some(view => view.order === null), `behind in some views, in front in others: ${JSON.stringify(seen)}`);
+  assert.ok(seen.every(view => view.jointsUnder === view.behind), 'its joints lie under the holder\'s exactly where its picture does');
+});
+
+test('Properties shows Facing for a box figure, Turn and Tilt for its part, Looks for a mob, and nothing for a stick figure', async () => {
+  const service = await connected(), editor = editorOn();
+  editor.select(editor.evaluatedFrame.objects[0].unique_id, -1);
+  assert.deepEqual(boxSections(editor), [], 'a stick figure has none');
+  const beast = (await service.catalogue()).get('mob/beast');
+  const mob = placeFigure(editor, await service.character(beast), {});
+  const facing = boxSections(editor);
+  assert.deepEqual(facing.map(section => section.id), ['box-turn']);
+  assert.equal(facing[0].titleKey, 'blocksCharacters.facing');
+  assert.match(facing[0].rows[0].html, /role="slider"[^>]*aria-valuemax="7"[^>]*aria-valuenow="0"[^>]*aria-valuetext="Front, 0°"/, 'one slider, a screen reader hears its view');
+  editor.select(mob.unique_id, segmentIndex(editor, 'Head') >= 0 ? segmentIndex(editor, 'Head') : 1);
+  const turn = boxSections(editor, {joint: true});
+  assert.equal(turn[0].titleKey, 'blocksCharacters.pose', 'a part has its whole pose in one section');
+  assert.equal(turn[0].rows[1].rows[0].key, 'box_tilt', 'Tilt in the stepper\'s grammar');
+  // In Properties, the part's Pose holds its Angle beside Tilt; the Joint section and what a box part does not have (draw order,
+  // shape) are left out, and its quick row flips the character and resets the part instead of Front and Back.
+  const part = inspectorDescriptor({editor}), sectionsOf = descriptor => descriptor.sections.filter(Boolean);
+  const pose = sectionsOf(part).find(section => section.id === 'box-turn');
+  assert.deepEqual(pose.rows[1].rows.map(row => row.key), ['box_tilt', 'joint_angle']);
+  assert.ok(sectionsOf(part).find(section => section.id === 'joint').hidden, 'no Joint section beside Pose');
+  const style = sectionsOf(part).find(section => section.id === 'style').rows[0].rows.filter(Boolean);
+  assert.ok(!style.some(row => row.key === 'segment_z_order' || row.id === 'segment-shape'), 'no draw order or shape for a box part');
+  assert.equal(part.quick.context, 'box-part');
+  editor.select(mob.unique_id, -1);
+  assert.equal(inspectorDescriptor({editor}).quick.context, 'box', "a character's quick row says On top and Behind");
+  // Looks are read from the service once, then shown: the choices this mob has.
+  editor.select(mob.unique_id, -1);
+  forgetSources();
+  assert.deepEqual(boxLookSections(editor), [], 'nothing until the service answered');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const [looks] = boxLookSections(editor);
+  assert.equal(looks.id, 'box-looks');
+  const fields = looks.rows.flatMap(row => row.rows ?? [row]).map(row => row.label).filter(Boolean);
+  assert.deepEqual(fields.slice(0, 3), service.looks(beast).filter(choice => !choice.requires).map(choice => choice.name).slice(0, 3));
+
+  // Transform's Angle of a box figure is its roll, whatever its body's own swing; typed, it rolls the figure through Rotate figure.
+  const angle = () => inspectorDescriptor({editor}).sections.find(section => section?.id === 'transform').rows[0].rows.find(row => row?.key === 'rotation').value;
+  const body = segmentIndex(editor, 'Body');
+  editor.updateObject({angles: editor.object.angles.map((value, index) => index === body ? value + 0.4 : value)});
+  assert.equal(angle(), 0, "the body's swing is not the figure's angle");
+  const ctx = {editor, state: {}, stats: {feature() {}}, guarded: run => run, pause() {}, finishCurrentEdit() {}, queueUI() {}, requestRender() {},
+    rangeFrames: () => undefined, builderActive: () => false, usesBuilderBranch: () => false};
+  const field = value => ({id: '', name: '', dataset: {field: 'rotation'}, value: String(value), get valueAsNumber() { return Number(this.value); },
+    matches: selector => selector === '[data-field]'});
+  applyInspectorChange(inspectorBindings(ctx), {target: field(90)});
+  assert.ok(Math.abs(editor.getBoxPose().roll - 90) < 1e-9 && Math.abs(angle() - 90) < 1e-9, 'typed 90, it lies down clockwise');
+  applyInspectorChange(inspectorBindings(ctx), {target: field(-30)});
+  assert.ok(Math.abs(editor.getBoxPose().roll + 30) < 1e-9, 'and leans back');
+});
+
+test('a selected part shows where it hangs as an orange handle, and a press keeps the selected part where parts overlap', async () => {
+  const {editor, uid} = await withPlayer();
+  const arm = segmentIndex(editor, 'Right arm'), body = segmentIndex(editor, 'Body'), hand = segmentIndex(editor, 'Right hand');
+  // The engine's part offsets, as the interface sees them once a build has them (this test's engine may not yet).
+  const calls = [], moving = new Proxy(editor, {get: (target, key) => key === 'moveBoxPart' || key === 'resetBoxPart' ? options => calls.push([key, options]) : Reflect.get(target, key, target)});
+  const handlesOf = joint => { editor.select(uid, joint); return getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: uid, selectedJoint: joint}); };
+  const appended = (joint, view = moving, options = {}) => {
+    const handles = handlesOf(joint), before = handles.length;
+    appendBaseHandle(handles, editor.geometry, {editor: view, tool: 'select', builder: false, ...options});
+    return handles.length > before ? handles : null;
+  };
+  if (!partOffsets(editor)) assert.equal(appended(arm, editor), null, 'no base handle where the engine cannot move parts');
+  const handles = appended(arm), base = handles.at(-1), slot = editor.evaluatedFrame.objects.findIndex(object => object.unique_id === uid);
+  const start = editor.geometry.objects.get(slot).segments[arm].start;
+  assert.equal(base.kind, 'base');
+  assert.equal(base.joint, arm);
+  assert.deepEqual([base.point.x, base.point.y], [start.x, start.y], 'where the arm hangs: its shoulder');
+  assert.equal(base.color, PIVOT_HANDLE_COLORS.origin, 'the orange that moves what it belongs to');
+  assert.notEqual(base.color, handles.find(handle => handle.uid === uid && handle.joint === arm && handle.kind === 'segment').color, 'unlike the red end that swings it');
+  assert.equal(handles.groups.at(-1).handles[0], base, 'in a group of its own, drawn last and found first');
+  assert.equal(appended(-1), null, 'not for the whole figure: a small character stays calm');
+  assert.equal(appended(hand), null, 'not for a hand, which is its own end');
+  assert.equal(appended(arm, moving, {builder: true}), null, 'not in Build');
+  assert.equal(appended(arm, moving, {tool: 'pen'}), null, 'only while posing');
+  editor.select(uid, arm);
+  assert.equal(selectedBase(moving, editor.geometry).segment, editor.figure.segments[arm].segment_id);
+  // Position is shown in scene pixels, y down as the app's Y, and written back in texels (x right, y up).
+  assert.deepEqual(positionOf({offset: [2, 1]}, 4), {x: 8, y: -4});
+  assert.deepEqual(offsetFor(8, -4, 4), [2, 1]);
+  // With the engine's offsets: the arm moved as a drag moves it is one step, Pose shows where it went, and Put back undoes it.
+  const offsets = partOffsets(editor);
+  assert.ok(offsets, 'this engine moves parts');
+  editor.select(uid, arm);
+  const before = JSON.stringify(editor.serialize()), segment = editor.figure.segments[arm].segment_id;
+  editor.beginDrag('Move part');
+  offsets.move(uid, segment, 6, 0); offsets.move(uid, segment, 6, 8);
+  editor.commitDrag();
+  const moved = editor.getBoxPose().parts.find(entry => entry.segment === segment);
+  assert.ok(Math.abs(moved.base.x - start.x - 12) < 1e-6 && Math.abs(moved.base.y - start.y - 8) < 1e-6, 'the base went where the pointer went');
+  const number = (label, key, value, unit, extra = {}) => ({kind: 'number', key, label, unit, value, ...extra});
+  const pose = boxSections(editor, {joint: true, number})[0], fields = pose.rows.flatMap(row => row.rows ?? [row]);
+  const position = key => fields.find(row => row.key === key)?.value;
+  assert.ok(Math.abs(position('box_offset_x') - 12) < 1e-6 && Math.abs(position('box_offset_y') - 8) < 1e-6, 'Position in scene pixels, y down');
+  assert.ok(pose.rows.some(row => row.kind === 'markup' && /box-part-put-back(?![^>]*disabled)/.test(row.html)), 'Put back is there to press');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'one undo takes the whole drag back');
+  editor.redo();
+  resetPart(editor, 'offset');
+  assert.deepEqual(editor.getBoxPose().parts.find(entry => entry.segment === segment).offset, [0, 0], 'put back where it hangs');
+
+  // Where the arm and the body overlap, a press takes the nearest, unless the selected part is under the pointer too.
+  const all = handlesOf(arm), pick = keep => pickCanvasSegment(editor.geometry, {x: 0, y: 0}, {handles: all, uid, part: arm, parts: [arm, body], keep});
+  assert.equal(pick(-1).joint, arm);
+  assert.equal(pick(body).joint, body, 'the selected body stays the one a press takes, behind the arm');
+  assert.equal(pick(segmentIndex(editor, 'Head')).joint, arm, 'a selected part elsewhere does not');
+  assert.deepEqual(pick(-1).parts, [arm, body], 'the parts there go with the hit, for a click again');
+});
+
+test('a skin is told from a picture by its header, the Add menu lists no carrier or cel, Turn is in the touch dock and Q and E are Animate\'s', async () => {
+  const file = (bytes, name = 'skin.png') => new File([bytes], name, {type: name.endsWith('.png') ? 'image/png' : 'text/plain'});
+  assert.equal(await looksLikeSkin(file(skin())), true);
+  assert.equal(await looksLikeSkin(file(rgbaPNG(64, 32, () => [1, 2, 3, 255]))), true, 'the old 64 × 32 layout');
+  assert.equal(await looksLikeSkin(file(rgbaPNG(128, 128, () => [1, 2, 3, 255]))), true, 'a finer skin');
+  assert.equal(await looksLikeSkin(file(rgbaPNG(64, 48, () => [1, 2, 3, 255]))), false);
+  assert.equal(await looksLikeSkin(file(rgbaPNG(100, 100, () => [1, 2, 3, 255]))), false);
+  assert.equal(await looksLikeSkin(file(skin(), 'notes.txt')), false);
+
+  const rows = [{figure_type_id: 1, name: 'Bubble', segments: [{}]}, {figure_type_id: 2, name: 'Cel', _styk: {drawing: {celId: 'c1'}}}, {figure_type_id: 3, name: 'World', _styk: {blocks: {version: 1, world: 'w'}}}];
+  assert.deepEqual(listedFigureRows(rows).map(row => row.name), ['Bubble'], 'a drawing\'s cels and a block layer\'s carriers are no figures to add or find');
+
+  assert.deepEqual(modifiersFor('animate', 'select', {box: true}).at(-1), 'turn');
+  assert.ok(!modifiersFor('draw', 'drawing-brush', {box: true}).includes('turn'));
+  assert.ok(!modifiersFor('animate', 'select').includes('turn'));
+
+  assert.equal(HOTKEY_BY_ID.get('box-turn-right').scope, 'animate');
+  const keys = new HotkeyManager({mac: false});
+  const press = code => ({code, key: code.at(-1).toLowerCase(), shiftKey: false, ctrlKey: false, metaKey: false, altKey: false});
+  assert.equal(keys.resolve(press('KeyE'), ['drawing', 'animate'])?.id, 'drawing-eraser', 'Draw keeps E for its eraser');
+  assert.equal(keys.resolve(press('KeyE'), ['canvas', 'animate'])?.id, 'box-turn-right');
+  assert.equal(keys.resolve(press('KeyQ'), ['builder'])?.id ?? null, null, 'Build has no Q of its own and gets no turn');
+});
+
+// ---- A stand-in of what box-turn.mjs reaches of the app, with the stage's overlay as an event target.
+
+function fakeApp(editor) {
+  const overlay = new EventTarget();
+  overlay.setPointerCapture = () => {}; overlay.releasePointerCapture = () => {}; overlay.hasPointerCapture = () => false;
+  const app = {
+    editor, overlay, viewport: {focus() {}}, held: false, hit: null,
+    worldPoint: event => ({x: event.clientX, y: event.clientY}),
+    pick: () => app.hit,
+    depthHeld: () => app.held, workspace: () => 'animate', hasBoxFigures: () => true,
+    pause() {}, finishEdit() {}, requestRender() {}, queueUI() {}, syncModeMessage() {}, guarded: fn => fn,
+  };
+  return app;
+}
+/** A pointer event of the primary button at `x, y` (client pixels) and `time` (ms), dispatched on `target`. */
+function pointer(target, type, x, y, time) {
+  const event = new Event(type, {cancelable: true});
+  Object.defineProperties(event, {button: {value: 0}, isPrimary: {value: true}, pointerId: {value: 1}, clientX: {value: x}, clientY: {value: y}, timeStamp: {value: time}});
+  target.dispatchEvent(event);
+  return event;
+}

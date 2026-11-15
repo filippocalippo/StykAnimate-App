@@ -155,6 +155,9 @@ impl Editor {
             frame.keep_unchanged(&source, &held.frame, &held.record, &held.prepared.doc, &prepared.doc);
         }
         drop(keep);
+        // A figure a box figure holds is drawn beside its holder, in front or behind by the part that holds it, as playback and
+        // export draw it (`apply_box_holds`; a frame without a figure joined to a box figure is left as it is, after one pass).
+        styk_eval::eval::apply_box_holds(&prepared.doc, &mut frame);
         let fields = frame.pose_vfx.is_some() || frame.objects.iter().any(|object| object.vfx.is_some() || object.vfx_connected.is_some());
         let plain = !(fields || prepared.has_vfx);
         if !plain {

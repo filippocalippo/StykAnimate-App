@@ -103,9 +103,10 @@ const CULLED_POLY = 1, DEPTH_POLY = 2;
  * context holding every variable any of them captures, so a getter made inside `geometry()` kept `previous` alive, and with it
  * the geometry before that, and so on: every geometry the interface had read stayed in memory (about 1.5 MiB a tick on a dense scene).
  */
-function geometryRecord({objects, orderedObjects, token, previousToken, changedSlots, warnings}) {
+function geometryRecord({objects, orderedObjects, token, previousToken, changedSlots, warnings, drawOrder = null}) {
   let flat;
-  return {objects, orderedObjects, token, previousToken, changedSlots,
+  // `drawOrder`: the slots in the order the engine draws them, where that is not the record's (a figure held beside its holder).
+  return {objects, orderedObjects, token, previousToken, changedSlots, drawOrder,
     get drawables() { if (!flat) { EngineGroup.wholeAll(orderedObjects); flat = orderedObjects.flatMap(group => group.drawables); } return flat; }, warnings,
     /** The first drawable of the object `uid` (of `type`, when given) in painter order: what `drawables.find` answers, from the groups of
      * that object alone. A drawable belongs to its object's group, and flattening `drawables` builds every group of the scene: on a dense
@@ -530,7 +531,9 @@ export function createShown(owner) {
       slots.push([slot, length === 0 ? null : hydrate(words, at + 2, length, slot, frame, report, defs, eager, source)]);
       at += 2 + length;
     }
-    return {token: words[0], full: words[1] === 1, count: words[2], slots, warnings};
+    // After the groups, the order the frame is drawn in where it is not the record's (interface.rs, `interface_geometry`).
+    const order = at < words.length ? Array.from(words.subarray(at + 1, at + 1 + words[at])) : null;
+    return {token: words[0], full: words[1] === 1, count: words[2], slots, warnings, order};
   };
   /** A read of the geometry, which the interface cannot go without unless it is of the motion display. */
   const packet = (kind, args, motion) => {
@@ -565,16 +568,16 @@ export function createShown(owner) {
       for (const [slot, group] of answer.slots) { groups.set(slot, group); changed.add(slot); }
       for (const slot of [...groups.keys()]) if (slot >= answer.count) groups.delete(slot);
       boundPackets(groups.values(), words);
-      const order = frame.object_draw_order ?? Array.from({length: answer.count}, (_, slot) => slot);
+      const order = answer.order ?? frame.object_draw_order ?? Array.from({length: answer.count}, (_, slot) => slot);
       const orderedObjects = [];
       for (const slot of order) { const group = groups.get(Number(slot)); if (group?.drawn) orderedObjects.push(group); }
-      if (previous && !answer.full && !changed.size && previous.geometry.orderedObjects.length === orderedObjects.length
+      if (previous && !answer.full && !changed.size && previous.geometry.drawOrder === null && !answer.order && previous.geometry.orderedObjects.length === orderedObjects.length
           && orderedObjects.every((group, index) => group === previous.geometry.orderedObjects[index])) {
         held[+motion] = {read: answer.token, geometry: previous.geometry};
         return previous.geometry;
       }
       const geometry = geometryRecord({objects: groups, orderedObjects, token: {}, previousToken: previous?.geometry.token,
-        changedSlots: answer.full || !previous ? null : changed, warnings: answer.warnings});
+        changedSlots: answer.full || !previous ? null : changed, warnings: answer.warnings, drawOrder: answer.order});
       held[+motion] = {read: answer.token, geometry};
       return geometry;
     },

@@ -47,6 +47,7 @@ export default Object.freeze({
   "blocks.connect.installedMissing": "Not found here. Choose the version's .jar file in the launcher's versions folder.",
   "blocks.connect.download": "Download from the game's servers",
   "blocks.connect.downloadNote": "About 40 MB, only from the game's own servers.",
+  "blocks.connect.withMobs": "Every mob comes with the game: about 4 MB more, from the game's published samples.",
   "blocks.connect.pack": "A resource pack…",
   "blocks.connect.packNote": "A .zip or .mcpack file.",
   "blocks.connect.consent": "I own Minecraft and want StykAnimate to use its art on this computer.",
@@ -71,6 +72,10 @@ export default Object.freeze({
   "blocks.progress.shapes": "Reading mob shapes",
   "blocks.progress.storing": "Saving · {done} of {total}",
   "blocks.progress.saving": "Saving",
+  "blocks.progress.mobs": "Reading the mobs",
+  "blocks.progress.mobsDownload": "Downloading the mobs",
+  "blocks.progress.mobsDownloadOf": "Downloading the mobs · {done} of {total} MB",
+  "blocks.progress.mobsSaving": "Saving the mobs",
 
   "settings.blocks": "Blocks",
   "settings.blocksLede": "The game art that block characters, items and worlds are drawn with.",

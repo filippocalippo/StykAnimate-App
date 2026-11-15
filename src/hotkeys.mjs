@@ -113,6 +113,14 @@ group('Drawing', [
   ['drawing-invert-selection','Invert pixel selection',['Mod+Shift+KeyI']],['drawing-fill-selection','Fill pixel selection',['Shift+Backspace']],
   ['drawing-mirror','Toggle mirror painting',['Shift+KeyM']],['drawing-swap-colors','Swap drawing colors',['KeyX']],['drawing-flip-view','Flip view horizontally',['KeyM']],
 ], 'drawing');
+// A box figure (docs/BLOCKS.md): Q and E turn the selection a view, Shift tilts it; a held key repeats, and the hold is one
+// history step. Animate's own scope, so Draw's and Build's keys stay theirs. Reset part has no key of its own until a person
+// gives it one (its double-click, its menu row and Properties' Reset are its homes).
+group('Turning', [
+  ['box-turn-left', 'Turn left one view (Shift: tilt down)', ['KeyQ'], {hold: true, repeat: true, extraShift: true}],
+  ['box-turn-right', 'Turn right one view (Shift: tilt up)', ['KeyE'], {hold: true, repeat: true, extraShift: true}],
+  ['box-part-reset', 'Reset part'],
+], 'animate');
 // A block layer in Draw (docs/BLOCKS.md): its tools and the hotbar's nine slots. The scope comes before Draw's, so B, E, G,
 // L, U and the digits are the block tools' while a block layer is selected and the painting tools' otherwise.
 group('Blocks', [
@@ -156,7 +164,7 @@ group('Panels & layout', [
 
 export const HOTKEY_COMMANDS = Object.freeze(commands);
 export const HOTKEY_BY_ID = new Map(commands.map(command => [command.id, command]));
-export const HOTKEY_SCOPES = Object.freeze({global: 'Editor', canvas: 'Canvas focused', hover: 'Handle hovered', builder: 'Figure builder', timeline: 'Advanced timeline focused', simple: 'Simple timeline mode', polygon: 'Drawing polygon', library: 'Library focused',drawing:'Drawing workspace',blocks:'Block layer in Draw'});
+export const HOTKEY_SCOPES = Object.freeze({global: 'Editor', canvas: 'Canvas focused', hover: 'Handle hovered', builder: 'Figure builder', timeline: 'Advanced timeline focused', simple: 'Simple timeline mode', polygon: 'Drawing polygon', library: 'Library focused',drawing:'Drawing workspace',animate:'Animate workspace',blocks:'Block layer in Draw'});
 export const DEFAULT_HOTKEYS = Object.freeze(Object.fromEntries(commands.map(c => [c.id, c.defaults])));
 const codePattern = /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Arrow(Left|Right|Up|Down)|Space|Enter|Escape|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|CapsLock|Comma|Period|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|Numpad[0-9]|Numpad(Add|Subtract|Multiply|Divide|Decimal|Enter))$/;
 const modifierOrder = ['Mod', 'Ctrl', 'Meta', 'Alt', 'Shift'];

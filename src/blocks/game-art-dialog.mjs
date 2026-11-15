@@ -74,10 +74,14 @@ export async function openConnectDialog({choice = null} = {}) {
   consent.type = 'checkbox'; consent.name = 'consent';
   appendLocalized(consentRow, consent, element(doc, 'span', '', 'blocks.connect.consent'));
   const notice = element(doc, 'p', 'blocks-fineprint', 'blocks.notOfficial');
+  // One connection of the game brings every mob too, where this build can get them and the store does not hold them yet
+  // (docs/GAME-ART.md, "One consent"); a resource pack brings none, so the line goes with the game's two choices.
+  const mobsToCome = status.can.shapes && !(status.mobs?.connected && status.mobs.current);
+  const mobs = mobsToCome ? element(doc, 'p', 'blocks-connect-mobs', 'blocks.connect.withMobs') : null;
   // The page's own file choosers: the game's .jar, and in the browser a pack (the desktop shows its native dialog).
   const chooser = accept => { const input = element(doc, 'input'); input.type = 'file'; input.accept = accept; input.hidden = true; input.tabIndex = -1; return input; };
   const gameFile = chooser('.jar'), packFile = chooser(packTypes.join(','));
-  appendLocalized(body, group, consentRow, notice, gameFile, packFile);
+  appendLocalized(body, group, ...(mobs ? [mobs] : []), consentRow, notice, gameFile, packFile);
 
   const initial = choice ?? (findsGame ? 'installed' : download ? 'download' : 'installed');
   ({installed: game, download: fetchGame, file: pack}[initial] ?? game).radio.checked = true;
@@ -106,6 +110,7 @@ export async function openConnectDialog({choice = null} = {}) {
 
   const chosen = () => group.querySelector('input:checked')?.value ?? 'installed';
   const sync = () => {
+    if (mobs) mobs.hidden = chosen() === 'file';
     const running = connection.running;
     for (const input of [...group.querySelectorAll('input, select'), consent]) input.disabled = running;
     dialog.setBusy(running);

@@ -59,6 +59,10 @@ export const QUICK_CONTEXTS = Object.freeze({
   joint: Object.freeze({labelKey: 'quick.joint', groups: Object.freeze(['order', 'flip'])}),
   movieclip: Object.freeze({labelKey: 'quick.movieclip', groups: Object.freeze(['clip', 'edit'])}),
   part: Object.freeze({labelKey: 'quick.part', groups: Object.freeze(['make', 'flip', 'delete'])}),
+  // A block character (docs/BLOCKS.md): its draw order says On top and Behind, never Front and Back beside its Facing dial.
+  box: Object.freeze({labelKey: 'quick.boxFigure', groups: Object.freeze(['flip', 'order', 'edit'])}),
+  // A part of one: Flip turns the whole character the other way; Reset puts the part back at rest.
+  'box-part': Object.freeze({labelKey: 'quick.boxPart', groups: Object.freeze(['flip', 'reset'])}),
   // Build with the figure itself selected (no part): add an image part, start from an example, fit the figure.
   build: Object.freeze({labelKey: 'quick.build', groups: Object.freeze(['add', 'rig', 'view'])}),
   // Level and Centre · Reset · Motion ▾ (the Motion menu joins when it is a registry entry).
@@ -95,13 +99,17 @@ const DANGER = new Set(['delete', 'delete-single-segment', 'delete-frame', 'clea
 const shortWord = item => SHORT_WORDS[item.id] ?? (item.label.length <= 10 ? item.label : item.label.split(' ')[0]);
 
 export const QUICK_ACTIONS = Object.freeze([
-  entry('mirror', [...place(FIGURES, {group: 'flip'}), Object.freeze({context: 'joint', group: 'flip', label: interfaceText("quickActions.flipLimb"), labelKey: 'quick.flipLimb'})]),
-  entry('layer-front', place(FIGURES, {group: 'order', word: interfaceText("quickActions.front"), wordKey: 'quick.front', shift: 'layer-up', shiftHint: 'one step', shiftHintKey: 'quick.oneStep'})),
-  entry('layer-back', place(FIGURES, {group: 'order', word: interfaceText("quickActions.back"), wordKey: 'quick.back', shift: 'layer-down', shiftHint: 'one step', shiftHintKey: 'quick.oneStep'})),
+  entry('mirror', [...place([...FIGURES, 'box'], {group: 'flip'}), Object.freeze({context: 'joint', group: 'flip', label: interfaceText("quickActions.flipLimb"), labelKey: 'quick.flipLimb'}),
+    Object.freeze({context: 'box-part', group: 'flip', label: interfaceText("quickActions.flipCharacter"), labelKey: 'quick.flipCharacter'})]),
+  entry('layer-front', [...place(FIGURES, {group: 'order', word: interfaceText("quickActions.front"), wordKey: 'quick.front', shift: 'layer-up', shiftHint: 'one step', shiftHintKey: 'quick.oneStep'}),
+    Object.freeze({context: 'box', group: 'order', word: interfaceText("quickActions.onTop"), wordKey: 'quick.onTop', shift: 'layer-up', shiftHint: 'one step', shiftHintKey: 'quick.oneStep'})]),
+  entry('layer-back', [...place(FIGURES, {group: 'order', word: interfaceText("quickActions.back"), wordKey: 'quick.back', shift: 'layer-down', shiftHint: 'one step', shiftHintKey: 'quick.oneStep'}),
+    Object.freeze({context: 'box', group: 'order', word: interfaceText("quickActions.behind"), wordKey: 'quick.behind', shift: 'layer-down', shiftHint: 'one step', shiftHintKey: 'quick.oneStep'})]),
+  entry('box-part-reset', {context: 'box-part', group: 'reset', word: interfaceText("quickActions.reset"), wordKey: 'quick.resetPart'}),
   entry('movieclip-edit', {context: 'movieclip', group: 'clip', word: interfaceText("quickActions.editClip"), wordKey: 'quick.editClip'}),
   entry('movieclip-unique', {context: 'movieclip', group: 'clip', word: interfaceText("quickActions.makeUnique"), wordKey: 'quick.makeUnique'}),
-  entry('duplicate', place([...FIGURES, 'movieclip'], {group: 'edit'})),
-  entry('delete', place([...FIGURES, 'movieclip'], {group: 'edit'})),
+  entry('duplicate', place([...FIGURES, 'movieclip', 'box'], {group: 'edit'})),
+  entry('delete', place([...FIGURES, 'movieclip', 'box'], {group: 'edit'})),
   entry('selection-front', {context: 'joint', group: 'order', word: interfaceText("quickActions.front"), wordKey: 'quick.front',
     shift: 'selection-up', shiftHint: 'one step', shiftHintKey: 'quick.oneStep'}),
   entry('selection-back', {context: 'joint', group: 'order', word: interfaceText("quickActions.back"), wordKey: 'quick.back',
