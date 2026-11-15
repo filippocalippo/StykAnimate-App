@@ -450,6 +450,19 @@ test('Properties, the dial and the message slot say the view a part is seen in, 
   editor.setBoxPart(turnSetting(turnTarget(editor), 0));
   assert.equal(partNamed(editor, 'Head').seen.turnDegrees, 0, 'the front chosen is the front seen');
   turning.cancel();
+
+  // A long four-legged animal starts seen from its side (its model's facing): every part reads so from the first moment.
+  const service = await connected(), beast = placeFigure(editor, await service.character((await service.catalogue()).get('mob/beast')), {});
+  const animal = editor.getBoxPose({object: beast.unique_id});
+  assert.equal(animal.facing, 90);
+  for (const part of animal.parts.filter(entry => !entry.node)) {
+    assert.equal(seenView(animal, part.segment).turnDegrees, 90, `${part.name} is seen from its right`);
+    if (part.seen.upright) assert.equal(part.seen.turnDegrees, 90, `and the engine sees ${part.name} so`);
+  }
+  editor.select(beast.unique_id, segmentIndex(editor, 'Head'));
+  assert.match(html(), /aria-valuetext="Facing right, 90°"/, "its head's dial says so");
+  undoable(editor, () => editor.setBoxPart(turnSetting(turnTarget(editor), 0)));
+  assert.equal(partNamed(editor, 'Head').seen.turnDegrees, 0, 'and the front chosen on it is the front seen');
 });
 
 test('a turn is part of the pose key: it holds between keys even when they ease, and Auto key keys it at the playhead', async () => {

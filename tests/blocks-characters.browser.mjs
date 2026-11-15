@@ -568,6 +568,22 @@ try {
     Math.hypot(hub.x - trunkOf(beforeSwing).base.x, hub.y - trunkOf(beforeSwing).base.y) < 1e-6
     && carried.every(part => part.moved > 1 && part.kept < 0.01 && part.offset.every(value => value === 0)), JSON.stringify(carried));
   await page.keyboard.press('Control+z');
+  // Seen from its side from the first moment, each of its parts says so in Properties: its head's dial and words read "Facing right",
+  // and the front chosen on that dial turns the head to show its front.
+  const seenParts = await page.evaluate(async uid => {
+    const {seenView} = await import('/src/blocks/box-turn.mjs'), pose = window.styk.editor.getBoxPose({object: uid});
+    return pose.parts.map(part => ({name: part.name, shown: seenView(pose, part.segment).turnDegrees, engine: part.seen.upright ? part.seen.turnDegrees : 90}));
+  }, animal.uid);
+  check('every part of the animal reads as seen from its right, as the engine sees it', seenParts.every(part => part.shown === 90 && part.engine === 90), JSON.stringify(seenParts));
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, e.figure.segments.findIndex(s => s.name === 'Head')); }, animal.uid);
+  check("its head's dial and the Pose words say it is seen from its right", await eventually(async () =>
+    await dial.getAttribute('aria-valuetext') === 'Facing right, 90°' && await poseWords() === 'Facing right'));
+  const animalDial = await dial.boundingBox(), beforeAnimalFront = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  await page.mouse.click(animalDial.x + animalDial.width / 2, animalDial.y + animalDial.height - 6);
+  check("the front chosen on it, the animal's head is seen from the front", await eventually(async () =>
+    byName(await animalPose(), 'Head').seen.turnDegrees === 0 && await poseWords() === 'Front'));
+  await page.keyboard.press('Control+z');
+  check('and one undo turns it back', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeAnimalFront));
 
   // ---- A skin dropped on the stage ----
   const count = (await figures()).length;
