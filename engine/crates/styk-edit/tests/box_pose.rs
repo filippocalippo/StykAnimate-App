@@ -375,8 +375,8 @@ fn a_change_of_view_keeps_every_swing_of_a_figure_whose_bones_lie_along_its_faci
     }
     let shown = pose(&editor.object(uid));
     assert_eq!(shown.facing, -135.0 - 135.0 + 360.0, "three steps back from -135, wrapped");
-    assert_eq!(shown.parts.get(&1), Some(&PartPose { turn: 45.0, tilt: 45.0 }));
-    assert_eq!(shown.parts.get(&2), Some(&PartPose { turn: -90.0, tilt: -45.0 }));
+    assert_eq!(shown.parts.get(&1), Some(&PartPose { turn: 45.0, tilt: 45.0, ..Default::default() }));
+    assert_eq!(shown.parts.get(&2), Some(&PartPose { turn: -90.0, tilt: -45.0, ..Default::default() }));
     assert_eq!(shown.steps, Some(16));
     assert_eq!(editor.ok("setBoxSteps", r#"[{"steps":null}]"#), Value::Bool(true));
     assert_eq!(pose(&editor.object(uid)).steps, None, "the figure's own count again");
@@ -396,7 +396,7 @@ fn a_dragged_turn_of_many_steps_is_one_undo() {
     editor.ok("commitDrag", "[]");
     let object = editor.object(uid);
     assert_eq!(pose(&object).facing, 135.0, "whole steps from the front");
-    assert_eq!(pose(&object).parts.get(&2), Some(&PartPose { turn: 135.0, tilt: -135.0 }));
+    assert_eq!(pose(&object).parts.get(&2), Some(&PartPose { turn: 135.0, tilt: -135.0, ..Default::default() }));
     editor.ok("undo", "[]");
     assert_eq!(text(editor.report()), text(&before), "one undo takes the whole gesture back");
 }
@@ -414,6 +414,172 @@ fn turn_commands_refuse_what_they_cannot_turn() {
     editor.ok("select", &format!("[{uid}, -1]"));
     editor.ok("setLayerLocked", r#"["layer-1", true]"#);
     assert_eq!(editor.refused("setBoxFacing", r#"[{"facing":45}]"#), "errors.boxFigures.unlockTheLayerBeforeTurningTheFigure");
+}
+
+// ------------------------------------------------------------------ moving a part
+
+/// Where the part that is segment `id` has its base (`"base"`) or its handle (`"end"`) on the stage, as the read gives it.
+fn stage(read: &Value, id: u32, key: &str) -> [f64; 2] {
+    let part = read.get("parts").unwrap().elements().unwrap().iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(id as f64)).unwrap();
+    let point = part.get(key).unwrap();
+    [point.get("x").and_then(Value::as_f64).unwrap(), point.get("y").and_then(Value::as_f64).unwrap()]
+}
+
+/// A part dragged by its base follows the pointer exactly whatever the figure's roll, mirror and scale: `moveBoxPart` takes each
+/// move in scene units, and the part's base and handle, and the hand that hangs from it, end up moved by the pointer's whole move,
+/// every other part where it was and every swing kept. The drag is one undo. Its handle dragged after still swings it, about the
+/// base where it was moved to.
+#[test]
+fn a_part_dragged_by_its_base_follows_the_pointer_at_any_roll_mirror_and_scale() {
+    let parsed = model(UPRIGHT);
+    for (roll, mirror, scale) in [(0.0, false, 1.0), (0.7, false, 1.0), (-1.5707963267948966, true, 1.0), (2.1, true, 1.6), (-0.4, false, 0.5)] {
+        let what = format!("rotated {roll}, mirrored {mirror}, scale {scale}");
+        let mut editor = Editor::new();
+        let (uid, _) = swung_figure(&mut editor, &parsed);
+        if mirror {
+            editor.ok("updateObject", r#"[{"image_text_flags":1}]"#);
+        }
+        if scale != 1.0 {
+            editor.ok("scaleSelection", &format!("[{scale}, {{}}]"));
+        }
+        if roll != 0.0 {
+            editor.ok("rotateFigure", &format!("[{roll}]"));
+        }
+        let (was, swung) = (editor.read("getBoxPose", "[]"), swings(&parsed, &editor.object(uid)));
+        let before = editor.report().clone();
+        editor.ok("beginDrag", r#"["Move part"]"#);
+        for (dx, dy) in [(5.0, -3.0), (7.5, 2.25), (-1.0, 10.0)] {
+            assert_eq!(editor.ok("moveBoxPart", &format!(r#"[{{"segment":3,"dx":{dx},"dy":{dy}}}]"#)), Value::Bool(true));
+        }
+        editor.ok("commitDrag", "[]");
+        editor.undo_redo(&before);
+        let now = editor.read("getBoxPose", "[]");
+        let d = [11.5, 9.25];
+        for (id, moves) in [(3, true), (5, true), (1, false), (2, false), (4, false), (6, false), (7, false)] {
+            for key in ["base", "end"] {
+                let (a, b) = (stage(&was, id, key), stage(&now, id, key));
+                let expected = if moves { [a[0] + d[0], a[1] + d[1]] } else { a };
+                assert!((b[0] - expected[0]).abs() < 1e-3 && (b[1] - expected[1]).abs() < 1e-3, "{what}: part {id}'s {key} at {b:?}, not {expected:?}");
+            }
+        }
+        close(&swings(&parsed, &editor.object(uid)), &swung, &format!("{what}: moving a part swings nothing"));
+        assert_ne!(pose(&editor.object(uid)).part(3).offset, [0.0; 2], "{what}");
+
+        // Its handle dragged toward a point swings it about its moved base.
+        let base = stage(&now, 3, "base");
+        editor.joint = 2.0;
+        editor.ok("poseJoint", &format!("[{}, {}, {{}}]", base[0] + 30.0, base[1] + 40.0));
+        let angle = angles(&editor.object(uid))[2];
+        let d = (angle - 40f64.atan2(30.0)).rem_euclid(std::f64::consts::TAU);
+        assert!(d.min(std::f64::consts::TAU - d) < 1e-9, "{what}: the arm points at the pointer from its base ({angle})");
+        assert_eq!(stage(&editor.read("getBoxPose", "[]"), 3, "base"), base, "{what}: swinging it does not move its base");
+        editor.joint = -1.0;
+    }
+}
+
+/// `setBoxPart` sets a part's offset as stored (texels of the figure's own frame), `moveBoxPart` keeps it within reach, and
+/// `resetBoxPart` puts back the offset, the view, the swing (carrying what hangs from the part) or all of them, of one part or of the
+/// whole figure, each one undo that keeps every other swing. What they cannot do is refused and changes nothing.
+#[test]
+fn a_part_is_moved_and_put_back_part_by_part() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let (uid, _) = swung_figure(&mut editor, &parsed);
+    let step = |editor: &mut Editor, method: &str, args: &str| {
+        let before = editor.report().clone();
+        assert_eq!(editor.ok(method, &format!("[{args}]")), Value::Bool(true), "{method}({args})");
+        editor.undo_redo(&before);
+    };
+    step(&mut editor, "setBoxPart", r#"{"segment":3,"tilt":-45,"offset":[2,-1.5]}"#);
+    step(&mut editor, "setBoxPart", r#"{"segment":2,"tilt":45,"offset":[0,3]}"#);
+    let object = editor.object(uid);
+    assert_eq!(text(object.get("_stykBox").unwrap()), r#"{"facing":45,"parts":{"2":{"turn":45,"tilt":45,"offset":[0,3]},"3":{"tilt":-45,"offset":[2,-1.5]}}}"#);
+    let read = editor.read("getBoxPose", "[]");
+    let offset = |read: &Value, id: u32| read.get("parts").unwrap().elements().unwrap().iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(id as f64)).unwrap().get("offset").map(text).unwrap();
+    assert_eq!((offset(&read, 3), offset(&read, 1)), ("[2,-1.5]".to_string(), "[0,0]".to_string()), "the read gives each part's offset");
+    let swung = swings(&parsed, &object);
+    assert_eq!(editor.ok("setBoxPart", r#"[{"segment":3,"offset":[2,-1.5]}]"#), Value::Bool(false), "the same offset changes nothing");
+
+    // Put back one thing at a time: the offset, then the view, each keeping every swing.
+    step(&mut editor, "resetBoxPart", r#"{"segment":2,"what":"offset"}"#);
+    assert_eq!(pose(&editor.object(uid)).part(2), PartPose { turn: 45.0, tilt: 45.0, ..Default::default() });
+    step(&mut editor, "resetBoxPart", r#"{"segment":3,"what":"view"}"#);
+    assert_eq!(pose(&editor.object(uid)).part(3).offset, [2.0, -1.5], "a view put back keeps the offset");
+    step(&mut editor, "resetBoxPart", r#"{"segment":2,"what":"view"}"#);
+    assert_eq!(pose(&editor.object(uid)).part(2), PartPose::default());
+    close(&swings(&parsed, &editor.object(uid)), &swung, "putting back offsets and views keeps the swings");
+    // The swing: the arm back on its rest direction, its hand turned with it; nothing else moves.
+    step(&mut editor, "resetBoxPart", r#"{"segment":3,"what":"swing"}"#);
+    let now = swings(&parsed, &editor.object(uid));
+    let expected: Vec<f64> = swung.iter().enumerate().map(|(i, s)| match i { 2 => 0.0, 4 => s - swung[2], _ => *s }).collect();
+    close(&now, &expected, "the arm at rest, its hand carried");
+    // Everything of every part: the figure at rest where it hangs, its facing kept.
+    editor.ok("setBoxPart", r#"[{"segment":6,"turn":-45,"offset":[1,1]}]"#);
+    step(&mut editor, "resetBoxPart", "{}");
+    let object = editor.object(uid);
+    assert_eq!(pose(&object), Pose { facing: 45.0, ..Default::default() });
+    close(&swings(&parsed, &object), &[0.0; 7], "every part at rest");
+    assert_eq!(editor.ok("resetBoxPart", "[{}]"), Value::Bool(false), "a figure at rest has nothing to put back");
+
+    // Far moves stay within reach; what cannot be done is refused.
+    editor.ok("moveBoxPart", r#"[{"segment":3,"dx":1e9,"dy":-1e9}]"#);
+    assert_eq!(pose(&editor.object(uid)).part(3).offset, [boxes::MAX_OFFSET, boxes::MAX_OFFSET], "at most the limit either way (y is up)");
+    let before = text(editor.report());
+    for (method, args, key) in [
+        ("setBoxPart", r#"{"segment":3,"offset":[1]}"#, "errors.boxFigures.movePartsByANumberOfTexels"),
+        ("setBoxPart", r#"{"segment":3,"offset":[0,20000]}"#, "errors.boxFigures.movePartsByANumberOfTexels"),
+        ("moveBoxPart", r#"{"segment":3,"dx":"left"}"#, "errors.boxFigures.movePartsByANumberOfTexels"),
+        ("moveBoxPart", r#"{"segment":40,"dx":1}"#, "errors.boxFigures.chooseAPartOfTheBoxFigure"),
+        ("resetBoxPart", r#"{"what":"everything"}"#, "errors.boxFigures.chooseWhatToPutBack"),
+        ("resetBoxPart", r#"{"segment":40}"#, "errors.boxFigures.chooseAPartOfTheBoxFigure"),
+    ] {
+        assert_eq!(editor.refused(method, &format!("[{args}]")), key, "{method}({args})");
+    }
+    assert_eq!(text(editor.report()), before, "nothing refused changed anything");
+    assert_eq!(editor.ok("moveBoxPart", r#"[{"segment":3}]"#), Value::Bool(false), "no move moves nothing");
+}
+
+/// A flipped figure keeps the pose it had: each part takes its mirror image's offset, mirrored, so the arm pulled out on one side is
+/// pulled out on the other and every base is the mirror image of where it was (sideways about the figure's upright line, upside
+/// down about its level one); flipped twice it is as it was. Rotated and scaled, the offsets stay as stored (they turn and scale with
+/// the figure), and Reset pose takes them away.
+#[test]
+fn a_flip_mirrors_offsets_and_reset_pose_takes_them_away() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let (uid, _) = swung_figure(&mut editor, &parsed);
+    editor.ok("setBoxPart", r#"[{"segment":3,"offset":[-3,2]}]"#);
+    editor.ok("setBoxPart", r#"[{"segment":1,"offset":[1,0.5]}]"#);
+    let (original, was) = (editor.object(uid), editor.read("getBoxPose", "[]"));
+    let root = [200.0, 300.0];
+    let twin = [1, 2, 4, 3, 5, 7, 6];
+    for (axis, method) in [("horizontal", "mirrorFigure"), ("vertical", "mirrorFigure"), ("horizontal", "mirrorFiguresInFrames")] {
+        let before = editor.report().clone();
+        editor.ok(method, &format!(r#"["{axis}"]"#));
+        editor.undo_redo(&before);
+        let flipped = pose(&editor.object(uid));
+        assert_eq!((flipped.part(4).offset, flipped.part(3).offset, flipped.part(1).offset), ([3.0, 2.0], [0.0; 2], [-1.0, 0.5]), "{method} {axis}");
+        let now = editor.read("getBoxPose", "[]");
+        // The hand hangs from the right arm, which takes the left arm's pose: it has no mirror image of its own to be at.
+        for id in [1, 2, 3, 4, 6, 7u32] {
+            let (a, b) = (stage(&was, twin[id as usize - 1], "base"), stage(&now, id, "base"));
+            let expected = if axis == "horizontal" { [2.0 * root[0] - a[0], a[1]] } else { [a[0], 2.0 * root[1] - a[1]] };
+            assert!((b[0] - expected[0]).abs() < 1e-3 && (b[1] - expected[1]).abs() < 1e-3, "{method} {axis}: part {id}'s base at {b:?}, not {expected:?}");
+        }
+        editor.ok(method, &format!(r#"["{axis}"]"#));
+        assert_eq!(pose(&editor.object(uid)), pose(&original), "{method} {axis} twice");
+    }
+    for (method, args) in [("rotateFigure", "[0.6]"), ("rotateFiguresInFrames", "[0.25]"), ("scaleSelection", "[1.5, {}]"), ("scaleFiguresInFrames", "[2]")] {
+        editor.ok(method, args);
+        let shown = pose(&editor.object(uid));
+        assert_eq!((shown.part(3).offset, shown.part(1).offset), ([-3.0, 2.0], [1.0, 0.5]), "{method}: offsets are the figure's own");
+    }
+    let before = editor.report().clone();
+    editor.ok("resetPose", "[]");
+    editor.undo_redo(&before);
+    let reset = pose(&editor.object(uid));
+    assert!(reset.parts.values().all(|part| part.offset == [0.0; 2]), "{reset:?}");
+    assert_eq!(reset.part(2).turn, 45.0, "the views are kept");
 }
 
 // ------------------------------------------------------------------ flip
@@ -437,7 +603,7 @@ fn a_flipped_box_figure_faces_the_other_way_looking_the_same() {
     assert_eq!(shown.facing, -45.0);
     // The right arm (3) takes the left arm's pose (none) and the left arm (4) the right arm's, turned the other way.
     assert_eq!(shown.parts.get(&3), None);
-    assert_eq!(shown.parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0 }));
+    assert_eq!(shown.parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0, ..Default::default() }));
     let (was, now) = (swings(&parsed, &original), swings(&parsed, &flipped));
     let twin = [0, 1, 3, 2, 4, 6, 5];
     close(&now, &twin.map(|t| -was[t]), "each part has its mirror image's swing, mirrored");
@@ -456,7 +622,7 @@ fn a_flipped_box_figure_faces_the_other_way_looking_the_same() {
     let over = editor.object(uid);
     assert!(!over.get("image_text_flags").is_some_and(Value::truthy));
     assert_eq!((pose(&over).facing, pose(&over).roll), (-45.0, 180.0));
-    assert_eq!(pose(&over).parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0 }));
+    assert_eq!(pose(&over).parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0, ..Default::default() }));
     close(&swings(&parsed, &over), &twin.map(|t| -was[t]), "upside down, each part has its mirror image's swing, mirrored");
     assert_eq!((over.get("root_x").and_then(Value::as_f64), over.get("root_y").and_then(Value::as_f64)), (Some(200.0), Some(300.0)));
     editor.ok("mirrorFigure", r#"["vertical"]"#);
@@ -619,10 +785,11 @@ fn reset_pose_stands_a_box_figure_up_at_rest_in_its_views() {
     close(&swings(&parsed, &reset), &[0.0; 7], "every part at rest");
 }
 
-/// The read gives the roll as stored, and the tween gesture writes the roll it tweened: a breakdown half way between a standing key
-/// and a key lying on its back is half way down, in the earlier key's views, every part at rest.
+/// The read gives the roll as stored, and the tween gesture writes the roll and the offsets it tweened: a breakdown half way between
+/// a standing key and a key lying on its back with an arm pulled out is half way down with the arm half way out, in the earlier
+/// key's views, every part at rest.
 #[test]
-fn the_read_and_the_tween_gesture_carry_the_roll() {
+fn the_read_and_the_tween_gesture_carry_the_roll_and_offsets() {
     let parsed = model(UPRIGHT);
     let mut editor = Editor::new();
     let uid = editor.insert(UPRIGHT, r#","facing":90"#);
@@ -630,6 +797,7 @@ fn the_read_and_the_tween_gesture_carry_the_roll() {
     editor.tick = 8.0;
     editor.ok("sheetInsertKey", r#"[["layer-1"], 8, {"blank":false}]"#);
     editor.ok("rotateFigure", "[-1.5707963267948966]");
+    editor.ok("setBoxPart", r#"[{"segment":3,"offset":[4,-2]}]"#);
     assert_eq!(editor.read("getBoxPose", "[]").get("roll").and_then(Value::as_f64), Some(-90.0));
     editor.tick = 4.0;
     editor.ok("beginTween", "[]");
@@ -637,6 +805,7 @@ fn the_read_and_the_tween_gesture_carry_the_roll() {
     editor.ok("commitDrag", "[]");
     let tweened = editor.object(uid);
     assert_eq!((pose(&tweened).facing, pose(&tweened).roll), (90.0, -45.0), "half way down, seen from the right");
+    assert_eq!(pose(&tweened).part(3).offset, [2.0, -1.0], "the arm half way out");
     close(&swings(&parsed, &tweened), &[0.0; 7], "both keys rest, so the breakdown rests");
 }
 
@@ -717,7 +886,7 @@ fn a_new_shape_keeps_poses_by_part_and_what_is_joined_to_them() {
     let (classic, thin) = (model(UPRIGHT), model(&slim()));
     let mut editor = Editor::new();
     let uid = editor.insert(UPRIGHT, r#","facing":90"#);
-    editor.ok("setBoxPart", r#"[{"segment":3,"turn":45}]"#);
+    editor.ok("setBoxPart", r#"[{"segment":3,"turn":45,"offset":[-2,1]}]"#);
     let rest = classic.rest_angles(Some(&pose(&editor.object(uid))), UNIT, false);
     let posed: Vec<f64> = rest.iter().enumerate().map(|(i, r)| r + 0.05 * i as f64).collect();
     editor.ok("updateObject", &format!(r#"[{{"angles":{}}}]"#, text(&Value::nums(&posed))));
@@ -734,7 +903,7 @@ fn a_new_shape_keeps_poses_by_part_and_what_is_joined_to_them() {
     editor.opens();
     editor.undo_redo(&before);
     let object = editor.object(uid);
-    assert_eq!(pose(&object).parts.get(&3), Some(&PartPose { turn: 45.0, tilt: 0.0 }), "the right arm keeps its turn");
+    assert_eq!(pose(&object).parts.get(&3), Some(&PartPose { turn: 45.0, tilt: 0.0, offset: [-2.0, 1.0] }), "the right arm keeps its turn and its offset");
     close(&swings(&thin, &object), &swung, "every part keeps its swing");
     let figure = editor.definition(type_id);
     assert_eq!(figure.path(&["_styk", "box", "unit"]).and_then(Value::as_f64), Some(UNIT));
@@ -763,7 +932,7 @@ fn the_read_names_each_part_and_the_view_the_evaluation_shows() {
     let parts: Vec<Value> = read.get("parts").unwrap().elements().unwrap().iter().collect();
     assert_eq!(parts.len(), 7);
     let head = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(2.0)).unwrap();
-    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true}}"#);
+    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"offset":[0,0],"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true},"base":{"x":200,"y":204},"end":{"x":200,"y":172}}"#);
     let hand = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(5.0)).unwrap();
     assert_eq!((hand.get("node"), hand.get("parent").and_then(Value::as_f64)), (Some(&Value::Bool(true)), Some(3.0)));
     let leg = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(6.0)).unwrap();

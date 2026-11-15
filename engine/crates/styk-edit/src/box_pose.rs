@@ -1,7 +1,7 @@
 //! Box figures in the editor (docs/engine/boxes.md "Commands", the feature's contract docs/BLOCKS.md): a figure made from a box
-//! model and its picture (`insertBoxFigure`), its views changed (`setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps`), its
-//! flip, a new skin or shape for every instance (`replaceBoxPicture`, `replaceBoxModel`), and what the interface reads of a pose
-//! (`getBoxPose`).
+//! model and its picture (`insertBoxFigure`), its views changed (`setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps`), a
+//! part moved from where it hangs or put back (`setBoxPart`, `moveBoxPart`, `resetBoxPart`), its flip, a new skin or shape for every
+//! instance (`replaceBoxPicture`, `replaceBoxModel`), and what the interface reads of a pose (`getBoxPose`).
 //!
 //! **A change of view keeps every swing.** A part's stored angle is its swing plus its rest direction in the view on show
 //! (`styk_eval::boxes`, "A swing"). A command that changes a view works out every part's rest angle before and after with the
@@ -10,7 +10,8 @@
 //! part carries. No rest direction is worked out here.
 //!
 //! Turns, tilts and the facing are stored in degrees as given and rounded to a view when evaluated; a step command lands on a
-//! whole step. Each command is one history entry, or part of the gesture that is open (`object_edit`): a dragged turn of many
+//! whole step. A part's offset is stored in texels of the figure's own frame (`boxes::PartPose::offset`) and changes no view, so no
+//! stored angle moves with it. Each command is one history entry, or part of the gesture that is open (`object_edit`): a dragged turn of many
 //! steps is one undo.
 
 use std::cell::Cell;
@@ -33,6 +34,9 @@ const MAX_PICTURE_SIDE: u32 = 8192;
 const DEFAULT_UNIT: f64 = 4.0;
 /// How far apart two coordinates of a model may be and still count as each other's mirror image (texels).
 const TWIN_TOLERANCE: f64 = 1e-6;
+/// How far from its rest direction a part's stored angle may be and still be at rest for `resetBoxPart` (radians): the rounding of
+/// a turn worked out in floating point, never a swing a person made.
+const REST_TOLERANCE: f64 = 1e-12;
 
 fn invalid(key: &str) -> EditError {
     EditError::Invalid(key.into())
@@ -104,8 +108,8 @@ fn stepped(value: f64, steps: u32, by: f64) -> f64 {
 }
 
 /// The stored form of `pose` over `old` (the record it replaces, read; its fields this engine does not read are kept): the facing,
-/// the roll when it is not 0, the pose's own view count when it has one, and an entry for each part whose turn or tilt is not 0, by
-/// segment id ascending (as JavaScript orders such keys).
+/// the roll when it is not 0, the pose's own view count when it has one, and an entry for each part whose turn, tilt or offset is not
+/// 0, by segment id ascending (as JavaScript orders such keys).
 fn pose_record(old: Option<&Value>, pose: &Pose) -> Value {
     let mut record = old.and_then(Value::as_obj).cloned().unwrap_or_default();
     record.set("facing", Value::Num(if pose.facing == 0.0 { 0.0 } else { pose.facing }));
@@ -135,6 +139,7 @@ fn pose_record(old: Option<&Value>, pose: &Pose) -> Value {
                 entry.remove(name);
             }
         }
+        boxes::store_offset(&mut entry, part.offset);
         if !entry.is_empty() {
             parts.set(&key, Value::object(entry));
         }
@@ -318,8 +323,9 @@ fn twins(figure: &Figure, order: &[u32], parent: &[u32]) -> Vec<usize> {
 }
 
 /// `shown`, the pose of a box figure, flipped ([`Editor::box_mirror`]): the facing and the roll mirrored, and each part taking the
-/// turn (mirrored) and the tilt of its mirror-image part; entries of segments that are not parts are kept. Upside down
-/// (`horizontal` false) it is rolled a half turn more: the mirror image across the other axis.
+/// turn (mirrored), the tilt and the offset (mirrored: it is in the figure's own frame, which the flip mirrors) of its mirror-image
+/// part; entries of segments that are not parts are kept. Upside down (`horizontal` false) it is rolled a half turn more: the mirror
+/// image across the other axis, offsets with it.
 fn mirrored_pose(figure: &Figure, shown: &Pose, horizontal: bool) -> Pose {
     let boxes = figure.box_figure.as_deref().expect("a box figure");
     let twin = twins(figure, &boxes.order, &boxes.parent);
@@ -335,7 +341,7 @@ fn mirrored_pose(figure: &Figure, shown: &Pose, horizontal: bool) -> Pose {
     for (position, &other) in twin.iter().enumerate() {
         let from = shown.part(id_at(other));
         if from != PartPose::default() {
-            after.parts.insert(id_at(position), PartPose { turn: negated(from.turn), tilt: from.tilt });
+            after.parts.insert(id_at(position), PartPose { turn: negated(from.turn), tilt: from.tilt, offset: [negated(from.offset[0]), from.offset[1]] });
         }
     }
     after
@@ -348,6 +354,65 @@ struct Target {
     figure: Arc<Figure>,
 }
 
+/// What a pose command changes a figure's pose from ([`Editor::change_box_poses`]): the pose on show and how the figure is drawn.
+struct Shown<'a> {
+    pose: &'a Pose,
+    target: &'a Target,
+    /// The views of a full turn in the pose.
+    steps: u32,
+    /// The orientation the figure inherits from the part holding it ([`held_orientation`]).
+    held: Option<Orientation>,
+    /// Its scale and mirror ([`drawn_as`]).
+    drawn: (f64, bool),
+}
+
+impl Shown<'_> {
+    /// The picture the figure's root is drawn with, at the scene's origin ([`boxes::Picture::root`]): what a part's offset is drawn
+    /// through, scaled, mirrored and rolled with the figure.
+    fn root_picture(&self) -> boxes::Picture {
+        let figure = self.target.figure.box_figure.as_deref().expect("a target is a box figure");
+        boxes::Picture::root(&boxes::root_of(figure, Some(self.pose), self.held.as_ref()), [0.0; 2], figure.unit * self.drawn.0, self.drawn.1)
+    }
+}
+
+/// What `resetBoxPart` puts back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reset {
+    Offset,
+    View,
+    Swing,
+    All,
+}
+
+impl Reset {
+    fn of(value: Option<&Value>) -> Result<Reset, EditError> {
+        Ok(match value.filter(|v| !v.is_null()).map(|v| v.as_str()) {
+            None => Reset::All,
+            Some(Some("offset")) => Reset::Offset,
+            Some(Some("view")) => Reset::View,
+            Some(Some("swing")) => Reset::Swing,
+            Some(Some("all")) => Reset::All,
+            Some(_) => return Err(invalid("errors.boxFigures.chooseWhatToPutBack")),
+        })
+    }
+}
+
+/// A part's offset as a command gives it: `[x, y]`, finite texels within [`boxes::MAX_OFFSET`]; `None` when absent.
+fn offset_value(value: Option<&Value>) -> Result<Option<[f64; 2]>, EditError> {
+    match value.filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(v) => {
+            let numbers = v.numbers().filter(|n| n.len() == 2 && n.iter().all(|n| n.is_finite() && n.abs() <= boxes::MAX_OFFSET));
+            numbers.map(|n| Some([unsigned_zero(n[0]), unsigned_zero(n[1])])).ok_or_else(|| invalid("errors.boxFigures.movePartsByANumberOfTexels"))
+        }
+    }
+}
+
+/// `value` with a negative zero made 0, as a stored value is written.
+fn unsigned_zero(value: f64) -> f64 {
+    if value == 0.0 { 0.0 } else { value }
+}
+
 impl Editor {
     /// The box commands (`docs/engine/boxes.md`): `None` for another method.
     pub(crate) fn box_call(&mut self, method: &str, args: &[Value]) -> Option<Result<Value, EditError>> {
@@ -356,6 +421,8 @@ impl Editor {
             "insertBoxFigure" => self.insert_box_figure(&arg(0)),
             "setBoxFacing" => self.set_box_facing(&arg(0)).map(Value::Bool),
             "setBoxPart" => self.set_box_part(&arg(0)).map(Value::Bool),
+            "moveBoxPart" => self.move_box_part(&arg(0)).map(Value::Bool),
+            "resetBoxPart" => self.reset_box_part(&arg(0)).map(Value::Bool),
             "stepBoxTurn" => self.step_box_turn(&arg(0)).map(Value::Bool),
             "setBoxSteps" => self.set_box_steps(&arg(0)).map(Value::Bool),
             "replaceBoxPicture" => self.replace_box_picture(&arg(0)),
@@ -413,9 +480,9 @@ impl Editor {
         Ok(targets)
     }
 
-    /// Each target's pose changed by `change` (given the pose on show, the target and its pose's view count), every part keeping
-    /// its swing, as one history entry or part of the open gesture. Answers whether a pose changed.
-    fn change_box_poses(&mut self, label: &str, targets: Vec<Target>, change: impl Fn(&Pose, &Target, u32) -> Result<Pose, EditError>) -> Result<bool, EditError> {
+    /// Each target's pose changed by `change` (given the pose on show and how the figure is drawn), every part keeping its swing, as
+    /// one history entry or part of the open gesture. Answers whether a pose changed.
+    fn change_box_poses(&mut self, label: &str, targets: Vec<Target>, change: impl Fn(&Shown) -> Result<Pose, EditError>) -> Result<bool, EditError> {
         let changed = Cell::new(false);
         let document = self.prepared()?.doc.clone();
         self.object_edit(label, |editor| {
@@ -426,15 +493,15 @@ impl Editor {
                 let before = read_pose(&objects[slot]);
                 let shown = before.clone().unwrap_or_default();
                 let boxes = target.figure.box_figure.as_deref().expect("a target is a box figure");
-                let mut after = change(&shown, target, shown.steps_in(boxes))?;
-                // A part at no turn and no tilt has no entry (the stored form leaves it out).
+                let held = held_orientation(&document, &objects, slot, 0);
+                let mut after = change(&Shown { pose: &shown, target, steps: shown.steps_in(boxes), held, drawn: drawn_as(&objects[slot]) })?;
+                // A part at no turn, no tilt and no offset has no entry (the stored form leaves it out).
                 after.parts.retain(|_, part| *part != PartPose::default());
                 let mut was = shown;
                 was.parts.retain(|_, part| *part != PartPose::default());
                 if after == was {
                     continue;
                 }
-                let held = held_orientation(&document, &objects, slot, 0);
                 let record = reposed(&objects[slot], &target.definition, &target.figure, held.as_ref(), before.as_ref(), &after);
                 editor.replace_frame_object(slot, record);
                 changed.set(true);
@@ -482,20 +549,123 @@ impl Editor {
     fn set_box_facing(&mut self, options: &Value) -> Result<bool, EditError> {
         let facing = degrees(options.get("facing"))?.ok_or_else(|| invalid("errors.boxFigures.anglesMustBeFiniteDegrees"))?;
         let targets = self.box_targets(options.get("object"), false)?;
-        self.change_box_poses("Turn figure", targets, |pose, _, _| Ok(Pose { facing, ..pose.clone() }))
+        self.change_box_poses("Turn figure", targets, |shown| Ok(Pose { facing, ..shown.pose.clone() }))
     }
 
-    /// `setBoxPart({object, segment, turn?, tilt?})`: a part's own turn and tilt, degrees; an absent one stays.
+    /// `setBoxPart({object, segment, turn?, tilt?, offset?})`: a part's own turn and tilt, degrees, and its offset `[x, y]`, texels in
+    /// the figure's own frame (`boxes::PartPose::offset`); an absent one stays.
     fn set_box_part(&mut self, options: &Value) -> Result<bool, EditError> {
         let (turn, tilt) = (degrees(options.get("turn"))?, degrees(options.get("tilt"))?);
+        let offset = offset_value(options.get("offset"))?;
         let targets = self.box_targets(options.get("object"), false)?;
         let segment = Self::box_segment(&targets[0], &options.get("segment").cloned().unwrap_or(Value::Null))?;
-        self.change_box_poses("Turn part", targets, |pose, _, _| {
-            let mut pose = pose.clone();
+        let label = if turn.is_none() && tilt.is_none() && offset.is_some() { "Move part" } else { "Turn part" };
+        self.change_box_poses(label, targets, |shown| {
+            let mut pose = shown.pose.clone();
             let part = pose.parts.entry(segment).or_default();
-            *part = PartPose { turn: turn.unwrap_or(part.turn), tilt: tilt.unwrap_or(part.tilt) };
+            *part = PartPose { turn: turn.unwrap_or(part.turn), tilt: tilt.unwrap_or(part.tilt), offset: offset.unwrap_or(part.offset) };
             Ok(pose)
         })
+    }
+
+    /// `moveBoxPart({object, segment, dx, dy})`: a part moved as a pointer moves it, `dx` and `dy` scene units (the pointer's move
+    /// since the last call; an absent one is 0): its offset changes by that move as the figure's own frame has it, through the
+    /// figure's roll (and the roll of the part holding it, for a figure that inherits one), mirror and scale, so the part and
+    /// everything that hangs from it follow the pointer exactly. Each axis of the offset stays within `boxes::MAX_OFFSET`. Run during
+    /// a drag (`beginDrag`, then a call for each move, then `commitDrag`), the whole move is one undo.
+    fn move_box_part(&mut self, options: &Value) -> Result<bool, EditError> {
+        let by = |key: &str| -> Result<f64, EditError> {
+            match options.get(key).filter(|v| !v.is_null()) {
+                None => Ok(0.0),
+                Some(v) => v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| invalid("errors.boxFigures.movePartsByANumberOfTexels")),
+            }
+        };
+        let (dx, dy) = (by("dx")?, by("dy")?);
+        let targets = self.box_targets(options.get("object"), false)?;
+        let segment = Self::box_segment(&targets[0], &options.get("segment").cloned().unwrap_or(Value::Null))?;
+        if dx == 0.0 && dy == 0.0 {
+            return Ok(false);
+        }
+        self.change_box_poses("Move part", targets, |shown| {
+            let mut pose = shown.pose.clone();
+            // A figure drawn at no size has nowhere to move a part to.
+            let Some(by) = shown.root_picture().unshift([dx, dy]) else { return Ok(pose) };
+            let part = pose.parts.entry(segment).or_default();
+            part.offset = std::array::from_fn(|axis| unsigned_zero((part.offset[axis] + by[axis]).clamp(-boxes::MAX_OFFSET, boxes::MAX_OFFSET)));
+            Ok(pose)
+        })
+    }
+
+    /// `resetBoxPart({object, segment?, what?})`: a part put back as it hangs from its parent, or with no segment every part of the
+    /// figure. `what` is `"offset"` (its offset taken away), `"view"` (its turn and tilt back to 0, every swing kept as any change of
+    /// view keeps them), `"swing"` (its stored angle back on its rest direction in the view on show, what hangs from it and what it
+    /// holds turning with it as a drag of its handle back to rest turns them) or `"all"` (the three, the default: the part at rest).
+    /// One history entry, or part of the open gesture. The figure's facing and roll are its own, not a part's: they stay.
+    fn reset_box_part(&mut self, options: &Value) -> Result<bool, EditError> {
+        let what = Reset::of(options.get("what"))?;
+        let targets = self.box_targets(options.get("object"), false)?;
+        let segment = match options.get("segment").filter(|v| !v.is_null()) {
+            None => None,
+            Some(segment) => Some(Self::box_segment(&targets[0], segment)?),
+        };
+        let (uid, figure) = (targets[0].uid, targets[0].figure.clone());
+        let boxes = figure.box_figure.as_deref().expect("a target is a box figure");
+        // The parts put back, parents before children.
+        let ids: Vec<u32> = boxes.order.iter().map(|&index| figure.segments[index as usize].id).filter(|id| segment.is_none_or(|s| s == *id)).collect();
+        let changed = Cell::new(false);
+        self.object_edit("Reset part", |editor| {
+            if what != Reset::Swing {
+                let moved = editor.change_box_poses("Reset part", targets, |shown| {
+                    let mut pose = shown.pose.clone();
+                    for (_, part) in pose.parts.iter_mut().filter(|(id, _)| ids.contains(id)) {
+                        if what != Reset::View {
+                            part.offset = [0.0; 2];
+                        }
+                        if what != Reset::Offset {
+                            (part.turn, part.tilt) = (0.0, 0.0);
+                        }
+                    }
+                    Ok(pose)
+                })?;
+                changed.set(moved);
+            }
+            if matches!(what, Reset::Swing | Reset::All) && editor.rest_box_swings(uid, &figure, &ids)? {
+                changed.set(true);
+            }
+            Ok(())
+        })?;
+        Ok(changed.get())
+    }
+
+    /// The parts `ids` (parents first) of the box figure `uid` swung back onto their rest directions in the views on show, each turned
+    /// as a drag of its handle turns it: what hangs from it, and what is joined to that, turns by as much. Answers whether an angle
+    /// changed.
+    fn rest_box_swings(&mut self, uid: u32, figure: &Figure, ids: &[u32]) -> Result<bool, EditError> {
+        let document = self.prepared()?.doc.clone();
+        let objects = self.frame_objects();
+        let Some(slot) = objects.iter().position(|o| crate::record::uid(o) == Some(uid)) else { return Ok(false) };
+        let definition = self.figure_value(&objects[slot]);
+        let held = held_orientation(&document, &objects, slot, 0);
+        // A swing changes no rest direction, so the rests are worked out once.
+        let rests = rest_angles(figure, read_pose(&objects[slot]).as_ref(), held.as_ref(), drawn_as(&objects[slot]));
+        let mut changed = false;
+        for id in ids {
+            let Some(index) = figure.segments.iter().position(|s| s.id == *id) else { continue };
+            // The angle as the turns of the parts above left it, and its rest the nearest way round: exactly its rest direction, so a
+            // part put back is at rest to the bit and putting it back again changes nothing.
+            let angle = stored_angles(&self.frame_objects()[slot], &definition)[index];
+            let delta = styk_math::shortest(rests[index] - angle);
+            if delta.abs() <= REST_TOLERANCE {
+                continue;
+            }
+            let rest = rests[index] + ((angle + delta - rests[index]) / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+            self.rotate_joint_by(slot, index, delta, true, false)?;
+            if let Some(record) = self.frame_object_mut(slot) {
+                crate::pose::set_item(record, "angles", index, rest);
+            }
+            changed = true;
+        }
+        Ok(changed)
     }
 
     /// `stepBoxTurn({object, segment?, turn?, tilt?})`: whole steps either way, from the view on show. Without a segment the figure's
@@ -515,8 +685,8 @@ impl Editor {
             None => None,
         };
         let label = if segment.is_some() { "Turn part" } else { "Turn figure" };
-        self.change_box_poses(label, targets, |pose, _, steps| {
-            let mut pose = pose.clone();
+        self.change_box_poses(label, targets, |shown| {
+            let (mut pose, steps) = (shown.pose.clone(), shown.steps);
             match segment {
                 None if turn != 0.0 => pose.facing = stepped(pose.facing, steps, turn),
                 None => {}
@@ -541,7 +711,7 @@ impl Editor {
             Some(value) => Some(steps_value(value)?),
         };
         let targets = self.box_targets(options.get("object"), true)?;
-        self.change_box_poses("Change views", targets, |pose, _, _| Ok(Pose { steps, ..pose.clone() }))
+        self.change_box_poses("Change views", targets, |shown| Ok(Pose { steps, ..shown.pose.clone() }))
     }
 
     /// A flip of a box figure (`mirrorFigure`, `mirrorSelection`, `mirrorFiguresInFrames`), the figure at `slot` of `objects` (the
@@ -596,9 +766,10 @@ impl Editor {
     }
 
     /// `resetPose` of a box figure, the figure at `slot` of `objects`: it stands upright again (its roll taken away) with every part at
-    /// rest in the views it has (its facing, turns, tilts and view count kept, as a flipped figure stays flipped), in the orientation
-    /// the part holding it gives it when it inherits one. A segment that is not a part takes its definition's angle. Answers its angles
-    /// and its box pose (`None` when it stores none), or `None` for a figure that is not a box figure.
+    /// rest in the views it has and where it hangs (its offset taken away; its facing, turns, tilts and view count kept, as a flipped
+    /// figure stays flipped), in the orientation the part holding it gives it when it inherits one. A segment that is not a part takes
+    /// its definition's angle. Answers its angles and its box pose (`None` when it stores none), or `None` for a figure that is not a box
+    /// figure.
     pub(crate) fn box_reset(&self, definition: &Value, objects: &[Value], slot: usize) -> Result<Option<(Value, Option<Value>)>, EditError> {
         if !is_box_figure(definition) {
             return Ok(None);
@@ -606,7 +777,10 @@ impl Editor {
         let figure = self.typed_box_figure(num(definition, "figure_type_id"))?;
         let object = objects.get(slot).ok_or_else(|| invalid("errors.boxFigures.selectABoxFigure"))?;
         let before = read_pose(object);
-        let upright = Pose { roll: 0.0, ..before.clone().unwrap_or_default() };
+        let mut upright = Pose { roll: 0.0, ..before.clone().unwrap_or_default() };
+        for part in upright.parts.values_mut() {
+            part.offset = [0.0; 2];
+        }
         let document = self.prepared()?.doc.clone();
         let held = held_orientation(&document, objects, slot, 0);
         let rests = rest_angles(&figure, Some(&upright), held.as_ref(), drawn_as(object));
@@ -892,15 +1066,20 @@ impl Editor {
         Ok(self.figure_at(index))
     }
 
-    /// `getBoxPose({object})` (the selected figure by default): what the Facing and Turn controls show of a box figure in the frame
-    /// on show. `{object, figure, facing, roll, steps, ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn,
-    /// tilt, view, seen}]}`: `roll` the pose's roll as stored (degrees, clockwise as the viewer sees it unmirrored, 0 for none),
-    /// `steps` the views a turn has in this pose, `ownSteps` the pose's own count (`null`: the figure's); a
-    /// part's `view` `{turn, tilt, steps, turnDegrees, tiltDegrees}` is its own turn and tilt in its parent's frame as the evaluation
-    /// rounds them (`PartGeometry::view`; the figure's own `view` is its facing), and `seen` `{turnDegrees, upright}` where it is seen
-    /// from (`PartGeometry::orientation`): the turn about the upright axis after every part above it, and whether that turn is all
-    /// of it (no tilt or rest of it or above it turns it too); `parent` is the segment id of the part it hangs from (`null` at the
-    /// root). `null` for a figure that is not a box figure.
+    /// `getBoxPose({object})` (the selected figure by default): what the Facing and Turn controls and the parts' handles show of a box
+    /// figure in the frame on show. `{object, figure, facing, roll, steps, ownSteps, figureSteps, view, parts: [{segment, index,
+    /// parent, name, node, turn, tilt, offset, view, seen, base, end}]}`: `roll` the pose's roll as stored (degrees, clockwise as the
+    /// viewer sees it unmirrored, 0 for none), `steps` the views a turn has in this pose, `ownSteps` the pose's own count (`null`: the
+    /// figure's); a part's `offset` `[x, y]` is its offset as stored (texels of the model in the figure's own frame, x to the viewer's
+    /// right and y up as the figure stands upright and unmirrored; `[0, 0]` for none), its `view` `{turn, tilt, steps, turnDegrees,
+    /// tiltDegrees}` its own turn and tilt in its parent's frame as the evaluation rounds them (`PartGeometry::view`; the figure's own
+    /// `view` is its facing), and `seen` `{turnDegrees, upright}` where it is seen from (`PartGeometry::orientation`): the turn about the
+    /// upright axis after every part above it, and whether that turn is all of it (no tilt or rest of it or above it turns it too);
+    /// `base` `{x, y}` is where the part starts on the stage, scene units (its pivot as drawn, its offset and everything above it
+    /// included: the start of its segment's row, `ObjectGeometry::starts`), the point a person drags to move it (`moveBoxPart`), and
+    /// `end` `{x, y}` its handle (its segment's joint, `ObjectGeometry::ends`), the point dragged to swing it; both `null` when the frame
+    /// does not place the figure; `parent` is the segment id of the part it hangs from (`null` at the root). `null` for a figure that is
+    /// not a box figure.
     pub(crate) fn interface_box_pose(&self, options: Option<Value>) -> Result<Option<Value>, EditError> {
         let frame = self.selection_frame()?;
         let named = options.as_ref().and_then(|o| o.get("object")).and_then(Value::as_f64);
@@ -917,7 +1096,17 @@ impl Editor {
         let Ok(figure) = self.typed_box_figure(num(&definition, "figure_type_id")) else { return Ok(Some(Value::Null)) };
         let boxes = figure.box_figure.as_deref().expect("a box figure");
         let (_, shown, scene) = self.evaluate_only(Some(&[slot]))?;
-        let geometry = shown.objects.iter().position(|o| Some(o.uid) == uid(object)).and_then(|at| scene.objects.get(at)).map(|g| &g.boxes);
+        let placed = shown.objects.iter().position(|o| Some(o.uid) == uid(object)).and_then(|at| scene.objects.get(at));
+        let geometry = placed.map(|g| &g.boxes);
+        let stage = |points: Option<&Vec<[f64; 2]>>, index: u32| match points.and_then(|p| p.get(index as usize)).filter(|p| p[0].is_finite() && p[1].is_finite()) {
+            Some(&[x, y]) => {
+                let mut point = Obj::new();
+                point.set("x", Value::Num(x));
+                point.set("y", Value::Num(y));
+                Value::object(point)
+            }
+            None => Value::Null,
+        };
         let pose = read_pose(object).unwrap_or_default();
         let steps = pose.steps_in(boxes);
         let view = |view: boxes::View| {
@@ -945,6 +1134,7 @@ impl Editor {
                 out.set("node", Value::Bool(segment.box_part.as_ref().is_some_and(|p| p.node)));
                 out.set("turn", Value::Num(part.turn));
                 out.set("tilt", Value::Num(part.tilt));
+                out.set("offset", Value::nums(&part.offset));
                 let built = geometry.and_then(|g| g.get(position));
                 out.set("view", built.map_or(Value::Null, |g| view(g.view)));
                 out.set("seen", built.map_or(Value::Null, |g| {
@@ -953,6 +1143,8 @@ impl Editor {
                     seen.set("upright", Value::Bool(g.orientation.before.is_none()));
                     Value::object(seen)
                 }));
+                out.set("base", stage(placed.map(|g| &g.starts), index));
+                out.set("end", stage(placed.map(|g| &g.ends), index));
                 Value::object(out)
             })
             .collect();
@@ -1009,7 +1201,7 @@ mod tests {
     fn a_pose_is_written_with_its_parts_ascending_and_unread_fields_kept() {
         let old = styk_doc::json::parse(br#"{"later":1,"facing":10,"parts":{"3":{"turn":45,"extra":true},"10":{"tilt":5}}}"#).unwrap();
         let mut pose = boxes::parse_pose(&old).unwrap();
-        pose.parts.insert(2, PartPose { turn: 90.0, tilt: 0.0 });
+        pose.parts.insert(2, PartPose { turn: 90.0, ..PartPose::default() });
         pose.parts.get_mut(&3).unwrap().turn = 0.0;
         pose.parts.get_mut(&10).unwrap().tilt = 0.0;
         let written = styk_doc::json::to_string(&pose_record(Some(&old), &pose));

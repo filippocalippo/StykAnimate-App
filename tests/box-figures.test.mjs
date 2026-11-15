@@ -1,8 +1,9 @@
 // Box figures on an editor the engine owns (docs/engine/boxes.md "Commands", docs/BLOCKS.md "Box figures"): a figure made from a box
-// model and its picture, turned, tilted, stepped, flipped, given a new skin or shape, each one history entry that undoes and redoes in
-// verify mode (the session's document and the read view are compared after every call), read back as the interface reads the frame on
-// show; what would break one is refused with its message; and it is saved and opened again as a project, a figure file, a library item and
-// a clipboard another document pastes. The picture crosses as its bytes. Shapes and pictures are made by the test: nothing of any game.
+// model and its picture, turned, tilted, stepped, a part moved from where it hangs and put back, flipped, given a new skin or shape,
+// each one history entry that undoes and redoes in verify mode (the session's document and the read view are compared after every
+// call), read back as the interface reads the frame on show; what would break one is refused with its message; and it is saved and
+// opened again as a project, a figure file, a library item and a clipboard another document pastes. The picture crosses as its bytes.
+// Shapes and pictures are made by the test: nothing of any game.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -155,6 +156,61 @@ test('a whole box figure rotates, scales, flips and stands up again as one piece
   assert.equal(object()._stykBox.roll, undefined, 'no roll is stored');
   assert.equal(object()._stykBox.facing, 90);
   object().angles.forEach((angle, at) => assert.ok(Math.abs(angle - standing[at]) < 1e-12, `part ${at} at rest`));
+  assert.deepEqual(owner.refused, {}, 'the session refused nothing it should run');
+});
+
+test('a part is moved as a whole by its base, follows the pointer rolled and scaled, flips and is put back, each one entry the interface reads', () => {
+  const {editor, owner} = editorOn(fixture);
+  const {unique_id: uid} = insert(editor, {facing: 45});
+  const part = (pose, segment) => pose.parts.find(entry => entry.segment === segment);
+  const near = (a, b, what) => assert.ok(Math.abs(a.x - b.x) < 1e-3 && Math.abs(a.y - b.y) < 1e-3, `${what}: ${JSON.stringify(a)} against ${JSON.stringify(b)}`);
+  // A head lifted three texels: stored as given, read back, drawn twelve scene units higher (four a texel), its handle with it.
+  const standing = editor.getBoxPose();
+  undoable(editor, () => assert.equal(editor.setBoxPart({segment: 2, offset: [0, 3]}), true));
+  assert.deepEqual(shown(editor, uid)._stykBox.parts, {2: {offset: [0, 3]}});
+  const lifted = editor.getBoxPose();
+  assert.deepEqual([part(lifted, 2).offset, part(lifted, 1).offset], [[0, 3], [0, 0]]);
+  for (const key of ['base', 'end']) near(part(lifted, 2)[key], {x: part(standing, 2)[key].x, y: part(standing, 2)[key].y - 12}, `the head's ${key}`);
+  near(part(lifted, 1).base, part(standing, 1).base, 'the body stays');
+
+  // Rotated and scaled, an arm dragged by its base follows the pointer exactly, its hand with it; the drag is one undo.
+  editor.rotateFigure(0.6);
+  editor.scaleSelection(1.5);
+  const was = editor.getBoxPose();
+  const before = JSON.stringify(editor.serialize());
+  assert.equal(editor.beginDrag('Move part'), true);
+  for (const [dx, dy] of [[6, -4], [3.5, 9]]) assert.equal(editor.moveBoxPart({segment: 3, dx, dy}), true);
+  editor.commitDrag();
+  const now = editor.getBoxPose();
+  for (const [segment, moves] of [[3, true], [5, true], [1, false], [2, false], [4, false]]) {
+    for (const key of ['base', 'end']) {
+      const from = part(was, segment)[key];
+      near(part(now, segment)[key], moves ? {x: from.x + 9.5, y: from.y + 5} : from, `part ${segment}'s ${key}`);
+    }
+  }
+  const after = JSON.stringify(editor.serialize());
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'one undo takes the whole drag back');
+  editor.redo();
+  assert.equal(JSON.stringify(editor.serialize()), after);
+
+  // Flipped, the arm pulled out on one side is pulled out on the other.
+  const offset = shown(editor, uid)._stykBox.parts[3].offset;
+  undoable(editor, () => editor.mirrorFigure('horizontal'));
+  assert.deepEqual(shown(editor, uid)._stykBox.parts[4].offset, [-offset[0], offset[1]]);
+  assert.equal(shown(editor, uid)._stykBox.parts[3], undefined);
+  editor.mirrorFigure('horizontal');
+
+  // Put back: the arm's offset, then every part of the figure at rest where it hangs, its facing and roll kept.
+  undoable(editor, () => assert.equal(editor.resetBoxPart({segment: 3, what: 'offset'}), true));
+  assert.deepEqual(Object.keys(shown(editor, uid)._stykBox.parts), ['2']);
+  undoable(editor, () => assert.equal(editor.resetBoxPart({}), true));
+  assert.equal(shown(editor, uid)._stykBox.parts, undefined);
+  assert.equal(shown(editor, uid)._stykBox.facing, 45);
+  assert.ok(Math.abs(shown(editor, uid)._stykBox.roll - 0.6 * 180 / Math.PI) < 1e-9, 'the roll is the figure\'s');
+  assert.throws(() => editor.resetBoxPart({what: 'everything'}), refusedWith('errors.boxFigures.chooseWhatToPutBack'));
+  assert.throws(() => editor.moveBoxPart({segment: 40, dx: 1}), refusedWith('errors.boxFigures.chooseAPartOfTheBoxFigure'));
+  assert.throws(() => editor.setBoxPart({segment: 3, offset: [0, 1e6]}), refusedWith('errors.boxFigures.movePartsByANumberOfTexels'));
   assert.deepEqual(owner.refused, {}, 'the session refused nothing it should run');
 });
 

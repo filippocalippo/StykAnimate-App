@@ -65,7 +65,15 @@ fn model_document(model: &str, texture: &str, keys: &[Key]) -> Value {
             for &(part, swing) in &key.swings {
                 angles[part] += swing;
             }
-            let parts: Vec<String> = key.pose.parts.iter().map(|(id, part)| format!(r#""{id}":{{"turn":{},"tilt":{}}}"#, part.turn, part.tilt)).collect();
+            let parts: Vec<String> = key
+                .pose
+                .parts
+                .iter()
+                .map(|(id, part)| {
+                    let offset = if part.offset == [0.0; 2] { String::new() } else { format!(r#","offset":[{:?},{:?}]"#, part.offset[0], part.offset[1]) };
+                    format!(r#""{id}":{{"turn":{},"tilt":{}{offset}}}"#, part.turn, part.tilt)
+                })
+                .collect();
             let steps = key.pose.steps.map_or(String::new(), |steps| format!(r#","steps":{steps}"#));
             let steps = if key.pose.roll == 0.0 { steps } else { format!(r#","roll":{:?}{steps}"#, key.pose.roll) };
             let angles: Vec<String> = angles.iter().map(|a| format!("{a:?}")).collect();
@@ -220,7 +228,7 @@ fn near(a: &boxes::Matrix, b: &boxes::Matrix) -> bool {
 fn a_part_carries_what_hangs_from_it() {
     let (neck, mane, head) = (1usize, 2usize, 3usize);
     let mut tilted = Key::new(0.0);
-    tilted.pose.parts.insert(1, boxes::PartPose { turn: 0.0, tilt: 45.0 });
+    tilted.pose.parts.insert(1, boxes::PartPose { turn: 0.0, tilt: 45.0, ..Default::default() });
     for (key, body_tilt) in [(Key::new(0.0), 0), (Key::new(90.0), 0), (Key::new(225.0), 0), (tilted, 1)] {
         let facing = key.pose.facing;
         let prepared = styk_eval::prepare(load(&model_document(LEANING, support::BLANK_PNG, &[key])));
@@ -330,8 +338,8 @@ fn standing(facing: f64, roll: f64, mirror: bool) -> Key {
     let mut key = Key::new(facing);
     key.mirror = mirror;
     key.pose.roll = roll;
-    key.pose.parts.insert(2, boxes::PartPose { turn: 45.0, tilt: 0.0 });
-    key.pose.parts.insert(3, boxes::PartPose { turn: 0.0, tilt: -45.0 });
+    key.pose.parts.insert(2, boxes::PartPose { turn: 45.0, tilt: 0.0, ..Default::default() });
+    key.pose.parts.insert(3, boxes::PartPose { turn: 0.0, tilt: -45.0, ..Default::default() });
     key.swings = vec![(1, 0.3), (2, -0.5), (5, 0.4), (6, -0.2)];
     key
 }
@@ -463,6 +471,159 @@ fn a_roll_tweens_while_the_facing_holds() {
     end.pose.roll = 30.1;
     let prepared = styk_eval::prepare(load(&model_document(STANDING, support::BLANK_PNG, &[start, end])));
     assert_eq!(prepared.evaluate(5.0).objects[0].box_pose.as_deref().unwrap().roll, 30.1);
+}
+
+// ------------------------------------------------------------------ a part moved from where it hangs
+
+/// `p` moved by `d`, within `tolerance` of `q` on both axes.
+fn moved_to(p: [f64; 2], d: [f64; 2], q: [f64; 2], tolerance: f64) -> bool {
+    (p[0] + d[0] - q[0]).abs() <= tolerance && (p[1] + d[1] - q[1]).abs() <= tolerance
+}
+
+/// The rectangles of every face of the parts of [`STANDING`] at segment indexes `parts` (each part has one cube, on the box layout).
+fn part_rects(parts: &[usize]) -> Vec<[f32; 4]> {
+    let model = boxes::parse_model(&json(STANDING)).unwrap();
+    parts
+        .iter()
+        .flat_map(|&part| model.parts[part].part.cubes.clone())
+        .flat_map(|cube| {
+            let boxes::Uv::Layout(uv) = cube.uv else { unreachable!() };
+            Face::ALL.map(|face| layout_rect(uv, cube.size, face))
+        })
+        .collect()
+}
+
+/// A part's offset moves its picture in the figure's own frame by exactly that much, at every facing, rolled, mirrored and scaled: the
+/// part, everything that hangs from it, their handles and their faces are drawn `k` scene units a texel further (mirrored with the
+/// figure, turned by its roll), every other part exactly where it was, and nothing else changes by a bit: no view, no rest direction
+/// (a part moved and not swung is at rest), no depth, no face's picture and no order. An arm pulled away from the shoulder brings its
+/// hand; a body shifted over its legs brings its head and arms and leaves the legs; a leg dropped moves alone.
+#[test]
+fn a_part_offset_moves_its_picture_by_exactly_that_much() {
+    let texture = opaque_texture();
+    // By segment index of STANDING: 0 body, 1 head, 2 right arm, 3 right hand, 4 left arm, 5 right leg, 6 left leg; ids are one more.
+    let cases: [(u32, [f64; 2], &[usize]); 3] = [(3, [-3.0, 1.5], &[2, 3]), (1, [2.5, -1.0], &[0, 1, 2, 3, 4]), (6, [0.0, -4.0], &[5])];
+    for facing in [0.0, 45.0, 90.0, 225.0] {
+        for mirror in [false, true] {
+            for roll in [0.0, 90.0, -135.0, 30.0] {
+                for scale in [1.0, 1.7] {
+                    let key = |offset: Option<(u32, [f64; 2])>| {
+                        let mut key = standing(facing, roll, mirror);
+                        key.scale = scale;
+                        if let Some((id, offset)) = offset {
+                            key.pose.parts.entry(id).or_default().offset = offset;
+                        }
+                        key
+                    };
+                    let build = |key: Key| draw_list(&styk_eval::prepare(load(&model_document(STANDING, &texture, &[key]))), 0.0, true);
+                    let (still, still_list) = build(key(None));
+                    for (id, offset, moving) in cases {
+                        let what = format!("part {id} moved {offset:?}, facing {facing}, roll {roll}, mirrored {mirror}, scale {scale}");
+                        let (moved, moved_list) = build(key(Some((id, offset))));
+                        // The offset as the scene draws it: k scene units a texel, y up, mirrored with the figure, then rolled.
+                        let k = UNIT * scale;
+                        let d = turned([if mirror { -k } else { k } * offset[0], -k * offset[1]], [0.0, 0.0], if mirror { -roll } else { roll });
+                        let (a, b) = (&still.objects[0], &moved.objects[0]);
+                        for index in 0..7 {
+                            for (p, q) in [(a.starts[index], b.starts[index]), (a.ends[index], b.ends[index])] {
+                                if moving.contains(&index) {
+                                    assert!(moved_to(p, d, q, 1e-3), "{what}: segment {index} is at {q:?}, {p:?} moved is {:?}", [p[0] + d[0], p[1] + d[1]]);
+                                } else {
+                                    assert_eq!(p, q, "{what}: segment {index} stays where it was");
+                                }
+                            }
+                        }
+                        for (p, q) in a.boxes.iter().zip(&b.boxes) {
+                            assert_eq!((p.view, p.orientation, p.rest, p.depth, p.end_depth, p.centre_depth), (q.view, q.orientation, q.rest, q.depth, q.end_depth, q.centre_depth), "{what}");
+                        }
+                        // The same faces in the same order, showing the same pictures; those of the parts that move moved by the offset.
+                        let (p, q) = (faces(&still_list), faces(&moved_list));
+                        assert_eq!(p.len(), q.len(), "{what}");
+                        let rects = part_rects(moving);
+                        for (face, (p, q)) in p.iter().zip(&q).enumerate() {
+                            let rect = row(&still_list, p);
+                            assert_eq!(rect, row(&moved_list, q), "{what}: face {face}");
+                            let along = rects.iter().any(|r| same_rect(rect, *r));
+                            for (c, e) in corners(p).iter().zip(corners(q)) {
+                                let (c, e) = ([c[0] as f64, c[1] as f64], [e[0] as f64, e[1] as f64]);
+                                assert!(moved_to(c, if along { d } else { [0.0; 2] }, e, if along { 2e-3 } else { 0.0 }), "{what}: face {face} at {e:?} from {c:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Between keys an offset tweens as a position does while the turns hold: an arm pulled out at the second key stretches out frame by
+/// frame (the head's turn held all the way), an offset the same at both keys is held exactly, and the record tween writes the
+/// tweened offset into the held `_stykBox`, in its place among the parts and every other field kept.
+#[test]
+fn an_offset_tweens_while_a_turn_holds() {
+    let pose = |turn: f64, offset: [f64; 2]| boxes::PartPose { turn, offset, ..Default::default() };
+    let keys = |arm: [f64; 2]| {
+        let (mut first, mut second) = (Key::new(90.0), Key::new(90.0));
+        first.pose.parts.extend([(2, pose(45.0, [0.0; 2])), (6, pose(0.0, [0.0, -2.0]))]);
+        second.pose.parts.extend([(2, pose(-45.0, [0.0; 2])), (3, pose(0.0, arm)), (6, pose(0.0, [0.0, -2.0]))]);
+        [first, second]
+    };
+    let tree = model_document(STANDING, support::BLANK_PNG, &keys([8.0, 4.0]));
+    let prepared = styk_eval::prepare(load(&tree));
+    // The same keys with the arm never pulled: where it hangs in every frame.
+    let still = styk_eval::prepare(load(&model_document(STANDING, support::BLANK_PNG, &keys([0.0; 2]))));
+    for tick in 1..10 {
+        let t = tick as f64 / 10.0;
+        let frame = prepared.evaluate(tick as f64);
+        let shown = frame.objects[0].box_pose.as_deref().unwrap();
+        assert_eq!(shown.part(2).turn, 45.0, "tick {tick}: the head's turn holds");
+        let arm = shown.part(3).offset;
+        assert!((arm[0] - 8.0 * t).abs() < 1e-9 && (arm[1] - 4.0 * t).abs() < 1e-9, "tick {tick}: the arm is pulled {arm:?}");
+        assert_eq!(shown.part(6).offset, [0.0, -2.0], "tick {tick}: an offset both keys have is held as stored");
+        let (scene, reference) = (geometry::build(&prepared.doc, &frame), geometry::build(&still.doc, &still.evaluate(tick as f64)));
+        let d = [UNIT * arm[0], -UNIT * arm[1]];
+        assert!(moved_to(reference.objects[0].starts[2], d, scene.objects[0].starts[2], 1e-3), "tick {tick}: the arm is drawn where it is pulled to");
+        assert_eq!(placed(&prepared.doc, &scene.objects[0], 1).view, placed(&still.doc, &reference.objects[0], 1).view, "tick {tick}");
+    }
+    assert_eq!(prepared.evaluate(10.0).objects[0].box_pose.as_deref().unwrap().part(3).offset, [8.0, 4.0], "the second key as keyed");
+
+    // The record tween: the held pose with the tweened offset in its place, the rest as the earlier key stores it.
+    let records = styk_eval::records::Records::new(&tree, &prepared).unwrap();
+    let half = records.native_interval(0, 0.5).unwrap();
+    let record = half.get("objects").unwrap().item(0).unwrap();
+    assert_eq!(
+        styk_doc::json::to_string(record.get("_stykBox").unwrap()),
+        r#"{"facing":90,"parts":{"2":{"turn":45,"tilt":0},"3":{"offset":[4,2]},"6":{"turn":0,"tilt":0,"offset":[0,-2]}}}"#
+    );
+}
+
+/// What the interface reads follows a part's offset: the bounds reach the arm where it was pulled to, a click there picks it and a
+/// click where it hung picks nothing, and its handle is where its end was drawn.
+#[test]
+fn bounds_picking_and_handles_follow_an_offset() {
+    let texture = opaque_texture();
+    let (x, y) = (200.0, 300.0);
+    let mut key = Key::new(0.0);
+    // The right arm (to the viewer's left seen from the front) pulled ten texels further out.
+    key.pose.parts.insert(3, boxes::PartPose { offset: [-10.0, 0.0], ..Default::default() });
+    let prepared = styk_eval::prepare(load(&model_document(STANDING, &texture, &[key])));
+    let still = styk_eval::prepare(load(&model_document(STANDING, &texture, &[Key::new(0.0)])));
+    let frame = prepared.evaluate(0.0);
+    let bounds = drawlist::app_bounds(&geometry::build_only_measured(&prepared.doc, &frame, &[0]), &*prepared.doc)[0].unwrap();
+    assert!((bounds[0] - (x - 18.0 * UNIT - 3.0)).abs() <= 1.0, "the arm's outer side is 18 texels out: {bounds:?}");
+    let scene = geometry::build(&prepared.doc, &frame);
+    let handles = picking::handles(&scene, &frame, &HandleOptions { selected_uid: Some(1), ..Default::default() }).unwrap();
+    let pick = |point: [f64; 2]| picking::pick_segment(&scene, &frame, &handles.handles, point, &SegmentPickOptions { padding: 0.0, ..Default::default() }).unwrap().map(|hit| handles.handles[hit.handle].id);
+    assert_eq!(pick([x - 16.0 * UNIT, y - 18.0 * UNIT]), Some(3), "the arm where it was pulled to");
+    assert_eq!(pick([x - 6.0 * UNIT, y - 18.0 * UNIT]), None, "nothing where it hung");
+    assert_eq!(pick([x, y - 18.0 * UNIT]), Some(1), "the body stays");
+    let still_frame = still.evaluate(0.0);
+    let still_scene = geometry::build(&still.doc, &still_frame);
+    let still_handles = picking::handles(&still_scene, &still_frame, &HandleOptions { selected_uid: Some(1), ..Default::default() }).unwrap();
+    let handle = |handles: &picking::Handles, id: u32| handles.handles.iter().find(|h| h.id == id).unwrap().point;
+    for (id, d) in [(3, [-10.0 * UNIT, 0.0]), (4, [-10.0 * UNIT, 0.0]), (2, [0.0, 0.0])] {
+        assert!(moved_to(handle(&still_handles, id), d, handle(&handles, id), 1e-3), "segment {id}'s handle");
+    }
 }
 
 /// The handle of a part is along its stored angle at the length its bone is drawn, and at least `LEVER` of its full length: a bone
@@ -607,7 +768,7 @@ fn faces_that_meet_share_their_corners_exactly() {
     let mut key = Key::new(45.0);
     key.pose.steps = Some(16);
     // The head turned a step more and tilted: three faces, at fractional places.
-    key.pose.parts.insert(2, boxes::PartPose { turn: 22.5, tilt: 22.5 });
+    key.pose.parts.insert(2, boxes::PartPose { turn: 22.5, tilt: 22.5, ..Default::default() });
     key.root = [200.37, 300.61];
     key.scale = 1.13;
     key.swings = vec![(1, 0.3)];

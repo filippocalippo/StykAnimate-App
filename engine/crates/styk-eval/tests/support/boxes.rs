@@ -22,9 +22,9 @@ pub const DURATION: u32 = 10;
 /// A 1 × 1 transparent PNG, for tests that never decode the texture.
 pub const BLANK_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
-/// The pose of the box figure at the first key and at the second.
-pub const POSE_A: &str = r#"{"facing":0,"parts":{"2":{"turn":45},"6":{"tilt":-22.5}}}"#;
-pub const POSE_B: &str = r#"{"facing":90,"steps":16,"parts":{"2":{"turn":-45,"tilt":22.5},"3":{"tilt":45}}}"#;
+/// The pose of the box figure at the first key and at the second: the head moved the same way at both, so its offset holds.
+pub const POSE_A: &str = r#"{"facing":0,"parts":{"2":{"turn":45,"offset":[1.5,-2]},"6":{"tilt":-22.5}}}"#;
+pub const POSE_B: &str = r#"{"facing":90,"steps":16,"parts":{"2":{"turn":-45,"tilt":22.5,"offset":[1.5,-2]},"3":{"tilt":45}}}"#;
 
 /// The parts as a box model (`docs/engine/boxes.md`), the same shape the figure stores.
 pub const MODEL: &str = r#"{"version":1,"name":"Test character","texture":{"w":64,"h":64},"steps":8,"parts":[

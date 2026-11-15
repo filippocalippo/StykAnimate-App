@@ -31,6 +31,9 @@ pub const MAX_CUBES: usize = 1024;
 pub const MAX_TEXTURE: u32 = 1024;
 /// The largest distance from 0 of a coordinate or a size, in texels.
 pub const MAX_COORDINATE: f64 = 100_000.0;
+/// The farthest a pose moves a part from where it hangs, along either axis of the picture, in texels ([`PartPose::offset`]): three
+/// hundred times a player's height, far past any stage, and never so far that a damaged file throws a part out of reach.
+pub const MAX_OFFSET: f64 = 10_000.0;
 /// The view counts a full turn may have.
 pub const STEPS: [u32; 2] = [8, 16];
 
@@ -201,7 +204,7 @@ pub struct Ink {
 }
 
 /// A pose's `_stykBox`. Angles are degrees, as stored: facing, turns and tilts are rounded to a step when evaluated ([`step_index`])
-/// and held between keys; the roll is not rounded, and tweens.
+/// and held between keys; the roll is not rounded, and tweens, as the parts' offsets do.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pose {
     /// The whole figure's turn about the upright axis: at 0 its front faces the viewer, positive turns it to the viewer's right.
@@ -211,7 +214,7 @@ pub struct Pose {
     pub roll: f64,
     /// The pose's own view count, in place of the figure's.
     pub steps: Option<u32>,
-    /// Turn and tilt by segment id, in ascending order of id.
+    /// Turn, tilt and offset by segment id, in ascending order of id.
     pub parts: BTreeMap<u32, PartPose>,
 }
 
@@ -222,10 +225,15 @@ pub struct PartPose {
     pub turn: f64,
     /// The part's own: positive raises its front.
     pub tilt: f64,
+    /// How far the part is moved from where its pivot falls, `[x, y]` in texels of the model in the picture as the figure is drawn
+    /// upright and unmirrored (x to the viewer's right, y up), within [`MAX_OFFSET`]: drawn `k` scene units a texel, mirrored and
+    /// rolled with the figure ([`Picture::shift`]), carrying everything that hangs from the part. A move in the picture, not in
+    /// depth: which faces show, their order and every depth are the part's unmoved ones. Tweened between keys, as a position is.
+    pub offset: [f64; 2],
 }
 
 impl Pose {
-    /// The part's turn and tilt; zero for a part the pose does not name.
+    /// The part's turn, tilt and offset; zero for a part the pose does not name.
     pub fn part(&self, segment_id: u32) -> PartPose {
         self.parts.get(&segment_id).copied().unwrap_or_default()
     }
@@ -234,6 +242,74 @@ impl Pose {
     pub fn steps_in(&self, figure: &BoxFigure) -> u32 {
         self.steps.unwrap_or(figure.steps)
     }
+
+    /// Whether `other` shows every part in the same views as this pose: the same facing, roll and view count, and each part the same
+    /// turn and tilt (an absent entry is 0). A part's offset moves it without changing where it is seen from, so its rest direction,
+    /// and every swing, are the same either way.
+    pub fn same_views(&self, other: &Pose) -> bool {
+        let ids = self.parts.keys().chain(other.parts.keys());
+        self.facing == other.facing
+            && self.roll == other.roll
+            && self.steps == other.steps
+            && ids.into_iter().all(|&id| {
+                let (a, b) = (self.part(id), other.part(id));
+                a.turn == b.turn && a.tilt == b.tilt
+            })
+    }
+
+    /// Whether this pose differs from `held` in what tweens between keys: the roll, or a part's offset.
+    pub fn tweens_from(&self, held: &Pose) -> bool {
+        self.roll != held.roll || self.parts.keys().chain(held.parts.keys()).any(|&id| self.part(id).offset != held.part(id).offset)
+    }
+}
+
+/// Writes into `record`, a held key's stored `_stykBox` (every other field kept, read or not), what of `shown` tweens and differs from
+/// `held`, the pose that record holds: the roll, and each part's offset. What the record tween and the tween gesture write.
+pub fn write_tweened(record: &mut Obj, shown: &Pose, held: &Pose) {
+    if shown.roll != held.roll {
+        if shown.roll == 0.0 {
+            record.remove("roll");
+        } else {
+            record.set("roll", Value::Num(shown.roll));
+        }
+    }
+    let moved: Vec<(u32, [f64; 2])> = shown.parts.keys().chain(held.parts.keys()).filter(|&&id| shown.part(id).offset != held.part(id).offset).map(|&id| (id, shown.part(id).offset)).collect();
+    if moved.is_empty() {
+        return;
+    }
+    let mut parts = record.get("parts").and_then(Value::as_obj).cloned().unwrap_or_default();
+    for (id, offset) in moved {
+        let key = id.to_string();
+        let mut entry = parts.get(&key).and_then(Value::as_obj).cloned().unwrap_or_default();
+        store_offset(&mut entry, offset);
+        if entry.is_empty() {
+            parts.remove(&key);
+        } else {
+            parts.set(&key, Value::object(entry));
+        }
+    }
+    record.set("parts", Value::object(sorted_parts(parts)));
+}
+
+/// A part's offset in its pose entry as stored: `offset: [x, y]`, removed when there is none.
+pub fn store_offset(entry: &mut Obj, offset: [f64; 2]) {
+    if offset == [0.0, 0.0] {
+        entry.remove("offset");
+    } else {
+        entry.set("offset", Value::nums(&offset));
+    }
+}
+
+/// A pose's part entries in ascending order of segment id, as JavaScript orders such keys (an entry added to a stored record goes
+/// in its place).
+fn sorted_parts(parts: Obj) -> Obj {
+    let mut entries: Vec<(u32, String, Value)> = parts.iter().map(|(key, value)| (key.parse::<u32>().unwrap_or(u32::MAX), key.to_string(), value.clone())).collect();
+    entries.sort_by_key(|entry| entry.0);
+    let mut sorted = Obj::new();
+    for (_, key, value) in entries {
+        sorted.set(&key, value);
+    }
+    sorted
 }
 
 /// The view an angle of `degrees` shows with `steps` views a turn: the nearest step (a half rounds away from zero), counted
@@ -549,6 +625,22 @@ impl Picture {
     /// Where a point of the model is drawn.
     pub fn point(&self, p: [f64; 3]) -> [f64; 2] {
         self.place(self.view(p))
+    }
+
+    /// How far a move of `by` in the view's X and Y (texels) is drawn in the scene: `linear · by`. Of a figure's root picture
+    /// ([`Picture::root`]) it is a part's offset ([`PartPose::offset`]) as the scene draws it, scaled, mirrored and rolled with the
+    /// figure.
+    pub fn shift(&self, by: [f64; 2]) -> [f64; 2] {
+        let [[a, b], [d, e]] = self.linear;
+        [a * by[0] + b * by[1], d * by[0] + e * by[1]]
+    }
+
+    /// The move in the view's X and Y that [`Picture::shift`] draws as `scene` (scene units): what a pointer's move is as a part's
+    /// offset. `None` for a picture drawn at no size.
+    pub fn unshift(&self, scene: [f64; 2]) -> Option<[f64; 2]> {
+        let [[a, b], [d, e]] = self.linear;
+        let det = a * e - b * d;
+        (det != 0.0 && det.is_finite()).then(|| [(e * scene[0] - b * scene[1]) / det, (a * scene[1] - d * scene[0]) / det])
     }
 
     /// What the parts that hang from a figure's root are placed from: the model's origin (between the feet, on the ground) drawn
@@ -1228,7 +1320,7 @@ fn inked(rect: FaceRect, scale: [f64; 2], size: [u32; 2], alpha: &impl Fn(u32, u
     (y0..y1).any(|y| (x0..x1).any(|x| alpha(x, y) != 0))
 }
 
-/// Reads a pose's `_stykBox`. An absent facing, roll, part list, turn or tilt is 0.
+/// Reads a pose's `_stykBox`. An absent facing, roll, part list, turn, tilt or offset is 0.
 pub fn parse_pose(v: &Value) -> Result<Pose, String> {
     if !v.is_object() {
         return Err("a box pose is not a record".into());
@@ -1256,7 +1348,17 @@ pub fn parse_pose(v: &Value) -> Result<Pose, String> {
             if !entry.is_object() {
                 return Err(format!("the box pose of part {id} is not a record"));
             }
-            parts.insert(id, PartPose { turn: finite(optional(entry, "turn"), "turn")?, tilt: finite(optional(entry, "tilt"), "tilt")? });
+            let offset = match optional(entry, "offset") {
+                None => [0.0; 2],
+                Some(value) => {
+                    let numbers = value.numbers().filter(|n| n.len() == 2).ok_or_else(|| format!("the offset of part {id} is not two numbers"))?;
+                    if numbers.iter().any(|n| !n.is_finite() || n.abs() > MAX_OFFSET) {
+                        return Err(format!("the offset of part {id} is not within {MAX_OFFSET} texels"));
+                    }
+                    [numbers[0], numbers[1]]
+                }
+            };
+            parts.insert(id, PartPose { turn: finite(optional(entry, "turn"), "turn")?, tilt: finite(optional(entry, "tilt"), "tilt")?, offset });
         }
     }
     Ok(Pose { facing, roll, steps, parts })

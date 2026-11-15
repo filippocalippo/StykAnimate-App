@@ -47,11 +47,13 @@ cubes: [{origin, size, uv, mirror?, rotation?, pivot?, layer?}]}` in texels, Y u
 (the box layout) or one rectangle per face; `layer: 1` marks a skin's second layer; a `node` has no box and is a
 place to join to (a hand). The segment's primitive stays the image segment and names the figure's texture, so a
 build that does not know boxes still opens, saves and draws the document (wrongly, as one picture per part).
-In a pose, on the object: `_stykBox = {facing, roll?, steps?, parts: {"<segment id>": {turn?, tilt?}}}`, angles in
-degrees, keys ascending, an absent value 0. `roll` turns the whole figure in the picture plane about its origin,
-clockwise as the viewer sees it (a figure facing right, rolled −90, lies on its back). Values are stored as given;
-facing, turns and tilts are rounded to the step when evaluated, so changing the step count never invalidates a key,
-and the roll is not rounded. A build that does not know the roll keeps it.
+In a pose, on the object: `_stykBox = {facing, roll?, steps?, parts: {"<segment id>": {turn?, tilt?, offset?}}}`, angles
+in degrees, keys ascending, an absent value 0. `roll` turns the whole figure in the picture plane about its origin,
+clockwise as the viewer sees it (a figure facing right, rolled −90, lies on its back). `offset: [x, y]` moves a part as a
+whole from where it hangs, in texels of the model in the figure's own frame (x to the viewer's right and y up as the figure
+stands upright and unmirrored), at most 10,000 texels either way. Values are stored as given; facing, turns and tilts are
+rounded to the step when evaluated, so changing the step count never invalidates a key, and the roll and offsets are not
+rounded. A build that does not know the roll or an offset keeps it.
 
 **Evaluated.** A part carries everything that hangs from it: its orientation is its parent's orientation, then its
 own rest (stated relative to its parent, as the game's shapes state it), its turn and its tilt, and the figure's
@@ -61,10 +63,14 @@ angle sweeps around its body. The part is then swung in the picture plane by its
 rest direction (the direction its bone is drawn in with no swing).
 A part starts where its pivot falls under its parent's orientation, which is how a shoulder moves when the body
 turns; the parts that hang from the root are placed by the model's origin, between the feet, at the figure's root.
-The roll turns all of it, last, about that origin: every part, pivot, face and handle, and each part's rest direction
-with them, so a part at rest stays at rest and a figure lying down is its standing picture turned. Which faces show,
-their order and their depths are not changed by it. Facing, turns and tilts hold between keys; the roll tweens as any
-angle does (the shorter way round), so a fall or a spin is keyed like any other turn.
+A part's offset moves it from there as a whole, with everything that hangs from it (an arm pulled away from the
+shoulder, a head lifted, a leg dropped, a body shifted over its legs): a move in the picture, scaled, mirrored and
+rolled with the figure, never turned by a view, so its depth, its faces and its rest direction do not change and a part
+moved but not swung is still at rest. Offsets tween between keys as positions do.
+The roll turns all of it, last, about that origin: every part, pivot, face, offset and handle, and each part's rest
+direction with them, so a part at rest stays at rest and a figure lying down is its standing picture turned. Which faces
+show, their order and their depths are not changed by it. Facing, turns and tilts hold between keys; the roll tweens as
+any angle does (the shorter way round), so a fall or a spin is keyed like any other turn.
 A part's handle is along its joint angle, at least four tenths of its bone's length from its start, so a bone seen
 end-on can still be grabbed. Faces pointing away are left out; the rest are drawn back to front within the part;
 parts are ordered by the depth of their centres, then by the figure's own order, and a stacking a pose sets for a
@@ -92,14 +98,19 @@ same order; a stick figure holds anything as it always did.
 **Edited.** `insertBoxFigure` makes one from a box model and its picture (the picture handed over as bytes) on the
 active figure layer, as a library figure is inserted. `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are
 session commands, one history step each, part of an open gesture when there is one; a change of view keeps every
-part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. Rotating a whole box
+part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. `setBoxPart` also sets a
+part's offset; `moveBoxPart` moves a part by a pointer's move in scene units, through the figure's roll, mirror and scale,
+so a part dragged by its base follows the pointer exactly (a drag is one undo); `resetBoxPart` puts back a part's offset,
+its turn and tilt, its swing, or all of them, of one part or every part, in one step. A part's handle is still dragged to
+swing it, about its base wherever it was moved to. Rotating a whole box
 figure (Rotate figure, the inspector's Angle, the canvas transform, a range of frames) turns its roll and every stored
 angle together, so it turns as one piece; scaling scales it about its origin; Reset pose stands it up at rest in its
 views. A flip turns a box figure to face the other way, its skin unmirrored and its roll mirrored (lying on its back,
-flipped, it still lies on its back); flipped upside down it is that turned a half turn more. A held item keeps its swing
+flipped, it still lies on its back), each part taking its mirror image's offset mirrored; flipped upside down it is that
+turned a half turn more. Reset pose also takes the offsets away. A held item keeps its swing
 under what its hand gives it through all of these. `replaceBoxPicture` gives every instance a new skin and
 `replaceBoxModel` a new shape (classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface
-reads of a pose, its roll included. Every other
+reads of a pose, its roll, each part's offset and where each part's base and handle are on the stage included. Every other
 command works on a box figure as on any figure, except those that would change its joints (Build, Set Origin,
 Disconnect, copying a branch of it) and Combine, which refuse it with a message.
 
