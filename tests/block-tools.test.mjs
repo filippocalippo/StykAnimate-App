@@ -243,3 +243,43 @@ test('a block layer\'s carrier is never selected or listed as a figure', async (
   assert.equal(figureRow({figure_type_id: 9, image_assets: [{}], _styk: {blocks: {version: 1, world: 'world-1'}}}).kind, 'Blocks', 'and so does the interface\'s');
   assert.equal(nextBlockLayerName(editor), 'Blocks 2');
 });
+
+test('Animated Break and Place make an effect clip and its key at the playhead from a click, and a drag one for each cell it crosses', async () => {
+  const {pictureSummary} = await import('../src/blocks/block-layer-settings.mjs');
+  const {editor, tools, layer, errors} = await setup();
+  tools.setTool('place');
+  drag(tools, [at(1, 5), at(6, 5)]);
+  const blocks = editor.report._styk.blockPalette.length, summary = pictureSummary(tools).count;
+  // Break, Animated on: the stage header shows it with its length.
+  tools.setTool('break');
+  assert.deepEqual(tools.toolOptions().flat().map(item => item.id), ['blocks-animated', 'blocks-animated-length']);
+  assert.ok(tools.toolOptionChange({id: 'blocks-animated', value: true}) && tools.toolOptionChange({id: 'blocks-animated-length', value: 6}));
+  assert.equal(tools.optionsKey(), 'blocks:break:false:true', 'the options are made again when Animated changes');
+  editor.seek(2);
+  const depth = editor._undo.length;
+  drag(tools, [at(2, 5), at(3, 5), at(4, 5)]);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(errors, []);
+  assert.equal(editor._undo.length, depth + 1, 'one step');
+  const clips = editor.getVfxClips().filter(clip => clip.target.kind === 'layer' && clip.target.id === layer);
+  assert.deepEqual(clips.map(clip => [clip.effects[0].type, clip.start, clip.effects[0].params.x, clip.effects[0].params.y]), [['blockBreak', 2, 2, 5], ['blockBreak', 2, 3, 5], ['blockBreak', 2, 4, 5]]);
+  const keys = editor.report._styk.layerSheet.tracks[layer].keys.map(key => key.tick);
+  assert.ok(keys.includes(8), `a key where the cracks end: ${keys}`);
+  assert.equal(editor.report._styk.blockPalette.length, blocks + 1, 'the cracks joined the palette');
+  assert.equal(pictureSummary(tools).count, summary, 'and are not counted as a block');
+  editor.seek(8);
+  assert.deepEqual([2, 3, 4].map(x => cell(editor, layer, x, 5)), [0, 0, 0], 'the blocks are gone from the key on');
+  editor.undo();
+  assert.equal(editor.getVfxClips().length, 0, 'one undo takes the clips and the key away');
+  // Place with Animated on: the current block, at the playhead; a right-drag with Place still breaks at once.
+  tools.setTool('place');
+  tools.toolOptionChange({id: 'blocks-animated', value: true});
+  editor.seek(1);
+  drag(tools, [at(9, 4)]);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const placed = editor.getVfxClips().at(-1);
+  assert.deepEqual([placed.effects[0].type, placed.start, placed.effects[0].params.x], ['blockPlace', 1, 9]);
+  const before = editor.getVfxClips().length;
+  drag(tools, [at(1, 5)], {button: 2});
+  assert.equal(editor.getVfxClips().length, before, 'a right-drag makes no clip');
+});

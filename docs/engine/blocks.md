@@ -509,6 +509,9 @@ layer (`{kind: 'layer', id}`, `vfx::Target::Layer` by the number of its id) hold
   length` as an edit with Auto key on lands ([Where an edit lands](#where-an-edit-lands)), the placed block and the cracks added to
   the palette, all in one batch. The effects timeline's commands check a layer target (`layer-<n>`, a block layer, its lock) and
   count the limit of simultaneous effects per cell of a block layer rather than per layer.
+- **Measured**: a hundred one-cell Breaks at once on the `blocks-world` workload cost a prepared frame 0.3 to 0.4 ms more than
+  none, a third of what a Particles burst of as many records costs, and nothing measurable on the graphics card
+  ([BLOCKS.md](../BLOCKS.md#measured-against) has the numbers and how they were taken).
 - **Checked**: `styk-eval/tests/blocks.rs` (the moments, cracks, pieces, drop, collector, place, records, shade and tint, changes,
   a document without them), `styk-raster/tests/gpu_parity.rs` (a face's colour on both renderers), `styk-edit/tests/blocks_edit.rs`
   (the command, undo and redo, refusals, editing and copying a clip).

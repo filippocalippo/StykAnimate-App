@@ -3790,19 +3790,19 @@
   },
   "blocksWorld.anotherPack": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:72"
+      "src/blocks/block-layer-settings.mjs:74"
     ],
     "context": "else { const name = packs.get(source.pack) ?? interfaceText('blocksWorld.anotherPack'); from.set(name, (from.get(name) ?? 0) + 1); }"
   },
   "blocksWorld.blockCount": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:77"
+      "src/blocks/block-layer-settings.mjs:79"
     ],
     "context": "const params = {blocks: {messageKey: 'blocksWorld.blockCount', messageParams: {count}}, origin, missing: standIn};"
   },
   "blocksWorld.blockLayer": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:41",
+      "src/blocks/block-layer-settings.mjs:42",
       "src/inspector-view.mjs:131"
     ],
     "context": "{id: 'block-layer', title: interfaceText('blocksWorld.blockLayer'), titleKey: 'blocksWorld.blockLayer',"
@@ -3821,33 +3821,33 @@
   },
   "blocksWorld.blocks": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:22",
-      "src/blocks/block-layer-settings.mjs:31",
+      "src/blocks/block-layer-settings.mjs:23",
+      "src/blocks/block-layer-settings.mjs:32",
       "src/blocks/block-tools.mjs:143"
     ],
     "context": "export const toolNameKey = tool => TOOL_NAMES[tool] ?? 'blocksWorld.blocks';"
   },
   "blocksWorld.blocksFrom": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:78"
+      "src/blocks/block-layer-settings.mjs:80"
     ],
     "context": "const key = standIn ? 'blocksWorld.blocksFromMissing' : 'blocksWorld.blocksFrom';"
   },
   "blocksWorld.blocksFromMissing": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:78"
+      "src/blocks/block-layer-settings.mjs:80"
     ],
     "context": "const key = standIn ? 'blocksWorld.blocksFromMissing' : 'blocksWorld.blocksFrom';"
   },
   "blocksWorld.box": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:19"
+      "src/blocks/block-layer-settings.mjs:20"
     ],
     "context": "const TOOL_NAMES = Object.freeze({place: 'blocksWorld.place', break: 'blocksWorld.break', fill: 'blocksWorld.fill', box: 'blocksWorld.box',"
   },
   "blocksWorld.break": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:19"
+      "src/blocks/block-layer-settings.mjs:20"
     ],
     "context": "const TOOL_NAMES = Object.freeze({place: 'blocksWorld.place', break: 'blocksWorld.break', fill: 'blocksWorld.fill', box: 'blocksWorld.box',"
   },
@@ -3991,14 +3991,14 @@
   },
   "blocksWorld.cellSize": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:45",
-      "src/blocks/block-layer-settings.mjs:46"
+      "src/blocks/block-layer-settings.mjs:46",
+      "src/blocks/block-layer-settings.mjs:47"
     ],
     "context": "number(interfaceText('blocksWorld.cellSize'), 'draw:blockCell', pending.cell ?? blocks.cell, 'px',"
   },
   "blocksWorld.cellSizeTip": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:46"
+      "src/blocks/block-layer-settings.mjs:47"
     ],
     "context": "{min: 4, max: 128, precision: 0, labelKey: 'blocksWorld.cellSize', disabled: layer.locked, tip: interfaceText('blocksWorld.cellSizeTip'), tipKey: 'blocksWorld.c"
   },
@@ -4134,8 +4134,8 @@
   },
   "blocksWorld.darken": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:47",
-      "src/blocks/block-layer-settings.mjs:48"
+      "src/blocks/block-layer-settings.mjs:48",
+      "src/blocks/block-layer-settings.mjs:49"
     ],
     "context": "number(interfaceText('blocksWorld.darken'), 'draw:blockDarken', (pending.darken ?? shade.darken) * 100, '%',"
   },
@@ -4154,7 +4154,7 @@
   },
   "blocksWorld.fill": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:19"
+      "src/blocks/block-layer-settings.mjs:20"
     ],
     "context": "const TOOL_NAMES = Object.freeze({place: 'blocksWorld.place', break: 'blocksWorld.break', fill: 'blocksWorld.fill', box: 'blocksWorld.box',"
   },
@@ -4204,7 +4204,7 @@
   },
   "blocksWorld.madeByTheApp": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:76"
+      "src/blocks/block-layer-settings.mjs:78"
     ],
     "context": "const origin = from.size ? [...from.entries()].sort((a, b) => b[1] - a[1])[0][0] : plain ? {messageKey: 'blocksWorld.madeByTheApp'} : '';"
   },
@@ -4220,7 +4220,7 @@
   },
   "blocksWorld.noBlocksYet": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:75"
+      "src/blocks/block-layer-settings.mjs:77"
     ],
     "context": "if (!count) return {count, key: 'blocksWorld.noBlocksYet', params: {}, text: interfaceText('blocksWorld.noBlocksYet')};"
   },
@@ -4238,13 +4238,13 @@
   },
   "blocksWorld.nothingToRepack": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:144"
+      "src/blocks/block-layer-settings.mjs:152"
     ],
-    "context": "tools.say(records.length ? 'blocksWorld.repacked' : 'blocksWorld.nothingToRepack', {count: records.length});"
+    "context": "tools.say(blocks ? 'blocksWorld.repacked' : 'blocksWorld.nothingToRepack', {count: blocks});"
   },
   "blocksWorld.noTint": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:51"
+      "src/blocks/block-layer-settings.mjs:52"
     ],
     "context": "caption: tint ? tint.slice(1).toUpperCase() : interfaceText('blocksWorld.noTint'), data: {'draw-setting': 'blockTint'}, disabled: layer.locked},"
   },
@@ -4257,19 +4257,19 @@
   },
   "blocksWorld.pick": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:20"
+      "src/blocks/block-layer-settings.mjs:21"
     ],
     "context": "select: 'blocksWorld.select', pick: 'blocksWorld.pick', pan: 'studioShell.panCanvas'});"
   },
   "blocksWorld.pictures": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:54"
+      "src/blocks/block-layer-settings.mjs:55"
     ],
     "context": "{id: 'block-pictures', title: interfaceText('blocksWorld.pictures'), titleKey: 'blocksWorld.pictures',"
   },
   "blocksWorld.place": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:19"
+      "src/blocks/block-layer-settings.mjs:20"
     ],
     "context": "const TOOL_NAMES = Object.freeze({place: 'blocksWorld.place', break: 'blocksWorld.break', fill: 'blocksWorld.fill', box: 'blocksWorld.box',"
   },
@@ -4293,9 +4293,9 @@
   },
   "blocksWorld.repacked": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:144"
+      "src/blocks/block-layer-settings.mjs:152"
     ],
-    "context": "tools.say(records.length ? 'blocksWorld.repacked' : 'blocksWorld.nothingToRepack', {count: records.length});"
+    "context": "tools.say(blocks ? 'blocksWorld.repacked' : 'blocksWorld.nothingToRepack', {count: blocks});"
   },
   "blocksWorld.replaceSame": {
     "locations": [
@@ -4305,7 +4305,7 @@
   },
   "blocksWorld.resetShade": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:42"
+      "src/blocks/block-layer-settings.mjs:43"
     ],
     "context": "actions: [{icon: 'reset', label: interfaceText('blocksWorld.resetShade'), labelKey: 'blocksWorld.resetShade', data: {'draw-action': 'blocks-reset-shade'},"
   },
@@ -4318,7 +4318,7 @@
   },
   "blocksWorld.select": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:20"
+      "src/blocks/block-layer-settings.mjs:21"
     ],
     "context": "select: 'blocksWorld.select', pick: 'blocksWorld.pick', pan: 'studioShell.panCanvas'});"
   },
@@ -4337,9 +4337,9 @@
   },
   "blocksWorld.tint": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:49",
       "src/blocks/block-layer-settings.mjs:50",
-      "src/blocks/block-layer-settings.mjs:110"
+      "src/blocks/block-layer-settings.mjs:51",
+      "src/blocks/block-layer-settings.mjs:112"
     ],
     "context": "{kind: 'color', id: 'block-layer-tint', picker: 'paint', label: interfaceText('blocksWorld.tint'), labelKey: 'blocksWorld.tint',"
   },
@@ -4351,13 +4351,13 @@
   },
   "blocksWorld.useCurrentPack": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:55"
+      "src/blocks/block-layer-settings.mjs:56"
     ],
     "context": "actions: [{text: true, label: interfaceText('blocksWorld.useCurrentPack'), labelKey: 'blocksWorld.useCurrentPack', variant: 'ghost',"
   },
   "blocksWorld.useCurrentPackTip": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:56"
+      "src/blocks/block-layer-settings.mjs:57"
     ],
     "context": "tip: interfaceText('blocksWorld.useCurrentPackTip'), tipKey: 'blocksWorld.useCurrentPackTip', data: {'draw-action': 'blocks-use-current-pack'},"
   },
@@ -30171,7 +30171,7 @@
   },
   "studioShell.panCanvas": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:20",
+      "src/blocks/block-layer-settings.mjs:21",
       "src/studio-shell.mjs:5",
       "src/studio-shell.mjs:142"
     ],
