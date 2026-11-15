@@ -2,6 +2,8 @@
  * The turn dial of a box figure (docs/BLOCKS.md, "Box figures" › In the interface): a ring seen from above with a notch per
  * view (8, or 16 at 22.5°), the viewer at the bottom, so the notch at the bottom is the front and a figure turned to the
  * viewer's right has its mark on the right; the current view of the figure or of a part, drawn by the engine, in its middle.
+ * The dial knows only an index: what it is of a part is the view the part is seen in on the screen (box-turn.mjs `seenView`),
+ * so its mark and its picture agree with the stage.
  *
  * One element and one tab stop: a `role=slider` whose value is the view, with a value text a screen reader says well
  * ("Turned right, 45°"). A press on a notch chooses it, a drag around the ring turns through the notches, the arrow keys
@@ -12,15 +14,10 @@
 import {escapeHTML} from '../inspector-kit.mjs';
 import {t as interfaceText} from '../localization.mjs';
 import {messageAttributes} from '../localization-bindings.mjs';
-import {degreesText, signedDegrees, turnWordsKey} from './box-turn.mjs';
+import {degreesText, turnWordsKey, viewDegrees, viewIndex} from './box-turn.mjs';
 
-/** The view's index (0 at the front, counting toward the viewer's right) as degrees in (-180, 180]. */
-export const viewDegrees = (index, steps) => signedDegrees(index * 360 / steps);
-/** The index of `degrees` among `steps` views (the nearest, a half away from zero, as the engine rounds). */
-export function viewIndex(degrees, steps) {
-  const step = 360 / steps, n = Math.sign(degrees) * Math.round(Math.abs(degrees) / step);
-  return ((n % steps) + steps) % steps;
-}
+// The views' arithmetic lives with the rule of what a part is seen in (box-turn.mjs `seenView`); the dial's users take it from here too.
+export {viewDegrees, viewIndex};
 /** "Turned right, 45°": what the slider says of a view. */
 export const dialValueText = (index, steps) => {
   const degrees = viewDegrees(index, steps);

@@ -154,6 +154,39 @@ try {
   await page.keyboard.press('Home');
   check('the dial\'s keys step it (Home: the front)', await eventually(async () => (await pose()).parts.find(p => p.name === 'Head').view.turnDegrees === 0 && await dial.getAttribute('aria-valuenow') === '0'));
 
+  // ---- Turned sideways, a part shows the view it is seen in ----
+  // The figure faces right and its head is at rest: the head is seen from its right, and its dial and words say so (they once
+  // said front, the head's own turn). The test's skin has a colour per texel (red is 4 × its column): the head's right side is
+  // columns 0-7 of the skin's face row and its front 8-15, its hat's 32-39 and 40-47, so the middle of the dial's picture says
+  // which face it shows.
+  await page.evaluate(uid => {
+    const e = window.styk.editor;
+    e.select(uid, -1); e.setBoxFacing({facing: 90});
+    e.setBoxPart({segment: e.getBoxPose().parts.find(p => p.name === 'Head').segment, turn: 0, tilt: 0});
+    e.select(uid, e.figure.segments.findIndex(s => s.name === 'Head'));
+  }, player);
+  const poseWords = () => page.locator('#inspector .box-turn-view').innerText();
+  const dialFace = () => page.evaluate(() => {
+    const canvas = document.querySelector('#box-dial canvas');
+    if (!canvas?.width) return null;
+    const [r, , b, a] = canvas.getContext('2d').getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data;
+    if (a !== 255 || b !== 128) return null;
+    return r <= 28 || (r >= 128 && r <= 156) ? 'right' : (r >= 32 && r <= 60) || (r >= 160 && r <= 188) ? 'front' : 'other';
+  });
+  check('facing right, the head\'s dial and the Pose words say it is seen from its right', await eventually(async () =>
+    await dial.getAttribute('aria-valuetext') === 'Facing right, 90°' && await poseWords() === 'Facing right'));
+  check('and the dial\'s picture shows the head\'s right side', await eventually(async () => await dialFace() === 'right', 10000));
+  const beforeFront = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  const front = await dial.boundingBox();
+  await page.mouse.click(front.x + front.width / 2, front.y + front.height - 6);
+  const headNow = async () => (await pose()).parts.find(p => p.name === 'Head');
+  check('the front notch chosen, the head is seen from the front and the words say front', await eventually(async () =>
+    (await headNow()).seen.turnDegrees === 0 && await dial.getAttribute('aria-valuetext') === 'Front, 0°' && await poseWords() === 'Front'));
+  check('and the dial\'s picture shows the head\'s front', await eventually(async () => await dialFace() === 'front', 10000));
+  await page.keyboard.press('Control+z');
+  check('one undo turns the head back', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeFront));
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, -1); e.setBoxFacing({facing: 0}); }, player);
+
   // ---- A mob's look ----
   await page.evaluate(uid => window.styk.editor.select(uid, -1), beast);
   const looks = page.locator('[data-section="box-looks"]');
@@ -535,6 +568,22 @@ try {
     Math.hypot(hub.x - trunkOf(beforeSwing).base.x, hub.y - trunkOf(beforeSwing).base.y) < 1e-6
     && carried.every(part => part.moved > 1 && part.kept < 0.01 && part.offset.every(value => value === 0)), JSON.stringify(carried));
   await page.keyboard.press('Control+z');
+  // Seen from its side from the first moment, each of its parts says so in Properties: its head's dial and words read "Facing right",
+  // and the front chosen on that dial turns the head to show its front.
+  const seenParts = await page.evaluate(async uid => {
+    const {seenView} = await import('/src/blocks/box-turn.mjs'), pose = window.styk.editor.getBoxPose({object: uid});
+    return pose.parts.map(part => ({name: part.name, shown: seenView(pose, part.segment).turnDegrees, engine: part.seen.upright ? part.seen.turnDegrees : 90}));
+  }, animal.uid);
+  check('every part of the animal reads as seen from its right, as the engine sees it', seenParts.every(part => part.shown === 90 && part.engine === 90), JSON.stringify(seenParts));
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, e.figure.segments.findIndex(s => s.name === 'Head')); }, animal.uid);
+  check("its head's dial and the Pose words say it is seen from its right", await eventually(async () =>
+    await dial.getAttribute('aria-valuetext') === 'Facing right, 90°' && await poseWords() === 'Facing right'));
+  const animalDial = await dial.boundingBox(), beforeAnimalFront = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  await page.mouse.click(animalDial.x + animalDial.width / 2, animalDial.y + animalDial.height - 6);
+  check("the front chosen on it, the animal's head is seen from the front", await eventually(async () =>
+    byName(await animalPose(), 'Head').seen.turnDegrees === 0 && await poseWords() === 'Front'));
+  await page.keyboard.press('Control+z');
+  check('and one undo turns it back', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeAnimalFront));
 
   // ---- A skin dropped on the stage ----
   const count = (await figures()).length;

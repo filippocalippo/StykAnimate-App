@@ -5,7 +5,9 @@
  *   and a step either way; for a part everything about it in one place: **Tilt** in the Order stepper's grammar
  *   ("Tilt ↓ 0° ↑") beside its **Angle** (its swing, the joint's own field), its **Position** (how far it is moved from
  *   where it hangs, src/blocks/part-handles.mjs) with **Put back**, and **Reset part** in the title; the views a turn has
- *   (45° │ 22.5°) as a quiet choice. The figure's body (its trunk, box-turn.mjs `trunkOf`) turns the whole figure, as a drag on
+ *   (45° │ 22.5°) as a quiet choice. The dial and its words show the view the figure or the part is seen in (box-turn.mjs
+ *   `seenView`), and a view chosen there is the view it is then seen in; a part's Tilt is its own, with a note while a part
+ *   above it is tilted. The figure's body (its trunk, box-turn.mjs `trunkOf`) turns the whole figure, as a drag on
  *   it does, and the whole figure's Facing has the body's Tilt (its lean) under the dial.
  * - **Looks** (a mob): the choices the game art service lists for it (a baby, a coat, a profession, a colour), only those
  *   it has; each change is one history step that re-skins the figure.
@@ -20,9 +22,9 @@ import {t as interfaceText} from '../localization.mjs';
 import {escapeHTML, renderButton} from '../inspector-kit.mjs';
 import {findFigureType} from '../figure-types.mjs';
 import {gameArt} from './app-context.mjs';
-import {dialMarkup, installDials, paintDial, viewDegrees} from './box-dial.mjs';
+import {dialMarkup, installDials, paintDial} from './box-dial.mjs';
 import {boxPicture, forgetPictures, keptPicture, poseDocument} from './box-pictures.mjs';
-import {boxPose, createTurnTracker, degreesText, signedDegrees, stepOptions, turnTargetOf, turnWordsKey} from './box-turn.mjs';
+import {boxPose, createTurnTracker, degreesText, signedDegrees, stepOptions, turnSetting, turnTargetOf, turnWordsKey, viewText} from './box-turn.mjs';
 import {offsetFor, offsetOf, partMovesByBase, partOffsets, positionOf, resetPart, texelOf} from './part-handles.mjs';
 
 /** The size of the inspector's dial in CSS pixels (its picture is the middle of it). */
@@ -94,6 +96,27 @@ function turnSide(view, {stepLeft, stepRight}) {
     + `<div class="box-turn-steps">${renderButton(stepLeft, {t: interfaceText}, {size: 'sm'})}${renderButton(stepRight, {t: interfaceText}, {size: 'sm'})}</div></div>`;
 }
 
+/**
+ * The nearest part above `part` in `pose` that is tilted, or null. A part's Tilt is its own, in its parent's frame: what a tilt
+ * above it adds cannot be added to the number once a turn lies between (tilts about different axes do not add), so Pose says
+ * whose tilt it rides on instead.
+ */
+function tiltedAbove(pose, part) {
+  const bySegment = new Map(pose.parts.map(entry => [entry.segment, entry]));
+  for (let entry = bySegment.get(part.parent), left = pose.parts.length; entry && left > 0; entry = bySegment.get(entry.parent), left--) {
+    if (entry.view?.tilt) return entry;
+  }
+  return null;
+}
+
+/** "Head's tilt adds to Body's (tilted up · 45°)", under a part's Tilt while a part above it is tilted; null otherwise. */
+function tiltNote(pose, part) {
+  const above = part && tiltedAbove(pose, part);
+  if (!above) return null;
+  const params = {part: part.name, above: above.name, view: viewText(above.view, {tilt: true})};
+  return {kind: 'meta', text: interfaceText('blocksCharacters.tiltAddsTo', params), textKey: 'blocksCharacters.tiltAddsTo', textParams: params};
+}
+
 /** A pose's picture key: what the dial's middle shows (the figure or one part, in this pose). */
 function pictureKey(definition, object, segment) {
   return JSON.stringify([definition.figure_type_id, definition.image_assets?.[0]?.data_url?.length ?? 0, segment ?? 'all', object._stykBox ?? null,
@@ -113,6 +136,7 @@ export function boxSections(editor, {joint = false, number = null} = {}) {
   if (!pose) return [];
   const object = editor.object, segment = joint ? editor.figure?.segments?.[editor.selectedJoint]?.segment_id : null;
   const target = turnTargetOf(editor, pose, segment);
+  // The dial and the words show the view the figure or the part is seen in (box-turn.mjs `seenView`), as the stage shows it.
   const steps = pose.steps, index = target.view.turn % steps;
   const stepButton = direction => ({action: direction < 0 ? 'box-turn-left' : 'box-turn-right', icon: direction < 0 ? 'chevron-left' : 'chevron-right', tabindex: -1,
     label: interfaceText(direction < 0 ? 'blocksCharacters.turnLeft' : 'blocksCharacters.turnRight'), labelKey: direction < 0 ? 'blocksCharacters.turnLeft' : 'blocksCharacters.turnRight'});
@@ -136,7 +160,7 @@ export function boxSections(editor, {joint = false, number = null} = {}) {
   return [{id: 'box-turn', title: interfaceText('blocksCharacters.pose'), titleKey: 'blocksCharacters.pose',
     actions: partOffsets(editor) ? [{action: 'box-part-reset', icon: 'reset', label: interfaceText('blocksCharacters.part.reset'), labelKey: 'blocksCharacters.part.reset',
       tip: interfaceText('blocksCharacters.part.resetTip', {name: target.part.name}), tipKey: 'blocksCharacters.part.resetTip', tipParams: {name: target.part.name}}] : [],
-    rows: [control, {kind: 'grid', rows: [tilt, number && partAngle(editor, number)].filter(Boolean)}, ...partPosition(editor, definition, pose, target.part, number), {...views, inline: false}]}];
+    rows: [control, {kind: 'grid', rows: [tilt, number && partAngle(editor, number)].filter(Boolean)}, ...[tiltNote(pose, target.tiltPart)].filter(Boolean), ...partPosition(editor, definition, pose, target.part, number), {...views, inline: false}]}];
 }
 
 /** A part's Angle: its swing, the joint's own field (`joint_angle`, which the inspector writes as any joint's angle). */
@@ -242,16 +266,18 @@ export function installBoxSections(app) {
       if (bitmap && element.isConnected && element.dataset.picture === key) paintDial(element, {picture: bitmap});
     });
   }
-  const stepTo = (element, index) => {
-    const steps = Number(element.dataset.steps) || 8, degrees = viewDegrees(index, steps);
-    if (element.dataset.turns === 'facing') editor.setBoxFacing({facing: degrees});
-    else editor.setBoxPart({segment: Number(element.dataset.segment), turn: degrees});
+  // A view chosen on the dial is the view it is then seen in: a part's stored turn is that view less what its parent shows.
+  const stepTo = index => {
+    const t = target();
+    if (!t) return;
+    if (t.whole) editor.setBoxFacing(turnSetting(t, index));
+    else editor.setBoxPart(turnSetting(t, index));
   };
   installDials(root, {guard, paint,
     onBegin: () => { app.pause(); app.finishEdit(); dialGesture = editor.beginDrag('Turn'); },
     onStep: (element, index, {gesture}) => run(() => {
       if (!gesture) { app.pause(); app.finishEdit(); }
-      stepTo(element, index);
+      stepTo(index);
     }),
     onEnd: (element, commit) => run(() => { if (dialGesture && editor.dragging) commit ? editor.commitDrag() : editor.cancelDrag(); dialGesture = false; }),
   });

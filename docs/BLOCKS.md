@@ -198,6 +198,20 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   (`box-turn-cue.mjs`), and it goes when D is released. The message slot names it, its view and which way to drag ("Head
   · front · 0° · drag sideways to turn, up to tilt"; over the body "… up to lean"), and while a turn is under way what
   turns and its view ("Head · turned right · 45°").
+- *The view a part is seen in.* Everything that names or sets a part's turn (the dial, the words beside it, the message
+  slot) uses the view the part is seen in on the screen, not the turn it stores relative to the part it hangs from
+  (`seenView`, src/blocks/box-turn.mjs): the figure's facing plus the turns of every part from the root down to it, in
+  whole views of the pose. A head left at rest on a character facing right reads "Facing right"; choosing the front on
+  its dial stores the turn that shows its front (the chosen view less what its parent shows, `turnFor`), one history
+  step. Down a chain with no rest or tilt in it this is exactly where the engine sees the part from (`getBoxPose`'s
+  `seen`); below a part that leans it is still the facing plus the turns, which is where the part faces. A step (Q, E,
+  the turn buttons, a D-drag) turns a view either way from there. A figure drawn mirrored (its mirror flag) reads every
+  view the other way round, as its picture shows it, and steps follow the screen; a flipped one needs nothing, its facing
+  and turns being negated. A roll turns the picture, not the view: lying down, a head is still seen from its right. The
+  whole figure (its Facing, its body) shows and sets its facing. A part's **Tilt** is its own, in its parent's frame:
+  tilts about axes a turn lies between do not add up, so a number summed down the chain would be wrong as soon as the
+  head turns on a leaning body. While a part above it is tilted, Pose says whose tilt it rides on ("Head's tilt adds to
+  Body's (tilted up · 45°)").
 - *Finding out.* The first three times a person clicks or adds a block character (once a session; the editor setting
   `blocksPosingHints` counts them), the message slot's quiet hint says how it turns: "Q and E turn what you selected, Shift
   tilts it, or hold D and drag on the character". The shortcut editor lists Turning, and the dial's tooltip and steps name
@@ -226,8 +240,8 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   all of its pose back at rest, the trunk's too. An engine without part offsets shows none of these.
 - *Properties.* A box figure leads with **Facing**, a selected part (its body too) with **Pose**: a dial (one canvas painted in place, a
   `role=slider` and one tab stop whose value a screen reader says, "Turned right, 45°") with a notch per view, seen from
-  above with the viewer at the bottom, and the figure or the part in its current view drawn in its middle by the engine's
-  preview worker; a press on a notch or a drag around it turns it (a drag is one history step), the arrow keys step it,
+  above with the viewer at the bottom, and the figure or the part as it is seen in the figure now (its facing, every turn
+  above it and the roll) drawn in its middle by the engine's preview worker, so its mark and its picture show the same view; a press on a notch or a drag around it turns it (a drag is one history step), the arrow keys step it,
   Home goes to the front; beside it the view's words and a step either way; **Tilt** for a part in the Order stepper's
   grammar ("Tilt ↓ 0 ↑", its label dragged sideways a view every 24 px) beside its **Angle** (the joint's own field), and
   under Facing the same Tilt of the body (its lean);
