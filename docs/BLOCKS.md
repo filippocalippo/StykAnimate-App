@@ -3,8 +3,8 @@
 Blocks lets a person animate block characters, mobs, items and tile worlds as flat pictures, in the look of
 cut-out block animation: every part of a character is a box whose faces are pictures, shown in one of a fixed
 number of turned views, and a world is a grid of flat tiles. This page is the contract for the whole feature.
-It is being built on the `minecraft` branch; a section marked **Planned** describes what is agreed and not yet
-in the code, and loses the mark in the change that builds it. The engine's side is detailed in
+It is built on the `minecraft` branch; the one section still marked **Planned** (breaking, placing and drops)
+describes what is agreed and not yet in the code, and loses the mark in the change that builds it. The engine's side is detailed in
 [engine/boxes.md](engine/boxes.md) (box parts) and [engine/blocks.md](engine/blocks.md) (block layers), the game
 art in [GAME-ART.md](GAME-ART.md); each is written by the change that builds its subject.
 
@@ -342,7 +342,7 @@ Break and Place are effects whose clips lie under their block layer. Break draws
 length, then the block's own picture in pieces, and can leave a drop that a chosen figure collects; the block
 itself leaves at the key the clip ends on, made in the same history step.
 
-## Game art (Planned)
+## Game art
 
 Described in [GAME-ART.md](GAME-ART.md). Built: reading a game archive or a resource pack into a catalogue of
 pictures, the store outside any project (desktop and browser), the sources (the installed game, the downloads, a
@@ -351,9 +351,9 @@ game in one connection, characters (a box model and one picture) made by the ser
 a player's skin, with `source` `{pack, key, look, sha256}` or `{kind: 'own-skin', sha256}`
 ([GAME-ART.md](GAME-ART.md#characters)), items, blocks held as items and interface pictures made as figures the same
 way, with `source` `{pack, key, sha256}` ([GAME-ART.md](GAME-ART.md#items-and-interface-pictures-as-figures)), and the interface that connects, lists and manages them
-([In the Library](#in-the-library)). The rest of this section is planned: placing a
-character, a mob, an item or a block copies the pictures it uses into the project and records `source = {pack,
-key, sha256}` so a person can change pack later.
+([In the Library](#in-the-library)). Placing a character, a mob, an item or a block copies the pictures it uses
+into the project and records its `source`, so the project opens anywhere and a person can change pack later
+(**Use current pack**).
 
 ## In the Library
 
