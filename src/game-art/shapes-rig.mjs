@@ -34,7 +34,7 @@ const DECORATION = /^(?:nose|snout|muzzle|beak|comb|wattle|crest|horns?|eyes?|br
 const LEG = /(?:legs?|foot|feet|thigh|shin|paws?)$/;
 /** A part named so moves by itself whatever else its name says (a lower beak opens). */
 const JAW = /^(?:jaw|lower)$/;
-const BODY = /^(?:body|torso|trunk)$/;
+const BODY = /^(?:body|torso|trunk|belly)$/;
 const HEAD = /^head$/;
 /** Tolerances, in texels: a point on a box, a leg's top below the trunk's lower end, two ends that are one handle. */
 const ON = 1e-3, BELOW = 1, SAME_END = 0.5;
@@ -158,14 +158,16 @@ export function rigParts(parts, {warn = () => {}} = {}) {
   const kids = part => solids.filter(other => up.get(other) === part);
 
   // One trunk: of the parts that hang from nothing, a body (unless it is a sliver beside something much larger, a blaze's
-  // rods beside its head; one called just that before an "upper body"), else the heaviest.
+  // rods beside its head; one called just that before an "upper body"), else the heaviest that is not a head (a baby's head
+  // outweighs its body), else the heaviest.
   const roots = solids.filter(part => !up.get(part));
   const pool = roots.filter(part => !named(part, DECORATION)).length ? roots.filter(part => !named(part, DECORATION)) : roots.length ? roots : solids;
   const heaviest = Math.max(...pool.map(weightOf));
   const bodyLike = pool.filter(part => named(part, BODY) && weightOf(part) >= heaviest / 4);
   const plain = bodyLike.filter(part => wordsOf(part.name).every(word => BODY.test(word)));
   const bodies = plain.length ? plain : bodyLike;
-  const trunk = (bodies.length ? bodies : pool).reduce((best, part) => weightOf(part) > weightOf(best) + 1e-9 ? part : best);
+  const headless = pool.filter(part => !named(part, HEAD) && weightOf(part) >= heaviest / 4);
+  const trunk = (bodies.length ? bodies : headless.length ? headless : pool).reduce((best, part) => weightOf(part) > weightOf(best) + 1e-9 ? part : best);
 
   // Decoration becomes boxes of the part it sits on: named so, or wholly inside the part it hangs from, carrying nothing but
   // decoration and no place to join.
@@ -210,7 +212,7 @@ export function rigParts(parts, {warn = () => {}} = {}) {
     const standing = legLike.filter(part => boundsOf(corners.get(part)).hi[1] <= bottom + BELOW);
     if (standing.length && (!hips || bottom < hips.bottom - 1e-9)) { hips = {box: own, bottom}; legs = standing; }
   }
-  const stance = legs.length ? 'upright' : 'long';
+  let stance = legs.length ? 'upright' : 'long';
 
   // A part hangs from what it is attached to: its own parent when that stays; legs of an upright figure from the root, so it
   // bends at the waist; a loose part (one the game hangs from nothing) from a part already in the figure, nearest the trunk
@@ -243,17 +245,26 @@ export function rigParts(parts, {warn = () => {}} = {}) {
     parentOf.set(part, holder);
   }
   for (const node of nodes) parentOf.set(node, up.get(node) ? hostFor(up.get(node)) : trunk);
+  // A trunk that carries nothing does not bend at a waist: its legs hang from it (it is then the one part that carries others).
+  if (legs.length && ![...parentOf.values()].includes(trunk)) {
+    for (const leg of legs) parentOf.set(leg, trunk);
+    legs = []; hips = null; stance = 'long';
+  }
 
   // Parents before children: the trunk and what hangs from it, then the legs, each in the order the shape gives its parts.
-  const order = [], childrenOf = new Map();
-  for (const part of [...kept, ...nodes].sort((a, b) => parts.indexOf(a) - parts.indexOf(b))) {
-    const parent = parentOf.get(part);
-    if (!childrenOf.has(parent)) childrenOf.set(parent, []);
-    childrenOf.get(parent).push(part);
-  }
-  const visit = part => { order.push(part); for (const child of childrenOf.get(part) ?? []) visit(child); };
-  visit(trunk);
-  for (const root of childrenOf.get(null) ?? []) if (root !== trunk) visit(root);
+  const ordered = () => {
+    const out = [], childrenOf = new Map();
+    for (const part of [...kept, ...nodes].sort((a, b) => parts.indexOf(a) - parts.indexOf(b))) {
+      const parent = parentOf.get(part);
+      if (!childrenOf.has(parent)) childrenOf.set(parent, []);
+      childrenOf.get(parent).push(part);
+    }
+    const visit = part => { out.push(part); for (const child of childrenOf.get(part) ?? []) visit(child); };
+    visit(trunk);
+    for (const root of childrenOf.get(null) ?? []) if (root !== trunk) visit(root);
+    return out;
+  };
+  let order = ordered();
 
   // Joints. The trunk: the middle of its lower face when upright, of its box when long. Any other part meets its parent at
   // its face nearest the parent's box: it turns about the game's pivot, brought onto its box, when that lies within a quarter
@@ -276,6 +287,19 @@ export function rigParts(parts, {warn = () => {}} = {}) {
     const fromFace = Math.abs(local(own, onBox)[meets.axis] - meets.side * own.half[meets.axis]);
     pivot.set(part, distance(game, onBox) <= quarter && fromFace <= quarter ? onBox : meets.at);
   }
+  // No other part turns at the origin: a leg whose joint falls on the hips (a bat's feet, centred under its body) is no leg to
+  // bend over, and the figure is long: its origin the middle of its body, everything hanging from it.
+  if (legs.some(leg => distance(pivot.get(leg), pivot.get(trunk)) < 1e-6)) {
+    for (const leg of legs) parentOf.set(leg, trunk);
+    legs = []; hips = null; stance = 'long'; pivot.set(trunk, trunkBox.centre); order = ordered();
+  }
+  // Any other part whose joint fell on the origin (a middle slice of a cube the trunk sits in) turns at the nearest middle of its
+  // own faces that is not there.
+  for (const part of order) {
+    if (part === trunk || !solid(part) || distance(pivot.get(part), pivot.get(trunk)) >= 1e-6) continue;
+    const faces = facesOf(box.get(part)).filter(face => distance(face.at, pivot.get(trunk)) >= 1e-6);
+    if (faces.length) pivot.set(part, faces.reduce((a, b) => distance(b.at, pivot.get(trunk)) < distance(a.at, pivot.get(trunk)) - 1e-9 ? b : a).at);
+  }
 
   // Ends. The trunk: the middle of its upper face when upright. When long, of the face its head is on: its front or back when
   // it is clearly longer front to back than it is tall (the side its head is on, the front without a head), else the face
@@ -292,7 +316,12 @@ export function rigParts(parts, {warn = () => {}} = {}) {
       trunkEnd = trunkFaces.find(face => face.axis === axis && face.side === (offset[axis] < 0 ? -1 : 1));
     }
   }
-  end.set(trunk, trunkEnd.at); taken.push(trunkEnd.at);
+  // On a box of the trunk (the middle of its boxes' face may fall between them), at least a texel from its pivot (else at its
+  // farthest face, as a flat base's).
+  const onTrunk = point => boxes.get(trunk).map(each => clampTo(each, point)).reduce((a, b) => distance(b, point) < distance(a, point) - 1e-9 ? b : a);
+  let trunkGrab = onTrunk(trunkEnd.at);
+  if (distance(trunkGrab, pivot.get(trunk)) < 1 - 1e-9) trunkGrab = onTrunk(trunkFaces.reduce((a, b) => distance(b.at, pivot.get(trunk)) > distance(a.at, pivot.get(trunk)) + 1e-9 ? b : a).at);
+  end.set(trunk, trunkGrab); taken.push(trunkGrab);
   for (const part of order) {
     if (part === trunk) continue;
     const grab = solid(part) ? endOf(box.get(part), pivot.get(part), taken) : pivot.get(part);
