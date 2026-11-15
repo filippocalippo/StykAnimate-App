@@ -60,7 +60,7 @@ try {
   // New block layer from Draw's + corner list: selected, its row selected, the rail's block tools, the palette in Properties.
   await page.locator('.rail-slot .rail-tick').first().click();
   await page.getByRole('menuitem', {name: 'New block layer'}).click();
-  await page.waitForFunction(() => styk.drawing.blocks.active && document.querySelector('.blocks-palette canvas'));
+  await page.waitForFunction(() => styk.drawing.blocks.active && styk.drawing.blocks.current && document.querySelector('.blocks-palette canvas'));
   const layer = await layerInfo();
   check('New block layer makes a block layer and selects it', Boolean(layer));
   check('its timeline row is the selected one', await page.evaluate(id => styk.timeline.selectedTrackId === id, layer.id));

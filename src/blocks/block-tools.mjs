@@ -83,7 +83,7 @@ export class BlockTools {
       activate: entry => this.chooseFromLibrary(entry),
       menu: entry => [{label: interfaceText('blocksWorld.paintWith'), labelKey: 'blocksWorld.paintWith', icon: 'block', run: () => this.chooseFromLibrary(entry)}],
     });
-    this.loadSet();
+    // The blocks on offer are read when a block layer is first used (the game-art service loads only when it is needed).
   }
 
   // ---------------------------------------------------------------------------
@@ -105,6 +105,7 @@ export class BlockTools {
    * a drawing layer the painting tool it had. Answers the rail's set: 'blocks' or 'draw'.
    */
   railMode() {
+    if (this.active) this.ensureSet();
     const active = this.active, tool = this.state.tool;
     if (active && !toolOf(tool) && tool !== 'hand') { this.drawTool = tool; this.state.tool = `blocks-${this.lastTool}`; this.sync(); }
     if (!active && toolOf(tool)) { this.finish(); this.state.tool = this.drawTool ?? 'drawing-brush'; }
@@ -144,11 +145,19 @@ export class BlockTools {
   // The blocks on offer and the current one
 
   /** Reads the blocks on offer (again after game art changed). */
+  /** The blocks on offer, read the first time they are needed. */
+  ensureSet() { return this.loading ?? this.loadSet(); }
+  /** After a change to the game art: one read of the blocks once the change has settled and no connection is running. */
+  reloadSoon(service) {
+    clearTimeout(this.reloadTimer);
+    this.reloadTimer = setTimeout(() => { if (service.busy) this.reloadSoon(service); else this.loadSet(); }, 400);
+  }
   loadSet() {
     const reading = (async () => {
       let service = null;
       try { service = await gameArt(); } catch { service = null; }
-      if (service && !this.watching) { this.watching = service.on?.('changed', () => this.loadSet()); }
+      // Game art connected, removed or reordered: read again once the store is quiet (never during a connection's progress).
+      if (service && !this.watching) this.watching = service.on?.('changed', () => this.reloadSoon(service));
       const set = await loadBlocks(service);
       if (this.loading !== reading) return;
       this.set = set;
@@ -166,6 +175,7 @@ export class BlockTools {
   /** Offers `blocks` (block-catalogue.mjs's shape) instead of what game art gives: a page that measures or tests the palette. */
   useBlocks(blocks) {
     this.set = makeSet(blocks, {source: 'plain'});
+    this.loading = Promise.resolve(this.set);   // a read already under way does not replace these
     this.chip.update(); this.hotbar.update(); this.palette?.setSet(this.set); this.onUI();
   }
 
@@ -269,7 +279,7 @@ export class BlockTools {
     if (!this.active) {
       await openBlockLayer({editor: this.editor, app});
     }
-    if (!this.set) await this.loading;
+    if (!this.set) await this.ensureSet();
     const block = this.set?.byId.get(entry.key) ?? null;
     if (!block) { this.onStatus?.(interfaceText('blocksWorld.blockNotOnOffer', {name: entry.name}), 'blocksWorld.blockNotOnOffer', {name: entry.name}); return; }
     if (!PAINTING.has(this.tool)) this.setTool('place');
@@ -639,6 +649,7 @@ export class BlockTools {
   inspectorDescriptor(kit) { return blockInspector(this, kit); }
   /** The palette's element, made on first use (block-palette.mjs), mounted in its owned host after each render. */
   async mountPalette(root) {
+    this.ensureSet();
     const host = root?.querySelector?.('[data-inspector-owned="blocks-palette"]');
     if (!host) return;
     if (!this.palette) {
@@ -658,6 +669,6 @@ export class BlockTools {
   toolNameKey() { return toolNameKey(this.tool); }
   propertySet(key, value, options) { return blockLayerChange(this, key, value, options); }
 
-  destroy() { this.cancel(); this.events.abort(); this.unregister?.(); this.watching?.(); this.palette?.destroy(); }
+  destroy() { clearTimeout(this.reloadTimer); this.cancel(); this.events.abort(); this.unregister?.(); this.watching?.(); this.palette?.destroy(); }
 }
 

@@ -35,7 +35,7 @@ async function setup({autoKey = false} = {}) {
   const drawing = {active: true, point: event => ({x: event.x, y: event.y}), onView() {}};
   const tools = new BlockTools({drawing, editor, state, overlay, viewport: {focus() {}, clientWidth: 800, clientHeight: 600},
     onRender() {}, onOverlayRender() {}, onUI() {}, onError: error => errors.push(error), onStatus: (text, key) => said.push(key), beforeEdit() {}});
-  await tools.loading;
+  await tools.ensureSet();
   const depth = editor._undo.length;
   const layer = createBlockLayer(editor, {tools});
   assert.equal(editor._undo.length, depth + 1, 'the layer and its first block are one step');

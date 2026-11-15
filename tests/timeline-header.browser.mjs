@@ -112,7 +112,7 @@ try {
   check('Show all ends the focus and leaves', await page.evaluate(() => !styk.timeline.focusedLayerIds && styk.timeline.focusLayersButton.hidden));
   await page.getByRole('button', {name: 'More layer types', exact: true}).click();
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.ui-menu [role^="menuitem"]')].map(item => item.querySelector('span')?.textContent.trim())),
-    ['New layer', 'New drawing layer', 'New folder', 'Group selected layers in folder'], 'New layer ▾ lists everything the layer list can add');
+    ['New layer', 'New drawing layer', 'New block layer', 'New folder', 'Group selected layers in folder'], 'New layer ▾ lists everything the layer list can add');
   await page.getByRole('menuitem', {name: 'New drawing layer'}).click();
   await page.locator('.sheet-layer-rename').waitFor();
   await page.keyboard.press('Escape'); await settle();

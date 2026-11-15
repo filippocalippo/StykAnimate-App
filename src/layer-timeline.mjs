@@ -22,7 +22,7 @@ import {attachTimelineHotkeys} from './timeline-hotkeys.mjs';
 import {pasteSheetClipboard} from './shared-clipboard.mjs';
 import {sheetKeyAt} from './layer-sheet.mjs';
 import {drawingMetadata} from './drawing-model.mjs';
-import {createBlockLayer, openDraw} from './blocks/block-layers.mjs';
+import {newBlockLayer} from './blocks/block-layers.mjs';
 import {icon} from './icons.mjs';
 import {showTimelineMenu, timelineLayerMenuGroups} from './timeline-menu.mjs';
 import {AudioTimeline} from './audio-timeline.mjs';
@@ -734,7 +734,7 @@ export class Timeline{
   _clipboard(action,operation){return this._run(()=>this.sharedClipboard?this.sharedClipboard[action]('sheet',operation):operation());}
   selectAll(){this.selectedLayers=new Set(this.tracks.filter(t=>this.editor.getLayer(t.id)).map(t=>t.id));this.start=0;this.end=this.editor.totalTicks-1;this.update();}
   /** New layer (or a drawing layer): its row opens its name for typing once it is painted. */
-  newLayer(kind='layer'){if(kind==='blocks')return this._run(()=>{const layer=createBlockLayer(this.editor);this._selectLayer(layer.id);openDraw(globalThis.window?.styk);return layer;});return this._run(()=>{const layer=kind==='drawing'?this.editor.createDrawingLayer():this.editor.createLayer(),focus=this.editor.getLayerFocus();this.setLayerFilter('',focus?.ids??null,{lock:Boolean(focus?.lock)});this._selectLayer(layer.id);this.renameRow(layer.id);return layer;});}
+  newLayer(kind='layer'){if(kind==='blocks')return this._run(()=>newBlockLayer({editor:this.editor}));return this._run(()=>{const layer=kind==='drawing'?this.editor.createDrawingLayer():this.editor.createLayer(),focus=this.editor.getLayerFocus();this.setLayerFilter('',focus?.ids??null,{lock:Boolean(focus?.lock)});this._selectLayer(layer.id);this.renameRow(layer.id);return layer;});}
   /** Find layers: the field takes the title's place and the focus. */
   openLayerSearch(){this.searchField.hidden=false;this.labelTitle.hidden=true;this.layerSearch.focus();this.layerSearch.select();this._syncOrganization();}
   deleteLayer(){return this._run(()=>this.onDeleteLayer?this.onDeleteLayer(this.selectedTrackId):this.editor.deleteLayerAsync(this.selectedTrackId));}

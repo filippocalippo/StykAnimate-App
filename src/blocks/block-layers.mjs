@@ -58,6 +58,8 @@ export async function openDraw(app) {
 
 /** New block layer, wherever it is offered: made, selected, and Draw opened on it. */
 export async function newBlockLayer({editor, app = globalThis.window?.styk} = {}) {
+  // The blocks on offer first, so the current block joins the palette in the step that makes the layer.
+  await app?.drawing?.blocks?.ensureSet?.().catch(() => {});
   const layer = createBlockLayer(editor, {tools: app?.drawing?.blocks});
   await openDraw(app);
   return layer;

@@ -3262,7 +3262,7 @@
   },
   "blocksWorld.blockNotOnOffer": {
     "locations": [
-      "src/blocks/block-tools.mjs:274"
+      "src/blocks/block-tools.mjs:284"
     ],
     "context": "if (!block) { this.onStatus?.(interfaceText('blocksWorld.blockNotOnOffer', {name: entry.name}), 'blocksWorld.blockNotOnOffer', {name: entry.name}); return; }"
   },
@@ -3270,7 +3270,7 @@
     "locations": [
       "src/blocks/block-layer-settings.mjs:22",
       "src/blocks/block-layer-settings.mjs:31",
-      "src/blocks/block-tools.mjs:139"
+      "src/blocks/block-tools.mjs:140"
     ],
     "context": "export const toolNameKey = tool => TOOL_NAMES[tool] ?? 'blocksWorld.blocks';"
   },
@@ -3451,8 +3451,8 @@
   },
   "blocksWorld.chooseABlock": {
     "locations": [
-      "src/blocks/block-tools.mjs:341",
-      "src/blocks/block-tools.mjs:504"
+      "src/blocks/block-tools.mjs:351",
+      "src/blocks/block-tools.mjs:514"
     ],
     "context": "if (!erase && !block) { this.say('blocksWorld.chooseABlock'); return; }"
   },
@@ -3550,19 +3550,19 @@
   },
   "blocksWorld.copyOnMove": {
     "locations": [
-      "src/blocks/block-tools.mjs:623"
+      "src/blocks/block-tools.mjs:633"
     ],
     "context": "{id: 'blocks-copy', kind: 'toggle', icon: 'duplicate', label: say('blocksWorld.copyOnMove'), labelKey: 'blocksWorld.copyOnMove', tip: say('blocksWorld.copyOnMov"
   },
   "blocksWorld.copyOnMoveTip": {
     "locations": [
-      "src/blocks/block-tools.mjs:623"
+      "src/blocks/block-tools.mjs:633"
     ],
     "context": "{id: 'blocks-copy', kind: 'toggle', icon: 'duplicate', label: say('blocksWorld.copyOnMove'), labelKey: 'blocksWorld.copyOnMove', tip: say('blocksWorld.copyOnMov"
   },
   "blocksWorld.currentBlock": {
     "locations": [
-      "src/blocks/block-tools.mjs:617"
+      "src/blocks/block-tools.mjs:627"
     ],
     "context": "const current = {id: 'blocks-current', kind: 'custom', label: say('blocksWorld.currentBlock'), labelKey: 'blocksWorld.currentBlock', element: this.chip.element}"
   },
@@ -3581,7 +3581,7 @@
   },
   "blocksWorld.deleteBlocks": {
     "locations": [
-      "src/blocks/block-tools.mjs:626"
+      "src/blocks/block-tools.mjs:636"
     ],
     "context": "], {id: 'blocks-delete', kind: 'button', icon: 'trash', label: say('blocksWorld.deleteBlocks'), labelKey: 'blocksWorld.deleteBlocks', shortcut: 'Del'}];"
   },
@@ -3600,31 +3600,31 @@
   },
   "blocksWorld.fillAir": {
     "locations": [
-      "src/blocks/block-tools.mjs:621"
+      "src/blocks/block-tools.mjs:631"
     ],
     "context": "options: [{value: 'same', label: say('blocksWorld.replaceSame'), labelKey: 'blocksWorld.replaceSame'}, {value: 'air', label: say('blocksWorld.fillAir'), labelKe"
   },
   "blocksWorld.fillAirOnABlock": {
     "locations": [
-      "src/blocks/block-tools.mjs:506"
+      "src/blocks/block-tools.mjs:516"
     ],
     "context": "if (changed === false && this.fillMode === 'air') this.say('blocksWorld.fillAirOnABlock');"
   },
   "blocksWorld.fillMode": {
     "locations": [
-      "src/blocks/block-tools.mjs:620"
+      "src/blocks/block-tools.mjs:630"
     ],
     "context": "if (tool === 'fill') return [[current, hotbar], {id: 'blocks-fill-mode', kind: 'segmented', label: say('blocksWorld.fillMode'), labelKey: 'blocksWorld.fillMode'"
   },
   "blocksWorld.flipHorizontally": {
     "locations": [
-      "src/blocks/block-tools.mjs:624"
+      "src/blocks/block-tools.mjs:634"
     ],
     "context": "{id: 'blocks-flip-x', kind: 'button', icon: 'flip', label: say('blocksWorld.flipHorizontally'), labelKey: 'blocksWorld.flipHorizontally'},"
   },
   "blocksWorld.flipVertically": {
     "locations": [
-      "src/blocks/block-tools.mjs:625"
+      "src/blocks/block-tools.mjs:635"
     ],
     "context": "{id: 'blocks-flip-y', kind: 'button', icon: 'flip-vertical', label: say('blocksWorld.flipVertically'), labelKey: 'blocksWorld.flipVertically'},"
   },
@@ -3632,7 +3632,7 @@
     "locations": [
       "src/blocks/block-hotbar.mjs:127",
       "src/blocks/block-hotbar.mjs:189",
-      "src/blocks/block-tools.mjs:618"
+      "src/blocks/block-tools.mjs:628"
     ],
     "context": "localizedAttribute(bar, 'aria-label', 'blocksWorld.hotbar');"
   },
@@ -3672,7 +3672,7 @@
   },
   "blocksWorld.nothingToFit": {
     "locations": [
-      "src/blocks/block-tools.mjs:553"
+      "src/blocks/block-tools.mjs:563"
     ],
     "context": "if (!box || !(box.maxX > box.minX)) { this.say('blocksWorld.nothingToFit'); return true; }"
   },
@@ -3739,7 +3739,7 @@
   },
   "blocksWorld.replaceSame": {
     "locations": [
-      "src/blocks/block-tools.mjs:621"
+      "src/blocks/block-tools.mjs:631"
     ],
     "context": "options: [{value: 'same', label: say('blocksWorld.replaceSame'), labelKey: 'blocksWorld.replaceSame'}, {value: 'air', label: say('blocksWorld.fillAir'), labelKe"
   },
@@ -10841,7 +10841,7 @@
   },
   "drawingController.blank": {
     "locations": [
-      "src/blocks/block-tools.mjs:139",
+      "src/blocks/block-tools.mjs:140",
       "src/drawing-controller.mjs:361"
     ],
     "context": "return {key: 'drawingController.exposure', params: {kind: {messageKey: blank ? 'drawingController.blank' : 'blocksWorld.blocks'}, start: key.tick + 1, end,"
@@ -10903,14 +10903,14 @@
   },
   "drawingController.editingHold": {
     "locations": [
-      "src/blocks/block-tools.mjs:140",
+      "src/blocks/block-tools.mjs:141",
       "src/drawing-controller.mjs:361"
     ],
     "context": "hold: tick !== key.tick && !this.editor.autoKey ? {messageKey: 'drawingController.editingHold'} : ''}};"
   },
   "drawingController.exposure": {
     "locations": [
-      "src/blocks/block-tools.mjs:139",
+      "src/blocks/block-tools.mjs:140",
       "src/drawing-controller.mjs:361"
     ],
     "context": "return {key: 'drawingController.exposure', params: {kind: {messageKey: blank ? 'drawingController.blank' : 'blocksWorld.blocks'}, start: key.tick + 1, end,"
@@ -10941,7 +10941,7 @@
   },
   "drawingController.noExposure": {
     "locations": [
-      "src/blocks/block-tools.mjs:136",
+      "src/blocks/block-tools.mjs:137",
       "src/drawing-controller.mjs:361"
     ],
     "context": "if (at < 0 || tick >= (track?.end ?? 0)) return {key: 'drawingController.noExposure', params: {}};"
