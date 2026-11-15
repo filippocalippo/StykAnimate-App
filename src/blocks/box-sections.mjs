@@ -22,7 +22,7 @@ import {gameArt} from './app-context.mjs';
 import {dialMarkup, installDials, paintDial, viewDegrees} from './box-dial.mjs';
 import {boxPicture, forgetPictures, keptPicture, poseDocument} from './box-pictures.mjs';
 import {boxPose, createTurnTracker, degreesText, signedDegrees, turnTargetOf, turnWordsKey} from './box-turn.mjs';
-import {offsetFor, offsetOf, partOffsets, positionOf, resetPart, texelOf} from './part-handles.mjs';
+import {offsetFor, offsetOf, partMovesByBase, partOffsets, positionOf, resetPart, texelOf} from './part-handles.mjs';
 
 /** The size of the inspector's dial in CSS pixels (its picture is the middle of it). */
 const DIAL_PICTURE = 64;
@@ -144,9 +144,10 @@ function partAngle(editor, number) {
     description: interfaceText('blocksCharacters.part.angleDescription'), descriptionKey: 'blocksCharacters.part.angleDescription'});
 }
 
-/** A part's Position (how far it is moved from where it hangs) with Put back, when the engine moves parts. */
+/** A part's Position (how far it is moved from where it hangs) with Put back, when the engine moves parts and the part moves by a
+ * base of its own (not the trunk, which the figure's origin moves). */
 function partPosition(editor, definition, pose, part, number) {
-  if (!number || !partOffsets(editor)) return [];
+  if (!number || !partOffsets(editor) || !partMovesByBase(definition, part.segment)) return [];
   const entry = pose.parts.find(candidate => candidate.segment === part.segment), at = positionOf(entry, texelOf(editor, definition));
   const moved = offsetOf(entry).some(value => value !== 0);
   const field = (axis, value) => number(axis, `box_offset_${axis.toLowerCase()}`, value, 'px', {field: false,

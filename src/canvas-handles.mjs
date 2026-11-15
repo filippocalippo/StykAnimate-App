@@ -109,9 +109,11 @@ export function createCanvasHandles(app) {
     ].join("|"), key = `${unscaled}|${state.view.scale}`;
     const cached = selectStatic ? selectionHandleCache.get(geometry) : handleCache;
     if (cached?.key === key && (selectStatic || cached.geometry === geometry)) return cached.handles;
-    // A zoom changes the joints' sizes alone: the descriptors are resized, not built again.
+    // A zoom changes the joints' sizes alone: the descriptors are resized, not built again. A selected part's base keeps clear of
+    // the joints by a handle's width, so it is placed again for the new sizes.
     if (!selectStatic && cached?.unscaled === unscaled && cached.geometry === geometry) {
       const resized = rescalePivotHandles(cached.handles, {viewScale: state.view.scale, autoSize: settings.autoSizeHandles, minDiameter: 4, maxDiameter: settings.handleSize * 2});
+      appendBaseHandle(resized, geometry, {editor, tool: state.tool, builder: Boolean(builderMode?.active)});
       handleCache = {geometry, key, unscaled, handles: resized};
       return resized;
     }
