@@ -375,8 +375,8 @@ fn a_change_of_view_keeps_every_swing_of_a_figure_whose_bones_lie_along_its_faci
     }
     let shown = pose(&editor.object(uid));
     assert_eq!(shown.facing, -135.0 - 135.0 + 360.0, "three steps back from -135, wrapped");
-    assert_eq!(shown.parts.get(&1), Some(&PartPose { turn: 45.0, tilt: 45.0 }));
-    assert_eq!(shown.parts.get(&2), Some(&PartPose { turn: -90.0, tilt: -45.0 }));
+    assert_eq!(shown.parts.get(&1), Some(&PartPose { turn: 45.0, tilt: 45.0, ..Default::default() }));
+    assert_eq!(shown.parts.get(&2), Some(&PartPose { turn: -90.0, tilt: -45.0, ..Default::default() }));
     assert_eq!(shown.steps, Some(16));
     assert_eq!(editor.ok("setBoxSteps", r#"[{"steps":null}]"#), Value::Bool(true));
     assert_eq!(pose(&editor.object(uid)).steps, None, "the figure's own count again");
@@ -396,7 +396,7 @@ fn a_dragged_turn_of_many_steps_is_one_undo() {
     editor.ok("commitDrag", "[]");
     let object = editor.object(uid);
     assert_eq!(pose(&object).facing, 135.0, "whole steps from the front");
-    assert_eq!(pose(&object).parts.get(&2), Some(&PartPose { turn: 135.0, tilt: -135.0 }));
+    assert_eq!(pose(&object).parts.get(&2), Some(&PartPose { turn: 135.0, tilt: -135.0, ..Default::default() }));
     editor.ok("undo", "[]");
     assert_eq!(text(editor.report()), text(&before), "one undo takes the whole gesture back");
 }
@@ -437,7 +437,7 @@ fn a_flipped_box_figure_faces_the_other_way_looking_the_same() {
     assert_eq!(shown.facing, -45.0);
     // The right arm (3) takes the left arm's pose (none) and the left arm (4) the right arm's, turned the other way.
     assert_eq!(shown.parts.get(&3), None);
-    assert_eq!(shown.parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0 }));
+    assert_eq!(shown.parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0, ..Default::default() }));
     let (was, now) = (swings(&parsed, &original), swings(&parsed, &flipped));
     let twin = [0, 1, 3, 2, 4, 6, 5];
     close(&now, &twin.map(|t| -was[t]), "each part has its mirror image's swing, mirrored");
@@ -456,7 +456,7 @@ fn a_flipped_box_figure_faces_the_other_way_looking_the_same() {
     let over = editor.object(uid);
     assert!(!over.get("image_text_flags").is_some_and(Value::truthy));
     assert_eq!((pose(&over).facing, pose(&over).roll), (-45.0, 180.0));
-    assert_eq!(pose(&over).parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0 }));
+    assert_eq!(pose(&over).parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0, ..Default::default() }));
     close(&swings(&parsed, &over), &twin.map(|t| -was[t]), "upside down, each part has its mirror image's swing, mirrored");
     assert_eq!((over.get("root_x").and_then(Value::as_f64), over.get("root_y").and_then(Value::as_f64)), (Some(200.0), Some(300.0)));
     editor.ok("mirrorFigure", r#"["vertical"]"#);
@@ -734,7 +734,7 @@ fn a_new_shape_keeps_poses_by_part_and_what_is_joined_to_them() {
     editor.opens();
     editor.undo_redo(&before);
     let object = editor.object(uid);
-    assert_eq!(pose(&object).parts.get(&3), Some(&PartPose { turn: 45.0, tilt: 0.0 }), "the right arm keeps its turn");
+    assert_eq!(pose(&object).parts.get(&3), Some(&PartPose { turn: 45.0, tilt: 0.0, ..Default::default() }), "the right arm keeps its turn");
     close(&swings(&thin, &object), &swung, "every part keeps its swing");
     let figure = editor.definition(type_id);
     assert_eq!(figure.path(&["_styk", "box", "unit"]).and_then(Value::as_f64), Some(UNIT));
@@ -763,7 +763,7 @@ fn the_read_names_each_part_and_the_view_the_evaluation_shows() {
     let parts: Vec<Value> = read.get("parts").unwrap().elements().unwrap().iter().collect();
     assert_eq!(parts.len(), 7);
     let head = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(2.0)).unwrap();
-    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true}}"#);
+    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"offset":[0,0],"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true},"base":{"x":200,"y":204},"end":{"x":200,"y":172}}"#);
     let hand = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(5.0)).unwrap();
     assert_eq!((hand.get("node"), hand.get("parent").and_then(Value::as_f64)), (Some(&Value::Bool(true)), Some(3.0)));
     let leg = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(6.0)).unwrap();

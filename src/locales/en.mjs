@@ -2572,6 +2572,8 @@ const messages = {
   "errors.boxFigures.anglesMustBeFiniteDegrees": "Turns and tilts must be a number of degrees.",
   "errors.boxFigures.turnByWholeSteps": "Turn by whole steps.",
   "errors.boxFigures.chooseEightOrSixteenViews": "Choose 8 or 16 views.",
+  "errors.boxFigures.movePartsByANumberOfTexels": "Move a part by a number of texels, at most 10,000 either way.",
+  "errors.boxFigures.chooseWhatToPutBack": "Choose what to put back: the move, the turn and tilt, the swing, or all of them.",
   "errors.boxFigures.boxFiguresFlipSidewaysOnly": "Box figures flip sideways only. Turn them to show another side.",
   "errors.boxFigures.aNewShapeNeedsItsPicture": "A shape drawn from a texture of another size needs its own picture.",
   "errors.boxFigures.boxFiguresCannotBeCombined": "Box figures cannot be combined with other figures. Join them instead.",

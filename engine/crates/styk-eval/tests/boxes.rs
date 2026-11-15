@@ -284,8 +284,8 @@ fn a_box_pose_reads_and_one_that_does_not_make_sense_is_left_out() {
     let pose = |key: usize| doc.keyframes[key].objects[0].box_pose.clone().expect("a box pose");
     let a = pose(0);
     assert_eq!((a.facing, a.steps), (0.0, None));
-    assert_eq!(a.part(HEAD), boxes::PartPose { turn: 45.0, tilt: 0.0 });
-    assert_eq!(a.part(TAIL), boxes::PartPose { turn: 0.0, tilt: -22.5 });
+    assert_eq!(a.part(HEAD), boxes::PartPose { turn: 45.0, tilt: 0.0, ..Default::default() });
+    assert_eq!(a.part(TAIL), boxes::PartPose { turn: 0.0, tilt: -22.5, ..Default::default() });
     assert_eq!(a.part(BODY), boxes::PartPose::default());
     let b = pose(1);
     assert_eq!((b.facing, b.steps, b.parts.keys().copied().collect::<Vec<_>>()), (90.0, Some(16), vec![HEAD, RIGHT_ARM]));

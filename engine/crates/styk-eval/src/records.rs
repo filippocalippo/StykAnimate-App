@@ -1235,18 +1235,14 @@ fn tween_record(o: &Value, next: &Value, source: &crate::doc::Object, out: &crat
     record.set("root_x", Value::Num(out.root[0]));
     record.set("root_y", Value::Num(out.root[1]));
     record.set("scale", Value::Num(out.scale));
-    // A box figure's pose is held, its roll tweened: the earlier key's `_stykBox`, every field kept, with the typed tween's roll. A
-    // box pose the typed loader did not read is not tweened either: the record keeps its own.
-    let roll = |pose: Option<&crate::boxes::Pose>| pose.map_or(0.0, |pose| pose.roll);
+    // A box figure's pose is held, its roll and its parts' offsets tweened: the earlier key's `_stykBox`, every field kept, with the
+    // typed tween's roll and offsets. A box pose the typed loader did not read is not tweened either: the record keeps its own.
+    let none = crate::boxes::Pose::default();
+    let (shown, held) = (out.box_pose.as_deref().unwrap_or(&none), source.box_pose.as_deref().unwrap_or(&none));
     let stored = o.get("_stykBox").filter(|pose| !pose.is_null());
-    if roll(out.box_pose.as_deref()) != roll(source.box_pose.as_deref()) && (stored.is_none() || source.box_pose.is_some()) {
+    if shown.tweens_from(held) && (stored.is_none() || source.box_pose.is_some()) {
         let mut pose = stored.and_then(Value::as_obj).cloned().unwrap_or_default();
-        let tweened = roll(out.box_pose.as_deref());
-        if tweened == 0.0 {
-            pose.remove("roll");
-        } else {
-            pose.set("roll", Value::Num(tweened));
-        }
+        crate::boxes::write_tweened(&mut pose, shown, held);
         record.set("_stykBox", Value::object(pose));
     }
     // An origin the typed loader did not read is not tweened: the record keeps its own.

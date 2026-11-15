@@ -220,7 +220,7 @@ fn near(a: &boxes::Matrix, b: &boxes::Matrix) -> bool {
 fn a_part_carries_what_hangs_from_it() {
     let (neck, mane, head) = (1usize, 2usize, 3usize);
     let mut tilted = Key::new(0.0);
-    tilted.pose.parts.insert(1, boxes::PartPose { turn: 0.0, tilt: 45.0 });
+    tilted.pose.parts.insert(1, boxes::PartPose { turn: 0.0, tilt: 45.0, ..Default::default() });
     for (key, body_tilt) in [(Key::new(0.0), 0), (Key::new(90.0), 0), (Key::new(225.0), 0), (tilted, 1)] {
         let facing = key.pose.facing;
         let prepared = styk_eval::prepare(load(&model_document(LEANING, support::BLANK_PNG, &[key])));
@@ -330,8 +330,8 @@ fn standing(facing: f64, roll: f64, mirror: bool) -> Key {
     let mut key = Key::new(facing);
     key.mirror = mirror;
     key.pose.roll = roll;
-    key.pose.parts.insert(2, boxes::PartPose { turn: 45.0, tilt: 0.0 });
-    key.pose.parts.insert(3, boxes::PartPose { turn: 0.0, tilt: -45.0 });
+    key.pose.parts.insert(2, boxes::PartPose { turn: 45.0, tilt: 0.0, ..Default::default() });
+    key.pose.parts.insert(3, boxes::PartPose { turn: 0.0, tilt: -45.0, ..Default::default() });
     key.swings = vec![(1, 0.3), (2, -0.5), (5, 0.4), (6, -0.2)];
     key
 }
@@ -607,7 +607,7 @@ fn faces_that_meet_share_their_corners_exactly() {
     let mut key = Key::new(45.0);
     key.pose.steps = Some(16);
     // The head turned a step more and tilted: three faces, at fractional places.
-    key.pose.parts.insert(2, boxes::PartPose { turn: 22.5, tilt: 22.5 });
+    key.pose.parts.insert(2, boxes::PartPose { turn: 22.5, tilt: 22.5, ..Default::default() });
     key.root = [200.37, 300.61];
     key.scale = 1.13;
     key.swings = vec![(1, 0.3)];

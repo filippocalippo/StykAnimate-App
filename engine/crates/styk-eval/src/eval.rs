@@ -667,12 +667,22 @@ fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4
     }
     out.root = [s.value(read(&|x| x.root[0]), false), s.value(read(&|x| x.root[1]), false)];
     out.scale = s.value(read(&|x| x.scale), false);
-    // A box figure's roll tweens as an angle does (docs/engine/boxes.md, "Between keys"); the rest of its box pose is held, so the
-    // pose on show is the earlier key's with the roll tweened. Keys of the same roll leave it exactly as stored.
-    if fig.box_figure.is_some()
-        && let Some(roll) = tweened_roll(s, read(&roll_of), roll_of(o))
-    {
-        out.box_pose = Some(Arc::new(crate::boxes::Pose { roll, ..o.box_pose.as_deref().cloned().unwrap_or_default() }));
+    // A box figure's roll tweens as an angle does and each part's offset as a position does (docs/engine/boxes.md, "Between keys");
+    // the rest of its box pose is held, so the pose on show is the earlier key's with those tweened. Keys of the same roll and the
+    // same offsets leave the pose exactly as stored.
+    if fig.box_figure.is_some() {
+        let roll = tweened_roll(s, read(&roll_of), roll_of(o));
+        let offsets = tweened_offsets(s, &used, o);
+        if roll.is_some() || !offsets.is_empty() {
+            let mut pose = o.box_pose.as_deref().cloned().unwrap_or_default();
+            if let Some(roll) = roll {
+                pose.roll = roll;
+            }
+            for (id, offset) in offsets {
+                pose.parts.entry(id).or_default().offset = offset;
+            }
+            out.box_pose = Some(Arc::new(pose));
+        }
     }
     // An animation origin's pivot tweens (its offset too when either key has one); the root
     // follows it once the angles are known ([`correct_origins`]).
@@ -739,9 +749,14 @@ fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4
     // key's swings are taken from the rest directions its holder gave it at that key, and laid on those of the orientation on show
     // (its holder's views held, its holder's roll tweened), so it never sweeps when its holder's view changed between its keys.
     // Keys seen in the same views as the one on show rest the same way: their swings tween as their angles do, so nothing is
-    // worked out (a walk in one view costs what any figure's tween costs).
-    fn views(x: &Object) -> (Option<&crate::boxes::Pose>, bool, bool) {
-        (x.box_pose.as_deref(), x.image_text_flags, x.scale.is_sign_negative())
+    // worked out (a walk in one view costs what any figure's tween costs). A part's offset changes no view.
+    fn same_views(x: &Object, o: &Object) -> bool {
+        let poses = match (x.box_pose.as_deref(), o.box_pose.as_deref()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.same_views(b),
+            _ => false,
+        };
+        poses && x.image_text_flags == o.image_text_flags && x.scale.is_sign_negative() == o.scale.is_sign_negative()
     }
     let inherits = fig.box_figure.as_deref().is_some_and(|boxes| boxes.inherit) && o.join.is_some();
     let (key_held, shown_held) = if inherits {
@@ -756,7 +771,7 @@ fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4
         ([None; 4], None)
     };
     let held_changed = inherits && used.iter().zip(&key_held).any(|(x, held)| x.is_some() && *held != shown_held);
-    let turning = fig.box_figure.is_some() && (held_changed || used.iter().flatten().any(|x| views(x) != views(o)));
+    let turning = fig.box_figure.is_some() && (held_changed || used.iter().flatten().any(|x| !same_views(x, o)));
     let rest = |x: &Object, held: Option<&crate::boxes::Orientation>| -> Option<Vec<f64>> {
         turning.then(|| {
             let mut angles = vec![0.0; n];
@@ -826,6 +841,25 @@ fn roll_of(x: &Object) -> f64 {
 /// angle in degrees ([`Sampler::degrees`]), `None` when every key read has the earlier key's (it is held exactly as stored).
 fn tweened_roll(s: &Sampler, rolls: [Option<f64>; 4], own: f64) -> Option<f64> {
     rolls.iter().flatten().any(|&roll| roll != own).then(|| s.degrees(rolls))
+}
+
+/// A box figure's part offsets between keys, `used` its poses at the keys an interval reads and `o` the earlier key's: each part
+/// whose offset differs at a key read from the earlier key's, tweened as a position is ([`Sampler::value`], a key without one at
+/// none). Empty when every offset is held exactly as stored.
+fn tweened_offsets(s: &Sampler, used: &[Option<&Object>; 4], o: &Object) -> Vec<(u32, [f64; 2])> {
+    let offset = |x: &Object, id: u32| x.box_pose.as_deref().map_or([0.0; 2], |pose| pose.part(id).offset);
+    let mut moved: Vec<u32> = Vec::new();
+    for x in used.iter().flatten() {
+        let Some(pose) = x.box_pose.as_deref() else { continue };
+        moved.extend(pose.parts.iter().filter(|(_, part)| part.offset != [0.0; 2]).map(|(&id, _)| id));
+    }
+    moved.sort_unstable();
+    moved.dedup();
+    moved
+        .into_iter()
+        .filter(|&id| used.iter().flatten().any(|x| offset(x, id) != offset(o, id)))
+        .map(|id| (id, std::array::from_fn(|axis| s.value(used.map(|x| x.map(|x| offset(x, id)[axis])), false))))
+        .collect()
 }
 
 /// How long a chain of figures holding one another is followed.
