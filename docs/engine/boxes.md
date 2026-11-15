@@ -124,8 +124,8 @@ the pose), mirrored when the pose is, and rolled with the figure, so a figure fl
 not turned by the facing or by any part's turn, tilt or swing: it moves the part in the picture plane, the same way whatever
 the views. Everything that hangs from the part moves with it (an arm pulled away from the shoulder brings its hand and what the
 hand holds; a body shifted over its legs brings its head and arms, and the legs stay). It is a move in the picture, not in
-depth: which faces show, their order, every depth and every rest direction are the unmoved part's, so a part moved and not
-swung is still at rest.
+depth: which faces show, every depth and every rest direction are the unmoved part's, so a part moved and not swung is still at
+rest; only where its picture now overlaps another part's does the order of the two follow ([The order](#the-order-of-faces-and-parts)).
 
 **The box model** is the JSON a reader of game art hands to the engine when a character is made: the stored form of
 the parts before they are segments.
@@ -312,14 +312,47 @@ angles as they are. The record tween writes the tweened roll and offsets into th
 entry the earlier key lacks goes in its place among the parts), every other field of it kept, and so does the tween gesture
 (`beginTween`).
 
-**The order of the parts.** Parts are ordered by the depth of their centres (the middle of their cubes of layer 0, the
-pivot without any), farther first, then by the figure's own stacking: the parts take the figure's own stacking values,
-sorted, the nearest part the highest, so a part stacks with the figure's other segments as it did. A part whose
-stacking the pose sets (its style's `zIndex`) keeps it.
+<a id="the-order-of-faces-and-parts"></a>**The order of the parts.** A box figure is drawn with the painter's rule, no depth
+buffer: back to front, as a depth test would show it wherever an order can (`boxes::order_parts`, [Drawing](#drawing) for
+the faces within a part). Each box is a `boxes::Solid`: its centre and half-edges, x and y where the scene draws them (the
+part's swing, offset, roll, scale and mirror included), z its depth. Two boxes whose pictures overlap are put one behind the
+other by `boxes::in_front`:
+
+- **Apart.** Two convex solids that do not pass through each other are exact this way round: along every line of sight
+  through the overlap one lies wholly in front of the other, and the same one along every line (were it the other way along
+  another line, the solids would meet between the two). So one point of the overlap decides: the one whose surface nearest
+  the viewer is nearer there, or, before anything else, the one whose depths all lie in front of the other's. Whether they
+  are apart is a separating plane along two of their edges (a face of one, or an edge of each).
+- **Passing through each other** (arms crossed through a robe, a saddle sunk into a back): no order of the two is right
+  everywhere. Their faces pointing at the viewer tile their pictures and over the overlap of a face of each the difference
+  of their depths is linear, so the overlap is split exactly where each is nearer, and the order right over more of it is
+  taken. A box inside another (a body inside a coat) is behind it everywhere.
+- **Touching** (a head on a body, two legs side by side): pictures that meet only along an edge, an overlap of no more than a
+  millionth of the smaller picture, give no order, so a pair that only touches never changes order from one frame of a tween
+  to the next.
+
+The parts are then ordered from these pairs: each part after every part whose boxes are behind its own where their
+pictures overlap (summed over their boxes); where the boxes of two parts disagree (one arm in front of a robe, the other
+behind it: a part is one drawn item, so the robe cannot go between them), only the pairs whose two boxes are each the front
+one of their part where they were judged count, and the order right over more of what shows is taken. A topological order
+does the rest, the **guess** (the depth of each part's centre, farther first, then the figure's own stacking) choosing among
+parts that are free and breaking a circle (three boxes can each be in front of the next: no order is right; the guess's
+first is drawn first). Every number in it is a sum, product or quotient, so every platform decides alike, once, in
+`styk-eval`: both renderers draw the same list. Pairs are tested only where the pictures' bounds overlap, at most
+`MAX_ORDER_TESTS` (4,096) a figure a frame, past which the guess stands. The parts take the figure's own stacking values,
+sorted, the front part the highest, so a part stacks with the figure's other segments as it did. A part whose stacking the
+pose sets (its style's `zIndex`) keeps it.
+
+The order is worked out each frame from where the parts are drawn: a swing or an offset moves a part in the picture, which
+changes what it overlaps, and so the order (an arm swung in front of a body at a three-quarter view). What a swing cannot
+change is kept ([Drawing](#drawing)). Measured against a depth test over the sample pack's looks at rest in every view
+(`styk boxsheet --depth-check`, [below](#judging-a-model-styk-boxsheet)), what is still drawn otherwise is where boxes pass
+through each other or parts would have to interleave; drawing every face on its own would leave a little over half of it,
+the faces that pass through each other, which no order of whole faces can draw.
 
 **What the geometry keeps** (`ObjectGeometry::boxes`, by position in `order`, `boxes::PartGeometry`): each part's own
 view, its orientation (its roll with it), rest direction (rolled), picture, the depth of its pivot from the root, of its
-bone's end (where a figure joined to it hangs) and of its centre: what joins and the commands read. `boxes::locate(figure, pose, held, index)` finds the
+bone's end (where a figure joined to it hangs) and of its centre (the guess of the order): what joins and the commands read. `boxes::locate(figure, pose, held, index)` finds the
 same orientation and depths along one part's chain without placing anything (the frame's order of joined figures uses it).
 A part's item is an image item flagged `ITEM_BOX`; `geometry::box_picture(scene, figure, item)` draws it with its
 orientation from its object's geometry (`faces.0` is `OWN_GEOMETRY`) or, for movieclip content, from `Scene::box_orients`
@@ -335,12 +368,16 @@ that points at the viewer and has ink ([rendering.md](rendering.md), styk-draw `
 - **Faces pointing at the viewer** (`boxes::facing_faces`): a face whose outward normal has a depth above 0 under the
   part's orientation; a face seen edge-on has no area and is left out. The bottom's picture lies on it mirrored (as the
   game's layout places it), so its winding is the other way round.
-- **Back to front** (`boxes::part_faces`). The faces of a part are drawn by the depth of each face's centre, farther
-  first; a second layer's face right after the face under it (they lie at the same depth), then in the order of the
-  cubes. A nearer face is drawn over a farther one whichever cubes they belong to, as the game's depth test shows them:
-  a coat around a body (a moss shell on a back, a fleece over a chest) shows its own nearer side, where ordering whole
-  cubes by their centres drew the body inside over it. A part with one cube of layer 0 needs no sorting: the faces of
-  one cube that point at the viewer never overlap.
+- **Back to front** (`boxes::part_faces`, `boxes::face_order`). The faces of a part are ordered face by face as the parts
+  are ([The order of the parts](#the-order-of-faces-and-parts)): each face a flat solid, a face behind another where their
+  pictures overlap drawn first, the guess the depth of each face's centre, farther first, then the order of the cubes and of
+  the faces; a second layer's face right after the face under it (they lie at the same place). Faces rather than whole
+  boxes, because a part's boxes often pass through each other (a muzzle into a head, a horn through a skull), where a face of
+  each can still be ordered. A coat around a body (a moss shell on a back, a fleece over a chest) shows its own nearer side.
+  A part with one cube of layer 0 needs no order: the faces of one cube that point at the viewer never overlap. The order is
+  worked out in the part's own view, so a swing, an offset, the roll, the scale and the mirror, which move its boxes together
+  in the picture, cannot change it: it is kept with the part (`Part::orders`, `boxes::KeptOrders`) for each orientation it is
+  seen in, up to `KEPT_ORDERS` (64) of them, and released with it; past that it is worked out each time.
 - **Shared corners** (`boxes::face_quads`): every face of a cube is written from the one corner they all have (on each
   axis, the side whose face points at the viewer), with the cube's three edges from it as `f32` vectors. A corner two
   faces share is then the same `f32` sum in both records, so they meet without a gap or a line and nothing is drawn
@@ -511,8 +548,9 @@ sixteen views for the player, a zombie and a skeleton holding a sword and a pick
   corners, not its picture laid along its segment.
 - **Picking**: the artwork pick draws the figure's faces, so a click on a face selects the figure, and answers the part
   under the point too (`picking::box_part_at`: the part whose faces are under the point, with ink and pointing at the
-  viewer, the nearest of the figure's parts there; `styk_export::pick::Hit::part`, `part` in the stage's `pick_artwork`):
-  a click on a head selects the head. Where parts overlap it lists them all, nearest first (`picking::box_parts_at`,
+  viewer, the one drawn in front of the figure's parts there, in the order of the parts above; `styk_export::pick::Hit::part`,
+  `part` in the stage's `pick_artwork`): a click on a head selects the head. Where parts overlap it lists them all, the front
+  one first (`picking::box_parts_at`,
   `Hit::parts`, `parts` in `pick_artwork`'s answer when there are two or more), so a click again reaches the part behind. `picking::pick_segment` finds the same part among the handles' segments.
 - **Order**: a frame whose figures a box figure's hold reordered (`eval::apply_box_holds`) is drawn in that order; the
   session's geometry read sends it after the groups (`interface_geometry`) where it is not the record's, and the
@@ -522,7 +560,7 @@ sixteen views for the player, a zombie and a skeleton holding a sword and a pick
 
 `styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--roll D] [--tween N] [--turn PART=D]
 [--tilt PART=D] [--swing PART=D] [--offset PART=X,Y] [--tween-offset PART=X,Y] [--tween-back] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json
-ITEM.png PART] [--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick]` draws a box model through the
+ITEM.png PART] [--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick] [--depth-check PATH [--truth PATH]]` draws a box model through the
 engine's own evaluation, draw list and CPU rasterizer at every view, as one contact sheet: left to right, then top to
 bottom, facing 0 then a step more each, turning the front toward the viewer's right. `--facing D`, repeated, draws those
 views only; `--roll D`, repeated, draws them once for each roll (a row each with `--columns` the number of facings), the
@@ -535,7 +573,12 @@ GPU) or the app.
 The model is read by `boxes::parse_model` and made a figure by `boxes::figure_from_model`, as the app will. `--hold`
 joins an item (a box model as `item-shapes.mjs` makes one) to PART in each cell as Join joins it, at rest in the
 orientation it inherits plus `--hold-swing`, its own facing `--hold-facing`, its texels `--hold-unit` of the model's;
-`--held-by-stick` draws the model as an item a made-up stick figure holds.
+`--held-by-stick` draws the model as an item a made-up stick figure holds. `--depth-check PATH` judges the order: the faces the
+engine encodes are drawn once in the order it encodes them and once with a depth test (every pixel the nearest face there with
+ink), one sample a pixel at its centre, so the two differ only where the order does, and a third time each face on its own
+(`boxes::order_solids`), as if a part could be drawn in pieces; PATH gets each cell's pixels drawn otherwise by the engine's
+order and by the free one, and how the parts' order was found (pairs ordered, parts interleaved, boxes crossing, circles), and
+`--truth` the depth-tested sheet. Not with `--hold` or `--held-by-stick`.
 
 ## Speed
 
@@ -582,7 +625,7 @@ A command that names an `object` acts on that figure, which must be selected; wi
 | --- | --- |
 | `insertBoxFigure({model, picture, name?, at?, facing?, steps?, unit?, source?})` | A figure made from a box model (`parse_model`, `figure_from_model`) and its picture, standing at `at` (the canvas's centre by default) with every part at rest in its view (`Model::rest_angles`), on the active figure layer: the insertion `importFigure` makes (the range planner's validation and identities, one entry that keeps the definition). `unit` is scene units a texel (4 by default), `source` is stored as `_styk.box.source`, and a model's `item` and `inherit` flags go to `_styk.box`. Refused on a drawing or block layer. Answers the new figure's pose, selected. |
 | `setBoxFacing({object?, facing})` | The figure's facing, degrees as given. |
-| `setBoxPart({object?, segment, turn?, tilt?, offset?})` | A part's own turn and tilt (`segment` is its segment id), and its offset `[x, y]` (texels as stored, each within `MAX_OFFSET`); an absent value stays. |
+| `setBoxPart({object?, segment, turn?, tilt?, offset?, swing?})` | A part's own turn and tilt (`segment` is its segment id), its offset `[x, y]` (texels as stored, each within `MAX_OFFSET`), and its swing: degrees in the picture from its rest direction in the view on show (after the turn and tilt given), as the app's angles turn (clockwise on the stage), what Properties' Angle types and drags. The swing is set as `resetBoxPart`'s `"swing"` sets 0: the stored angle becomes the rest angle plus the swing, the nearest way round, and what hangs from the part and what is joined to that turn with it. An absent value stays; one entry, or a step of the gesture open, so a dragged Angle is one undo. |
 | `moveBoxPart({object?, segment, dx?, dy?})` | A part moved by a pointer's move: `dx`, `dy` scene units since the last call (absent 0). Its offset changes by that move as the figure's own frame has it, worked out through the figure's root picture (`Picture::unshift` of `Picture::root`: its roll, the roll of the part holding it for one that inherits, its mirror and `unit × scale`), so the part and what hangs from it follow the pointer exactly; each axis is held within `MAX_OFFSET`. Run between `beginDrag` and `commitDrag`, a drag is one undo. |
 | `resetBoxPart({object?, segment?, what?})` | A part put back, or with no `segment` every part: `what` is `"offset"` (taken away), `"view"` (turn and tilt back to 0, every swing kept), `"swing"` (its stored angle back on its rest direction in the view on show, exactly, what hangs from it and what is joined to that turning with it as a drag of its handle turns them) or `"all"` (the three, the default). One entry; the facing and the roll are the figure's and stay. |
 | `stepBoxTurn({object?, segment?, turn?, tilt?})` | Whole steps either way from the view on show (at most 64): the part's turn and tilt, or without a segment the facing. A stepped value lands on a whole step within half a turn of the front. |
@@ -637,8 +680,11 @@ pictures of a file it opened. A PNG data URL is taken too. The picture must be a
 multiple of it, the same on both sides, at most 8,192 pixels a side.
 
 **What the interface reads.** `getBoxPose({object?})` (a session read, `SESSION_READS`): `{object, figure, facing, roll,
-steps, ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn, tilt, offset, view, seen, base, end}]}`,
-`roll` the pose's roll as stored (0 for none), a part's `offset` `[x, y]` as stored (`[0, 0]` for none), its `base` `{x, y}` where
+steps, ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn, tilt, offset, swing, view, seen, base, end}]}`,
+`roll` the pose's roll as stored (0 for none), a part's `offset` `[x, y]` as stored (`[0, 0]` for none), its `swing` the degrees
+its stored angle is from its rest direction in the view on show (`boxes::rest_angles`, under the orientation its holder's part gives
+it for an item that inherits one, the pose's scale and mirror), wrapped to (−180, 180] and 0 at rest in every view (rolled, mirrored
+or held), which Properties shows as the part's Angle, its `base` `{x, y}` where
 it starts on the stage in scene units (its segment's start, the row's `START`, `ObjectGeometry::starts`: its pivot drawn with its
 offset and all above it) and its `end` `{x, y}` its handle (its joint, `ObjectGeometry::ends`), both `null` where the frame does
 not place it, a part's `view` `{turn, tilt, steps,
@@ -688,10 +734,16 @@ part carrying what hangs from it, the swing a tween interpolates, a rolled figur
 facings and rolls (mirrored too), a rolled figure picked where it is drawn, a part's offset moving its picture by exactly that
 much at every facing, rolled, mirrored and scaled, an offset tweened while a turn holds, bounds, picking and handles following
 an offset, a roll tweened while the facing holds and the
-record tween's roll, faces and their order within a part, shared corners, second layers, ink, mirror, bounds and picking;
+record tween's roll, faces and their order within a part, a part's face order the same whatever swings, rolls, mirrors or
+scales it and kept for at most `KEPT_ORDERS` views, a click taking the part drawn in front, shared corners, second layers,
+ink, mirror, bounds and picking;
 `tests/box_joins.rs` where a held figure starts, its order beside its holder, the orientation an item inherits, a sword in a
 rolled figure's hand, a sword in a hand pulled away, a held item's swing tweened across its holder's change of view and roll, chains, stick figures and a
-kept build across a view change; their documents made by the tests and `tests/support/boxes.rs`: nothing of any game); `node --test
+kept build across a view change; their documents made by the tests and `tests/support/boxes.rs`: nothing of any game); `cargo test
+-p styk-raster --test box_order` (the order against a depth test through the CPU rasterizer: a coat around a box, a small box
+before a long one whose centre is nearer, a long box across another at three quarters, as parts and as one part's cubes, every
+view of 16; a head on a body keeping its order while an arm swings across it; three bars in a circle wrong at one corner only;
+shapes and colours the tests make, the reference ray-cast by the test); `node --test
 tests/game-art-item-shapes.test.mjs` (an item's model: grip, tip, slabs and what each face shows); `node --import
 ./tests/support/register-engine.mjs --test tests/box-joins.test.mjs` (Join on an owned editor, undo and redo); `cargo
 test -p styk-eval --test suite -- build_memory::box_figures` (a steady frame built and encoded over the one before
