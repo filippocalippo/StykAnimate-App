@@ -15,11 +15,11 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | `styk-drawing` | 36 | 168 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
 | `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 317 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
+| `styk-eval` | 80 | 317 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 57 % | 18 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
 | `styk-formats` | 56 | 722 KiB | 21 | 7 | 1 | 22 | 5 | 67 % | 8 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 358 | 2015 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
+| **Total** | 358 | 2016 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
 
 ## Engine modules
 
@@ -502,11 +502,19 @@ Interface: stays in JS.
 | `src/audio-timeline.mjs` |  | stays |  |
 | `src/background-dialog.mjs` |  | stays |  |
 | `src/blocks/app-context.mjs` |  | stays | Blocks interface: what it reaches of the app (docs/BLOCKS.md) |
+| `src/blocks/block-catalogue.mjs` |  | stays | Blocks interface: the blocks a person paints with, from game art or made by the app (docs/BLOCKS.md) |
+| `src/blocks/block-hotbar.mjs` |  | stays | Blocks interface: the current block and the hotbar in the stage header (docs/BLOCKS.md) |
+| `src/blocks/block-layer-settings.mjs` |  | stays | Blocks interface: a block layer in Properties, its palette or its settings (docs/BLOCKS.md) |
+| `src/blocks/block-layers.mjs` |  | stays | Blocks interface: making a block layer and opening Draw on it (docs/BLOCKS.md) |
+| `src/blocks/block-palette.mjs` |  | stays | Blocks interface: the block palette, one canvas grid (docs/BLOCKS.md) |
+| `src/blocks/block-readers.mjs` |  | stays | Blocks interface: the build reader and picture maker the block tools load lazily (docs/BLOCKS.md) |
+| `src/blocks/block-tools.mjs` |  | stays | Blocks interface: the block tools in Draw, their gestures through the engine session (docs/BLOCKS.md) |
 | `src/blocks/blocks-settings.mjs` |  | stays | Blocks interface: Settings › Blocks (docs/BLOCKS.md) |
 | `src/blocks/box-dial.mjs` |  | stays | Blocks interface: the turn dial of a box figure (docs/BLOCKS.md) |
 | `src/blocks/box-pictures.mjs` |  | stays | Blocks interface: pictures of box figures drawn by the engine's preview worker (docs/BLOCKS.md) |
 | `src/blocks/box-sections.mjs` |  | stays | Blocks interface: a box figure's Facing, Turn, Looks and Skin in Properties (docs/BLOCKS.md) |
 | `src/blocks/box-turn.mjs` |  | stays | Blocks interface: turning a box figure on the stage and by keys (docs/BLOCKS.md) |
+| `src/blocks/build-dialog.mjs` |  | stays | Blocks interface: the dialog that brings in a build (docs/BLOCKS.md) |
 | `src/blocks/card-kinds.mjs` |  | stays | Blocks interface: what a Library card does, by kind (docs/BLOCKS.md) |
 | `src/blocks/characters.mjs` |  | stays | Blocks interface: adding characters, mobs, items and interface pictures, items held on drop (docs/BLOCKS.md) |
 | `src/blocks/connection.mjs` |  | stays | Blocks interface: one game-art connection and its words (docs/BLOCKS.md) |

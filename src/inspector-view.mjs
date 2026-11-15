@@ -127,6 +127,7 @@ const rangeSection = (indices, applyRange) => ({id: 'range', hidden: indices.len
  * Layer, Timing or Drawing.
  */
 function targetKind({editor, context = 'auto', drawing, tab = 'design'}) {
+  if (drawing?.blocks?.active) return {label: interfaceText('blocksWorld.blockLayer'), labelKey: 'blocksWorld.blockLayer', selection: 'drawing'};
   if (drawing?.active) return {label: interfaceText("inspectorView.drawing"), labelKey: "inspectorView.drawing", selection: 'drawing'};
   const resolved = context === 'auto' ? (tab === 'animation' ? 'frame' : editor.object ? 'figure' : 'scene') : context;
   const count = editor.selectedUids?.size || 0, joint = editor.figure?.segments?.[editor.selectedJoint];
@@ -208,6 +209,8 @@ export function inspectorView(options) {
 
 /** Draw keeps drawing-view's own markup, edge to edge, until its tools move to descriptors (M7b). */
 function drawingDescriptor(editor, drawing, number, hotkeyLabel) {
+  // A block layer: its palette or its settings (src/blocks/block-layer-settings.mjs).
+  if (drawing.blocks?.active) return drawing.blocks.inspectorDescriptor({number});
   const o = editor.object, f = editor.figure;
   const field = (label, key, value, unit, limits = '',labelKey) => numericField(label, key, number(label, key, value).value, unit, limits,{}, {labelKey});
   const pose = drawing.tool === 'transform' && o ? `<section class="inspector-section"><div class="inspector-title"><span data-i18n="inspectorView.transformDrawing">${messageHTML("inspectorView.transformDrawing", {})}</span></div>${grid(

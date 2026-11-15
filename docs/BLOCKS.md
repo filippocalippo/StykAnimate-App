@@ -47,9 +47,11 @@ cubes: [{origin, size, uv, mirror?, rotation?, pivot?, layer?}]}` in texels, Y u
 (the box layout) or one rectangle per face; `layer: 1` marks a skin's second layer; a `node` has no box and is a
 place to join to (a hand). The segment's primitive stays the image segment and names the figure's texture, so a
 build that does not know boxes still opens, saves and draws the document (wrongly, as one picture per part).
-In a pose, on the object: `_stykBox = {facing, steps?, parts: {"<segment id>": {turn?, tilt?}}}`, angles in
-degrees, keys ascending, an absent value 0. Values are stored as given and rounded to the step when evaluated,
-so changing the step count never invalidates a key.
+In a pose, on the object: `_stykBox = {facing, roll?, steps?, parts: {"<segment id>": {turn?, tilt?}}}`, angles in
+degrees, keys ascending, an absent value 0. `roll` turns the whole figure in the picture plane about its origin,
+clockwise as the viewer sees it (a figure facing right, rolled −90, lies on its back). Values are stored as given;
+facing, turns and tilts are rounded to the step when evaluated, so changing the step count never invalidates a key,
+and the roll is not rounded. A build that does not know the roll keeps it.
 
 **Evaluated.** A part carries everything that hangs from it: its orientation is its parent's orientation, then its
 own rest (stated relative to its parent, as the game's shapes state it), its turn and its tilt, and the figure's
@@ -59,6 +61,10 @@ angle sweeps around its body. The part is then swung in the picture plane by its
 rest direction (the direction its bone is drawn in with no swing).
 A part starts where its pivot falls under its parent's orientation, which is how a shoulder moves when the body
 turns; the parts that hang from the root are placed by the model's origin, between the feet, at the figure's root.
+The roll turns all of it, last, about that origin: every part, pivot, face and handle, and each part's rest direction
+with them, so a part at rest stays at rest and a figure lying down is its standing picture turned. Which faces show,
+their order and their depths are not changed by it. Facing, turns and tilts hold between keys; the roll tweens as any
+angle does (the shorter way round), so a fall or a spin is keyed like any other turn.
 A part's handle is along its joint angle, at least four tenths of its bone's length from its start, so a bone seen
 end-on can still be grabbed. Faces pointing away are left out; the rest are drawn back to front within the part;
 parts are ordered by the depth of their centres, then by the figure's own order, and a stacking a pose sets for a
@@ -78,15 +84,22 @@ of its holder when the end of the part it is joined to is nearer the viewer than
 behind it when farther (level with it, a held box figure goes the way it points); this is worked out for each frame and
 never stored, and only while both have the same stacking order, so a person who gives the held figure another Order
 places it for good. A box figure that asks for it (`inherit`; an item does) takes the orientation of the part it is
-joined to, its rest, turn and tilt and all above it, and turns by its own facing within it, so a sword turns with the
-arm. A held stick figure follows the same order; a stick figure holds anything as it always did.
+joined to, its rest, turn and tilt and all above it and its holder's roll, and turns by its own facing within it, so a
+sword turns with the arm and stays in the hand of a figure that rolls. Between keys its swing tweens from what its hand
+gave it at each key, so it never sweeps when its holder turned or rolled between them. A held stick figure follows the
+same order; a stick figure holds anything as it always did.
 
 **Edited.** `insertBoxFigure` makes one from a box model and its picture (the picture handed over as bytes) on the
 active figure layer, as a library figure is inserted. `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are
 session commands, one history step each, part of an open gesture when there is one; a change of view keeps every
-part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. A flip turns a box figure to face the other way, its skin unmirrored,
-and cannot turn it upside down. `replaceBoxPicture` gives every instance a new skin and `replaceBoxModel` a new shape
-(classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface reads of a pose. Every other
+part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. Rotating a whole box
+figure (Rotate figure, the inspector's Angle, the canvas transform, a range of frames) turns its roll and every stored
+angle together, so it turns as one piece; scaling scales it about its origin; Reset pose stands it up at rest in its
+views. A flip turns a box figure to face the other way, its skin unmirrored and its roll mirrored (lying on its back,
+flipped, it still lies on its back); flipped upside down it is that turned a half turn more. A held item keeps its swing
+under what its hand gives it through all of these. `replaceBoxPicture` gives every instance a new skin and
+`replaceBoxModel` a new shape (classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface
+reads of a pose, its roll included. Every other
 command works on a box figure as on any figure, except those that would change its joints (Build, Set Origin,
 Disconnect, copying a branch of it) and Combine, which refuse it with a message.
 
@@ -155,8 +168,8 @@ selected): each sprite is a figure of its own today, and a figure that switches 
 ## Block layers
 
 A block layer holds a grid of cells, each empty or one block. It can be far larger than the stage. What a document
-stores, its limits, the structure commands, the editing of its cells, drawing and the reads below are built; the interface is
-planned.
+stores, its limits, the structure commands, the editing of its cells, drawing, the reads below and the interface that
+paints it in Draw are built.
 
 **Stored.** The layer: `_styk.layers.byId[id].blocks = {version: 1, cell, origin: {x, y}, shade: {darken, tint}}`
 (never together with `drawing`; `tint` `#rrggbb` or `null`). The document's palette: `_styk.blockPalette = [{id,
@@ -205,11 +218,66 @@ an edit carries forward into later keys wherever they still held the cell's old 
 `blockAt` answers the cell, block and square under a point, and `blockChanges` the cells that appear or vanish at a key
 ([engine/blocks.md](engine/blocks.md#queries)).
 
-**In the interface** (Planned). A block layer is made wherever a drawing layer is. While one is selected in Draw, the
-rail shows Place (B), Break (E), Fill (G), Box (U), Select (L), Pick (I) and Pan (H), and the stage header the current
-block and the hotbar. The palette is the Blocks section of Properties: search, a category, nine hotbar slots on
-the number keys, and one grid drawn on a canvas, only its visible rows. In the timeline the row reads as a
-drawing layer's does: a key wherever the world changes.
+**In the interface.** Built (`src/blocks/block-*.mjs`, their styles in `src/styles/features/blocks.css`; Draw asks them
+wherever the layer kind decides, [DRAWING.md](DRAWING.md#a-block-layer); the build reader and the picture maker they share with
+the game-art service and the build worker load lazily through `block-readers.mjs`, so the app's launch files stay as they were):
+
+- **Making one.** *New block layer* is offered wherever a drawing layer is made: the second row of Draw's + corner list, the
+  timeline's New layer split and its menu's New layer rows, and the Layers popover's foot. The layer ("Blocks 1") is made,
+  selected (in the editor, the app and the timeline) and Draw opens on it, in one history step that also holds its first key
+  for the whole animation (the timeline's own insert of frames on that layer alone), so a world painted once shows on every
+  frame, where a drawing layer's first cel holds one frame; when the palette lacks the current block, the block joins it in the
+  same step, so the first stroke is drawn as it goes. A layer's row in both timeline views
+  reads as a drawing layer's does: a key wherever the world changes, hollow keys over neutral cels, and a block glyph after
+  its name.
+- **The tools.** While a block layer is selected in Draw the rail shows **Place** (B), **Break** (E), **Fill** (G), **Box** (U),
+  **Select** (L), **Pick** (I) and **Pan** (H, and Space held), within the rail's eight; selecting a drawing layer gives the
+  painting tools back. Place paints the current block along the pointer, a right-drag breaks, Shift continues from where the
+  last stroke ended in a straight line and Alt picks; Box drags a rectangle (a right-drag is air); Fill fills the joined cells
+  of the block under the pointer (**Replace same**) or the joined empty cells (**Fill air**), up to 65,536 cells; Select drags
+  out a rectangle of cells, a drag inside it moves its blocks (**Copy** in the options, or Alt, leaves them where they were),
+  and **Flip horizontally**, **Flip vertically** and **Delete** act on it; Pick makes the block under the pointer the current
+  one. Each gesture is the session's paint or move gesture: a pointer's points are gathered and sent once a frame as one paint
+  step, drawn from the draft, and nothing is published until it lands as one history step. A quiet outline (the brush ring's
+  two lines) marks the cell under the pointer, the marquee's line a box in progress and Draw's pixel selection line a
+  selection. Points are the stage's scene points: the editing stage is not seen through the camera, so a layer's parallax
+  does not move it there.
+- **The stage header** shows, for Place, Box, Pick and Fill, the current block (its picture and name; a click goes to the
+  palette's search) and the **hotbar**: nine slots, chosen with the number keys 1 to 9 or a click; a block dragged from the
+  palette lands in a slot, and a slot's menu clears it. Choosing a block selects the slot that holds it, else puts it in the
+  first empty slot, else (all nine full) in the active slot, as the game's inventory does. Fill adds its mode; Select its commands while a selection exists. Slots and the
+  blocks used last are kept by block id between sessions (`blocksHotbar`, `blocksRecent` in the editor settings).
+- **A world wider than the stage.** Pan and zoom go anywhere on the layer (zoom down to 0.1%); the artboard stays drawn as
+  the camera's frame. Fit (Shift+1) frames the artboard; Fit selection (Shift+2, and the zoom menu's row) frames the
+  selection, or the blocks of the key on show. The canvas Grid, while a block layer is selected, draws the layer's cells
+  over the whole stage, coarsened below eight pixels as it always is.
+- **The palette** is the one **Blocks** section of Properties with Place, Fill or Box: a search field and a category
+  (Recent, All, then the catalogue's categories) on one row, then one grid of every block. The grid is one focusable
+  listbox whose active option is one fixed element, named after the block it stands for with its place in the list; it is
+  drawn on a canvas from the packs' atlases at a whole number of device pixels a texel, never smoothed, only its visible
+  rows, 36-pixel tiles (44 under touch). Typing, scrolling and changing category redraw the canvas and insert nothing; one
+  fixed hover element follows the pointer, so the app's tooltip names the block under it and a drag from it reaches a
+  hotbar slot. Arrow keys, Home, End and Page keys move, Enter chooses, Shift+F10 or a right-click opens the tile's menu
+  (Paint with this block, Put in slot). Search keeps the blocks that hold every word typed, by name, category or id, the
+  Library's own rule. A block chosen joins the document's palette then, as one history step, under its catalogue key
+  (the id a build brought in gives it), its palette entry made by the build reader's own function
+  (`src/blocks/structure-pictures.mjs`). With no game art connected the palette offers eighteen plain blocks the app makes
+  itself (flat colours with a simple generated texture) and one quiet line with **Connect game art…**.
+- **The layer's own settings**, in Properties with Break, Select, Pick or Pan: **Block layer** (Cell, Darken, Tint; its
+  title action clears the shade), the layer's **Parallax** (the layer's own control), and **Pictures**: how many blocks the
+  project holds and where their pictures came from ("18 blocks · 1.21.5", "made by the app", "3 without a picture"), with
+  **Use current pack**, which gives every block of the project the connected game art's picture for its id (and its
+  variant) as one history step (`replaceBlockPictures`). A scrub of a field lands as one `setBlockLayer` when it ends.
+- **Time.** With Auto key on, an edit away from a key makes a key at the playhead; off, it edits the world on show for its
+  whole hold, with the drawing layer's wording under the inspector ("Blocks · frames 1–20 · editing hold"). Blank keys,
+  copies and holds are the timeline's own commands.
+- **The Library's block cards** do what the palette does: a double-click or Enter chooses the block for painting, selecting
+  a block layer (or making one) and opening Draw when needed; their menu has *Paint with this block*.
+- **Touch.** One finger places and drags a line, two fingers pan and zoom; the modifier dock offers Line and **Pick** with
+  Place, Pick with Fill and Box, Copy with Select ([TOUCH.md](TOUCH.md)).
+- **A carrier is never a figure.** A click, a box selection in either mode, Select all and a block layer's timeline row
+  never select a carrier (`editor.isBlockCarrier`, the editor's selection leaves them out), no handle is drawn for one, and
+  the figure library never lists one (its figure row's kind is `Blocks`, `styk_edit::figure_row`).
 
 ## Bringing in a build
 
@@ -221,8 +289,15 @@ variant where a flat side view shows something else (a log's end or its side tur
 a block without a picture is a stand-in coloured by its name, under the id it would have, so the shape is always there
 and its picture can come later. `readBuild(file, options)` (`src/blocks/builds.mjs`) answers the packed world, its blocks,
 the counts, the blocks without a picture and a small preview, and `importBlockWorld` brings it in as one history step. The
-old numeric `.schematic` is refused with a message that says so. The dialog that asks for the view, the depth and the
-layer is planned.
+old numeric `.schematic` is refused with a message that says so.
+
+**The dialog** (`src/blocks/build-dialog.mjs`). A build file dropped on the stage or chosen through File › Import opens a
+small dialog: the reader's preview of the slice and the build's size, **View** (Front, Back, Left, Right), **Slice** (What
+shows, or One layer with its depth), **Into** (a new block layer named after the file, or the selected block layer), for a new
+layer a tick that adds the wall behind as a second, darker layer under it, and how many blocks have no picture yet. Each
+change reads the preview again; **Bring in** reads the slice and lands it, the new layers and their blocks, as one history
+step (the session's batch; a new layer's key held for the whole animation, as above), standing on the artboard: its middle at the artboard's middle, its lowest row near its bottom.
+Draw opens on the layer, and the message says what came in, with Undo.
 
 ## Breaking, placing and drops (Planned)
 
@@ -330,6 +405,23 @@ software rendering (SwiftShader) on a machine other builds were loading):
 | Publications while the stroke is drawn | 0 | 0 |
 | The commit, carried into nineteen later keys | 10 ms | 10 ms |
 | Open the workload's JSON (15.7 MB, every key's chunks written out), save as `.styk` | 1.0 s, 0.24 s | 1.0 s, 0.64 s |
+
+**With the tools** (`blocks.place`: a mouse stroke through the Place tool in Draw; `blocks.palette`: the palette holding 1,300
+made-up blocks, typed into, changed in category and wheel-scrolled; `npm run perf -- run --workload blocks-world`, 2026-11-15,
+three passes, RTX 4070 SUPER, the machine 79% busy with other work, beside `blocks.paint`, the editor's calls alone, in the same run):
+
+| | Place tool | Editor's calls |
+| --- | ---: | ---: |
+| Frame as seen during the stroke | 7.0 ms | 6.9 ms |
+| Input to frame, 95th percentile | 10.0 ms | — |
+| A paint step (median, slowest) | 0.47, 1.36 ms | 0.44, 0.89 ms |
+| Paint steps sent in 1.5 s | 159 (one a frame) | one a frame |
+| Publications while the stroke is drawn | 0 | 0 |
+| The commit, carried into nineteen later keys | 4.1 ms | 4.9 ms |
+
+The palette: frames as seen 6.9 ms, input to frame 16.1 ms at the 95th percentile, a keystroke's filtering at most 0.8 ms, a
+draw of the grid's visible rows at most 5.5 ms, and no node inserted while typing, scrolling or changing category (the app's
+tooltip, which writes its label as it shows, apart).
 
 A paint step is drawn in the next frame on both: the frame stays within one display period and nothing is published
 until the commit. The step as the interface makes it is 0.5 ms, above the 0.3 ms planned for the session's step alone (which

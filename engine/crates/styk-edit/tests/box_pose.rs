@@ -468,17 +468,250 @@ fn a_flipped_box_figure_faces_the_other_way_looking_the_same() {
     close(&now, &twin.map(|t| -was[t]), "each part has its mirror image's swing, mirrored");
     assert_eq!(flipped.get("root_x").and_then(Value::as_f64), Some(200.0), "it flips where it stands");
 
-    // Flipped back, it is as it was; upside down it cannot go.
+    // Flipped back, it is as it was.
     editor.ok("mirrorFigure", r#"["horizontal"]"#);
     let back = editor.object(uid);
     close(&angles(&back), &angles(&original), "flipped twice");
     assert_eq!(pose(&back), pose(&original));
-    assert_eq!(editor.refused("mirrorFigure", r#"["vertical"]"#), "errors.boxFigures.boxFiguresFlipSidewaysOnly");
+    // Upside down it is the sideways flip turned a half turn more (the mirror image across the other axis), its skin unmirrored,
+    // where it stands; turned over again it is as it was.
+    let before = editor.report().clone();
+    editor.ok("mirrorFigure", r#"["vertical"]"#);
+    editor.undo_redo(&before);
+    let over = editor.object(uid);
+    assert!(!over.get("image_text_flags").is_some_and(Value::truthy));
+    assert_eq!((pose(&over).facing, pose(&over).roll), (-45.0, 180.0));
+    assert_eq!(pose(&over).parts.get(&4), Some(&PartPose { turn: -45.0, tilt: -45.0 }));
+    close(&swings(&parsed, &over), &twin.map(|t| -was[t]), "upside down, each part has its mirror image's swing, mirrored");
+    assert_eq!((over.get("root_x").and_then(Value::as_f64), over.get("root_y").and_then(Value::as_f64)), (Some(200.0), Some(300.0)));
+    editor.ok("mirrorFigure", r#"["vertical"]"#);
+    close(&angles(&editor.object(uid)), &angles(&original), "turned over twice");
+    assert_eq!(pose(&editor.object(uid)), pose(&original));
     // A flip of the selection, and across frames, are the same flip.
     editor.ok("mirrorSelection", r#"["horizontal", {}]"#);
     assert_eq!(pose(&editor.object(uid)), shown);
     editor.ok("mirrorFiguresInFrames", r#"["horizontal"]"#);
     assert_eq!(pose(&editor.object(uid)), pose(&original));
+}
+
+// ------------------------------------------------------------------ the whole figure
+
+/// A three-quarter view of [`UPRIGHT`] at `at`, its head turned and every part swung away from its rest.
+fn swung_figure(editor: &mut Editor, parsed: &Model) -> (u32, Vec<f64>) {
+    let uid = editor.insert(UPRIGHT, r#","facing":45"#);
+    editor.ok("setBoxPart", r#"[{"segment":2,"turn":45}]"#);
+    let rest = parsed.rest_angles(Some(&pose(&editor.object(uid))), UNIT, false);
+    let posed: Vec<f64> = rest.iter().enumerate().map(|(i, r)| r + [0.2, -0.1, 0.6, -0.4, 0.0, 0.3, -0.25][i]).collect();
+    editor.ok("updateObject", &format!(r#"[{{"angles":{}}}]"#, text(&Value::nums(&posed))));
+    let swung = swings(parsed, &editor.object(uid));
+    (uid, swung)
+}
+
+fn root(object: &Value) -> [f64; 2] {
+    [object.get("root_x").and_then(Value::as_f64).unwrap(), object.get("root_y").and_then(Value::as_f64).unwrap()]
+}
+
+/// Every command that turns a whole figure turns a box figure as one piece: it changes its roll (clockwise as the viewer sees it, by
+/// as much as the figure turns) and nothing else of its pose, every part keeping its swing, its root turned about the centre when it
+/// has one. Rotate figure (what the inspector's Angle calls), the selection turned about a point, the figure transform dragged on the
+/// canvas, a range of frames, and the inspector's Angle across frames; each one history entry that undoes and redoes.
+#[test]
+fn every_whole_figure_rotation_rolls_a_box_figure() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let (uid, swung) = swung_figure(&mut editor, &parsed);
+    let views = pose(&editor.object(uid));
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let steps: [(&str, &str, f64, Option<[f64; 2]>); 4] = [
+        ("rotateFigure", "[1.5707963267948966]", quarter, None),
+        ("rotateSelection", r#"[-0.4, {"center":{"x":100,"y":250}}]"#, -0.4, Some([100.0, 250.0])),
+        ("rotateFiguresInFrames", "[0.25]", 0.25, None),
+        ("setPoseProperty", r#"["rotation", 0]"#, 0.0, None),
+    ];
+    let mut roll = 0.0;
+    for (method, args, by, center) in steps {
+        let object = editor.object(uid);
+        let before = editor.report().clone();
+        // The inspector's Angle is the first segment's angle less its definition's: it shows the roll plus the body's own swing, and
+        // setting it to 0 takes the roll and that swing away.
+        let by = if method == "setPoseProperty" { -(angles(&object)[0] - (-quarter)) } else { by };
+        editor.ok(method, args);
+        editor.undo_redo(&before);
+        let after = editor.object(uid);
+        roll += by.to_degrees();
+        let what = format!("after {method}({args})");
+        assert!((pose(&after).roll - roll).abs() < 1e-9, "{what}: rolled {} not {roll}", pose(&after).roll);
+        assert_eq!(Pose { roll: 0.0, ..pose(&after) }, views, "{what}: the views are kept");
+        close(&swings(&parsed, &after), &swung, &what);
+        let expected = center.map_or(root(&object), |c| {
+            let (s, k) = by.sin_cos();
+            let (x, y) = (root(&object)[0] - c[0], root(&object)[1] - c[1]);
+            [c[0] + x * k - y * s, c[1] + x * s + y * k]
+        });
+        assert!((root(&after)[0] - expected[0]).abs() < 1e-9 && (root(&after)[1] - expected[1]).abs() < 1e-9, "{what}: its root is at {:?}", root(&after));
+    }
+    // The figure transform dragged on the canvas: a quarter turn clockwise about its origin, one entry, the roll from where it began.
+    let object = editor.object(uid);
+    let [x, y] = root(&object);
+    let before = editor.report().clone();
+    editor.ok("beginFigureHandleDrag", &format!(r#"[{}, {y}, {{"joint":2,"scale":false}}]"#, x + 100.0));
+    editor.ok("transformFigureHandle", &format!("[{}, {}, {{}}]", x + 70.0, y + 70.0));
+    editor.ok("transformFigureHandle", &format!("[{x}, {}, {{}}]", y + 100.0));
+    editor.ok("commitFigureHandleDrag", "[]");
+    editor.undo_redo(&before);
+    let after = editor.object(uid);
+    assert!((pose(&after).roll - (pose(&object).roll + 90.0)).abs() < 1e-9, "dragged: rolled {}", pose(&after).roll);
+    close(&swings(&parsed, &after), &swung, "dragged");
+    assert_eq!(root(&after), [x, y], "it turned about its origin");
+}
+
+/// A pose drawn mirrored rolls the other way: the roll is made before the mirror, so a figure turned clockwise on the canvas has its
+/// roll taken back, and every part keeps its swing.
+#[test]
+fn a_mirrored_box_figure_rolls_the_other_way() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let (uid, _) = swung_figure(&mut editor, &parsed);
+    editor.ok("updateObject", r#"[{"image_text_flags":1}]"#);
+    let swung = swings(&parsed, &editor.object(uid));
+    editor.ok("rotateFigure", "[0.3]");
+    let after = editor.object(uid);
+    assert!((pose(&after).roll + 0.3f64.to_degrees()).abs() < 1e-9, "rolled {}", pose(&after).roll);
+    close(&swings(&parsed, &after), &swung, "mirrored, rotated");
+}
+
+/// Scaling a box figure scales it about its origin: its root stays, its views and its roll are kept, every part keeps its swing.
+#[test]
+fn a_scaled_box_figure_keeps_its_pose() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let (uid, swung) = swung_figure(&mut editor, &parsed);
+    editor.ok("rotateFigure", "[0.7]");
+    let object = editor.object(uid);
+    for (method, args) in [("scaleSelection", "[1.5, {}]"), ("scaleFiguresInFrames", "[2]"), ("setPoseProperty", r#"["scale", 50]"#)] {
+        let before = editor.report().clone();
+        editor.ok(method, args);
+        editor.undo_redo(&before);
+        let after = editor.object(uid);
+        assert_eq!(root(&after), root(&object), "{method}: about its origin");
+        assert_eq!(pose(&after), pose(&object), "{method}: the same views and roll");
+        close(&swings(&parsed, &after), &swung, method);
+    }
+    assert_eq!(editor.object(uid).get("scale").and_then(Value::as_f64), Some(0.5));
+}
+
+/// A flip composes with a roll as a mirror does: a figure lying down, flipped sideways, faces the other way lying the same way (the
+/// roll mirrored with the facing, so a figure on its back is still on its back); flipped again it is as it was. Upside down, a
+/// half turn more.
+#[test]
+fn a_rolled_box_figure_flips_as_its_mirror_image() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let (uid, _) = swung_figure(&mut editor, &parsed);
+    editor.ok("rotateFigure", "[-1.5707963267948966]");
+    let lying = editor.object(uid);
+    let was = swings(&parsed, &lying);
+    let twin = [0, 1, 3, 2, 4, 6, 5];
+    for (axis, roll) in [("horizontal", 90.0), ("vertical", 270.0)] {
+        let before = editor.report().clone();
+        editor.ok("mirrorFigure", &format!(r#"["{axis}"]"#));
+        editor.undo_redo(&before);
+        let flipped = editor.object(uid);
+        assert_eq!((pose(&flipped).facing, pose(&flipped).roll), (-45.0, roll), "{axis}");
+        close(&swings(&parsed, &flipped), &twin.map(|t| -was[t]), axis);
+        editor.ok("mirrorFigure", &format!(r#"["{axis}"]"#));
+        let back = editor.object(uid);
+        assert_eq!(pose(&back), pose(&lying), "{axis} twice");
+        close(&angles(&back), &angles(&lying), &format!("{axis} twice"));
+    }
+}
+
+/// Reset pose stands a box figure up again: its roll is taken away and every part rests in the views it has (its facing and
+/// turns kept, as a flipped figure stays flipped).
+#[test]
+fn reset_pose_stands_a_box_figure_up_at_rest_in_its_views() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let (uid, _) = swung_figure(&mut editor, &parsed);
+    editor.ok("rotateFigure", "[2.1]");
+    let views = Pose { roll: 0.0, ..pose(&editor.object(uid)) };
+    let before = editor.report().clone();
+    editor.ok("resetPose", "[]");
+    editor.undo_redo(&before);
+    let reset = editor.object(uid);
+    assert_eq!(pose(&reset), views);
+    assert!(reset.get("_stykBox").unwrap().get("roll").is_none(), "no roll is stored");
+    close(&swings(&parsed, &reset), &[0.0; 7], "every part at rest");
+}
+
+/// The read gives the roll as stored, and the tween gesture writes the roll it tweened: a breakdown half way between a standing key
+/// and a key lying on its back is half way down, in the earlier key's views, every part at rest.
+#[test]
+fn the_read_and_the_tween_gesture_carry_the_roll() {
+    let parsed = model(UPRIGHT);
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":90"#);
+    assert_eq!(editor.read("getBoxPose", "[]").get("roll").and_then(Value::as_f64), Some(0.0));
+    editor.tick = 8.0;
+    editor.ok("sheetInsertKey", r#"[["layer-1"], 8, {"blank":false}]"#);
+    editor.ok("rotateFigure", "[-1.5707963267948966]");
+    assert_eq!(editor.read("getBoxPose", "[]").get("roll").and_then(Value::as_f64), Some(-90.0));
+    editor.tick = 4.0;
+    editor.ok("beginTween", "[]");
+    editor.ok("updateTween", r#"[0.5, "breakdown"]"#);
+    editor.ok("commitDrag", "[]");
+    let tweened = editor.object(uid);
+    assert_eq!((pose(&tweened).facing, pose(&tweened).roll), (90.0, -45.0), "half way down, seen from the right");
+    close(&swings(&parsed, &tweened), &[0.0; 7], "both keys rest, so the breakdown rests");
+}
+
+/// A held item through its holder's whole-figure commands: rotated with its holder it keeps its own roll (the hand it inherits from
+/// carries the holder's) and its swing; flipped with its holder, its swing is mirrored from what its hand gives it before to what the
+/// flipped hand gives it after; given a new shape in the hand, it keeps its swing under the hand.
+#[test]
+fn a_held_item_keeps_its_swing_through_its_holders_rotation_flip_and_a_new_shape() {
+    let mut editor = Editor::new();
+    let holder = editor.insert(UPRIGHT, r#","facing":90"#);
+    let item = editor.insert(ITEM, r#","facing":270"#);
+    editor.ok("joinFigure", &format!("[{holder}, 5]"));
+    // Its swing as drawn: its stored angle less its rest angle under the orientation the hand gives it (the engine's functions).
+    let swing = |editor: &mut Editor| {
+        let tree = editor.report().clone();
+        let document = styk_eval::load::Loader::new().document(&tree, "").unwrap();
+        let (hand, sword) = (editor.object(holder), editor.object(item));
+        let figure = |object: &Value| document.figure(object.get("figure_type_id").and_then(Value::as_f64).unwrap() as u32).unwrap().clone();
+        let (holding, held) = (figure(&hand), figure(&sword));
+        let index = holding.segments.iter().position(|s| s.id == 5).unwrap();
+        let orientation = boxes::locate(&holding, Some(&pose(&hand)), None, index).unwrap().orientation;
+        let mut rest = vec![0.0; held.segments.len()];
+        boxes::rest_angles_held(&held, Some(&pose(&sword)), Some(&orientation), UNIT, false, &mut rest);
+        angles(&sword)[0] - rest[0]
+    };
+    let at_rest = swing(&mut editor);
+    let stored = angles(&editor.object(item))[0];
+    editor.ok("updateObject", &format!(r#"[{{"angles":[{}]}}]"#, stored + 0.3 - at_rest));
+    editor.ok("select", &format!("[{holder}, -1]"));
+    let before = editor.report().clone();
+    editor.ok("rotateFigure", "[1.2]");
+    editor.undo_redo(&before);
+    assert!((pose(&editor.object(holder)).roll - 1.2f64.to_degrees()).abs() < 1e-9);
+    assert_eq!(pose(&editor.object(item)).roll, 0.0, "the item's own roll is not changed: its hand carries the holder's");
+    close(&[swing(&mut editor)], &[0.3], "rotated with its holder");
+    // Flipped with its holder (a root flip takes what is joined to it): the item's swing is mirrored under what the hand gives it.
+    for method in ["mirrorFigure", "mirrorSelection", "mirrorFiguresInFrames"] {
+        let before = editor.report().clone();
+        editor.ok(method, if method == "mirrorSelection" { r#"["horizontal", {}]"# } else { r#"["horizontal"]"# });
+        editor.undo_redo(&before);
+        close(&[swing(&mut editor)], &[-0.3], &format!("{method} with its holder"));
+        editor.ok(method, if method == "mirrorSelection" { r#"["horizontal", {}]"# } else { r#"["horizontal"]"# });
+        close(&[swing(&mut editor)], &[0.3], &format!("{method} twice"));
+    }
+    // A new shape for the item, held: its swing under the hand is kept.
+    let type_id = editor.object(item).get("figure_type_id").and_then(Value::as_f64).unwrap();
+    let longer = ITEM.replace(r#""end":[8,8,0]"#, r#""end":[8,4,0]"#);
+    let answer = editor.call_bytes("replaceBoxModel", &format!(r#"[{{"figure":{type_id},"model":{longer},"picture":{{"@bytes":0}}}}]"#), skin(32, 16));
+    assert_eq!(answer.get("status").and_then(Value::as_str), Some("ok"), "{}", text(&answer));
+    close(&[swing(&mut editor)], &[0.3], "a new shape in the hand");
 }
 
 // ------------------------------------------------------------------ a new skin, a new shape
@@ -671,12 +904,13 @@ fn a_box_figure_is_copied_pasted_duplicated_stacked_scaled_and_deleted_as_any_fi
         editor.ok(method, args);
         editor.undo_redo(&before);
     }
-    // Brought to the front (a layer of its own above the others), it keeps its pose.
+    // Brought to the front (a layer of its own above the others), it keeps its pose: its views, and the roll the rotation gave it.
+    let rolled = Pose { roll: 0.5f64.to_degrees(), ..pose(&original) };
     editor.ok("bringToFront", "[]");
-    assert_eq!(pose(&editor.object(editor.uid.unwrap())), pose(&original));
+    assert_eq!(pose(&editor.object(editor.uid.unwrap())), rolled);
     let scaled = editor.object(editor.uid.unwrap());
     assert_eq!(scaled.get("scale").and_then(Value::as_f64), Some(2.0));
-    assert_eq!(pose(&scaled), pose(&original), "scaled, it keeps its views");
+    assert_eq!(pose(&scaled), rolled, "scaled, it keeps its views");
     let rest = parsed.rest_angles(Some(&pose(&scaled)), UNIT * 2.0, false);
     assert_eq!(angles(&scaled).len(), rest.len());
     close(&swings(&parsed, &original), &swung, "the original is untouched");

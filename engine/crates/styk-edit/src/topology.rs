@@ -2283,7 +2283,7 @@ impl Editor {
         let old = figures[index].clone();
         let old_segments = items(old.get("segments"));
         let old_index = |id: Option<f64>| id.and_then(|id| old_segments.iter().rposition(|s| handle(s.get("segment_id")) == Some(id)));
-        self.replace_definition_reposing(index, replacement, &label, &|object: &mut Value| {
+        self.replace_definition_reposing(index, replacement, &label, &|object: &mut Value, _: &[Value], _: usize| {
                     let pose = Pose::of(object);
                     let at_old = |s: &Value| old_index(handle(s.get("segment_id")));
                     let angles = new_segments
@@ -2330,10 +2330,10 @@ impl Editor {
     }
 
     /// The definition at `index` replaced by `replacement` (its `figure_type_id` and `segment_count` set) as one history entry: every
-    /// pose of it changed by `repose` (`replaceFigureDefinition` keeps each handle's offset from the old definition; a box figure's new
-    /// shape keeps each part's swing, `replaceBoxModel`), and figures joined to a handle the replacement lacks staying where they were
-    /// drawn.
-    pub(crate) fn replace_definition_reposing(&mut self, index: usize, replacement: Value, label: &str, repose: &dyn Fn(&mut Value)) -> Result<(), EditError> {
+    /// pose of it changed by `repose` (given the pose, its frame's figures as they were and its slot there; `replaceFigureDefinition`
+    /// keeps each handle's offset from the old definition; a box figure's new shape keeps each part's swing, `replaceBoxModel`), and
+    /// figures joined to a handle the replacement lacks staying where they were drawn.
+    pub(crate) fn replace_definition_reposing(&mut self, index: usize, replacement: Value, label: &str, repose: &dyn Fn(&mut Value, &[Value], usize)) -> Result<(), EditError> {
         let type_id = self.report.get("figure_types").and_then(|f| f.item(index)).and_then(|f| f.get("figure_type_id").cloned()).unwrap_or(Value::Null);
         let new_segments = items(replacement.get("segments"));
         let handles: HashSet<u64> = new_segments.iter().filter_map(|s| handle(s.get("segment_id"))).map(key_of).chain([0]).collect();
@@ -2359,9 +2359,9 @@ impl Editor {
                     }
                     set(&mut list[slot], "join", Value::Null);
                 }
-                for object in list.iter_mut() {
+                for (slot, object) in list.iter_mut().enumerate() {
                     if object.get("figure_type_id").is_some_and(|id| crate::history::js_strict_eq(id, &type_id)) {
-                        repose(object);
+                        repose(object, &objects, slot);
                     }
                 }
             }

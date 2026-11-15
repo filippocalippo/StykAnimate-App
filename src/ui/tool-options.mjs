@@ -48,6 +48,8 @@ import {t as interfaceText, messageText as toolOptionsText} from '../localizatio
  *               swap: {command, label, icon}
  *   recent      colors: [#rrggbb], max
  *   segmented   options [{value, label, icon}], value, iconOnly
+ *   custom      element: a control the tool makes and keeps up to date itself (a block layer's current block and
+ *               hotbar, src/blocks/block-tools.mjs); the bar places, measures and folds it and never writes into it
  *
  * planToolOptions() is the pure fold model; createToolOptions() is the thin DOM
  * half: it renders, measures, folds, keeps the bar one tab stop with arrow
@@ -61,7 +63,7 @@ import {installRovingFocus} from './roving-focus.mjs';
 import {createPopover} from './ui-popover.mjs';
 import {formatPropertyValue} from '../property-controls.mjs';
 
-export const OPTION_KINDS = Object.freeze(['toggle', 'toggles', 'button', 'split', 'select', 'field', 'stepper', 'colors', 'recent', 'segmented']);
+export const OPTION_KINDS = Object.freeze(['toggle', 'toggles', 'button', 'split', 'select', 'field', 'stepper', 'colors', 'recent', 'segmented', 'custom']);
 
 export {toolOptionsText};
 
@@ -101,6 +103,7 @@ function checkDescriptor(descriptor, where, ids, sub = false) {
     if (!descriptor.items?.length) throw messageError(new TypeError(''), "errors.toolOptions.toolOptionListsNoToggles", {id: id});
     descriptor.items.forEach((item, index) => checkDescriptor(item, `${id}.${index}`, ids, true));
   }
+  if (kind === 'custom' && !(descriptor.element?.nodeType === 1)) throw messageError(new TypeError(''), "errors.toolOptions.toolOptionNeedsAnElement", {id: id});
   if ((kind === 'select' || kind === 'segmented') && !descriptor.options?.length) throw messageError(new TypeError(''), "errors.toolOptions.toolOptionHasNoOptions", {id: id});
 }
 
@@ -637,7 +640,8 @@ export function createToolOptions({descriptors = [], label = '', labelKey, label
   }
 
   const BUILD = {toggle: item => buildButton(item, {toggle: true}), button: item => buildButton(item), toggles: buildSet, split: buildSplit,
-    select: buildSelect, field: buildField, stepper: buildStepper, colors: buildColors, recent: buildRecent, segmented: buildSegmented};
+    select: buildSelect, field: buildField, stepper: buildStepper, colors: buildColors, recent: buildRecent, segmented: buildSegmented,
+    custom: item => { const root = node('div', 'ui-optbar-custom'); appendLocalized(root, item.element); return root; }};
 
   function sync(item) {
     const root = roots.get(item.id);

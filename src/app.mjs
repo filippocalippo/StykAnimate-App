@@ -352,7 +352,7 @@ const stageHead = createStageHead({
   toasts: () => toasts,
   openMenu: (items, anchor, options) => showCommandMenu(items, anchor, options),
   toolOptions: () => ({ registry: commands, context: commandContext, icon: (name, className) => icon(name, className), t: kitT, overlays,
-    onChange: ({ id, value }) => { if (id === "rig-mode") { flushPoseMove(); state.rigMode = value; queueUI(); } } }),
+    onChange: (change) => { if (change.id === "rig-mode") { flushPoseMove(); state.rigMode = change.value; queueUI(); } else drawingController?.toolOptionChange(change); } }),
 });
 const toasts = createToasts({
   host: $("toast"),
@@ -479,7 +479,7 @@ function syncStageHead() {
     "toggle-isolate": Boolean(state.isolateMode),
   });
   // The tool's options are written when the tool or its values change (the bar syncs its own pressed states).
-  const optionsKey = `${drawingController?.active ? "draw" : state.tool}|${state.rigMode}`;
+  const optionsKey = `${drawingController?.active ? drawingController.optionsKey() : state.tool}|${state.rigMode}`;
   if (optionsKey !== shownToolOptions) { shownToolOptions = optionsKey; stageHead.setToolOptions(toolOptionDescriptors(), { tool: state.tool, label: interfaceText("app.toolOptions"), labelKey: "app.toolOptions" }); }
   syncModeMessage();
 }
@@ -490,7 +490,7 @@ let shownToolOptions = "";
  * you are (the crumb).
  */
 function toolOptionDescriptors() {
-  if (state.tool !== "rig" || drawingController?.active) return [];
+  if (state.tool !== "rig" || drawingController?.active) return drawingController?.active ? drawingController.toolOptions() : [];
   return [
     { id: "rig-mode", kind: "select", label: interfaceText("app.drag"), labelKey: "app.drag", showLabel: true, description: interfaceText("app.rigEditMode"), descriptionKey: "app.rigEditMode", elementId: "rig-mode", value: state.rigMode,
       options: [{ value: "move", label: interfaceText("app.moveJoint"), labelKey: "app.moveJoint" }, { value: "rotate", label: interfaceText("app.rotateBranch"), labelKey: "app.rotateBranch" }] },
@@ -1294,7 +1294,7 @@ function viewGestureActive() { return wheelZoom.interacting || panIdle !== null 
 // detail: wheel panning has no end event, and quick drag strokes stay one gesture.
 function continuePan() { clearTimeout(panIdle); panIdle = setTimeout(() => { panIdle = null; requestRender(); }, 100); }
 function fitSelection() {
-  flushPoseMove();
+  if (drawingController?.blocks?.fitWorld()) return; flushPoseMove();
   const b = selectionBounds();
   if (!Number.isFinite(b.minX)) return fit();
   const points = [
@@ -2010,7 +2010,7 @@ function renderProperties() {
 
 let construction;
 function setTool(tool) {
-  if(drawingController?.active){const name=tool==='hand'?'pan':tool==='select'?'transform':tool.replace('drawing-','');if(['brush','eraser','fill','lasso','shape','transform','pan'].includes(name))return drawingController.setTool(name);return;}
+  if(drawingController?.active){const name=tool==='hand'?'pan':tool==='select'?'transform':tool.replace('drawing-','');if(['brush','eraser','fill','lasso','shape','transform','pan'].includes(name)||name.startsWith('blocks-'))return drawingController.setTool(name);return;}
 
   if (tool !== 'attach') state.figureJoin = null;
   if (state.tool !== tool) construction?.cancel();
@@ -3507,7 +3507,7 @@ async function importFilesTracked(files) {
   try {
     for (const file of files) {
       const started = performance.now();
-      try {
+      try { if (/\.(schem|schematic|nbt|litematic)$/i.test(file.name)) { status({messageKey: "app.ready", messageParams: {}}); await drawingController?.blocks?.bringInBuild(file); continue; }
       if (/\.(png|jpe?g|gif|bmp|webp)$/i.test(file.name)) {
         if (/\.png$/i.test(file.name) && (await blocksCharacters?.offerSkin(file) ?? 'picture') !== 'picture') continue;
         if (
@@ -4026,7 +4026,7 @@ function showZoomMenu(anchor) {
       messageTuple(["zoom-out", "minus", interfaceText("app.zoomOut"), "−"], {2: {key: "app.zoomOut", params: {}}}),
       null,
       messageTuple(["zoom-reset", "frame", interfaceText("app.fitCanvas"), "Shift 1"], {2: {key: "app.fitCanvas", params: {}}}),
-      messageTuple(["zoom-selection", "center", interfaceText("app.fitSelection"), "Shift 2", !editor.object], {2: {key: "app.fitSelection", params: {}}}),
+      messageTuple(["zoom-selection", "center", interfaceText("app.fitSelection"), "Shift 2", !editor.object && !drawingController?.blocks?.active], {2: {key: "app.fitSelection", params: {}}}),
       null,
       ...[25, 50, 100, 200].map((n) => ["zoom-" + n, "zoom", n + "%", ""]),
     ],
@@ -4992,7 +4992,7 @@ function locateHovered(direction) {
 }
 function hotkeyScopes(event) {
   const scopes = [];
-  if(drawingController?.active&&!event.target.closest?.('.layer-timeline,.sheet-filmstrip'))scopes.push('drawing');
+  if(drawingController?.active&&!event.target.closest?.('.layer-timeline,.sheet-filmstrip'))scopes.push(...(drawingController.blocks?.active?['blocks']:[]),'drawing');
   if (state.polygon) scopes.push('polygon');
   if (event.target.closest?.('#viewport')) {
     if (state.hoverHandle || state.hoverCameraHandle) scopes.push('hover');
@@ -5005,7 +5005,7 @@ function hotkeyScopes(event) {
   return scopes;
 }
 function cancelKeyboardCommand() {
-  if(drawingController?.active||drawingController?.operation){drawingController.cancel();drawingController.cancelSelection();}
+  if(drawingController?.active||drawingController?.operation){drawingController.cancel();drawingController.cancelSelection();drawingController.blocks?.deselect();}
   state.rigAnchorPick = null;
   syncModeMessage();
   if (keyboardHandleGesture) {
@@ -5027,7 +5027,7 @@ function runKeyboardCommand(id, event, modifiers = {shift: event.shiftKey}) {
   if(id!=='cancel'&&id!=='play-pan'&&(drawingController?.gesture?.kind==='stroke'||drawingController?.loading||drawingController?.selection?.committing||drawingController?.operation))
     return drawingController.afterGesture(()=>runKeyboardCommand(id,event,modifiers));
   if(drawingController?.active){
-    if(id==='play-pan')drawingController.finish();
+    if(drawingController.blocks?.active&&!event.target.closest?.('.layer-timeline,.sheet-filmstrip')&&drawingController.blocks.hotkey(id))return;if(id==='play-pan')drawingController.finish();
     if(id.startsWith('drawing-')){drawingController.finish();const tool=id.slice(8),actions={'select-all':'select-all',deselect:'deselect','invert-selection':'invert-selection','fill-selection':'fill-selection',mirror:'mirror-x','flip-view':'flip-view','swap-colors':'swap-colors'};if(['brush','eraser','fill','lasso','shape'].includes(tool))drawingController.tool=tool;else if(tool==='apply')drawingController.run(()=>drawingController.applySelection());else if(actions[tool])return drawingController.run(()=>drawingController.action(actions[tool]));else drawingController.hotkey(tool);drawingController.sync();return;}
     if(['copy','cut','paste'].includes(id)&&!event.target.closest?.('.layer-timeline,.sheet-filmstrip')&&(drawingController.selection||drawingController.marquee||id==='paste'&&drawingController.pixelClipboard))return drawingController.action(id+'-pixels');
     // Delete keeps its global binding: the drawing scope deliberately leaves it
@@ -5868,7 +5868,7 @@ async function init() {
     beforeEdit: () => propertyControls?.commit(), onError: fail});
   canvasGuides = new CanvasGuides({button: $('canvas-guides-button'), trigger: $('guides-options-button'), viewport,
     getState: () => ({settings: state.settings, view: state.view, report: editor.report,
-      hidden: state.playing || state.previewing}),
+      hidden: state.playing || state.previewing, cells: drawingController?.blocks?.active ? drawingController.blocks.gridCells() : null}),
     onChange: patch => editorSettings.commit(patch)});
   window.styk.onionSkins = () => onionSkins() && editor._shown.skins(onionController.request({selected: selection(), hidden: state.hidden}));
   // The shell: the stored layout loads before its first commit, then the dock
@@ -5992,7 +5992,7 @@ async function init() {
       requestRender();
     },
     commit: ({ token, value }) => {
-      if(token.drawing){drawingController.propertySet(token.drawing,value);queueUI();return;}
+      if(token.drawing){drawingController.propertySet(token.drawing,value,{commit:true});queueUI();return;}
       if (token.cameraMotion) return cameraMotionControls.commitProperty(token.cameraMotion, value);
       if(token.binding&&token.ticks){editor.cancelAnimationEdit();editor.addAnimationKeys(token.ticks.map(tick=>({target:token.binding.target,property:token.binding.property,tick,value:token.binding.fromUI(value),...token.binding.options})));
       } else if (token.binding && token.indices?.length > 1) {
@@ -6257,7 +6257,7 @@ bindProjectPalette({colors:()=>projectColors(editor.report),add:color=>editor.ad
   remove:color=>editor.removePaletteColor(color),move:(color,index)=>editor.movePaletteColor(color,index),
   subscribe:listener=>{const changed=event=>{if(event.detail?.palette||event.detail?.kind==='document')listener();};editor.addEventListener('change',changed);return()=>editor.removeEventListener('change',changed);}});
 installColorPickers((input, event) => {
-  if(input.dataset.drawSetting==='color'||input.dataset.drawSetting==='color2')return drawingController?.colorPicker(input);
+  if(['color','color2','blockTint'].includes(input.dataset.drawSetting))return drawingController?.colorPicker(input);
   if(input.dataset.paletteColor!==undefined){
     const uid=editor.selectedUid,figure=editor.figure,report=editor.report,tick=editor.tick;
     const entry=editor.figurePalette().find(entry=>entry.color===input.dataset.paletteColor);

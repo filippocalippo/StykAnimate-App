@@ -311,11 +311,12 @@ and figures attached to that branch. Unselected segment poses stay unchanged,
 and connected children follow their parent endpoints. Each command is one undo step.
 
 A box figure ([BLOCKS.md](BLOCKS.md)) flips by turning to face the other way rather than
-by mirroring its pictures, so its skin stays the right way round: its facing and its
-parts' turns are mirrored, and each part takes the pose of its mirror-image part (an arm
-the other arm's). The figure's mirror flag is left as it was. A box figure cannot be
-flipped upside down: the flip is refused with a message. A segment or branch flip of a
-box figure reflects those parts' angles as it does for any figure.
+by mirroring its pictures, so its skin stays the right way round: its facing, its roll and
+its parts' turns are mirrored, and each part takes the pose of its mirror-image part (an arm
+the other arm's). A figure lying on its back, flipped, faces the other way still lying on
+its back. The figure's mirror flag is left as it was. Flipped upside down, a box figure is
+the sideways flip turned a half turn more. A segment or branch flip of a box figure
+reflects those parts' angles as it does for any figure.
 
 ## Box figure commands
 
@@ -333,6 +334,18 @@ In Properties a box figure leads with **Facing**, and a selected part with **Tur
 step either way, **Tilt** for a part, and the views a turn has (45° │ 22.5°); a mob adds **Looks**, a player **Skin**, and a
 figure whose pictures came from another pack says so and offers **Use current pack** (src/blocks/box-sections.mjs). A part's
 Joint section shows its swing (Angle) and Static alone: its stored length, bend, width and colour draw nothing.
+
+The figure commands turn a box figure as one piece. Rotate figure (the inspector's Angle),
+rotating the selection, the Alt-drag transform and rotating a range of frames turn its
+roll, the turn of the whole figure in the picture plane about its origin, together with
+its stored angles, so the parts that hang from its root stay together and every part keeps
+its swing; a figure joined to a branch that turns rolls with it. An item held in a hand
+is not rolled itself: the hand carries the roll. Scale scales a box figure about its
+origin. Reset pose stands it up again (no roll) with every part at rest in the views it
+has. The roll tweens between keys like any angle while the views hold, and the tween
+gesture keys it. The inspector's X and Y are the figure's origin, between its feet; its
+Angle is the first part's angle less its definition's, which is the roll plus that part's
+own swing (`getBoxPose().roll` is the roll alone).
 
 ## Alt-drag figure transforms
 

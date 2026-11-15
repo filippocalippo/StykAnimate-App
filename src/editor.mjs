@@ -216,7 +216,7 @@ export class Editor extends EventTarget {
     this._segmentSelection = null;
     this._branchSelection = null;
     if (joint && typeof joint === 'object') return this.select(uid, -1, joint);
-    const valid = this.selectionFrame.objects.some(o => o.unique_id === uid);
+    const valid = this.selectionFrame.objects.some(o => o.unique_id === uid) && !this.isBlockCarrier(uid);
     if(valid&&this.report._styk?.layerSheet)this.report._styk.layers.activeId=this.layerForUid(uid);
     if (!valid) this.selectedUid = null;
     else if (toggle || add) {
@@ -228,7 +228,7 @@ export class Editor extends EventTarget {
   }
   selectMany(uids) {
     this._branchSelection = null;
-    const existing = new Set(this.selectionFrame.objects.filter(o=>!this.isFigureFocusLocked(o.unique_id)).map(o => o.unique_id));
+    const existing = new Set(this.selectionFrame.objects.filter(o=>!this.isFigureFocusLocked(o.unique_id)&&!this.isBlockCarrier(o.unique_id)).map(o => o.unique_id));
     this.selectedUids = new Set([...uids].filter(uid => existing.has(uid)));
     this._selectedUid = [...this.selectedUids].at(-1) ?? null; this.selectedJoint = -1;
     this._emit('selection'); return this.selectedObjects;

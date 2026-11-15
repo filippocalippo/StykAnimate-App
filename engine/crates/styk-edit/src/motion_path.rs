@@ -1596,6 +1596,12 @@ impl Editor {
         }
         for (s, segments) in by_object {
             let figure = (s != slot).then(|| self.figure_of(&object_at(&posed.working, s))).flatten();
+            // A joined box figure rolls with the branch it hangs from; an item in a hand turns by its swing (box_pose.rs).
+            let held = figure.as_ref().is_some_and(crate::box_pose::is_box_figure) && {
+                let figures = crate::sheet::items(self.report.get("figure_types"));
+                let objects = crate::sheet::items(posed.working.get("objects"));
+                objects.get(s).is_some_and(|object| crate::box_pose::inherits_holder(&figures, &objects, object))
+            };
             let Some(record) = object_mut(&mut posed.working, s) else { continue };
             let Some(angles) = record.get_mut("angles") else { continue };
             let Some(list) = angles.make_arr() else { continue };
@@ -1605,7 +1611,7 @@ impl Editor {
                 }
             }
             angles.repack();
-            if let Some(figure) = figure { crate::origin::rotate_support(&figure, record, delta); }
+            if let Some(figure) = figure { crate::transform::turn_with_angles(&figure, record, delta, held); }
         }
         Ok(())
     }

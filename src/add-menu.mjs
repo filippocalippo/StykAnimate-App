@@ -1,6 +1,6 @@
 /**
  * The Add menu (experience.md §3.3): the rail's + in Animate, and in Draw the +'s corner tick, led there by New drawing
- * layer. What today's Insert dialog added, one list: a stick figure, text, an image, the features' own rows after it
+ * layer and New block layer. What today's Insert dialog added, one list: a stick figure, text, an image, the features' own rows after it
  * (Blocks: Character from skin… and Blocks…, src/blocks/characters.mjs), figures from a file, a movieclip; another copy of
  * a figure already in the project; the examples.
  *
@@ -27,7 +27,8 @@ export function addMenuItems(app, {draw = false} = {}) {
     run: () => { if (app.builderActive()) return app.toast(interfaceText("app.finishTheFigureOrReturnToAnimateTo3"), "app.finishTheFigureOrReturnToAnimateTo3", {}); app.openSample(sample.path).catch(app.fail); } }));
   const drawing = app.drawing();
   return [
-    ...(draw ? [{ label: interfaceText("app.newDrawingLayer"), labelKey: "app.newDrawingLayer", icon: "brush", run: () => drawing?.run(() => drawing.action("new")) }, null] : []),
+    ...(draw ? [{ label: interfaceText("app.newDrawingLayer"), labelKey: "app.newDrawingLayer", icon: "brush", run: () => drawing?.run(() => drawing.action("new")) },
+      { label: interfaceText("blocksWorld.newBlockLayer"), labelKey: "blocksWorld.newBlockLayer", icon: "block", run: () => drawing?.blocks?.newLayer().catch(app.fail) }, null] : []),
     messageTuple(["add-figure", "person", interfaceText("app.stickFigure")], {2: {key: "app.stickFigure", params: {}}}),
     // The Add menu's own short names (today's Insert dialog: Text, Image), not the File menu's longer ones.
     { command: "add-text", icon: "text", label: interfaceText("app.text"), labelKey: "app.text", shortcut: app.menuShortcut("add-text", "T") },

@@ -303,6 +303,78 @@ const commands = {
   "finish-polygon": {
     "key": "commands.finishPolygon"
   },
+  "blocks-place": {
+    "key": "blocksWorld.command.place"
+  },
+  "blocks-break": {
+    "key": "blocksWorld.command.break"
+  },
+  "blocks-fill": {
+    "key": "blocksWorld.command.fill"
+  },
+  "blocks-box": {
+    "key": "blocksWorld.command.box"
+  },
+  "blocks-select": {
+    "key": "blocksWorld.command.select"
+  },
+  "blocks-pick": {
+    "key": "blocksWorld.command.pick"
+  },
+  "blocks-slot-1": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 1
+    }
+  },
+  "blocks-slot-2": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 2
+    }
+  },
+  "blocks-slot-3": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 3
+    }
+  },
+  "blocks-slot-4": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 4
+    }
+  },
+  "blocks-slot-5": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 5
+    }
+  },
+  "blocks-slot-6": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 6
+    }
+  },
+  "blocks-slot-7": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 7
+    }
+  },
+  "blocks-slot-8": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 8
+    }
+  },
+  "blocks-slot-9": {
+    "key": "blocksWorld.command.slot",
+    "params": {
+      "slot": 9
+    }
+  },
   "drawing-brush": {
     "key": "commands.drawingBrush"
   },
@@ -488,6 +560,9 @@ export const hotkeyCategoryMessages = {
   "Drawing": {
     "key": "hotkeyCaptions.category.drawing"
   },
+  "Blocks": {
+    "key": "blocksWorld.command.category"
+  },
   "Library": {
     "key": "hotkeyCaptions.category.library"
   },
@@ -525,6 +600,9 @@ export const hotkeyScopeMessages = {
   },
   "animate": {
     "key": "blocksCharacters.command.scope"
+  },
+  "blocks": {
+    "key": "blocksWorld.command.scope"
   }
 };
 export const hotkeyLabelMessage = id => commands[id] ?? null;

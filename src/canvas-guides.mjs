@@ -163,13 +163,17 @@ export class CanvasGuides {
     if (inactive) return;
     const w = this.viewport.clientWidth, h = this.viewport.clientHeight;
     const x = this.drag?.axis === 'X' ? this.preview : s.canvasGuideX, y = this.drag?.axis === 'Y' ? this.preview : s.canvasGuideY;
-    const signature = [w,h,v.x,v.y,v.scale,r.canvas_width,r.canvas_height,s.canvasGrid,s.canvasGridSpacing,s.canvasGridOpacity,s.canvasGuideVertical,s.canvasGuideHorizontal,s.canvasGuidesLocked,x,y].join(',');
+    // A block layer selected in Draw (`cells`: its cell size and origin) aligns the grid to its cells, over the whole
+    // stage, since its world reaches far outside the artboard.
+    const cells = this.getState().cells ?? null;
+    const signature = [w,h,v.x,v.y,v.scale,r.canvas_width,r.canvas_height,s.canvasGrid,s.canvasGridSpacing,s.canvasGridOpacity,s.canvasGuideVertical,s.canvasGuideHorizontal,s.canvasGuidesLocked,x,y,cells?.spacing,cells?.x,cells?.y].join(',');
     if (signature === this.signature) return; this.signature = signature;
-    const left = Math.max(0,v.x), top = Math.max(0,v.y), right = Math.min(w,v.x+r.canvas_width*v.scale), bottom = Math.min(h,v.y+r.canvas_height*v.scale);
+    const left = cells ? 0 : Math.max(0,v.x), top = cells ? 0 : Math.max(0,v.y), right = cells ? w : Math.min(w,v.x+r.canvas_width*v.scale), bottom = cells ? h : Math.min(h,v.y+r.canvas_height*v.scale);
     this.grid.hidden = !s.canvasGrid || right <= left || bottom <= top;
     // Coarsen below eight screen pixels to prevent moiré and unbounded density.
-    const base = s.canvasGridSpacing * v.scale, step = base * Math.max(1, 2 ** Math.ceil(Math.log2(8 / base)));
-    Object.assign(this.grid.style, {left:left+'px',top:top+'px',width:Math.max(0,right-left)+'px',height:Math.max(0,bottom-top)+'px',backgroundSize:`${step}px ${step}px`,backgroundPosition:`${v.x-left}px ${v.y-top}px`,opacity:s.canvasGridOpacity});
+    const base = (cells?.spacing ?? s.canvasGridSpacing) * v.scale, step = base * Math.max(1, 2 ** Math.ceil(Math.log2(8 / base)));
+    const ox = v.x + (cells?.x ?? 0) * v.scale, oy = v.y + (cells?.y ?? 0) * v.scale;
+    Object.assign(this.grid.style, {left:left+'px',top:top+'px',width:Math.max(0,right-left)+'px',height:Math.max(0,bottom-top)+'px',backgroundSize:`${step}px ${step}px`,backgroundPosition:`${ox-left}px ${oy-top}px`,opacity:s.canvasGridOpacity});
     for (const [axis, cls, value, size, shown] of [['X','vertical',x,r.canvas_width,s.canvasGuideVertical],['Y','horizontal',y,r.canvas_height,s.canvasGuideHorizontal]]) {
       const line = this.overlay.querySelector('.'+cls), handle = line.firstElementChild;
       const position = (axis === 'X' ? v.x : v.y) + value * size * v.scale;

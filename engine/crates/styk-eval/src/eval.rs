@@ -305,6 +305,19 @@ impl<'a> Sampler<'a> {
         self.value_from(v, true, self.unwrapped_before(&v, far))
     }
 
+    /// An angle in degrees (a box figure's roll): as [`Sampler::angle`] takes the shorter way round between keys, each key's value
+    /// unwrapped next to the earlier one's, so the interval starts exactly at the earlier key's value.
+    fn degrees(&self, v: [Option<f64>; 4]) -> f64 {
+        let Some(a) = v[1] else { return 0.0 };
+        let near = |from: f64, to: f64| from + shortest_degrees(to - from);
+        let b = v[2].map(|b| near(a, b));
+        let after = match (b, v[3]) {
+            (Some(b), Some(next)) => Some(near(b, next)),
+            _ => None,
+        };
+        self.value_from([v[0].map(|before| near(a, before)), Some(a), b, after], false, None)
+    }
+
     /// The unwrapped angle at key index-1 when the run starts before it.
     fn unwrapped_before(&self, v: &[Option<f64>; 4], far: &dyn Fn(usize) -> Option<f64>) -> Option<f64> {
         if !self.exact || self.auto || !self.legacy || !(self.has_prev && self.ticks[0] > 1.0 && v[0].is_some()) {
@@ -366,6 +379,19 @@ impl<'a> Sampler<'a> {
         let m2 = if !right { endpoint_slope(h1, h0, d1, d0) } else { interior_slope(h1, h2, d1, d2) };
         let (t2, t3) = (t * t, t * t * t);
         (2.0 * t3 - 3.0 * t2 + 1.0) * u1 + (t3 - 2.0 * t2 + t) * h1 * m1 + (3.0 * t2 - 2.0 * t3) * u2 + (t3 - t2) * h1 * m2
+    }
+}
+
+/// `shortest` in degrees: `d` wrapped into (−180, 180]. Exact: the remainder of a division by 360 is exact in `f64`, and so is
+/// moving a remainder beyond a half turn by a whole one.
+fn shortest_degrees(d: f64) -> f64 {
+    let r = d % 360.0;
+    if r > 180.0 {
+        r - 360.0
+    } else if r <= -180.0 {
+        r + 360.0
+    } else {
+        r
     }
 }
 
@@ -572,7 +598,7 @@ fn tween_interval(doc: &Document, seq: &Seq, index: usize, t: f64, exact: bool, 
             continue;
         };
         let recs: [Option<&Object>; 4] = frames.map(|f| f.and_then(|f| f.object_near(o.uid, slot)).filter(|x| x.figure == o.figure).map(|x| &**x));
-        objects.push(Arc::new(tween_object(&sampler, fig, o, next, &recs, auto, cancelled)));
+        objects.push(Arc::new(tween_object(doc, &sampler, &frames, fig, o, next, &recs, auto, cancelled)));
     }
     let camera = match (a.frame.camera, b.frame.camera) {
         (Some(ca), Some(cb)) => {
@@ -614,7 +640,10 @@ fn tween_interval(doc: &Document, seq: &Seq, index: usize, t: f64, exact: bool, 
     }
 }
 
-fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Option<&Object>; 4], auto: bool, cancelled: &(dyn Fn() -> bool + Sync)) -> Object {
+/// The tween of figure `o` (of the key `frames[1]`) toward `next` (of `frames[2]`), `recs` its poses at the keys `frames` (the
+/// interval's key before, its two keys and the one after).
+#[allow(clippy::too_many_arguments)]
+fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4], fig: &Figure, o: &Object, next: &Object, recs: &[Option<&Object>; 4], auto: bool, cancelled: &(dyn Fn() -> bool + Sync)) -> Object {
     let t = s.t;
     // The poses the interpolation of a number reads: the keys before and after the interval only where it reads them, so that a
     // channel is not worked out for every segment at a key it is not read at.
@@ -638,6 +667,13 @@ fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Op
     }
     out.root = [s.value(read(&|x| x.root[0]), false), s.value(read(&|x| x.root[1]), false)];
     out.scale = s.value(read(&|x| x.scale), false);
+    // A box figure's roll tweens as an angle does (docs/engine/boxes.md, "Between keys"); the rest of its box pose is held, so the
+    // pose on show is the earlier key's with the roll tweened. Keys of the same roll leave it exactly as stored.
+    if fig.box_figure.is_some()
+        && let Some(roll) = tweened_roll(s, read(&roll_of), roll_of(o))
+    {
+        out.box_pose = Some(Arc::new(crate::boxes::Pose { roll, ..o.box_pose.as_deref().cloned().unwrap_or_default() }));
+    }
     // An animation origin's pivot tweens (its offset too when either key has one); the root
     // follows it once the angles are known ([`correct_origins`]).
     if fig.origin.is_some()
@@ -698,21 +734,37 @@ fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Op
     let tweened = Arc::get_mut(&mut angles).expect("a slice made here has no other owner");
     // A box figure tweens its parts' swings: each key's angles less the angles its parts have at rest in that key's views, so that a
     // part keyed in two views never sweeps through the difference of its two rest directions (docs/engine/boxes.md, "A swing").
-    // The tweened swings are then laid on the rest angles of the view on show, the earlier key's (held).
+    // The tweened swings are then laid on the rest angles of the view on show, the earlier key's (held, its roll tweened).
+    // A figure that takes its orientation from the box part holding it (an item in a hand) rests in that part's orientation: each
+    // key's swings are taken from the rest directions its holder gave it at that key, and laid on those of the orientation on show
+    // (its holder's views held, its holder's roll tweened), so it never sweeps when its holder's view changed between its keys.
     // Keys seen in the same views as the one on show rest the same way: their swings tween as their angles do, so nothing is
     // worked out (a walk in one view costs what any figure's tween costs).
     fn views(x: &Object) -> (Option<&crate::boxes::Pose>, bool, bool) {
         (x.box_pose.as_deref(), x.image_text_flags, x.scale.is_sign_negative())
     }
-    let turning = fig.box_figure.is_some() && used.iter().flatten().any(|x| views(x) != views(o));
-    let rest = |x: &Object| -> Option<Vec<f64>> {
+    let inherits = fig.box_figure.as_deref().is_some_and(|boxes| boxes.inherit) && o.join.is_some();
+    let (key_held, shown_held) = if inherits {
+        let key_held: [Option<crate::boxes::Orientation>; 4] = std::array::from_fn(|k| used[k].zip(frames[k]).and_then(|(x, frame)| held_in(doc, frame, x, &|_| None, 0)));
+        // A holder's roll on show, as its own tween makes it (`out.box_pose` above), read at the keys this tween reads.
+        let holder_roll = |holder: &Object| -> Option<f64> {
+            let rolls = std::array::from_fn(|k| frames[k].filter(|_| k == 1 || k == 2 || outer[k / 3]).and_then(|frame| frame.object(holder.uid)).filter(|x| x.figure == holder.figure).map(|x| roll_of(x)));
+            tweened_roll(s, rolls, roll_of(holder))
+        };
+        (key_held, frames[1].and_then(|frame| held_in(doc, frame, o, &holder_roll, 0)))
+    } else {
+        ([None; 4], None)
+    };
+    let held_changed = inherits && used.iter().zip(&key_held).any(|(x, held)| x.is_some() && *held != shown_held);
+    let turning = fig.box_figure.is_some() && (held_changed || used.iter().flatten().any(|x| views(x) != views(o)));
+    let rest = |x: &Object, held: Option<&crate::boxes::Orientation>| -> Option<Vec<f64>> {
         turning.then(|| {
             let mut angles = vec![0.0; n];
-            crate::boxes::rest_angles(fig, x.box_pose.as_deref(), x.scale, x.image_text_flags, &mut angles);
+            crate::boxes::rest_angles_held(fig, x.box_pose.as_deref(), held, x.scale, x.image_text_flags, &mut angles);
             angles
         })
     };
-    let key_rests: [Option<Vec<f64>>; 4] = used.map(|r| r.and_then(rest));
+    let key_rests: [Option<Vec<f64>>; 4] = std::array::from_fn(|k| used[k].and_then(|x| rest(x, key_held[k].as_ref())));
     let swing = |x: &Object, rests: Option<&[f64]>, i: usize| -> f64 {
         let angle = x.angles.get(i).copied().unwrap_or(fig.segments[i].angle);
         match rests {
@@ -738,7 +790,13 @@ fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Op
             value
         };
         let values = [0, 1, 2, 3].map(|k| used[k].map(|x| relative_of(x, key_rests[k].as_deref())));
-        let relative = s.angle(values, &|k| s.seq.keys.get(k).and_then(|f| f.frame.object(o.uid)).filter(|x| x.figure == o.figure).map(|x| relative_of(x, rest(x).as_deref())));
+        let far = |k: usize| {
+            let frame = &s.seq.keys.get(k)?.frame;
+            let x = frame.object(o.uid).filter(|x| x.figure == o.figure)?;
+            let held = if inherits { held_in(doc, frame, x, &|_| None, 0) } else { None };
+            Some(relative_of(x, rest(x, held.as_ref()).as_deref()))
+        };
+        let relative = s.angle(values, &far);
         tweened[i] = if parent == u32::MAX {
             relative
         } else {
@@ -750,13 +808,48 @@ fn tween_object(s: &Sampler, fig: &Figure, o: &Object, next: &Object, recs: &[Op
             tweened[p] + bend + relative
         };
     }
-    if let Some(rests) = rest(&out) {
+    if let Some(rests) = rest(&out, shown_held.as_ref()) {
         for (angle, rest) in tweened.iter_mut().zip(rests) {
             *angle += rest;
         }
     }
     out.angles = angles;
     finish_colors(s, o, next, &used, auto, out)
+}
+
+/// A box figure's roll as stored (0 for none).
+fn roll_of(x: &Object) -> f64 {
+    x.box_pose.as_deref().map_or(0.0, |pose| pose.roll)
+}
+
+/// A box figure's roll between keys, `rolls` its values at the keys an interval reads and `own` the earlier key's: tweened as an
+/// angle in degrees ([`Sampler::degrees`]), `None` when every key read has the earlier key's (it is held exactly as stored).
+fn tweened_roll(s: &Sampler, rolls: [Option<f64>; 4], own: f64) -> Option<f64> {
+    rolls.iter().flatten().any(|&roll| roll != own).then(|| s.degrees(rolls))
+}
+
+/// How long a chain of figures holding one another is followed.
+const MAX_HOLD_DEPTH: usize = 64;
+
+/// The orientation `object` (of `frame`) inherits from the part of a box figure it is joined to, as the geometry gives it: that
+/// part's whole orientation, with what its holder inherits in turn ([`crate::boxes::root_of`]'s `held`). A holder for which
+/// `roll_of` answers a roll is posed with it in place of its own (a holder whose roll a tween turns). `None` for a figure that does
+/// not inherit (`_styk.box.inherit`) or is held by no part of a box figure.
+fn held_in(doc: &Document, frame: &Keyframe, object: &Object, roll_of: &dyn Fn(&Object) -> Option<f64>, depth: usize) -> Option<crate::boxes::Orientation> {
+    let figure_of = |x: &Object| x.figure_override.clone().or_else(|| doc.figure(x.figure).cloned());
+    if depth > MAX_HOLD_DEPTH || !figure_of(object)?.box_figure.as_deref()?.inherit {
+        return None;
+    }
+    let join = object.join?;
+    let holder = frame.objects.get(join.slot as usize).filter(|holder| holder.uid != object.uid)?;
+    let figure = figure_of(holder)?;
+    let index = *figure.plan.index_of.get(&join.handle)? as usize;
+    let above = held_in(doc, frame, holder, roll_of, depth + 1);
+    let found = match roll_of(holder) {
+        Some(roll) => crate::boxes::locate(&figure, Some(&crate::boxes::Pose { roll, ..holder.box_pose.as_deref().cloned().unwrap_or_default() }), above.as_ref(), index),
+        None => crate::boxes::locate(&figure, holder.box_pose.as_deref(), above.as_ref(), index),
+    };
+    Some(found?.orientation)
 }
 
 /// The colour override of a tween, the last channel `tween_object` writes.

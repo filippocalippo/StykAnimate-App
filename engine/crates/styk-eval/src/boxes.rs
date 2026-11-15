@@ -200,11 +200,15 @@ pub struct Ink {
     pub masks: Vec<u8>,
 }
 
-/// A pose's `_stykBox`. Angles are degrees, as stored: they are rounded to a step when evaluated ([`step_index`]).
+/// A pose's `_stykBox`. Angles are degrees, as stored: facing, turns and tilts are rounded to a step when evaluated ([`step_index`])
+/// and held between keys; the roll is not rounded, and tweens.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pose {
     /// The whole figure's turn about the upright axis: at 0 its front faces the viewer, positive turns it to the viewer's right.
     pub facing: f64,
+    /// The whole figure's turn in the picture plane about its origin, made after every other: positive turns it clockwise as the
+    /// viewer sees it (the way a figure's stored angles turn), before the pose's mirror, as the facing is ([`roll_trig`]).
+    pub roll: f64,
     /// The pose's own view count, in place of the figure's.
     pub steps: Option<u32>,
     /// Turn and tilt by segment id, in ascending order of id.
@@ -358,23 +362,62 @@ pub fn orientation(rest: &Matrix, view: View) -> Matrix {
 /// orientation of the part it is held by, for a figure that inherits one). A part carries what hangs from it: a body's rest, turn
 /// and tilt turn and tilt its head and arms with it.
 ///
-/// It is kept as a turn about the upright axis made last, after everything else: while no part above has a rest or a tilt, turns
+/// It is kept as a turn about the upright axis made after everything but the roll: while no part above has a rest or a tilt, turns
 /// alone add up as whole steps, so a part is seen in exactly the view a table of sines gives (a quarter turn exact, a face seen
-/// edge-on without area), whatever the number of parts that turned it.
+/// edge-on without area), whatever the number of parts that turned it. The figure's roll ([`Pose::roll`]) is made last of all, a
+/// turn about the view's own axis (`Rz`), and kept apart from the matrix: it changes where a part's points are drawn (its
+/// [`Picture`] places them rolled) and the direction its bone is drawn in ([`Orientation::seen`]), and nothing else, so which faces
+/// point at the viewer, their order and every depth are worked out from the unrolled view, the upright figure's bit for bit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orientation {
-    /// The turn about the upright axis made last, in sixteenths of a full turn.
+    /// The turn about the upright axis made after everything but the roll, in sixteenths of a full turn.
     pub turn: u32,
     /// What is made before that turn (rests and tilts, and the turns made after a rest or a tilt); `None` for nothing.
     pub before: Option<Matrix>,
-    /// The orientation, `Ry(turn) · before` (rows): a point of the model about the part's pivot to the view.
+    /// The roll made last, `[sin, cos]` of its angle about the view's axis, counter-clockwise as the viewer sees it unmirrored
+    /// ([`roll_trig`]); [`NO_ROLL`] for none. A figure held by a part inherits it with the part's orientation.
+    pub roll: [f64; 2],
+    /// The orientation before the roll, `Ry(turn) · before` (rows): a point of the model about the part's pivot to the view, its
+    /// depth and which of its faces point at the viewer.
     pub matrix: Matrix,
 }
 
+/// An [`Orientation`]'s roll when there is none.
+pub const NO_ROLL: [f64; 2] = [0.0, 1.0];
+
 impl Default for Orientation {
     fn default() -> Orientation {
-        Orientation { turn: 0, before: None, matrix: IDENTITY }
+        Orientation { turn: 0, before: None, roll: NO_ROLL, matrix: IDENTITY }
     }
+}
+
+/// The sine and cosine of a roll of `degrees` ([`Pose::roll`]) as a turn about the view's axis, counter-clockwise as the viewer
+/// sees it: a roll turns the figure clockwise, so this is the angle `−degrees`. A quarter turn and its multiples are exact (a figure
+/// lying down is its upright picture turned, point for point); the others are `styk-math`'s.
+pub fn roll_trig(degrees: f64) -> [f64; 2] {
+    if !degrees.is_finite() || degrees == 0.0 {
+        return NO_ROLL;
+    }
+    let quarters = degrees / 90.0;
+    if quarters.fract() == 0.0 {
+        return match quarters.rem_euclid(4.0) as u32 {
+            0 => NO_ROLL,
+            1 => [-1.0, 0.0],
+            2 => [0.0, -1.0],
+            _ => [1.0, 0.0],
+        };
+    }
+    let radians = degrees * std::f64::consts::PI / 180.0;
+    [-styk_math::sin(radians), styk_math::cos(radians)]
+}
+
+/// `Rz(roll) · m`: `m` turned about the view's axis, its depth row untouched.
+fn rolled(roll: [f64; 2], m: &Matrix) -> Matrix {
+    if roll == NO_ROLL {
+        return *m;
+    }
+    let [s, c] = roll;
+    [std::array::from_fn(|col| c * m[0][col] - s * m[1][col]), std::array::from_fn(|col| s * m[0][col] + c * m[1][col]), m[2]]
 }
 
 impl Orientation {
@@ -384,22 +427,38 @@ impl Orientation {
     }
 
     /// The orientation of a part whose rest is `rest` and own view `view`, hanging from what is oriented `self`: `self ·
-    /// Ry(turn) · Rx(−tilt) · rest`.
+    /// Ry(turn) · Rx(−tilt) · rest`, the roll still made last.
     pub fn carry(&self, rest: &Matrix, view: View) -> Orientation {
         let local = View { turn: view.turn16(), tilt: view.tilt16(), steps: 16 };
-        match &self.before {
+        let (turn, before, matrix) = match &self.before {
             None => {
                 // Turns add up: `Ry(a) · Ry(b) · Rx(−tilt) · rest` is `Ry(a + b) · Rx(−tilt) · rest`, from the table.
                 let turn = (self.turn + local.turn) % 16;
                 let matrix = orientation(rest, View { turn, ..local });
                 let before = (local.tilt != 0 || *rest != IDENTITY).then(|| orientation(rest, View { turn: 0, ..local }));
-                Orientation { turn, before, matrix }
+                (turn, before, matrix)
             }
             Some(above) => {
                 let before = product(above, &orientation(rest, local));
-                Orientation { turn: self.turn, before: Some(before), matrix: product(&orientation(&IDENTITY, View { turn: self.turn, tilt: 0, steps: 16 }), &before) }
+                (self.turn, Some(before), product(&orientation(&IDENTITY, View { turn: self.turn, tilt: 0, steps: 16 }), &before))
             }
+        };
+        Orientation { turn, before, roll: self.roll, matrix }
+    }
+
+    /// This orientation rolled `roll` more ([`roll_trig`]): the roll is made last, after the one it has.
+    pub fn rolled_by(&self, roll: [f64; 2]) -> Orientation {
+        if roll == NO_ROLL {
+            return *self;
         }
+        let [s, c] = self.roll;
+        Orientation { roll: [s * roll[1] + c * roll[0], c * roll[1] - s * roll[0]], ..*self }
+    }
+
+    /// The orientation with its roll, `Rz(roll) · matrix`: where the part's bone is drawn, so what its rest direction is measured
+    /// in ([`rest`]).
+    pub fn seen(&self) -> Matrix {
+        rolled(self.roll, &self.matrix)
     }
 }
 
@@ -493,10 +552,21 @@ impl Picture {
     }
 
     /// What the parts that hang from a figure's root are placed from: the model's origin (between the feet, on the ground) drawn
-    /// at the root `start`, oriented `root` (the figure's facing, after what it inherits: [`Orientation`]), unswung.
+    /// at the root `start`, oriented `root` (the figure's facing, after what it inherits: [`Orientation`]), unswung and rolled.
     pub fn root(root: &Orientation, start: [f64; 2], k: f64, mirror: bool) -> Picture {
         let flip = if mirror { -k } else { k };
-        Picture { orient: root.matrix, pivot: [0.0; 3], start, linear: [[flip, 0.0], [0.0, -k]] }
+        Picture { orient: root.matrix, pivot: [0.0; 3], start, linear: [[flip, 0.0], [0.0, -k]] }.rolled(root.roll)
+    }
+
+    /// This picture with its points rolled `roll` ([`Orientation::roll`]) in the view before they are placed: `linear · Rz(roll)`.
+    /// What a part sees ([`Picture::orient`]) stays unrolled, so its faces and depths do; a part's own picture ([`Picture::new`]) is
+    /// rolled by its orientation's roll, its rest direction measured rolled ([`Orientation::seen`]).
+    pub fn rolled(self, roll: [f64; 2]) -> Picture {
+        if roll == NO_ROLL {
+            return self;
+        }
+        let ([s, c], [[a, b], [d, e]]) = (roll, self.linear);
+        Picture { linear: [[a * c + b * s, b * c - a * s], [d * c + e * s, e * c - d * s]], ..self }
     }
 }
 
@@ -534,7 +604,7 @@ pub fn rest_angles_held(figure: &crate::doc::Figure, pose: Option<&Pose>, held: 
     walk(boxes, &figure.segments, pose, held, |position, part, _, orientation| {
         let index = boxes.order[position] as usize;
         if let Some(slot) = out.get_mut(index) {
-            *slot = rest(part, &orientation.matrix, boxes.unit * scale, mirror).angle();
+            *slot = rest(part, &orientation.seen(), boxes.unit * scale, mirror).angle();
         }
     });
 }
@@ -545,17 +615,24 @@ pub fn rest_of(figure: &crate::doc::Figure, pose: Option<&Pose>, scale: f64, mir
     let boxes = figure.box_figure.as_ref()?;
     let located = locate(figure, pose, None, index)?;
     let part = figure.segments.get(index)?.box_part.as_deref()?;
-    Some(rest(part, &located.orientation.matrix, boxes.unit * scale, mirror))
+    Some(rest(part, &located.orientation.seen(), boxes.unit * scale, mirror))
 }
 
 /// The orientation a figure's root has in `pose` ([`View::facing`]), after the orientation `held` of the part it is held by when
-/// it inherits one: what its parts are carried from.
+/// it inherits one, then rolled by the pose's roll: what its parts are carried from.
 pub fn root_of(boxes: &BoxFigure, pose: Option<&Pose>, held: Option<&Orientation>) -> Orientation {
-    let facing = View::facing(pose, pose.map_or(boxes.steps, |pose| pose.steps_in(boxes)));
-    match held.filter(|_| boxes.inherit) {
+    root_orientation(boxes.inherit, pose.map_or(boxes.steps, |pose| pose.steps_in(boxes)), pose, held)
+}
+
+/// [`root_of`] for a figure that inherits the orientation it is held by when `inherit`, its pose having `steps` views a turn. A
+/// held figure's roll is made after its holder's, which its inherited orientation carries.
+fn root_orientation(inherit: bool, steps: u32, pose: Option<&Pose>, held: Option<&Orientation>) -> Orientation {
+    let facing = View::facing(pose, steps);
+    let turned = match held.filter(|_| inherit) {
         Some(held) => held.carry(&IDENTITY, facing),
         None => Orientation::facing(facing),
-    }
+    };
+    turned.rolled_by(roll_trig(pose.map_or(0.0, |pose| pose.roll)))
 }
 
 /// Where a part is seen from and how deep it lies ([`locate`]).
@@ -1151,7 +1228,7 @@ fn inked(rect: FaceRect, scale: [f64; 2], size: [u32; 2], alpha: &impl Fn(u32, u
     (y0..y1).any(|y| (x0..x1).any(|x| alpha(x, y) != 0))
 }
 
-/// Reads a pose's `_stykBox`. An absent facing, part list, turn or tilt is 0.
+/// Reads a pose's `_stykBox`. An absent facing, roll, part list, turn or tilt is 0.
 pub fn parse_pose(v: &Value) -> Result<Pose, String> {
     if !v.is_object() {
         return Err("a box pose is not a record".into());
@@ -1163,6 +1240,7 @@ pub fn parse_pose(v: &Value) -> Result<Pose, String> {
         }
     };
     let facing = finite(optional(v, "facing"), "facing")?;
+    let roll = finite(optional(v, "roll"), "roll")?;
     let steps = match optional(v, "steps") {
         None => None,
         Some(value) => Some(steps(Some(value), "the pose's steps")?),
@@ -1181,7 +1259,7 @@ pub fn parse_pose(v: &Value) -> Result<Pose, String> {
             parts.insert(id, PartPose { turn: finite(optional(entry, "turn"), "turn")?, tilt: finite(optional(entry, "tilt"), "tilt")? });
         }
     }
-    Ok(Pose { facing, steps, parts })
+    Ok(Pose { facing, roll, steps, parts })
 }
 
 // ------------------------------------------------------------------ the box model
@@ -1260,16 +1338,22 @@ impl Model {
     /// The angle each part has at rest in `pose` (by part: the segment index of [`figure_from_model`]'s figure), drawn `k` scene
     /// units a texel and mirrored when `mirror`: a pose whose stored angles are these shows every part unswung.
     pub fn rest_angles(&self, pose: Option<&Pose>, k: f64, mirror: bool) -> Vec<f64> {
-        self.rests(pose, k, mirror).iter().map(Rest::angle).collect()
+        self.rest_angles_held(pose, None, k, mirror)
     }
 
-    /// Each part's rest direction in `pose` ([`rest`]), by part, as [`Model::rest_angles`] says.
-    fn rests(&self, pose: Option<&Pose>, k: f64, mirror: bool) -> Vec<Rest> {
+    /// [`Model::rest_angles`] of a figure made of this model whose root inherits the orientation `held` of the part it is held by
+    /// ([`root_of`]; only a model that inherits does): an item in a hand.
+    pub fn rest_angles_held(&self, pose: Option<&Pose>, held: Option<&Orientation>, k: f64, mirror: bool) -> Vec<f64> {
+        self.rests(pose, held, k, mirror).iter().map(Rest::angle).collect()
+    }
+
+    /// Each part's rest direction in `pose` ([`rest`]), by part, as [`Model::rest_angles_held`] says.
+    fn rests(&self, pose: Option<&Pose>, held: Option<&Orientation>, k: f64, mirror: bool) -> Vec<Rest> {
         let mut rests = vec![Rest::default(); self.parts.len()];
         let steps = pose.and_then(|pose| pose.steps).unwrap_or(self.steps);
         let parts = self.parts.iter().enumerate().map(|(at, part)| Some((&*part.part, part.parent.map_or(u32::MAX, |p| p as u32), at as u32 + 1)));
-        let root = Orientation::facing(View::facing(pose, steps));
-        walk_parts(parts, steps, pose, &root, |position, part, _, orientation| rests[position] = rest(part, &orientation.matrix, k, mirror));
+        let root = root_orientation(self.inherit, steps, pose, held);
+        walk_parts(parts, steps, pose, &root, |position, part, _, orientation| rests[position] = rest(part, &orientation.seen(), k, mirror));
         rests
     }
 }
@@ -1282,7 +1366,7 @@ impl Model {
 /// the model.
 pub fn figure_from_model(record: &Value, model: &Model, id: u32, data_url: &str, unit: f64) -> Value {
     let records = record.get("parts").and_then(Value::as_arr).unwrap_or(&[]);
-    let rests = model.rests(None, unit, false);
+    let rests = model.rests(None, None, unit, false);
     let mut segments = Vec::with_capacity(model.parts.len());
     for (at, part) in model.parts.iter().enumerate() {
         let image = !part.part.cubes.is_empty();

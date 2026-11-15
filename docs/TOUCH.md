@@ -156,6 +156,7 @@ bar) draws under the status bar and keeps its controls below it.
 | Stage | A modifier held or latched, then drag | See [Modifiers](#modifiers) |
 | Draw | One finger | Draws, until a pen is used (then a finger pans) |
 | Draw | A second finger during a stroke | Takes the stroke back and pinches |
+| Draw, a block layer | One finger | Places, and drags a line of blocks (a pen as well); two fingers pan and zoom |
 | Any button | Press and hold | Its name; lifting the finger does not press it |
 | A tool with variants | Press and hold | Its variants (the corner tick's list) |
 | Onion | Press and hold | Its settings |
@@ -202,6 +203,7 @@ current tool:
 | Animate, Edit joints | Bend · Stretch |
 | Build | Bend · Stretch · Add (by tool) |
 | Draw, Brush | Line (Shift) · Pick (Alt) · Size (Ctrl) |
+| Draw, a block layer: Place · Break · Fill and Box · Select | Line (Shift) and Pick (Alt) · Line · Pick · Copy (Alt: a moved selection leaves its blocks) |
 | Draw, Eraser · Fill · Select pixels · Shapes · Transform | Line and Size · Pick · Add and Subtract · Snap · Add |
 
 Tap a button to latch it (it stays on, highlighted, until tapped again or the tool changes);

@@ -72,7 +72,10 @@ test('descriptors form clusters by group or by nested arrays, and say which labe
   ]);
   assert.deepEqual(grouped.map(item => item.cluster), [0, 0, 1, 2, 3], 'only consecutive items of one group share a cluster');
   assert.ok(Object.isFrozen(grouped) && Object.isFrozen(grouped[0]));
-  assert.deepEqual(OPTION_KINDS, ['toggle', 'toggles', 'button', 'split', 'select', 'field', 'stepper', 'colors', 'recent', 'segmented']);
+  assert.deepEqual(OPTION_KINDS, ['toggle', 'toggles', 'button', 'split', 'select', 'field', 'stepper', 'colors', 'recent', 'segmented', 'custom']);
+  // A custom item is a control its tool makes and keeps (a block layer's current block, the hotbar): it must carry it.
+  assert.throws(() => normalizeToolOptions([{id: 'hotbar', kind: 'custom', label: 'Hotbar'}]), /element/);
+  assert.equal(normalizeToolOptions([{id: 'hotbar', kind: 'custom', label: 'Hotbar', element: {nodeType: 1}, fold: 1}])[0].fold, 1);
 });
 
 test('malformed descriptors fail loudly: they are a tool\'s code, not user data', () => {

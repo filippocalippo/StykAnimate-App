@@ -46,7 +46,8 @@ export function createCanvasHandles(app) {
     const {flags, figures} = handleFigures;
     const flagsOf = uid => {
       let value = flags.get(uid);
-      if (value === undefined) flags.set(uid, value = (app.isHidden(uid) ? 1 : 0) | (app.isLocked(uid) ? 2 : 0));
+      // A block layer's carrier shows its world, never joints: its handles are left out as a hidden figure's are.
+      if (value === undefined) flags.set(uid, value = (app.isHidden(uid) || editor.isBlockCarrier?.(uid) ? 1 : 0) | (app.isLocked(uid) ? 2 : 0));
       return value;
     };
     const known = new Set();

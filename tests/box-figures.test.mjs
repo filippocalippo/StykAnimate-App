@@ -118,11 +118,43 @@ test('a box figure is made from its model and picture, turned, tilted, stepped a
   assert.throws(() => editor.setBoxSteps({steps: 12}), refusedWith('errors.boxFigures.chooseEightOrSixteenViews'));
   assert.throws(() => editor.setBoxPart({segment: 40, turn: 45}), refusedWith('errors.boxFigures.chooseAPartOfTheBoxFigure'));
 
-  // Flipped, it faces the other way with its skin the right way round; it cannot be flipped upside down.
+  // Flipped, it faces the other way with its skin the right way round; upside down, it is that turned a half turn more.
   undoable(editor, () => editor.mirrorFigure('horizontal'));
   assert.equal(shown(editor, uid)._stykBox.facing, -100);
   assert.ok(!shown(editor, uid).image_text_flags, 'the skin is not mirrored');
-  assert.throws(() => editor.mirrorFigure('vertical'), refusedWith('errors.boxFigures.boxFiguresFlipSidewaysOnly'));
+  undoable(editor, () => editor.mirrorFigure('vertical'));
+  assert.deepEqual([shown(editor, uid)._stykBox.facing, shown(editor, uid)._stykBox.roll], [100, 180]);
+  assert.ok(!shown(editor, uid).image_text_flags, 'the skin is not mirrored');
+  assert.deepEqual(owner.refused, {}, 'the session refused nothing it should run');
+});
+
+test('a whole box figure rotates, scales, flips and stands up again as one piece: its roll turns with its angles', () => {
+  const {editor, owner} = editorOn(fixture);
+  const {unique_id: uid, figure_type_id: typeId} = insert(editor, {facing: 90});
+  const object = () => shown(editor, uid);
+  const standing = object().angles.slice();
+  // Rotate figure (what the inspector's Angle calls) a quarter turn back: it lies on its back, every stored angle turned with it, so
+  // every part keeps its swing (all at rest here) and the parts that hang from the root stay together.
+  undoable(editor, () => editor.rotateFigure(-Math.PI / 2));
+  assert.equal(object()._stykBox.roll, -90, 'counter-clockwise as the viewer sees it is a negative roll');
+  assert.equal(editor.getBoxPose().roll, -90);
+  object().angles.forEach((angle, at) => assert.ok(Math.abs(angle - (standing[at] - Math.PI / 2)) < 1e-12, `part ${at}`));
+  // The inspector's Angle (the first segment's angle less its definition's) shows the roll while the body rests.
+  const first = definition(editor, typeId).segments[0].angle_rad;
+  assert.ok(Math.abs((object().angles[0] - first) * 180 / Math.PI + 90) < 1e-9);
+  // Scaled about its origin, its pose kept.
+  undoable(editor, () => editor.scaleSelection(2));
+  assert.deepEqual([object().scale, object().root_x, object().root_y, object()._stykBox.roll], [2, 300, 260, -90]);
+  // Flipped sideways it faces the other way lying the same way (the roll mirrored with the facing); upside down, a half turn more.
+  undoable(editor, () => editor.mirrorFigure('horizontal'));
+  assert.deepEqual([object()._stykBox.facing, object()._stykBox.roll], [-90, 90]);
+  undoable(editor, () => editor.mirrorFigure('vertical'));
+  assert.deepEqual([object()._stykBox.facing, object()._stykBox.roll], [90, 90]);
+  // Reset pose stands it up again, every part at rest in the view it has.
+  undoable(editor, () => editor.resetPose());
+  assert.equal(object()._stykBox.roll, undefined, 'no roll is stored');
+  assert.equal(object()._stykBox.facing, 90);
+  object().angles.forEach((angle, at) => assert.ok(Math.abs(angle - standing[at]) < 1e-12, `part ${at} at rest`));
   assert.deepEqual(owner.refused, {}, 'the session refused nothing it should run');
 });
 

@@ -310,6 +310,12 @@ const shapes = Object.freeze({
   "canvas-portrait": '<rect x="7" y="3" width="10" height="18" rx="2"/>',
   "canvas-square": '<rect x="4.5" y="4.5" width="15" height="15" rx="2"/>',
   mouse: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/>',
+  // Block layers (src/blocks/block-tools.mjs): one block (Place), a cracked block (Break), a box of cells (Box) and a
+  // rectangle of cells drawn dashed (Select).
+  block: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h6V4M14 20v-6h6"/>',
+  "block-break": '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="m12.5 4-2.5 5 4 3-3.5 3.5 1.5 4.5"/>',
+  "block-box": '<rect x="3" y="6" width="18" height="12" rx="1.5"/><path d="M9 6v12M15 6v12M3 12h18"/>',
+  "select-cells": '<path d="M4 8V5a1 1 0 0 1 1-1h3M11 4h2M16 4h3a1 1 0 0 1 1 1v3M20 11v2M20 16v3a1 1 0 0 1-1 1h-3M11 20h2M8 20H5a1 1 0 0 1-1-1v-3M4 11v2M9 9h6v6H9z"/>',
 });
 const aliases = Object.freeze({
   x: "close",
