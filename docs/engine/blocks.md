@@ -252,7 +252,12 @@ when not given.
   (`&[(&str, &World)]`) takes them: the stage that shows the session's frame (`Stage::edit_session`) keeps them and lends them
   to each draw. A frame whose only change is the draft is the frame and scene held before, with the new draft: nothing is
   converted or built again.
-- **What the interface is told.** Every answer with a patch carries `blockGesture`: `null` between gestures, else
+- **A step crosses as its arguments alone.** `updateBlockPaint` and `updateBlockMove` change the draft and nothing else, so the
+  owner sends them through `EditSession.gesture_step(method, args)` (`Session::gesture_step`), not as calls: no view is read (the
+  gesture holds its layer and tick), no snapshot is taken (a step is atomic: one the grid refuses leaves the gesture as it was),
+  nothing is published, and the answer is the step's result alone (`{status, result}`, or the refusal's key). As a call, a step
+  read the whole view and answered the session's state, which the interface then adopted: the step was a few percent of it.
+- **What the interface is told.** Every answer to a call carries `blockGesture`: `null` between gestures, else
   `{kind: 'paint' | 'move', layer, tick, world, tool, rect}` (`world` the world its draft is drawn over, `rect` a box's or a
   move's rectangle where it lands).
 - **Ends.** Undo and redo drop an open gesture first (its draft was made over the world the entry changes); a gesture begun
@@ -281,7 +286,8 @@ Every edit, a gesture's or a single call's, lands one way (`Editor::land`):
 - **One entry.** The palette's new blocks (`block-palette`), the new key (`layer-sheet`, with its world) and the worlds
   (`block-worlds`) are one batch; an edit that needs neither is the `block-worlds` entry alone. Before it writes, the
   document's distinct chunks are counted: an edit that would take it past 4,096 is refused (`tooManyBlockChunks`), so no
-  edit makes a file that would not open.
+  edit makes a file that would not open. They are counted by array only when its worlds list more chunks than that (keys
+  share most of theirs, so a document of twenty keys of 85 chunks lists 1,700 and is never counted).
 
 ### The single calls
 
@@ -324,7 +330,8 @@ the edit made is one array however many worlds take it (a commit carried into tw
 them, and a file writes it once), a chunk the edit emptied goes, and `at` is kept when no chunk came or went. Undo and redo
 put the records back as they were. The entry weighs the arrays of the chunks that differ between before and after, each once
 across the entry at its size in memory (16 KiB for the store's 4,096 single-precision numbers), the `at` arrays and the ids;
-an unchanged chunk is the document's and costs the entry nothing. It counts in the history's shared budget (48 MiB by
+an unchanged chunk is the document's and costs the entry nothing. A world's arrays before and after are compared place by place
+(an edit keeps every array it did not touch where it was), and only those that differ are looked for in the other list. It counts in the history's shared budget (48 MiB by
 default), and the oldest entries go when it is spent (`tests/blocks_edit.rs`). In the read view a world is a lazy record
 named by its id: a patch names a changed world's record whole (`styk_edit::patch` stops there rather than naming each changed
 chunk inside it) and the lazy table turns that into the world's name (`lz`), so the view never holds cells and nothing

@@ -64,6 +64,17 @@ function sessionCall(live, method, args, view, clip, packed, bytes) {
   finally { if (span !== 0) traceEnd(span, tracing ? {method} : undefined); }
 }
 
+/** A step of the gesture of blocks in progress (`EditSession.gesture_step`): its arguments alone, the span a call has. */
+function sessionStep(live, method, args) {
+  const span = traceBegin('edit session call');
+  try { return live.gesture_step(method, args); }
+  finally { if (span !== 0) traceEnd(span, tracing ? {method} : undefined); }
+}
+
+/** The steps of a gesture of blocks (docs/engine/blocks.md, "The gestures"): each changes only the session's draft, so it crosses as
+ * its arguments alone and answers its result alone, without the view, the state and the patch a call carries. */
+const GESTURE_STEPS = new Set(['updateBlockPaint', 'updateBlockMove']);
+
 /** How many values of each kind a call that draws many identities is handed. */
 const MANY_DRAWS = 512;
 
@@ -693,6 +704,18 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
     report.native++;
     return resultOf(name, answer);
   };
+  /** A step of the gesture of blocks in progress (`GESTURE_STEPS`): nothing of the document, the history or the selection changes, so
+   * there is no view to send and no state to adopt; the stage draws the session's new draft with the next frame. */
+  const stepSession = (name, args) => {
+    const live = ensure();
+    if (!live) throw refuse(name, 'no engine session runs this document');
+    report.calls++;
+    const answer = JSON.parse(sessionStep(live, name, JSON.stringify(args)));
+    if (answer.status === 'unported') throw refuse(name, answer.reason);
+    if (answer.status === 'error') { report.errors++; throw failure(answer.error, answer.errorParams); }
+    report.native++;
+    return answer.result;
+  };
   /** The frame the session retained, while the editor still shows it. */
   let retainedShown = null;
   /** `bakeMovieclip()`: the session samples the clip in slices (`bakeMovieclipBegin`, `bakeMovieclipSample`, `bakeMovieclipPublish`,
@@ -799,7 +822,8 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
   const clipboards = createClipboards(editor, layer, () => editor._documentToken);
   for (const name of SESSION_COMMANDS) {
     if (VIEW_CALLS.has(name)) continue;
-    layer[name] = DRAWING_COMMITS.has(name) ? function owned(...args) { return drawings[name](args); } : function owned(...args) { return callSession(name, args); };
+    layer[name] = DRAWING_COMMITS.has(name) ? function owned(...args) { return drawings[name](args); }
+      : GESTURE_STEPS.has(name) ? function owned(...args) { return stepSession(name, args); } : function owned(...args) { return callSession(name, args); };
   }
   layer.movieclipBatch = function owned(...args) { return batchCall(args); };
   layer.bakeMovieclip = function owned() { return bakeCall(); };

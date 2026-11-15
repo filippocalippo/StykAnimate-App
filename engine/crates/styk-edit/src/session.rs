@@ -436,6 +436,34 @@ impl Session {
         styk_doc::json::to_string(&answer)
     }
 
+    /// A step of the gesture of blocks in progress (`updateBlockPaint`, `updateBlockMove`: docs/engine/blocks.md, "The gestures"). A
+    /// step changes the session's draft and nothing else, so it takes no view (the gesture holds its layer and tick), no snapshot to
+    /// roll back to (a step is atomic: one the grid refuses leaves the gesture as it was), publishes nothing and answers its result
+    /// alone: `{"status":"ok","result":…}`, `{"status":"error","error":key, "errorParams"?}`, or `{"status":"unported"}` for any other
+    /// method. Through [`Session::call`] a step cost the interface's thread several times the step: the view read, the answer's state and
+    /// the interface adopting them. The stage draws the new draft from the frame on show ([`crate::ShownScene::block_worlds`]).
+    pub fn gesture_step(&mut self, method: &str, args: &str) -> String {
+        let _scope = crate::prof::scope("session::gesture_step");
+        let arg = styk_doc::json::parse(args.as_bytes()).ok().and_then(|args| args.item(0)).unwrap_or(Value::Null);
+        let result = match method {
+            "updateBlockPaint" => self.editor.update_block_paint(&arg).map(Value::Bool),
+            "updateBlockMove" => self.editor.update_block_move(&arg),
+            _ => return styk_doc::json::to_string(&response_value(vec![("status", Value::str("unported")), ("reason", Value::str("not a step of a gesture of blocks"))])),
+        };
+        let answer = match result {
+            Ok(result) => vec![("status", Value::str("ok")), ("result", result)],
+            Err(EditError::Unported(what)) => vec![("status", Value::str("unported")), ("reason", Value::str(&what))],
+            Err(EditError::Invalid(text)) => {
+                let mut answer = vec![("status", Value::str("error")), ("error", Value::str(crate::error_key(&text)))];
+                if let Some(params) = crate::error_params(&text) {
+                    answer.push(("errorParams", params));
+                }
+                answer
+            }
+        };
+        styk_doc::json::to_string(&response_value(answer))
+    }
+
     /// [`Session::call`] of a command that takes a world (`importBlockWorld`) whose cells come beside its arguments in the packed form
     /// (`styk_blocks`'s `packed.rs`: `SBW1`, a count of chunks, their places and their cells as 16-bit numbers), so a build of a million
     /// cells crosses as two megabytes of bytes rather than as text. The form is read here, its limits checked (a refusal answers

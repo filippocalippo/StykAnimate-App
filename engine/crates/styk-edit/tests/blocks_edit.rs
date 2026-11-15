@@ -428,6 +428,42 @@ fn a_selected_rectangle_moves_copies_and_flips_as_one_entry() {
     assert_eq!(editor.cell("world-1", 4, 10), 0);
 }
 
+/// The steps of a gesture as the interface sends them (`Session::gesture_step`): its arguments alone, no view; the draft the stage
+/// draws changes as a call's step changes it, a refused step leaves the gesture as it was, nothing is stored, published or recorded,
+/// and the answer is the step's result alone.
+#[test]
+fn a_gesture_step_crosses_as_its_arguments_alone_and_changes_only_the_draft() {
+    let mut editor = Editor::new();
+    let before = editor.report().clone();
+    let depth = editor.depth();
+    let step = |editor: &mut Editor, method: &str, args: &str| parse(&editor.session.gesture_step(method, args));
+    editor.ok("beginBlockPaint", &format!(r#"[{{"layer":"{BLOCK_LAYER}","tool":"place","block":1}}]"#));
+    let painted = step(&mut editor, "updateBlockPaint", &format!(r#"[{{"points":[{},{}]}}]"#, at(2, 3), at(3, 3)));
+    assert_eq!(text(&painted), r#"{"status":"ok","result":true}"#, "the step's result alone");
+    assert_eq!(text(&step(&mut editor, "updateBlockPaint", &format!(r#"[{{"points":[{}]}}]"#, at(3, 5)))), r#"{"status":"ok","result":true}"#);
+    let drawn = editor.drawn("world-1").expect("the stage draws the draft");
+    for (x, y) in [(2, 3), (3, 3), (3, 4), (3, 5)] {
+        assert_eq!(drawn.get(Cell::new(x, y)), 1, "({x}, {y}) is in the draft");
+    }
+    let refused = step(&mut editor, "updateBlockPaint", r#"[{"points":"nowhere"}]"#);
+    assert_eq!(refused.get("error").and_then(Value::as_str), Some("errors.blocks.invalidBlockEdit"), "{}", text(&refused));
+    assert!(editor.drawn("world-1").is_some_and(|after| after == drawn), "a refused step leaves the draft as it was");
+    assert!(editor.report().same_node(&before) && editor.depth() == depth, "nothing is stored or recorded while the pointer moves");
+    assert_eq!(step(&mut editor, "commitBlockPaint", "[]").get("status").and_then(Value::as_str), Some("unported"), "only steps cross so");
+    editor.ok("commitBlockPaint", "[]");
+    assert_eq!((editor.depth(), editor.cell("world-1", 3, 4)), (depth + 1, 1), "the commit lands the stroke as one entry");
+    // A move's step answers the rectangle where it lands; one the grid refuses leaves the move where it was.
+    editor.ok("beginBlockMove", r#"[{"cells":{"x0":0,"y0":10,"x1":1,"y1":10}}]"#);
+    let moved = step(&mut editor, "updateBlockMove", &format!(r#"[{{"dx":{},"dy":{}}}]"#, 3.0 * CELL + 5.0, CELL - 6.0));
+    assert_eq!(text(&moved), r#"{"status":"ok","result":{"x0":3,"y0":11,"x1":4,"y1":11}}"#);
+    let outside = step(&mut editor, "updateBlockMove", &format!(r#"[{{"dx":{},"dy":0}}]"#, 70_000.0 * CELL));
+    assert_eq!(outside.get("error").and_then(Value::as_str), Some("errors.blocks.outsideTheWorld"));
+    assert_eq!(step(&mut editor, "updateBlockMove", "[{}]").get("result").map(text).as_deref(), Some(r#"{"x0":3,"y0":11,"x1":4,"y1":11}"#));
+    // Without a gesture open a step changes nothing.
+    editor.ok("cancelBlockMove", "[]");
+    assert_eq!(text(&step(&mut editor, "updateBlockPaint", &format!(r#"[{{"points":[{}]}}]"#, at(9, 9)))), r#"{"status":"ok","result":false}"#);
+}
+
 impl Editor {
     /// The name of the entry undo would take back.
     fn label(&mut self) -> String {
