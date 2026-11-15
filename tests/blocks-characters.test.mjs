@@ -664,6 +664,36 @@ test('a selected part shows where it hangs as an orange handle, and a press keep
   assert.deepEqual(pick(-1).parts, [arm, body], 'the parts there go with the hit, for a click again');
 });
 
+test('a part\'s Angle in Pose is its swing: 0 at rest in every view, mirrored and lying down, and a typed one swings it, one step', async () => {
+  const {editor, uid} = await withPlayer();
+  const head = segmentIndex(editor, 'Head'), id = editor.figure.segments[head].segment_id;
+  const number = (label, key, value, unit, extra = {}) => ({kind: 'number', key, label, unit, value, ...extra});
+  const angleRow = () => boxSections(editor, {joint: true, number})[0].rows.flatMap(row => row.rows ?? [row]).find(row => row?.key === 'box_swing');
+  const close = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-9, `${what}: ${a} against ${b}`);
+  for (const facing of [0, 90, 135, 270]) {
+    editor.select(uid);
+    editor.setBoxFacing({facing});
+    editor.select(uid, head);
+    assert.equal(angleRow().field, false, 'written as a swing, not as the joint\'s stored angle');
+    close(angleRow().value, 0, `facing ${facing}: the head at rest`);
+  }
+  // Facing right the head's stored angle is its rest direction, not 0; the Angle is still 0.
+  assert.ok(Math.abs(editor.object.angles[head]) > 0.1, 'the stored angle holds the rest direction');
+  // Typed 30: one step, the head swung 30 degrees in the picture, read back as 30; undone, 0 again.
+  const stored = editor.object.angles[head];
+  undoable(editor, () => assert.equal(editor.setBoxPart({segment: id, swing: 30}), true));
+  close(angleRow().value, 30, 'the Angle reads what was typed');
+  close(editor.object.angles[head] - stored, Math.PI / 6, 'the head swung 30 degrees');
+  editor.undo();
+  close(angleRow().value, 0, 'undone');
+  // Flipped and lying down, at rest it still reads 0.
+  editor.select(uid);
+  editor.mirrorFigure('horizontal');
+  editor.rotateFigure(Math.PI / 2);
+  editor.select(uid, head);
+  close(angleRow().value, 0, 'flipped and lying down');
+});
+
 test('the trunk has no base of its own, and a base that would cover another handle is drawn and found a handle-width along its bone', async () => {
   const {editor, uid} = await withPlayer({atHips: true});
   const [body, head, leg, arm] = ['Body', 'Head', 'Right leg', 'Right arm'].map(name => segmentIndex(editor, name));
