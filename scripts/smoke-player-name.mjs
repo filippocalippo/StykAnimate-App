@@ -1,8 +1,8 @@
 // Desktop check of a character from a player's name (docs/BLOCKS.md, "Box figures"; docs/GAME-ART.md, "A skin by player
 // name") in a real window, through Library › Blocks › Player name…:
 //
-//   1. Against the loopback stand-in of tests/support/game-art-services.mjs (a made-up game connected first, so the card is
-//      listed): a name typed in other letter case, looked up and added; a name added with Enter alone; then an unknown
+//   1. Against the loopback stand-in of tests/support/game-art-services.mjs (a made-up game connected from a file first, so
+//      the card is listed): a name typed in other letter case, looked up and added; a name added with Enter alone; then an unknown
 //      name, no network, a service that changed and a rate limit, each said in the dialog, which stays open with the name
 //      still typed. Nothing leaves the machine.
 //   2. Against the game's real services, when this machine reaches them (it skips, and says so, when it does not): a name
@@ -21,7 +21,7 @@ import { javaGameFiles } from '../tests/support/game-art-fixture.mjs';
 const root = process.cwd();
 const run = path.join(root, 'artifacts', `player-name-${Date.now()}`);
 const checks = [], errors = [], check = (name, value = true) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
-const services = await startGameArtServices({ client: buildZip(javaGameFiles()) });
+const services = await startGameArtServices();
 
 /** One app on scratch folders (and the stand-in when `stand` is set); `body(page)` runs in it, and the app is closed whatever happens. */
 async function withApp(name, { stand }, body) {
@@ -52,16 +52,21 @@ async function openPlayerName(page) {
   return dialog;
 }
 const shown = dialog => dialog.locator('.ui-dialog-error:not([hidden])').textContent();
+const game = Buffer.from(buildZip(javaGameFiles())).toString('base64');
+/** Connects a made-up game from a file (so the Library lists its character cards) and shows Library › Blocks. */
+async function madeUpGame(page) {
+  await page.evaluate(async bytes => {
+    const [{ createGameArtService }, { desktopPlatform }] = await Promise.all([import('/src/game-art/service.mjs'), import('/src/game-art/platforms.mjs')]);
+    const file = new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], 'made-up.jar');
+    await createGameArtService({ platform: desktopPlatform(window.stykDesktop) }).connect({ type: 'file', file }, { mobs: false });
+  }, game);
+  await page.locator('#library-tab').click();
+  await page.locator('[data-library-source="blocks"]').click();
+}
 
 try {
   await withApp('stand-in', { stand: true }, async page => {
-    // A made-up game, so the Library lists its character cards.
-    await page.evaluate(async () => {
-      const [{ createGameArtService }, { desktopPlatform }] = await Promise.all([import('/src/game-art/service.mjs'), import('/src/game-art/platforms.mjs')]);
-      await createGameArtService({ platform: desktopPlatform(window.stykDesktop) }).connect({ type: 'download', what: 'client' }, { mobs: false });
-    });
-    await page.locator('#library-tab').click();
-    await page.getByRole('button', { name: 'Blocks', exact: true }).click();
+    await madeUpGame(page);
     const before = (await names(page)).length;
 
     // The owner's report: a name typed in other letter case than the profile's, looked up, then Add character.
@@ -108,12 +113,8 @@ try {
   const online = await fetch('https://api.minecraftservices.com/', { method: 'HEAD', signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'StykAnimate' } }).then(() => true, () => false);
   if (!online) console.log('SKIP the game\'s real player services: this machine does not reach api.minecraftservices.com (no network).');
   else await withApp('live', { stand: false }, async page => {
-    await page.evaluate(async () => {
-      const { activateCard } = await import('/src/blocks/card-kinds.mjs');
-      void activateCard({ key: 'character/player-name', kind: 'character', id: 'player-name', card: true }, {});
-    });
-    const dialog = page.locator('#blocks-skin');
-    await dialog.waitFor();
+    await madeUpGame(page);
+    const dialog = await openPlayerName(page);
     // A name nobody has: letters and digits made up for this run.
     const nobody = `zq${Math.random().toString(36).slice(2, 10)}x9`.slice(0, 16);
     await dialog.getByLabel('Name').fill(nobody);
