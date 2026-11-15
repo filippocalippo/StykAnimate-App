@@ -198,7 +198,7 @@ try {
     return Math.atan2(part.end.y - part.base.y, part.end.x - part.base.x) * 180 / Math.PI;
   }, player);
   check('facing right, the head at rest reads Angle 0', await eventually(async () => Number(await angleField.inputValue()) === 0 && (await headNow()).swing === 0));
-  const [beforeSwing, restBone] = [await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())), await headBone()];
+  const [beforeAngle, restBone] = [await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())), await headBone()];
   await angleField.fill('30');
   await angleField.press('Enter');
   check('typing 30 swings the head 30 degrees in the picture and reads 30', await eventually(async () => {
@@ -207,7 +207,18 @@ try {
   }));
   await angleField.evaluate(input => input.blur());
   await page.keyboard.press('Control+z');
-  check('one undo swings it back, Angle 0', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeSwing && Number(await angleField.inputValue()) === 0));
+  check('one undo swings it back, Angle 0', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeAngle && Number(await angleField.inputValue()) === 0));
+  // Its label dragged 20 px to the right swings it 20 degrees, as one undo.
+  const angleLabel = page.locator('#inspector [data-property-row="box_swing"] [data-property-scrub]');
+  await angleLabel.scrollIntoViewIfNeeded();
+  const grip = await angleLabel.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  for (const dx of [5, 10, 15, 20]) { await page.mouse.move(grip.x + grip.width / 2 + dx, grip.y + grip.height / 2); await page.waitForTimeout(30); }
+  await page.mouse.up();
+  check('the Angle label dragged 20 px swings the head 20 degrees', await eventually(async () => Math.abs((await headNow()).swing - 20) < 1e-6 && Number(await angleField.inputValue()) === 20));
+  await page.keyboard.press('Control+z');
+  check('and one undo takes the drag back', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeAngle));
   await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, -1); e.setBoxFacing({facing: 0}); }, player);
 
   // ---- A mob's look ----

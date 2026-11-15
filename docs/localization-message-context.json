@@ -3477,7 +3477,7 @@
   },
   "blocksCharacters.packChanged": {
     "locations": [
-      "src/blocks/box-sections.mjs:443"
+      "src/blocks/box-sections.mjs:453"
     ],
     "context": "reskin(found.definition, made, 'blocksCharacters.packChanged');"
   },

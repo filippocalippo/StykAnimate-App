@@ -351,10 +351,14 @@ export function installBoxSections(app) {
   let scrub = null;
   let slide = null;
   // A part's Angle and Position dragged by their labels: one gesture, a degree or a pixel a pixel of pointer (Shift a tenth).
+  // The click a drag ends with would land on the field's label, which puts the keys in the field (so Ctrl+Z would not undo the
+  // drag): it is swallowed, as the inspector's own drags do (property-controls.mjs).
+  let swallowClick = false;
   root.addEventListener('pointerdown', guard(event => {
     const handle = event.target.closest?.('[data-property-scrub]'), field = handle && event.button === 0 && partField(handle.closest('.ui-field')?.querySelector('input[data-property]'));
     if (!field) return;
     event.preventDefault(); event.stopPropagation();
+    swallowClick = false;
     app.pause(); app.finishEdit();
     if (!editor.beginDrag(field.label)) return;
     handle.setPointerCapture(event.pointerId);
@@ -368,11 +372,17 @@ export function installBoxSections(app) {
   const endSlide = guard(event => {
     if (!slide || event.pointerId !== slide.pointer) return;
     const ended = slide; slide = null;
+    swallowClick = event.type === 'pointerup';
     run(() => { if (editor.dragging) event.type === 'pointercancel' ? editor.cancelDrag() : editor.commitDrag(); });
     if (ended.handle.hasPointerCapture?.(event.pointerId)) ended.handle.releasePointerCapture(event.pointerId);
   });
   root.addEventListener('pointerup', endSlide);
   root.addEventListener('pointercancel', endSlide);
+  root.addEventListener('click', event => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    if (event.detail !== 0) { event.preventDefault(); event.stopPropagation(); }
+  }, {capture: true});
   root.addEventListener('pointerdown', guard(event => {
     const label = event.target.closest?.('[data-property-row="box_tilt"] [data-property-scrub]');
     const t = label && event.button === 0 && target();

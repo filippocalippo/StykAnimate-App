@@ -687,11 +687,11 @@ test('Properties shows Facing for a box figure, Turn and Tilt for its part, Look
   const turn = boxSections(editor, {joint: true});
   assert.equal(turn[0].titleKey, 'blocksCharacters.pose', 'a part has its whole pose in one section');
   assert.equal(turn[0].rows[1].rows[0].key, 'box_tilt', 'Tilt in the stepper\'s grammar');
-  // In Properties, the part's Pose holds its Angle beside Tilt; the Joint section and what a box part does not have (draw order,
+  // In Properties, the part's Pose holds its Angle (its swing) beside Tilt; the Joint section and what a box part does not have (draw order,
   // shape) are left out, and its quick row flips the character and resets the part instead of Front and Back.
   const part = inspectorDescriptor({editor}), sectionsOf = descriptor => descriptor.sections.filter(Boolean);
   const pose = sectionsOf(part).find(section => section.id === 'box-turn');
-  assert.deepEqual(pose.rows[1].rows.map(row => row.key), ['box_tilt', 'joint_angle']);
+  assert.deepEqual(pose.rows[1].rows.map(row => row.key), ['box_tilt', 'box_swing']);
   assert.ok(sectionsOf(part).find(section => section.id === 'joint').hidden, 'no Joint section beside Pose');
   const style = sectionsOf(part).find(section => section.id === 'style').rows[0].rows.filter(Boolean);
   assert.ok(!style.some(row => row.key === 'segment_z_order' || row.id === 'segment-shape'), 'no draw order or shape for a box part');
