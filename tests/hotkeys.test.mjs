@@ -106,6 +106,17 @@ test('conflicts account for aliases and Shift selection variants within a scope'
   assert.deepEqual(findHotkeyConflicts(DEFAULT_HOTKEYS, 'tool-select', 'KeyA').map(c=>c.id), ['add-frame']);
   assert.deepEqual(findHotkeyConflicts(DEFAULT_HOTKEYS, 'handle-right', 'ArrowRight'), []);
 });
+test('Animate\'s own keys (Q and E turn a block character) clash with an editor-wide key: the person\'s choice wins, never silently', () => {
+  // Animate's scope is on wherever a person animates, so an editor-wide command given Q would never run there.
+  assert.deepEqual(findHotkeyConflicts(DEFAULT_HOTKEYS, 'add-text', 'KeyQ').map(c => c.id), ['box-turn-left']);
+  assert.deepEqual(findHotkeyConflicts(DEFAULT_HOTKEYS, 'add-text', 'Shift+KeyE').map(c => c.id), ['box-turn-right'], 'Shift+E tilts: it is E\'s too');
+  assert.deepEqual(findHotkeyConflicts(DEFAULT_HOTKEYS, 'box-turn-left', 'KeyT').map(c => c.id), ['add-text']);
+  assert.deepEqual(findHotkeyConflicts(DEFAULT_HOTKEYS, 'drawing-eraser', 'KeyQ'), [], 'Draw\'s keys come first in Draw: no clash');
+  const bindings = normalizeHotkeys({'add-text': ['KeyQ']});
+  assert.deepEqual([bindings['add-text'], bindings['box-turn-left']], [['KeyQ'], []], 'a stored Q for another command takes it from Turn left');
+  assert.equal(new HotkeyManager({bindings: {'add-text': ['KeyQ']}}).resolve(key('KeyQ'), ['canvas', 'animate'])?.id, 'add-text', 'and Q runs it in Animate');
+  assert.equal(new HotkeyManager().resolve(key('KeyQ'), ['canvas', 'animate'])?.id, 'box-turn-left', 'untouched, Q still turns');
+});
 test('conflicting persisted assignments recover deterministically with custom bindings winning', () => {
   const bindings = normalizeHotkeys({save:['Mod+KeyZ']});
   assert.deepEqual(bindings.save, ['Mod+KeyZ']); assert.deepEqual(bindings.undo, []);

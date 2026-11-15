@@ -5,7 +5,8 @@
  *   and a step either way; for a part everything about it in one place: **Tilt** in the Order stepper's grammar
  *   ("Tilt ↓ 0° ↑") beside its **Angle** (its swing, the joint's own field), its **Position** (how far it is moved from
  *   where it hangs, src/blocks/part-handles.mjs) with **Put back**, and **Reset part** in the title; the views a turn has
- *   (45° │ 22.5°) as a quiet choice. A part that carries the others (a torso) turns the whole figure, as a drag on it does.
+ *   (45° │ 22.5°) as a quiet choice. The figure's body (its trunk, box-turn.mjs `trunkOf`) turns the whole figure, as a drag on
+ *   it does, and the whole figure's Facing has the body's Tilt (its lean) under the dial.
  * - **Looks** (a mob): the choices the game art service lists for it (a baby, a coat, a profession, a colour), only those
  *   it has; each change is one history step that re-skins the figure.
  * - **Skin** (a player): the picture, Replace…, Classic │ Slim arms.
@@ -21,8 +22,8 @@ import {findFigureType} from '../figure-types.mjs';
 import {gameArt} from './app-context.mjs';
 import {dialMarkup, installDials, paintDial, viewDegrees} from './box-dial.mjs';
 import {boxPicture, forgetPictures, keptPicture, poseDocument} from './box-pictures.mjs';
-import {boxPose, createTurnTracker, degreesText, signedDegrees, turnTargetOf, turnWordsKey} from './box-turn.mjs';
-import {offsetFor, offsetOf, partOffsets, positionOf, resetPart, texelOf} from './part-handles.mjs';
+import {boxPose, createTurnTracker, degreesText, signedDegrees, stepOptions, turnTargetOf, turnWordsKey} from './box-turn.mjs';
+import {offsetFor, offsetOf, partMovesByBase, partOffsets, positionOf, resetPart, texelOf} from './part-handles.mjs';
 
 /** The size of the inspector's dial in CSS pixels (its picture is the middle of it). */
 const DIAL_PICTURE = 64;
@@ -118,10 +119,11 @@ export function boxSections(editor, {joint = false, number = null} = {}) {
   const name = target.whole ? interfaceText('blocksCharacters.facing') : interfaceText('blocksCharacters.turnOf', {name: target.part.name});
   const dial = dialMarkup({id: 'box-dial', name, index, steps, owned: 'box-dial', tip: {text: interfaceText('blocksCharacters.dialTip'), key: 'blocksCharacters.dialTip'}, data: {
     turns: target.whole ? 'facing' : 'part', ...(target.whole ? {} : {segment: target.part.segment}), picture: pictureKey(definition, object, target.whole ? null : target.part.segment)}});
-  const tilt = target.part && {kind: 'stepper-field', key: 'box_tilt', label: interfaceText('blocksCharacters.tilt'), labelKey: 'blocksCharacters.tilt', unit: '°',
+  // Tilt tilts the part, or for the whole figure its body (a lean, as Shift+Q and Shift+E and a D-drag up over it do).
+  const tilt = target.tiltPart && {kind: 'stepper-field', key: 'box_tilt', label: interfaceText('blocksCharacters.tilt'), labelKey: 'blocksCharacters.tilt', unit: '°',
     value: signedDegrees(target.tiltView.tiltDegrees), precision: 1,
-    groupLabel: interfaceText('blocksCharacters.tiltOf', {name: target.part.name}), tip: interfaceText('blocksCharacters.tiltTip'), tipKey: 'blocksCharacters.tiltTip',
-    data: {'box-segment': target.part.segment},
+    groupLabel: interfaceText('blocksCharacters.tiltOf', {name: target.tiltPart.name}), tip: interfaceText('blocksCharacters.tiltTip'), tipKey: 'blocksCharacters.tiltTip',
+    data: {'box-segment': target.tiltPart.segment},
     down: {action: 'box-tilt-down', icon: 'step-down', label: interfaceText('blocksCharacters.tiltDown'), labelKey: 'blocksCharacters.tiltDown'},
     up: {action: 'box-tilt-up', icon: 'step-up', label: interfaceText('blocksCharacters.tiltUp'), labelKey: 'blocksCharacters.tiltUp'}};
   const views = {kind: 'segmented', mode: 'pressed', label: interfaceText('blocksCharacters.views'), labelKey: 'blocksCharacters.views', inline: Boolean(tilt), value: steps,
@@ -130,7 +132,7 @@ export function boxSections(editor, {joint = false, number = null} = {}) {
       tip: interfaceText(count === 8 ? 'blocksCharacters.views8Tip' : 'blocksCharacters.views16Tip'), tipKey: count === 8 ? 'blocksCharacters.views8Tip' : 'blocksCharacters.views16Tip', data: {'box-steps': count}}))};
   const control = {kind: 'markup', html: `<div class="box-turn" data-section="box-turn-control">${dial}${turnSide(target.view, {stepLeft: stepButton(-1), stepRight: stepButton(1)})}</div>`};
   // The figure faces; a part, its body too (whose turn turns the figure, as a drag on it does), has its whole pose here.
-  if (!target.part) return [{id: 'box-turn', title: interfaceText('blocksCharacters.facing'), titleKey: 'blocksCharacters.facing', rows: [control, views]}];
+  if (!target.part) return [{id: 'box-turn', title: interfaceText('blocksCharacters.facing'), titleKey: 'blocksCharacters.facing', rows: [control, ...(tilt ? [{kind: 'grid', rows: [tilt]}] : []), {...views, inline: false}]}];
   return [{id: 'box-turn', title: interfaceText('blocksCharacters.pose'), titleKey: 'blocksCharacters.pose',
     actions: partOffsets(editor) ? [{action: 'box-part-reset', icon: 'reset', label: interfaceText('blocksCharacters.part.reset'), labelKey: 'blocksCharacters.part.reset',
       tip: interfaceText('blocksCharacters.part.resetTip', {name: target.part.name}), tipKey: 'blocksCharacters.part.resetTip', tipParams: {name: target.part.name}}] : [],
@@ -144,9 +146,10 @@ function partAngle(editor, number) {
     description: interfaceText('blocksCharacters.part.angleDescription'), descriptionKey: 'blocksCharacters.part.angleDescription'});
 }
 
-/** A part's Position (how far it is moved from where it hangs) with Put back, when the engine moves parts. */
+/** A part's Position (how far it is moved from where it hangs) with Put back, when the engine moves parts and the part moves by a
+ * base of its own (not the trunk, which the figure's origin moves). */
 function partPosition(editor, definition, pose, part, number) {
-  if (!number || !partOffsets(editor)) return [];
+  if (!number || !partOffsets(editor) || !partMovesByBase(definition, part.segment)) return [];
   const entry = pose.parts.find(candidate => candidate.segment === part.segment), at = positionOf(entry, texelOf(editor, definition));
   const moved = offsetOf(entry).some(value => value !== 0);
   const field = (axis, value) => number(axis, `box_offset_${axis.toLowerCase()}`, value, 'px', {field: false,
@@ -272,11 +275,14 @@ export function installBoxSections(app) {
   app.onThemeChange?.(() => { for (const element of root.querySelectorAll('[data-box-dial]')) { painted.delete(element); } sync(); });
 
   // A step either way, and Tilt's steps: the selection's (one history step each).
-  const step = (options) => run(() => { const t = target(); if (t) { app.pause(); app.finishEdit(); editor.stepBoxTurn(options(t)); } });
-  app.actions['box-turn-left'] = () => step(t => t.whole ? {turn: -1} : {segment: t.part.segment, turn: -1});
-  app.actions['box-turn-right'] = () => step(t => t.whole ? {turn: 1} : {segment: t.part.segment, turn: 1});
-  app.actions['box-tilt-down'] = () => step(t => t.part ? {segment: t.part.segment, tilt: -1} : {tilt: 0});
-  app.actions['box-tilt-up'] = () => step(t => t.part ? {segment: t.part.segment, tilt: 1} : {tilt: 0});
+  const step = (direction, tilt = false) => run(() => {
+    const t = target(), options = t && stepOptions(t, direction, tilt);
+    if (options) { app.pause(); app.finishEdit(); editor.stepBoxTurn(options); }
+  });
+  app.actions['box-turn-left'] = () => step(-1);
+  app.actions['box-turn-right'] = () => step(1);
+  app.actions['box-tilt-down'] = () => step(-1, true);
+  app.actions['box-tilt-up'] = () => step(1, true);
   // The part put back where it hangs, or all of its pose reset (src/blocks/part-handles.mjs): one history step each.
   app.actions['box-part-put-back'] = () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'offset'); });
   app.actions['box-part-reset'] = () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'all'); });
@@ -295,7 +301,7 @@ export function installBoxSections(app) {
     const input = event.target.closest?.('input[data-property="box_tilt"]');
     if (input) {
       const t = target(), value = Number(input.value);
-      if (t?.part && Number.isFinite(value)) run(() => { app.finishEdit(); editor.setBoxPart({segment: t.part.segment, tilt: value}); });
+      if (t?.tiltPart && Number.isFinite(value)) run(() => { app.finishEdit(); editor.setBoxPart({segment: t.tiltPart.segment, tilt: value}); });
       return;
     }
     const axis = positionAxis(event.target.closest?.('input[data-property]'));
@@ -337,12 +343,12 @@ export function installBoxSections(app) {
   root.addEventListener('pointerdown', guard(event => {
     const label = event.target.closest?.('[data-property-row="box_tilt"] [data-property-scrub]');
     const t = label && event.button === 0 && target();
-    if (!t?.part) return;
+    if (!t?.tiltPart) return;
     event.preventDefault();
     app.pause(); app.finishEdit();
     if (!editor.beginDrag('Tilt')) return;
     label.setPointerCapture(event.pointerId);
-    scrub = {label, pointer: event.pointerId, segment: t.part.segment, applied: 0, tracker: createTurnTracker({x: event.clientX, y: event.clientY, time: event.timeStamp, axes: 'x'})};
+    scrub = {label, pointer: event.pointerId, segment: t.tiltPart.segment, applied: 0, tracker: createTurnTracker({x: event.clientX, y: event.clientY, time: event.timeStamp, axes: 'x'})};
   }));
   root.addEventListener('pointermove', guard(event => {
     if (!scrub || event.pointerId !== scrub.pointer) return;

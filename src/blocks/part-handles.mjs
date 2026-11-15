@@ -1,19 +1,24 @@
 /**
  * Moving a part of a box figure as a whole (docs/BLOCKS.md, "Box figures"): the selected part's base handle on the stage, where
- * the part hangs (an arm's shoulder, a leg's hip, the head's neck, the body's waist), its drag, its double-click, and the Reset
- * rows of Properties and the stage's menu.
+ * the part hangs (an arm's shoulder, a leg's hip, the head's neck), its drag, its double-click, and the Reset rows of Properties
+ * and the stage's menu. The trunk (the part that hangs from the root with its pivot at the model's origin: the body) has none:
+ * moving it is moving the figure, which the figure's origin does.
  *
  * The one module that knows the engine's part offsets (docs/engine/boxes.md): `moveBoxPart({object, segment, dx, dy})` (a move
  * in scene units, as the pointer gives it), `resetBoxPart({object, segment?, what})` and `getBoxPose`'s `offset` of a part. A
  * build of the engine without them shows no base handle and no Position.
+ *
+ * A drag of the base costs what a drag of a joint costs: each pointer move is one `moveBoxPart` of the open gesture and a redraw
+ * of the stage, nothing else. Properties and the rest of the interface follow on the release, as they do for a joint.
  *
  * Parts overlap constantly in these figures: a click takes the nearest part under the pointer, a press keeps the selected part
  * while it is under the pointer (canvas-interactions.mjs `pickCanvasSegment`'s `keep`), and a click again on the selected part
  * where others overlap it selects the one behind (the engine's pick lists them all, nearest first), the message slot saying so.
  *
  * The handle's look is the app's own: the orange of a figure's origin, which moves what it belongs to, beside the red end that
- * swings the part. Only the selected part shows it, drawn over the others, so a small character stays calm and a base that
- * falls on another joint (the head's on the body's end) is the one a press takes.
+ * swings the part. Only the selected part shows it, drawn over the others, so a small character stays calm. A base that would
+ * touch another handle of its figure (the head's on the body's end) is drawn and found one handle-width along the part's own
+ * bone instead, so each of them is grabbed where it is drawn.
  */
 import {t as interfaceText} from '../localization.mjs';
 import {PIVOT_HANDLE_COLORS} from '../canvas-interactions.mjs';
@@ -40,12 +45,33 @@ export const positionOf = (part, k) => { const [x, y] = offsetOf(part); return {
 /** The offset Properties' X or Y writes: `x, y` scene pixels at `k` per texel, back in texels. */
 export const offsetFor = (x, y, k) => [x / k, y === 0 ? 0 : -y / k];
 
-/** The selected part of a box figure, `{uid, segment, name}` (not a hand: a node is its own end), or null. */
+/** How far from the model's origin a pivot may be and still be at it (texels): the rounding of a model moved in floating point. */
+const AT_ORIGIN = 1e-6;
+
+/**
+ * Whether `segment` (a segment of a box figure's definition) is its figure's trunk: the part that hangs from the root with its
+ * pivot at the model's origin, which is where the figure's origin is in every view (docs/BLOCKS.md, "A model made for posing"
+ * says a figure has one). Decided from the model, never from a name: legs that hang from the root beside it are not the trunk.
+ */
+export function isTrunk(segment) {
+  const box = segment?._stykBox;
+  if (!box || typeof box !== 'object' || box.node || Number(segment.parent_id ?? 0) !== 0 || !Array.isArray(box.pivot)) return false;
+  return box.pivot.every(value => Math.abs(Number(value) || 0) <= AT_ORIGIN);
+}
+
+/** Whether a part moves by a base of its own (a base handle, Position, Put back): any part but a hand and the trunk. */
+const movesByBase = segment => Boolean(segment?._stykBox) && typeof segment._stykBox === 'object' && !segment._stykBox.node && !isTrunk(segment);
+
+/** Whether part `segment` (a segment id) of box figure `definition` moves by a base of its own: Properties' Position follows this. */
+export const partMovesByBase = (definition, segment) => movesByBase(definition?.segments?.find(entry => Number(entry.segment_id) === Number(segment)));
+
+/** The selected part of a box figure, `{uid, segment, name, movable}` (not a hand: a node is its own end), or null. `movable`: it
+ * moves by a base of its own (not the trunk). */
 export function selectedPart(editor) {
   if (editor.selectedUids?.size !== 1 || !(editor.selectedJoint >= 0)) return null;
   const segment = editor.figure?.segments?.[editor.selectedJoint];
   if (!segment?._stykBox || segment._stykBox.node) return null;
-  return {uid: editor.selectedUid, segment: Number(segment.segment_id), name: segment.name || ''};
+  return {uid: editor.selectedUid, segment: Number(segment.segment_id), name: segment.name || '', movable: movesByBase(segment)};
 }
 
 /** Puts back `what` of the selected part ('offset' or 'all'), one step of history; false when there is none to put back. */
@@ -64,28 +90,57 @@ export function texelOf(editor, definition) {
 
 /**
  * The selected part's base, `{uid, slot, joint, segment, name, point}`, when one shows: the engine moves parts, a single figure is
- * selected with one of its parts (not a hand: a node is its own end), and the stage is posing (the select or pose tool, not Build).
- * `point` is where the part hangs on the stage now (its segment's start, the geometry's own).
+ * selected with one of its parts (not a hand: a node is its own end; not the trunk, which the origin moves), and the stage is
+ * posing (the select or pose tool, not Build). `point` is where the part hangs on the stage now (its segment's start, the
+ * geometry's own); the handle may be drawn a little along the bone from it (`appendBaseHandle`).
  */
 export function selectedBase(editor, geometry, {tool = 'select', builder = false} = {}) {
   if (builder || !['select', 'pose'].includes(tool) || !partOffsets(editor)) return null;
   if (editor.selectedUids?.size !== 1 || !(editor.selectedJoint >= 0)) return null;
   const slot = editor.selectedSlot, g = geometry?.objects?.get(slot), segment = g?.segments?.[editor.selectedJoint];
-  const box = segment?.seg?._stykBox;
-  if (!box || typeof box !== 'object' || box.node || !segment.start) return null;
+  if (!movesByBase(segment?.seg) || !segment.start) return null;
   return {uid: g.obj.unique_id, slot, joint: editor.selectedJoint, segment: Number(segment.seg.segment_id), name: segment.seg.name || '', point: segment.start};
 }
 
 /**
+ * Where a base handle sized as `end` (the part's end handle) is drawn and found for a part that hangs at `start`: there, unless it
+ * would touch another of `own` (its figure's handles), the head's base on the body's end; then one handle-width along the part's
+ * own bone, toward its end handle, so both are grabbed where they are drawn. Never past half the way to its own end handle, so a
+ * part seen small keeps its base between where it hangs and its end. Radii are scene units at the view's scale (the handles' own).
+ * `along` (scene units) places it that far along the bone instead: the base being dragged stays where the press found it.
+ */
+function basePoint(start, end, own, along = null) {
+  const dx = end.point.x - start.x, dy = end.point.y - start.y, length = Math.hypot(dx, dy);
+  if (along === null) {
+    const touches = own.some(handle => handle.point && Math.hypot(handle.point.x - start.x, handle.point.y - start.y) < end.radius + handle.radius);
+    if (!touches) return start;
+    along = Math.min(2 * end.radius, length / 2);
+  }
+  if (!(length > 0) || !(along > 0)) return start;
+  return {x: start.x + dx * along / length, y: start.y + dy * along / length};
+}
+
+/**
+ * The base being dragged, `{uid, joint, along}`: how far along its bone from where its part hangs it was drawn at the press (scene
+ * units). It is drawn there until the release, under the pointer, whatever the part comes to touch or leaves on the way: a base
+ * that moved off the body's end would otherwise jump a handle-width from under the pointer. One drag at a time.
+ */
+let held = null;
+
+/**
  * Adds the selected part's base handle to `handles` (`getPivotHandles`'s, with its groups), in a group of its own after the others:
- * drawn last and so found first. It takes the size of the part's end handle and the origin's colour. Answers `handles`.
+ * drawn last and so found first. It takes the size of the part's end handle and the origin's colour, and its place from the
+ * handles' sizes (`basePoint`): a base the handles already carry (resized for a zoom) is placed afresh. Answers `handles`.
  */
 export function appendBaseHandle(handles, geometry, {editor, tool, builder}) {
+  if (handles.at(-1)?.kind === 'base') { handles.pop(); handles.groups?.pop(); }
   const base = selectedBase(editor, geometry, {tool, builder});
   if (!base) return handles;
-  const end = handles.findLast(handle => handle.uid === base.uid && handle.joint === base.joint && handle.kind === 'segment');
+  const own = handles.groups?.findLast(group => group.uid === base.uid)?.handles ?? handles.filter(handle => handle.uid === base.uid);
+  const end = own.findLast(handle => handle.joint === base.joint && handle.kind === 'segment');
   if (!end) return handles;
-  const handle = {...end, kind: 'base', point: base.point, action: 'move-part', color: PIVOT_HANDLE_COLORS.origin,
+  const along = held?.uid === base.uid && held.joint === base.joint ? held.along : null;
+  const handle = {...end, kind: 'base', point: basePoint(base.point, end, own, along), action: 'move-part', color: PIVOT_HANDLE_COLORS.origin,
     selected: true, joined: false, static: false, ik: false, connector: false};
   handles.groups?.push({uid: base.uid, offset: handles.length, handles: [handle]});
   handles.push(handle);
@@ -129,6 +184,8 @@ export function installPartHandles(app) {
     if (!editor.beginDrag('Move part')) return;
     overlay.setPointerCapture(event.pointerId);
     gesture = {pointer: event.pointerId, ...partOf(hit), last: app.worldPoint(event), moved: false};
+    const start = hit.g?.segments?.[hit.joint]?.start;
+    held = start ? {uid: hit.uid, joint: hit.joint, along: Math.hypot(hit.point.x - start.x, hit.point.y - start.y)} : null;
     say();
   }
 
@@ -140,16 +197,17 @@ export function installPartHandles(app) {
     const at = app.worldPoint(event), dx = at.x - gesture.last.x, dy = at.y - gesture.last.y;
     if (!dx && !dy) return;
     // Each step moves by what the pointer moved since the last: the part keeps the place the press took on it, so nothing jumps.
+    // A step is the gesture's edit and a redraw of the stage, as a joint's is: the interface and the message slot (which says the
+    // same all along) follow on the release. Refreshing them on every move cost five times the edit itself (docs/engine/boxes.md, "Speed").
     partOffsets(editor)?.move(gesture.uid, gesture.segment, dx, dy);
     gesture.last = at; gesture.moved = true;
-    app.requestRender(); app.queueUI();
-    say();
+    app.requestRender();
   }
 
   function finish(commit) {
     const ended = gesture;
     if (!ended) return;
-    gesture = null;
+    gesture = null; held = null;
     if (overlay.hasPointerCapture?.(ended.pointer)) overlay.releasePointerCapture(ended.pointer);
     if (editor.dragging) commit && ended.moved ? editor.commitDrag() : editor.cancelDrag();
     app.queueUI(); app.requestRender(); say();
@@ -210,7 +268,7 @@ export function installPartHandles(app) {
   overlay.addEventListener('pointermove', guard(event => {
     if (gesture || event.buttons) return;
     const hit = baseAt(event), next = hit ? partOf(hit) : null;
-    if (next) overlay.style.cursor = 'move';
+    if (next && !app.depthHeld()) overlay.style.cursor = 'move';
     if ((next?.segment ?? null) !== (hover?.segment ?? null) || next?.uid !== hover?.uid) { hover = next; say(); }
   }));
   overlay.addEventListener('pointerleave', () => { if (hover) { hover = null; say(); } });
@@ -224,17 +282,20 @@ export function installPartHandles(app) {
         const name = editor.figure?.segments?.[editor.selectedJoint]?.name;
         return name ? {key: 'box-part-behind', icon: 'layers', title: name, message: `· ${interfaceText('blocksCharacters.part.clickBehind')}`} : null;
       }
-      if (!part) return null;
-      const key = gesture ? 'blocksCharacters.part.moving' : 'blocksCharacters.part.baseHint';
-      return {key: 'box-part-move', icon: 'move', title: part.name, message: `· ${interfaceText(key)}`};
+      // With the depth key held a press turns what is under it, whatever handle is there: turning says what it does.
+      if (!part || (!gesture && app.depthHeld())) return null;
+      // The same words from the hover through the drag and after it: the slot does not change under a press or a release (a change of
+      // its words lays the page out again, which cost a press and a release about 5 ms each), and Esc ends the drag as it ends any.
+      return {key: 'box-part-move', icon: 'move', title: part.name, message: `· ${interfaceText('blocksCharacters.part.baseHint')}`};
     },
-    /** The stage menu's rows for the selected part: put it back in place, or reset all of its pose. */
+    /** The stage menu's rows for the selected part: put it back in place (a part that moves by its base), or reset all of its pose. */
     menuRows() {
-      if (!partOffsets(editor) || !selectedPart(editor)) return [];
+      const part = partOffsets(editor) && selectedPart(editor);
+      if (!part) return [];
       return [
-        {label: interfaceText('blocksCharacters.part.putBackInPlace'), labelKey: 'blocksCharacters.part.putBackInPlace', icon: 'reset', run: () => reset('offset')},
+        part.movable && {label: interfaceText('blocksCharacters.part.putBackInPlace'), labelKey: 'blocksCharacters.part.putBackInPlace', icon: 'reset', run: () => reset('offset')},
         {label: interfaceText('blocksCharacters.part.reset'), labelKey: 'blocksCharacters.part.reset', icon: 'reset', run: () => reset('all')},
-      ];
+      ].filter(Boolean);
     },
     cancel() { if (gesture) finish(false); },
   };

@@ -1518,7 +1518,7 @@ function overlayRender(geometry) {
     ctx.lineWidth = 2;
     ctx.stroke();
   }
-  construction?.draw(ctx);
+  construction?.draw(ctx); blocksCharacters?.drawOverlay(ctx, screenPoint);
   if (state.handles) drawConnectorGuides(ctx,geometry(),editor,screenPoint);
   if (state.handles && builderMode?.active) drawRigGuides(ctx,geometry(),editor,screenPoint);
   if(state.handles&&!builderMode?.active)drawSpatialGizmo(ctx,editor,screenPoint);
@@ -6041,7 +6041,7 @@ async function init() {
   $('library-tab')?.addEventListener('click', () => stats.feature('library'));
   blocksCharacters = installBlocksCharacters({ editor, state, viewport, overlay, inspector: $("inspector"), actions, worldPoint, pick, isLocked, pause, finishEdit: finishCurrentEdit, setTool, queueUI, requestRender, syncModeMessage, fail, guarded,
     jointAt: p => pickCanvasHandle(editor.geometry, p, { handles: canvasHandles(editor.geometry), project: screenPoint, projectionScale: state.view.scale, minRadius: 8, nearest: true }), rangeFrames: () => rangeFrames(),
-    builderActive: () => Boolean(builderMode?.active), workspace: () => drawingController?.active ? "draw" : builderMode?.active ? "rig" : "animate", settings: () => state.settings, library: () => window.styk.library, depthHeld: () => state.depthHeld });
+    builderActive: () => Boolean(builderMode?.active), workspace: () => drawingController?.active ? "draw" : builderMode?.active ? "rig" : "animate", settings: () => state.settings, library: () => window.styk.library, depthHeld: () => state.depthHeld, pickArtwork: (p) => pickedArtwork(p, editor.geometry), requestOverlayRender });
   actions['add-to-library'] = () => window.styk.library.run(() => window.styk.library.save());
   window.styk.movieclips = installMovieclipUI({editor,actions,pause,finishEdit:finishCurrentEdit,
     getTimeline:()=>timelineUI,setTool,onError:fail,queueUI,exportClip:()=>exportFlow.exportPivot('stykmov'),

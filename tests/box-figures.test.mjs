@@ -195,6 +195,16 @@ test('a part is moved as a whole by its base, follows the pointer rolled and sca
   assert.equal(JSON.stringify(editor.serialize()), before, 'one undo takes the whole drag back');
   editor.redo();
   assert.equal(JSON.stringify(editor.serialize()), after);
+  // Esc during a drag (cancelDrag): the part is back where the press found it, in the document and in what the interface reads, and
+  // no history entry was made.
+  const undoLabel = editor.undoLabel;
+  editor.beginDrag('Move part');
+  editor.moveBoxPart({segment: 3, dx: 20, dy: -7});
+  assert.notEqual(JSON.stringify(part(editor.getBoxPose(), 3).base), JSON.stringify(part(now, 3).base), 'the step reached what the interface reads');
+  editor.cancelDrag();
+  assert.equal(JSON.stringify(editor.serialize()), after, 'a cancelled drag leaves the document as it was');
+  near(part(editor.getBoxPose(), 3).base, part(now, 3).base, 'and the arm where it was');
+  assert.equal(editor.undoLabel, undoLabel, 'with no entry of its own');
 
   // Flipped, the arm pulled out on one side is pulled out on the other.
   const offset = shown(editor, uid)._stykBox.parts[3].offset;
