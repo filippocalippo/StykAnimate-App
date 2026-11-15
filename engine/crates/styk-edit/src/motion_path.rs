@@ -1684,6 +1684,11 @@ impl Editor {
                     points.push(end);
                     lengths.push(hypot(end[0] - start[0], end[1] - start[1]));
                 }
+                // A chain holding parts of box figures is captured as the solver moves it (`Assembly::box_limb`).
+                let displayed: Vec<f64> = (0..graph.angles().len()).map(|i| drawn(graph.entry(i).slot, graph.entry(i).index)).collect();
+                if let Some((joints, spans)) = graph.box_limb(&chain, &displayed) {
+                    (points, lengths) = (joints, spans);
+                }
                 let captured = ik::bend_reference(&points, &lengths, controller.bend_reference.as_ref());
                 let temporary = Controller {
                     pinned: true,
@@ -1743,25 +1748,10 @@ impl Editor {
                 if chain.is_empty() {
                     return Err(unported("without a chain"));
                 }
-                let mut bend_direction = 1.0;
-                if chain.len() >= 2 {
-                    let (a, c) = (geometry.starts[chain[0]], geometry.ends[chain[chain.len() - 1]]);
-                    let mut cross = 0.0f64;
-                    for &i in &chain[..chain.len() - 1] {
-                        let b = geometry.ends[i];
-                        let value = (c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]);
-                        if value.abs() > cross.abs() {
-                            cross = value;
-                        }
-                    }
-                    if cross.abs() > 1e-8 {
-                        bend_direction = if cross < 0.0 { -1.0 } else { 1.0 };
-                    }
-                }
+                // The limb as drawn, or for a chain holding parts of a box figure as the solver moves it.
+                let (points, lengths, bend_direction) = crate::ik::captured_limb(&prepared, &frame, &scene, &solved, slot, &chain).ok_or_else(|| unported("of a figure the engine does not draw"))?;
                 // `controller.bendDirection ?? bendDirection`
                 let bend_direction = if current.get("bendDirection").is_some_and(|v| !v.is_null()) { controller.bend_direction } else { bend_direction };
-                let points: Vec<[f64; 2]> = std::iter::once(geometry.starts[chain[0]]).chain(chain.iter().map(|&i| geometry.ends[i])).collect();
-                let lengths: Vec<f64> = chain.iter().map(|&i| hypot(geometry.ends[i][0] - geometry.starts[i][0], geometry.ends[i][1] - geometry.starts[i][1])).collect();
                 let captured = ik::bend_reference(&points, &lengths, controller.bend_reference.as_ref());
                 // `captureSpatialIK`: a 3D limb keeps its followers' orientations and its target's depth and bend plane.
                 let context = Editor::spatial_context_of(slot, object.clone(), evaluated.uid, &prepared, &frame, &scene, Some(&solved), None);
@@ -1781,6 +1771,7 @@ impl Editor {
                 let rest = if length_flag.truthy() { Some(baseline.get("lengths").and_then(Value::numbers).ok_or_else(|| unported("of a pose with unreadable lengths"))?) } else { None };
                 let angles = object.get("angles").and_then(Value::numbers).filter(|a| a.len() >= figure.segments.len()).ok_or_else(|| unported("of a pose without every angle"))?;
                 let bends = if truthy(&object, "bend_flag") { object.get("bends").and_then(Value::numbers) } else { None };
+                let parts = ik::Boxes::of(figure, evaluated, crate::ik::held_in(&prepared, &frame, slot).as_ref());
                 let pose = ik::Pose {
                     scale: num(&object, "scale").unwrap_or(f64::NAN),
                     angles: &angles,
@@ -1789,6 +1780,7 @@ impl Editor {
                     mirror: truthy(&object, "image_text_flags"),
                     figure_angle: ik::figure_angle(figure, evaluated),
                     shape: evaluated.spatial.as_ref().and_then(|s| s.shape.as_ref()),
+                    boxes: parts.as_ref(),
                 };
                 let table = Table { controllers: BTreeMap::from([(handle, temporary)]) };
                 // A 3D target is solved without following the target's orientation (as `bake_unpinned`).

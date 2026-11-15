@@ -189,7 +189,7 @@ impl Editor {
         let evaluated = &frame.objects[at];
         let geometry = scene.objects.iter().find(|g| g.uid == id && g.resolved).ok_or_else(|| unported("of a figure the engine does not draw"))?;
         let figure = evaluated.figure_override.as_deref().or_else(|| prepared.doc.figure(evaluated.figure).map(|f| &**f)).ok_or_else(|| unported("of a figure without a definition"))?;
-        let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+        let skeleton = Skeleton::of(figure);
         // Preserve the wrapper's validation order before solving when no map was supplied.
         let owned_solved;
         let solved = match solved {
@@ -201,21 +201,6 @@ impl Editor {
         let follower_indices = skeleton.follower_indices(handle);
         let followers: BTreeMap<u32, f64> = follower_indices.iter().map(|&i| (figure.segments[i].id, drawn(i) - rotation)).collect();
         let chain = skeleton.chain(handle, spec.chain_length);
-        let mut bend_direction = 1.0;
-        if chain.len() >= 2 {
-            let (a, c) = (geometry.starts[chain[0]], geometry.ends[chain[chain.len() - 1]]);
-            let mut cross = 0.0f64;
-            for &i in &chain[..chain.len() - 1] {
-                let b = geometry.ends[i];
-                let value = (c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]);
-                if value.abs() > cross.abs() {
-                    cross = value;
-                }
-            }
-            if cross.abs() > 1e-8 {
-                bend_direction = if cross < 0.0 { -1.0 } else { 1.0 };
-            }
-        }
         let Some(point) = skeleton.index(handle).and(geometry.joint(figure, handle)) else {
             return Err(EditError::Invalid("errors.editorIk.selectAValidIkNode".into()));
         };
@@ -225,10 +210,10 @@ impl Editor {
         if chain.is_empty() {
             return Err(unported("without a chain"));
         }
-        let points: Vec<[f64; 2]> = std::iter::once(geometry.starts[chain[0]]).chain(chain.iter().map(|&i| geometry.ends[i])).collect();
-        let lengths: Vec<f64> = chain.iter().map(|&i| hypot(geometry.ends[i][0] - geometry.starts[i][0], geometry.ends[i][1] - geometry.starts[i][1])).collect();
+        // The limb as drawn, or for a chain holding parts of a box figure as the solver moves it.
+        let (points, lengths, side) = crate::ik::captured_limb(prepared, frame, scene, solved, at, &chain).ok_or_else(|| unported("of a figure the engine does not draw"))?;
         let bend_reference = ik::bend_reference(&points, &lengths, spec.bend_reference.as_ref());
-        let bend_direction = spec.bend_direction.unwrap_or(bend_direction);
+        let bend_direction = spec.bend_direction.unwrap_or(side);
         let context = self.spatial_context_from(slot, prepared, frame, scene, solved)?;
         let spatial = Self::capture_spatial_from(context.as_ref(), &chain, &follower_indices, rotation, spec.swivel);
         Ok(Capture { target, followers, joined_followers: None, bend_direction, bend_reference, spatial_followers: spatial.spatial_followers, joined_spatial_followers: None, spatial_target: spatial.spatial_target })
@@ -270,7 +255,7 @@ impl Editor {
         }
         let Some(context) = self.spatial_context_at(slot)? else { return Ok(None) };
         let figure = &context.figure;
-        let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+        let skeleton = Skeleton::of(figure);
         let chain = skeleton.chain(handle, chain_length);
         if chain.len() != 2 || context.scale.abs() < 1e-9 {
             return Ok(None);
@@ -395,7 +380,7 @@ impl Editor {
         let pole = [pole[0], pole[1], pole[2]];
         let swivel = c.path(&["spatialTarget", "swivel"]).filter(|v| !v.is_null()).map_or(Some(0.0), Value::as_f64).unwrap_or(f64::NAN);
         let figure = &context.figure;
-        let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+        let skeleton = Skeleton::of(figure);
         let chain = skeleton.chain(handle, controller.chain_length);
         if chain.len() != 2 || context.scale.abs() < 1e-9 {
             return Ok(None);
@@ -474,7 +459,7 @@ impl Editor {
         self.object_edit_with(if pole { "Move IK pole" } else { "Adjust spatial IK target" }, true, |editor| {
             let context = editor.spatial_context_at(slot)?.ok_or_else(|| EditError::Unported("adjusting a 3D IK target without a 3D figure".into()))?;
             let figure = context.figure.clone();
-            let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+            let skeleton = Skeleton::of(&figure);
             let uid_now = uid(&context.object).unwrap_or(0);
             // An unpinned controller captures the limb once per gesture.
             let capture = if pinned {
@@ -550,6 +535,8 @@ impl Editor {
                     mirror: context.mirror,
                     figure_angle: context.figure_angle,
                     shape: context.shape.as_ref(),
+                    // A 3D limb is a spatial rig's: never a part of a box figure.
+                    boxes: None,
                 };
                 let solved = ik::solve_object_with(&skeleton, &pose, context.root, &Table { controllers: parsed.controllers }, false).ok_or_else(|| EditError::Unported("adjusting a 3D IK target the solver did not reach".into()))?;
                 let record = editor.frame_object_mut(slot).unwrap();
