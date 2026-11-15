@@ -241,7 +241,9 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
 - *Moving a part* (src/blocks/part-handles.mjs, the one module that knows the engine's part offsets). The selected part
   shows a second handle where it hangs (an arm's shoulder, a leg's hip, the head's neck), in the orange of a figure's
   origin beside the red end that swings it; only the selected part shows it, drawn over the others, so a small character
-  stays calm. The trunk (the part that hangs from the root with its pivot at the model's origin: the body) has none, and
+  stays calm. Every handle of a box figure (a part's end, this base, the origin) is the size the app's joints have at their
+  fullest at that zoom (`baseHandleRadius`, src/canvas-interactions.mjs): a hand (a part of no length) or a bone seen end-on
+  does not shrink the joints around it, as a short segment of a stick figure does. The trunk (the part that hangs from the root with its pivot at the model's origin: the body) has none, and
   no Position or Put back in place: moving it is moving the figure, which its origin does. This is read from the model,
   not a name: legs that hang from the root beside the trunk keep theirs. A base that would touch another handle of its
   figure (the head's on the body's end) is drawn and found one handle-width along the part's own bone instead (never

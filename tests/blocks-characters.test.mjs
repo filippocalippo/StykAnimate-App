@@ -27,7 +27,7 @@ import {inspectorDescriptor} from '../src/inspector-view.mjs';
 import {applyInspectorChange, inspectorBindings} from '../src/inspector-bindings.mjs';
 import {listedFigureRows} from '../src/figure-types.mjs';
 import {modifiersFor} from '../src/touch/modifier-dock.mjs';
-import {PIVOT_HANDLE_COLORS, getPivotHandles, pickCanvasHandle, pickCanvasSegment, rescalePivotHandles} from '../src/canvas-interactions.mjs';
+import {PIVOT_HANDLE_COLORS, getPivotHandleRadius, getPivotHandles, pickCanvasHandle, pickCanvasSegment, rescalePivotHandles} from '../src/canvas-interactions.mjs';
 import {appendBaseHandle, isTrunk, offsetFor, partOffsets, positionOf, resetPart, selectedBase, selectedPart} from '../src/blocks/part-handles.mjs';
 import {HOTKEY_BY_ID, HotkeyManager} from '../src/hotkeys.mjs';
 import {javaGame, mobShapes} from './support/game-art-fixture.mjs';
@@ -777,6 +777,31 @@ test('a selected part shows where it hangs as an orange handle, and a press keep
   assert.equal(pick(body).joint, body, 'the selected body stays the one a press takes, behind the arm');
   assert.equal(pick(segmentIndex(editor, 'Head')).joint, arm, 'a selected part elsewhere does not');
   assert.deepEqual(pick(-1).parts, [arm, body], 'the parts there go with the hit, for a click again');
+});
+
+test('every handle of a box figure is a joint\'s full size, a hand of no length or a bone seen end-on beside it, and a stick figure\'s are sized as before', async () => {
+  const {editor, uid} = await withPlayer();
+  const arm = segmentIndex(editor, 'Right arm');
+  const sizes = (viewScale, joint = arm) => {
+    editor.select(uid, joint);
+    const handles = getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: uid, selectedJoint: joint, viewScale});
+    appendBaseHandle(handles, editor.geometry, {editor, tool: 'select', builder: false});
+    return handles.filter(handle => handle.uid === uid).map(handle => ({name: handle.kind === 'origin' ? 'origin' : `${editor.figure.segments[handle.joint].name} ${handle.kind}`, size: 2 * handle.screenRadius}));
+  };
+  // The right arm's end hangs a hand (a part of no length) and once came out at the smallest size; seen from the side, a long
+  // animal's bones point at the viewer. Every handle is the size the app's joints have at that zoom, the base the arm's end's.
+  for (const facing of [0, 90]) {
+    editor.select(uid, -1); editor.setBoxFacing({facing});
+    for (const [viewScale, size] of [[0.5, 5], [1, 10], [2, 10]]) {
+      const shown = sizes(viewScale);
+      assert.ok(shown.length >= 7 && shown.every(handle => handle.size === size), `facing ${facing} at ${viewScale * 100}%: ${JSON.stringify(shown)}`);
+      if (partOffsets(editor)) assert.ok(shown.some(handle => handle.name === 'Right arm base'), 'the arm\'s base is among them');
+    }
+  }
+  // A stick figure's joints keep their sizes: a short segment still makes the joints at its ends smaller.
+  const stick = editor.evaluatedFrame.objects.find(object => object.unique_id !== uid), g = editor.geometry.objects.get(editor.evaluatedFrame.objects.indexOf(stick));
+  const handles = getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: stick.unique_id, viewScale: 1}).filter(handle => handle.uid === stick.unique_id);
+  for (const handle of handles) assert.equal(handle.screenRadius, getPivotHandleRadius(g, handle.id, {viewScale: 1}), 'sized from the segments around it, as it always was');
 });
 
 test('the trunk has no base of its own, and a base that would cover another handle is drawn and found a handle-width along its bone', async () => {
