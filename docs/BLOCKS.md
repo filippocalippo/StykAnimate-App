@@ -133,7 +133,8 @@ a document; `cell` a whole number of scene units from 4 to 128; the origin whole
 every cell corner is exact in single precision. Opening refuses what breaks one, with a message saying which.
 
 **Drawn.** In the stage, playback, onion skins, thumbnails, the camera monitor and every export, a key's world is drawn in
-its carrier's place among the layers: one `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and
+its carrier's place among the layers, in painter order on the processor and on every graphics adapter (a block layer above
+a figure hides it where a block is, and a translucent block shows it): one `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and
 edges and its place in chunks, so chunks meet exactly under any transform (a movieclip around the layer turns and scales
 it, the layer's parallax and the camera move it). The GPU keeps the chunks' cells in an integer texture
 across frames, within a budget of as many chunks as a document may hold, and looks each pixel's cell up, then the

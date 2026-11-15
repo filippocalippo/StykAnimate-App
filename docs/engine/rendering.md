@@ -501,7 +501,17 @@ blocks and empty cells, upright and in a turned and squeezed movieclip, in 216 v
 turned, mirrored, at fractional offsets, smooth and crisp, on the CPU and every adapter: every pixel inside a cell is the
 texel under its centre or its mean, empty cells are empty, the solid cross along the seams has no gap and no line of
 another colour, CPU and GPU by D13; the mean colours below two pixels a cell and texels above; an onion skin, a
-translucent group and a raster layer), `tests/blocks.rs` (bands, pictures not held, timing) and `tests/cull.rs`.
+translucent group and a raster layer; and painter order: two block layers with a figure between them and one above, a box
+of faces under the upper layer, a block whose transparent texels show the figure behind it and a group at half opacity
+holding a figure under its blocks, checked at points and against the CPU at five views, smooth and crisp, on every
+adapter), `tests/blocks.rs` (bands, pictures not held, timing) and `tests/cull.rs`. In the app,
+`tests/blocks-stage.browser.mjs` swaps a block layer and a figure layer and back in the real stage, on the graphics
+device and on the processor, and reads the pixels.
+
+A chunk's records are ordinary records of the frame pass (one instanced draw, or a run of their own on a software
+rasterizer), so they draw where the list puts them: nothing in either renderer moves them. (A fault reported as "blocks
+always draw behind figures on a graphics card" was the interface's pose handles, which its overlay draws above the stage
+for every figure, whatever covers it: the stage itself drew the block layer in front.)
 
 ## Text
 
