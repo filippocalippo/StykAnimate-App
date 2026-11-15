@@ -6,23 +6,26 @@
  * A set of pictures (`boxPictures`) keeps the ones made last (at most `kept`, the least recently used released first) by a key
  * the caller computes from what the picture shows, so a dial repainted at the same view or a card scrolled back into sight draws
  * without asking again. It makes at most `lanes` at a time, the newest asked first, and drops an ask whose `wanted()` is false
- * by the time a lane is free (a card that scrolled away), so a fling through a long list asks only for what stays in sight.
- * `forget()` releases them all (a document closed, the game art changed). The dial and the skin dialog share one set of
- * bitmaps (`boxPicture`, `keptPicture`, `forgetPictures`); the Library keeps its own set of picture URLs.
+ * by the time a lane is free (a card that scrolled away). `pause(ms)` starts nothing new until `ms` after its last call: the
+ * preview worker's drawing competes with the window's own frames (a fling through the Library's mobs stalled up to 430 ms
+ * while it drew), so a list being scrolled asks for its pictures once it rests, and only for what stays in sight.
+ * `forget()` closes them all (a document closed, the game art changed). The dial and the skin dialog share one set
+ * (`boxPicture`, `keptPicture`, `forgetPictures`); the Library's cards keep their own.
  */
 import {createFrame, createObject, emptyDocument} from '../demo.mjs';
-import {bitmapURL, engineDocumentPicture, placement} from '../engine/engine-pictures.mjs';
+import {engineDocumentPicture, placement} from '../engine/engine-pictures.mjs';
 
-/**
- * A set of pictures. `as` 'bitmap' keeps ImageBitmaps (closed when released), 'url' PNG blob URLs (revoked when released),
- * which an element can show as a background and a drag ghost can copy.
- */
-export function boxPictures({kept: most = 32, lanes = Infinity, as = 'bitmap', draw = engineDocumentPicture} = {}) {
+/** The width and height in pixels of a picture `size` CSS pixels square on this screen (at most three pixels a point). */
+export const picturePixels = size => Math.max(8, Math.round(size * Math.min(3, globalThis.devicePixelRatio || 1)));
+
+/** A set of pictures: ImageBitmaps, closed when they are released. `draw` is the engine's (a test gives its own). */
+export function boxPictures({kept: most = 32, lanes = Infinity, pixels = false, draw = engineDocumentPicture} = {}) {
   const kept = new Map(); // key -> picture, least recently used first
   const asked = new Map(); // key -> {promise, resolve, document, size, margin, wanted}
   const waiting = []; // keys asked and not started, oldest first
-  let running = 0;
-  const release = picture => { if (as === 'url') URL.revokeObjectURL(picture); else picture?.close?.(); };
+  let running = 0, resting = 0, timer = 0;
+  const counts = {drawn: 0, dropped: 0};
+  const release = picture => picture?.close?.();
   function keep(key, picture) {
     if (kept.has(key)) release(kept.get(key));
     kept.delete(key);
@@ -37,23 +40,25 @@ export function boxPictures({kept: most = 32, lanes = Infinity, as = 'bitmap', d
   }
   /** Starts the newest asks while lanes are free; an ask nobody wants any more answers null without being drawn. */
   function pump() {
+    const wait = resting - performance.now();
+    if (wait > 0) { if (!timer) timer = setTimeout(() => { timer = 0; pump(); }, wait); return; }
     while (running < lanes && waiting.length) {
       const key = waiting.pop(), ask = asked.get(key);
       if (!ask) continue;
-      if (!ask.wanted()) { asked.delete(key); ask.resolve(null); continue; }
-      running++;
+      if (!ask.wanted()) { asked.delete(key); counts.dropped++; ask.resolve(null); continue; }
+      running++; counts.drawn++;
       void make(key, ask).finally(() => { running--; pump(); });
     }
   }
   async function make(key, ask) {
     let result = null;
     try {
-      const ratio = Math.min(3, globalThis.devicePixelRatio || 1), pixels = Math.max(8, Math.round(ask.size * ratio));
+      const ratio = Math.min(3, globalThis.devicePixelRatio || 1), side = picturePixels(ask.size);
       const report = await ask.document();
-      const picture = report && await draw(report, {width: pixels, height: pixels, placement: placement.fit(Math.round(ask.margin * ratio)), background: 0});
+      const picture = report && await draw(report, {width: side, height: side, placement: placement.fit(Math.round(ask.margin * ratio)), background: 0, pixels});
       if (picture?.artwork && asked.get(key) === ask) {
-        result = as === 'url' ? await bitmapURL(picture.bitmap) : picture.bitmap;
-        if (asked.get(key) === ask) keep(key, result); else { release(result); result = known(key); }
+        result = picture.bitmap;
+        keep(key, result);
       } else picture?.bitmap.close?.();
     } catch { result = null; }
     if (asked.get(key) === ask) asked.delete(key);
@@ -65,7 +70,7 @@ export function boxPictures({kept: most = 32, lanes = Infinity, as = 'bitmap', d
     /**
      * The picture `key` names, drawn from `document()` (a document, or a promise of one; called only when it is not kept) at
      * `size` CSS pixels square on this screen with `margin` CSS pixels around the artwork: a picture the set owns (never
-     * close or revoke it), or null where the engine draws no preview or nobody `wanted()` it any more.
+     * close it), or null where the engine draws no preview or nobody `wanted()` it any more.
      */
     picture(key, document, {size, margin = 2, wanted = () => true}) {
       const picture = known(key);
@@ -87,7 +92,11 @@ export function boxPictures({kept: most = 32, lanes = Infinity, as = 'bitmap', d
       asked.clear(); waiting.length = 0;
     },
     get size() { return kept.size; },
+    /** Starts no new picture until `ms` from now (each call moves the moment on); what is under way finishes. */
+    pause(ms) { resting = Math.max(resting, performance.now() + ms); },
     get pending() { return asked.size; },
+    /** How many pictures were drawn and how many asks were dropped unwanted, since the set was made. */
+    get counts() { return {...counts}; },
   };
 }
 

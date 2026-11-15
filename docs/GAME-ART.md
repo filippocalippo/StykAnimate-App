@@ -34,7 +34,8 @@ and where the art comes from and is kept on the desktop ([Desktop](#desktop)) an
   hotbar, its selection and the off-hand slot); versions before those sprites keep them on the shared sheets
   `textures/gui/icons.png` and `widgets.png`, and they are cut from there by position, scaled for a pack drawn at
   a higher resolution.
-- **Breaking**: the ten crack pictures `textures/block/destroy_stage_<n>.png`, as `effect/destroy_stage_<n>`. The first
+- **Breaking**: the ten crack pictures `textures/block/destroy_stage_<n>.png`, as `effect/destroy_stage_<n>`.
+- **Player skins**: the game's own skins for a player who has none ([The game's own skins](#the-games-own-skins)). The first
   animated Break of a project puts them into its palette as one entry, `effect/cracks` (`src/blocks/block-effects.mjs`,
   [BLOCKS.md](BLOCKS.md#breaking-placing-and-drops)), read through the service's `catalogue()` and `entryPicture()`.
 
@@ -72,8 +73,8 @@ One object per job, JSON-safe:
 {version: 1,
  source: {edition: 'java'|'bedrock', kind: 'game'|'pack'|'shapes', version?, packFormat?, name?, base?, reader?, bytes, entries, sha256},
  tints: {grass: '#rrggbb', foliage: '#rrggbb', water: '#rrggbb'},
- counts: {block, item, ui, effect, mob?, animated, tinted, approximate, guessed, pictures, pictureBytes},
- entries: [Entry, …],             // blocks, then items, sprites, effects, mobs; each by category, then name
+ counts: {block, item, ui, effect, skin, mob?, animated, tinted, approximate, guessed, pictures, pictureBytes},
+ entries: [Entry, …],             // blocks, then items, sprites, effects, mobs, skins; each by category, then name
  atlas: {picture, cell: 16, columns: 64, rows, width, height, count} | null,
  shapes?: [id, …],                // a shapes job: the default box model of each mob, kept as geo/<id>.json
  unplaced: [key, …],              // entries no category rule placed (given the last category of their kind)
@@ -228,7 +229,8 @@ branch beyond that choice; `createGameArtService({platform, runJob, decodePictur
 | `shapes()`, `shape(entry)` | the merged shapes `[{id, pack}]`, and one shape's model |
 | `looks(entry)` | a mob's choices of look, from its catalogue entry ([Characters](#characters)) |
 | `character(entry, look?)` | a mob as `{model, picture: {bytes, sha256, width, height}, name, source}` |
-| `playerCharacter(skin \| 'default', {arms?})` | a player from a skin file's bytes, or from the app's own plain skin, as `character` answers |
+| `playerCharacter(skin \| 'default' \| 'plain', {arms?})` | a player from a skin file's bytes, one of the game's own skins, what a new player wears (`'default'`: the game's Steve when the game is connected, else the app's plain skin) or the app's plain skin, as `character` answers |
+| `skins()` | the game's own skins: `[{key, id, name, pack, picture, arms, default}]`, the default first ([The game's own skins](#the-games-own-skins)) |
 | `item(entry)` | an item, or a block held as one, as a figure: `{model, picture, name, source}` ([Items and interface pictures as figures](#items-and-interface-pictures-as-figures)) |
 | `sprite(entry)` | an interface picture (hearts, hunger, the hotbar, its selection) as a flat figure, answered as `item` answers |
 | `setOrder(ids)`, `remove(id)` | the new order; the packs left |
@@ -331,10 +333,29 @@ test. The last 16 characters made are kept (at most 4 MB of pictures), and dropp
   is always the same record. The model is the caller's own copy; the picture's bytes are shared and not to be
   changed.
 - `playerCharacter(skin, {arms})`: `skin` is a skin file's bytes (a PNG; `readSkin` checks it, and refuses what is
-  not a skin with its message) or `'default'`, the app's own plain skin (`defaultSkin` in `skins.mjs`, made pixel by
-  pixel: short dark hair, two eyes, a muted shirt, trousers and shoes; nothing of the game). Its arms are what the
-  skin shows unless `arms` says otherwise; the model is `playerShape`. `source` is `{kind: 'own-skin', sha256}`,
-  with `default: true` for the app's skin.
+  not a skin with its message); one of the game's own skins (a `skins()` item or its merged entry; one no longer in the
+  merged view fails with `not-a-skin`); `'plain'`, the app's own plain skin (`defaultSkin` in `skins.mjs`, made pixel
+  by pixel: short dark hair, two eyes, a muted shirt, trousers and shoes; nothing of the game); or `'default'`, what a
+  new player wears: the game's default skin when the game is connected, else the plain one. Its arms are what the skin
+  shows (a game's skin: the arms of its first picture) unless `arms` says otherwise, which for a game's skin also picks
+  its picture for those arms where the game has one; the model is `playerShape`. `source` is `{kind: 'own-skin',
+  sha256}`, with `default: true` for the app's skin and `skin` (its key, `skin/steve`) for one of the game's, which a
+  figure stores as any skin (its picture is in the document, so it opens anywhere). A game's skin is named after its
+  file (Steve).
+
+### The game's own skins
+
+A Java game archive keeps the skins the game gives a player who has none under
+`assets/minecraft/textures/entity/player/wide/<name>.png` (classic arms) and `…/slim/<name>.png` (slim arms); 1.21.5 has
+nine names, each in both. Versions before those folders keep one, `textures/entity/steve.png`. Reading the game
+(`readPlayerSkins` in `java-assets.mjs`) lists each name once as an entry of kind `skin`: `{key: 'skin/<name>', kind:
+'skin', id, name, category: 'Skins', picture, width, height, arms, transparency, mean, slim?}`, `picture` its classic
+skin (or its slim one when the game has only that, with `arms: 'slim'`) and `slim` `{picture, width, height}` its slim
+skin where it has both. A picture that is not a skin's size is left out. Skins take no atlas cell and are not listed
+in the Library; a pack read over its game lists none (a pack read alone lists those it holds). The names and pictures
+come from the archive: the app knows one name, `DEFAULT_SKIN` (`steve`, `catalog.mjs`), the one a new player wears.
+`skins()` lists them from the merged view, the default first and the rest by name. A game read by a version of the
+app before skins has none, so a new player wears the plain skin until the game is connected again.
 
 **Tints.** The game multiplies a colour into some layers in its materials, which no pack file describes; the app's
 own table (`TINT_RULES` in `shapes-catalogue.mjs`) says where. Each such colour is a choice of kind `colour`, with

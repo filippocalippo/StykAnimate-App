@@ -3,7 +3,9 @@
  * Library"): the empty state, the dialog (the tick it needs, a failure with its way forward, a made-up game's file
  * connected), the cards (one listbox, the arrow keys, Show, Search, what a registered kind adds), a list of 2,000
  * entries that keeps only the rows in sight, and in Settings a pack added, reordered with the keys and by dragging,
- * the turn step, and a pack removed after its confirmation. The archives are made by the tests
+ * the turn step, and a pack removed after its confirmation. Then a made-up game with its own player skins and a made-up
+ * mob: the mob's card and Your skin… show the figure itself (read from the card's pixels), cards far down a long list get
+ * theirs once scrolled to, and the skin dialog offers the made-up game's default skin. The archives are made by the tests
  * (tests/support/game-art-fixture.mjs): nothing of the game is used.
  *
  *   npm run test:blocks-library            (starts its own server)
@@ -13,7 +15,7 @@ import {chromium} from './support/playwright.mjs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import backendService from '../desktop/web-host.cjs';
-import {javaGame, javaPack} from './support/game-art-fixture.mjs';
+import {MOB_COLORS, SKIN_COLORS, javaGame, javaPack, mobShapes} from './support/game-art-fixture.mjs';
 import {buildZip} from './support/zip-fixture.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -52,6 +54,9 @@ try {
   const skinDialog = page.locator('#blocks-skin');
   await skinDialog.waitFor();
   check('Use your skin… is offered from the start and opens the skin dialog', await skinDialog.isVisible());
+  check("with no game connected the dialog wears the app's plain skin and says in one line that connecting the game brings its skins",
+    await skinDialog.getByText("The app's plain skin").isVisible() && await skinDialog.getByText('Connect the game to use its own skins.').isVisible()
+    && await skinDialog.getByRole('button', {name: 'Connect game art…'}).isVisible() && await skinDialog.locator('[data-skin-game]').count() === 0);
   await skinDialog.getByRole('button', {name: 'Cancel', exact: true}).click();
   await skinDialog.waitFor({state: 'detached'});
   // It asks whoever registered the kind, and leaves with the registration (the app's is put back after).
@@ -255,6 +260,75 @@ try {
   await settled();
   check('after a reload the art is still connected, and no loading card is left among the cards',
     await count() === `${expected.listed} items` && await page.locator('.blocks-rows .is-skeleton').count() === 0);
+
+  // ---- Mobs and players drawn as themselves ----
+  // A made-up game with its own skins and a made-up mob, through a service on a store in memory (as the characters' test does).
+  await page.evaluate(async ([game, shapes]) => {
+    const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+    const [{createGameArtService}, {webPlatform}, {MemoryBackend, WebGameArtStore}, {gameArt}, {sha256Hex}] = await Promise.all([
+      import('/src/game-art/service.mjs'), import('/src/game-art/platforms.mjs'), import('/src/game-art/web-store.mjs'), import('/src/blocks/app-context.mjs'), import('/src/game-art/sha256.mjs')]);
+    const archives = {client: bytes(game), shapes: bytes(shapes)};
+    const download = async request => {
+      const archive = archives[request.what === 'shapes' ? 'shapes' : 'client'];
+      return {bytes: archive.slice().buffer, size: archive.length, sha256: await sha256Hex(archive), version: request.what === 'shapes' ? 'v-test' : 'test-2', type: 'release'};
+    };
+    const service = createGameArtService({platform: webPlatform({store: new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null}), download})});
+    await service.connect({type: 'download', what: 'client'}, {mobs: false});
+    await service.connect({type: 'download', what: 'shapes'});
+    gameArt({use: service});
+    const blocks = styk.library.blocks;
+    blocks.service = null; blocks.stale = true;
+    await blocks.load({force: true});
+  }, [Buffer.from(javaGame({skins: true})).toString('base64'), Buffer.from(mobShapes()).toString('base64')]);
+  await settled();
+  /** The colours the canvas of the card for `key` shows (its figure), once drawn: "r,g,b" of each opaque pixel colour. */
+  const colours = key => page.waitForFunction(key => {
+    const card = [...document.querySelectorAll('.blocks-card')].find(other => other.dataset.blocksKey === key && other.style.display !== 'none');
+    const canvas = card?.querySelector('.blocks-figure');
+    if (!canvas || canvas.style.display === 'none' || canvas.width < 8) return null;
+    const {data} = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height), seen = new Set();
+    for (let at = 0; at < data.length; at += 4) if (data[at + 3] === 255) seen.add(`${data[at]},${data[at + 1]},${data[at + 2]}`);
+    return seen.size ? [...seen] : null;
+  }, key, {timeout: 20000}).then(handle => handle.jsonValue());
+  const holds = (seen, colour) => seen.some(found => found.split(',').map(Number).every((value, i) => Math.abs(value - colour[i]) <= 2));
+  const mob = await page.evaluate(() => styk.library.blocks.entries.find(entry => entry.kind === 'mob').key);
+  check("a mob's card shows the mob itself: its picture has the mob's colours", holds(await colours(mob), MOB_COLORS.grey));
+  check("Your skin… shows the player a new character is: the made-up game's default skin", holds(await colours('character/skin'), SKIN_COLORS.steve));
+
+  // A long list of mobs: the cards far down get their pictures once scrolled to, and nothing is started while the list moves.
+  const far = await page.evaluate(async () => {
+    const blocks = styk.library.blocks, real = blocks.catalogue, beast = real.shapes[0];
+    const shapes = Array.from({length: 240}, (_, i) => ({id: `beast_${String(i).padStart(3, '0')}`, pack: beast.pack}));
+    blocks.catalogue = {...real, shapes, get: key => key.startsWith('mob/beast_') ? {...real.get(`mob/${beast.id}`), key} : real.get(key)};
+    blocks.rebuild(); styk.library.setFilter('mob');
+    const content = document.querySelector('#user-library .library-content'), before = blocks.figures.counts.drawn;
+    for (let step = 0; step < 80 && content.scrollTop + content.clientHeight < content.scrollHeight - 1; step++) {
+      content.scrollTop += 240;
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    const whileMoving = blocks.figures.counts.drawn - before;
+    window.__restore = () => { blocks.catalogue = real; styk.library.setFilter('all'); blocks.rebuild(); content.scrollTop = 0; };
+    const keys = [...document.querySelectorAll('.blocks-card')].filter(card => card.style.display !== 'none' && card.dataset.blocksKey?.startsWith('mob/beast_')).map(card => card.dataset.blocksKey);
+    return {whileMoving, last: keys.sort().at(-1)};
+  });
+  check('a fling through a long list starts no picture while it moves', far.whileMoving <= 2, JSON.stringify(far));
+  check('a card far down the list gets its picture once the list rests there', far.last === 'mob/beast_239' && holds(await colours(far.last), MOB_COLORS.grey), far.last);
+  const counts = await page.evaluate(() => ({...styk.library.blocks.figures.counts, kept: styk.library.blocks.figures.size}));
+  check('only the cards in sight were drawn, within the bound', counts.drawn < 80 && counts.kept <= 96, JSON.stringify(counts));
+  await page.evaluate(() => window.__restore());
+
+  // The skin dialog: the made-up game's default skin, chosen, among its skins.
+  await page.getByRole('option', {name: /^Your skin…/}).dblclick();
+  await skinDialog.waitFor();
+  await skinDialog.locator('[data-skin-game][aria-pressed="true"]').waitFor();
+  const offered = await skinDialog.evaluate(dialog => ({names: [...dialog.querySelectorAll('[data-skin-game]')].map(button => button.title),
+    chosen: dialog.querySelector('[data-skin-game][aria-pressed="true"]')?.title, shown: dialog.querySelector('.blocks-skin-file')?.textContent}));
+  check("the skin dialog offers the game's skins, the default first and chosen", JSON.stringify(offered) === JSON.stringify({names: ['Steve', 'Kit', 'Rowan'], chosen: 'Steve', shown: 'Steve'}), JSON.stringify(offered));
+  await skinDialog.getByRole('button', {name: 'Rowan'}).click();
+  await page.waitForFunction(() => document.querySelector('#blocks-skin [data-skin-game][aria-pressed="true"]')?.title === 'Rowan');
+  check("another of the game's skins can be chosen", await skinDialog.locator('.blocks-skin-file').textContent() === 'Rowan');
+  await skinDialog.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await skinDialog.waitFor({state: 'detached'});
 
   assert.deepEqual(errors, []);
   console.log(`blocks library: ${checks.length} checks`);

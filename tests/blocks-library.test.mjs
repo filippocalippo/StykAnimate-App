@@ -1,14 +1,16 @@
 /**
  * The Library's Blocks source without a page (docs/BLOCKS.md, "In the Library"): what a card of each kind does (the
  * registry), what the source lists and in what order, what Show and Search keep, where each card sits and where the
- * arrow keys go, the order of packs in Settings, and the one connection's words, hand-off and ways forward.
+ * arrow keys go, which cards show their figure and in what view, the bounded set of figure pictures the cards draw from, the
+ * order of packs in Settings, and the one connection's words, hand-off and ways forward.
  * Entries here are made up; nothing of the game is used.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loadLocales} from '../src/localization.mjs';
 import {activateCard, canActivate, cardKind, cardMenu, dragCard, onCardKindsChanged, registerCardKind} from '../src/blocks/card-kinds.mjs';
-import {CHARACTER_CARDS, characterCards, filterEntries, groupOf, kindsIn, layoutRows, libraryEntries, neighbourKey, searchIndex} from '../src/blocks/library-list.mjs';
+import {CARD_VIEWS, CHARACTER_CARDS, cardFacing, characterCards, figureCard, filterEntries, groupOf, kindsIn, layoutRows, libraryEntries, neighbourKey, searchIndex} from '../src/blocks/library-list.mjs';
+import {boxPictures} from '../src/blocks/box-pictures.mjs';
 import {Connection, progressWords, wayForward} from '../src/blocks/connection.mjs';
 import {moveInOrder, placeInOrder, normalizeTurnSteps} from '../src/blocks/blocks-settings.mjs';
 import {normalizeEditorSettings, DEFAULT_EDITOR_SETTINGS} from '../src/settings.mjs';
@@ -230,4 +232,64 @@ test('a failure nobody shows is said with its way forward; Cancel stops the conn
     shown();
     assert.deepEqual(events, [], 'a cancellation says nothing');
   }
+});
+
+test('mobs and Your skin… show their figure, a long animal from its side turned to the viewer; flat things show their picture', () => {
+  const listed = libraryEntries(catalogue, {cards: characterCards({registered: true, can: {skinByName: true}})});
+  assert.deepEqual(listed.filter(figureCard).map(entry => entry.key), ['character/skin', 'mob/wanderer'], 'Player name… names nobody yet');
+  assert.equal(cardFacing({facing: 90}), CARD_VIEWS.long);
+  assert.equal(cardFacing({}), CARD_VIEWS.upright);
+  // Both are views the stage itself shows (whole steps of 45°), chosen by eye on every mob of the game.
+  for (const view of Object.values(CARD_VIEWS)) assert.equal(view % 45, 0);
+});
+
+/** A stand-in for the engine's preview worker: a "bitmap" per document, counting what is drawn and closed. */
+function fakeEngine() {
+  const drawn = [], closed = [], gates = [];
+  const draw = async (report, options) => {
+    drawn.push(report.id);
+    await new Promise(resolve => gates.push(resolve));
+    return {artwork: true, bitmap: {id: report.id, width: options.width, close: () => closed.push(report.id)}};
+  };
+  // Lets every draw asked so far start (each awaits its document first), then lets them all finish.
+  const open = async () => { await new Promise(resolve => setTimeout(resolve, 0)); while (gates.length) { gates.shift()(); await new Promise(resolve => setTimeout(resolve, 0)); } };
+  return {drawn, closed, draw, open};
+}
+const doc = id => () => ({id});
+
+test('figure pictures: at most so many drawn at a time, the newest first, none for a card that left, none while the list moves', async () => {
+  const engine = fakeEngine(), set = boxPictures({kept: 2, lanes: 1, draw: engine.draw});
+  const shown = new Set(['a', 'b', 'c']);
+  const asks = ['a', 'b', 'c'].map(key => set.picture(key, doc(key), {size: 10, wanted: () => shown.has(key)}));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(engine.drawn, ['a'], 'one lane: the first ask starts, the rest wait');
+  shown.delete('b');
+  await engine.open();
+  assert.deepEqual(engine.drawn, ['a', 'c'], 'the newest waiting ask next; one whose card left is dropped');
+  const [a, b, c] = await Promise.all(asks);
+  assert.deepEqual([a.id, b, c.id], ['a', null, 'c']);
+  assert.equal(set.kept('a'), a, 'a kept picture answers at once');
+  assert.deepEqual(set.counts, {drawn: 2, dropped: 1});
+
+  // A third picture passes the bound: the least recently used is closed.
+  const d = set.picture('d', doc('d'), {size: 10});
+  await engine.open();
+  assert.equal((await d).id, 'd');
+  assert.deepEqual([engine.closed, set.size, set.kept('c')], [['c'], 2, null]);
+
+  // While the list moves nothing new starts; once it rests, what is still wanted is drawn.
+  set.pause(40);
+  const e = set.picture('e', doc('e'), {size: 10});
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(engine.drawn.slice(-1), ['d'], 'paused: not started');
+  await new Promise(resolve => setTimeout(resolve, 80));
+  await engine.open();
+  assert.equal((await e).id, 'e');
+
+  // Forgetting closes every picture kept and answers what was waiting with null.
+  set.pause(1000);
+  const f = set.picture('f', doc('f'), {size: 10});
+  set.forget();
+  assert.equal(await f, null);
+  assert.deepEqual([set.size, set.pending, engine.closed.sort()], [0, 0, ['a', 'c', 'd', 'e']]);
 });
