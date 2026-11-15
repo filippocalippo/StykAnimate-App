@@ -3286,7 +3286,7 @@
   },
   "blocksCharacters.addToStage": {
     "locations": [
-      "src/blocks/characters.mjs:167"
+      "src/blocks/characters.mjs:171"
     ],
     "context": "const addRow = run => ({label: interfaceText('blocksCharacters.addToStage'), labelKey: 'blocksCharacters.addToStage', icon: 'plus', run});"
   },
@@ -3300,32 +3300,32 @@
   },
   "blocksCharacters.blocks": {
     "locations": [
-      "src/blocks/characters.mjs:209"
+      "src/blocks/characters.mjs:213"
     ],
     "context": "{label: interfaceText('blocksCharacters.blocks'), labelKey: 'blocksCharacters.blocks', icon: 'tiles', run: () => openBlocks().catch(app.fail)},"
   },
   "blocksCharacters.build.message": {
     "locations": [
-      "src/blocks/characters.mjs:229"
+      "src/blocks/characters.mjs:233"
     ],
     "context": "titleKey: 'blocksCharacters.build.title', message: interfaceText('blocksCharacters.build.message'), messageKey: 'blocksCharacters.build.message'};"
   },
   "blocksCharacters.build.title": {
     "locations": [
-      "src/blocks/characters.mjs:228",
-      "src/blocks/characters.mjs:229"
+      "src/blocks/characters.mjs:232",
+      "src/blocks/characters.mjs:233"
     ],
     "context": "if (app.workspace() === 'rig' && editor.figure?._styk?.box) return {key: 'box-build', icon: 'lock', title: interfaceText('blocksCharacters.build.title'),"
   },
   "blocksCharacters.characterFromSkin": {
     "locations": [
-      "src/blocks/characters.mjs:208"
+      "src/blocks/characters.mjs:212"
     ],
     "context": "{label: interfaceText('blocksCharacters.characterFromSkin'), labelKey: 'blocksCharacters.characterFromSkin', icon: 'person', run: () => openSkinDialog({app: con"
   },
   "blocksCharacters.chooseSkin": {
     "locations": [
-      "src/blocks/characters.mjs:172"
+      "src/blocks/characters.mjs:176"
     ],
     "context": "menu: entry => [{label: interfaceText(entry.id === 'player-name' ? 'blocksCharacters.lookUpPlayer' : 'blocksCharacters.chooseSkin'), icon: 'person',"
   },
@@ -3400,8 +3400,8 @@
   },
   "blocksCharacters.dropToHold": {
     "locations": [
-      "src/blocks/characters.mjs:152",
-      "src/blocks/characters.mjs:226"
+      "src/blocks/characters.mjs:156",
+      "src/blocks/characters.mjs:230"
     ],
     "context": "return next ? interfaceText('blocksCharacters.dropToHold', {figure: next.figure, part: next.part}) : null;"
   },
@@ -3414,7 +3414,7 @@
   },
   "blocksCharacters.heldIn": {
     "locations": [
-      "src/blocks/characters.mjs:160"
+      "src/blocks/characters.mjs:164"
     ],
     "context": "if (hold) done('blocksCharacters.heldIn', {name: item.name ?? made.name, figure: figureName(editor, hold.uid), part: jointName(editor, hold.uid, hold.id)});"
   },
@@ -3439,7 +3439,7 @@
   },
   "blocksCharacters.lookUpPlayer": {
     "locations": [
-      "src/blocks/characters.mjs:172"
+      "src/blocks/characters.mjs:176"
     ],
     "context": "menu: entry => [{label: interfaceText(entry.id === 'player-name' ? 'blocksCharacters.lookUpPlayer' : 'blocksCharacters.chooseSkin'), icon: 'person',"
   },

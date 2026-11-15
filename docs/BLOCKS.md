@@ -85,7 +85,8 @@ A face whose picture has no ink is not drawn once the texture has been decoded. 
 is one picture of the frame.
 
 **Joined.** A figure is joined to a box figure with the ordinary Join, to any part's handle; a node part (a hand) is a
-handle that exists for this. It starts at that handle as the pose evaluates it, in every view. It is drawn just in front
+handle that exists for this. A hand is a place to hold, not a joint to pose: it reads as static, so while posing it shows
+no handle and a press at the end of the arm swings the arm; the Join tool and a Library drop still offer it. It starts at that handle as the pose evaluates it, in every view. It is drawn just in front
 of its holder when the end of the part it is joined to is nearer the viewer than the holder's upright axis, and just
 behind it when farther (level with it, a held box figure goes the way it points); this is worked out for each frame and
 never stored, and only while both have the same stacking order, so a person who gives the held figure another Order

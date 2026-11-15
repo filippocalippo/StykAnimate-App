@@ -359,7 +359,14 @@ that is not a box figure, and its tween's arithmetic is unchanged.
 
 A figure is joined to a box figure with the app's ordinary Join ([FIGURE-JOINING.md](../FIGURE-JOINING.md)): its
 origin goes to a handle of the box figure, any part's handle. A node part (a hand) is a handle that exists for this: its
-joint is its start, where its pivot falls, so what is joined to it stays at the hand in every view. Nothing is stored
+joint is its start, where its pivot falls, so what is joined to it stays at the hand in every view. It is a place to join
+to, not a joint a person poses: a node part reads as **static** whatever its stored bits say, decided from `_stykBox.node`
+when the definition is read (`styk_eval::load`, `styk_edit::pose::is_static`, `isStatic` in `src/pivot/read-view.mjs`), so a
+figure made before the rule reads the same and nothing is written. While posing it shows no handle, so a press at the end of
+the part it hangs from (where a player's hand is) takes that part and swings it, the hand and what it holds with it; posing
+the hand itself does nothing. The Join tool offers it as a target as any static joint, and a Library item dropped on the end
+of the part a hand hangs from is held in the hand (`holderAt` in `src/blocks/characters.mjs`). IK treats it as artwork of the
+part it hangs from. Nothing is stored
 beyond the ordinary join; what follows is worked out when a frame is evaluated and built.
 
 **Where it starts.** At the handle's joint as the pose evaluates it (`ObjectGeometry::joint`), in every view: a hand moves
@@ -666,7 +673,7 @@ rotation rolling it, mirrored, scaled, the flip sideways and upside down and wit
 its holder's rotation and flip and a new shape, a new skin and shape, the read, the refusals, the figure file, the clipboard
 between two documents, the tween gesture and the Pivot export; IK on a part switched on and off with nothing moving, its default
 chain and the settings it refuses, pinned feet through a move, a roll, a turn, a tilt and a body swung, a pinned foot dragged and
-an unpinned one swung as without IK); `tests/box-figures.test.mjs` (the same on an editor the engine
+an unpinned one swung as without IK; a hand read as static, not posed, its arm swinging it); `tests/box-figures.test.mjs` (the same on an editor the engine
 owns, in verify mode, the picture handed over as bytes, a project saved and opened again, Build opened on one, IK on a leg and
 the IK section it shows); `cargo test -p
 styk-eval --test suite -- boxes:: box_geometry:: box_joins:: box_ik::` (`tests/box_ik.rs` inverse kinematics: a foot pinned

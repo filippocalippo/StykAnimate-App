@@ -29,6 +29,9 @@ export function mixColor(base, raw) {
 
 /** Whether a segment is static (cannot be posed), by whichever of its stored flags the file carries. */
 export function isStatic(s) {
+  // A node part of a box figure (a hand) is a place to join to, not something posed: static whatever its bits say, so a figure
+  // made before this rule reads the same (docs/engine/boxes.md, Joins).
+  if (s._stykBox?.node === true) return true;
   if (s.aux_code !== undefined) return Boolean(s.aux_code & 1);
   if (s.static_raw !== undefined) return Boolean(s.static_raw);
   return (

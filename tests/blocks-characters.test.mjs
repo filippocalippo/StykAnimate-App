@@ -594,6 +594,35 @@ test('the trunk has no base of its own, and a base that would cover another hand
   assert.deepEqual([shoulder.point.x, shoulder.point.y], [start(arm).x, start(arm).y]);
 });
 
+test('a hand is a place to hold, not a handle to pose: a press on the arm\'s end takes the arm, and joining still offers the hand', async () => {
+  const {editor, uid} = await withPlayer();
+  const [arm, hand] = ['Right arm', 'Right hand'].map(name => segmentIndex(editor, name));
+  const slot = editor.evaluatedFrame.objects.findIndex(object => object.unique_id === uid), joints = () => editor.geometry.objects.get(slot);
+  const handId = editor.figure.segments[hand].segment_id, armId = editor.figure.segments[arm].segment_id;
+  assert.ok(Math.hypot(joints().joints.get(handId).x - joints().joints.get(armId).x, joints().joints.get(handId).y - joints().joints.get(armId).y) < 1e-6, 'the hand is where the arm ends');
+  // Read as static from its shape (nothing written): while posing, the whole figure selected or its arm, no handle is drawn at
+  // the hand, and a press on the arm's end takes the arm.
+  assert.ok(joints().segments[hand].static && !joints().segments[arm].static, 'the read view says the hand is static');
+  assert.equal(editor.figure.segments[hand].aux_code ?? 0, 0, 'nothing is written to the definition');
+  for (const joint of [-1, arm]) {
+    editor.select(uid, joint);
+    const handles = getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: uid, selectedJoint: joint});
+    assert.ok(!handles.some(handle => handle.uid === uid && handle.joint === hand), `no handle at the hand while posing (selected joint ${joint})`);
+    const end = handles.find(handle => handle.uid === uid && handle.joint === arm);
+    assert.equal(end.action, 'pose');
+    assert.equal(pickCanvasHandle(editor.geometry, end.point, {handles, nearest: true}).joint, arm, 'a press on the arm\'s end takes the arm');
+  }
+  // Joining (the Join tool) still offers the hand as a target, white as join targets are.
+  const joining = getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: null, attaching: true});
+  const target = joining.find(handle => handle.uid === uid && handle.joint === hand);
+  assert.ok(target && target.color === PIVOT_HANDLE_COLORS.joined, 'the hand is a join target');
+  // Posing the hand does nothing; swinging the arm carries it.
+  editor.select(uid, hand);
+  const before = JSON.stringify(editor.serialize());
+  assert.equal(editor.poseJoint(joints().joints.get(handId).x + 20, joints().joints.get(handId).y), false);
+  assert.equal(JSON.stringify(editor.serialize()), before, 'a hand is not posed');
+});
+
 test('a skin is told from a picture by its header, the Add menu lists no carrier or cel, Turn is in the touch dock and Q and E are Animate\'s', async () => {
   const file = (bytes, name = 'skin.png') => new File([bytes], name, {type: name.endsWith('.png') ? 'image/png' : 'text/plain'});
   assert.equal(await looksLikeSkin(file(skin())), true);

@@ -1504,3 +1504,43 @@ fn dragging_a_part_with_ik_moves_its_pin_or_swings_it() {
     assert!((with - without).abs() < 1e-9 && (with - 35f64.atan2(-20.0)).abs() < 1e-9, "IK off a pin swings the leg as a drag does ({with}, {without})");
     assert_eq!(editor.object(uid).path(&["_stykIK", &RIGHT_LEG.to_string(), "pinned"]), Some(&Value::Bool(false)), "the controller stays unpinned");
 }
+
+/// A hand (a node part) is a place to hold, not a joint a person poses: it reads as static whatever its stored bits say, so a
+/// figure made before the rule reads the same and nothing is written. Posing it does nothing; the arm's end, where the hand is,
+/// swings the arm and the hand with it, and IK switched on there drives the arm alone.
+#[test]
+fn a_hand_is_a_place_to_hold_not_a_joint_to_pose() {
+    const HAND: u32 = 5;
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":45"#);
+    let stored = segment_record(&mut editor, uid, HAND);
+    assert!(stored.get("_stykBox").and_then(|b| b.get("node")) == Some(&Value::Bool(true)), "the hand is a node");
+    let was = editor.read("getBoxPose", "[]");
+    let at = stage(&was, HAND, "end");
+    assert!(near(at, stage(&was, 3, "end")), "the hand is where the arm ends");
+    let before = text(editor.report());
+    editor.ok("select", &format!("[{uid}, {}]", HAND - 1));
+    editor.ok("beginDrag", r#"["Pose"]"#);
+    assert_eq!(editor.ok("poseJoint", &format!("[{}, {}, {{}}]", at[0] + 30.0, at[1] - 10.0)), Value::Bool(false), "a hand is not posed");
+    editor.ok("cancelDrag", "[]");
+    assert_eq!(text(editor.report()), before, "posing a hand changes nothing");
+    assert_eq!(text(&segment_record(&mut editor, uid, HAND)), text(&stored), "nothing is written to make it static");
+
+    // The arm's end swings the arm; the hand goes with it.
+    editor.ok("select", &format!("[{uid}, 2]"));
+    let base = stage(&was, 3, "base");
+    editor.ok("beginDrag", r#"["Pose"]"#);
+    assert_eq!(editor.ok("poseJoint", &format!("[{}, {}, {{}}]", base[0] + 30.0, base[1] + 30.0)), Value::Bool(true));
+    editor.ok("commitDrag", "[]");
+    let now = editor.read("getBoxPose", "[]");
+    assert!(near(stage(&now, HAND, "end"), stage(&now, 3, "end")), "the hand stays at the arm's end");
+    assert!(!near(stage(&now, 3, "end"), stage(&was, 3, "end")), "the arm swung");
+    let settings = editor.read("getIKSettings", "[]");
+    assert_eq!(settings.get("chainLength").and_then(Value::as_f64), Some(1.0), "IK at the arm's end drives the arm alone");
+}
+
+/// The definition record of segment `id` of the figure `uid` draws.
+fn segment_record(editor: &mut Editor, uid: u32, id: u32) -> Value {
+    let type_id = editor.object(uid).get("figure_type_id").and_then(Value::as_f64).unwrap();
+    editor.definition(type_id).get("segments").and_then(Value::elements).unwrap().into_iter().find(|s| s.get("segment_id").and_then(Value::as_f64) == Some(id as f64)).expect("the segment")
+}
