@@ -26,6 +26,36 @@ export function decomposeRotation(m) {
 }
 
 export const applyRotation = (m, [x, y, z]) => [m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z];
+export const IDENTITY_ROTATION = Object.freeze([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+/** `a · b`: `b` applied first. */
+export function multiplyRotation(a, b) {
+  const out = new Array(9);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
+  return out;
+}
+/** The inverse of a rotation, its transpose. */
+export const invertRotation = m => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+
+// ---- cubes
+
+export const centreOf = cube => cube.origin.map((n, i) => n + cube.size[i] / 2);
+/** Corners of a cube in its part's space (its own rotation applied about its pivot, not the part's). */
+export function cornersOf(cube) {
+  const out = [], matrix = cube.rotation ? composeRotation(cube.rotation) : null;
+  for (let i = 0; i < 8; i++) {
+    const point = [0, 1, 2].map(axis => cube.origin[axis] + (i >> axis & 1 ? cube.size[axis] : 0));
+    out.push(matrix ? applyRotation(matrix, point.map((n, a) => n - cube.pivot[a])).map((n, a) => n + cube.pivot[a]) : point);
+  }
+  return out;
+}
+const volume = cube => cube.size[0] * cube.size[1] * cube.size[2];
+const area = ([w, h, d]) => w * h + h * d + w * d;
+/** A part's main box among `cubes`: the largest by volume (then by surface), first on a tie; second layers do not count. */
+export function mainCube(cubes) {
+  let best = null;
+  for (const cube of cubes) if (!cube.layer && !cube.layerOf && (!best || volume(cube) > volume(best) + 1e-9 || (Math.abs(volume(cube) - volume(best)) <= 1e-9 && area(cube.size) > area(best.size) + 1e-9))) best = cube;
+  return best;
+}
 
 /** The box layout of a cube `[w, h, d]` from `[u, v]`, as `[u, v, w, h]` per face (whole texels: W = floor(w)…).
  * `mirror` swaps the left and right pictures and flips every face left to right (a negative width). */

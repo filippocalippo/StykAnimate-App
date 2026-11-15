@@ -650,6 +650,7 @@ worker; nothing reads a file, decodes a picture or touches the network.
 | --- | --- |
 | `src/game-art/shapes.mjs` | geometry files to box models: `collectGeometries`, `resolveGeometry`, `geometryToBoxModel`, `convertGeometry` |
 | `src/game-art/shapes-space.mjs` | the box model's space: rotations (`composeRotation`, `decomposeRotation`), the box layout (`boxFaceRects`) |
+| `src/game-art/shapes-rig.mjs` | the rig pass: the game's skeleton made a posing rig (`rigParts`), each part's place at rest (`restPlacement`, `restCorners`) |
 | `src/game-art/shapes-molang.mjs` | the part of the game's expression language its entity files use (`evaluate`, `namesIn`) |
 | `src/game-art/shapes-catalogue.mjs` | mobs: names, choices, looks, tints, standing pose, one picture per look, what a mob's looks are made from (`readMobShapes`, `mobLook`, `composeLook`, `mobLookData`, `mobFromLookData`) |
 | `src/game-art/shapes-poses.mjs` | shapes the game assembles in its code, put together by hand (`assembledShape`: the ender dragon), and bones it moves in its code (`movedShape`) |
@@ -713,10 +714,25 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
   figure (hands, seats) become nodes; the game's other locators (leash points, particle emitters, camera roots)
   are left out.
 - **Hidden parts.** A look may hide bones (a saddle, a chest); their cubes and their children's are left out.
-- **Rig.** The game keeps a humanoid's head, arms and legs as separate roots, with the body hanging from the neck.
-  A root body with legs standing below it and a head centred on its top or arms at both sides of its upper half
-  (none taller than it) takes the head and arms as its children and turns about the centre of its lower face, so
-  a figure bends at the waist (`rigged`). The current mobs already have a hierarchy; only older shapes need this.
+- **The rig.** The game's skeleton serves its code, not a person posing: parts without boxes that turn the whole
+  figure about a point on the ground, bodies that turn about the neck, heads and legs beside the body, a handle on a
+  beak. After everything above, the rig pass (`rigParts` in `src/game-art/shapes-rig.mjs`) makes every shape a posing
+  rig by the rules of [BLOCKS.md](BLOCKS.md), "A model made for posing". It works from each part's placement at rest,
+  not from the stored fields: a part's rest is affine, a rotation `A` (its rest about its pivot, then each ancestor's
+  about theirs) and a translation `b`. With a new parent placed at `(A_p, b_p)` and a new pivot `Q` (a point of the
+  rest pose), the part keeps `A`: its rest is `A_p⁻¹ · A`, its stored pivot `A_p⁻¹ · (Q − b_p)`, and its boxes and
+  end move by the one translation that keeps every point where it was. A box moved into another frame (decoration into
+  its host, a carrying part into the figure's frame) is turned about its own pivot and that pivot moved, which a cube's
+  `rotation` and `pivot` hold. Then the whole model moves so the trunk's pivot is exactly `(0, 0, 0)`.
+  The words it reads in bone names, split at case and digits (a trailing "part" dropped): **decoration** nose, snout,
+  muzzle, beak, comb, wattle, crest, horn, eye, brim, hat, mane, hump, bristle, feather, whisker, spike, mushroom,
+  ribcage, layer, jacket, pants, sleeve, unless the name also says jaw or lower (a lower beak opens); **legs** a word
+  ending in leg, foot, feet, thigh, shin or paw; **the trunk** body, torso, trunk or belly (a part called just that
+  before an "upper body"; never a sliver beside a part four times its weight, as a blaze's rods beside its head), else
+  the heaviest part that hangs from nothing and is not a head, else the heaviest; **the head** head. Boxes within half
+  a texel touch; a long trunk is a quarter longer front to back than tall, a long figure without a head half as long
+  again. A part may hold 64 boxes, so a decoration that would make more stays a part. Each decoration merged is a
+  warning, `merged` `{bone, into}`.
 - **Joined segments.** A segment whose box hangs from its pivot, with its one child hanging a segment's length away
   from that pivot, outside its box, in the plane it turns in (a cat's and an ocelot's tail: the game lays the first
   segment in its code), has its boxes turned about X at its pivot until its far end meets the child (`joined`). In
@@ -726,15 +742,16 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
   boxes are together tallest along Y, with a child's box beyond its front (beside its lower three quarters) and
   either another beyond its back or two hanging wholly below it, has its boxes turned a quarter turn about X at
   its pivot, as the game's old quadruped bodies are (`laidDown`).
-- **Ends.** A part's `end`, where a person grabs it, is the centre of the end face of its main box (the largest)
-  that lies farthest from its pivot, among the faces across the box's longest side (all six when they tie, as for
-  a head): the top of a head, the hand of an arm, the tip of a tail or wing, the foot of a leg, the snout of a
-  four-legged head. A part without a box reaches for its farthest child; a node's end is its pivot.
+- **Ends.** A part's `end`, where a person grabs it, is the rig's (rule 5): the middle of the far face of its main
+  box (the largest) along its long direction from its pivot, all six faces when its sides tie, as a head's do, or
+  when the pivot is half way along it; higher, then nearer the front, then the character's right wins a tie. The
+  trunk's is rule 2's. A node's end is its pivot.
 - **Names and ids.** Ids are the bone names made safe and unique. Names split and capitalise them ("rightArm" is
   "Right arm"); numbered legs are named by where they stand when that is clear ("Front left leg", or "Right leg
   1…4" from the front), other numbered bones are numbered from 1.
-- **Placement.** The lowest point of the rest pose (every rotation applied) is put on Y = 0, unless it is within
-  a twentieth of a texel already. X and Z keep the game's centre, which is the mob's position.
+- **Placement.** The trunk's pivot is the origin (the rig, above): the hips of an upright figure, the middle of a long
+  animal's body; the ground is wherever the lowest point at rest is. A long animal's model says `facing: 90`, the view
+  a figure made from it starts in (`placeFigure` in `src/blocks/characters.mjs` hands it to `insertBoxFigure`).
 - **Output.** Numbers rounded to six decimals, no −0; every object built in a fixed key order, per-face uv in the
   order front, back, right, left, top, bottom, locators by name: the same input gives the same bytes whatever the
   order of keys in the files.
@@ -748,7 +765,7 @@ catalogue's picture helpers (`over`, `scaleNearest` in `pictures.mjs`), TGA pict
 - **Warnings** come with every model, one object per finding: `textureMeshes` and `polyMesh` (what the model
   cannot hold, left out per bone: only the bow, crossbow and spear items use them), `badCube`, `cubeWithoutUV`,
   `faceOutsideTexture`, `unnamedBone`, `duplicateBone`, `missingParent`, `parentLoop`, `textureSizeAssumed`,
-  `rigged`, `laidDown`, `joined`; and from a look, `assembled`, `moved` and `scrollingLeftOut`.
+  `merged`, `laidDown`, `joined`; and from a look, `assembled`, `moved` and `scrollingLeftOut`.
 
 ### Mobs and their looks
 
@@ -826,7 +843,7 @@ apart, the app's own numbers move it, with what hangs from it; its rotations sta
 the side). The guardian's (and elder guardian's) twelve spikes, which the file stacks in one place above the body, go
 to the middles of the body's twelve edges, where its setup turns them outward, and its eye to the front of the body.
 Every mob of release v1.26.60.5 was drawn through `styk boxsheet` from the side and turned, and parts that should touch
-compared: these two were the only ones apart. Reader version 2 (`MOBS_READER`) has them.
+compared: these two were the only ones apart. Reader version 2 (`MOBS_READER`) has them; version 3 adds the rig.
 
 ### Blocks on a mob
 
@@ -839,7 +856,7 @@ The same look wearing another pack's blocks is another character in the cache.
 
 - **The snow golem's pumpkin**: `block/carved_pumpkin` (its picture the carved face, as a Java game gives it), its sides
   `block/pumpkin` and its top the carved pumpkin's top, each falling back to the one before where a pack lacks it. A box
-  five eighths of a block a side, centred five and a half texels above the neck, as the game draws it. It is a cube of the
+  five eighths of a block a side, centred five texels above the bottom of the head, as the game draws it. It is a cube of the
   head part, not a part of its own: it encloses the head, and faces within a part are drawn by their own depths, so the
   head inside never draws over it. A Bedrock pack gives the carved pumpkin its plain side picture (the reader's choice for
   a block's side), so with one alone the pumpkin has no face.
@@ -851,8 +868,8 @@ The same look wearing another pack's blocks is another character in the cache.
 
 ### Player shapes and skins
 
-`playerShape('classic' | 'slim')` is the player as a box model written here from the skin layout: Body (turning
-about the waist), Head and the two arms as its children, a hand node at the centre of each arm's lower face (with the
+`playerShape('classic' | 'slim')` is the player as a box model written here from the skin layout, a posing rig as every
+shape is: Body (turning about the hips, the model's origin; the feet stand 12 texels below it), Head and the two arms as its children, a hand node at the centre of each arm's lower face (with the
 hand's rest, `HAND_REST`, so a sword joined there lies as it is held), the
 two legs from the hips, and a second layer over every box (`layer: 1`). Slim arms are three texels wide and half a
 texel lower, as in the game.
@@ -886,6 +903,28 @@ the downloaded samples (nothing of the game is committed); `report.md` there hol
   the 22.5° steps), parts turned at rest (281 in 62 mobs), per-face pictures larger or smaller than their face,
   mirrored box layouts, second layers, fractional positions and sizes, and textures that are neither square nor a
   power of two (64 × 32 to 128 × 448). Ordering parts by the depth of their centres gave no visible fault.
+
+**The rigs** (reader version 3, 15 November), with the same tools and a bones sheet of every mob from the front and the
+side (origin, pivots, ends, each bone and the line to its parent's pivot), in the review folder:
+
+- The rest pose did not move. Of 285 looks, the 281 that convert before and after (the other four, projectiles and an
+  orb, have no shape either way) were drawn from eight views by the reader before the rig and after it: every face of
+  every look has the same texture rectangle and the same corners to a thousandth of a texel, after the one shift of the
+  origin. 210 looks are the same pixel for pixel; in the other 71 only the order of overlapping faces differs, because
+  decoration is now boxes of its host and the tree is new (a part's faces are drawn by their own depths, the parts by
+  the mean of their boxes' centres). Against a drawing tested for depth, 35 of those came nearer and 36 went farther.
+  The old placement on the ground moved the box under a second layer twice, lifting the stray's, drowned's and bogged's
+  bodies a quarter texel off their legs; the rig builds new points and does not.
+- Every rule holds on 513 of the 515 models the sample pack gives (each look, each geometry, both player shapes): one
+  trunk at the origin that is also the root part carrying the others, no other part at the origin, no part without
+  boxes but nodes, every joint and end on its part's boxes, every end at least a texel from its pivot. The blaze breaks
+  one: its file stacks its twelve rods in one place (the game spins them around the head in its code), so their ends
+  meet.
+- Judged one by one against the rules and what a person would grab: 76 of the 90 mobs are right; 14 have a flaw, none
+  is wrong. The flaws: the five horses' heads turn about the throat, where the game turns them, so the handle is at the
+  back of the head; the goat's front legs and the ravager's legs turn about an outer edge, as the game turns them; the
+  parrot keeps a second head box as a part; the turtle's egg belly is a part; the shulker's lid is grabbed at its front;
+  the nautilus' lower mouth at its side; and the blaze's rods and the snow golem's arms are stacked by their files.
 
 ### What is not right yet
 

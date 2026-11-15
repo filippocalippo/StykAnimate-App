@@ -96,9 +96,13 @@ test('the two player shapes: parts parent first, a second layer on every box, ha
       const [x0, y0] = arm.cubes[0].origin, [w] = arm.cubes[0].size;
       assert.deepEqual(arm.end, [x0 + w / 2, y0, 0], 'the hand is the centre of the arm\'s lower face');
     }
-    assert.ok(Math.min(...shape.parts.flatMap(p => p.cubes.map(c => c.origin[1]))) === 0, 'feet on Y = 0');
+    // A posing rig (docs/BLOCKS.md, "A model made for posing"): the origin is the hips, where the body turns and the legs hang.
+    const body = shape.parts.find(p => p.id === 'body');
+    assert.deepEqual([body.parent, body.pivot, body.end], [null, [0, 0, 0], [0, 12, 0]], 'the body turns about the hips, the origin');
+    assert.deepEqual(shape.parts.filter(p => !p.parent).map(p => [p.id, p.pivot]), [['body', [0, 0, 0]], ['rightLeg', [-2, 0, 0]], ['leftLeg', [2, 0, 0]]], 'the legs hang from the hips');
+    assert.equal(Math.min(...shape.parts.flatMap(p => p.cubes.map(c => c.origin[1]))), -12, 'the feet stand twelve texels below the origin');
   }
-  assert.deepEqual(playerShape('slim').parts[2].cubes[0], {origin: [-7, 11.5, -2], size: [3, 12, 4], uv: [40, 16]});
+  assert.deepEqual(playerShape('slim').parts[2].cubes[0], {origin: [-7, -0.5, -2], size: [3, 12, 4], uv: [40, 16]});
   assert.throws(() => playerShape('wide'), RangeError);
 });
 
