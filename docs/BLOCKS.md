@@ -222,8 +222,11 @@ the game-art service and the build worker load lazily through `block-readers.mjs
 - **Touch.** One finger places and drags a line, two fingers pan and zoom; the modifier dock offers Line and **Pick** with
   Place, Pick with Fill and Box, Copy with Select ([TOUCH.md](TOUCH.md)).
 - **A carrier is never a figure.** A click, a box selection in either mode, Select all and a block layer's timeline row
-  never select a carrier (`editor.isBlockCarrier`, the editor's selection leaves them out), no handle is drawn for one, and
-  the figure library never lists one (its figure row's kind is `Blocks`, `styk_edit::figure_row`).
+  never select a carrier (`editor.isBlockCarrier`, the editor's selection leaves them out), no handle is drawn for one,
+  the figure library never lists one (its figure row's kind is `Blocks`, `styk_edit::figure_row`), and the status bar's figure count
+  leaves it out, during a gesture too, when the frame on show is the one the session composed of every layer (`frameRow`'s
+  `carrier`); a stored keyframe never holds one. A layer's members (`figureUids`) still name its carriers: the engine places
+  and draws a key's world through them, and nothing shows that list.
 
 ## Bringing in a build
 

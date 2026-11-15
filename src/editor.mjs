@@ -57,7 +57,7 @@ export class Editor extends EventTarget {
   }
   get frame() { return this._authoredPoseEdit?.frame ?? this.report.keyframes[this.frameIndex]; }
   /** What the interface shows of the stored frame on show: its background, colour override and figure count. A tick of playback or scrubbing asks this, not for the record. */
-  get frameSummary() { return this._authoredPoseEdit ? frameRow(this._authoredPoseEdit.frame) : frameSummary(this.report.keyframes, this.frameIndex); }
+  get frameSummary() { return this._authoredPoseEdit ? frameRow(this._authoredPoseEdit.frame, {carrier: object => this.isBlockCarrier(object.unique_id)}) : frameSummary(this.report.keyframes, this.frameIndex); }
   get selectionFrame() { return this._authoredPoseEdit?.frame ?? this.evaluatedFrame; }
   get selectedUid() {
     if (!this.selectedUids?.has(this._selectedUid)) this._selectedUid = [...(this.selectedUids ?? [])].at(-1) ?? null;
