@@ -142,6 +142,15 @@ pub fn property(name: &str) -> Option<(Kind, &str, Field)> {
     Some((kind, id, field))
 }
 
+/// The number of a user layer's id (`layer-<n>`, `isUserLayerId`).
+pub fn layer_number(id: &str) -> Option<u32> {
+    let digits = id.strip_prefix("layer-")?;
+    if digits.is_empty() || digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 fn integer(v: Option<&Value>, min: f64, max: f64) -> Option<f64> {
     v?.as_f64().filter(|n| n.fract() == 0.0 && *n >= min && *n <= max)
 }
@@ -162,6 +171,7 @@ fn clip(v: &Value) -> Result<Clip, String> {
                 Some(scope) => Some(integer(Some(scope), 1.0, u32::MAX as f64).ok_or_else(|| what("an invalid figure type"))? as u32),
             },
         },
+        Some("layer") => Target::Layer { layer: t.get("id").and_then(Value::as_str).and_then(layer_number).ok_or_else(|| what("an invalid layer"))? },
         _ => return Err(what("an invalid target")),
     };
     let timing = |key: &str| integer(v.get(key), 0.0, TIME_LIMIT).ok_or_else(|| what("invalid timing"));
@@ -188,6 +198,11 @@ fn clip(v: &Value) -> Result<Clip, String> {
             return Err(what("a repeated effect identity"));
         }
         effects.push(Arc::new(effect));
+    }
+    // A block layer takes only its Break and Place effects, and they go on no other target.
+    let layer_target = matches!(target, Target::Layer { .. });
+    if effects.iter().any(|effect| effect.kind().is_block() != layer_target) {
+        return Err(what(if layer_target { "an effect a block layer does not take" } else { "a block layer's effect on another target" }));
     }
     let table = v.get("keys").and_then(Value::as_obj).ok_or_else(|| what("invalid keys"))?;
     if table.len() > 512 {

@@ -1516,6 +1516,11 @@ fn shade_image(in: VsOut, p: Prim, base: vec4<f32>) -> vec4<f32> {
         // An onion skin's sprite: its coverage in the tint colour.
         return vec4<f32>(base.rgb * tex.a, tex.a) * base.a;
     }
+    if ((p.kind & F_FACE) != 0u) {
+        // A face's colour multiplies its picture (styk-draw `F_FACE`): a block layer's shade and a block's tint on a piece of
+        // it; a box part's faces are white, which leaves them as they are.
+        return vec4<f32>(tex.rgb * base.rgb, tex.a) * base.a;
+    }
     return tex * base.a;
 }
 

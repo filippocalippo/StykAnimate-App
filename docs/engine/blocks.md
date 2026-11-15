@@ -204,7 +204,7 @@ A carrier is drawn as its world's chunks ([Drawn](#drawn)); what is under a poin
   cels do); the layer that takes a deleted layer's figures and the default is not a block layer when another can.
 - Refused, with a message key: a figure on a block layer (`blockLayersHoldOnlyBlocks`, the sheet writer's rule), moving figures onto
   or off one (`blocksStayOnTheirBlockLayer`), a key that is not Hold (`blockKeysHoldTheirWorld`), pasting block keys on another kind of
-  layer (`pasteBlockKeysIntoBlockLayers`), and for now an effect on a carrier (`blockLayersHaveNoEffectsYet`: an effect raster over a
+  layer (`pasteBlockKeysIntoBlockLayers`), and an effect on a carrier (`blockLayersHaveNoEffectsYet`; the layer's own Break and Place go on the layer, [Breaking and placing](#breaking-and-placing): an effect raster over a
   world has no bound). A carrier is not copied by the figure clipboard: its blocks are copied with their keys.
 
 ### Measured
@@ -483,7 +483,35 @@ frame's), and place it through the carrier as the encoder does.
   A key that changes more than 65,536 cells (`MAX_LISTED_CHANGES`) says how many in `total` and lists none: a breaking or placing
   effect is about a few cells.
 
-## Not built yet
+## Breaking and placing
 
-Breaking, placing and drops. Each is written into this page by the change that builds it. The interface that makes these
-calls, the Draw tools, is [BLOCKS.md](../BLOCKS.md) "In the interface".
+A block layer's Break and Place effects ([BLOCKS.md](../BLOCKS.md#breaking-placing-and-drops)) are effect clips whose target is the
+layer (`{kind: 'layer', id}`, `vfx::Target::Layer` by the number of its id) holding one `blockBreak` or `blockPlace` effect: `x`,
+`y`, `width` and `height` the cells (at most 8 by 8), Break's `pieces`, `drop` and `collector`, Place's `puff`.
+
+- **What the layer shows on other frames** (`styk_eval::blocks::LayerKeys`): the world each key of the layer's sheet track shows,
+  read from the key's pose source and its carrier without evaluating a frame (a block layer's keys hold and carry no movieclip
+  patches), held until the next key; past the exposure's end, nothing. Its end is not a key.
+- **Evaluated** (`styk_eval::vfx::blocks::draw(doc, layer, tick, origins, out)`): for each enabled clip of the layer in range and
+  each of its cells, Break reads the block on the clip's first frame and its moment, the first key inside the clip whose world holds
+  something else there; Place reads the block on the clip's last frame and its moment, the first frame inside the clip whose world
+  holds it, unless the frame before the clip held it already. A cell without a moment draws nothing. What is drawn is a list of
+  `Sprite`s in the layer's own space: a rectangle of a palette picture's frame (a block's on show at the tick, or a stage of the
+  cracks, the palette entry `effect/cracks`) over a parallelogram, with its opacity. Motion uses `fastmath` and PCG hashes of the
+  clip's id and the cell. `origins` answers where a figure's origin is in the layer's space (what a drop flies to).
+- **Drawn** (`drawlist::blocks::carrier`): after the carrier's chunks, each sprite one `K_IMAGE | F_FACE` record through the carrier's
+  placement, its colour the layer's shade times the block's tint at the sprite's opacity (a face's colour multiplies its picture in
+  both renderers). Not for an onion skin, not when effects are bypassed (`Overrides::bypass_effects`), not for a carrier inside a
+  movieclip, and nothing at all for a document without such a clip (`vfx::blocks::document_has`). Figures' origins come from the
+  frame's scene and translations, so a drop flies to a figure where it is drawn. A crack's stage changes its face's row and not its
+  record's bytes, so the list's changes (`blocks::changed`) also report a face whose row changed.
+- **Edited** (`styk-edit/src/blocks/effects.rs`, `addBlockEffect`): one clip a rectangle from the tick, the edit landed at `tick +
+  length` as an edit with Auto key on lands ([Where an edit lands](#where-an-edit-lands)), the placed block and the cracks added to
+  the palette, all in one batch. The effects timeline's commands check a layer target (`layer-<n>`, a block layer, its lock) and
+  count the limit of simultaneous effects per cell of a block layer rather than per layer.
+- **Measured**: a hundred one-cell Breaks at once on the `blocks-world` workload cost a prepared frame 0.3 to 0.4 ms more than
+  none, a third of what a Particles burst of as many records costs, and nothing measurable on the graphics card
+  ([BLOCKS.md](../BLOCKS.md#measured-against) has the numbers and how they were taken).
+- **Checked**: `styk-eval/tests/blocks.rs` (the moments, cracks, pieces, drop, collector, place, records, shade and tint, changes,
+  a document without them), `styk-raster/tests/gpu_parity.rs` (a face's colour on both renderers), `styk-edit/tests/blocks_edit.rs`
+  (the command, undo and redo, refusals, editing and copying a clip).
