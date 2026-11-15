@@ -1,76 +1,64 @@
 /**
- * Turning a box figure on the stage and by keys (docs/BLOCKS.md, "Box figures" › In the interface): hold the depth key (D)
- * and drag sideways over a part to turn it a view at a time, up or down to tilt it; over the figure's body (its trunk) the
- * drag turns the whole figure sideways and leans the body up or down; over the figure's origin, or over no figure while one
- * box figure is selected, it acts on the selection as Q and E do. Q and E turn the selection a view, with Shift they tilt (the
- * whole figure's tilt is its body's lean); a held key repeats a few views a second and the whole hold is one history step, as
- * a drag is. While D is held the part a drag would turn is outlined on the stage (box-turn-cue.mjs), and the stage header's
- * message slot names it, its view and which way to drag ("Head · front · 0° · drag sideways to turn, up to tilt"); while a
- * turn is under way it names what turns and its view ("Head · turned right · 45°"). A view named or chosen anywhere is the view
- * the part is seen in on the screen (`seenView`, `turnFor`), not the turn it stores relative to its parent.
+ * Turning a box figure on the stage and by keys (docs/BLOCKS.md, "Box figures" › In the interface): hold the depth key (D),
+ * take a part where you like and pull: the point of the part under the pointer follows the pointer, the part turning and
+ * tilting together in whole views, so a drag sideways across a head seen from the front turns it, up tilts it, and from the
+ * side a drag up at the face raises the face (box-grab.mjs does the arithmetic). Over the figure's body (its trunk) the drag
+ * turns the whole figure and leans the body; over the figure's origin, or over no figure while one box figure is selected, it
+ * acts on the selection as Q and E do, held by a point in front of it. Q and E turn the selection a view, with Shift they tilt
+ * (the whole figure's tilt is its body's lean); a held key repeats a few views a second and the whole hold is one history step,
+ * as a drag is. Nothing is drawn on the stage for turning: while D is held the stage header's message slot names what a drag
+ * would turn and its view ("Head · front · 0° · drag to turn it"), and while a turn is under way what turns and its view
+ * ("Head · turned right · 45° · tilted up · 45°"). A view named or chosen anywhere is the view the part is seen in on the screen
+ * (`seenView`, `turnFor`), not the turn it stores relative to its parent.
  *
- * The arithmetic of a drag is `createTurnTracker` (pure): a view every `step` pixels from where the drag started, a few
- * pixels of hysteresis on each boundary so a pointer resting on one never flickers between two views, the axis the one the
- * drag has gone further along until its first view (then held), and a quick flick turning exactly one view whatever its
- * length. What a press turns is `pressTargetAt` (pure). The engine does the turning (`stepBoxTurn` inside one open gesture,
- * docs/engine/boxes.md "Commands").
+ * What a press turns is `pressTargetAt` (pure). The arithmetic of a drag (box-grab.mjs) is loaded when turning is installed, after the
+ * page's launch, which does not need it; a press before it has arrived turns nothing. The engine does the turning (`stepBoxTurn` inside one open gesture,
+ * docs/engine/boxes.md "Commands"). `createTurnTracker` is the sideways scrub of Properties' Tilt label (box-sections.mjs).
  */
 import {t as interfaceText} from '../localization.mjs';
 import {findFigureType} from '../figure-types.mjs';
-import {createTurnCue} from './box-turn-cue.mjs';
 
-/** Pixels of drag a view. */
+/** Pixels of a scrub a view. */
 export const TURN_STEP_PX = 24;
 /** Pixels past a boundary before the view changes, either way. */
 const HYSTERESIS_PX = 4;
-/** Movement before a drag has an axis. */
-const AXIS_PX = 6;
-/** A drag younger than this is a flick: at most one view. */
+/** Movement before a quick scrub turns its one view. */
+const FLICK_PX = 6;
+/** A scrub younger than this is a flick: at most one view. */
 const FLICK_MS = 180;
 /** A held Q or E repeats a view this often. */
 export const KEY_REPEAT_MS = 150;
 
 /**
- * The arithmetic of one turning drag: `move(x, y, time)` answers `{axis, steps}`, the whole views from the start along the
- * drag's axis ('x' turns, 'y' tilts; up is positive); `end(time)` the views the gesture ends on. `axes` limits the axes ('x'
- * alone for a control that only turns). The axis is the one the drag has gone further along, from its first 6 px until its
- * first view, and then it holds: a drag that starts a little sideways and goes on up tilts, and one that has turned a view
- * never starts tilting.
+ * The arithmetic of a sideways scrub (Properties' Tilt label, pure): `move(x, y, time)` answers `{axis: 'x', steps}`, the whole
+ * views from the start (a view every `step` pixels to the right); `end(time)` the views the gesture ends on. A boundary needs
+ * `hysteresis` pixels past it either way, so a pointer resting on one never flickers between two views, and a quick flick turns
+ * exactly one view whatever its length.
  */
-export function createTurnTracker({x, y, time, step = TURN_STEP_PX, hysteresis = HYSTERESIS_PX, axes = 'xy', flickMs = FLICK_MS}) {
-  let axis = null, steps = 0, held = false, origin = {x, y}, last = {x, y, time};
-  const distance = point => axis === 'x' ? point.x - origin.x : origin.y - point.y;
+export function createTurnTracker({x, time, step = TURN_STEP_PX, hysteresis = HYSTERESIS_PX, flickMs = FLICK_MS}) {
+  let steps = 0, origin = x, last = {x, time};
   const young = now => now - time < flickMs;
   return {
-    get axis() { return axis; },
+    get axis() { return 'x'; },
     get steps() { return steps; },
     move(px, py, now) {
-      last = {x: px, y: py, time: now};
-      if (!held) {
-        const dx = px - origin.x, dy = py - origin.y;
-        if (!axis && Math.max(Math.abs(dx), Math.abs(dy)) < AXIS_PX) return {axis, steps};
-        axis = axes.includes('y') && (!axes.includes('x') || Math.abs(dy) > Math.abs(dx)) ? 'y' : 'x';
-      }
-      const d = distance(last);
+      last = {x: px, time: now};
+      const d = px - origin;
       while (d > (steps + 0.5) * step + hysteresis) steps++;
       while (d < (steps - 0.5) * step - hysteresis) steps--;
-      if (steps) held = true;
-      // A flick turns one view: while the drag is young it never passes one, and what it travels further is let go of, so the
-      // views a slower drag adds afterwards start from where the pointer is.
+      // A flick turns one view: while the scrub is young it never passes one, and what it travels further is let go of, so the
+      // views a slower scrub adds afterwards start from where the pointer is.
       if (young(now) && Math.abs(steps) > 1) {
         steps = Math.sign(steps);
-        const along = steps * step;
-        origin = axis === 'x' ? {x: px - along, y: origin.y} : {x: origin.x, y: py + along};
+        origin = px - steps * step;
       }
-      return {axis, steps};
+      return {axis: 'x', steps};
     },
     end(now) {
       // A flick too short to reach a boundary still turns its one view.
-      if (axis && steps === 0 && young(now)) {
-        const d = distance(last);
-        if (Math.abs(d) >= AXIS_PX) steps = Math.sign(d);
-      }
-      return {axis, steps};
+      const d = last.x - origin;
+      if (steps === 0 && young(now) && Math.abs(d) >= FLICK_PX) steps = Math.sign(d);
+      return {axis: 'x', steps};
     },
   };
 }
@@ -277,21 +265,21 @@ export function stepOptions(target, direction, tilt = false) {
 }
 
 /**
- * Turning on the stage and by keys. `app` is what the Blocks interface reaches of the app (characters.mjs): the editor,
- * the stage's overlay and viewport, `worldPoint(event)`, `pick(point)` (the stage's handle there), `pickArtwork(point)` (the
- * figure and part whose faces are there), the depth key's state, the message slot and `requestOverlayRender()`. Answers
- * `{held(down), run(id, event, modifiers), release(id), message(), drawOverlay(ctx, project), cancel()}` for the app's key
- * handling, its message slot and its overlay.
+ * Turning on the stage and by keys. `app` is what the Blocks interface reaches of the app (characters.mjs): the editor, the
+ * app's state (its view's scale), the stage's overlay and viewport, `worldPoint(event)`, `pick(point)` (the stage's handle
+ * there), `pickArtwork(point)` (the figure and part whose faces are there), the depth key's state and the message slot.
+ * Answers `{held(down), run(id, event, modifiers), release(id), message(), cancel(), ready}` for the app's key handling and its
+ * message slot; `ready` settles once the arithmetic of a drag has arrived.
  */
 export function installBoxTurning(app) {
   const {editor, overlay} = app;
-  let gesture = null, keyHold = null, flash = null, pointerAt = null;
-  const cue = createTurnCue({editor, pickArtwork: point => app.pickArtwork?.(point) ?? null, requestOverlayRender: () => app.requestOverlayRender?.()});
+  let gesture = null, keyHold = null, flash = null, pointerAt = null, hover = null, arithmetic = null;
+  const ready = import('./box-grab.mjs').then(module => { arithmetic = module; }, error => app.fail?.(error));
 
   const say = () => app.syncModeMessage();
   const animating = () => app.workspace() === 'animate';
 
-  // ---- what a press turns, and the cue of it
+  // ---- what a press turns
 
   /** What a press with the depth key held at `point` (scene units) turns (`pressTargetAt`), or null. */
   function pressAt(point) {
@@ -305,19 +293,33 @@ export function installBoxTurning(app) {
     const pose = found && boxPose(editor, found.uid);
     return pose ? {...turnTargetOf(editor, pose, segmentOf(editor, found.uid, found.joint)), uid: found.uid, joint: found.joint} : null;
   }
-  /** What a drag would turn now: under the pointer while D is held (null while it is not). */
-  let hover = null;
+  /** What a drag would turn now: under the pointer while D is held (null while it is not), for the message slot. */
   function syncHover() {
     const next = !gesture && app.depthHeld() && animating() && pointerAt ? pressAt(pointerAt) : null;
     const changed = next?.uid !== hover?.uid || next?.joint !== hover?.joint;
     hover = next;
-    syncCue();
     if (changed) say();
   }
-  /** The cue shows the gesture's target while it runs, else what a drag would turn while D is held. */
-  function syncCue() {
-    const target = gesture ? gesture.target : app.depthHeld() && animating() && !keyHold ? targetOf(hover) : null;
-    cue.show(target && {uid: target.uid, joint: target.whole ? -1 : target.joint, seed: gesture ? null : pointerAt});
+
+  /**
+   * How a drag pressed at `point` (scene units, at `time`) holds `target` (found as `found`): a point of the part it turns (for
+   * the whole figure, of its body) and the walk through its views (box-grab.mjs), and the part that tilts. The point is the one
+   * under the press, or for a press beside the part (its figure's origin, the stage beside the selection) one in front of it.
+   * Null when the engine does not say how the part is drawn.
+   */
+  function grip(target, found, point, time) {
+    if (!arithmetic) return null;
+    const {createGrabTracker, frontPoint, grabFrame, grabPoint} = arithmetic;
+    const {pose} = target, root = pose.parts.find(entry => entry.parent === null && !entry.node);
+    const grab = target.whole ? (target.tiltPart ?? root)?.segment : target.part.segment;
+    // The whole figure leans by its body's tilt, which moves the point held only when it is on the body.
+    const tilt = target.tiltPart && (!target.whole || target.tiltPart.segment === grab) ? target.tiltPart.segment : null;
+    const frame = grab == null ? null : grabFrame(pose, findFigureType(editor.report.figure_types, pose.figure), {grab, whole: target.whole, tilt});
+    if (!frame) return null;
+    const held = (found.from === 'part' ? grabPoint(frame, point) : null) ?? frontPoint(frame);
+    const pixels = Math.abs(Number(app.state?.view?.scale)) || 1;
+    return {tilt, tracker: createGrabTracker({place: (turn, tilted) => frame.place(turn, tilted, held.point), shows: (turn, tilted) => frame.shows(turn, tilted, held.normal),
+      at: point, time, pixels, views: frame.steps, tilts: tilt != null})};
   }
 
   // ---- the stage gesture
@@ -330,24 +332,27 @@ export function installBoxTurning(app) {
     app.pause(); app.finishEdit();
     app.viewport.focus({preventScroll: true});
     editor.select(found.uid, found.joint);
-    const target = targetOf(found);
-    if (!target) return true;
+    const target = targetOf(found), held = target && grip(target, found, point, event.timeStamp);
+    if (!held) return true;
     if (!editor.beginDrag('Turn')) return true;
     overlay.setPointerCapture(event.pointerId);
-    gesture = {pointer: event.pointerId, found, target, applied: {x: 0, y: 0},
-      tracker: createTurnTracker({x: event.clientX, y: event.clientY, time: event.timeStamp, axes: target.tiltPart ? 'xy' : 'x'})};
+    gesture = {pointer: event.pointerId, found, target, tilt: held.tilt, tracker: held.tracker, applied: {turn: 0, tilt: 0}};
     hover = null;
-    syncCue(); say();
+    say();
     return true;
   }
 
-  /** Brings the views the drag has applied to `steps` along `axis`. */
-  function apply(axis, steps) {
-    const delta = steps - gesture.applied[axis];
-    const options = delta && stepOptions(gesture.target, delta, axis === 'y');
-    if (!options) return;
-    editor.stepBoxTurn(options);
-    gesture.applied[axis] = steps;
+  /** Brings the views the drag has applied to `turn` and `tilt` (from where it started): the facing and the body's lean for the
+   * whole figure, else the part's own turn and tilt in one step. */
+  function apply({turn, tilt}) {
+    const dTurn = turn - gesture.applied.turn, dTilt = tilt - gesture.applied.tilt;
+    if (!dTurn && !dTilt) return;
+    if (!gesture.target.whole) editor.stepBoxTurn({segment: gesture.target.part.segment, ...(dTurn ? {turn: dTurn} : {}), ...(dTilt ? {tilt: dTilt} : {})});
+    else {
+      if (dTurn) editor.stepBoxTurn({turn: dTurn});
+      if (dTilt) editor.stepBoxTurn({segment: gesture.tilt, tilt: dTilt});
+    }
+    gesture.applied = {turn, tilt};
     // The stage and Properties follow each view (the dial is painted in place).
     app.requestRender(); app.queueUI();
     say();
@@ -355,27 +360,24 @@ export function installBoxTurning(app) {
 
   function move(event) {
     if (!gesture || event.pointerId !== gesture.pointer) {
-      // Where the pointer is, for the cue and the message while D is held.
+      // Where the pointer is, for the message while D is held.
       if (event.isPrimary !== false) { pointerAt = app.worldPoint(event); if (app.depthHeld()) syncHover(); }
       return;
     }
     event.preventDefault(); event.stopImmediatePropagation();
-    pointerAt = app.worldPoint(event);
     // Esc or another command ended the session's gesture: this one ends with it.
     if (!editor.dragging) { finish(false); return; }
     for (const sample of event.getCoalescedEvents?.() ?? [event]) {
-      const {axis, steps} = gesture.tracker.move(sample.clientX, sample.clientY, sample.timeStamp ?? event.timeStamp);
-      if (axis) apply(axis, steps);
+      const point = app.worldPoint(sample);
+      apply(gesture.tracker.move(point.x, point.y, sample.timeStamp ?? event.timeStamp));
     }
+    pointerAt = app.worldPoint(event);
   }
 
   function finish(commit, event) {
     const ended = gesture;
     if (!ended) return;
-    if (commit && editor.dragging) {
-      const {axis, steps} = ended.tracker.end(event?.timeStamp ?? performance.now());
-      if (axis) apply(axis, steps);
-    }
+    if (commit && editor.dragging) apply(ended.tracker.end(event?.timeStamp ?? performance.now()));
     gesture = null;
     if (overlay.hasPointerCapture?.(ended.pointer)) overlay.releasePointerCapture(ended.pointer);
     if (editor.dragging) commit ? editor.commitDrag() : editor.cancelDrag();
@@ -421,7 +423,6 @@ export function installBoxTurning(app) {
       if (!target || !stepOptions(target, direction, shift)) { flashNothing(target ? 'blocksCharacters.turn.nothingToTilt' : 'blocksCharacters.turn.selectFirst'); return true; }
       app.pause(); app.finishEdit();
       keyHold = {id, at: now, tilt: shift, open: editor.beginDrag('Turn')};
-      syncCue();
     }
     try { stepSelection(direction, shift); }
     catch (error) { endKeyHold(false); throw error; }
@@ -449,8 +450,11 @@ export function installBoxTurning(app) {
 
   // ---- the message slot
 
-  /** Which way a drag goes, while nothing is dragged yet: sideways turns, up or down tilts (or leans the body). */
-  const dragWords = target => target.part && !target.whole ? 'blocksCharacters.turn.dragPart' : target.tiltPart ? 'blocksCharacters.turn.dragFigure' : 'blocksCharacters.turn.dragSideways';
+  /** "turned right · 45°", and its tilt when it has one ("… · tilted up · 45°"): the view of what a drag turns. */
+  const both = target => {
+    const tilt = target.tiltView && Math.abs(signedDegrees(target.tiltView.tiltDegrees)) > 1e-6 ? ` · ${viewText(target.tiltView, {tilt: true})}` : '';
+    return `${viewText(target.view)}${tilt}`;
+  };
 
   /** The mode message while D is held, a turn is under way, or Q/E found nothing to turn: `stageHead.showMode`'s argument. */
   function message() {
@@ -464,19 +468,20 @@ export function installBoxTurning(app) {
       if (!app.depthHeld() || !app.hasBoxFigures()) return null;
       return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};
     }
-    // A tilt names the part it tilts (the body, for the whole figure); a turn what it turns (the whole figure for its body).
-    const tilt = Boolean(target.tiltPart) && (gesture ? gesture.tracker.axis === 'y' : Boolean(keyHold?.tilt));
-    const name = tilt ? target.tiltPart.name : target.name, view = tilt ? target.tiltView : target.view;
-    const how = gesture || keyHold ? '' : ` · ${interfaceText(dragWords(target))}`;
-    return {key: 'box-turn', icon: 'rotate', title: name, message: `· ${viewText(view, {tilt})}${how}`};
+    if (keyHold) {
+      // A key turns or tilts: a tilt names the part it tilts (the body, for the whole figure), a turn what it turns.
+      const tilt = Boolean(target.tiltPart && keyHold.tilt);
+      return {key: 'box-turn', icon: 'rotate', title: tilt ? target.tiltPart.name : target.name, message: `· ${viewText(tilt ? target.tiltView : target.view, {tilt})}`};
+    }
+    const how = gesture ? '' : ` · ${interfaceText('blocksCharacters.turn.drag')}`;
+    return {key: 'box-turn', icon: 'rotate', title: target.name, message: `· ${both(target)}${how}`};
   }
 
   return {
     /** The depth key went down or up (the app's held-key handling). */
     held() { syncHover(); say(); },
     run, release, message,
-    /** Draws the cue on the stage's overlay (`project`: scene to overlay pixels), after the handles. */
-    drawOverlay: (ctx, project) => cue.draw(ctx, project),
+    ready,
     get active() { return Boolean(gesture || keyHold); },
     cancel() { if (gesture) finish(false); endKeyHold(false); },
   };

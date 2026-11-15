@@ -533,6 +533,16 @@ sixteen views for the player, a zombie and a skeleton holding a sword and a pick
   shows no base for the trunk (a part with no parent whose pivot is the model's origin, `_stykBox.pivot` all 0: its base is
   the figure's origin in every view) and draws a base that would cover another handle a little along its bone
   ([BLOCKS.md](../BLOCKS.md), "Moving a part").
+- **Where a part's points are drawn**: `getBoxPose` gives each part's `orient`, its orientation as nine numbers row by row
+  (`PartGeometry::orientation`'s matrix: a point of the model about the part's pivot to the view, X to the viewer's right, Y
+  up, Z toward the viewer, before the roll), and `linear`, four numbers row by row (the part's `Picture::linear`: the view's X
+  and Y to the scene, with its swing and the figure's scale, mirror and roll in it), so a point `p` of the part is drawn at
+  `base + linear · (orient · (p − pivot)).xy` and lies `(orient · (p − pivot)).z` texels toward the viewer from its pivot. The
+  figure's own `orient` and `linear` are its root's (`boxes::root_of`: its facing after what a part holding it gives it, and
+  `Picture::root`, unswung): what the parts at its root hang from and what an offset is drawn through. A change of view keeps
+  every swing, so `linear` stays and a part's own turn or tilt changes only its `orient` (`Ry(turn) · Rx(−tilt) · rest` after
+  its parent's): the interface works out where a point of a part lands in another view from these alone, without asking
+  (src/blocks/box-grab.mjs, the D drag of [BLOCKS.md](../BLOCKS.md)).
 - **Bounds** (`drawlist::app_bounds`, `vfx::layers::item_extent`, a follow camera's extent): a part covers its cubes'
   corners, not its picture laid along its segment.
 - **Picking**: the artwork pick draws the figure's faces, so a click on a face selects the figure, and answers the part

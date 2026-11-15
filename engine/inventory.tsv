@@ -110,7 +110,7 @@ src/blocks/blocks-settings.mjs	ui	-	stays	Blocks interface: Settings › Blocks 
 src/blocks/box-dial.mjs	ui	-	stays	Blocks interface: the turn dial of a box figure (docs/BLOCKS.md)
 src/blocks/box-pictures.mjs	ui	-	stays	Blocks interface: pictures of box figures drawn by the engine's preview worker (docs/BLOCKS.md)
 src/blocks/box-sections.mjs	ui	-	stays	Blocks interface: a box figure's Facing, Turn, Looks and Skin in Properties (docs/BLOCKS.md)
-src/blocks/box-turn-cue.mjs	ui	-	stays	Blocks interface: the outline of what a drag with D held would turn (docs/BLOCKS.md)
+src/blocks/box-grab.mjs	ui	-	stays	Blocks interface: where a point of a box part held with D lands in another view, and the walk through the views (docs/BLOCKS.md)
 src/blocks/box-turn.mjs	ui	-	stays	Blocks interface: turning a box figure on the stage and by keys (docs/BLOCKS.md)
 src/blocks/part-handles.mjs	ui	-	stays	Blocks interface: moving a part of a box figure by its base handle, and putting it back (docs/BLOCKS.md)
 src/blocks/build-dialog.mjs	ui	-	stays	Blocks interface: the dialog that brings in a build (docs/BLOCKS.md)
