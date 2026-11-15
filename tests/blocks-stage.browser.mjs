@@ -1,11 +1,15 @@
-// A block layer in the real stage (docs/BLOCKS.md "Block layers", docs/engine/blocks.md "Drawn"): a world of three blocks made by the
+// A block layer in the real stage (docs/BLOCKS.md "Block layers", docs/engine/blocks.md "Drawn"): a world of four blocks made by the
 // test, drawn by the engine's renderer in the app, read back as pixels in a few cells: each cell shows its block's picture, the layer's
 // darkening multiplies it, an empty cell shows what is behind, and far out a cell shows its block's mean colour; a paint stroke is drawn
-// from the session's draft while it goes on, without a publication, then lands, and a cancelled one leaves nothing. Nothing of any game.
+// from the session's draft while it goes on, without a publication, then lands, and a cancelled one leaves nothing. The layers follow
+// painter order: the blocks hide the figure under them and a translucent block shows it, until the two layers swap and the figure is in
+// front, then Undo puts the blocks in front again, on the graphics device and on the processor (the stage drawn on the engine's
+// workers), which show the same pixels. Nothing of any game.
 //   npm run test:browser -- blocks-stage
 import {chromium} from './support/playwright.mjs';
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
 import {rgbaPNG} from './support/zip-fixture.mjs';
 
 const output = process.env.STYK_BLOCKS_ARTIFACTS || 'artifacts/blocks-stage/browser', checks = [], errors = [];
@@ -13,19 +17,22 @@ await mkdir(output, {recursive: true});
 const check = (name, value, detail = '') => { assert.ok(value, `${name} ${detail}`); checks.push(name); console.log('PASS', name); };
 
 const dataUrl = bytes => `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
-const RED = [220, 40, 40, 255], BLUE = [40, 60, 220, 255];
+const RED = [220, 40, 40, 255], BLUE = [40, 60, 220, 255], GLASS = [120, 200, 255, 96];
 // A black and white checker whose stored mean colour is green on purpose: a cell drawn in its mean colour is told from one drawn from its picture.
 const pictures = {
   red: dataUrl(rgbaPNG(16, 16, () => RED)),
   blue: dataUrl(rgbaPNG(16, 16, () => BLUE)),
   checker: dataUrl(rgbaPNG(16, 16, (x, y) => ((x >> 1) + (y >> 1)) % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255])),
+  glass: dataUrl(rgbaPNG(16, 16, () => GLASS)),
 };
 const EMPTY = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
 const CELL = 32, ORIGIN = 64;
-/** Cell value at (x, y): red in columns 0 to 7, blue in 8 to 15, the checker in 16 to 23, rows 0 to 5; the rest empty. */
-const value = (x, y) => (y > 5 || x > 23 ? 0 : 1 + Math.floor(x / 8));
+/** Cell value at (x, y): red in columns 0 to 7 (but glass in column 5, rows 3 and 4), blue in 8 to 15, the checker in 16 to 23, rows 0 to
+ * 5; the rest empty. */
+const value = (x, y) => (y > 5 || x > 23 ? 0 : x === 5 && (y === 3 || y === 4) ? 4 : 1 + Math.floor(x / 8));
 
-/** A document with a figure layer and a block layer whose one key shows a world of 24 by 6 cells. */
+/** A document with a figure layer and a block layer above it whose one key shows a world of 24 by 6 cells; the figure, a thick upright
+ * stick, stands under column 5 from row 1 to row 5 (scene x 240, y 96 to 256). */
 function document() {
   const cells = Array.from({length: 4096}, (_, index) => value(index % 64, Math.floor(index / 64)));
   const carrier = {figure_type_id: 20, name: 'Blocks', segment_count: 1, segments: [{segment_id: 1, parent_id: 0, length: 1, angle_rad: 0, thickness: 0, bend_rad: 0, primitive_code: 2, segment_type: 'image', segment_kind: 'image',
@@ -34,11 +41,11 @@ function document() {
   const object = (uid, figure, x, y, angles) => ({object_slot: 0, unique_id: uid, figure_type_id: figure, root_x: x, root_y: y, scale: 1, color_override_raw: 0, field28: 0, angles, len_flag: 0, lengths: [], bend_flag: 0, bends: [], join: null});
   const frame = (id, duration, objects) => ({duration_raw: duration, background_id: 0, background_id_b: 0, background_mix: 0, camera: {is_default: true, x: 0, y: 0, scale: 1, angle_rad: 0},
     objects, object_draw_order: [0], object_draw_order_unique_ids: objects.map(o => o.unique_id), _styk: {frameId: id}});
-  const stick = {figure_type_id: 1, name: 'Stick', segment_count: 1, segments: [{segment_id: 1, parent_id: 0, length: 40, angle_rad: -1.5707963267948966, thickness: 4, bend_rad: 0, primitive_code: 0,
+  const stick = {figure_type_id: 1, name: 'Stick', segment_count: 1, segments: [{segment_id: 1, parent_id: 0, length: 160, angle_rad: -1.5707963267948966, thickness: 16, bend_rad: 0, primitive_code: 0,
     segment_type: 'line', segment_kind: 'line', aux_code: 0, flags: 0, color_rgb: [0, 0, 0], transparency: 0, visible: true, z_order: 0}], polyfills: []};
   const block = (id, name, url, mean) => ({id, name, data_url: url, frames: 1, frametime: 1, mean});
   return {version: 5, canvas_width: 640, canvas_height: 480, fps: 24, auto_easing: true, backgrounds: [], figure_types: [stick, carrier],
-    keyframes: [frame('frame-1', 10, [object(1, 1, 560, 400, [-1.5707963267948966])])],
+    keyframes: [frame('frame-1', 10, [object(1, 1, 240, 256, [-1.5707963267948966])])],
     _styk: {
       layers: {version: 1, nextId: 3, order: ['layer-1', 'layer-2'], byId: {'layer-1': {name: 'Layer 1', visible: true, locked: false},
         'layer-2': {name: 'Ground', visible: true, locked: false, blocks: {version: 1, cell: CELL, origin: {x: ORIGIN, y: ORIGIN}, shade: {darken: 0, tint: null}}}},
@@ -49,13 +56,29 @@ function document() {
         'layer-1': {end: 10, keys: [{id: 'cell-3', tick: 0, sourceTick: 0, interpolation: 'linear', empty: false}]},
         'layer-2': {end: 10, keys: [{id: 'cell-4', tick: 0, interpolation: 'constant', value: {frameId: 'frame-2'}, empty: false}]}}},
       frameSources: {'frame-2': frame('frame-2', 1, [object(5, 20, 0, 0, [0])])},
-      blockPalette: [block('test:red', 'Red', pictures.red, RED), block('test:blue', 'Blue', pictures.blue, BLUE), block('test:checker', 'Checker', pictures.checker, [0, 200, 0, 255])],
+      blockPalette: [block('test:red', 'Red', pictures.red, RED), block('test:blue', 'Blue', pictures.blue, BLUE), block('test:checker', 'Checker', pictures.checker, [0, 200, 0, 255]),
+        block('test:glass', 'Glass', pictures.glass, GLASS)],
       blockWorlds: {'world-1': {version: 1, layer: 'layer-2', at: [0, 0], cells: [cells]}},
     }};
 }
 
-const browser = await chromium.launch({channel: 'chrome', headless: true}), page = await browser.newPage({viewport: {width: 1280, height: 900}});
-page.on('pageerror', error => errors.push(error.message));
+const browser = await chromium.launch({channel: 'chrome', headless: true});
+/** A page of the app with the test's document open; with `processor`, its stage drawn on the engine's workers (the live parameter
+ * `stage.processor`, set through the developer tools' early script as a profiling run sets it). */
+async function openApp(processor) {
+  const opened = await browser.newPage({viewport: {width: 1280, height: 900}});
+  opened.on('pageerror', error => errors.push(error.message));
+  if (processor) {
+    await opened.addInitScript(() => { globalThis.__stykDevtoolsEnvironment = {parameters: {'stage.processor': 1}}; });
+    await opened.addInitScript({path: fileURLToPath(new URL('../src/devtools/early.js', import.meta.url))});
+  }
+  await opened.goto(process.env.STYK_URL || 'http://127.0.0.1:47831');
+  await opened.waitForFunction(() => window.styk?.ready);
+  await opened.evaluate(doc => { styk.state.settings.autosaveSeconds = 0; styk.editor.load(doc); }, document());
+  await opened.waitForFunction(() => styk.editor.report?._styk?.layers?.byId?.['layer-2']?.blocks);
+  return opened;
+}
+let page = null;
 /** The stage's pixel at viewport point `(x, y)` (CSS pixels), from a screenshot of the stage. */
 async function stagePixels(points) {
   const shot = (await page.locator('#viewport').screenshot()).toString('base64');
@@ -82,11 +105,29 @@ const near = (pixel, rgb, tolerance = 12) => rgb.every((c, k) => Math.abs(pixel[
 /** The viewport point of the middle of cell (x, y) at `scale`, with a nudge inside it. */
 const centre = (x, y, scale, dx = .5, dy = .5) => [(ORIGIN + (x + dx) * CELL) * scale, (ORIGIN + (y + dy) * CELL) * scale];
 
+/** The stick under a red cell (row 2), under the glass (row 4), and the glass beside it (over the artboard's white). */
+const ORDER_POINTS = [[240, 144], [240, 208], [228, 208]];
+const glassOver = under => [0, 1, 2].map(k => GLASS[k] * GLASS[3] / 255 + under[k] * (1 - GLASS[3] / 255));
+/** Painter order in the stage of `page` (the overlay's handles lie at the stick's two ends, away from the points): the blocks above the
+ * stick hide it and the glass shows it; once the layers swap the stick is in front of both; Undo puts the blocks in front again. */
+async function paintersOrder(who) {
+  const blocksInFront = pixels => near(pixels[0], RED) && near(pixels[1], glassOver([0, 0, 0])) && near(pixels[2], glassOver([255, 255, 255]));
+  const above = await view(1, ORDER_POINTS, blocksInFront, `${who}: the block layer was never drawn above the figure`);
+  check(`${who}: a block layer above a figure hides it where a block is, and a translucent block shows it`, blocksInFront(above), JSON.stringify(above));
+  await page.locator('#viewport').screenshot({path: `${output}/${who}-blocks-in-front.png`});
+  await page.evaluate(() => { styk.editor.reorderLayers(['layer-2', 'layer-1']); styk.requestRender(); });
+  const stickInFront = pixels => near(pixels[0], [0, 0, 0]) && near(pixels[1], [0, 0, 0]) && near(pixels[2], glassOver([255, 255, 255]));
+  const swapped = await view(1, ORDER_POINTS, stickInFront, `${who}: the figure never came in front once the layers swapped`);
+  check(`${who}: once the layers swap, the figure is drawn over the blocks`, stickInFront(swapped), JSON.stringify(swapped));
+  await page.locator('#viewport').screenshot({path: `${output}/${who}-figure-in-front.png`});
+  await page.evaluate(() => { styk.editor.undo(); styk.requestRender(); });
+  const undone = await view(1, ORDER_POINTS, blocksInFront, `${who}: Undo never put the blocks in front again`);
+  check(`${who}: Undo puts the block layer in front again`, blocksInFront(undone), JSON.stringify(undone));
+  return [above, swapped, undone];
+}
+
 try {
-  await page.goto(process.env.STYK_URL || 'http://127.0.0.1:47831');
-  await page.waitForFunction(() => window.styk?.ready);
-  await page.evaluate(doc => { styk.state.settings.autosaveSeconds = 0; styk.editor.load(doc); }, document());
-  await page.waitForFunction(() => styk.editor.report?._styk?.layers?.byId?.['layer-2']?.blocks);
+  page = await openApp(false);
 
   // At one scene unit a pixel: each cell is 32 pixels, each texel 2, each square of the checker 4 (black, then white).
   const points = [centre(2, 2, 1), centre(10, 2, 1), centre(2, 8, 1), centre(17, 2, 1, .05, .05), centre(17, 2, 1, .19, .05)];
@@ -138,11 +179,18 @@ try {
   check('a cell smaller than two pixels is drawn in its block\'s mean colour', near(mean[0], [0, 200, 0], 30), JSON.stringify(mean));
   await page.locator('#viewport').screenshot({path: `${output}/zoom-far.png`});
 
+  const device = await paintersOrder('device');
+  await page.close();
+  page = await openApp(true);
+  check('the processor stage is on in the second page', await page.evaluate(() => styk.state.renderer.presentsLater === true));
+  const processor = await paintersOrder('processor');
+  check('the graphics device and the processor show the same pixels', device.every((pixels, k) => pixels.every((pixel, i) => near(pixel, processor[k][i], 3))), JSON.stringify({device, processor}));
+
   check('no uncaught errors in the page', errors.length === 0, JSON.stringify(errors));
   await writeFile(`${output}/result.json`, JSON.stringify({checks, errors, browser: browser.version()}, null, 2));
 } catch (error) {
   await writeFile(`${output}/failure.json`, JSON.stringify({message: error.message, checks, errors}, null, 2));
-  await page.screenshot({path: `${output}/failure.png`});
+  await page?.screenshot({path: `${output}/failure.png`});
   throw error;
 } finally {
   await browser.close();

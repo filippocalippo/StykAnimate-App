@@ -398,6 +398,197 @@ fn cells_draw_their_blocks_mean_colours_below_two_pixels_and_their_texels_above(
     }
 }
 
+/// The mixed scene of [`blocks_figures_faces_and_a_translucent_group_draw_in_painter_order`]: its draw list and the pictures
+/// both renderers hold (the blocks' and the faces' on one page).
+mod mixed {
+    use super::*;
+    use styk_draw::*;
+    use styk_eval::assets::AtlasEntry;
+
+    /// Units along a cell; a chunk is 64 cells.
+    pub const CELL: f32 = 4.0;
+    /// Where the faces' picture lies in the atlas, below the blocks' (`block_scene::assets`).
+    const FACE_AT: [u32; 2] = [1, 40];
+    pub const BLACK: [u8; 3] = [0, 0, 0];
+    pub const BLUE: [u8; 3] = [20, 40, 230];
+    pub const RED: [u8; 3] = [220, 20, 20];
+
+    /// The atlas: the blocks' pictures, then the faces' picture as entry `block_scene::BLOCKS`.
+    pub fn assets() -> styk_eval::assets::Assets {
+        let mut assets = block_scene::assets();
+        assets.atlas.push(AtlasEntry { layer: 0, x: FACE_AT[0], y: FACE_AT[1], w: face_scene::W, h: face_scene::H, source_w: face_scene::W, source_h: face_scene::H, valid: true });
+        assets
+    }
+
+    /// Every picture, decoded as the atlas holds it.
+    pub fn pictures() -> Vec<styk_eval::assets::DecodedImage> {
+        let mut pictures = block_scene::pictures();
+        pictures.push(styk_eval::assets::DecodedImage { index: block_scene::BLOCKS as u32, ..face_scene::picture() });
+        pictures
+    }
+
+    /// A chunk whose cells `x0..x1` by `y0..y1` (each pair a rectangle) hold `block` (a palette index): empty elsewhere.
+    fn chunk(rects: &[([usize; 4], usize)]) -> BlockCells {
+        let mut cells = [0u16; BLOCK_CELLS];
+        for &([x0, y0, x1, y1], block) in rects {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    cells[y * 64 + x] = block as u16 + 1;
+                }
+            }
+        }
+        Arc::new(cells).into()
+    }
+
+    /// The record of chunk `chunk` of the list, its world's corner at `corner`, upright, cells of [`CELL`] units.
+    fn chunk_record(corner: [f32; 2], chunk: u32, group: u32, color: u32) -> Prim {
+        let edge = CELL * 64.0;
+        Blocks { o: corner, u: [edge, 0.0], v: [0.0, edge], at: [0.0, 0.0], chunk, palette: block_scene::PALETTE, count: block_scene::BLOCKS as u32, mean_below: BLOCK_MEAN_BELOW }.record(group, color, 0)
+    }
+
+    fn capsule(a: [f32; 4], half: f32, rgb: [u8; 3], group: u32) -> Prim {
+        Prim { kind: K_CAPSULE, group, color: rgba8(rgb, 1.0), paint: NO_PAINT, a, b: [half, 0.0, 0.0, 0.0], c: [0.0; 4] }
+    }
+
+    /// In painter order, back to front: block layer A (a solid bar, x 56 to 88), a black figure across everything (y 34 to 46),
+    /// a box of picture faces, block layer B (a solid bar over the figure, x 116 to 148; a bar over the faces, x 156 to 164; a
+    /// patch of the block with transparent and translucent texels over the figure, x 180 to 196, y 32 to 48), a blue figure over
+    /// B's bar (x 124 to 136), and a group at half opacity holding a red figure (y 95 to 105, x 0 to 64) under block layer D (a
+    /// solid bar, x 16 to 32). Each layer is one chunk (cells of four units, so a cell is four pixels at zoom 1).
+    pub fn list() -> DrawList {
+        let white = 0xffff_ffff;
+        let a = chunk(&[([4, 0, 12, 64], block_scene::SOLID)]);
+        let b = chunk(&[([4, 0, 12, 64], block_scene::SOLID), ([14, 0, 16, 64], block_scene::SOLID), ([20, 8, 24, 12], block_scene::HOLES)]);
+        let d = chunk(&[([0, 0, 4, 64], block_scene::SOLID)]);
+        let mut paints = block_scene::paints(0);
+        let face_rows = paints.len() as u32;
+        let faces = face_scene::Box3 { o: [150.0, 120.0], ..face_scene::BOX }.faces();
+        paints.extend(face_scene::rows(&faces));
+        let picture = assets().atlas[block_scene::BLOCKS].uv();
+        let mut prims = vec![chunk_record([40.0, 0.0], 0, 0, white), capsule([0.0, 40.0, 256.0, 40.0], 6.0, BLACK, 0)];
+        prims.extend(face_scene::records(&faces, 0, 0, white, face_rows).into_iter().map(|p| Prim { c: picture, ..p }));
+        prims.extend([chunk_record([100.0, 0.0], 1, 0, white), capsule([130.0, 0.0, 130.0, 192.0], 6.0, BLUE, 0)]);
+        let bounds = [-1e4, -1e4, 1e4, 1e4];
+        prims.push(Prim { kind: K_COMPOSITE, group: 0, color: rgba8([255, 255, 255], 0.5), paint: NO_PAINT, a: bounds, b: [f32::from_bits(1), 0.0, 0.0, 0.0], c: [0.0; 4] });
+        let root = prims.len() as u32;
+        prims.extend([capsule([0.0, 100.0, 64.0, 100.0], 5.0, RED, 1), chunk_record([16.0, 0.0], 2, 1, white)]);
+        let end = prims.len() as u32;
+        DrawList {
+            prims,
+            paints,
+            blocks: vec![a, b, d],
+            groups: vec![
+                Group { parent: 0, depth: 0, opacity: 1.0, bounds, layer: NO_LAYER },
+                Group { parent: 0, depth: 1, opacity: 0.5, bounds, layer: NO_LAYER },
+            ],
+            passes: vec![Pass { depth: 1, start: root, end }, Pass { depth: 0, start: 0, end: root }],
+            ..Default::default()
+        }
+    }
+
+    /// What painter order shows at points of the frame at zoom 1 (pixel, premultiplied RGBA, why).
+    pub fn expected() -> Vec<([usize; 2], [f64; 4], &'static str)> {
+        let solid = block_scene::texel(block_scene::SOLID, 0, 0, 0).map(f64::from);
+        let opaque = |rgb: [u8; 3]| [rgb[0] as f64, rgb[1] as f64, rgb[2] as f64, 255.0];
+        let half = |c: [f64; 4]| c.map(|v| v / 2.0);
+        let over = |top: [f64; 4], under: [f64; 4]| [0, 1, 2, 3].map(|k| top[k] + under[k] * (1.0 - top[3] / 255.0));
+        vec![
+            ([72, 40], opaque(BLACK), "a figure above a block layer hides its blocks"),
+            ([72, 100], solid, "block layer A on its own"),
+            ([120, 40], solid, "a block layer above a figure hides it"),
+            ([130, 100], opaque(BLUE), "a figure above block layer B"),
+            ([182, 38], opaque(BLACK), "a transparent texel of a block shows the figure behind it"),
+            ([180, 38], block_scene::texel(block_scene::HOLES, 0, 2, 10).map(f64::from), "an opaque texel of the same block hides it"),
+            ([160, 140], solid, "a block layer above a face hides it"),
+            ([24, 40], over(half(solid), opaque(BLACK)), "a translucent group's blocks over the figure"),
+            ([24, 100], half(solid), "inside the group, its blocks over its figure, at half opacity"),
+            ([8, 100], half(opaque(RED)), "the group's figure at half opacity"),
+        ]
+    }
+}
+
+/// Block layers between figures, faces and a translucent group ([`mixed::list`]) draw in painter order, on the CPU and on
+/// every GPU adapter here: a block layer above a figure hides the figure where a block is, a figure between two block
+/// layers is between them, a transparent texel of a block shows what is behind it, and a group at half opacity holding a
+/// figure under its blocks composites them at its place. Seen at zoom 1 (where each of those is checked at a pixel) and
+/// zoomed out to mean colours, zoomed in, at fractional offsets and turned, with smooth and crisp edges, the GPU's frames
+/// match the CPU's (D13). `STYK_BLOCK_ORDER_PICTURES=<folder>` writes the frames at zoom 1.
+#[test]
+fn blocks_figures_faces_and_a_translucent_group_draw_in_painter_order() {
+    const SIZE: [u32; 2] = [256, 192];
+    let list = Arc::new(mixed::list());
+    let assets = mixed::assets();
+    let mut images = styk_raster::Images::default();
+    for picture in &mixed::pictures() {
+        images.add(&assets, picture);
+    }
+    let (sin, cos) = 0.4f64.sin_cos();
+    let views: [(&str, [f64; 6]); 5] = [
+        ("zoom 1", [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+        ("zoom 0.45 (mean colours)", [0.45, 0.0, 0.0, 0.45, 70.25, 52.5]),
+        // No edge of a figure on a pixel's centre: with crisp edges that is a tie the renderers may take either way (WARP does).
+        ("zoom 1.7", [1.7, 0.0, 0.0, 1.7, -89.37, -67.83]),
+        ("zoom 3.3", [3.3, 0.0, 0.0, 3.3, -294.5, -221.25]),
+        ("turned, zoom 1.3", [cos * 1.3, sin * 1.3, -sin * 1.3, cos * 1.3, 60.4, -40.6]),
+    ];
+    let pictures = std::env::var_os("STYK_BLOCK_ORDER_PICTURES").map(std::path::PathBuf::from);
+    let save = |frame: &[u8], name: &str| {
+        if let Some(folder) = &pictures {
+            std::fs::create_dir_all(folder).expect("the pictures' folder");
+            let file = folder.join(format!("{}.png", name.replace(|c: char| !c.is_ascii_alphanumeric(), "-")));
+            image::save_buffer(&file, frame, SIZE[0], SIZE[1], image::ExtendedColorType::Rgba8).expect("a picture");
+        }
+    };
+    let mut failures = Vec::new();
+    let probe = |frame: &[u8], who: &str| -> Vec<String> {
+        let mut wrong = Vec::new();
+        for ([x, y], want, why) in mixed::expected() {
+            let got = &frame[(y * SIZE[0] as usize + x) * 4..][..4];
+            if got.iter().zip(want).any(|(&g, w)| (g as f64 - w).abs() > 1.5) {
+                wrong.push(format!("{who} at ({x}, {y}): {why}: {got:?}, painter order gives {want:?}"));
+            }
+        }
+        wrong
+    };
+    let mut cpu = Vec::new();
+    for edges in [Edges::Smooth, Edges::Crisp] {
+        for (what, m) in &views {
+            let frame = styk_raster::render(&list, &images, &plain_view(*m, SIZE), SIZE, edges).pixels;
+            if *what == "zoom 1" {
+                failures.extend(probe(&frame, &format!("CPU, {edges:?}")));
+                save(&frame, &format!("cpu {edges:?}"));
+            }
+            cpu.push(frame);
+        }
+    }
+    let gpus = adapters();
+    let mut worst = (0usize, 0f64);
+    for (gpu, device, queue) in &gpus {
+        let mut at = 0;
+        for edges in [Edges::Smooth, Edges::Crisp] {
+            let mut renderer = Renderer::with_edges(device, queue, wgpu::TextureFormat::Rgba8Unorm, edges);
+            renderer.prepare_sprites(&assets);
+            renderer.upload_images(&assets, &mixed::pictures());
+            renderer.set_list(&list);
+            for (what, m) in &views {
+                let frame = gpu_frame(device, queue, &mut renderer, &plain_view(*m, SIZE), SIZE);
+                if *what == "zoom 1" {
+                    failures.extend(probe(&frame, &format!("{gpu}, {edges:?}")));
+                    save(&frame, &format!("gpu {gpu} {edges:?}"));
+                }
+                let (solid, mean) = d13(&frame, &cpu[at], SIZE[0] as usize);
+                worst = (worst.0.max(solid), worst.1.max(mean));
+                if solid > 0 || mean > 0.25 {
+                    failures.push(format!("{gpu}, {edges:?}, {what}: against the CPU, {solid} solid pixels, mean {mean:.4}"));
+                }
+                at += 1;
+            }
+        }
+    }
+    eprintln!("drawn on the CPU and on {:?}; worst against the CPU: {} solid pixels, mean {:.4}", gpus.iter().map(|g| &g.0).collect::<Vec<_>>(), worst.0, worst.1);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// A chunk of blocks is the record it is to an onion skin (`F_TINT`: each cell's coverage in the tint, at the tint's
 /// opacity), to an isolation group (a translucent figure composited with its opacity) and to a group drawn on a raster of
 /// its own (as artwork with effects is): both renderers draw all three as they draw a chunk.

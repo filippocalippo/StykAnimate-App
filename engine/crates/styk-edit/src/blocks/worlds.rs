@@ -91,6 +91,11 @@ pub(crate) fn written(record: &Value, edit: &Edit, made: &mut Made) -> Result<Va
     Ok(Value::object(next))
 }
 
+/// The chunks the worlds of `table` list, a chunk several worlds share counted in each: never fewer than [`distinct_chunks`].
+fn listed_chunks(table: &Obj) -> usize {
+    table.iter().map(|(_, record)| record.get("cells").and_then(Value::array_len).unwrap_or(0)).sum()
+}
+
 /// The chunks of the document's worlds `table`, counted once each by the array that holds them, as the load counts them.
 fn distinct_chunks(table: &Obj) -> usize {
     let mut seen: HashSet<usize> = HashSet::new();
@@ -131,7 +136,8 @@ impl Editor {
         for (id, _, after) in &worlds {
             table.set(id, after.clone());
         }
-        if distinct_chunks(&table) > crate::load::MAX_BLOCK_CHUNKS {
+        // Counted by array only where the worlds list more chunks than the document may hold: keys share most of theirs.
+        if listed_chunks(&table) > crate::load::MAX_BLOCK_CHUNKS && distinct_chunks(&table) > crate::load::MAX_BLOCK_CHUNKS {
             return Err(EditError::Invalid("errors.blocks.tooManyBlockChunks".into()));
         }
         let worlds: WorldRecords = Arc::new(worlds);
@@ -180,7 +186,8 @@ pub(crate) fn apply_worlds(editor: &mut Editor, command: &Command, direction: Di
 pub(crate) fn worlds_weight(worlds: &WorldRecords, check: &mut impl FnMut() -> Result<(), EditError>) -> Result<f64, EditError> {
     let mut counted: HashSet<usize> = HashSet::new();
     let mut bytes = 256.0;
-    let arrays = |record: &Value| -> Vec<Value> { record.get("cells").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default() };
+    // Borrowed, not copied: a commit carried into nineteen keys reads every chunk of twenty worlds.
+    fn arrays(record: &Value) -> &[Value] { record.get("cells").and_then(Value::as_arr).unwrap_or(&[]) }
     let heap = |array: &Value| match array {
         Value::Nums(numbers) => numbers.heap_bytes() as f64,
         Value::Arr(items) => (items.len() * std::mem::size_of::<Value>()) as f64,
@@ -189,11 +196,9 @@ pub(crate) fn worlds_weight(worlds: &WorldRecords, check: &mut impl FnMut() -> R
     for (id, before, after) in worlds.iter() {
         check()?;
         let (old, new) = (arrays(before), arrays(after));
-        let old_at: HashSet<usize> = old.iter().filter_map(array_address).collect();
-        let new_at: HashSet<usize> = new.iter().filter_map(array_address).collect();
-        for (side, other) in [(&old, &new_at), (&new, &old_at)] {
-            for array in side.iter() {
-                if let Some(at) = array_address(array).filter(|at| !other.contains(at))
+        for (side, other) in [(&old, &new), (&new, &old)] {
+            for array in not_held(side, other) {
+                if let Some(at) = array_address(array)
                     && counted.insert(at)
                 {
                     bytes += heap(array);
@@ -208,6 +213,18 @@ pub(crate) fn worlds_weight(worlds: &WorldRecords, check: &mut impl FnMut() -> R
         bytes += 2.0 * (id.len() as f64 + 64.0);
     }
     Ok(bytes)
+}
+
+/// The arrays of `side` that `other` does not hold, by address, as an entry weighs them. Compared place by place first: an edit keeps
+/// every array it did not touch where it was (`written`), so only the places that differ are looked for in the whole of `other` (by a
+/// set when many differ, a whole layer replaced). A commit carried into nineteen keys changes a chunk or two of each.
+fn not_held<'a>(side: &'a [Value], other: &[Value]) -> Vec<&'a Value> {
+    let differ: Vec<&Value> = side.iter().enumerate().filter(|(at, array)| other.get(*at).and_then(array_address) != array_address(array)).map(|(_, array)| array).collect();
+    if differ.len() <= 16 {
+        return differ.into_iter().filter(|array| { let at = array_address(array); !other.iter().any(|held| array_address(held) == at) }).collect();
+    }
+    let held: HashSet<usize> = other.iter().filter_map(array_address).collect();
+    differ.into_iter().filter(|array| !array_address(array).is_some_and(|at| held.contains(&at))).collect()
 }
 
 /// The cells `world` holds of the stored record `record`, read anew (a world the document's typed views have not read yet).

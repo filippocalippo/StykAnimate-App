@@ -13,18 +13,22 @@ fn invalid(key: &str) -> EditError {
 
 /// The fields a block of the palette stores, in the order it stores them.
 const FIELDS: [&str; 9] = ["id", "name", "data_url", "frames", "frametime", "order", "tint", "mean", "source"];
-/// The fields a change of pack replaces: the picture and what goes with it, never the id or the name.
-const PICTURE_FIELDS: [&str; 6] = ["data_url", "frames", "frametime", "order", "mean", "source"];
+/// What a pack decides about a block, which a change of pack replaces whole: its look (the picture, its frames, their time and order,
+/// its tint, its mean colour) and where the picture came from. Never the id, the name or a field this build does not know.
+const PACK_FIELDS: [&str; 7] = ["data_url", "frames", "frametime", "order", "tint", "mean", "source"];
 
-/// A block as the palette stores it, from what the interface gives: the known fields, `frames` and `frametime` 1 when not given.
+/// Field `key` of a block the interface gives, as the palette stores it: `frames` and `frametime` 1 when not given.
+fn stored_field(given: &Obj, key: &str) -> Option<Value> {
+    given.get(key).cloned().or_else(|| matches!(key, "frames" | "frametime").then_some(Value::Num(1.0)))
+}
+
+/// A block as the palette stores it, from what the interface gives: the known fields ([`stored_field`]).
 pub(super) fn stored_block(given: &Value) -> Result<Value, EditError> {
     let given = given.as_obj().ok_or_else(|| invalid("errors.blocks.invalidBlock"))?;
     let mut block = Obj::new();
     for key in FIELDS {
-        match given.get(key) {
-            Some(value) => block.set(key, value.clone()),
-            None if key == "frames" || key == "frametime" => block.set(key, Value::Num(1.0)),
-            None => {}
+        if let Some(value) = stored_field(given, key) {
+            block.set(key, value);
         }
     }
     let block = Value::object(block);
@@ -97,19 +101,25 @@ impl Editor {
         Ok(Value::array(values))
     }
 
-    /// `replaceBlockPictures([{id, data_url, frames, frametime, order, mean, source}, …])`: the pictures of the blocks with these ids,
-    /// with what goes with them, replaced as one entry (a change of pack); no cell changes. Every id must be in the palette.
+    /// `replaceBlockPictures([{id, data_url, frames, frametime, order, tint, mean, source}, …])`: what a pack decides about the blocks with
+    /// these ids ([`PACK_FIELDS`]) replaced whole, as one entry (a change of pack): a field a record leaves out is one the new pack does
+    /// not give (no animation order, no tint, no source) and goes, `frames` and `frametime` are 1 when not given. The id, the name and
+    /// fields this build does not know stay; no cell changes. Every id must be in the palette.
     pub(crate) fn replace_block_pictures(&mut self, blocks: &Value) -> Result<bool, EditError> {
         let given = given_blocks(blocks)?;
         let before = self.report.path(&["_styk", "blockPalette"]).cloned();
         let mut palette = self.block_palette();
         for block in &given {
+            let block = block.as_obj().ok_or_else(|| invalid("errors.blocks.invalidBlock"))?;
             let id = block.get("id").and_then(Value::as_str).ok_or_else(|| invalid("errors.blocks.invalidBlock"))?;
             let at = palette.iter().position(|entry| entry.get("id").and_then(Value::as_str) == Some(id)).ok_or_else(|| invalid("errors.blocks.blockNotInPalette"))?;
             let mut entry = palette[at].as_obj().cloned().unwrap_or_default();
-            for key in PICTURE_FIELDS {
-                if let Some(value) = block.get(key) {
-                    entry.set(key, value.clone());
+            for key in PACK_FIELDS {
+                match stored_field(block, key) {
+                    Some(value) => entry.set(key, value),
+                    None => {
+                        entry.remove(key);
+                    }
                 }
             }
             let entry = Value::object(entry);

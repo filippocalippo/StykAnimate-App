@@ -146,7 +146,8 @@ a document; `cell` a whole number of scene units from 4 to 128; the origin whole
 every cell corner is exact in single precision. Opening refuses what breaks one, with a message saying which.
 
 **Drawn.** In the stage, playback, onion skins, thumbnails, the camera monitor and every export, a key's world is drawn in
-its carrier's place among the layers: one `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and
+its carrier's place among the layers, in painter order on the processor and on every graphics adapter (a block layer above
+a figure hides it where a block is, and a translucent block shows it): one `K_BLOCKS` record for each chunk that is not empty, naming the world's corner and
 edges and its place in chunks, so chunks meet exactly under any transform (a movieclip around the layer turns and scales
 it, the layer's parallax and the camera move it). The GPU keeps the chunks' cells in an integer texture
 across frames, within a budget of as many chunks as a document may hold, and looks each pixel's cell up, then the
@@ -224,8 +225,8 @@ the game-art service and the build worker load lazily through `block-readers.mjs
 - **The layer's own settings**, in Properties with Break, Select, Pick or Pan: **Block layer** (Cell, Darken, Tint; its
   title action clears the shade), the layer's **Parallax** (the layer's own control), and **Pictures**: how many blocks the
   project holds and where their pictures came from ("18 blocks · 1.21.5", "made by the app", "3 without a picture"), with
-  **Use current pack**, which gives every block of the project the connected game art's picture for its id (and its
-  variant) as one history step (`replaceBlockPictures`). A scrub of a field lands as one `setBlockLayer` when it ends.
+  **Use current pack**, which gives every block of the project the connected game art's look for its id (and its
+  variant): its picture, frames, frame time and order, tint and mean colour, as one history step (`replaceBlockPictures`). A scrub of a field lands as one `setBlockLayer` when it ends.
 - **Time.** With Auto key on, an edit away from a key makes a key at the playhead; off, it edits the world on show for its
   whole hold, with the drawing layer's wording under the inspector ("Blocks · frames 1–20 · editing hold"). Blank keys,
   copies and holds are the timeline's own commands.
@@ -234,8 +235,11 @@ the game-art service and the build worker load lazily through `block-readers.mjs
 - **Touch.** One finger places and drags a line, two fingers pan and zoom; the modifier dock offers Line and **Pick** with
   Place, Pick with Fill and Box, Copy with Select ([TOUCH.md](TOUCH.md)).
 - **A carrier is never a figure.** A click, a box selection in either mode, Select all and a block layer's timeline row
-  never select a carrier (`editor.isBlockCarrier`, the editor's selection leaves them out), no handle is drawn for one, and
-  the figure library never lists one (its figure row's kind is `Blocks`, `styk_edit::figure_row`).
+  never select a carrier (`editor.isBlockCarrier`, the editor's selection leaves them out), no handle is drawn for one,
+  the figure library never lists one (its figure row's kind is `Blocks`, `styk_edit::figure_row`), and the status bar's figure count
+  leaves it out, during a gesture too, when the frame on show is the one the session composed of every layer (`frameRow`'s
+  `carrier`); a stored keyframe never holds one. A layer's members (`figureUids`) still name its carriers: the engine places
+  and draws a key's world through them, and nothing shows that list.
 
 ## Bringing in a build
 
@@ -339,15 +343,15 @@ of 657 frames over 20 ms), drawing 0.75 ms a step.
 **Checks.** `tests/blocks-library.test.mjs` (the registry, the list's order, Show and Search, the layout and the
 arrow keys, the pack order, the connection's words, hand-off and ways forward), `tests/virtual-window.test.mjs`, and
 `npm run test:blocks-library` (`tests/blocks-library.browser.mjs`): a made-up game file connected through the dialog
-after a failure, browsing, Show, Search, a registered kind, 2,000 entries, and Settings' add, reorder, turn step
+after a failure, a change the store reports while the source reads it (read once that read ends, never left stale), browsing, Show, Search, a registered kind, 2,000 entries, and Settings' add, reorder, turn step
 and remove. Nothing of the game is used.
 
 ## Measured against
 
 A scene of 200 box characters of twelve parts: evaluation and geometry within 2 ms a frame, encoding within
 1.5 ms, no allocation in a steady frame, and no worse than the sprites workload without a graphics card. A world
-of a million cells: a paint step within 0.3 ms, a commit within 5 ms with a patch under 2 KB, a 10,000-cell
-fill or its undo within 100 ms, at most 1 ms added to a seek, 8 MB of memory and about a byte a cell on disk.
+of a million cells: a paint step within 0.1 ms through the interface, a commit carried into nineteen later keys within
+5 ms (the first after a document opens within 10 ms) with a patch under 2 KB, a 10,000-cell fill or its undo within 100 ms, at most 1 ms added to a seek, 8 MB of memory and about a byte a cell on disk.
 The `blocks` workload and scenarios of `npm run perf` ([PERFORMANCE.md](PERFORMANCE.md)) measure them.
 
 **Drawing a world, measured** (`blocks-world`: the busy scene before a 2,000 by 256 world of 85 chunks a key, twenty keys,
@@ -359,33 +363,39 @@ software rendering (SwiftShader) on a machine other builds were loading):
 | Play: frames delivered | 99.8% | 100% |
 | Pan over the whole world zoomed out (every chunk on show, mean colours): frame as seen | 7.6 ms | 7.2 ms, picture 21 ms |
 | Paint a stroke, a step a frame from the session's draft: frame as seen | 7.3 ms | 7.9 ms |
-| A paint step through the interface (median, slowest) | 0.54, 1.9 ms | 0.48, 1.9 ms |
+| A paint step through the interface (median, slowest; before steps crossed alone, below) | 0.54, 1.9 ms | 0.48, 1.9 ms |
 | Publications while the stroke is drawn | 0 | 0 |
-| The commit, carried into nineteen later keys | 10 ms | 10 ms |
+| The commit, carried into nineteen later keys (before it was made lighter, below) | 10 ms | 10 ms |
 | Open the workload's JSON (15.7 MB, every key's chunks written out), save as `.styk` | 1.0 s, 0.24 s | 1.0 s, 0.64 s |
 
 **With the tools** (`blocks.place`: a mouse stroke through the Place tool in Draw; `blocks.palette`: the palette holding 1,300
-made-up blocks, typed into, changed in category and wheel-scrolled; `npm run perf -- run --workload blocks-world`, 2026-11-15,
-three passes, RTX 4070 SUPER, the machine 79% busy with other work, beside `blocks.paint`, the editor's calls alone, in the same run):
+made-up blocks, typed into, changed in category and wheel-scrolled; `npm run perf -- run --workload blocks-world --scenario blocks`,
+2026-11-15, two timed passes, RTX 4070 SUPER, beside `blocks.paint`, the editor's calls alone, in the same run; the machine under 20%
+busy, a run of the commit before the change and one after it, back to back):
 
 | | Place tool | Editor's calls |
 | --- | ---: | ---: |
 | Frame as seen during the stroke | 7.0 ms | 6.9 ms |
-| Input to frame, 95th percentile | 10.0 ms | — |
-| A paint step (median, slowest) | 0.47, 1.36 ms | 0.44, 0.89 ms |
-| Paint steps sent in 1.5 s | 159 (one a frame) | one a frame |
+| Input to frame, 95th percentile | 8.4 ms | — |
+| Interface thread a frame, 95th percentile | 1.8 ms (2.8 before) | 2.1 ms (3.0 before) |
+| A paint step (median, slowest) | 0.053, 0.125 ms (0.367, 0.83 before) | 0.055, 0.66 ms (0.367, 1.05 before) |
+| Paint steps sent in 1.5 s | 141 (one a frame) | one a frame |
 | Publications while the stroke is drawn | 0 | 0 |
-| The commit, carried into nineteen later keys | 4.1 ms | 4.9 ms |
+| The commit, carried into nineteen later keys | 2.7 and 2.8 ms (3.2 and 3.7 before) | 3.3 and 6.7 ms (3.6 and 9.0 before) |
 
 The palette: frames as seen 6.9 ms, input to frame 16.1 ms at the 95th percentile, a keystroke's filtering at most 0.8 ms, a
 draw of the grid's visible rows at most 5.5 ms, and no node inserted while typing, scrolling or changing category (the app's
 tooltip, which writes its label as it shows, apart).
 
 A paint step is drawn in the next frame on both: the frame stays within one display period and nothing is published
-until the commit. The step as the interface makes it is 0.5 ms, above the 0.3 ms planned for the session's step alone (which
-[engine/blocks.md](engine/blocks.md#editing) measures inside the session); the commit, which carries the stroke into every later
-key, takes about twice the 5 ms planned. Without a graphics card a frame covered in blocks costs what one picture covering it
-costs (0.98 to 1.17 times, [engine/rendering.md](engine/rendering.md#blocks)): the planned 1, 5 and 25 ms for 1,000, 20,000 and
+until the commit. A step crosses into the engine as its arguments alone and answers its result alone (0.05 ms through the
+interface; it was 0.37 to 0.47 ms while it crossed as an ordinary call, which reads the whole view and answers the session's
+state); the commit, which carries the stroke into every later key, is within the 5 ms planned, but for the first commit after a
+document opens (up to 7 ms here; 9 ms before), which does work once: its profile was too coarse to say exactly where, and the
+session's first reading of the later keys' worlds is part of it. The targets
+above are restated from these numbers: the 0.3 ms planned for a step was the session's own step, which is now the step through the
+interface with room to spare ([engine/blocks.md](engine/blocks.md#editing) measures inside the session). Without a graphics card a frame covered in blocks costs what one picture covering it
+costs (0.8 to 1.5 times in a release build on a quiet machine, [engine/rendering.md](engine/rendering.md#blocks)): the planned 1, 5 and 25 ms for 1,000, 20,000 and
 200,000 visible cells on the processor cannot be held, because they are below what any picture over those pixels costs there;
 what holds is "no more than a picture over the same pixels", and on the stage's processor path (a third of the pixels) a pan
 over the whole world showed its picture within 21 ms.

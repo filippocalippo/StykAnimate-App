@@ -132,6 +132,9 @@ export class BlocksLibrarySource {
       }
       this.rebuild();
       if (first) this.timings.firstPaint = Math.round(performance.now() - started);
+      // A change the store reported while this read was under way (a worker that writes a pack announces it before the connection
+      // ends) is read now: this read may have seen the store before it, and the change's own call found a read running.
+      if (this.stale && this.active && !this.failure) void this.load();
     })();
     return this.loading;
   }

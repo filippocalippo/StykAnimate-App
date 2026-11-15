@@ -472,19 +472,21 @@ A fragment reads the table, the cell, the block's three rows, the picture table 
 texel: about seven texture reads and a few multiplies; a cell in its mean colour skips the last two. Culled prepared
 frames leave out a chunk outside the artboard by its quad (`cull.rs`). Measured (`cargo test --release -p styk-raster
 --test blocks -- timing --nocapture`, a frame of 1,920 by 1,080 pixels all covered, RTX 4070 SUPER through Vulkan for the
-card, 2026-11-14, the machine 90 to 100% busy with other work, so read the ratios):
+card, 2026-11-15, two runs, the machine 13 to 28% busy; on 2026-11-14, 90 to 100% busy, the processor's rows took 92 to 120 ms
+whole and 30 to 36 ms on four threads):
 
 | Visible cells (pixels a cell) | Processor, whole frame | Processor, bands on 4 threads | Graphics card |
 | --- | ---: | ---: | ---: |
-| 1,008 (45) | 104.1 ms | 34.1 ms | 0.29 ms |
-| 20,034 (10) | 112.6 ms | 35.1 ms | 0.35 ms |
-| 200,256 (3.2) | 119.5 ms | 36.4 ms | 0.28 ms |
-| nothing (the frame alone) | 3.6 ms | 4.0 ms | 0.23 ms |
-| one picture over the frame | 91.8 ms | 30.0 ms | 0.30 ms |
+| 1,008 (45) | 55 to 59 ms | 17 to 18 ms | 0.25 to 0.26 ms |
+| 20,034 (10) | 83 to 91 ms | 27 ms | 0.27 to 0.28 ms |
+| 200,256 (3.2) | 85 to 94 ms | 26 to 28 ms | 0.25 to 0.27 ms |
+| nothing (the frame alone) | 2.4 to 3.3 ms | 1.9 to 2.8 ms | 0.27 to 0.46 ms |
+| one picture over the frame | 64 to 74 ms | 20 to 24 ms | 0.23 to 0.33 ms |
 
-On the card a frame of blocks costs a tenth of a millisecond over the empty frame, within the targets the feature was
-planned with (negligible, 0.5 and 1 ms). On the processor it costs what any primitive covering the frame costs there (1.1
-to 1.3 times one picture over it: the cost is the pixels and their four samples, not the cells), above those targets
+On the card a frame of blocks costs what the empty frame costs, within the targets the feature was planned with
+(negligible, 0.5 and 1 ms). On the processor it costs what any primitive covering the frame costs there (0.8 to 1.5 times one
+picture over it: large cells reuse a run's colour over three pixels a texel and cost less than a picture, small ones cost a
+cell, palette and texel lookup a pixel; the floor is the pixels and their four samples), above those targets
 (about 1 and 5 ms, and at most 25 ms on four workers, at 1,920 by 1,080); the processor stage draws the canvas's device
 pixels, about a third of these at 1,160 by 540. In the test profile (`opt-level` 1) the same rows took 160 to 190 ms
 whole. What is the blocks' own on top of that floor is a cell, palette and texel lookup a pixel; reusing a run's colour
@@ -501,7 +503,17 @@ blocks and empty cells, upright and in a turned and squeezed movieclip, in 216 v
 turned, mirrored, at fractional offsets, smooth and crisp, on the CPU and every adapter: every pixel inside a cell is the
 texel under its centre or its mean, empty cells are empty, the solid cross along the seams has no gap and no line of
 another colour, CPU and GPU by D13; the mean colours below two pixels a cell and texels above; an onion skin, a
-translucent group and a raster layer), `tests/blocks.rs` (bands, pictures not held, timing) and `tests/cull.rs`.
+translucent group and a raster layer; and painter order: two block layers with a figure between them and one above, a box
+of faces under the upper layer, a block whose transparent texels show the figure behind it and a group at half opacity
+holding a figure under its blocks, checked at points and against the CPU at five views, smooth and crisp, on every
+adapter), `tests/blocks.rs` (bands, pictures not held, timing) and `tests/cull.rs`. In the app,
+`tests/blocks-stage.browser.mjs` swaps a block layer and a figure layer and back in the real stage, on the graphics
+device and on the processor, and reads the pixels.
+
+A chunk's records are ordinary records of the frame pass (one instanced draw, or a run of their own on a software
+rasterizer), so they draw where the list puts them: nothing in either renderer moves them. (A fault reported as "blocks
+always draw behind figures on a graphics card" was the interface's pose handles, which its overlay draws above the stage
+for every figure, whatever covers it: the stage itself drew the block layer in front.)
 
 ## Text
 

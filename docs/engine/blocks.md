@@ -189,8 +189,11 @@ A carrier is drawn as its world's chunks ([Drawn](#drawn)); what is under a poin
   given) with its first key showing an empty world.
 - `setBlockLayer(id, {cell, origin, darken, tint})`: a `layers` entry; no world changes (a cell is an index into the grid).
 - `addBlockDefinitions([block, …])` answers each block's cell value; a block the palette has keeps its place and picture.
-  `replaceBlockPictures([{id, data_url, frames, frametime, order, mean, source}, …])` changes pack by id. Both are a `block-palette`
-  entry holding the palette before and after (weighed by the blocks that differ).
+  `replaceBlockPictures([{id, data_url, frames, frametime, order, tint, mean, source}, …])` changes pack by id: what a pack decides
+  about a block (its picture, frames, frame time and order, tint and mean colour, and where the picture came from) is replaced whole,
+  so a field a record leaves out goes (a still picture loses the old order, an untinted one the old tint; `frames` and `frametime` are 1
+  when not given), and the id, the name and fields this build does not know stay. Both are a `block-palette` entry holding the
+  palette before and after (weighed by the blocks that differ).
 - Keys are the timeline's own commands. On a block layer `sheetInsertKey` makes a blank key (an empty world) or a copy, and
   `sheetDuplicateFrameAfter` the next frame as a copy (`Editor::content_key`, `next_content`, shared with drawing layers); a copy
   inside `sheetMoveFrames`, the timeline's paste (whose clipboard carries the worlds of its carriers) and the drawing key all fork the
@@ -249,7 +252,12 @@ when not given.
   (`&[(&str, &World)]`) takes them: the stage that shows the session's frame (`Stage::edit_session`) keeps them and lends them
   to each draw. A frame whose only change is the draft is the frame and scene held before, with the new draft: nothing is
   converted or built again.
-- **What the interface is told.** Every answer with a patch carries `blockGesture`: `null` between gestures, else
+- **A step crosses as its arguments alone.** `updateBlockPaint` and `updateBlockMove` change the draft and nothing else, so the
+  owner sends them through `EditSession.gesture_step(method, args)` (`Session::gesture_step`), not as calls: no view is read (the
+  gesture holds its layer and tick), no snapshot is taken (a step is atomic: one the grid refuses leaves the gesture as it was),
+  nothing is published, and the answer is the step's result alone (`{status, result}`, or the refusal's key). As a call, a step
+  read the whole view and answered the session's state, which the interface then adopted: the step was a few percent of it.
+- **What the interface is told.** Every answer to a call carries `blockGesture`: `null` between gestures, else
   `{kind: 'paint' | 'move', layer, tick, world, tool, rect}` (`world` the world its draft is drawn over, `rect` a box's or a
   move's rectangle where it lands).
 - **Ends.** Undo and redo drop an open gesture first (its draft was made over the world the entry changes); a gesture begun
@@ -278,7 +286,8 @@ Every edit, a gesture's or a single call's, lands one way (`Editor::land`):
 - **One entry.** The palette's new blocks (`block-palette`), the new key (`layer-sheet`, with its world) and the worlds
   (`block-worlds`) are one batch; an edit that needs neither is the `block-worlds` entry alone. Before it writes, the
   document's distinct chunks are counted: an edit that would take it past 4,096 is refused (`tooManyBlockChunks`), so no
-  edit makes a file that would not open.
+  edit makes a file that would not open. They are counted by array only when its worlds list more chunks than that (keys
+  share most of theirs, so a document of twenty keys of 85 chunks lists 1,700 and is never counted).
 
 ### The single calls
 
@@ -321,7 +330,8 @@ the edit made is one array however many worlds take it (a commit carried into tw
 them, and a file writes it once), a chunk the edit emptied goes, and `at` is kept when no chunk came or went. Undo and redo
 put the records back as they were. The entry weighs the arrays of the chunks that differ between before and after, each once
 across the entry at its size in memory (16 KiB for the store's 4,096 single-precision numbers), the `at` arrays and the ids;
-an unchanged chunk is the document's and costs the entry nothing. It counts in the history's shared budget (48 MiB by
+an unchanged chunk is the document's and costs the entry nothing. A world's arrays before and after are compared place by place
+(an edit keeps every array it did not touch where it was), and only those that differ are looked for in the other list. It counts in the history's shared budget (48 MiB by
 default), and the oldest entries go when it is spent (`tests/blocks_edit.rs`). In the read view a world is a lazy record
 named by its id: a patch names a changed world's record whole (`styk_edit::patch` stops there rather than naming each changed
 chunk inside it) and the lazy table turns that into the world's name (`lz`), so the view never holds cells and nothing
@@ -342,13 +352,22 @@ changes nothing; a refused gesture update leaves the gesture as it was.
 
 `cargo test -p styk-edit --test suite -- blocks_edit::measured --nocapture` prints, and asserts nothing about speed, editing the
 million-cell world above over twenty keys through `Session::call` (the view read, the command and the answer, as the
-interface's thread pays for them past the module's boundary). On the development machine (2026-11-14, the workspace's test
-build with optimization, other jobs running; the range of two runs): a paint step 0.07 to 0.08 ms (median of 200, slowest
-0.23 to 0.29 ms), its commit, carried into nineteen keys, 1.3 to 1.4 ms with a patch of 952 bytes; a 10,000-cell fill 4.4 to
-5.2 ms, its undo 0.8 ms and redo 1.2 to 1.3 ms; a million cells brought in (2,098,184 bytes packed) 29 to 34 ms, its undo 0.5 to
-0.6 ms. Against [BLOCKS.md](../BLOCKS.md): a paint step within 0.3 ms, a
-commit within 5 ms with a patch under 2 KB, a fill or its undo within 100 ms. The engine's publication of the change and the
-stage's draw of it are not in these numbers.
+interface's thread pays for them past the module's boundary) and its steps through `Session::gesture_step`, as the interface
+sends them. On the development machine (2026-11-15, the workspace's test build with optimization; the range of two runs): a paint
+step 0.003 ms (median of 200, slowest 0.03 to 0.07 ms; 0.07 to 0.08 ms as a call), its commit, carried into nineteen keys, 0.97 to
+1.00 ms with a patch of 952 bytes (1.3 to 1.4 ms before the weighing and the count of distinct chunks were made cheap); a
+10,000-cell fill 2.3 to 2.8 ms, its undo 0.5 to 0.7 ms and redo 0.8 to 0.9 ms; a million cells brought in (2,098,184 bytes
+packed) 15.5 to 18.0 ms, its undo 0.3 to 0.6 ms. Against [BLOCKS.md](../BLOCKS.md): a paint step within 0.1 ms through
+the interface, a commit within 5 ms with a patch under 2 KB, a fill or its undo within 100 ms. The engine's publication of the
+change and the stage's draw of it are not in these numbers; through the interface in the app (BLOCKS.md "Measured against") a
+step is 0.05 ms and a commit 2.7 to 3.3 ms.
+
+Where the time went before (a CPU profile of the app's own owner in Node, engine built with names: `node
+scripts/engine-build.mjs --names`): a step as a call was 0.17 to 0.20 ms, of which the step itself (`update_block_paint`) was
+under 0.01 ms and the rest the call's machinery (building, sending and reading the view, the publication's dispatch, the
+answer's state, the interface adopting it). The commit's 3.4 to 4.4 ms went mostly to weighing the history entry (two hash sets
+of chunk addresses for each of twenty worlds) and to counting the document's distinct chunks through a hash set, both now
+replaced by the comparisons above; what is left is the carry into each later key and writing its record.
 
 ## Drawn
 
@@ -398,6 +417,20 @@ world it names:
   view keeps every record: a world holds at most 1,024 chunks, a record outside the view costs the GPU one quad's vertices
   and nothing else (no fragment, and `BlockStore::prepare` uploads only the chunks a frame draws), and the CPU's coverage
   loop clips it at once.
+
+### Measured
+
+- **The engine benchmark `blocks`.** `npm run perf -- engine --workload blocks-world --benchmark blocks` (the engine alone in Node on
+  one thread, five rounds after a warm-up; 2026-11-15, the machine's reference work 2.34 ms a round): a frame at a key of the ground
+  layer 0.61 ms (±0.005; its list holds 6 chunk records, the chunks on the artboard), a frame inside the hold 0.59 ms, `blockAt`
+  0.067 ms, `blockChanges` at the key 0.32 ms (58 cells changed, the chunks the keys share skipped unread); 1.4 MB of engine memory
+  at the peak of a round.
+- **The processor's path, release build.** `cargo test --release -p styk-raster --test blocks -- timing --nocapture` (a frame of
+  1,920 by 1,080 pixels all covered; 2026-11-15, two runs, the machine 13 to 28% busy): 1,008 visible cells (45 pixels a cell)
+  55 to 59 ms whole and 17 to 18 ms in bands on four threads, 20,034 cells 83 to 91 and 27 ms, 200,256 cells 85 to 94 and 26 to
+  28 ms, the frame alone 2.4 to 3.3 and 1.9 to 2.8 ms, one picture over the frame 64 to 74 and 20 to 24 ms; the graphics card
+  0.25 to 0.46 ms for each. A frame of blocks costs the processor 0.8 to 1.5 times one picture over the same pixels
+  ([rendering.md](rendering.md#blocks) has the table and why).
 
 ### What the session draws instead (`Overrides::block_worlds`)
 

@@ -26,9 +26,13 @@ const ROW = {
 };
 const IDENTITY = {keyframes: row => row.id, figure_types: row => row.id};
 
-/** The row of a keyframe: its identity, background, colour override and length, and how many figures it holds (styk_edit::frame_row). */
-export function frameRow(frame) {
-  return {id: frame?._styk?.frameId ?? null, background: frame?.background_id ?? null, color: frame?._stykBackgroundColor ?? null, duration: frame?.duration_raw ?? null, figures: frame?.objects?.length ?? 0};
+/** The row of a keyframe: its identity, background, colour override and length, and how many figures it holds (styk_edit::frame_row).
+ * `{carrier}`: `carrier(object)`, when given, names the objects a person does not count as figures: a frame the session composed of every layer holds
+ * the carriers of block layers' keys, which a stored keyframe never does. */
+export function frameRow(frame, {carrier = null} = {}) {
+  const objects = frame?.objects ?? [];
+  return {id: frame?._styk?.frameId ?? null, background: frame?.background_id ?? null, color: frame?._stykBackgroundColor ?? null, duration: frame?.duration_raw ?? null,
+    figures: carrier ? objects.reduce((count, object) => count + (carrier(object) ? 0 : 1), 0) : objects.length};
 }
 
 /** What the interface shows of the stored frame at `index` of `frames` (its background, colour override, length and figure count), read without fetching the record. */

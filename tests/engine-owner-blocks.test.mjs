@@ -95,6 +95,23 @@ test('blocks join the palette by id and change pack by id, each one entry', () =
   assert.throws(() => editor.addBlockDefinitions([{id: 'test:bad', name: 'Bad', data_url: 'data:image/gif;base64,R0', mean: [0, 0, 0, 0]}]), refusedWith('errors.blocks.invalidBlock'));
 });
 
+test('the figure count leaves out block layers\' carriers, at rest and while a gesture composes the frame on show', () => {
+  const {editor} = ownedEditorSync(options, fixture, {recorded: false});
+  const before = editor.frameSummary.figures;
+  const layer = editor.createBlockLayer('Ground');
+  assert.equal(editor.frameSummary.figures, before, 'a new block layer adds no figure');
+  const carrier = editor.getLayerFigureUids(layer.id)[0];
+  assert.ok(editor.isBlockCarrier(carrier) && editor.selectionFrame.objects.some(object => object.unique_id === carrier), 'the frame on show holds the carrier');
+  const figure = editor.selectionFrame.objects.find(object => !editor.isBlockCarrier(object.unique_id)).unique_id;
+  editor.select(figure, -1);
+  editor.beginTranslationDrag();
+  editor.moveSelection(9, 0, {fromStart: true});
+  assert.ok(editor._authoredPoseEdit, 'the drag composes the frame on show');
+  assert.equal(editor.frameSummary.figures, editor._authoredPoseEdit.frame.objects.filter(object => !editor.isBlockCarrier(object.unique_id)).length);
+  assert.ok(editor._authoredPoseEdit.frame.objects.some(object => object.unique_id === carrier), 'the composed frame holds the carrier');
+  editor.cancelDrag();
+});
+
 test('a block layer refuses figures and, for now, effects on its blocks', () => {
   const {editor} = ownedEditorSync(options, fixture, {recorded: false});
   const layer = editor.createBlockLayer('Ground');
