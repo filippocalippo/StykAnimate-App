@@ -368,6 +368,39 @@ fn blocks_join_the_palette_by_id_and_change_pack_by_id() {
     let after = editor.report().clone();
     editor.undo_redo(&after);
     assert!(editor.refused("replaceBlockPictures", r#"[[{"id":"test:nothing","data_url":"x"}]]"#).contains("blockNotInPalette"));
+}
+
+/// A change of pack replaces everything a pack decides about a block's look (its picture, frames, frame time and order, tint and
+/// mean colour) and where the picture came from, as one entry: what the new pack does not give (no animation, no tint) goes, and the
+/// block's id, name, place and fields this build does not know stay. No cell changes.
+#[test]
+fn a_change_of_pack_replaces_a_blocks_whole_look_and_nothing_else() {
+    let mut editor = Editor::new();
+    let worlds = editor.report().path(&["_styk", "blockWorlds"]).map(text);
+    // The water: animated in the old pack (four frames in an order), tinted blue; still in the new one and tinted green. The grass:
+    // tinted by the new pack where the old one gave `null`. The stone: tinted by neither.
+    let water = format!(r##"{{"id":"test:water","data_url":"{STONE_PNG}","frames":1,"frametime":1,"tint":"#22aa44","mean":[30,150,60,200],"source":{{"pack":"other","key":"water","sha256":"11"}}}}"##);
+    let grass = format!(r##"{{"id":"test:grass","data_url":"{WATER_PNG}","frames":4,"frametime":5,"order":[3,2,1,0],"tint":"#55cc55","mean":[80,200,80,255]}}"##);
+    let stone = format!(r#"{{"id":"test:stone","name":"Not a pack's to change","data_url":"{WATER_PNG}","frames":4,"mean":[9,9,9,255]}}"#);
+    editor.ok("replaceBlockPictures", &format!("[[{water},{grass},{stone}]]"));
+    let palette = editor.report().path(&["_styk", "blockPalette"]).cloned().unwrap();
+    assert_eq!(
+        text(&palette.item(1).unwrap()),
+        format!(r##"{{"id":"test:water","name":"Water","data_url":"{STONE_PNG}","frames":1,"frametime":1,"tint":"#22aa44","mean":[30,150,60,200],"source":{{"pack":"other","key":"water","sha256":"11"}},"futureField":true}}"##),
+        "the new pack's tint, a still picture without the old order, the new source; the name and an unknown field stay"
+    );
+    assert_eq!(text(&palette.item(2).unwrap()), format!(r##"{{"id":"test:grass","name":"Grass","data_url":"{WATER_PNG}","frames":4,"frametime":5,"tint":"#55cc55","mean":[80,200,80,255],"order":[3,2,1,0]}}"##));
+    assert_eq!(text(&palette.item(0).unwrap()), format!(r#"{{"id":"test:stone","name":"Stone","data_url":"{WATER_PNG}","frames":4,"frametime":1,"mean":[9,9,9,255]}}"#), "a name given is not the pack's");
+    assert_eq!(editor.report().path(&["_styk", "blockWorlds"]).map(text), worlds, "no cell changes");
+    let after = editor.report().clone();
+    let undone = editor.undo_redo(&after);
+    assert_eq!(undone.path(&["_styk", "blockPalette"]).unwrap().item(1).unwrap().get("tint").and_then(Value::as_str), Some("#3366cc"), "one entry: undo gives the old look back");
+    // A pack that does not tint the water takes the tint away.
+    editor.ok("replaceBlockPictures", &format!(r#"[[{{"id":"test:water","data_url":"{STONE_PNG}","mean":[30,150,60,200]}}]]"#));
+    let water = editor.report().path(&["_styk", "blockPalette"]).unwrap().item(1).unwrap();
+    assert_eq!(text(&water), format!(r#"{{"id":"test:water","name":"Water","data_url":"{STONE_PNG}","frames":1,"frametime":1,"mean":[30,150,60,200],"futureField":true}}"#));
+    // A record without a picture or a mean colour is no pack's look.
+    assert!(editor.refused("replaceBlockPictures", r##"[[{"id":"test:water","tint":"#123456"}]]"##).contains("invalidBlock"));
     assert!(editor.refused("addBlockDefinitions", r#"[[{"id":"test:bad","name":"Bad","data_url":"data:image/gif;base64,R0","mean":[0,0,0,0]}]]"#).contains("invalidBlock"));
     assert!(editor.refused("addBlockDefinitions", "[[]]").contains("invalidBlock"));
 }

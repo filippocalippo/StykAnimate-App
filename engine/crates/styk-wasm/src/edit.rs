@@ -255,6 +255,14 @@ impl EditSession {
         self.measured(method, |session| session.call(method, args, view))
     }
 
+    /// A step of the gesture of blocks in progress (`updateBlockPaint`, `updateBlockMove`), its arguments as a JSON array: the session's
+    /// draft changes and nothing else, so it reads no view, publishes nothing and answers its result alone
+    /// (`styk_edit::session::Session::gesture_step`). Its working memory is reserved as for a call of the same name.
+    pub fn gesture_step(&mut self, method: &str, args: &str) -> String {
+        let Ok(_working) = styk_alloc::reserve(self.reservation(method, CALL_WORKING_BYTES)) else { return out_of_memory_answer() };
+        self.session.as_mut().expect("a session is open until it is dropped").gesture_step(method, args)
+    }
+
     /// [`EditSession::call`] with byte payloads beside the arguments: `bytes` holds them one after another, `lengths` how long each is,
     /// and each `{"@bytes": i}` among the arguments is payload `i` (`Session::call_with_bytes`). A picture the interface holds as bytes
     /// crosses so, copied once into the module and kept by the document as it arrived, never as base64 text.

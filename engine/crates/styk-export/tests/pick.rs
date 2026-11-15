@@ -69,7 +69,7 @@ fn hidden_and_locked_figures_are_passed_over() {
     assert_eq!(pick(&engine, point, &[], &others), None);
     // The one that was picked is passed over, and what lies under it (if anything) is picked instead.
     let under = pick(&engine, point, &[top.uid], &[]);
-    assert_ne!(under.map(|hit| hit.uid), Some(top.uid));
+    assert_ne!(under.as_ref().map(|hit| hit.uid), Some(top.uid));
     assert_eq!(pick(&engine, point, &[], &[top.uid]).map(|hit| hit.uid), under.map(|hit| hit.uid));
     let _ = uid;
 }

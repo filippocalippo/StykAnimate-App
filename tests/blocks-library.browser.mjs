@@ -21,7 +21,7 @@ const backend = process.env.STYK_URL ? null : await backendService.startDesktopH
 const origin = process.env.STYK_URL ?? backend.origin;
 let browser;
 const checks = [];
-const check = (name, value) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
+const check = (name, value, seen = '') => { assert.ok(value, `${name} ${seen}`); checks.push(name); console.log('PASS', name); };
 try {
   browser = await chromium.launch({channel: 'chrome', headless: true});
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
@@ -31,6 +31,9 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#library-tab').click();
   const library = page.locator('#user-library');
+  /** Until the Blocks source has read the store as it is now: no read under way and no change reported since the last (a card on show
+   * is not that: the source shows a read while the store reports the change that makes the next one). */
+  const settled = () => page.waitForFunction(() => { const blocks = styk.library.blocks; return Boolean(blocks.status) && !blocks.loading && !blocks.stale; });
 
   // ---- Nothing connected ----
   await page.getByRole('button', {name: 'Blocks', exact: true}).click();
@@ -82,9 +85,23 @@ try {
   chooser = page.waitForEvent('filechooser');
   await connect.click();
   await (await chooser).setFiles({name: 'test-1.jar', mimeType: 'application/java-archive', buffer: Buffer.from(javaGame())});
-  await dialog.waitFor({state: 'detached'});
+  // The dialog closes when the connection ends: on a machine busy with other work that took longer than Playwright's 30 s.
+  await dialog.waitFor({state: 'detached', timeout: 120000});
   await page.locator('.blocks-card').first().waitFor();
+  await settled();
   check('connected: the dialog closes and the message slot says so', await page.locator('#toast').getByText('test-1 is connected').waitFor({timeout: 5000}).then(() => true, () => false));
+
+  // A change another tab reports while the source reads the store (as a worker that writes a pack reports it before the connection
+  // ends) is read too: the source does not stay on the read that began before it.
+  const reads = await page.evaluate(async () => {
+    const blocks = styk.library.blocks, before = blocks.timings.load;
+    const reading = blocks.load({force: true});
+    new BroadcastChannel('stykanimate-game-art').postMessage({type: 'changed'});
+    await reading;
+    return {before, during: Boolean(blocks.loading) || blocks.stale};
+  });
+  await settled();
+  check('a change reported while the Blocks source reads the store is read too, not left stale', await page.evaluate(() => !styk.library.blocks.stale), JSON.stringify(reads));
 
   // ---- Browsing ----
   const expected = await page.evaluate(async () => {
@@ -99,8 +116,9 @@ try {
   // The cards drawn now: only the rows in sight (and a margin) exist, the rest of the pool waits out of sight.
   const drawn = () => page.evaluate(() => [...document.querySelectorAll('.blocks-card')].filter(card => card.style.display !== 'none').map(card => card.dataset.blocksKey));
   check('the not-official line ends the list', await library.locator('.blocks-view > .blocks-notice').isVisible());
+  const listed = {count: await count(), drawn: (await drawn()).length, origin: await library.locator('.blocks-origin').textContent(), expected};
   check('every block, item and interface picture is listed, with the count and the pack in use',
-    await count() === `${expected.listed} items` && (await drawn()).length > 0 && await library.locator('.blocks-origin').textContent() === 'test-1');
+    listed.count === `${expected.listed} items` && listed.drawn > 0 && listed.origin === 'test-1', JSON.stringify(listed));
   check('the cards are one listbox with one tab stop', await page.locator('.blocks-grid[role="listbox"][tabindex="0"]').count() === 1
     && await page.locator('.blocks-card[tabindex="0"]').count() === 0);
   check('each card draws its picture from its pack\'s atlas, never smoothed', await page.evaluate(() => {
@@ -231,6 +249,7 @@ try {
   await page.locator('#library-tab').click();
   await page.getByRole('button', {name: 'Blocks', exact: true}).click();
   await page.locator('.blocks-card:visible').first().waitFor();
+  await settled();
   check('after a reload the art is still connected, and no loading card is left among the cards',
     await count() === `${expected.listed} items` && await page.locator('.blocks-rows .is-skeleton').count() === 0);
 

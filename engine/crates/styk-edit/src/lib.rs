@@ -139,6 +139,8 @@ pub fn figure_row(figure: &Value) -> Value {
 
 /// What the interface's read view knows of a keyframe without holding it (src/lazy-table.mjs `frameRow`): its `id` (`_styk.frameId`), `background` (`background_id`),
 /// colour override (`_stykBackgroundColor`), `duration` (`duration_raw`) and how many `figures` it holds. A field the keyframe lacks is `null`.
+/// A stored keyframe never holds the carrier of a block layer's key (carriers live in `_styk.frameSources`), so every object counts; the
+/// interface counts a frame the session composed of every layer without its carriers (`frameRow`'s `carrier`).
 pub fn frame_row(frame: &Value) -> Value {
     let mut row = Obj::new();
     row.set("id", frame.path(&["_styk", "frameId"]).cloned().unwrap_or(Value::Null));

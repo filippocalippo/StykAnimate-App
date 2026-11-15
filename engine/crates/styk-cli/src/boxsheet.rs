@@ -16,6 +16,12 @@
 //!   --turn PART=D       a part's turn (by its id in the model), repeatable
 //!   --tilt PART=D       a part's tilt, repeatable
 //!   --swing PART=D      a part's swing from its rest direction, degrees (its children swing with it), repeatable
+//!   --offset PART=X,Y   a part moved from where it hangs, X to the viewer's right and Y up in texels of the model as the figure
+//!                       stands upright and unmirrored (it rolls with the figure; what hangs from the part moves with it), repeatable
+//!   --tween-offset PART=X,Y
+//!                       with --tween: PART's offset at the tween's second key, in place of its --offset (an arm stretching out),
+//!                       repeatable
+//!   --tween-back        with --tween: a third key as the first, the N frames spread over the way there and back (out and back)
 //!   --walk N            N frames of a walk instead of the views: each --swing is an amplitude, one cycle over the N frames
 //!   --columns N         cells a row (default 8)
 //!   --zoom Z            pixels a texel (default 4)
@@ -40,6 +46,9 @@ struct Options {
     turns: Vec<(String, f64)>,
     tilts: Vec<(String, f64)>,
     swings: Vec<(String, f64)>,
+    offsets: Vec<(String, [f64; 2])>,
+    tween_offsets: Vec<(String, [f64; 2])>,
+    tween_back: bool,
     walk: Option<usize>,
     columns: usize,
     zoom: f64,
@@ -54,12 +63,18 @@ struct Options {
 }
 
 fn options(rest: &[String]) -> Result<Options, String> {
-    let mut options = Options { steps: None, facings: Vec::new(), rolls: Vec::new(), tween: None, turns: Vec::new(), tilts: Vec::new(), swings: Vec::new(), walk: None, columns: 8, zoom: 4.0, cell: None, document: None, hold: None, hold_facing: 0.0, hold_swing: 0.0, hold_unit: 1.0, held_by_stick: false };
+    let mut options = Options { steps: None, facings: Vec::new(), rolls: Vec::new(), tween: None, turns: Vec::new(), tilts: Vec::new(), swings: Vec::new(), offsets: Vec::new(), tween_offsets: Vec::new(), tween_back: false, walk: None, columns: 8, zoom: 4.0, cell: None, document: None, hold: None, hold_facing: 0.0, hold_swing: 0.0, hold_unit: 1.0, held_by_stick: false };
     let mut args = rest.iter();
     let number = |value: Option<&String>, name: &str| -> Result<f64, String> { value.and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).ok_or(format!("{name} needs a number")) };
     let pair = |value: Option<&String>, name: &str| -> Result<(String, f64), String> {
         let (part, degrees) = value.and_then(|v| v.split_once('=')).ok_or(format!("{name} needs PART=DEGREES"))?;
         Ok((part.to_string(), degrees.parse::<f64>().map_err(|_| format!("{name} {part}: not a number"))?))
+    };
+    let point = |value: Option<&String>, name: &str| -> Result<(String, [f64; 2]), String> {
+        let (part, xy) = value.and_then(|v| v.split_once('=')).ok_or(format!("{name} needs PART=X,Y"))?;
+        let (x, y) = xy.split_once(',').ok_or(format!("{name} {part}: needs X,Y"))?;
+        let number = |text: &str| text.trim().parse::<f64>().ok().filter(|n| n.is_finite() && n.abs() <= boxes::MAX_OFFSET).ok_or(format!("{name} {part}: not a number within {} texels", boxes::MAX_OFFSET));
+        Ok((part.to_string(), [number(x)?, number(y)?]))
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -70,6 +85,9 @@ fn options(rest: &[String]) -> Result<Options, String> {
             "--turn" => options.turns.push(pair(args.next(), "--turn")?),
             "--tilt" => options.tilts.push(pair(args.next(), "--tilt")?),
             "--swing" => options.swings.push(pair(args.next(), "--swing")?),
+            "--offset" => options.offsets.push(point(args.next(), "--offset")?),
+            "--tween-offset" => options.tween_offsets.push(point(args.next(), "--tween-offset")?),
+            "--tween-back" => options.tween_back = true,
             "--walk" => options.walk = Some(number(args.next(), "--walk")?.max(1.0) as usize),
             "--columns" => options.columns = number(args.next(), "--columns")?.max(1.0) as usize,
             "--zoom" => options.zoom = number(args.next(), "--zoom")?,
@@ -95,12 +113,15 @@ fn options(rest: &[String]) -> Result<Options, String> {
     if options.walk.is_some() && options.tween.is_some() {
         return Err("--walk and --tween are one or the other".into());
     }
+    if options.tween.is_none() && (options.tween_back || !options.tween_offsets.is_empty()) {
+        return Err("--tween-offset and --tween-back need --tween".into());
+    }
     Ok(options)
 }
 
 pub fn run(args: &[String]) -> i32 {
     let [model_path, texture_path, out, rest @ ..] = args else {
-        eprintln!("usage: styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--roll D] [--tween N] [--turn PART=D] [--tilt PART=D] [--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json ITEM.png PART] [--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick]");
+        eprintln!("usage: styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--roll D] [--tween N] [--turn PART=D] [--tilt PART=D] [--swing PART=D] [--offset PART=X,Y] [--tween-offset PART=X,Y] [--tween-back] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json ITEM.png PART] [--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick]");
         return 2;
     };
     match sheet(model_path, texture_path, out, rest) {
@@ -172,7 +193,7 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
         None => None,
     };
     let part_of = |id: &str| -> Result<usize, String> { model.parts.iter().position(|part| part.id == id).ok_or(format!("the model has no part {id:?}")) };
-    for (id, _) in options.turns.iter().chain(&options.tilts).chain(&options.swings) {
+    for id in options.turns.iter().chain(&options.tilts).chain(&options.swings).map(|(id, _)| id).chain(options.offsets.iter().chain(&options.tween_offsets).map(|(id, _)| id)) {
         part_of(id)?;
     }
     let hand = match &held {
@@ -200,6 +221,8 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
         reach_of += middle.abs();
         middle = 0.0;
     }
+    // A part moved from where it hangs reaches as much farther.
+    reach_of += options.offsets.iter().chain(&options.tween_offsets).map(|(_, [x, y])| x.hypot(*y)).fold(0.0, f64::max);
     if let Some((item, _)) = &held {
         let (item_reach, item_middle) = reach(&item.model);
         reach_of += (item_reach + item_middle.abs()) * options.hold_unit;
@@ -219,8 +242,9 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
     if options.held_by_stick {
         figures.push(stick_figure());
     }
-    // The objects of one key: every cell's model rolled as the cell says, or `roll` (a tween's second key).
-    let key = |roll: Option<f64>| -> Result<Vec<Placed>, String> {
+    // The objects of one key: every cell's model rolled as the cell says, or `roll` (a tween's second key), its parts moved by
+    // `offsets`.
+    let key = |roll: Option<f64>, offsets: &[(String, [f64; 2])]| -> Result<Vec<Placed>, String> {
         let mut objects: Vec<Placed> = Vec::new();
         for (at, &(facing, phase, cell_roll)) in cells.iter().enumerate() {
             let mut pose = Pose { facing, roll: roll.unwrap_or(cell_roll), steps: Some(steps), ..Default::default() };
@@ -229,6 +253,9 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
             }
             for (id, degrees) in &options.tilts {
                 pose.parts.entry(part_of(id)? as u32 + 1).or_default().tilt = *degrees;
+            }
+            for (id, offset) in offsets {
+                pose.parts.entry(part_of(id)? as u32 + 1).or_default().offset = *offset;
             }
             // At rest in its views, rolled: every rest direction turns with the roll.
             let mut angles = model.rest_angles(Some(&pose), 1.0, false);
@@ -264,13 +291,23 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
         }
         Ok(objects)
     };
-    let mut keys = vec![key(None)?];
+    let mut keys = vec![key(None, &options.offsets)?];
     let frames = options.tween.unwrap_or(1);
+    // A tween's keys last its frames between them: one interval, or there and back (the way there the longer half).
+    let mut durations = vec![(frames as u32 - 1).max(1)];
     if options.tween.is_some() {
-        keys.push(key(Some(*rolls.last().expect("a roll")))?);
+        // The second key's offsets: each --tween-offset in place of its part's --offset.
+        let mut moved: Vec<(String, [f64; 2])> = options.offsets.iter().filter(|(id, _)| !options.tween_offsets.iter().any(|(other, _)| other == id)).cloned().collect();
+        moved.extend(options.tween_offsets.iter().cloned());
+        keys.push(key(Some(*rolls.last().expect("a roll")), &moved)?);
+        durations.push(1);
+        if options.tween_back {
+            let there = (frames as u32 - 1).div_ceil(2).max(1);
+            durations = vec![there, (frames as u32 - 1 - there).max(1), 1];
+            keys.push(key(None, &options.offsets)?);
+        }
     }
-    let duration = frames as u32 - 1;
-    let mut document = document(canvas, &figures, &keys, duration);
+    let mut document = document(canvas, &figures, &keys, &durations);
     // A held item rests in the orientation it inherits from the hand (its swing is measured from there), which the hand's own figure
     // gives at each key: the document is read once to find it.
     if let (Some((item, _)), Some(hand)) = (&held, hand) {
@@ -287,7 +324,7 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
                 objects[at].angles = angles.iter().map(|angle| angle + options.hold_swing.to_radians()).collect();
             }
         }
-        document = self::document(canvas, &figures, &keys, duration);
+        document = self::document(canvas, &figures, &keys, &durations);
     }
     if let Some(path) = &options.document {
         std::fs::write(path, &document).map_err(|e| format!("{path}: {e}"))?;
@@ -344,9 +381,9 @@ fn read(document: &str) -> Result<styk_eval::doc::Document, String> {
     Ok(doc)
 }
 
-/// The sheet's document: a key for each list of objects (each holding them in the order given), the first lasting `duration` ticks
-/// (at least one) before the second.
-fn document(canvas: [f64; 2], figures: &[String], keys: &[Vec<Placed>], duration: u32) -> String {
+/// The sheet's document: a key for each list of objects (each holding them in the order given), each lasting its `durations` ticks
+/// before the next.
+fn document(canvas: [f64; 2], figures: &[String], keys: &[Vec<Placed>], durations: &[u32]) -> String {
     let keyframes: Vec<String> = keys
         .iter()
         .enumerate()
@@ -354,7 +391,7 @@ fn document(canvas: [f64; 2], figures: &[String], keys: &[Vec<Placed>], duration
             let records: Vec<String> = objects.iter().enumerate().map(|(at, placed)| object(at, placed)).collect();
             format!(
                 r#"{{"duration_raw":{},"background_id":0,"background_id_b":0,"background_mix":0,"_stykBackgroundColor":{},"camera":{{"is_default":true,"x":0,"y":0,"scale":1,"angle_rad":0}},"objects":[{}],"object_count":{},"object_draw_order":[{}],"object_draw_order_unique_ids":[{}],"_styk":{{"frameId":"sheet-{key}"}}}}"#,
-                if key == 0 { duration.max(1) } else { 1 },
+                durations.get(key).copied().unwrap_or(1),
                 0xff_8a_8f_96u32,
                 records.join(","),
                 records.len(),
@@ -376,7 +413,14 @@ fn document(canvas: [f64; 2], figures: &[String], keys: &[Vec<Placed>], duration
 fn object(at: usize, placed: &Placed) -> String {
     let angles: Vec<String> = placed.angles.iter().map(|a| format!("{a:?}")).collect();
     let pose = placed.pose.as_ref().map_or(String::new(), |pose| {
-        let parts: Vec<String> = pose.parts.iter().map(|(id, part)| format!(r#""{id}":{{"turn":{},"tilt":{}}}"#, part.turn, part.tilt)).collect();
+        let parts: Vec<String> = pose
+            .parts
+            .iter()
+            .map(|(id, part)| {
+                let offset = if part.offset == [0.0; 2] { String::new() } else { format!(r#","offset":[{:?},{:?}]"#, part.offset[0], part.offset[1]) };
+                format!(r#""{id}":{{"turn":{},"tilt":{}{offset}}}"#, part.turn, part.tilt)
+            })
+            .collect();
         let steps = pose.steps.map_or(String::new(), |steps| format!(r#","steps":{steps}"#));
         let roll = if pose.roll == 0.0 { String::new() } else { format!(r#","roll":{:?}"#, pose.roll) };
         format!(r#","_stykBox":{{"facing":{}{roll}{steps},"parts":{{{}}}}}"#, pose.facing, parts.join(","))

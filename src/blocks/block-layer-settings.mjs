@@ -138,7 +138,7 @@ export async function blockLayerAction(tools, name) {
       try { picture = await decode(await service.picture(block.entry, {top})); } catch { picture = null; }
       if (!picture) continue;
       const made = paletteBlock({id: entry.id, key, name: entry.name, variant, entry: block.entry, color: [128, 128, 128]}, picture);
-      records.push({id: made.id, data_url: made.data_url, frames: made.frames, frametime: made.frametime, ...(made.order ? {order: made.order} : {}), mean: made.mean, source: made.source});
+      records.push({id: made.id, data_url: made.data_url, frames: made.frames, frametime: made.frametime, ...(made.order ? {order: made.order} : {}), ...(made.tint ? {tint: made.tint} : {}), mean: made.mean, source: made.source});
     }
     if (records.length) tools.editor.replaceBlockPictures(records);
     tools.say(records.length ? 'blocksWorld.repacked' : 'blocksWorld.nothingToRepack', {count: records.length});

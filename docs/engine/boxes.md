@@ -24,10 +24,10 @@ the Pivot export's refusal, and the interface ([BLOCKS.md](../BLOCKS.md#box-figu
   its records for a build that can read them.
 - **What is not read is kept.** The store keeps every field of every record (`source`, a field a later version
   adds), and a save writes a box figure back byte for byte (`styk-engine/tests/save.rs`).
-- **A pose's box is held between keys, its roll tweened.** Facing, turns, tilts and the step count never interpolate: the
-  typed tween and the record tween keep the earlier key's `_stykBox` until the next key (`styk-eval/tests/boxes.rs`), with
-  its roll tweened as an angle is ([Between keys](#evaluation)). A swing is the segment's ordinary angle and tweens as any
-  other.
+- **A pose's box is held between keys, its roll and its parts' offsets tweened.** Facing, turns, tilts and the step count never
+  interpolate: the typed tween and the record tween keep the earlier key's `_stykBox` until the next key
+  (`styk-eval/tests/boxes.rs`), with its roll tweened as an angle is and each part's offset as a position is
+  ([Between keys](#evaluation)). A swing is the segment's ordinary angle and tweens as any other.
 - **Read once.** A part is read once per `_stykBox` record: the loader keeps it by the record's address (released
   with the record, `Loader::release_unused`), so a figure redefined around unchanged parts (renamed, given another
   picture) reads none of them again. The figure's own view is kept with the figure record, as every figure's is. A
@@ -98,7 +98,7 @@ the character, each picture upright; the top's lower edge meets the front's uppe
 as the top does, with its lower edge at the front too (so seen from below it is mirrored: the game's own layout).
 `Face::corners` says it exactly.
 
-**A pose**, the object's `_stykBox = {facing?, roll?, steps?, parts?: {"<segment id>": {turn?, tilt?}}}`, angles in
+**A pose**, the object's `_stykBox = {facing?, roll?, steps?, parts?: {"<segment id>": {turn?, tilt?, offset?}}}`, angles in
 degrees, an absent value 0:
 
 | Field | Meaning |
@@ -106,12 +106,24 @@ degrees, an absent value 0:
 | `facing` | The whole figure's turn about the upright axis: at 0 the front faces the viewer; positive turns the front toward the viewer's right, so at 90 the character is seen from its right side. |
 | `roll` | The whole figure's turn in the picture plane about its origin, made after everything else: positive turns it clockwise as the viewer sees it, the way a figure's stored angles turn (a figure facing right, rolled −90, lies on its back). Made before the pose's mirror, as the facing is, so a pose drawn mirrored rolls the other way. Never rounded to a view, and tweened. |
 | `steps` | 8 or 16, in place of the figure's. |
-| `parts` | By segment id (a whole number from 1 to 65,535 written plainly), in ascending order: `turn` adds to the turn of everything above the part; `tilt` is the part's own, positive raising its front. |
+| `parts` | By segment id (a whole number from 1 to 65,535 written plainly), in ascending order: `turn` adds to the turn of everything above the part; `tilt` is the part's own, positive raising its front; `offset` `[x, y]` moves the part as a whole from where its pivot falls ([below](#a-part-moved-from-where-it-hangs)). |
 
 Values are stored as given; facing, turns and tilts are rounded to a view when evaluated (`boxes::step_index`: the
 nearest step, a half away from zero, wrapped into `0..steps`), so changing the step count never invalidates a key. A box
 pose on a figure that is not a box figure is kept and not used. A build that does not know the roll keeps it (the store
-keeps every field) and draws the parts of a rolled figure swung by it about their own pivots.
+keeps every field) and draws the parts of a rolled figure swung by it about their own pivots; one that does not know an
+offset keeps it too and draws the part where it hangs.
+
+<a id="a-part-moved-from-where-it-hangs"></a>**A part's offset** is how far the pose moves the part from where its pivot falls,
+in the picture: `[x, y]` in **texels of the model**, x to the viewer's right and y up as the figure stands upright and
+unmirrored, each within `MAX_OFFSET` (10,000 texels) and finite. It is in the figure's own frame, not the screen's: it is drawn
+`k` scene units a texel (the figure's unit times the pose's scale, so a figure scaled, or a shape given another unit, keeps
+the pose), mirrored when the pose is, and rolled with the figure, so a figure flipped or rolled keeps the pose it had. It is
+not turned by the facing or by any part's turn, tilt or swing: it moves the part in the picture plane, the same way whatever
+the views. Everything that hangs from the part moves with it (an arm pulled away from the shoulder brings its hand and what the
+hand holds; a body shifted over its legs brings its head and arms, and the legs stay). It is a move in the picture, not in
+depth: which faces show, their order, every depth and every rest direction are the unmoved part's, so a part moved and not
+swung is still at rest.
 
 **The box model** is the JSON a reader of game art hands to the engine when a character is made: the stored form of
 the parts before they are segments.
@@ -170,7 +182,9 @@ when absent, `layer`) and, worked out once:
 ### A pose
 
 `Pose` (`Object::box_pose`): `facing`, `roll`, `steps` (`None`: the figure's; `Pose::steps_in`), `parts` (a `BTreeMap`
-by segment id of `PartPose {turn, tilt}`; `Pose::part` answers zero for a part it does not name).
+by segment id of `PartPose {turn, tilt, offset}`; `Pose::part` answers zero for a part it does not name). `Pose::same_views` says
+whether two poses show every part in the same views (an offset changes none), `Pose::tweens_from` whether a pose differs from
+another in what tweens (the roll, an offset), and `boxes::write_tweened` writes that into a stored record.
 
 ### Ink
 
@@ -200,9 +214,10 @@ A figure's boxes are left out, and noted as `figure <id>: its boxes are left out
 - the figure has no part, or more parts or cubes than the limits.
 
 A pose's box is left out, noted as `object <uid>: its box pose is left out: <reason>`, when it is not a record, its
-`facing`, its `roll`, a `turn` or a `tilt` is not a finite number, `steps` is not 8 or 16, `parts` is not a record, an entry is not
-a record, a key is not a segment id written plainly, or it names more parts than the limit. `null` is no box pose and
-nothing to note.
+`facing`, its `roll`, a `turn` or a `tilt` is not a finite number, an `offset` is not two finite numbers within `MAX_OFFSET`,
+`steps` is not 8 or 16, `parts` is not a record, an entry is not a record, a key is not a segment id written plainly, or it names
+more parts than the limit. `null` is no box pose and nothing to note. (A damaged offset leaves out the whole box pose, as a
+damaged turn does: reading mends nothing.)
 
 ## Limits
 
@@ -215,6 +230,7 @@ Stated in `styk_eval::boxes`:
 | Cubes of a figure (`MAX_CUBES`) | 1,024 |
 | Texture side in texels (`MAX_TEXTURE`) | 1,024 |
 | Distance of a coordinate or size from 0 (`MAX_COORDINATE`) | 100,000 texels |
+| A part's offset along either axis (`MAX_OFFSET`) | 10,000 texels |
 
 The game's own shapes stay well inside them: the largest has 39 bones, a bone at most 7 cubes, a geometry at most 39
 cubes, and the largest texture is 256 texels a side.
@@ -256,8 +272,11 @@ legs) stay together, and a part at rest stays at rest, its rest direction turned
 where its pivot falls under its parent's orientation and swing, `start = parent.start + parent.linear · (O_parent ·
 (pivot − parent.pivot)).xy`, so a shoulder moves when the body turns, and its depth is `parent.depth + (O_parent · (pivot −
 parent.pivot)).z`. A part that hangs from the root is placed by the **model's origin** (between the feet, on the ground) at
-the object's root, turned by the facing and rolled by the roll. Starts are rounded to
-`f32` as joints are, and the segment's row says where it starts (`START`).
+the object's root, turned by the facing and rolled by the roll. A part with an offset starts that much further, drawn
+through the figure's root picture (`Picture::root`, `Picture::shift`: `k` scene units a texel, mirrored and rolled with the
+figure), `start += root.linear · offset`; a part without one is placed exactly as before, nothing added. What hangs from it is
+placed from its picture, so it moves with it; its depth is not changed. Starts are rounded to `f32` as joints are, and the
+segment's row says where it starts (`START`).
 
 **A swing.** The stored angle of a part's segment is the app's ordinary angle: a handle drag, inverse kinematics, a flip
 and a tween keep working on it. Its **rest direction** in a view (`boxes::rest`) is the direction its bone `end −
@@ -277,14 +296,17 @@ is its start.
 
 **Between keys.** Facing, turns, tilts and steps are held (the earlier key's `_stykBox`); the roll tweens as an angle does,
 in degrees the shorter way round (the earlier key's value unwrapped beside each other key's, `Sampler::degrees`; keys of one
-roll keep it exactly as stored), and the pose on show is the earlier key's with that roll. What else tweens is each part's
+roll keep it exactly as stored), each part's offset tweens as a position does (`Sampler::value`, `eval::tweened_offsets`; a key
+without one at none; keys of one offset keep it exactly as stored), and the pose on show is the earlier key's with those. What else tweens is each part's
 swing. When the keys an interval reads are seen in different views or rolls, the typed tween (`eval::tween_object`, whose
 angles the record tween writes) tweens each key's angles less that key's rest angles, then adds the rest angles of the view
 on show (its roll tweened). So a part keyed in two views never sweeps through the difference of its two rest directions: a
 head pointing forward, at rest facing right and at rest facing left, is at rest in every frame between, and a figure keyed
 standing and lying down falls with every part at rest. Keys seen in the same views and roll tween their angles as any
-figure's do. The record tween writes the tweened roll into the held `_stykBox`, every other field of it kept, and so does
-the tween gesture (`beginTween`).
+figure's do; an offset changes no view (`Pose::same_views`), so keys that differ only in where a part is moved tween their
+angles as they are. The record tween writes the tweened roll and offsets into the held `_stykBox` (`boxes::write_tweened`: an
+entry the earlier key lacks goes in its place among the parts), every other field of it kept, and so does the tween gesture
+(`beginTween`).
 
 **The order of the parts.** Parts are ordered by the depth of their centres (the middle of their cubes of layer 0, the
 pivot without any), farther first, then by the figure's own stacking: the parts take the figure's own stacking values,
@@ -341,7 +363,8 @@ joint is its start, where its pivot falls, so what is joined to it stays at the 
 beyond the ordinary join; what follows is worked out when a frame is evaluated and built.
 
 **Where it starts.** At the handle's joint as the pose evaluates it (`ObjectGeometry::joint`), in every view: a hand moves
-with the arm's swing, the body's turn and every rest, turn and tilt above it, and the held figure with it. Chains work as
+with the arm's swing, its offset, the body's turn and every rest, turn, tilt and offset above it, and the held figure with it
+(a sword in a hand pulled away from the shoulder stays in the hand). Chains work as
 any joins do: a figure joined to a joined figure is built after it.
 
 **In front or behind** (`eval::apply_box_holds`). A figure joined to a part of a box figure is drawn just in front of its
@@ -428,7 +451,9 @@ sixteen views for the player, a zombie and a skeleton holding a sword and a pick
 ## What the interface reads
 
 - **Handles**: a part's joint and its start, as for any segment (the segment row's `START`), so a box figure is posed by
-  its handles today.
+  its handles today. The start is the part's **base**, where its pivot is drawn with its offset and everything above it: the
+  point a person drags to move the part as a whole (`moveBoxPart`), while its joint (its end) is still dragged to swing it,
+  about that base. `getBoxPose` gives both for each part (`base`, `end`) with the segment they belong to.
 - **Bounds** (`drawlist::app_bounds`, `vfx::layers::item_extent`, a follow camera's extent): a part covers its cubes'
   corners, not its picture laid along its segment.
 - **Picking**: the artwork pick draws the figure's faces, so a click on a face selects the figure, and answers the part
@@ -443,14 +468,16 @@ sixteen views for the player, a zombie and a skeleton holding a sword and a pick
 ## Judging a model: `styk boxsheet`
 
 `styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--roll D] [--tween N] [--turn PART=D]
-[--tilt PART=D] [--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json
+[--tilt PART=D] [--swing PART=D] [--offset PART=X,Y] [--tween-offset PART=X,Y] [--tween-back] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json
 ITEM.png PART] [--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick]` draws a box model through the
 engine's own evaluation, draw list and CPU rasterizer at every view, as one contact sheet: left to right, then top to
 bottom, facing 0 then a step more each, turning the front toward the viewer's right. `--facing D`, repeated, draws those
 views only; `--roll D`, repeated, draws them once for each roll (a row each with `--columns` the number of facings), the
 figure rolled about its origin, which each cell is then centred on. `--walk N` draws N frames of a walk instead, each
 `--swing` an amplitude; `--tween N` draws N frames of the engine's own tween between a key rolled the first `--roll` and
-one rolled the last (a fall), each frame at its own tick. `--document` writes the document it drew, for `styk render` (the
+one rolled the last (a fall), each frame at its own tick. `--offset PART=X,Y` moves a part (texels, as stored); with `--tween`,
+`--tween-offset PART=X,Y` is its offset at the second key and `--tween-back` adds a third key as the first, the frames spread
+there and back (an arm stretching out and back). `--document` writes the document it drew, for `styk render` (the
 GPU) or the app.
 The model is read by `boxes::parse_model` and made a figure by `boxes::figure_from_model`, as the app will. `--hold`
 joins an item (a box model as `item-shapes.mjs` makes one) to PART in each cell as Join joins it, at rest in the
@@ -468,7 +495,9 @@ buffers, which a build over the last reuses, and the order of the parts uses the
 orientations (at most 256) and the faces of a part with several cubes (at most 192): kept between frames, a few tens of
 KiB a thread. A figure without a roll pays two comparisons a part for it; a rolled one, a rolled copy of each part's matrix
 for its rest direction and a 2 × 2 product for its picture. A roll tweened works out each key's rest angles, as keys in
-different views do, and a held item's tween locates its hand at each key it reads.
+different views do, and a held item's tween locates its hand at each key it reads. A part moved from where it hangs costs a
+2 × 2 product for its start; a tween whose keys move a part tweens two numbers for it and holds a copy of the earlier key's pose
+with them, as a tweened roll does. A pose without offsets pays one comparison a part.
 
 Measured 2026-11-14 on the development machine (Ryzen 5 5500), which other work kept busy throughout. Natively on one
 thread (`RAYON_NUM_THREADS=1 styk bench`, a release build without link-time optimisation, the texture not decoded so every
@@ -491,12 +520,14 @@ A command that names an `object` acts on that figure, which must be selected; wi
 | --- | --- |
 | `insertBoxFigure({model, picture, name?, at?, facing?, steps?, unit?, source?})` | A figure made from a box model (`parse_model`, `figure_from_model`) and its picture, standing at `at` (the canvas's centre by default) with every part at rest in its view (`Model::rest_angles`), on the active figure layer: the insertion `importFigure` makes (the range planner's validation and identities, one entry that keeps the definition). `unit` is scene units a texel (4 by default), `source` is stored as `_styk.box.source`, and a model's `item` and `inherit` flags go to `_styk.box`. Refused on a drawing or block layer. Answers the new figure's pose, selected. |
 | `setBoxFacing({object?, facing})` | The figure's facing, degrees as given. |
-| `setBoxPart({object?, segment, turn?, tilt?})` | A part's own turn and tilt (`segment` is its segment id); an absent value stays. |
+| `setBoxPart({object?, segment, turn?, tilt?, offset?})` | A part's own turn and tilt (`segment` is its segment id), and its offset `[x, y]` (texels as stored, each within `MAX_OFFSET`); an absent value stays. |
+| `moveBoxPart({object?, segment, dx?, dy?})` | A part moved by a pointer's move: `dx`, `dy` scene units since the last call (absent 0). Its offset changes by that move as the figure's own frame has it, worked out through the figure's root picture (`Picture::unshift` of `Picture::root`: its roll, the roll of the part holding it for one that inherits, its mirror and `unit × scale`), so the part and what hangs from it follow the pointer exactly; each axis is held within `MAX_OFFSET`. Run between `beginDrag` and `commitDrag`, a drag is one undo. |
+| `resetBoxPart({object?, segment?, what?})` | A part put back, or with no `segment` every part: `what` is `"offset"` (taken away), `"view"` (turn and tilt back to 0, every swing kept), `"swing"` (its stored angle back on its rest direction in the view on show, exactly, what hangs from it and what is joined to that turning with it as a drag of its handle turns them) or `"all"` (the three, the default). One entry; the facing and the roll are the figure's and stay. |
 | `stepBoxTurn({object?, segment?, turn?, tilt?})` | Whole steps either way from the view on show (at most 64): the part's turn and tilt, or without a segment the facing. A stepped value lands on a whole step within half a turn of the front. |
 | `setBoxSteps({object?, steps})` | The pose's own view count, 8 or 16; `null` gives it the figure's again. |
 | `replaceBoxPicture({figure, picture, source?})` | A new skin for figure type `figure`, every instance drawing it; `source` replaces the stored one (none given: removed). |
 | `boxFigureRecord({model, picture?, name?, facing?, steps?, unit?})` | A read (`SESSION_READS`): `{figure, object}`, the definition and pose `insertBoxFigure` would insert, without inserting anything or reading the document (`box_figure_record`, which the insertion uses too). The picture may be left out (the definition then names none): the skin dialog's preview gives it its own. |
-| `replaceBoxModel({figure, model, picture?, source?})` | A new shape, with its skin (or the one it has, when the textures are the same size). A part takes the place of the old part of the same name (by segment id where names repeat) and keeps that segment's id, so figures joined to it, its effects and every pose's turn, tilt and swing of it stay with it; a new part stands at rest; a figure joined to a part that is gone stays where it was drawn. The figure keeps its name, unit and settings. |
+| `replaceBoxModel({figure, model, picture?, source?})` | A new shape, with its skin (or the one it has, when the textures are the same size). A part takes the place of the old part of the same name (by segment id where names repeat) and keeps that segment's id, so figures joined to it, its effects and every pose's turn, tilt, offset and swing of it stay with it; a new part stands at rest; a figure joined to a part that is gone stays where it was drawn. The figure keeps its name, unit and settings. |
 
 **A change of view keeps every swing.** Each pose command works out every segment's rest angle before and after with
 `boxes::rest_angles` (the pose's scale and mirror) and moves each stored angle by the change of its own rest angle. So the
@@ -519,13 +550,14 @@ piece, every part keeping its swing, and nothing else of its pose changes. Clock
 drawn mirrored has its roll turned the other way. A figure that takes its orientation from the part holding it (an item in
 a hand, `box_pose::inherits_holder`) is not rolled: the part's orientation carries its holder's roll, and its own turn is a
 swing of it. Scaling (`scaleSelection`, `scaleFiguresInFrames`, the inspector's Scale) scales a box figure about its origin
-and changes nothing of its pose. Reset pose stands a box figure upright again, its roll taken away and every part at rest in
+and changes nothing of its pose. Reset pose stands a box figure upright again, its roll and its offsets taken away and every part at rest in
 the views it has (facing, turns and tilts kept, as a flipped figure stays flipped), in the orientation its hand gives it when
 it is held; across frames (`resetPoseInFrames`, the range plan's `reset_box`, `Editor::box_reset`) it does the same on each.
 
 **Flip.** A horizontal flip (`mirrorFigure`, `mirrorSelection`, `mirrorFiguresInFrames`; `Editor::box_mirror`) of a box
 figure turns it to face the other way instead of mirroring its pictures, which would mirror its skin: the facing, the roll
-and every turn are negated, tilts kept, and each part takes the turn, tilt and swing (negated) of its mirror-image part, the
+and every turn are negated, tilts kept, and each part takes the turn, tilt, offset (its x negated) and swing (negated) of its
+mirror-image part, the
 part whose pivot, end and rest are its own mirrored across X = 0 and whose parent is its parent's mirror image (a part on the
 middle, or one without such a part, is its own; two nodes pair whatever their rests, which say how what they hold lies and
 which a game gives both hands alike, `box_pose::twins`). What a part of the flipped figure holds is then held by that part's
@@ -543,8 +575,11 @@ pictures of a file it opened. A PNG data URL is taken too. The picture must be a
 multiple of it, the same on both sides, at most 8,192 pixels a side.
 
 **What the interface reads.** `getBoxPose({object?})` (a session read, `SESSION_READS`): `{object, figure, facing, roll,
-steps, ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn, tilt, view, seen}]}`, `roll` the
-pose's roll as stored (0 for none), a part's `view` `{turn, tilt, steps,
+steps, ownSteps, figureSteps, view, parts: [{segment, index, parent, name, node, turn, tilt, offset, view, seen, base, end}]}`,
+`roll` the pose's roll as stored (0 for none), a part's `offset` `[x, y]` as stored (`[0, 0]` for none), its `base` `{x, y}` where
+it starts on the stage in scene units (its segment's start, the row's `START`, `ObjectGeometry::starts`: its pivot drawn with its
+offset and all above it) and its `end` `{x, y}` its handle (its joint, `ObjectGeometry::ends`), both `null` where the frame does
+not place it, a part's `view` `{turn, tilt, steps,
 turnDegrees, tiltDegrees}` its own turn and tilt in its parent's frame as the evaluation rounds them (`PartGeometry::view`; the
 figure's own `view` is its facing), its `seen` `{turnDegrees, upright}` where it is seen from (`PartGeometry::orientation`: the
 turn about the upright axis after every part above it, and whether that turn is all of it, no tilt or rest turning it too),
@@ -572,7 +607,9 @@ Nothing of the engine's side. The interface ([BLOCKS.md](../BLOCKS.md#box-figure
 
 ## Testing
 
-`cargo test -p styk-edit --test suite -- box_pose::` (every command with undo and redo, swings kept through a change of view on
+`cargo test -p styk-edit --test suite -- box_pose::` (every command with undo and redo, a part dragged by its base following
+the pointer under a roll, a mirror and a scale and its handle still swinging it, offsets set and put back part by part, flipped
+and taken away by Reset pose, swings kept through a change of view on
 a figure whose bones lie along its facing and of an item held through its holder's change of view, every whole-figure
 rotation rolling it, mirrored, scaled, the flip sideways and upside down and with a roll, reset pose, a held item through
 its holder's rotation and flip and a new shape, a new skin and shape, the read, the refusals, the figure file, the clipboard
@@ -580,10 +617,12 @@ between two documents, the tween gesture and the Pivot export); `tests/box-figur
 owns, in verify mode, the picture handed over as bytes, a project saved and opened again, Build opened on one); `cargo test -p
 styk-eval --test suite -- boxes:: box_geometry:: box_joins::` (`tests/boxes.rs` reading; `tests/box_geometry.rs` evaluation, a
 part carrying what hangs from it, the swing a tween interpolates, a rolled figure the upright picture turned at several
-facings and rolls (mirrored too), a rolled figure picked where it is drawn, a roll tweened while the facing holds and the
+facings and rolls (mirrored too), a rolled figure picked where it is drawn, a part's offset moving its picture by exactly that
+much at every facing, rolled, mirrored and scaled, an offset tweened while a turn holds, bounds, picking and handles following
+an offset, a roll tweened while the facing holds and the
 record tween's roll, faces and their order within a part, shared corners, second layers, ink, mirror, bounds and picking;
 `tests/box_joins.rs` where a held figure starts, its order beside its holder, the orientation an item inherits, a sword in a
-rolled figure's hand, a held item's swing tweened across its holder's change of view and roll, chains, stick figures and a
+rolled figure's hand, a sword in a hand pulled away, a held item's swing tweened across its holder's change of view and roll, chains, stick figures and a
 kept build across a view change; their documents made by the tests and `tests/support/boxes.rs`: nothing of any game); `node --test
 tests/game-art-item-shapes.test.mjs` (an item's model: grip, tip, slabs and what each face shows); `node --import
 ./tests/support/register-engine.mjs --test tests/box-joins.test.mjs` (Join on an owned editor, undo and redo); `cargo

@@ -963,9 +963,10 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         let end;
         let box_part = box_figure.zip(seg.box_part.as_deref());
         if let Some((figure, part)) = box_part {
-            // Where the part starts is where its pivot falls under its parent's orientation; it is seen in its parent's orientation
-            // carrying its own; its joint is its handle, along its stored angle (`crate::boxes::Rest`). A part is straight: its bend
-            // and stored length are not drawn.
+            // Where the part starts is where its pivot falls under its parent's orientation, moved by its offset in the figure's own
+            // frame (the root picture: scaled, mirrored and rolled with the figure); it is seen in its parent's orientation carrying
+            // its own; its joint is its handle, along its stored angle (`crate::boxes::Rest`). A part is straight: its bend and stored
+            // length are not drawn.
             let position = figure.position[i] as usize;
             let (above, above_depth, above_orientation) = match figure.parent.get(position) {
                 Some(&parent) if parent != u32::MAX => {
@@ -974,11 +975,17 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
                 }
                 _ => (box_root, 0.0, box_orientation),
             };
-            let view = crate::boxes::View::of(box_pose.map_or_else(Default::default, |pose| pose.part(seg.id)), box_steps);
+            let own = box_pose.map_or_else(Default::default, |pose| pose.part(seg.id));
+            let view = crate::boxes::View::of(own, box_steps);
             let orientation = above_orientation.carry(&part.rest_matrix, view);
             let orient = orientation.matrix;
             let offset = above.view(part.pivot);
-            let placed = above.place(offset);
+            let mut placed = above.place(offset);
+            // A part that is not moved is placed exactly as before (nothing is added to it, not even a zero).
+            if own.offset != [0.0, 0.0] {
+                let [dx, dy] = box_root.shift(own.offset);
+                placed = [placed[0] + dx, placed[1] + dy];
+            }
             start = [fround(placed[0]), fround(placed[1])];
             // Rolled, the part's rest direction turns with the figure and its points are placed turned; what it sees stays unrolled.
             let rest = crate::boxes::rest(part, &orientation.seen(), box_k, obj.image_text_flags);

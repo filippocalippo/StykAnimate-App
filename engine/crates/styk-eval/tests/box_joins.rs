@@ -366,6 +366,40 @@ fn a_sword_in_a_rolled_figures_hand_stays_in_the_hand() {
     }
 }
 
+/// A sword in a hand that was pulled away stays in the hand: the arm's offset (in the holder's own frame, so turned by its roll)
+/// moves the hand and the sword in it by as much, in every view and rolled, and the sword is seen and ordered as it was.
+#[test]
+fn a_sword_in_a_hand_pulled_away_stays_in_the_hand() {
+    for facing in [0.0, 90.0, 225.0] {
+        for roll in [0.0, -90.0, 30.0] {
+            let build = |offset: &str| {
+                let holder = format!(r#"{{"facing":{facing},"roll":{roll},"steps":16,"parts":{{"3":{{"tilt":-45{offset}}}}}}}"#);
+                let keys = [vec![placed(1, support::FIGURE, HOLDER_ANGLES, &holder), placed(2, SWORD_FIGURE, SWORD_ANGLES, SWORD_POSE).held_by(1, support::RIGHT_HAND)]];
+                let prepared = styk_eval::prepare(load(&document(&keys, None)));
+                let frame = prepared.evaluate(0.0);
+                let scene = geometry::build(&prepared.doc, &frame);
+                (prepared, frame, scene)
+            };
+            let (_, still_frame, still) = build("");
+            let (prepared, frame, pulled) = build(r#","offset":[-4,3]"#);
+            let what = format!("facing {facing}, roll {roll}");
+            let holder = prepared.doc.figure(support::FIGURE).unwrap();
+            // Four scene units a texel, y up, then rolled with the holder.
+            let d = turned([-16.0, -12.0], [0.0, 0.0], roll);
+            let (hand, before) = (pulled.objects[0].joint(holder, support::RIGHT_HAND).unwrap(), still.objects[0].joint(holder, support::RIGHT_HAND).unwrap());
+            assert!((hand[0] - before[0] - d[0]).abs() < 1e-3 && (hand[1] - before[1] - d[1]).abs() < 1e-3, "{what}: the hand at {hand:?}, from {before:?}");
+            assert_eq!(pulled.objects[1].root, hand, "{what}: the sword is in the hand");
+            // Every part of the sword moved with the hand and seen, swung and as deep as it was.
+            for (p, q) in still.objects[1].boxes.iter().zip(&pulled.objects[1].boxes) {
+                let (a, b) = (p.picture.start, q.picture.start);
+                assert!((b[0] - a[0] - d[0]).abs() < 1e-3 && (b[1] - a[1] - d[1]).abs() < 1e-3, "{what}: a part of the sword at {b:?}, from {a:?}");
+                assert_eq!((p.orientation, p.rest, p.picture.linear, p.depth, p.end_depth), (q.orientation, q.rest, q.picture.linear, q.depth, q.end_depth), "{what}: seen as it was");
+            }
+            assert_eq!(painted(&frame, 2) > painted(&frame, 1), painted(&still_frame, 2) > painted(&still_frame, 1), "{what}: in front or behind as it was");
+        }
+    }
+}
+
 /// A held item's swing tweens from the rest direction its hand gave it at each key to the one it gives it at the next, laid on the
 /// hand's orientation on show: between a key where its holder faces right and one where it faces the viewer (the holder's view held
 /// between them), and between a key where its holder stands and one where it lies on its back (the roll tweened), the sword swings
