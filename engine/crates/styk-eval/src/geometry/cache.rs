@@ -246,7 +246,7 @@ impl super::BuildMemory {
     }
 }
 fn solution(v: &crate::ik::Solution) -> usize {
-    buffer(&v.angles).saturating_add(v.lengths.as_ref().map_or(0, buffer)).saturating_add(buffer(&v.results))
+    buffer(&v.angles).saturating_add(v.lengths.as_ref().map_or(0, buffer)).saturating_add(v.slides.as_ref().map_or(0, buffer)).saturating_add(buffer(&v.results))
 }
 
 #[cfg(test)]

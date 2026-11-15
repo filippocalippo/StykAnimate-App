@@ -832,8 +832,9 @@ fn box_orientation(scene: &Scene, it: &Item) -> Option<crate::boxes::Matrix> {
 /// (`boxes::order_parts`: each part after the parts whose boxes are behind its own where their pictures overlap), the guess (the
 /// depth of their centres, farther first, then the figure's own order) keeping the order of parts whose pictures do not overlap and
 /// breaking a circle: the parts take the stacking values the figure gives them, sorted, the front part the highest, so a part stacks
-/// with the figure's other segments as it did. A part whose stacking the pose sets (`SegmentStyle::z`) keeps it. The lists are the
-/// thread's own, kept between builds: a steady frame allocates nothing here.
+/// with the figure's other segments as it did. A part whose stacking the pose sets (`SegmentStyle::z`) keeps it. A limb a pinned limb
+/// slid up into what it hangs from (`PartGeometry::slid_in`) is drawn behind that part, their order set rather than judged
+/// (`crate::boxes::slid_pairs`). The lists are the thread's own, kept between builds: a steady frame allocates nothing here.
 fn order_box_parts(fig: &Figure, obj: &Object, boxes: &[crate::boxes::PartGeometry], items: &mut [Item]) {
     thread_local! {
         static ORDER: std::cell::RefCell<(Vec<(f64, f64, u32)>, Vec<f64>, Vec<u16>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
@@ -856,7 +857,8 @@ fn order_box_parts(fig: &Figure, obj: &Object, boxes: &[crate::boxes::PartGeomet
             let index = items[at as usize].index as usize;
             fig.segments[index].box_part.as_deref().map(|part| (part, &boxes[figure.position[index] as usize]))
         };
-        crate::boxes::order_parts(parts.iter().filter_map(placed), order);
+        let set = crate::boxes::slid_pairs(figure, boxes, parts.len(), |at| figure.position.get(items[parts[at].2 as usize].index as usize).map(|&p| p as usize));
+        crate::boxes::order_parts_setting(parts.iter().filter_map(placed), &set, order);
         // A part without a shape (none here: every position is a part) would leave the list shorter; the guess stands then.
         if order.len() != parts.len() {
             order.clear();
@@ -923,6 +925,8 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         Some(figure) => refill(std::mem::take(&mut spare.geometry.boxes), figure.order.len(), Default::default()),
         None => Vec::new(),
     };
+    // Parts a pinned limb slid up into what they hang from (positions in the figure's order): drawn behind it below.
+    let mut slid_in: Vec<usize> = Vec::new();
     for &i in order {
         if cancelled() { return Built::new(ObjectGeometry::default()); }
         let i = i as usize;
@@ -992,15 +996,21 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             let orientation = above_orientation.carry(&part.rest_matrix, view);
             // Rolled, the part's rest direction turns with the figure and its points are placed turned; what it sees stays unrolled.
             let rest = crate::boxes::rest(part, &orientation.seen(), box_k, obj.image_text_flags);
-            // Inverse kinematics places a part by the same function (`crate::ik::boxes`).
-            let placed = crate::boxes::place(&above, &box_root, part, &orientation, &rest, own.offset, angle, box_k, obj.image_text_flags);
+            // Inverse kinematics places a part by the same function (`crate::ik::boxes`), and a pinned limb's part slid along itself on
+            // top of its offset (`crate::ik::Solution::slides`).
+            let slide = ik.and_then(|s| s.slides.as_ref()).and_then(|slides| slides.get(i)).copied().unwrap_or_default();
+            let placed = crate::boxes::place(&above, &box_root, part, &orientation, &rest, crate::ik::boxes::slid(own.offset, slide), angle, box_k, obj.image_text_flags);
             let picture = placed.picture;
             start = placed.start;
             let depth = above_depth + placed.pivot[2];
             let centres = part.cubes.iter().filter(|cube| cube.layer == 0);
             let count = centres.clone().count();
             let centre_depth = depth + if count == 0 { 0.0 } else { centres.map(|cube| picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2]).sum::<f64>() / count as f64 };
-            boxes[position] = crate::boxes::PartGeometry { view, orientation, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth };
+            let slid = slide != [0.0; 2] && crate::ik::boxes::slides_in(box_root.shift(slide), placed.start, placed.end);
+            boxes[position] = crate::boxes::PartGeometry { view, orientation, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth, slid_in: slid };
+            if slid {
+                slid_in.push(position);
+            }
             bend = 0.0;
             length = rest.handle;
             end = placed.end;
@@ -1093,6 +1103,10 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         }
         let item = segment_items.last().unwrap();
         raw_segments[i] = RawSegment { drawing_end: item.end, points: item.points, thickness: item.thickness };
+    }
+    // A limb slid up into the body by inverse kinematics disappears into it (`crate::ik::boxes::behind_what_they_slid_into`).
+    if let Some(figure) = box_figure.filter(|_| !slid_in.is_empty()) {
+        crate::ik::boxes::behind_what_they_slid_into(figure, &mut boxes, &slid_in);
     }
     // Shape queries keep the same segment arithmetic and curve samples. Polygon
     // points, colors and drawable ordering do not change the joints just built.

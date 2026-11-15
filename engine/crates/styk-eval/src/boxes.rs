@@ -714,6 +714,9 @@ pub struct PartGeometry {
     pub end_depth: f64,
     /// The depth its faces are ordered among the other parts' by: the centre of its cubes (its pivot without any).
     pub centre_depth: f64,
+    /// A limb a pinned limb slid up into what it hangs from (`crate::ik::boxes::slides_in`): drawn behind that part, their order set
+    /// rather than judged ([`order_parts_setting`], `crate::ik::boxes::slid_into`).
+    pub slid_in: bool,
 }
 
 /// The angle each segment of a box figure has at rest in `pose` (its swing is its stored angle minus it), by segment index into
@@ -1571,6 +1574,23 @@ pub fn order_parts_setting<'p>(parts: impl Iterator<Item = (&'p Part, &'p PartGe
         out.extend_from_slice(&lists.order);
         found
     })
+}
+
+/// The pairs whose order is set among `count` parts given in a list (`position(at)`: the position in the figure's order of the
+/// part at `at` of the list): each limb slid up into what it hangs from (`PartGeometry::slid_in`) behind that part, both in the
+/// list, as places in it (behind first). Empty, and nothing allocated, when no part slid in.
+pub fn slid_pairs(figure: &BoxFigure, placed: &[PartGeometry], count: usize, position: impl Fn(usize) -> Option<usize>) -> Vec<(u16, u16)> {
+    if !placed.iter().any(|part| part.slid_in) {
+        return Vec::new();
+    }
+    let place = |wanted: usize| (0..count).find(|&at| position(at) == Some(wanted)).map(|at| at as u16);
+    (0..count)
+        .filter_map(|at| {
+            let part = position(at)?;
+            let into = crate::ik::boxes::slid_into(figure, part).filter(|_| placed.get(part).is_some_and(|p| p.slid_in))?;
+            Some((at as u16, place(into)?))
+        })
+        .collect()
 }
 
 /// `solids` (in the order of the guess, farther first) in the order they are drawn, back to front, each on its own: `out` gets their

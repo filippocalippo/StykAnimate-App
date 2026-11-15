@@ -70,6 +70,11 @@ export function inspectorBindings(ctx) {
     ['#node-ik-chain', (target) => { editor.setNodeIK({chainLength: target.valueAsNumber}); }],
     ['#node-ik-rotation', (target) => { editor.rotateIKTarget(target.valueAsNumber * Math.PI / 180); }],
     ['#node-ik-stretch', (target) => { editor.setNodeIK({allowStretch: target.checked}); }],
+    // Reach is a percentage of the part's length, kept within the field's own limits.
+    ['#node-ik-reach', (target) => {
+      if (!Number.isFinite(target.valueAsNumber)) return;
+      editor.setNodeIK({reach: Math.min(Number(target.max), Math.max(Number(target.min), target.valueAsNumber)) / 100});
+    }],
     ['[name="node-ik-bend"]', (target) => { editor.setNodeIK({bendDirection: Number(target.value)}); }],
     // The checkbox mirrors the timeline header's Edit selected frames (toggle-range-edit).
     ['#apply-range-movement', (target) => { state.applyRange = target.checked; ctx.queueUI(); }],

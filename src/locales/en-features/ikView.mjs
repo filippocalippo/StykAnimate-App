@@ -7,6 +7,8 @@ export default Object.freeze({
   "ikView.keepTheJointWhereItIsWhenThe": "Keep the joint where it is when the body moves",
   "ikView.stretch": "Stretch",
   "ikView.allowStretch": "Allow stretch",
+  "ikView.reach": "Reach",
+  "ikView.howFarThePartSlidesOutToReach": "How far the part can slide out to reach its pin, as a share of its length",
   "ikView.chain": "Chain",
   "ikView.ikChainLength": "IK chain length",
   "ikView.shorterChain": "Shorter chain",

@@ -605,7 +605,8 @@ pub fn box_parts_at(scene: &Scene, frame: &Frame, slot: usize, point: [f64; 2], 
     parts.sort_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
     let boxes = figure.box_figure.as_deref().expect("a box figure");
     let mut order = Vec::new();
-    crate::boxes::order_parts(parts.iter().filter_map(|&(joint, _)| Some((figure.segments[joint].box_part.as_deref()?, geometry.boxes.get(boxes.position[joint] as usize)?))), &mut order);
+    let set = crate::boxes::slid_pairs(boxes, &geometry.boxes, parts.len(), |at| boxes.position.get(parts[at].0).map(|&p| p as usize));
+    crate::boxes::order_parts_setting(parts.iter().filter_map(|&(joint, _)| Some((figure.segments[joint].box_part.as_deref()?, geometry.boxes.get(boxes.position[joint] as usize)?))), &set, &mut order);
     if order.len() != parts.len() {
         order = (0..parts.len() as u16).collect();
     }
