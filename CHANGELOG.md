@@ -9,7 +9,7 @@ What's new in each version of StykAnimate.
 ### Added
 
 - Blocks: animate block characters and mobs in a flat cut-out style, turning each part one view at a time with Q and E or the dial in Properties. Find them in Library › Blocks.
-- Add a character from your own skin, or connect the Minecraft you own to get every mob, block and item with its real look. StykAnimate is not an official Minecraft product.
+- Add a character from your own skin or a player's name, or connect the Minecraft you own to get every mob, block and item with its real look. StykAnimate is not an official Minecraft product.
 - Pose a part by its two handles: one swings it, one moves it as a whole.
 - Drop an item from the Library onto a hand to hold it, on block characters and stick figures alike.
 - Block layers: paint worlds wider than the stage in Draw, with a searchable palette and a hotbar on the number keys.

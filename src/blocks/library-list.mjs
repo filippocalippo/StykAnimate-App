@@ -17,6 +17,21 @@ export const CHARACTER_CARDS = Object.freeze([
   Object.freeze({key: 'character/player-name', kind: 'character', id: 'player-name', card: true, nameKey: 'blocks.card.playerName', glyph: 'search', category: 'Characters', needs: 'skinByName'}),
 ]);
 
+/**
+ * Whether a card shows its figure drawn as the stage draws it (box-pictures.mjs) rather than a flat picture: a mob, and Your
+ * skin…, which shows the player a new character is (the game's default skin when the game is connected). Items, blocks and
+ * interface pictures are flat and show their picture; Player name… names nobody yet.
+ */
+export const figureCard = entry => entry?.kind === 'mob' || entry?.key === CHARACTER_CARDS[0].key;
+
+/**
+ * The view a figure card shows its figure in, as a facing in degrees: an upright figure a quarter turn from the front, so
+ * its face and a side read; a long animal (whose model says it is first seen from its side, `facing`) its side turned a
+ * little toward the viewer, so its head, body and legs read and it fits the card's square.
+ */
+export const cardFacing = model => model?.facing ? CARD_VIEWS.long : CARD_VIEWS.upright;
+export const CARD_VIEWS = Object.freeze({upright: 45, long: 45});
+
 /** The character cards to list: none until the characters are registered; Player name… only where `can.skinByName`. */
 export const characterCards = ({registered = false, can = {}} = {}) => registered ? CHARACTER_CARDS.filter(card => !card.needs || can[card.needs]) : [];
 

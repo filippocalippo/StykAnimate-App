@@ -37,6 +37,16 @@
   .blocks-skin-row { display: flex; align-items: center; gap: var(--space-2); justify-self: stretch; }
   .blocks-skin-name { flex: 1; min-inline-size: 0; }
   .blocks-skin-side > .blocks-fineprint { margin: 0; }
+  /* The game's own skins under the preview: a face each (the front of the head and the hat over it, three pixels a texel). */
+  .blocks-skin-body { display: grid; gap: var(--space-3); }
+  .blocks-skin-games { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-block-size: 32px; }
+  .blocks-skin-games > .blocks-fineprint { margin: 0; }
+  .blocks-skin-choices { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .blocks-skin-choice { display: grid; place-items: center; inline-size: 32px; block-size: 32px; padding: 0; border: 0; border-radius: var(--radius-sm); background: var(--control-soft); cursor: pointer; }
+  .blocks-skin-choice:where(:hover) { background: var(--accent-soft-hover); }
+  .blocks-skin-choice:where([aria-pressed="true"]) { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+  .blocks-skin-choice:where(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+  .blocks-skin-face { inline-size: 24px; block-size: 24px; background-repeat: no-repeat; background-size: 192px auto; background-position: -120px -24px, -24px -24px; image-rendering: pixelated; }
 
   /* Connect game art: what one connection of the game brings besides it (game-art-dialog.mjs). */
   .blocks-connect-mobs { margin: 0; font: var(--type-small); color: var(--text-2); text-wrap: pretty; }

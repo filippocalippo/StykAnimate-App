@@ -9,7 +9,8 @@
  *   - one listbox with one tab stop (aria-activedescendant), cards grouped under their category's label;
  *   - only the rows in sight exist (src/ui/virtual-window.mjs), so 2,000 entries cost a few dozen elements;
  *   - a card's picture is its cell of its pack's atlas, as a background at a whole number of device pixels per texel,
- *     never smoothed;
+ *     never smoothed; a mob's, and the player's of Your skin…, is the figure itself as the stage draws it, made by the
+ *     engine's preview worker for the cards in the window only and kept (box-pictures.mjs);
  *   - what a card does is its kind's (card-kinds.mjs); a kind nobody registered is selectable and quiet;
  *   - with nothing connected, one calm card says what this is and offers Connect game art… (game-art-dialog.mjs).
  */
@@ -20,12 +21,21 @@ import {setAttr, setFlag, setHidden, setText} from '../ui/dom-write.mjs';
 import {openMenu} from '../ui/ui-menu.mjs';
 import {rowsWindow, scrollToShow} from '../ui/virtual-window.mjs';
 import {gameArt, openBlocksSettings} from './app-context.mjs';
+import {boxPictures, madeDocument, picturePixels} from './box-pictures.mjs';
 import {activateCard, canActivate, cardKind, cardMenu, dragCard, onCardKindsChanged} from './card-kinds.mjs';
 import {connection} from './connection.mjs';
 import {openConnectDialog} from './game-art-dialog.mjs';
-import {CHARACTER_CARDS, characterCards, filterEntries, groupOf, kindsIn, layoutRows, libraryEntries, neighbourKey, searchIndex} from './library-list.mjs';
+import {CHARACTER_CARDS, cardFacing, characterCards, figureCard, filterEntries, groupOf, kindsIn, layoutRows, libraryEntries, neighbourKey, searchIndex} from './library-list.mjs';
 
 const MIN_CARD = 64, GAP_X = 8, GAP_Y = 12, NAME = 34, LABEL = 32, GROUP_GAP = 4, OVERSCAN = 320, SKELETONS = 6, SPRITES = 64;
+/**
+ * The figure pictures of mob and character cards: the last 96 kept as bitmaps (more than a window of cards holds; at most
+ * some 13 MB on a screen of two pixels a point), two made at a time; each fills the thumbnail with a tenth of it as margin
+ * all round. A card draws a kept bitmap into a canvas of its own: turning it into an image address would read it back from
+ * the graphics card and encode it, 30 to 140 ms on the interface thread each (measured in the desktop app, 2026-11-15). None
+ * is started while the list scrolls, and for `rest` ms after.
+ */
+const FIGURES = Object.freeze({kept: 96, lanes: 2, margin: 0.1, rest: 150});
 const SHOW_KEYS = Object.freeze({character: 'blocks.show.characters', mob: 'blocks.show.mobs', item: 'blocks.show.items', block: 'blocks.show.blocks', ui: 'blocks.show.interface'});
 const CATEGORY_KEYS = Object.freeze({
   Building: 'building', Natural: 'natural', Wood: 'wood', Stone: 'stone', Ores: 'ores', Plants: 'plants', Coloured: 'coloured', Light: 'light',
@@ -41,6 +51,19 @@ export function groupLabel(group) {
   return key ? interfaceText(`blocks.category.${key}`) : group.category;
 }
 const entryName = entry => entry.card ? interfaceText(entry.nameKey) : entry.name;
+/**
+ * Draws `bitmap` into a card's canvas, `pixels` square (the size its pictures are made at), or clears it when there is none.
+ * The canvas keeps its size from card to card: a new size reallocates it.
+ */
+function paintFigure(canvas, bitmap, pixels) {
+  if (canvas.width !== pixels || canvas.height !== pixels) { canvas.width = pixels; canvas.height = pixels; }
+  const context = canvas.getContext('2d');
+  context.imageSmoothingEnabled = false;
+  context.clearRect(0, 0, pixels, pixels);
+  if (bitmap) context.drawImage(bitmap, 0, 0, pixels, pixels);
+}
+/** Shows or hides an element, writing only a change. */
+const show = (element, visible) => { const display = visible ? '' : 'none'; if (element.style.display !== display) element.style.display = display; };
 
 export class BlocksLibrarySource {
   constructor(library) {
@@ -69,9 +92,11 @@ export class BlocksLibrarySource {
     // keystroke or a scroll never makes the page lay out before it is drawn.
     this.geometry = {width: 0, viewHeight: 0, offset: 0};
     this.card = 0; this.frame = 0; this.atlases = new Map(); this.sprites = new Map(); this.revision = 0;
+    this.figures = boxPictures({kept: FIGURES.kept, lanes: FIGURES.lanes, pixels: true}); this.defaultSkin = 'plain';
     this.timings = {};
 
-    library.content.addEventListener('scroll', () => this.schedule(), {passive: true});
+    // While the list moves, no figure picture is started (box-pictures.mjs, pause): those in sight are made once it rests.
+    library.content.addEventListener('scroll', () => { this.figures.pause(FIGURES.rest); this.schedule(); }, {passive: true});
     const sizes = new ResizeObserver(() => {
       const width = this.geometry.width;
       this.measure();
@@ -122,6 +147,9 @@ export class BlocksLibrarySource {
         const status = await service.status();
         const catalogue = status.packs.length ? await service.catalogue() : null;
         await this.prepareAtlases(service, catalogue);
+        // The figure pictures go with the game art they were made from: a pack added, moved or removed may change any of them.
+        if (catalogue !== this.catalogue) this.figures.forget();
+        this.defaultSkin = catalogue ? (await service.skins?.().catch(() => []))?.find(skin => skin.default)?.picture ?? 'plain' : 'plain';
         this.status = status; this.catalogue = catalogue; this.failure = null;
         this.timings.load = Math.round(performance.now() - started);
       } catch (error) {
@@ -300,7 +328,7 @@ export class BlocksLibrarySource {
       this.labels.push(element);
     } else {
       element.className = 'library-card blocks-card'; element.setAttribute('role', 'option');
-      element.innerHTML = `<div class="library-thumbnail blocks-thumbnail"><span class="blocks-picture"></span><span class="blocks-glyph"></span></div><div class="library-card-info"><span class="library-name"> </span></div><button type="button" class="library-more" tabindex="-1" aria-haspopup="menu">${icon('more')}</button>`;
+      element.innerHTML = `<div class="library-thumbnail blocks-thumbnail"><span class="blocks-picture"></span><canvas class="blocks-picture blocks-figure" width="1" height="1" style="display: none"></canvas><span class="blocks-glyph"></span></div><div class="library-card-info"><span class="library-name"> </span></div><button type="button" class="library-more" tabindex="-1" aria-haspopup="menu">${icon('more')}</button>`;
       this.cards.push(element);
     }
     this.rows.append(element);
@@ -342,14 +370,17 @@ export class BlocksLibrarySource {
     if (offers) setAttr(more, 'aria-label', interfaceText('userLibrary.actionsFor', {name}));
     this.picture(card, entry);
   }
-  /** The card's picture: its atlas cell at a whole number of device pixels per texel; a sprite read on its own; else a glyph. */
+  /** The card's picture: the figure itself for a mob or a player; its atlas cell at a whole number of device pixels per
+   * texel; a sprite read on its own; else a glyph. */
   picture(card, entry) {
     const picture = card.querySelector('.blocks-picture'), glyph = card.querySelector('.blocks-glyph');
     const ratio = globalThis.devicePixelRatio || 1, room = this.card * 0.74;
     const atlas = entry.atlas !== undefined ? this.atlasOf(entry.pack) : null;
-    const show = (element, visible) => { const display = visible ? '' : 'none'; if (element.style.display !== display) element.style.display = display; };
     picture.removeAttribute('data-smooth');
-    if (atlas) {
+    const figure = figureCard(entry);
+    show(card.querySelector('.blocks-figure'), figure);
+    if (figure) { show(picture, false); this.figure(card, entry); }
+    else if (atlas) {
       const {cell, columns, width, height} = atlas.description;
       const texel = Math.max(1, Math.floor(room * ratio / cell)) / ratio, size = cell * texel;
       const x = (entry.atlas % columns) * cell * texel, y = Math.floor(entry.atlas / columns) * cell * texel;
@@ -362,10 +393,47 @@ export class BlocksLibrarySource {
       show(picture, true); show(glyph, false);
       void this.sprite(card, entry);
     } else {
-      const name = entry.glyph ?? (entry.kind === 'mob' ? 'person' : 'tiles');
-      if (glyph.dataset.glyph !== name) { glyph.dataset.glyph = name; glyph.innerHTML = icon(name); }
+      this.glyph(glyph, entry);
       show(picture, false); show(glyph, true);
     }
+  }
+  /**
+   * A figure's picture (a mob, or the player Your skin… adds): kept, it shows at once; else the thumbnail stays empty (the card
+   * keeps its size and its name) until the engine has drawn it, asked only while the card shows the entry. Where the engine
+   * draws no picture, the kind's glyph.
+   */
+  figure(card, entry) {
+    const canvas = card.querySelector('.blocks-figure'), glyph = card.querySelector('.blocks-glyph'), size = this.card, key = this.figureKey(entry, size);
+    show(glyph, false);
+    const size2d = `${size}px`;
+    if (canvas.style.inlineSize !== size2d) Object.assign(canvas.style, {inlineSize: size2d, blockSize: size2d});
+    const kept = this.figures.kept(key);
+    const pixels = picturePixels(size);
+    paintFigure(canvas, kept, pixels);
+    if (kept) return;
+    const revision = card.dataset.revision, shows = () => card.dataset.blocksKey === entry.key && card.dataset.revision === revision;
+    void this.figures.picture(key, () => this.figureDocument(entry), {size, margin: Math.round(size * FIGURES.margin), wanted: shows}).then(made => {
+      if (!shows()) return;
+      if (made) { paintFigure(canvas, made, pixels); return; }
+      this.glyph(glyph, entry); show(canvas, false); show(glyph, true);
+    });
+  }
+  /** What a figure's picture shows, as a key: the entry, the picture it wears (its pack's, or the default skin) and its size. */
+  figureKey(entry, size) {
+    if (entry.kind !== 'mob') return `${entry.key}|${this.defaultSkin}|${size}`;
+    const full = this.catalogue?.get(entry.key);
+    return `${entry.key}|${full?.pack ?? entry.pack}|${full?.picture ?? ''}|${size}`;
+  }
+  /** The document a figure card shows: the mob in its default look, or the player a new character is, as the stage adds them. */
+  async figureDocument(entry) {
+    const service = this.service, editor = this.library.editor;
+    if (!service || typeof editor?.boxFigureRecord !== 'function') return null;
+    const made = entry.kind === 'mob' ? await service.character(this.catalogue?.get(entry.key) ?? entry) : await service.playerCharacter('default');
+    return madeDocument(editor, made, {facing: cardFacing(made.model)});
+  }
+  glyph(glyph, entry) {
+    const name = entry.glyph ?? (entry.kind === 'mob' ? 'person' : 'tiles');
+    if (glyph.dataset.glyph !== name) { glyph.dataset.glyph = name; glyph.innerHTML = icon(name); }
   }
   /** A picture that is not in an atlas (the interface's): read once, kept for the 64 seen last. */
   async sprite(card, entry) {

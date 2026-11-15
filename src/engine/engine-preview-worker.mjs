@@ -30,7 +30,7 @@ const THUMBNAIL_WAIT_MS = 60000;
 
 /** The interface's claim on this worker (engine-guard.mjs): every call into the engine is made with it held. */
 let guard = null;
-let wasm = null, previews = null, canvas = null, flat = null, progress = null, releasing = false, running = Promise.resolve();
+let wasm = null, previews = null, canvas = null, flat = null, readBack = null, progress = null, releasing = false, running = Promise.resolve();
 /** Why library pictures are drawn on the CPU (no GPU device, or its canvas gives no pixels), or null. */
 let gpuRefusal = null;
 /** The hover animation open in the worker: requests of an older session are answered `stale`. */
@@ -112,11 +112,24 @@ function frame({elapsed}) {
   return {...result, bitmap: picture()};
 }
 
-/** A picture of a document that is not the open one, framed by `mode` and `params` (styk_wasm::preview `Placement`). */
-function sketch({bytes, extension, tick, width, height, mode, params, background}) {
+/**
+ * A picture of a document that is not the open one, framed by `mode` and `params` (styk_wasm::preview `Placement`). With
+ * `pixels`, its pixels read back here (RGBA, not premultiplied) instead of the canvas's bitmap: a page that shows many small
+ * pictures (the Library's cards) pays about 25 ms of its frames for each bitmap of the GPU canvas it brings in, and nothing
+ * for pixels.
+ */
+function sketch({bytes, extension, tick, width, height, mode, params, background, pixels = false}) {
   canvasSize(width, height);
   const result = JSON.parse(previews.sketch(new Uint8Array(bytes), extension, tick, width, height, mode, Float64Array.from(params), background ?? NaN));
-  return {...result, bitmap: picture()};
+  if (!pixels) return {...result, bitmap: picture()};
+  const bitmap = picture();
+  readBack ??= new OffscreenCanvas(bitmap.width, bitmap.height);
+  if (readBack.width !== bitmap.width || readBack.height !== bitmap.height) { readBack.width = bitmap.width; readBack.height = bitmap.height; }
+  const context = readBack.getContext('2d', {willReadFrequently: true});
+  context.clearRect(0, 0, bitmap.width, bitmap.height);
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return {...result, pixels: context.getImageData(0, 0, readBack.width, readBack.height).data.buffer, width: readBack.width, height: readBack.height};
 }
 
 /**
@@ -253,7 +266,7 @@ async function release() {
   try { previews?.free(); } catch { /* already freed */ }
   previews = null;
   if (canvas) canvas.width = canvas.height = 1;
-  canvas = flat = null;
+  canvas = flat = readBack = null;
   // No call into the module may follow on this thread (wasm-bindgen's thread destructor).
   try { inside(guard, () => wasm?.__wbindgen_thread_destroy()); } catch { /* never started, or ended by the interface */ }
   self.postMessage({released: true});

@@ -123,7 +123,7 @@ export async function extractGameArt(job, {decode, signal, onProgress = () => {}
       source: {...source, bytes: archive.sourceBytes, entries: archive.entries.length, sha256: await sourceHashes.get(archive)},
       tints,
       counts: {
-        block: count(e => e.kind === 'block'), item: count(e => e.kind === 'item'), ui: count(e => e.kind === 'ui'), effect: count(e => e.kind === 'effect'),
+        block: count(e => e.kind === 'block'), item: count(e => e.kind === 'item'), ui: count(e => e.kind === 'ui'), effect: count(e => e.kind === 'effect'), skin: count(e => e.kind === 'skin'),
         animated: count(e => e.frames > 1), tinted: count(e => e.tint || e.top?.tint), approximate: count(e => e.approximate), guessed: count(e => e.guessed),
         pictures: pictures.files.size, pictureBytes: pictures.bytes,
       },

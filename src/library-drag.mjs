@@ -105,9 +105,11 @@ export function installLibraryDrag(source, target, {getAsset, onStart, position,
       onStart?.(drag.asset);
       const ghost = doc.createElement('div'); ghost.className = 'library-drag-ghost'; ghost.setAttribute('aria-hidden', 'true');
       ghost.style.setProperty('--library-matte', win.getComputedStyle(drag.card.querySelector('.library-thumbnail')).backgroundColor);
-      // The card's picture: its thumbnail, or a Blocks card's cell of its atlas (drawn as the card draws it).
+      // The card's picture: its thumbnail, or a Blocks card's cell of its atlas or its figure (drawn as the card draws it).
       const thumbnail = drag.card.querySelector('.library-thumbnail img, .library-thumbnail .blocks-picture:not([style*="display: none"])');
-      if (thumbnail) appendLocalized(ghost, thumbnail.cloneNode());
+      const copy = thumbnail?.cloneNode();
+      if (copy?.getContext) copy.getContext('2d').drawImage(thumbnail, 0, 0);
+      if (copy) appendLocalized(ghost, copy);
       const name = doc.createElement('span'); name.textContent = drag.asset.name; appendLocalized(ghost, name);
       const hint = doc.createElement('small'); localizedText(hint, (drag.asset.kind === 'folder' ? "libraryDrag.dropOnAFolder" : "libraryDrag.dropOnAFolderOrCanvas"), (drag.asset.kind === 'folder' ? {} : {})); appendLocalized(ghost, hint); drag.hint = hint;
       appendLocalized(doc.body, ghost); drag.ghost = ghost;

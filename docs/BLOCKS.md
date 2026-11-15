@@ -174,16 +174,23 @@ Disconnect, copying a branch of it) and Combine, which refuse it with a message.
 **Refused.** A Pivot file cannot hold a box figure: the export names the feature, as it does for the others it
 cannot keep (a Pivot figure file refuses only when the figure it saves is one).
 
-**In the interface** (`src/blocks/`: `characters.mjs` wires it, `box-turn.mjs`, `box-turn-cue.mjs`, `box-dial.mjs`, `box-sections.mjs`,
+**In the interface** (`src/blocks/`: `characters.mjs` wires it, `box-turn.mjs`, `box-grab.mjs`, `box-dial.mjs`, `box-sections.mjs`,
 `box-pictures.mjs`, `skin-dialog.mjs`; styles `src/styles/features/blocks-characters.css`).
 
 - *Adding one.* The Library's Characters, Mobs, Items and Interface cards put their figure at the stage's centre (a
   double-click or Enter) or where the card is dropped, one history step, with the turn step the editor setting
   `blocksTurnSteps` gives. **Your skin…** (and the Add menu's **Character from skin…**) opens a small dialog: choose a skin
-  file or drop one (until then it shows the app's own plain skin, which Add character adds), the arms preselected from the
-  file, a preview the engine draws that turns with the same dial Properties has, and **Add character**; the figure is named
-  after the file. **Player name…** (where the build can look one up) asks for the name and says that the typed name is sent
-  to the game's service. A PNG of a skin's size dropped on the stage opens the same dialog, with **Add as picture** for an
+  file or drop one, or pick one of the game's own skins in the row of their faces under the preview (until then it shows
+  what a new character wears: the game's **Steve** when the game is connected, which the row shows chosen, else the app's own
+  plain skin, with one line, "Connect the game to use its own skins.", and the Library's **Connect game art…**; skins
+  connected while the dialog is open are offered at once), the arms preselected from the file or the game's skin (the
+  game's slim skin with Slim), a preview the engine draws that turns with the same dial Properties has, and **Add
+  character**; the figure is named after the file or the game's skin. A game skin is stored in the document as any chosen
+  skin is ([GAME-ART.md](GAME-ART.md#the-games-own-skins)). **Player name…** (where the build can look one up) asks for the name and says that the typed name is sent
+  to the game's service: **Look up** shows the player, and **Add character** (or Enter) with a name not looked up yet looks
+  it up and adds the player once found, named as the profile writes the name in whatever case it was typed; a failure (no
+  such player, no connection, a rate limit, a service that changed) says what happened in the dialog, which stays open with
+  the name typed ([GAME-ART.md](GAME-ART.md#a-skin-by-player-name)). A PNG of a skin's size dropped on the stage opens the same dialog, with **Add as picture** for an
   ordinary image; any other picture is imported as before. The Add menu's **Blocks…** opens the Library on Blocks with its
   search focused.
 - *Selecting a part.* A click on a part's faces selects that part (the artwork pick answers the part under the point,
@@ -191,21 +198,33 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   the selected part while it is under the pointer, though another is in front of it, so a drag swings what was chosen; a
   click again on it where parts overlap selects the one behind (the pick lists them, `box_parts_at`), round to the nearest
   after the last, and the message slot says so ("Right arm · click again for the part behind").
-- *Turning on the stage.* Holding the depth key (D) and dragging sideways over a part turns it a view every 24 px (a
-  boundary needs 4 px past it either way, so a pointer resting on one never flickers; a flick under 180 ms turns one view
-  however far it goes), up or down tilts it. The axis is the one the drag has gone further along, from its first 6 px
-  until its first view, and then it holds: a drag that starts a little sideways and goes on up tilts. The part is the one
-  whose faces are under the pointer (the artwork pick; the selected part where parts overlap), whatever the tool and
-  whether joints are shown, on a figure selected or not. Over the body (the figure's trunk: the part at the root that
-  carries others, or its one root part when that carries nothing, `trunkOf`) sideways turns the whole figure and up or
-  down leans the body; over the figure's origin, or over no figure while one box figure is selected, the drag acts on the
-  selection as Q and E do (a whole figure's tilt is its body's lean). Over a joint of a figure with 3D parts, or the artwork
-  of a figure that is not a box figure, D keeps posing 3D parts in depth; a flat figure's joints are passed over. A drag is one history step. While D is held the part a drag would turn is outlined on
-  the stage with Build's highlight of what the pointer is over (the selection blue, dashed, a light tint), or the whole
-  figure's bounds, outlined without the tint, when the drag turns the whole figure; the outline is where the artwork pick finds that part
-  (`box-turn-cue.mjs`), and it goes when D is released. The message slot names it, its view and which way to drag ("Head
-  · front · 0° · drag sideways to turn, up to tilt"; over the body "… up to lean"), and while a turn is under way what
-  turns and its view ("Head · turned right · 45°").
+- *Turning on the stage* (`box-turn.mjs`; the arithmetic in `box-grab.mjs`). Holding the depth key (D), a person takes a part
+  where they like and pulls: the point of the part under the pointer follows the pointer, the part turning and tilting
+  together in whole views in one drag. The point held is the one of the part's own boxes under the press (on its faces toward
+  the viewer, the nearest), in the part's frame; where it lands in another view comes from the pose's `orient` and `linear`
+  without asking the engine ([engine/boxes.md](engine/boxes.md), "What the interface reads"). Each way the part can turn (its
+  turn and its tilt; for the whole figure its facing and its body's lean) moves that point some way on the screen at the
+  press, and a drag along that way turns the part that way, the views following as the point would follow the pointer; the
+  two ways add up. Seen from the front, a drag sideways across a head turns it and a drag up tilts it; a diagonal drag does
+  both; seen from the side, a drag up at the face raises the face and the same drag at the back of the head lowers it, and a
+  drag forward over the top nods it; a limb hanging down twists when its surface is dragged sideways and comes forward when its
+  end is pulled forward. Two ways that move the point alike (within a cosine of 0.8) leave the drag to the one that moves it
+  further, so the head over the top nods rather than turns. A short lever turns more slowly (a press on the axis of a turn
+  turns nothing that way, and no part turns faster than a radian every 16 px), and a view that would turn the held point
+  away from the viewer is never walked into, so a part turns as far as the point can follow (a head grabbed at its face turns
+  to its side, no further). A view changes a fifth of a view past half way, either way, so a pointer resting between two never
+  flickers, at most four views a pointer move; the views come from where the pointer is, so bringing it back brings them back.
+  A flick under 180 ms turns at most one view either way, a short one the view it went toward. The part is the one whose faces
+  are under the pointer (the artwork pick; the selected part where parts overlap), whatever the tool and whether joints are
+  shown, on a figure selected or not. Over the body (the figure's trunk: the part at the root that carries others, or its one
+  root part when that carries nothing, `trunkOf`) the drag turns the whole figure (its facing) and leans the body; over the
+  figure's origin, or over no figure while one box figure is selected, it acts on the selection as Q and E do (a whole
+  figure's tilt is its body's lean), held by a point in front of the middle of its boxes (half their diagonal before it, as if
+  it were a ball that size). Over a joint of a figure with 3D parts, or the artwork of a figure that is not a box figure, D
+  keeps posing 3D parts in depth; a flat figure's joints are passed over. A drag is one history step; Esc puts it back. Nothing
+  is drawn on the stage for turning: the message slot names what a drag would turn and its view ("Head · front · 0° · drag to
+  turn it"; over the body the figure, "Steve · front · 0° · drag to turn it"), and while a turn is under way what turns and its
+  view, with its tilt when it has one ("Head · turned right · 45° · tilted up · 45°").
 - *The view a part is seen in.* Everything that names or sets a part's turn (the dial, the words beside it, the message
   slot) uses the view the part is seen in on the screen, not the turn it stores relative to the part it hangs from
   (`seenView`, src/blocks/box-turn.mjs): the figure's facing plus the turns of every part from the root down to it, in
@@ -233,7 +252,9 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
 - *Moving a part* (src/blocks/part-handles.mjs, the one module that knows the engine's part offsets). The selected part
   shows a second handle where it hangs (an arm's shoulder, a leg's hip, the head's neck), in the orange of a figure's
   origin beside the red end that swings it; only the selected part shows it, drawn over the others, so a small character
-  stays calm. The trunk (the part that hangs from the root with its pivot at the model's origin: the body) has none, and
+  stays calm. Every handle of a box figure (a part's end, this base, the origin) is the size the app's joints have at their
+  fullest at that zoom (`baseHandleRadius`, src/canvas-interactions.mjs): a hand (a part of no length) or a bone seen end-on
+  does not shrink the joints around it, as a short segment of a stick figure does. The trunk (the part that hangs from the root with its pivot at the model's origin: the body) has none, and
   no Position or Put back in place: moving it is moving the figure, which its origin does. This is read from the model,
   not a name: legs that hang from the root beside the trunk keep theirs. A base that would touch another handle of its
   figure (the head's on the body's end) is drawn and found one handle-width along the part's own bone instead (never
@@ -534,7 +555,19 @@ not-official line.
 **The cards** are one listbox with one tab stop (`aria-activedescendant`; arrows, Home, End, Page Up and Down move
 the selection; Enter activates; Shift+F10 opens a card's menu), three columns at the inspector's widths. A card's
 picture is its cell of its pack's atlas, drawn at a whole number of device pixels per texel and never smoothed; an
-interface picture is read on its own (64 kept). Only the rows in sight and a margin exist (`src/ui/virtual-window.mjs`,
+interface picture is read on its own (64 kept). A mob's card and **Your skin…** show the figure itself, flat as the
+stage draws it (the mob in its default look, the player a new character is: the game's Steve, or the app's plain
+skin), turned 45° (a long animal, first seen from its side, turned 45° toward the viewer; chosen by eye on every mob of
+the game among 0°, ±30°, ±45°, 90° and 135°), fitted to the thumbnail with a tenth of it as margin all round, so a
+silverfish is not lost and the ender dragon not cropped. The engine's preview worker draws it
+(`src/blocks/box-pictures.mjs`, `madeDocument` and `boxPictures`; the same drawing the skin dialog's preview uses),
+two at a time, read back there as pixels ([engine/rendering.md](engine/rendering.md)), into a canvas the card keeps;
+the last 96 are kept, and they go when the game art changes. A card shows its name at once and its picture when it is
+drawn, at the same size, so nothing moves. Only the cards in the window ask, the newest first; an ask whose card has
+scrolled away by its turn is dropped; and nothing is started while the list scrolls or for 150 ms after, because the
+worker's drawing competes with the window's frames (drawn during a fling, they stalled it up to 430 ms). The drag
+ghost copies the card's picture, a figure's too. Item and block cards show their atlas cell, the item's own flat
+picture. Only the rows in sight and a margin exist (`src/ui/virtual-window.mjs`,
 which Build's Structure uses too), in a pool of cards that only grows: a card keeps its entry while the entry stays
 in view, and scrolling or typing rewrites cards and inserts none. An insertion makes the browser re-check every
 `:has()` rule of the app's stylesheets and restyle much of the window, 4 to 14 ms a time, which a list of
@@ -575,13 +608,24 @@ what it keeps) and the not-official line.
 **Measured** on the 1.21.5 game art (1,762 entries) in the desktop app on a 144 Hz screen: the source's first paint
 130 to 180 ms from a cold start (reading the catalogue and the atlas), a keystroke in Search 2.5 to 6.5 ms of script
 and its result in the next frame, and scrolling 120 px a frame through the whole list at 7.0 ms a frame (median; two
-of 657 frames over 20 ms), drawing 0.75 ms a step.
+of 657 frames over 20 ms), drawing 0.75 ms a step. With the mobs drawn as themselves, measured on 2026-11-15 in the
+desktop app (a window off-screen) with 1.21.5 and its 90 mobs (1,854 entries), against the same build with the
+figures switched off (the glyph each mob card showed before), three runs each: a fling of 120 px a frame through the
+mobs alone and through the whole list is unchanged, 6.9 ms a frame (median; 95th percentile 7.0 to 13.9 ms before
+and after, at most one of 693 frames over 20 ms either way), and no picture is drawn during it. At rest, a screenful of
+15 pictures costs about one frame of 25 to 35 ms each while they are drawn (the read-back; 14 to 16 frames over 20 ms, at most 76 ms), and once kept
+a card scrolled back shows its picture in the frame it appears.
 
 **Checks.** `tests/blocks-library.test.mjs` (the registry, the list's order, Show and Search, the layout and the
 arrow keys, the pack order, the connection's words, hand-off and ways forward), `tests/virtual-window.test.mjs`, and
 `npm run test:blocks-library` (`tests/blocks-library.browser.mjs`): a made-up game file connected through the dialog
 after a failure, a change the store reports while the source reads it (read once that read ends, never left stale), browsing, Show, Search, a registered kind, 2,000 entries, and Settings' add, reorder, turn step
-and remove. Nothing of the game is used.
+and remove; then a made-up game with its own skins and a made-up mob: the mob's card and Your skin… show the figure
+(their colours read from the card's pixels), a fling through 240 mobs starts no picture and the last card gets its own
+once the list rests, only the cards in sight are drawn, and the skin dialog offers the made-up default skin, chosen.
+`tests/blocks-library.test.mjs` also states which cards show a figure and the bounded set they draw from (at most so
+many at a time, the newest first, none for a card that left, none while paused, released on `forget`). Nothing of
+the game is used.
 
 ## Measured against
 

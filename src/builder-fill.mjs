@@ -55,9 +55,9 @@ function angle(edge){const p=edge.points[0],q=edge.points[1]??edge.to.point;retu
 export function bucketRegion(geometry,point) {
   return enclosedRegions(geometry).find(region=>pointInFill(region.points,point))??null;
 }
-export function drawFillHighlight(ctx,points,project,{preview=false,fill=true}={}) {
+export function drawFillHighlight(ctx,points,project,{preview=false}={}) {
   if(!points?.length)return;
   ctx.save();ctx.beginPath();points.forEach((point,i)=>{const p=project(point);if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y);});ctx.closePath();
-  if(fill){ctx.fillStyle=preview?'rgba(13,153,255,.2)':'rgba(13,153,255,.1)';ctx.fill();}
+  ctx.fillStyle=preview?'rgba(13,153,255,.2)':'rgba(13,153,255,.1)';ctx.fill();
   ctx.strokeStyle='#0d99ff';ctx.lineWidth=2;ctx.setLineDash(preview?[5,4]:[]);ctx.stroke();ctx.restore();
 }

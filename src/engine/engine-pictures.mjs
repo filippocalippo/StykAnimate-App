@@ -33,16 +33,20 @@ export const placement = {
  * `report` (a document in the editor's own form) at `tick`, `width × height` pixels, on
  * transparency or on `background` (ARGB; null: the document's own backgrounds).
  * @param {object} report
- * @param {{tick?: number, width: number, height: number, placement?: {mode: number, params: number[]}, background?: number|null, signal?: AbortSignal}} options
+ * With `pixels`, the worker reads the picture back and the bitmap is made here from its pixels: for many small pictures
+ * shown at once (the Library's cards), whose GPU bitmaps would cost the page's frames about 25 ms each to bring in.
+ * @param {{tick?: number, width: number, height: number, placement?: {mode: number, params: number[]}, background?: number|null, signal?: AbortSignal, pixels?: boolean}} options
  * @returns {Promise<{bitmap: ImageBitmap, artwork: boolean}|null>}
  */
-export async function engineDocumentPicture(report, {tick = 0, width, height, placement: placed = placement.card(), background = null, signal} = {}) {
+export async function engineDocumentPicture(report, {tick = 0, width, height, placement: placed = placement.card(), background = null, signal, pixels = false} = {}) {
   const previews = await enginePreviews();
   if (!previews?.usable) return null;
   try {
     const bytes = new TextEncoder().encode(JSON.stringify(report)).buffer;
-    const answer = await previews.request({operation: 'sketch', bytes, extension: 'json', tick, width, height, ...placed, background}, {signal, transfer: [bytes]});
-    return answer.refused || !answer.bitmap ? null : {bitmap: answer.bitmap, artwork: answer.artwork !== false};
+    const answer = await previews.request({operation: 'sketch', bytes, extension: 'json', tick, width, height, ...placed, background, pixels}, {signal, transfer: [bytes]});
+    if (answer.refused) return null;
+    const bitmap = answer.pixels ? await createImageBitmap(new ImageData(new Uint8ClampedArray(answer.pixels), answer.width, answer.height)) : answer.bitmap;
+    return bitmap ? {bitmap, artwork: answer.artwork !== false} : null;
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
     return null;

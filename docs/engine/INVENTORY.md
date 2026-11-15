@@ -513,9 +513,9 @@ Interface: stays in JS.
 | `src/blocks/block-tools.mjs` |  | stays | Blocks interface: the block tools in Draw, their gestures through the engine session (docs/BLOCKS.md) |
 | `src/blocks/blocks-settings.mjs` |  | stays | Blocks interface: Settings › Blocks (docs/BLOCKS.md) |
 | `src/blocks/box-dial.mjs` |  | stays | Blocks interface: the turn dial of a box figure (docs/BLOCKS.md) |
+| `src/blocks/box-grab.mjs` |  | stays | Blocks interface: where a point of a box part held with D lands in another view, and the walk through the views (docs/BLOCKS.md) |
 | `src/blocks/box-pictures.mjs` |  | stays | Blocks interface: pictures of box figures drawn by the engine's preview worker (docs/BLOCKS.md) |
 | `src/blocks/box-sections.mjs` |  | stays | Blocks interface: a box figure's Facing, Turn, Looks and Skin in Properties (docs/BLOCKS.md) |
-| `src/blocks/box-turn-cue.mjs` |  | stays | Blocks interface: the outline of what a drag with D held would turn (docs/BLOCKS.md) |
 | `src/blocks/box-turn.mjs` |  | stays | Blocks interface: turning a box figure on the stage and by keys (docs/BLOCKS.md) |
 | `src/blocks/build-dialog.mjs` |  | stays | Blocks interface: the dialog that brings in a build (docs/BLOCKS.md) |
 | `src/blocks/card-kinds.mjs` |  | stays | Blocks interface: what a Library card does, by kind (docs/BLOCKS.md) |

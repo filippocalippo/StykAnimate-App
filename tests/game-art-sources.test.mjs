@@ -249,7 +249,7 @@ test('a skin is looked up by player name only, with the arm width the profile st
   assert.equal(skin.name, 'BlockBuilder'); assert.equal(skin.slim, false); assert.equal(skin.width, 64); assert.equal(skin.height, 64);
   assert.ok(Buffer.from(skin.bytes).equals(services.skin));
   assert.deepEqual(services.requests.map(request => `${request.host}${request.route}`), [
-    'api.mojang.com/users/profiles/minecraft/BlockBuilder', `sessionserver.mojang.com/session/minecraft/profile/${'0123456789abcdef'.repeat(2)}`, `textures.minecraft.net/texture/${'a'.repeat(64)}`]);
+    'api.minecraftservices.com/minecraft/profile/lookup/name/BlockBuilder', `sessionserver.mojang.com/session/minecraft/profile/${'0123456789abcdef'.repeat(2)}`, `textures.minecraft.net/texture/${'a'.repeat(64)}`]);
   // Spacing is between the starts of two lookups: measured from the end of the first, a slow first lookup on a busy
   // machine has already used the gap up.
   const first = source.lastLookup;
@@ -259,6 +259,7 @@ test('a skin is looked up by player name only, with the arm width the profile st
   assert.equal((await source.skinByName('blockbuilder')).name, 'BlockBuilder');
   assert.equal(services.requests.length, 0, 'a name looked up a moment ago is answered without asking again');
 
+  // An unknown name, as the services answer it now (404 with an error body) and as the older address once did (204).
   await assert.rejects(source.skinByName('NoSuchPlayer'), errors('noPlayerHasThisName'));
   await assert.rejects(source.skinByName('PlainOne'), errors('thisPlayerUsesADefaultSkin'));
   await assert.rejects(source.skinByName('FarSkin'), errors('theSkinIsNotASkinPicture'));
@@ -271,6 +272,33 @@ test('a skin is looked up by player name only, with the arm width the profile st
   services.state.profiles = 'ok';
   await assert.rejects(source.skinByName('SomeoneElse'), errors('tooManyPlayerLookups'));
   assert.equal(services.requests.length, 1, 'nothing is sent while the service asked to wait');
+});
+
+test('each way a player lookup fails says what happened, and a stray refusal of the current address is asked again of the older one', async t => {
+  reset();
+  const root = await scratch(t), source = sources(root, { lookupGapMs: 0 });
+  const routes = () => services.requests.map(request => `${request.host}${request.route}`);
+  // The older address's "no content" for an unknown name.
+  await assert.rejects(source.skinByName('OldEmpty'), errors('noPlayerHasThisName'));
+
+  // A 403 from the current address: the older one answers.
+  services.state.profiles = 'forbidden'; services.requests.length = 0;
+  assert.equal((await source.skinByName('SlimOne')).name, 'SlimOne');
+  assert.deepEqual(routes().slice(0, 2), ['api.minecraftservices.com/minecraft/profile/lookup/name/SlimOne', 'api.mojang.com/users/profiles/minecraft/SlimOne']);
+
+  // A server error: try again later.
+  services.state.profiles = 'down';
+  await assert.rejects(source.skinByName('BlockBuilder'), error => errors('theServiceDidNotAnswerAsExpected')(error) && error.messageParams.host === 'api.minecraftservices.com');
+
+  // Answers of a shape this version does not know: the service changed.
+  services.state.profiles = 'changed';
+  await assert.rejects(source.skinByName('PlainOne'), errors('thePlayerServiceHasChanged'));
+  services.state.profiles = 'ok';
+  await assert.rejects(source.skinByName('OddSession'), errors('thePlayerServiceHasChanged'));
+
+  // No network: the host could not be reached.
+  const offline = sources(root, { lookupGapMs: 0, fetcher: async () => { throw new TypeError('fetch failed'); } });
+  await assert.rejects(offline.skinByName('BlockBuilder'), error => errors('couldNotReach')(error) && error.messageParams.host === 'api.minecraftservices.com');
 });
 
 test('a read the page abandons is closed after a while without a request', async t => {

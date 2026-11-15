@@ -1029,11 +1029,121 @@ fn the_read_names_each_part_and_the_view_the_evaluation_shows() {
     let parts: Vec<Value> = read.get("parts").unwrap().elements().unwrap().iter().collect();
     assert_eq!(parts.len(), 7);
     let head = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(2.0)).unwrap();
+    // Where its points are drawn (`orient`, `linear`) is stated by the_read_places_a_parts_points_as_the_stage_draws_them.
+    let mut head = head.as_obj().unwrap().clone();
+    head.remove_all(["orient", "linear"]);
+    let head = &Value::object(head);
     assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"offset":[0,0],"swing":0,"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true},"base":{"x":200,"y":204},"end":{"x":200,"y":172}}"#);
     let hand = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(5.0)).unwrap();
     assert_eq!((hand.get("node"), hand.get("parent").and_then(Value::as_f64)), (Some(&Value::Bool(true)), Some(3.0)));
     let leg = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(6.0)).unwrap();
     assert_eq!(leg.get("parent"), Some(&Value::Null), "a leg hangs from the root");
+}
+
+/// [`SNOUT`] with rests of its own (relative to the body they hang from): a tail raised and turned, a leg splayed.
+fn rested() -> String {
+    SNOUT
+        .replace(r#""id":"tail","name":"Tail","parent":"body","#, r#""id":"tail","name":"Tail","parent":"body","rest":[30,20,0],"#)
+        .replace(r#""id":"frontLeg","name":"Front leg","parent":"body","#, r#""id":"frontLeg","name":"Front leg","parent":"body","rest":[0,0,15],"#)
+}
+
+/// What the read says of a part's orientation and picture is what the stage draws, so the interface can work out where a point of
+/// a part lands in another view (docs/engine/boxes.md, "What the interface reads"): a part's `orient` is its parent's (the figure's
+/// own `orient` for a part at the root, its facing) times its own turn, tilt and rest; its handle is `base` plus its bone drawn by
+/// `linear · (orient · bone).xy`, at least `LEVER` of the bone's length (along an axis across it for a bone seen end-on); and the
+/// figure's `linear` draws a part's offset as the stage moves it. For a figure turned, tilted, leaning, swung, rolled, mirrored and
+/// scaled.
+#[test]
+fn the_read_places_a_parts_points_as_the_stage_draws_them() {
+    type M = [[f64; 3]; 3];
+    let matrix = |value: Option<&Value>| -> M {
+        let n = value.and_then(Value::numbers).expect("nine numbers");
+        assert_eq!(n.len(), 9);
+        [[n[0], n[1], n[2]], [n[3], n[4], n[5]], [n[6], n[7], n[8]]]
+    };
+    let product = |a: &M, b: &M| -> M { std::array::from_fn(|r| std::array::from_fn(|c| a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c])) };
+    let apply = |m: &M, v: [f64; 3]| -> [f64; 3] { std::array::from_fn(|r| m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2]) };
+    // `Ry(turn) · Rx(−tilt)`, degrees: a part's own view (docs/engine/boxes.md, "Evaluation").
+    let own = |turn: f64, tilt: f64| -> M {
+        let (st, ct, sa, ca) = (turn.to_radians().sin(), turn.to_radians().cos(), tilt.to_radians().sin(), tilt.to_radians().cos());
+        [[ct, -st * sa, st * ca], [0.0, ca, sa], [-st, -ct * sa, ct * ca]]
+    };
+    let near = |a: &M, b: &M, what: &str| {
+        for r in 0..3 {
+            for c in 0..3 {
+                assert!((a[r][c] - b[r][c]).abs() < 1e-9, "{what}: {a:?} against {b:?}");
+            }
+        }
+    };
+    let degrees = |view: &Value, key: &str| view.get(key).and_then(Value::as_f64).unwrap();
+    let json = rested();
+    let parsed = model(&json);
+    let poses: [(f64, &[(u32, f64, f64)], f64, bool, f64); 4] = [
+        (0.0, &[], 0.0, false, 1.0),
+        (90.0, &[(2, 45.0, 45.0), (5, -90.0, 45.0)], 0.0, false, 1.0),
+        (135.0, &[(1, 0.0, 45.0), (2, 90.0, -45.0), (4, 45.0, 0.0)], 0.7, true, 1.6),
+        (-45.0, &[(3, 45.0, 0.0), (5, 0.0, 90.0)], -1.5707963267948966, false, 0.5),
+    ];
+    for (facing, turns, roll, mirror, scale) in poses {
+        let what = format!("facing {facing}, turns {turns:?}, rolled {roll}, mirrored {mirror}, scale {scale}");
+        let mut editor = Editor::new();
+        let uid = editor.insert(&json, &format!(r#","facing":{facing}"#));
+        for (segment, turn, tilt) in turns {
+            editor.ok("setBoxPart", &format!(r#"[{{"segment":{segment},"turn":{turn},"tilt":{tilt}}}]"#));
+        }
+        // Every part swung away from its rest.
+        let swung: Vec<f64> = angles(&editor.object(uid)).iter().zip([0.2, -0.1, 0.6, -0.4, 0.3]).map(|(angle, swing)| angle + swing).collect();
+        editor.ok("updateObject", &format!(r#"[{{"angles":{}}}]"#, text(&Value::nums(&swung))));
+        if mirror {
+            editor.ok("updateObject", r#"[{"image_text_flags":1}]"#);
+        }
+        if scale != 1.0 {
+            editor.ok("scaleSelection", &format!("[{scale}, {{}}]"));
+        }
+        if roll != 0.0 {
+            editor.ok("rotateFigure", &format!("[{roll}]"));
+        }
+        let read = editor.read("getBoxPose", "[]");
+        let root = matrix(read.get("orient"));
+        near(&root, &own(degrees(read.get("view").unwrap(), "turnDegrees"), 0.0), &format!("{what}: the figure's own orientation is its facing"));
+        let parts: Vec<Value> = read.get("parts").unwrap().elements().unwrap().iter().collect();
+        let part_of = |id: u32| parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(id as f64)).unwrap();
+        for (position, model_part) in parsed.parts.iter().enumerate() {
+            let id = position as u32 + 1;
+            let (part, shape) = (part_of(id), &model_part.part);
+            let orient = matrix(part.get("orient"));
+            let above = model_part.parent.map_or(root, |parent| matrix(part_of(parent as u32 + 1).get("orient")));
+            let view = part.get("view").unwrap();
+            let carried = product(&product(&above, &own(degrees(view, "turnDegrees"), degrees(view, "tiltDegrees"))), &boxes::rotation_matrix(shape.rest));
+            near(&orient, &carried, &format!("{what}: part {id}'s orientation is its parent's carrying its own view and rest"));
+            let l = part.get("linear").and_then(Value::numbers).expect("four numbers");
+            let drawn = |v: [f64; 3]| [l[0] * v[0] + l[1] * v[1], l[2] * v[0] + l[3] * v[1]];
+            let bone: [f64; 3] = std::array::from_fn(|axis| shape.end[axis] - shape.pivot[axis]);
+            let k = (l[0] * l[3] - l[1] * l[2]).abs().sqrt();
+            let full = bone.iter().map(|b| b * b).sum::<f64>().sqrt() * k;
+            let along = drawn(apply(&orient, bone));
+            let length = along[0].hypot(along[1]);
+            let direction = if length > full * 1e-9 {
+                along
+            } else {
+                let across = [bone[1].abs(), bone[0].abs(), bone[2].abs()];
+                let axis = if across[0] <= across[1] && across[0] <= across[2] { [0.0, 1.0, 0.0] } else if across[1] <= across[2] { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+                drawn(apply(&orient, axis))
+            };
+            let (norm, handle) = (direction[0].hypot(direction[1]), length.max(boxes::LEVER * full));
+            let base = stage(&read, id, "base");
+            let expected = [base[0] + direction[0] / norm * handle, base[1] + direction[1] / norm * handle];
+            let end = stage(&read, id, "end");
+            assert!((end[0] - expected[0]).abs() < 1e-3 && (end[1] - expected[1]).abs() < 1e-3, "{what}: part {id}'s handle at {end:?}, not {expected:?}");
+        }
+        // The figure's picture draws an offset as the stage moves the part by it.
+        let (was, offset) = (stage(&read, 3, "base"), [3.0, -2.0]);
+        let l = read.get("linear").and_then(Value::numbers).expect("four numbers");
+        editor.ok("setBoxPart", &format!(r#"[{{"segment":3,"offset":{}}}]"#, text(&Value::nums(&offset))));
+        let now = stage(&editor.read("getBoxPose", "[]"), 3, "base");
+        let expected = [was[0] + l[0] * offset[0] + l[1] * offset[1], was[1] + l[2] * offset[0] + l[3] * offset[1]];
+        assert!((now[0] - expected[0]).abs() < 1e-3 && (now[1] - expected[1]).abs() < 1e-3, "{what}: the snout moved to {now:?}, not {expected:?}");
+    }
 }
 
 /// Each part's swing as the read gives it (`swing`, degrees): its stored angle less its rest direction in the view on show, 0 at rest
