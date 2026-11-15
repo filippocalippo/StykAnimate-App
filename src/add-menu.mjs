@@ -9,22 +9,17 @@
  */
 import {messageTuple} from './localization-bindings.mjs';
 import {t as interfaceText} from './localization.mjs';
-import {figureRows} from './figure-types.mjs';
+import {listedFigureRows} from './figure-types.mjs';
 
 /** The Add menu lists at most this many of the project's figures; All in this project… shows every one, with search. */
 export const ADD_MENU_PROJECT_ROWS = 10;
 const KIND_ICONS = Object.freeze({Movieclip: 'frame', Text: 'text', Image: 'image', Item: 'image'});
 
-/**
- * The figure types a person can add another copy of, as rows (no type fetched): not a drawing layer's cels nor a block
- * layer's carriers, which are what those layers show and never figures of their own.
- */
-export const addableFigureRows = figures => figureRows(figures).filter(row => row.cel === null && row.kind !== 'Blocks');
-
 /** The Add menu's rows (src/ui/ui-menu.mjs items). `draw`: opened from Draw's +. */
 export function addMenuItems(app, {draw = false} = {}) {
   const {editor} = app;
-  const rows = addableFigureRows(editor.report.figure_types ?? []);
+  // A drawing's cels and a block layer's carriers are those layers' contents, never figures to add again.
+  const rows = listedFigureRows(editor.report.figure_types ?? []);
   const project = rows.slice(0, ADD_MENU_PROJECT_ROWS).map(row => ({
     label: String(row.name || `Figure ${row.id}`), icon: KIND_ICONS[row.kind] ?? 'person', run: () => app.addProjectFigure(row.id),
   }));

@@ -28,7 +28,9 @@ export function readLibraryDrag(transfer) {
 
 // Keep in-app drags out of the native OS drag loop. While held, only move a
 // cached thumbnail on the compositor; parsing and scene insertion happen on up.
-export function installLibraryDrag(source, target, {getAsset, onStart, position, insert, getDestination, moveItem, onError}) {
+// `source` holds the cards (every source's: My library's grid and Blocks' list); `scroller` scrolls while a card is
+// held near its edge (the source's parent by default).
+export function installLibraryDrag(source, target, {getAsset, onStart, position, insert, getDestination, moveItem, onError, scroller = source.parentElement}) {
   const doc = source.ownerDocument, win = doc.defaultView;
   let drag = null, frame = 0, suppressClick = false;
   const destinationAt = event => {
@@ -57,7 +59,7 @@ export function installLibraryDrag(source, target, {getAsset, onStart, position,
       if (drag.said) { drag.hint.textContent = drag.said; }
       else localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? "libraryDrag.addToScene" : "libraryDrag.dropOnAFolderOrCanvas")), (destination?.kind === 'folder' ? {name: destination.name} : (destination ? {} : {})));
     }
-    const scroll = source.parentElement, rect = scroll.getBoundingClientRect();
+    const scroll = scroller, rect = scroll.getBoundingClientRect();
     if (drag.clientX >= rect.left && drag.clientX <= rect.right && drag.clientY >= rect.top && drag.clientY <= rect.bottom) {
       const amount = drag.clientY < rect.top + 28 ? -10 : drag.clientY > rect.bottom - 28 ? 10 : 0, before = scroll.scrollTop;
       if (amount) { scroll.scrollTop += amount; if (scroll.scrollTop !== before) frame = win.requestAnimationFrame(paint); }

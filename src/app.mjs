@@ -178,7 +178,7 @@ import {
   gradientAngleFromBackground,
   inverseCameraScale,
 } from "./pivot/background.mjs";
-import {findFigureType, figureRows} from './figure-types.mjs';
+import {findFigureType, figureRows, listedFigureRows} from './figure-types.mjs';
 import {traceBegin, traceComplete, traceEnd, tracePhase, tracing, tuned} from './trace.mjs';
 import {tableOf} from './lazy-table.mjs';
 import {startDevtools} from './devtools-gate.mjs';
@@ -5195,7 +5195,7 @@ const projectProvider = {
     }
     if (context?.mode !== "draw") {
       // The rows of the figure types say which are movieclips, with no type fetched from the engine.
-      const types = new Map(figureRows(editor.report.figure_types).map((row) => [row.id, row]));
+      const types = new Map(listedFigureRows(editor.report.figure_types).map((row) => [row.id, row]));
       for (const object of editor.selectionFrame?.objects ?? []) {
         const type = types.get(object.figure_type_id), name = type?.name;
         const match = name && fuzzyMatch(query, name);
@@ -6041,7 +6041,7 @@ async function init() {
   const libraryInsert = (asset, point) =>
     builderMode?.active ? toast(interfaceText("app.finishTheFigureOrReturnToAnimateTo2"), "app.finishTheFigureOrReturnToAnimateTo2", {}) : window.styk.library.insert(asset, point);
   installLibraryDrop(viewport, {position: worldPoint, insert: libraryInsert, onError: fail});
-  installLibraryDrag(window.styk.library.grid, viewport, {
+  installLibraryDrag(window.styk.library.content, viewport, { scroller: window.styk.library.content,
     getAsset: card => window.styk.library.assetFor(card),
     onStart: asset => window.styk.library.dragStarted(asset),
     getDestination: (hit, asset) => window.styk.library.dragDestination(hit, asset),

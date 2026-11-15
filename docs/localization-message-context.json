@@ -25,19 +25,19 @@
   },
   "app.allInThisProject": {
     "locations": [
-      "src/add-menu.mjs:47"
+      "src/add-menu.mjs:42"
     ],
     "context": "{ label: rows.length > ADD_MENU_PROJECT_ROWS ? interfaceText('app.allLengthInThisProject', {length: rows.length}) : interfaceText(\"app.allInThisProject\"), label"
   },
   "app.allLengthInThisProject": {
     "locations": [
-      "src/add-menu.mjs:47"
+      "src/add-menu.mjs:42"
     ],
     "context": "{ label: rows.length > ADD_MENU_PROJECT_ROWS ? interfaceText('app.allLengthInThisProject', {length: rows.length}) : interfaceText(\"app.allInThisProject\"), label"
   },
   "app.animations": {
     "locations": [
-      "src/add-menu.mjs:50"
+      "src/add-menu.mjs:45"
     ],
     "context": "{ label: interfaceText(\"app.examples\"), labelKey: \"app.examples\", icon: \"layers\", submenu: [{ command: \"rig-examples\", icon: \"person\", label: interfaceText(\"app"
   },
@@ -424,7 +424,7 @@
   },
   "app.examples": {
     "locations": [
-      "src/add-menu.mjs:50"
+      "src/add-menu.mjs:45"
     ],
     "context": "{ label: interfaceText(\"app.examples\"), labelKey: \"app.examples\", icon: \"layers\", submenu: [{ command: \"rig-examples\", icon: \"person\", label: interfaceText(\"app"
   },
@@ -491,7 +491,7 @@
   },
   "app.finishTheFigureOrReturnToAnimateTo3": {
     "locations": [
-      "src/add-menu.mjs:32",
+      "src/add-menu.mjs:27",
       "src/app.mjs:4784"
     ],
     "context": "run: () => { if (app.builderActive()) return app.toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo3\"), \"app.finishTheFigureOrReturnToAnimateTo3\", {});"
@@ -592,7 +592,7 @@
   },
   "app.image": {
     "locations": [
-      "src/add-menu.mjs:39"
+      "src/add-menu.mjs:34"
     ],
     "context": "{ command: \"import-sprite\", icon: \"image\", label: interfaceText(\"app.image\"), labelKey: \"app.image\", shortcut: \"\" },"
   },
@@ -610,7 +610,7 @@
   },
   "app.importFigures": {
     "locations": [
-      "src/add-menu.mjs:41"
+      "src/add-menu.mjs:36"
     ],
     "context": "messageTuple([\"import\", \"import\", interfaceText(\"app.importFigures\")], {2: {key: \"app.importFigures\", params: {}}}),"
   },
@@ -634,7 +634,7 @@
   },
   "app.inThisProject": {
     "locations": [
-      "src/add-menu.mjs:46"
+      "src/add-menu.mjs:41"
     ],
     "context": "...(project.length ? [{ label: interfaceText(\"app.inThisProject\"), labelKey: \"app.inThisProject\" }, ...project] : []),"
   },
@@ -743,19 +743,19 @@
   },
   "app.movieclip": {
     "locations": [
-      "src/add-menu.mjs:42"
+      "src/add-menu.mjs:37"
     ],
     "context": "messageTuple([\"movieclip-new\", \"frame\", interfaceText(\"app.movieclip\")], {2: {key: \"app.movieclip\", params: {}}}),"
   },
   "app.movieclipFromFrames": {
     "locations": [
-      "src/add-menu.mjs:44"
+      "src/add-menu.mjs:39"
     ],
     "context": "messageTuple([\"movieclip-range\", \"frame\", interfaceText(\"app.movieclipFromFrames\")], {2: {key: \"app.movieclipFromFrames\", params: {}}}),"
   },
   "app.movieclipFromSelection": {
     "locations": [
-      "src/add-menu.mjs:43"
+      "src/add-menu.mjs:38"
     ],
     "context": "messageTuple([\"movieclip-create\", \"frame\", interfaceText(\"app.movieclipFromSelection\"), \"\", !editor.object], {2: {key: \"app.movieclipFromSelection\", params: {}}"
   },
@@ -767,7 +767,7 @@
   },
   "app.newDrawingLayer": {
     "locations": [
-      "src/add-menu.mjs:35"
+      "src/add-menu.mjs:30"
     ],
     "context": "...(draw ? [{ label: interfaceText(\"app.newDrawingLayer\"), labelKey: \"app.newDrawingLayer\", icon: \"brush\", run: () => drawing?.run(() => drawing.action(\"new\")) "
   },
@@ -1009,7 +1009,7 @@
   },
   "app.rigExamples2": {
     "locations": [
-      "src/add-menu.mjs:50"
+      "src/add-menu.mjs:45"
     ],
     "context": "{ label: interfaceText(\"app.examples\"), labelKey: \"app.examples\", icon: \"layers\", submenu: [{ command: \"rig-examples\", icon: \"person\", label: interfaceText(\"app"
   },
@@ -1206,7 +1206,7 @@
   },
   "app.stickFigure": {
     "locations": [
-      "src/add-menu.mjs:36"
+      "src/add-menu.mjs:31"
     ],
     "context": "messageTuple([\"add-figure\", \"person\", interfaceText(\"app.stickFigure\")], {2: {key: \"app.stickFigure\", params: {}}}),"
   },
@@ -1230,7 +1230,7 @@
   },
   "app.text": {
     "locations": [
-      "src/add-menu.mjs:38"
+      "src/add-menu.mjs:33"
     ],
     "context": "{ command: \"add-text\", icon: \"text\", label: interfaceText(\"app.text\"), labelKey: \"app.text\", shortcut: app.menuShortcut(\"add-text\", \"T\") },"
   },
@@ -2039,13 +2039,13 @@
   },
   "assetLibrary.add": {
     "locations": [
-      "src/asset-library.mjs:253"
+      "src/asset-library.mjs:255"
     ],
     "context": "localizedAttribute(row, \"aria-label\", \"assetLibrary.add\", {name:nameMessage(record.row),value:kindMessage(record.kind),id:record.id});"
   },
   "assetLibrary.add2": {
     "locations": [
-      "src/asset-library.mjs:256"
+      "src/asset-library.mjs:258"
     ],
     "context": "localizedAttribute(row, \"title\", \"assetLibrary.add2\", {name:nameMessage(record.row),id:record.id});"
   },
@@ -2069,13 +2069,13 @@
   },
   "assetLibrary.complexFigureAddToCanvasToView": {
     "locations": [
-      "src/asset-library.mjs:512"
+      "src/asset-library.mjs:514"
     ],
     "context": "interfaceText(\"assetLibrary.complexFigureAddToCanvasToView\"),"
   },
   "assetLibrary.emptyFigure": {
     "locations": [
-      "src/asset-library.mjs:534"
+      "src/asset-library.mjs:536"
     ],
     "context": "return { element: this.fallback(figure, interfaceText(\"assetLibrary.emptyFigure\")), bytes: 0, fallback: true };"
   },
@@ -2095,7 +2095,7 @@
     "locations": [
       "src/asset-library.mjs:20",
       "src/asset-library.mjs:21",
-      "src/asset-library.mjs:257"
+      "src/asset-library.mjs:259"
     ],
     "context": "const nameMessage=row=>row.name||{messageKey:'assetLibrary.figureNumber',messageParams:{id:String(row.id)}};"
   },
@@ -2125,9 +2125,9 @@
   },
   "assetLibrary.previewUnavailable": {
     "locations": [
-      "src/asset-library.mjs:432",
-      "src/asset-library.mjs:519",
-      "src/asset-library.mjs:531"
+      "src/asset-library.mjs:434",
+      "src/asset-library.mjs:521",
+      "src/asset-library.mjs:533"
     ],
     "context": "const element = this.fallback(figure, interfaceText(\"assetLibrary.previewUnavailable\"));"
   },
@@ -2903,14 +2903,14 @@
   },
   "blocks.connect.chooseFile": {
     "locations": [
-      "src/blocks/connection.mjs:55"
+      "src/blocks/connection.mjs:62"
     ],
     "context": "export const WAY_LABELS = Object.freeze({'choose-file': 'blocks.connect.chooseFile', settings: 'blocks.connect.settings', retry: 'blocks.connect.tryAgain'});"
   },
   "blocks.connect.connect": {
     "locations": [
-      "src/blocks/game-art-dialog.mjs:91",
-      "src/blocks/game-art-dialog.mjs:115"
+      "src/blocks/game-art-dialog.mjs:95",
+      "src/blocks/game-art-dialog.mjs:120"
     ],
     "context": "{label: interfaceText('blocks.connect.connect'), labelKey: 'blocks.connect.connect', value: 'connect', variant: 'primary', id: 'blocks-connect-go'},"
   },
@@ -2922,7 +2922,7 @@
   },
   "blocks.connect.done": {
     "locations": [
-      "src/blocks/connection.mjs:118"
+      "src/blocks/connection.mjs:125"
     ],
     "context": "const message = {message: interfaceText('blocks.connect.done', {label: pack.label}), messageKey: 'blocks.connect.done', messageParams: {label: pack.label}, tone"
   },
@@ -2977,13 +2977,13 @@
   },
   "blocks.connect.settings": {
     "locations": [
-      "src/blocks/connection.mjs:55"
+      "src/blocks/connection.mjs:62"
     ],
     "context": "export const WAY_LABELS = Object.freeze({'choose-file': 'blocks.connect.chooseFile', settings: 'blocks.connect.settings', retry: 'blocks.connect.tryAgain'});"
   },
   "blocks.connect.show": {
     "locations": [
-      "src/blocks/connection.mjs:119"
+      "src/blocks/connection.mjs:126"
     ],
     "context": "actions: show ? [{label: interfaceText('blocks.connect.show'), labelKey: 'blocks.connect.show', run: () => this.showLibrary()}] : []};"
   },
@@ -2995,20 +2995,20 @@
   },
   "blocks.connect.task": {
     "locations": [
-      "src/blocks/connection.mjs:71",
-      "src/blocks/connection.mjs:85"
+      "src/blocks/connection.mjs:78",
+      "src/blocks/connection.mjs:92"
     ],
     "context": "this.task.update({title: interfaceText('blocks.connect.task'), titleKey: 'blocks.connect.task', meta: interfaceText(this.state.words.key, this.state.words.param"
   },
   "blocks.connect.title": {
     "locations": [
-      "src/blocks/game-art-dialog.mjs:88"
+      "src/blocks/game-art-dialog.mjs:92"
     ],
     "context": "title: interfaceText('blocks.connect.title'), titleKey: 'blocks.connect.title', body,"
   },
   "blocks.connect.tryAgain": {
     "locations": [
-      "src/blocks/connection.mjs:55"
+      "src/blocks/connection.mjs:62"
     ],
     "context": "export const WAY_LABELS = Object.freeze({'choose-file': 'blocks.connect.chooseFile', settings: 'blocks.connect.settings', retry: 'blocks.connect.tryAgain'});"
   },
@@ -3017,6 +3017,12 @@
       "src/blocks/game-art-dialog.mjs:61"
     ],
     "context": "localizedAttribute(select, 'aria-label', 'blocks.connect.version');"
+  },
+  "blocks.connect.withMobs": {
+    "locations": [
+      "src/blocks/game-art-dialog.mjs:80"
+    ],
+    "context": "const mobs = mobsToCome ? element(doc, 'p', 'blocks-connect-mobs', 'blocks.connect.withMobs') : null;"
   },
   "blocks.empty.connect": {
     "locations": [
@@ -3073,15 +3079,39 @@
   },
   "blocks.progress.download": {
     "locations": [
-      "src/blocks/connection.mjs:28"
+      "src/blocks/connection.mjs:35"
     ],
     "context": "return total > 0 ? {key: 'blocks.progress.downloadOf', params: {done: number(done / MB), total: number(total / MB)}, fraction} : {key: 'blocks.progress.download"
   },
   "blocks.progress.downloadOf": {
     "locations": [
-      "src/blocks/connection.mjs:28"
+      "src/blocks/connection.mjs:35"
     ],
     "context": "return total > 0 ? {key: 'blocks.progress.downloadOf', params: {done: number(done / MB), total: number(total / MB)}, fraction} : {key: 'blocks.progress.download"
+  },
+  "blocks.progress.mobs": {
+    "locations": [
+      "src/blocks/connection.mjs:32"
+    ],
+    "context": "return {key: phase === 'source' && download ? 'blocks.progress.mobsDownload' : 'blocks.progress.mobs', params: {}, fraction};"
+  },
+  "blocks.progress.mobsDownload": {
+    "locations": [
+      "src/blocks/connection.mjs:32"
+    ],
+    "context": "return {key: phase === 'source' && download ? 'blocks.progress.mobsDownload' : 'blocks.progress.mobs', params: {}, fraction};"
+  },
+  "blocks.progress.mobsDownloadOf": {
+    "locations": [
+      "src/blocks/connection.mjs:30"
+    ],
+    "context": "if (phase === 'source' && download && total > 0) return {key: 'blocks.progress.mobsDownloadOf', params: {done: number(done / MB, 1), total: number(total / MB, 1"
+  },
+  "blocks.progress.mobsSaving": {
+    "locations": [
+      "src/blocks/connection.mjs:31"
+    ],
+    "context": "if (phase === 'storing' || phase === 'done') return {key: 'blocks.progress.mobsSaving', params: {}, fraction};"
   },
   "blocks.settings.addPack": {
     "locations": [
@@ -3252,17 +3282,9 @@
     ],
     "context": "{label: interfaceText('blocksCharacters.addCharacter'), labelKey: 'blocksCharacters.addCharacter', value: 'character', variant: 'primary', id: 'blocks-skin-add'"
   },
-  "blocksCharacters.added": {
-    "locations": [
-      "src/blocks/characters.mjs:97",
-      "src/blocks/characters.mjs:127",
-      "src/blocks/skin-dialog.mjs:137"
-    ],
-    "context": "context.say({messageKey: 'blocksCharacters.added', messageParams: {name: mob.name ?? made.name}});"
-  },
   "blocksCharacters.addToStage": {
     "locations": [
-      "src/blocks/characters.mjs:134"
+      "src/blocks/characters.mjs:133"
     ],
     "context": "const addRow = run => ({label: interfaceText('blocksCharacters.addToStage'), labelKey: 'blocksCharacters.addToStage', icon: 'plus', run});"
   },
@@ -3276,19 +3298,32 @@
   },
   "blocksCharacters.blocks": {
     "locations": [
-      "src/blocks/characters.mjs:176"
+      "src/blocks/characters.mjs:175"
     ],
     "context": "{label: interfaceText('blocksCharacters.blocks'), labelKey: 'blocksCharacters.blocks', icon: 'tiles', run: () => openBlocks().catch(app.fail)},"
   },
+  "blocksCharacters.build.message": {
+    "locations": [
+      "src/blocks/characters.mjs:193"
+    ],
+    "context": "titleKey: 'blocksCharacters.build.title', message: interfaceText('blocksCharacters.build.message'), messageKey: 'blocksCharacters.build.message'};"
+  },
+  "blocksCharacters.build.title": {
+    "locations": [
+      "src/blocks/characters.mjs:192",
+      "src/blocks/characters.mjs:193"
+    ],
+    "context": "if (app.workspace() === 'rig' && editor.figure?._styk?.box) return {key: 'box-build', icon: 'lock', title: interfaceText('blocksCharacters.build.title'),"
+  },
   "blocksCharacters.characterFromSkin": {
     "locations": [
-      "src/blocks/characters.mjs:175"
+      "src/blocks/characters.mjs:174"
     ],
     "context": "{label: interfaceText('blocksCharacters.characterFromSkin'), labelKey: 'blocksCharacters.characterFromSkin', icon: 'person', run: () => openSkinDialog({app: con"
   },
   "blocksCharacters.chooseSkin": {
     "locations": [
-      "src/blocks/characters.mjs:139"
+      "src/blocks/characters.mjs:138"
     ],
     "context": "menu: entry => [{label: interfaceText(entry.id === 'player-name' ? 'blocksCharacters.lookUpPlayer' : 'blocksCharacters.chooseSkin'), icon: 'person',"
   },
@@ -3357,8 +3392,8 @@
   },
   "blocksCharacters.dropToHold": {
     "locations": [
-      "src/blocks/characters.mjs:119",
-      "src/blocks/characters.mjs:191"
+      "src/blocks/characters.mjs:118",
+      "src/blocks/characters.mjs:190"
     ],
     "context": "return next ? interfaceText('blocksCharacters.dropToHold', {figure: next.figure, part: next.part}) : null;"
   },
@@ -3396,7 +3431,7 @@
   },
   "blocksCharacters.lookUpPlayer": {
     "locations": [
-      "src/blocks/characters.mjs:139"
+      "src/blocks/characters.mjs:138"
     ],
     "context": "menu: entry => [{label: interfaceText(entry.id === 'player-name' ? 'blocksCharacters.lookUpPlayer' : 'blocksCharacters.chooseSkin'), icon: 'person',"
   },
@@ -3447,14 +3482,14 @@
   },
   "blocksCharacters.plainSkin": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:148"
+      "src/blocks/skin-dialog.mjs:147"
     ],
     "context": "if (!byName) localizedText(status, skin ? 'blocksCharacters.skinFile' : 'blocksCharacters.plainSkin', {name});"
   },
   "blocksCharacters.player": {
     "locations": [
       "src/blocks/skin-dialog.mjs:82",
-      "src/blocks/skin-dialog.mjs:181"
+      "src/blocks/skin-dialog.mjs:180"
     ],
     "context": "let skin = null, name = interfaceText('blocksCharacters.player'), arms = null, made = null, index = 0, sequence = 0;"
   },
@@ -3491,7 +3526,7 @@
   },
   "blocksCharacters.skinFile": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:148"
+      "src/blocks/skin-dialog.mjs:147"
     ],
     "context": "if (!byName) localizedText(status, skin ? 'blocksCharacters.skinFile' : 'blocksCharacters.plainSkin', {name});"
   },
@@ -7986,7 +8021,7 @@
       "src/app-dialogs.mjs:327",
       "src/app.mjs:5741",
       "src/blocks/blocks-settings.mjs:97",
-      "src/blocks/game-art-dialog.mjs:90",
+      "src/blocks/game-art-dialog.mjs:94",
       "src/blocks/skin-dialog.mjs:122",
       "src/builder-surface-ui.mjs:23",
       "src/color-picker.mjs:155",
@@ -8250,7 +8285,7 @@
     "locations": [
       "src/app.mjs:1912",
       "src/app.mjs:4062",
-      "src/asset-library.mjs:217",
+      "src/asset-library.mjs:219",
       "src/studio-shell.mjs:145",
       "src/vfx-inspector.mjs:114"
     ],
@@ -8287,7 +8322,7 @@
   },
   "counts.of": {
     "locations": [
-      "src/asset-library.mjs:217"
+      "src/asset-library.mjs:219"
     ],
     "context": "localizedText(this.count, this.query ? 'counts.of' : 'counts.figures', {count: this.query ? this.filtered.length : this.records.length, total: this.records.leng"
   },
@@ -8306,7 +8341,7 @@
   },
   "counts.segments": {
     "locations": [
-      "src/asset-library.mjs:258",
+      "src/asset-library.mjs:260",
       "src/inspector-view.mjs:427",
       "src/inspector-view.mjs:428",
       "src/inspector-view.mjs:477"
@@ -24718,26 +24753,26 @@
   },
   "libraryDrag.addToScene": {
     "locations": [
-      "src/library-drag.mjs:58"
+      "src/library-drag.mjs:60"
     ],
     "context": "else localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderO"
   },
   "libraryDrag.dropOnAFolder": {
     "locations": [
-      "src/library-drag.mjs:109"
+      "src/library-drag.mjs:111"
     ],
     "context": "const hint = doc.createElement('small'); localizedText(hint, (drag.asset.kind === 'folder' ? \"libraryDrag.dropOnAFolder\" : \"libraryDrag.dropOnAFolderOrCanvas\"),"
   },
   "libraryDrag.dropOnAFolderOrCanvas": {
     "locations": [
-      "src/library-drag.mjs:58",
-      "src/library-drag.mjs:109"
+      "src/library-drag.mjs:60",
+      "src/library-drag.mjs:111"
     ],
     "context": "else localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderO"
   },
   "libraryDrag.moveToName": {
     "locations": [
-      "src/library-drag.mjs:58"
+      "src/library-drag.mjs:60"
     ],
     "context": "else localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderO"
   },

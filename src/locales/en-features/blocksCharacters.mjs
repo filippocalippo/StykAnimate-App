@@ -69,7 +69,6 @@ export default Object.freeze({
   "blocksCharacters.slim": "Slim",
   // Adding.
   "blocksCharacters.player": "Player",
-  "blocksCharacters.added": "{name} added",
   "blocksCharacters.addToStage": "Add to stage",
   "blocksCharacters.chooseSkin": "Choose a skin…",
   "blocksCharacters.lookUpPlayer": "Look up a player…",
@@ -79,6 +78,9 @@ export default Object.freeze({
   "blocksCharacters.dropToHold": "Drop to hold in {figure} · {part}",
   "blocksCharacters.heldIn": "{name} held in {figure} · {part}",
   "blocksCharacters.origin": "origin",
+  // Build, on a box figure.
+  "blocksCharacters.build.title": "Its joints come from its shape",
+  "blocksCharacters.build.message": "Style and order change here; turn it and change its look in Animate",
   // The skin dialog.
   "blocksCharacters.yourSkinTitle": "Your skin",
   "blocksCharacters.playerNameTitle": "Player name",

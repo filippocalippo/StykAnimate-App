@@ -94,7 +94,6 @@ export function installBlocksCharacters(app) {
     const service = await gameArt(), mob = await full(entry, service);
     const made = await service.character(mob);
     place(made, {at, name: mob.name ?? made.name});
-    context.say({messageKey: 'blocksCharacters.added', messageParams: {name: mob.name ?? made.name}});
   });
   /** Where an item dropped at `point` is held: the joint under it, or the hand of the box part under it. Null: nowhere. */
   function holderAt(point) {
@@ -123,8 +122,8 @@ export function installBlocksCharacters(app) {
         drop = null; app.syncModeMessage();
         const service = await gameArt(), item = await full(entry, service), made = await make(service, item);
         place(made, {at: point, name: item.name ?? made.name, hold});
+        // Held, the item is said with Undo: one step did two things. Placed alone, it is simply there.
         if (hold) done('blocksCharacters.heldIn', {name: item.name ?? made.name, figure: figureName(editor, hold.uid), part: jointName(editor, hold.uid, hold.id)});
-        else context.say({messageKey: 'blocksCharacters.added', messageParams: {name: item.name ?? made.name}});
       }),
       leave() { if (drop) { drop = null; app.syncModeMessage(); } },
     };
@@ -189,6 +188,9 @@ export function installBlocksCharacters(app) {
     /** The stage header's mode message: a turn under way or the depth key held, or where a dragged item would be held. */
     message() {
       if (drop) return {key: 'box-drop', icon: 'join-figure', title: interfaceText('blocksCharacters.dropToHold', {figure: drop.figure, part: drop.part}), message: ''};
+      // Build opens a box figure unchanged; what it cannot change there it says while it is open (its joints are its shape's).
+      if (app.workspace() === 'rig' && editor.figure?._styk?.box) return {key: 'box-build', icon: 'lock', title: interfaceText('blocksCharacters.build.title'),
+        titleKey: 'blocksCharacters.build.title', message: interfaceText('blocksCharacters.build.message'), messageKey: 'blocksCharacters.build.message'};
       return turning.message();
     },
     cancel: () => turning.cancel(),

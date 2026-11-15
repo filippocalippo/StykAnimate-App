@@ -38,5 +38,8 @@
   .blocks-skin-name { flex: 1; min-inline-size: 0; }
   .blocks-skin-side > .blocks-fineprint { margin: 0; }
 
+  /* Connect game art: what one connection of the game brings besides it (game-art-dialog.mjs). */
+  .blocks-connect-mobs { margin: 0; font: var(--type-small); color: var(--text-2); text-wrap: pretty; }
+
   .library-drag-ghost > .blocks-picture { margin-inline: auto; background-repeat: no-repeat; image-rendering: pixelated; }
 }

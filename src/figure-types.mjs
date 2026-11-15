@@ -20,6 +20,15 @@ export function figureRows(figures) {
   return table ? table.rows() : (figures ?? []).map(figureRow);
 }
 
+/**
+ * Whether a person sees the figure type of `row` as a figure of its own (the Add menu's and the Insert dialog's project
+ * figures, the palette's): not a drawing layer's cel nor a block layer's carrier, which are those layers' contents.
+ */
+export const isListedFigureRow = row => row.cel === null && row.kind !== 'Blocks';
+
+/** The rows of the figure types a person sees as figures (`isListedFigureRow`), in order, with no type fetched. */
+export const listedFigureRows = figures => figureRows(figures).filter(isListedFigureRow);
+
 /** The id the next figure type takes: one above the greatest (at least 1). */
 export const nextFigureTypeId = figures => figureRows(figures).reduce((next, row) => Math.max(next, row.id + 1), 1);
 

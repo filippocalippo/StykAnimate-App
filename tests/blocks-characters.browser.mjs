@@ -1,0 +1,223 @@
+/**
+ * Block characters in the browser build (docs/BLOCKS.md, "Box figures" and "Items"), with real pointer and key events: a mob
+ * added from its Library card, a player from Your skin… (a file chosen, the preview drawn, Add character), a click on a part
+ * selecting that part, the depth key held while a part is dragged sideways (two views, one undo), Q and E, the dial in
+ * Properties dragged and stepped with the arrow keys, a mob's look changed, an item dragged from the Library onto a hand (the
+ * message slot says where it will be held; one undo takes it away), and a skin dropped on the stage offered as a character with
+ * Add as picture for an ordinary image. The game and the mobs are the made-up archives of tests/support/game-art-fixture.mjs and
+ * the skin is drawn by the test: nothing of the game is used.
+ *
+ *   npm run test:blocks-characters            (starts its own server)
+ *   npm run test:browser -- blocks-characters
+ */
+import {chromium} from './support/playwright.mjs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import backendService from '../desktop/web-host.cjs';
+import {javaGame, mobShapes} from './support/game-art-fixture.mjs';
+import {rgbaPNG} from './support/zip-fixture.mjs';
+
+const root = path.resolve(import.meta.dirname, '..');
+const backend = process.env.STYK_URL ? null : await backendService.startDesktopHost({appRoot: root});
+const origin = process.env.STYK_URL ?? backend.origin;
+const skin = Buffer.from(rgbaPNG(64, 64, (x, y) => [x * 4 % 256, y * 4 % 256, 128, 255]));
+let browser;
+const checks = [];
+const check = (name, value) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
+try {
+  browser = await chromium.launch({channel: 'chrome', headless: true});
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  const errors = []; page.on('pageerror', error => errors.push(error.stack));
+  await page.goto(origin);
+  await page.waitForFunction(() => window.styk?.ready);
+  await page.keyboard.press('Escape');
+
+  // The made-up game and its mobs, connected through a service on a store in memory (the Library's own reads).
+  await page.evaluate(async ([game, shapes]) => {
+    const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+    const [{createGameArtService}, {webPlatform}, {MemoryBackend, WebGameArtStore}, {gameArt}, {sha256Hex}] = await Promise.all([
+      import('/src/game-art/service.mjs'), import('/src/game-art/platforms.mjs'), import('/src/game-art/web-store.mjs'), import('/src/blocks/app-context.mjs'), import('/src/game-art/sha256.mjs')]);
+    const archives = {client: bytes(game), shapes: bytes(shapes)};
+    const download = async request => {
+      const archive = archives[request.what === 'shapes' ? 'shapes' : 'client'];
+      return {bytes: archive.slice().buffer, size: archive.length, sha256: await sha256Hex(archive), version: request.what === 'shapes' ? 'v-test' : 'test-1', type: 'release'};
+    };
+    const service = createGameArtService({platform: webPlatform({store: new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null}), download})});
+    await service.connect({type: 'download', what: 'client'}, {mobs: false});
+    await service.connect({type: 'download', what: 'shapes'});
+    gameArt({use: service});
+    const editor = window.styk.editor;
+    editor.select(editor.evaluatedFrame.objects[0].unique_id, -1);
+  }, [Buffer.from(javaGame()).toString('base64'), Buffer.from(mobShapes()).toString('base64')]);
+  await page.keyboard.press('Delete');
+  const figures = () => page.evaluate(() => window.styk.editor.evaluatedFrame.objects.map(object => object.unique_id));
+  const pose = () => page.evaluate(() => window.styk.editor.getBoxPose());
+  const toPage = point => page.evaluate(({x, y}) => {
+    const view = window.styk.state.view, rect = document.getElementById('viewport').getBoundingClientRect();
+    return {x: rect.left + view.x + x * view.scale, y: rect.top + view.y + y * view.scale};
+  }, point);
+
+  // ---- A mob from its card ----
+  await page.locator('#library-tab').click();
+  await page.getByRole('button', {name: 'Blocks', exact: true}).click();
+  await page.getByRole('option', {name: /^Beast, /}).dblclick();
+  await page.waitForFunction(() => window.styk.editor.getBoxPose()?.parts.length > 0);
+  check('a double-click on a mob\'s card adds it, selected, at the stage\'s centre', (await page.evaluate(() => {
+    const e = window.styk.editor, object = e.object;
+    return e.report.figure_types.find(f => f.figure_type_id === object.figure_type_id).name === 'Beast' && object.root_x === e.report.canvas_width / 2;
+  })));
+  const beast = await page.evaluate(() => window.styk.editor.selectedUid);
+
+  // ---- A player from Your skin… ----
+  await page.getByRole('option', {name: /^Your skin…/}).dblclick();
+  const dialog = page.locator('#blocks-skin');
+  await dialog.waitFor();
+  check('the skin dialog shows the app\'s plain skin until a file is chosen, and can add it', await dialog.getByText('The app\'s plain skin').isVisible() && await dialog.locator('#blocks-skin-add').isEnabled());
+  const chooser = page.waitForEvent('filechooser');
+  await dialog.getByRole('button', {name: 'Choose skin file…'}).click();
+  await (await chooser).setFiles({name: 'Alex.png', mimeType: 'image/png', buffer: skin});
+  await dialog.getByText('Alex', {exact: true}).waitFor();
+  check('the chosen file names the character and its arms are preselected from it', await dialog.getByRole('button', {name: 'Classic'}).getAttribute('aria-pressed') === 'true');
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('#blocks-skin-dial canvas');
+    if (!canvas?.width) return false;
+    const data = canvas.getContext('2d').getImageData(canvas.width / 2 - 4, canvas.height / 2 - 4, 8, 8).data;
+    return data.some((value, i) => i % 4 === 3 && value === 255) && new Set([...data].filter((_, i) => i % 4 === 0)).size > 1;
+  }, null, {timeout: 15000});
+  check('the preview draws the character in the dial\'s middle (the engine\'s preview)', true);
+  await page.locator('#blocks-skin-dial').press('ArrowRight');
+  check('the preview turns with the arrow keys', await page.locator('#blocks-skin-dial').getAttribute('aria-valuetext') === 'Turned right, 45°');
+  await dialog.locator('#blocks-skin-add').click();
+  await dialog.waitFor({state: 'detached'});
+  const player = await page.evaluate(() => window.styk.editor.selectedUid);
+  check('Add character adds the player, named after its file', await page.evaluate(uid => {
+    const e = window.styk.editor, object = e.evaluatedFrame.objects.find(o => o.unique_id === uid);
+    return e.report.figure_types.find(f => f.figure_type_id === object.figure_type_id).name === 'Alex';
+  }, player));
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, -1); e.updateObject({root_x: 640}); }, player);
+  await page.locator('#properties-tab').click();
+
+  // ---- A click on a part selects it ----
+  const head = await toPage({x: 640, y: 270 - 28 * 4});
+  await page.mouse.click(head.x, head.y);
+  check('a click on the head\'s face selects the head', await page.evaluate(() => window.styk.editor.figure.segments[window.styk.editor.selectedJoint]?.name) === 'Head');
+
+  // ---- The depth key held: a drag sideways turns it a view every 24 px, as one step of history ----
+  const before = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  await page.keyboard.down('d');
+  check('while D is held the message slot names what turns and its view', /Head\s*· front · 0°/.test(await page.locator('#toast').innerText()));
+  await page.mouse.move(head.x, head.y);
+  await page.mouse.down();
+  for (let step = 1; step <= 10; step++) { await page.mouse.move(head.x + step * 5, head.y); await page.waitForTimeout(25); }
+  check('the message slot follows the drag', /Head\s*· facing right · 90°/.test(await page.locator('#toast').innerText()));
+  await page.mouse.up();
+  await page.keyboard.up('d');
+  const turned = await pose();
+  check('a 50 px drag turned the head two views', turned.parts.find(p => p.name === 'Head').view.turnDegrees === 90);
+  await page.keyboard.press('Control+z');
+  check('one undo takes the whole drag back', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === before);
+  await page.keyboard.press('Control+y');
+
+  // ---- Q and E on the selection, Shift tilts ----
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('e');
+  await page.keyboard.press('Shift+E');
+  const keyed = (await pose()).parts.find(p => p.name === 'Head').view;
+  check('E turns the head a view and Shift+E tilts it up', keyed.turnDegrees === 135 && keyed.tiltDegrees === 45);
+
+  // ---- The dial in Properties ----
+  const dial = page.locator('#box-dial');
+  await dial.waitFor();
+  check('Properties shows Turn for the head, a slider a screen reader names', await page.locator('[data-section="box-turn"]').getByText('Turn', {exact: true}).isVisible()
+    && await dial.getAttribute('role') === 'slider' && await dial.getAttribute('aria-valuetext') === 'Turned away, right, 135°');
+  const box = await dial.boundingBox(), centre = {x: box.x + box.width / 2, y: box.y + box.height / 2}, r = box.width / 2 - 6;
+  const beforeDial = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  // From the bottom notch (the front) around to the left (a turn to the viewer's left, -90°).
+  await page.mouse.move(centre.x, centre.y + r);
+  await page.mouse.down();
+  for (const angle of [20, 45, 70, 90]) { const a = angle * Math.PI / 180; await page.mouse.move(centre.x - r * Math.sin(a), centre.y + r * Math.cos(a)); await page.waitForTimeout(30); }
+  await page.mouse.up();
+  check('dragging around the dial turns through its notches', (await pose()).parts.find(p => p.name === 'Head').view.turnDegrees === 270);
+  await page.keyboard.press('Control+z');
+  check('a dial drag is one undo', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeDial);
+  await dial.focus();
+  await page.keyboard.press('Home');
+  check('the dial\'s keys step it (Home: the front)', (await pose()).parts.find(p => p.name === 'Head').view.turnDegrees === 0 && await dial.getAttribute('aria-valuenow') === '0');
+
+  // ---- A mob's look ----
+  await page.evaluate(uid => window.styk.editor.select(uid, -1), beast);
+  const looks = page.locator('[data-section="box-looks"]');
+  await looks.waitFor({timeout: 5000});
+  if (!(await looks.locator('select').first().isVisible())) await looks.locator('.inspector-title, summary, button').first().click();
+  const coat = looks.locator('select').first();
+  await coat.waitFor();
+  const lookBefore = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  await coat.selectOption({index: 1});
+  await page.waitForFunction(uid => {
+    const e = window.styk.editor, object = e.evaluatedFrame.objects.find(o => o.unique_id === uid);
+    return Object.keys(e.report.figure_types.find(f => f.figure_type_id === object.figure_type_id)._styk.box.source.look ?? {}).length > 0;
+  }, beast, {timeout: 10000});
+  check('a look chosen re-skins the mob', true);
+  await page.keyboard.press('Control+z');
+  check('as one undo', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === lookBefore);
+
+  // ---- An item dragged onto a hand ----
+  await page.locator('#library-tab').click();
+  const hand = await page.evaluate(uid => {
+    const e = window.styk.editor, slot = e.evaluatedFrame.objects.findIndex(o => o.unique_id === uid), pose = e.getBoxPose({object: uid});
+    const segment = pose.parts.find(p => p.node && p.name === 'Right hand').segment;
+    const at = e.geometry.objects.get(slot).joints.get(segment);
+    return {x: at.x, y: at.y, segment};
+  }, player);
+  const handOnPage = await toPage(hand);
+  const card = page.getByRole('option', {name: /^Ruby Sword, /});
+  await card.scrollIntoViewIfNeeded();
+  const cardBox = await card.boundingBox();
+  const beforeItem = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
+  await page.mouse.down();
+  for (let step = 1; step <= 12; step++) {
+    await page.mouse.move(cardBox.x + (handOnPage.x - cardBox.x) * step / 12, cardBox.y + (handOnPage.y - cardBox.y) * step / 12);
+    await page.waitForTimeout(25);
+  }
+  await page.waitForTimeout(100);
+  check('over the hand, the message slot says where the item will be held', /Drop to hold in Alex · Right hand/.test(await page.locator('#toast').innerText()));
+  check('and the cursor carries its picture', await page.locator('.library-drag-ghost .blocks-picture').count() === 1);
+  await page.mouse.up();
+  await page.waitForFunction(() => window.styk.editor.evaluatedFrame.objects.some(o => o.join?.target_handle_id && window.styk.editor.report.figure_types.find(f => f.figure_type_id === o.figure_type_id)?._styk?.box?.item), null, {timeout: 10000});
+  check('dropped, the item is inserted and held in that hand', await page.evaluate(({uid, segment}) => {
+    const e = window.styk.editor, frame = e.evaluatedFrame, item = frame.objects.find(o => e.report.figure_types.find(f => f.figure_type_id === o.figure_type_id)?._styk?.box?.item);
+    return item.join.target_handle_id === segment && frame.objects[item.join.target_object_slot].unique_id === uid;
+  }, {uid: player, segment: hand.segment}));
+  // The Library keeps the keys while it has focus: the message's own Undo takes the step back.
+  check('the message slot says what was held where, with Undo', /Ruby Sword held in Alex · Right hand/.test(await page.locator('#toast').innerText()));
+  await page.locator('#toast').getByRole('button', {name: 'Undo'}).click();
+  const afterUndo = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  check('one undo takes the item and its hold away', afterUndo === beforeItem);
+
+  // ---- A skin dropped on the stage ----
+  const count = (await figures()).length;
+  const drop = async () => {
+    const transfer = await page.evaluateHandle(bytes => {
+      const data = new DataTransfer();
+      data.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], 'Dropped skin.png', {type: 'image/png'}));
+      return data;
+    }, skin.toString('base64'));
+    for (const type of ['dragenter', 'dragover', 'drop']) await page.locator('#viewport').dispatchEvent(type, {dataTransfer: transfer});
+  };
+  await drop();
+  await dialog.waitFor();
+  check('a skin dropped on the stage is offered as a character, with Add as picture beside it', await dialog.getByText('Dropped skin', {exact: true}).isVisible() && await dialog.getByRole('button', {name: 'Add as picture'}).isVisible());
+  await dialog.getByRole('button', {name: 'Add as picture'}).click();
+  await page.waitForFunction(count => window.styk.editor.evaluatedFrame.objects.length === count + 1, count, {timeout: 10000});
+  check('Add as picture brings it in as an ordinary picture', await page.evaluate(() => {
+    const e = window.styk.editor, object = e.evaluatedFrame.objects.at(-1);
+    return !e.report.figure_types.find(f => f.figure_type_id === object.figure_type_id)?._styk?.box;
+  }));
+
+  assert.deepEqual(errors, [], 'no page errors');
+  console.log(`blocks characters: ${checks.length} checks`);
+} finally {
+  await browser?.close();
+  await backend?.stop();
+}

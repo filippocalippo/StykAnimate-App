@@ -21,7 +21,7 @@ import {createTurnTracker, installBoxTurning, signedDegrees, stepOptions, tiltWo
 import {viewDegrees, viewIndex} from '../src/blocks/box-dial.mjs';
 import {boxLookSections, boxSections, forgetSources, nextLook} from '../src/blocks/box-sections.mjs';
 import {looksLikeSkin} from '../src/blocks/skin-dialog.mjs';
-import {addableFigureRows} from '../src/add-menu.mjs';
+import {listedFigureRows} from '../src/figure-types.mjs';
 import {modifiersFor} from '../src/touch/modifier-dock.mjs';
 import {HOTKEY_BY_ID, HotkeyManager} from '../src/hotkeys.mjs';
 import {javaGame, mobShapes} from './support/game-art-fixture.mjs';
@@ -285,7 +285,7 @@ test('a skin is told from a picture by its header, the Add menu lists no carrier
   assert.equal(await looksLikeSkin(file(skin(), 'notes.txt')), false);
 
   const rows = [{figure_type_id: 1, name: 'Bubble', segments: [{}]}, {figure_type_id: 2, name: 'Cel', _styk: {drawing: {celId: 'c1'}}}, {figure_type_id: 3, name: 'World', _styk: {blocks: {version: 1, world: 'w'}}}];
-  assert.deepEqual(addableFigureRows(rows).map(row => row.name), ['Bubble'], 'a drawing\'s cels and a block layer\'s carriers are no figures to add');
+  assert.deepEqual(listedFigureRows(rows).map(row => row.name), ['Bubble'], 'a drawing\'s cels and a block layer\'s carriers are no figures to add or find');
 
   assert.deepEqual(modifiersFor('animate', 'select', {box: true}).at(-1), 'turn');
   assert.ok(!modifiersFor('draw', 'drawing-brush', {box: true}).includes('turn'));

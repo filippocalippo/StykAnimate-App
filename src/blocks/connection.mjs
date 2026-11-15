@@ -17,13 +17,20 @@ const SPANS = Object.freeze({source: [0, 0.3], base: [0.3, 0.4], reading: [0.4, 
   interface: [0.82, 0.85], atlas: [0.85, 0.88], shapes: [0.85, 0.88], storing: [0.88, 1], done: [1, 1]});
 
 /**
- * A progress event of the service ({phase, done, total, download}) as words and a fraction of the whole:
- * {key, params, fraction}. A phase without counts, or one whose total is not known yet, has no numbers in its words.
+ * A progress event of the service ({phase, done, total, download, part, fraction}) as words and a fraction of the whole:
+ * {key, params, fraction}. A phase without counts, or one whose total is not known yet, has no numbers in its words. The
+ * service's own `fraction` (the whole connection, the game and its mobs, which never goes back) is the bar where it says
+ * one; the mobs' part (`part: 'mobs'`) is said as the mobs.
  */
-export function progressWords({phase, done = 0, total = 0, download = false} = {}) {
+export function progressWords({phase, done = 0, total = 0, download = false, part: piece = 'game', fraction: whole} = {}) {
   const [from, to] = SPANS[phase] ?? [0, 0];
   const part = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
-  const fraction = from + (to - from) * part;
+  const fraction = Number.isFinite(whole) ? Math.min(1, Math.max(0, whole)) : from + (to - from) * part;
+  if (piece === 'mobs') {
+    if (phase === 'source' && download && total > 0) return {key: 'blocks.progress.mobsDownloadOf', params: {done: number(done / MB, 1), total: number(total / MB, 1)}, fraction};
+    if (phase === 'storing' || phase === 'done') return {key: 'blocks.progress.mobsSaving', params: {}, fraction};
+    return {key: phase === 'source' && download ? 'blocks.progress.mobsDownload' : 'blocks.progress.mobs', params: {}, fraction};
+  }
   if (phase === 'source' && download)
     return total > 0 ? {key: 'blocks.progress.downloadOf', params: {done: number(done / MB), total: number(total / MB)}, fraction} : {key: 'blocks.progress.download', params: {}, fraction};
   if ((phase === 'blocks' || phase === 'items' || phase === 'storing') && total > 0)

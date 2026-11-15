@@ -14,7 +14,7 @@ import {icon} from '../icons.mjs';
 import {localizedAttribute, localizedText, appendLocalized} from '../localization-bindings.mjs';
 import {t as interfaceText} from '../localization.mjs';
 import {appUI, gameArt} from './app-context.mjs';
-import {dialMarkup, installDials, paintDial, viewDegrees} from './box-dial.mjs';
+import {dialMarkup, dialValueText, installDials, paintDial, viewDegrees} from './box-dial.mjs';
 import {boxPicture, keptPicture, poseDocument} from './box-pictures.mjs';
 
 /** The preview's picture, in CSS pixels (its dial is larger). */
@@ -134,7 +134,6 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
       if (!made) return false;
       try { place(made, {name}); }
       catch (error) { dialog.setError(error?.messageKey ? {messageKey: error.messageKey, messageParams: error.messageParams} : String(error?.message ?? error)); return false; }
-      app.say?.({messageKey: 'blocksCharacters.added', messageParams: {name}});
       return undefined;
     },
   });
@@ -198,7 +197,7 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
   const stopDials = installDials(dialog.element, {
     paint: (_element, extra) => paint(extra),
     onBegin: () => {}, onEnd: () => {},
-    onStep: (_element, next) => { index = next; dial.dataset.index = String(next); dial.setAttribute('aria-valuenow', String(next)); paint(); },
+    onStep: (_element, next) => { index = next; dial.dataset.index = String(next); dial.setAttribute('aria-valuenow', String(next)); dial.setAttribute('aria-valuetext', dialValueText(next, 8)); paint(); },
   });
   dialog.element.addEventListener('click', event => {
     if (event.target.closest('[data-skin-choose]')) void chooseSkinFile().then(useFile).catch(app.fail);

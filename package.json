@@ -80,6 +80,7 @@
     "test:game-art:desktop": "node scripts/smoke-game-art.mjs",
     "test:game-art": "node tests/game-art.browser.mjs && node tests/game-art-service.browser.mjs",
     "test:blocks-library": "node tests/blocks-library.browser.mjs",
+    "test:blocks-characters": "node tests/blocks-characters.browser.mjs",
     "test:builds": "node tests/builds.browser.mjs",
     "build:video-encoder": "node scripts/run-python.mjs scripts/stage-video-encoder.py",
     "build:vfw": "node scripts/run-python.mjs scripts/build-vfw-bridge.py",

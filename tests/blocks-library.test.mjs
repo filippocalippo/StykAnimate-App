@@ -141,6 +141,13 @@ test('progress reads as plain words with one bar from the choice to the stored p
   assert.equal(progressWords({}).key, 'blocks.progress.starting');
   const fractions = ['source', 'base', 'reading', 'blocks', 'items', 'interface', 'atlas', 'storing', 'done'].map(phase => progressWords({phase, done: 1, total: 1}).fraction);
   assert.deepEqual(fractions, [...fractions].sort((a, b) => a - b), 'the bar only moves forward');
+  // One connection brings the game and its mobs: the bar is the service's whole fraction, and the mobs' part says so.
+  const game = progressWords({phase: 'storing', done: 9, total: 10, part: 'game', fraction: 0.14});
+  assert.equal(game.fraction, 0.14, 'the fraction the service gives of the whole connection');
+  const mobs = progressWords({phase: 'source', download: true, done: 1.5 * 1024 * 1024, total: 4 * 1024 * 1024, part: 'mobs', fraction: 0.5});
+  assert.deepEqual([mobs.key, mobs.params.done.value, mobs.params.total.value, mobs.fraction], ['blocks.progress.mobsDownloadOf', 1.5, 4, 0.5]);
+  assert.equal(progressWords({phase: 'shapes', part: 'mobs', fraction: 0.8}).key, 'blocks.progress.mobs');
+  assert.equal(progressWords({phase: 'storing', part: 'mobs', fraction: 0.95}).key, 'blocks.progress.mobsSaving');
 });
 
 test('a failure has one way forward; a cancellation or a running connection has none', () => {
