@@ -27,7 +27,7 @@ import {applyInspectorChange, inspectorBindings} from '../src/inspector-bindings
 import {listedFigureRows} from '../src/figure-types.mjs';
 import {modifiersFor} from '../src/touch/modifier-dock.mjs';
 import {PIVOT_HANDLE_COLORS, getPivotHandles, pickCanvasSegment} from '../src/canvas-interactions.mjs';
-import {appendBaseHandle, offsetFor, partOffsets, positionOf, selectedBase} from '../src/blocks/part-handles.mjs';
+import {appendBaseHandle, offsetFor, partOffsets, positionOf, resetPart, selectedBase} from '../src/blocks/part-handles.mjs';
 import {HOTKEY_BY_ID, HotkeyManager} from '../src/hotkeys.mjs';
 import {javaGame, mobShapes} from './support/game-art-fixture.mjs';
 import {rgbaPNG} from './support/zip-fixture.mjs';
@@ -389,6 +389,26 @@ test('a selected part shows where it hangs as an orange handle, and a press keep
   // Position is shown in scene pixels, y down as the app's Y, and written back in texels (x right, y up).
   assert.deepEqual(positionOf({offset: [2, 1]}, 4), {x: 8, y: -4});
   assert.deepEqual(offsetFor(8, -4, 4), [2, 1]);
+  // With the engine's offsets: the arm moved as a drag moves it is one step, Pose shows where it went, and Put back undoes it.
+  const offsets = partOffsets(editor);
+  assert.ok(offsets, 'this engine moves parts');
+  editor.select(uid, arm);
+  const before = JSON.stringify(editor.serialize()), segment = editor.figure.segments[arm].segment_id;
+  editor.beginDrag('Move part');
+  offsets.move(uid, segment, 6, 0); offsets.move(uid, segment, 6, 8);
+  editor.commitDrag();
+  const moved = editor.getBoxPose().parts.find(entry => entry.segment === segment);
+  assert.ok(Math.abs(moved.base.x - start.x - 12) < 1e-6 && Math.abs(moved.base.y - start.y - 8) < 1e-6, 'the base went where the pointer went');
+  const number = (label, key, value, unit, extra = {}) => ({kind: 'number', key, label, unit, value, ...extra});
+  const pose = boxSections(editor, {joint: true, number})[0], fields = pose.rows.flatMap(row => row.rows ?? [row]);
+  const position = key => fields.find(row => row.key === key)?.value;
+  assert.ok(Math.abs(position('box_offset_x') - 12) < 1e-6 && Math.abs(position('box_offset_y') - 8) < 1e-6, 'Position in scene pixels, y down');
+  assert.ok(pose.rows.some(row => row.kind === 'markup' && /box-part-put-back(?![^>]*disabled)/.test(row.html)), 'Put back is there to press');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'one undo takes the whole drag back');
+  editor.redo();
+  resetPart(editor, 'offset');
+  assert.deepEqual(editor.getBoxPose().parts.find(entry => entry.segment === segment).offset, [0, 0], 'put back where it hangs');
 
   // Where the arm and the body overlap, a press takes the nearest, unless the selected part is under the pointer too.
   const all = handlesOf(arm), pick = keep => pickCanvasSegment(editor.geometry, {x: 0, y: 0}, {handles: all, uid, part: arm, parts: [arm, body], keep});
