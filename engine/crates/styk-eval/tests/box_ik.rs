@@ -128,11 +128,20 @@ fn json(text: &str) -> Value {
     styk_doc::json::parse(text.as_bytes()).expect("JSON")
 }
 
-/// The figure ids of the models, in the order the document defines them.
-const MODELS: [&str; 4] = [CHARACTER, ANIMAL, STRIDER, ITEM];
+/// The character standing at its hips, as the rigs make every figure: its origin where its body turns, its legs hanging from it down
+/// to the ground twelve texels below.
+fn at_hips() -> &'static str {
+    static MODEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MODEL.get_or_init(|| support::lowered(CHARACTER, 12.0))
+}
+
+/// The models, in the order the document defines them (their figure ids).
+fn models() -> [&'static str; 5] {
+    [CHARACTER, ANIMAL, STRIDER, ITEM, at_hips()]
+}
 
 fn figure_id(model: &str) -> u32 {
-    MODELS.iter().position(|m| *m == model).expect("a test model") as u32 + 1
+    models().iter().position(|m| *m == model).expect("a test model") as u32 + 1
 }
 
 fn object(slot: usize, figure: &Figure, slot_of: &dyn Fn(u32) -> usize) -> String {
@@ -180,7 +189,7 @@ fn object(slot: usize, figure: &Figure, slot_of: &dyn Fn(u32) -> usize) -> Strin
 const DURATION: u32 = 6;
 
 fn document(keys: &[Vec<Figure>]) -> Document {
-    let figures: Vec<String> = MODELS
+    let figures: Vec<String> = models()
         .iter()
         .enumerate()
         .map(|(at, model)| {
@@ -280,7 +289,8 @@ fn points_at(start: [f64; 2], end: [f64; 2], pin: [f64; 2]) -> bool {
 /// solver, the leg of an upright figure was solved from the root between the feet and swung out flat.
 #[test]
 fn a_pinned_foot_is_drawn_where_it_was_pinned_in_every_view() {
-    for (name, model, limbs) in [("the character", CHARACTER, vec![RIGHT_LEG, LEFT_LEG, RIGHT_ARM, RIGHT_HAND]), ("the animal", ANIMAL, ANIMAL_LEGS.to_vec())] {
+    let character = vec![RIGHT_LEG, LEFT_LEG, RIGHT_ARM, RIGHT_HAND];
+    for (name, model, limbs) in [("the character", CHARACTER, character.clone()), ("the character at its hips", at_hips(), character), ("the animal", ANIMAL, ANIMAL_LEGS.to_vec())] {
         for facing in [0.0, 45.0, 90.0, 135.0, 225.0, 270.0] {
             for mirror in [false, true] {
                 for roll in [0.0, 30.0] {
@@ -310,16 +320,16 @@ fn a_pinned_foot_is_drawn_where_it_was_pinned_in_every_view() {
 /// pin and stops short.
 #[test]
 fn a_pinned_foot_stays_put_while_the_figure_moves_rolls_and_leans() {
-    // An upright figure moved by its origin and rolled: its legs hang from the root.
-    for facing in [0.0, 90.0, 135.0] {
+    // An upright figure moved by its origin and rolled: its legs hang from the root (between its feet, or at its hips).
+    for (model, facing) in [CHARACTER, at_hips()].into_iter().flat_map(|model| [0.0, 90.0, 135.0].map(|facing| (model, facing))) {
         for mirror in [false, true] {
-            let free = standing(CHARACTER, facing).mirrored(mirror);
+            let free = standing(model, facing).mirrored(mirror);
             let at = drawn(&[free.clone()]);
             let pins = [pin(RIGHT_LEG, at.end(RIGHT_LEG)), pin(LEFT_LEG, at.end(LEFT_LEG))];
             for (dx, dy, roll) in [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (-25.0, 0.0, 0.0), (0.0, -6.0, 0.0), (0.0, 9.0, 0.0), (60.0, -30.0, 0.0), (0.0, 0.0, 20.0), (8.0, 4.0, -35.0)] {
                 let moved = drawn(&[free.clone().at([320.0 + dx, 400.0 + dy]).rolled(roll).pinned(&pins)]);
                 for p in pins {
-                    assert!(points_at(moved.start(p.handle), moved.end(p.handle), p.at), "facing {facing} mirror {mirror} moved {dx},{dy} rolled {roll}: leg {} misses its pin", p.handle);
+                    assert!(points_at(moved.start(p.handle), moved.end(p.handle), p.at), "{} facing {facing} mirror {mirror} moved {dx},{dy} rolled {roll}: leg {} misses its pin", figure_id(model), p.handle);
                 }
                 if (dx, dy, roll) == (0.0, 0.0, 0.0) {
                     assert!(pins.iter().all(|p| same(moved.end(p.handle), p.at)), "unmoved, both feet are on their pins");
@@ -373,8 +383,8 @@ fn a_leg_moved_from_where_it_hangs_keeps_its_foot_on_its_pin() {
 /// jitters between ticks, also as a pin crosses the edge of its leg's reach.
 #[test]
 fn a_walk_with_planted_feet_keeps_each_foot_on_its_pin() {
-    for facing in [90.0, 45.0, 0.0] {
-        let free = standing(CHARACTER, facing);
+    for (model, facing) in [(CHARACTER, 90.0), (CHARACTER, 45.0), (CHARACTER, 0.0), (at_hips(), 90.0), (at_hips(), 45.0)] {
+        let free = standing(model, facing);
         let at = drawn(&[free.clone()]);
         let (right, left) = (at.end(RIGHT_LEG), at.end(LEFT_LEG));
         let step = 16.0;
@@ -396,7 +406,7 @@ fn a_walk_with_planted_feet_keeps_each_foot_on_its_pin() {
             let now = drawn_in(&doc, tick as f64, SUBJECT);
             for leg in [RIGHT_LEG, LEFT_LEG] {
                 let target = table.get(leg).expect("a pinned leg").target;
-                assert!(points_at(now.start(leg), now.end(leg), [target.x, target.y]), "facing {facing} tick {tick}: leg {leg} misses its pin");
+                assert!(points_at(now.start(leg), now.end(leg), [target.x, target.y]), "model {} facing {facing} tick {tick}: leg {leg} misses its pin", figure_id(model));
                 if let Some(last) = &last {
                     let turned = styk_eval::ik::wrap(now.angle(leg) - last.angle(leg)).abs();
                     assert!(turned < 0.2, "facing {facing} tick {tick}: leg {leg} jumped {turned} radians");
@@ -451,8 +461,8 @@ fn a_limb_of_several_parts_solves_along_where_each_part_starts() {
 /// pinned by its end keeps the item in its hand.
 #[test]
 fn a_figure_holding_an_item_is_solved_as_one_without_it() {
-    for facing in [0.0, 90.0, 225.0] {
-        let holder = standing(CHARACTER, facing).swung(RIGHT_ARM, -0.6);
+    for (model, facing) in [(CHARACTER, 0.0), (CHARACTER, 90.0), (CHARACTER, 225.0), (at_hips(), 45.0)] {
+        let holder = standing(model, facing).swung(RIGHT_ARM, -0.6);
         let item = Figure { uid: HELD, join: Some((SUBJECT, RIGHT_HAND)), ..standing(ITEM, 0.0) };
         let at = drawn(&[holder.clone(), item.clone()]);
         let pins = [pin(LEFT_LEG, at.end(LEFT_LEG)), pin(RIGHT_ARM, at.end(RIGHT_ARM))];

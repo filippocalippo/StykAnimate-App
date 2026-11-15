@@ -1426,9 +1426,11 @@ fn a_rigid_part_refuses_a_stretch_and_a_bend_it_cannot_have() {
 /// as far as its leg reaches, the leg swinging about its hip; past that the leg points at its pin. Each edit is one undo.
 #[test]
 fn pinned_feet_stay_put_while_the_figure_moves_rolls_and_turns() {
-    for mirror in [false, true] {
+    // Standing between its feet, and at its hips as the rigs make every figure.
+    let hips = box_support::lowered(UPRIGHT, 12.0);
+    for (model, mirror) in [(UPRIGHT, false), (UPRIGHT, true), (hips.as_str(), false)] {
         let mut editor = Editor::new();
-        let uid = editor.insert(UPRIGHT, r#","facing":45"#);
+        let uid = editor.insert(model, r#","facing":45"#);
         if mirror {
             editor.ok("updateObject", r#"[{"image_text_flags":1}]"#);
         }
