@@ -910,7 +910,7 @@ impl Editor {
         let geometry = |record: &Value, slots: &[usize]| self.joints_of(record, slots);
         let version = num(&self.report, "version").unwrap_or(f64::NAN);
         let mirror_origin = |figure: &Value, source: &Value, record: &mut Obj, horizontal| self.mirror_origin_support(figure, source, record, horizontal);
-        let mirror_box = |figure: &Value, object: &Value, horizontal| self.box_mirror(figure, object, horizontal);
+        let mirror_box = |figure: &Value, objects: &[Value], slot: usize, flipped: &dyn Fn(usize) -> bool, horizontal| self.box_mirror(figure, objects, slot, flipped, horizontal);
         let bounds = |record: &Value, slots: &[usize]| self.app_bounds(record, slots);
         let context = crate::range_plan::Context { figures, version, canvas, layer_of: &layer_of, geometry: &geometry, bounds: &bounds, mirror_origin: &mirror_origin, mirror_box: &mirror_box };
         crate::range_plan::plan(&context, frame, uids, operation)
@@ -1039,15 +1039,17 @@ impl Editor {
         let figures: Vec<Value> = self.report.get("figure_types").and_then(Value::elements).map(|e| e.iter().collect()).unwrap_or_default();
         self.object_edit("Flip figure", |editor| {
             let ids: Vec<u32> = editor.drag.as_ref().unwrap().before.iter().filter_map(uid).collect();
-            for (slot, object) in editor.frame_objects().iter().enumerate() {
-                if !uid(object).is_some_and(|u| ids.contains(&u)) {
+            let objects = editor.frame_objects();
+            let flipped = |at: usize| objects.get(at).and_then(uid).is_some_and(|u| ids.contains(&u));
+            for (slot, object) in objects.iter().enumerate() {
+                if !flipped(slot) {
                     continue;
                 }
                 let figure = figures.iter().find(|f| num(f, "figure_type_id") == num(object, "figure_type_id"));
                 let previous = figure.map(|figure| editor.origin_rotation(figure, object)).transpose()?.unwrap_or(0.0);
                 let mut record = object.as_obj().cloned().unwrap_or_default();
                 // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
-                let boxed = match figure { Some(figure) => editor.box_mirror(figure, object, horizontal)?, None => None };
+                let boxed = match figure { Some(figure) => editor.box_mirror(figure, &objects, slot, &flipped, horizontal)?, None => None };
                 match &boxed {
                     Some((angles, pose)) => {
                         record.set("angles", angles.clone());

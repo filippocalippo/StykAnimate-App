@@ -184,7 +184,7 @@ pub(crate) fn plan(context: &Context, frame: &Value, selected: &[usize], pose: &
             for (&slot, record) in records.iter_mut() {
                 crate::transform::map_numbers(record, "angles", |angle| angle + delta);
                 if let Some(figure) = figure_at(slot) {
-                    crate::origin::rotate_support(figure, record, delta);
+                    crate::transform::turn_with_angles(figure, record, delta, crate::box_pose::inherits_holder(context.figures, &objects, &objects[slot]));
                 }
             }
         }
@@ -307,7 +307,7 @@ fn joint_pose(context: &Context, objects: &[Value], records: &mut BTreeMap<usize
         if slot != primary
             && let Some(figure) = figure_of(context.figures, &objects[slot])
         {
-            crate::origin::rotate_support(figure, record, delta);
+            crate::transform::turn_with_angles(figure, record, delta, crate::box_pose::inherits_holder(context.figures, objects, &objects[slot]));
         }
     }
     if !angle {

@@ -3,10 +3,16 @@
 //! contact sheet: how a model's shape is checked against the real engine.
 //!
 //! Cells run left to right, then top to bottom: facing 0 (the front toward the viewer), then one step more each, turning the
-//! front toward the viewer's right. Each cell holds the figure with its middle height at the cell's centre.
+//! front toward the viewer's right. Each cell holds the figure with its middle height at the cell's centre, or its origin there
+//! when it rolls (it rolls about its origin).
 //!
 //!   --steps 8|16        views of a full turn (default the model's)
-//!   --facing D          one view only, facing D degrees (with --walk: the strip's facing)
+//!   --facing D          one view, facing D degrees, repeatable: one cell each, in the order given (with --walk or --tween: the
+//!                       strip's facing, the first)
+//!   --roll D            the whole figure rolled D degrees, clockwise as the viewer sees it, repeatable: each roll a row of the
+//!                       cells (with --walk: the strip's, the first; with --tween: the first and the last are the two keys)
+//!   --tween N           N frames of the engine's own tween between a key rolled the first --roll and one rolled the last (a fall),
+//!                       their facing, turns, tilts and swings alike, one cell each
 //!   --turn PART=D       a part's turn (by its id in the model), repeatable
 //!   --tilt PART=D       a part's tilt, repeatable
 //!   --swing PART=D      a part's swing from its rest direction, degrees (its children swing with it), repeatable
@@ -28,7 +34,9 @@ use styk_eval::boxes::{self, Pose};
 
 struct Options {
     steps: Option<u32>,
-    facing: Option<f64>,
+    facings: Vec<f64>,
+    rolls: Vec<f64>,
+    tween: Option<usize>,
     turns: Vec<(String, f64)>,
     tilts: Vec<(String, f64)>,
     swings: Vec<(String, f64)>,
@@ -46,7 +54,7 @@ struct Options {
 }
 
 fn options(rest: &[String]) -> Result<Options, String> {
-    let mut options = Options { steps: None, facing: None, turns: Vec::new(), tilts: Vec::new(), swings: Vec::new(), walk: None, columns: 8, zoom: 4.0, cell: None, document: None, hold: None, hold_facing: 0.0, hold_swing: 0.0, hold_unit: 1.0, held_by_stick: false };
+    let mut options = Options { steps: None, facings: Vec::new(), rolls: Vec::new(), tween: None, turns: Vec::new(), tilts: Vec::new(), swings: Vec::new(), walk: None, columns: 8, zoom: 4.0, cell: None, document: None, hold: None, hold_facing: 0.0, hold_swing: 0.0, hold_unit: 1.0, held_by_stick: false };
     let mut args = rest.iter();
     let number = |value: Option<&String>, name: &str| -> Result<f64, String> { value.and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).ok_or(format!("{name} needs a number")) };
     let pair = |value: Option<&String>, name: &str| -> Result<(String, f64), String> {
@@ -56,7 +64,9 @@ fn options(rest: &[String]) -> Result<Options, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--steps" => options.steps = Some(number(args.next(), "--steps")? as u32),
-            "--facing" => options.facing = Some(number(args.next(), "--facing")?),
+            "--facing" => options.facings.push(number(args.next(), "--facing")?),
+            "--roll" => options.rolls.push(number(args.next(), "--roll")?),
+            "--tween" => options.tween = Some(number(args.next(), "--tween")?.max(2.0) as usize),
             "--turn" => options.turns.push(pair(args.next(), "--turn")?),
             "--tilt" => options.tilts.push(pair(args.next(), "--tilt")?),
             "--swing" => options.swings.push(pair(args.next(), "--swing")?),
@@ -82,12 +92,15 @@ fn options(rest: &[String]) -> Result<Options, String> {
     if options.hold.is_some() && options.held_by_stick {
         return Err("--hold and --held-by-stick are one or the other".into());
     }
+    if options.walk.is_some() && options.tween.is_some() {
+        return Err("--walk and --tween are one or the other".into());
+    }
     Ok(options)
 }
 
 pub fn run(args: &[String]) -> i32 {
     let [model_path, texture_path, out, rest @ ..] = args else {
-        eprintln!("usage: styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--turn PART=D] [--tilt PART=D] [--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json ITEM.png PART] [--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick]");
+        eprintln!("usage: styk boxsheet <model.json> <texture.png> <out.png> [--steps 8|16] [--facing D] [--roll D] [--tween N] [--turn PART=D] [--tilt PART=D] [--swing PART=D] [--walk N] [--columns N] [--zoom Z] [--cell T] [--document PATH] [--hold ITEM.json ITEM.png PART] [--hold-facing D] [--hold-swing D] [--hold-unit U] [--held-by-stick]");
         return 2;
     };
     match sheet(model_path, texture_path, out, rest) {
@@ -167,15 +180,26 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
         None => None,
     };
     let steps = options.steps.unwrap_or(model.steps);
-    // Every cell: its facing and how far through a walk it is.
-    let cells: Vec<(f64, f64)> = match (options.walk, options.facing) {
-        (Some(frames), facing) => (0..frames).map(|f| (facing.unwrap_or(90.0), f as f64 / frames as f64)).collect(),
-        (None, Some(facing)) => vec![(facing, 0.0)],
-        (None, None) => (0..steps).map(|step| (step as f64 * 360.0 / steps as f64, 0.0)).collect(),
+    let rolls = if options.rolls.is_empty() { vec![0.0] } else { options.rolls.clone() };
+    let strip_facing = options.facings.first().copied().unwrap_or(90.0);
+    // Every cell: its facing, how far through a walk it is and its roll (a tween's cells are its frames, each drawn at its own tick).
+    let cells: Vec<(f64, f64, f64)> = match (options.walk, options.tween) {
+        (Some(frames), _) => (0..frames).map(|f| (strip_facing, f as f64 / frames as f64, rolls[0])).collect(),
+        (None, Some(frames)) => (0..frames).map(|_| (strip_facing, 0.0, rolls[0])).collect(),
+        (None, None) => {
+            let facings: Vec<f64> = if options.facings.is_empty() { (0..steps).map(|step| step as f64 * 360.0 / steps as f64).collect() } else { options.facings.clone() };
+            rolls.iter().flat_map(|&roll| facings.iter().map(move |&facing| (facing, 0.0, roll))).collect()
+        }
     };
     // A cell holds the model however it turns: centred on its middle height, as far as any corner or end of it reaches from there, and
-    // as far again as a held item reaches from its grip; a model a stick figure holds is centred on the hand.
+    // as far again as a held item reaches from its grip; a model a stick figure holds is centred on the hand, and one that rolls on
+    // its origin, which it rolls about.
+    let rolling = options.tween.is_some() || rolls.iter().any(|&roll| roll != 0.0);
     let (mut reach_of, mut middle) = reach(model);
+    if rolling {
+        reach_of += middle.abs();
+        middle = 0.0;
+    }
     if let Some((item, _)) = &held {
         let (item_reach, item_middle) = reach(&item.model);
         reach_of += (item_reach + item_middle.abs()) * options.hold_unit;
@@ -195,62 +219,75 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
     if options.held_by_stick {
         figures.push(stick_figure());
     }
-    let mut objects: Vec<Placed> = Vec::new();
-    for (at, &(facing, phase)) in cells.iter().enumerate() {
-        let mut pose = Pose { facing, steps: Some(steps), parts: Default::default() };
-        for (id, degrees) in &options.turns {
-            pose.parts.entry(part_of(id)? as u32 + 1).or_default().turn = *degrees;
-        }
-        for (id, degrees) in &options.tilts {
-            pose.parts.entry(part_of(id)? as u32 + 1).or_default().tilt = *degrees;
-        }
-        let mut angles = model.rest_angles(Some(&pose), 1.0, false);
-        for (id, degrees) in &options.swings {
-            let swing = if options.walk.is_some() { degrees * (phase * std::f64::consts::TAU).sin() } else { *degrees };
-            // A part swings with everything below it, as a drag of its handle swings it.
-            let top = part_of(id)?;
-            for (at, angle) in angles.iter_mut().enumerate() {
-                let mut above = Some(at);
-                while let Some(part) = above.filter(|&part| part != top) {
-                    above = model.parts[part].parent;
-                }
-                if above == Some(top) {
-                    *angle += swing.to_radians();
+    // The objects of one key: every cell's model rolled as the cell says, or `roll` (a tween's second key).
+    let key = |roll: Option<f64>| -> Result<Vec<Placed>, String> {
+        let mut objects: Vec<Placed> = Vec::new();
+        for (at, &(facing, phase, cell_roll)) in cells.iter().enumerate() {
+            let mut pose = Pose { facing, roll: roll.unwrap_or(cell_roll), steps: Some(steps), ..Default::default() };
+            for (id, degrees) in &options.turns {
+                pose.parts.entry(part_of(id)? as u32 + 1).or_default().turn = *degrees;
+            }
+            for (id, degrees) in &options.tilts {
+                pose.parts.entry(part_of(id)? as u32 + 1).or_default().tilt = *degrees;
+            }
+            // At rest in its views, rolled: every rest direction turns with the roll.
+            let mut angles = model.rest_angles(Some(&pose), 1.0, false);
+            for (id, degrees) in &options.swings {
+                let swing = if options.walk.is_some() { degrees * (phase * std::f64::consts::TAU).sin() } else { *degrees };
+                // A part swings with everything below it, as a drag of its handle swings it.
+                let top = part_of(id)?;
+                for (at, angle) in angles.iter_mut().enumerate() {
+                    let mut above = Some(at);
+                    while let Some(part) = above.filter(|&part| part != top) {
+                        above = model.parts[part].parent;
+                    }
+                    if above == Some(top) {
+                        *angle += swing.to_radians();
+                    }
                 }
             }
+            let (column, row) = (at % columns, at / columns);
+            let root = [(column as f64 + 0.5) * cell, (row as f64 + 0.5) * cell + middle];
+            if options.held_by_stick {
+                // The stick figure stands left of the cell's middle, its hand at the middle.
+                objects.push(Placed { figure: STICK_FIGURE, root: [root[0] - 12.0, root[1] + 24.0], angles: vec![-std::f64::consts::FRAC_PI_2, 0.0], pose: None, join: None });
+                let slot = objects.len() - 1;
+                objects.push(Placed { figure: MODEL_FIGURE, root, angles, pose: Some(pose), join: Some((slot, STICK_HAND)) });
+                continue;
+            }
+            objects.push(Placed { figure: MODEL_FIGURE, root, angles, pose: Some(pose), join: None });
+            if let (Some((item, _)), Some(hand)) = (&held, hand) {
+                // Its angles are set once the hand's orientation is known (below).
+                let pose = Pose { facing: options.hold_facing, ..Default::default() };
+                objects.push(Placed { figure: ITEM_FIGURE, root, angles: vec![0.0; item.model.parts.len()], pose: Some(pose), join: Some((objects.len() - 1, hand)) });
+            }
         }
-        let (column, row) = (at % columns, at / columns);
-        let root = [(column as f64 + 0.5) * cell, (row as f64 + 0.5) * cell + middle];
-        if options.held_by_stick {
-            // The stick figure stands left of the cell's middle, its hand at the middle.
-            objects.push(Placed { figure: STICK_FIGURE, root: [root[0] - 12.0, root[1] + 24.0], angles: vec![-std::f64::consts::FRAC_PI_2, 0.0], pose: None, join: None });
-            let slot = objects.len() - 1;
-            objects.push(Placed { figure: MODEL_FIGURE, root, angles, pose: Some(pose), join: Some((slot, STICK_HAND)) });
-            continue;
-        }
-        objects.push(Placed { figure: MODEL_FIGURE, root, angles, pose: Some(pose), join: None });
-        if let (Some((item, _)), Some(hand)) = (&held, hand) {
-            // Its angles are set once the hand's orientation is known (below).
-            let pose = Pose { facing: options.hold_facing, steps: None, parts: Default::default() };
-            objects.push(Placed { figure: ITEM_FIGURE, root, angles: vec![0.0; item.model.parts.len()], pose: Some(pose), join: Some((objects.len() - 1, hand)) });
-        }
+        Ok(objects)
+    };
+    let mut keys = vec![key(None)?];
+    let frames = options.tween.unwrap_or(1);
+    if options.tween.is_some() {
+        keys.push(key(Some(*rolls.last().expect("a roll")))?);
     }
-    let mut document = document(canvas, &figures, &objects);
+    let duration = frames as u32 - 1;
+    let mut document = document(canvas, &figures, &keys, duration);
     // A held item rests in the orientation it inherits from the hand (its swing is measured from there), which the hand's own figure
-    // gives: the document is read once to find it.
+    // gives at each key: the document is read once to find it.
     if let (Some((item, _)), Some(hand)) = (&held, hand) {
         let doc = read(&document)?;
         let holder = doc.figure(MODEL_FIGURE).ok_or("the sheet has no model")?;
         let figure = doc.figure(ITEM_FIGURE).ok_or("the sheet has no item")?;
         let index = *holder.plan.index_of.get(&hand).ok_or("the model has no such part")? as usize;
-        for at in 0..objects.len() {
-            let Some((slot, _)) = objects[at].join else { continue };
-            let found = boxes::locate(holder, objects[slot].pose.as_ref(), None, index).ok_or("the part that holds is not a part of the model")?;
-            let mut angles = vec![0.0; item.model.parts.len()];
-            boxes::rest_angles_held(figure, objects[at].pose.as_ref(), Some(&found.orientation), 1.0, false, &mut angles);
-            objects[at].angles = angles.iter().map(|angle| angle + options.hold_swing.to_radians()).collect();
+        for objects in &mut keys {
+            for at in 0..objects.len() {
+                let Some((slot, _)) = objects[at].join else { continue };
+                let found = boxes::locate(holder, objects[slot].pose.as_ref(), None, index).ok_or("the part that holds is not a part of the model")?;
+                let mut angles = vec![0.0; item.model.parts.len()];
+                boxes::rest_angles_held(figure, objects[at].pose.as_ref(), Some(&found.orientation), 1.0, false, &mut angles);
+                objects[at].angles = angles.iter().map(|angle| angle + options.hold_swing.to_radians()).collect();
+            }
         }
-        document = self::document(canvas, &figures, &objects);
+        document = self::document(canvas, &figures, &keys, duration);
     }
     if let Some(path) = &options.document {
         std::fs::write(path, &document).map_err(|e| format!("{path}: {e}"))?;
@@ -259,9 +296,6 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
     let assets = styk_eval::assets::Assets::build(&prepared.doc);
     // Decoding the texture tells the figure which faces have ink, as the app's decode does.
     let images = styk_raster::decode_all(&prepared.doc, &assets);
-    let frame = prepared.evaluate(0.0);
-    let scene = styk_eval::geometry::build(&prepared.doc, &frame);
-    let list = crate::encode_frame(&prepared, &assets, 0.0, &frame, &scene, true, false);
     let zoom = options.zoom;
     let size = [(canvas[0] * zoom).round() as u32, (canvas[1] * zoom).round() as u32];
     let view = styk_render::ViewParams {
@@ -275,9 +309,28 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
         camera_view: false,
         camera_limit: styk_render::CAMERA_PREVIEW_LIMIT,
     };
-    let pixels = styk_raster::render(&list, &images, &view, size, styk_raster::Edges::Smooth);
-    image::save_buffer(out, &pixels.straight(), size[0], size[1], image::ColorType::Rgba8).map_err(|e| format!("{out}: {e}"))?;
-    let faces = list.prims.iter().filter(|p| p.kind & styk_eval::drawlist::F_FACE != 0).count();
+    // Each tick drawn whole; a tween's cell `i` is taken from the drawing of tick `i`.
+    let mut pixels: Vec<u8> = Vec::new();
+    let mut faces = 0;
+    let (side, width) = ((cell * zoom).round() as usize, size[0] as usize * 4);
+    for tick in 0..frames {
+        let frame = prepared.evaluate(tick as f64);
+        let scene = styk_eval::geometry::build(&prepared.doc, &frame);
+        let list = crate::encode_frame(&prepared, &assets, tick as f64, &frame, &scene, true, false);
+        faces += list.prims.iter().filter(|p| p.kind & styk_eval::drawlist::F_FACE != 0).count();
+        let drawn = styk_raster::render(&list, &images, &view, size, styk_raster::Edges::Smooth).straight();
+        if frames == 1 {
+            pixels = drawn;
+            break;
+        }
+        pixels.resize(drawn.len(), 0);
+        let (column, row) = (tick % columns, tick / columns);
+        for y in row * side..((row + 1) * side).min(size[1] as usize) {
+            let span = y * width + column * side * 4..y * width + ((column + 1) * side * 4).min(width);
+            pixels[span.clone()].copy_from_slice(&drawn[span]);
+        }
+    }
+    image::save_buffer(out, &pixels, size[0], size[1], image::ColorType::Rgba8).map_err(|e| format!("{out}: {e}"))?;
     Ok(format!("{}: {} cells ({} views a turn), {} face records, {}×{} px → {out}", model.name, cells.len(), steps, faces, size[0], size[1]))
 }
 
@@ -291,19 +344,31 @@ fn read(document: &str) -> Result<styk_eval::doc::Document, String> {
     Ok(doc)
 }
 
-/// The sheet's document: one key holding every object, in the order given.
-fn document(canvas: [f64; 2], figures: &[String], objects: &[Placed]) -> String {
-    let records: Vec<String> = objects.iter().enumerate().map(|(at, placed)| object(at, placed)).collect();
+/// The sheet's document: a key for each list of objects (each holding them in the order given), the first lasting `duration` ticks
+/// (at least one) before the second.
+fn document(canvas: [f64; 2], figures: &[String], keys: &[Vec<Placed>], duration: u32) -> String {
+    let keyframes: Vec<String> = keys
+        .iter()
+        .enumerate()
+        .map(|(key, objects)| {
+            let records: Vec<String> = objects.iter().enumerate().map(|(at, placed)| object(at, placed)).collect();
+            format!(
+                r#"{{"duration_raw":{},"background_id":0,"background_id_b":0,"background_mix":0,"_stykBackgroundColor":{},"camera":{{"is_default":true,"x":0,"y":0,"scale":1,"angle_rad":0}},"objects":[{}],"object_count":{},"object_draw_order":[{}],"object_draw_order_unique_ids":[{}],"_styk":{{"frameId":"sheet-{key}"}}}}"#,
+                if key == 0 { duration.max(1) } else { 1 },
+                0xff_8a_8f_96u32,
+                records.join(","),
+                records.len(),
+                (0..records.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
+                (1..=records.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
+            )
+        })
+        .collect();
     format!(
-        r#"{{"version":5,"canvas_width":{},"canvas_height":{},"fps":24,"auto_easing":true,"backgrounds":[],"figure_types":[{}],"keyframes":[{{"duration_raw":1,"background_id":0,"background_id_b":0,"background_mix":0,"_stykBackgroundColor":{},"camera":{{"is_default":true,"x":0,"y":0,"scale":1,"angle_rad":0}},"objects":[{}],"object_count":{},"object_draw_order":[{}],"object_draw_order_unique_ids":[{}],"_styk":{{"frameId":"sheet"}}}}]}}"#,
+        r#"{{"version":5,"canvas_width":{},"canvas_height":{},"fps":24,"auto_easing":true,"backgrounds":[],"figure_types":[{}],"keyframes":[{}]}}"#,
         canvas[0],
         canvas[1],
         figures.join(","),
-        0xff_8a_8f_96u32,
-        records.join(","),
-        records.len(),
-        (0..records.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
-        (1..=records.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
+        keyframes.join(","),
     )
 }
 
@@ -313,7 +378,8 @@ fn object(at: usize, placed: &Placed) -> String {
     let pose = placed.pose.as_ref().map_or(String::new(), |pose| {
         let parts: Vec<String> = pose.parts.iter().map(|(id, part)| format!(r#""{id}":{{"turn":{},"tilt":{}}}"#, part.turn, part.tilt)).collect();
         let steps = pose.steps.map_or(String::new(), |steps| format!(r#","steps":{steps}"#));
-        format!(r#","_stykBox":{{"facing":{}{steps},"parts":{{{}}}}}"#, pose.facing, parts.join(","))
+        let roll = if pose.roll == 0.0 { String::new() } else { format!(r#","roll":{:?}"#, pose.roll) };
+        format!(r#","_stykBox":{{"facing":{}{roll}{steps},"parts":{{{}}}}}"#, pose.facing, parts.join(","))
     });
     let join = placed.join.map_or("null".to_string(), |(slot, handle)| format!(r#"{{"target_object_slot":{slot},"target_unique_id":{},"target_handle_id":{handle}}}"#, slot + 1));
     format!(

@@ -176,10 +176,19 @@ impl Editor {
         let origin = edit.transform.origin;
         let unchanged = radians.abs() < EPS && (factor - 1.0).abs() < EPS;
         let figures: Vec<Value> = self.report.get("figure_types").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
+        // The frame is read for the joins of box figures only (what an item in a hand inherits): a gesture on others reads nothing more.
+        let definition = |object: &Value| figures.iter().find(|figure| num(figure, "figure_type_id") == object.get("figure_type_id").and_then(Value::as_f64));
+        let boxed = edit.targets.iter().any(|(_, before)| definition(before).is_some_and(crate::box_pose::is_box_figure));
+        let objects = if boxed { self.frame_objects() } else { Vec::new() };
         for (slot, before) in &edit.targets {
+            let held = boxed && crate::box_pose::inherits_holder(&figures, &objects, before);
             let Some(object) = self.frame_object_mut(*slot) else { continue };
             if let Some(support) = before.get("_stykAnimationOrigin").filter(|o| o.truthy()) {
                 object.set("_stykAnimationOrigin", support.clone());
+            }
+            // A box figure's roll turns from where the gesture began, as its angles do.
+            if boxed {
+                restore(object, before, "_stykBox");
             }
             let angles: Vec<Value> = before.get("angles").and_then(Value::elements).map(|e| e.iter().collect()).unwrap_or_default();
             if unchanged {
@@ -209,7 +218,7 @@ impl Editor {
                 set_value(object, index, Value::Num(value + radians));
             }
             if let Some(figure) = figures.iter().find(|figure| num(figure, "figure_type_id") == object.get("figure_type_id").and_then(Value::as_f64)) {
-                crate::origin::rotate_support(figure, object, radians);
+                crate::transform::turn_with_angles(figure, object, radians, held);
             }
             object.remove("runtime_segments");
         }

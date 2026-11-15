@@ -332,9 +332,9 @@ impl Editor {
         Ok([(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0])
     }
 
-    /// `_transformSelection`: `transform(object, pivot, is_root, figure)` on the gesture's
-    /// figures (or the selected ones only) about `center`, else the selection's center.
-    fn transform_selection(&mut self, label: &str, center: Option<[f64; 2]>, selected_only: bool, mut transform: impl FnMut(&Editor, &mut Obj, [f64; 2], bool, &Value) -> Result<(), EditError>) -> Result<bool, EditError> {
+    /// `_transformSelection`: `transform` on the gesture's figures (or the selected ones only) about `center`, else the selection's
+    /// center, each given what it may need ([`Transformed`]).
+    fn transform_selection(&mut self, label: &str, center: Option<[f64; 2]>, selected_only: bool, mut transform: impl FnMut(&Transformed, &mut Obj) -> Result<(), EditError>) -> Result<bool, EditError> {
         self.object_edit(label, |editor| {
             let ids: Vec<u32> = if selected_only { editor.selection.uids.clone() } else { editor.drag.as_ref().unwrap().before.iter().filter_map(uid).collect() };
             let pivot = match center {
@@ -344,14 +344,16 @@ impl Editor {
             finite(pivot[0], "Transform center X")?;
             finite(pivot[1], "Transform center Y")?;
             let figures: Vec<Value> = editor.report.get("figure_types").and_then(Value::elements).map(|e| e.iter().collect()).unwrap_or_default();
-            for (slot, object) in editor.frame_objects().iter().enumerate() {
+            let objects = editor.frame_objects();
+            for (slot, object) in objects.iter().enumerate() {
                 if !uid(object).is_some_and(|u| ids.contains(&u)) {
                     continue;
                 }
                 let type_id = num(object, "figure_type_id");
                 let figure = figures.iter().find(|f| num(f, "figure_type_id") == type_id).cloned().unwrap_or(Value::Null);
                 let mut record = object.as_obj().cloned().unwrap_or_default();
-                transform(editor, &mut record, pivot, join_target(object).is_none(), &figure)?;
+                let place = Transformed { editor, objects: &objects, slot, ids: &ids, figures: &figures, pivot, root: join_target(object).is_none(), figure: &figure };
+                transform(&place, &mut record)?;
                 record.remove("runtime_segments");
                 editor.replace_frame_object(slot, record).unwrap();
             }
@@ -363,15 +365,16 @@ impl Editor {
         finite(radians, "Rotation")?;
         let (c, s) = (styk_math::cos(radians), styk_math::sin(radians));
         let (center, selected_only) = transform_options(options)?;
-        self.transform_selection("Rotate figures", center, selected_only, |_, object, pivot, root, figure| {
-            if root {
+        self.transform_selection("Rotate figures", center, selected_only, |place, object| {
+            let pivot = place.pivot;
+            if place.root {
                 let x = field(object, "root_x") - pivot[0];
                 let y = field(object, "root_y") - pivot[1];
                 object.set("root_x", Value::Num(pivot[0] + x * c - y * s));
                 object.set("root_y", Value::Num(pivot[1] + x * s + y * c));
             }
             map_numbers(object, "angles", |a| a + radians);
-            crate::origin::rotate_support(figure, object, radians);
+            turn_with_angles(place.figure, object, radians, crate::box_pose::inherits_holder(place.figures, place.objects, &place.objects[place.slot]));
             Ok(())
         })
     }
@@ -384,8 +387,9 @@ impl Editor {
         }
         let (center, selected_only) = transform_options(options)?;
         let label = crate::history::entry_label(options, if selected { "Scale selected figures" } else { "Scale figures" });
-        self.transform_selection(&label, center, selected || selected_only, |_, object, pivot, root, _| {
-            if root {
+        self.transform_selection(&label, center, selected || selected_only, |place, object| {
+            let pivot = place.pivot;
+            if place.root {
                 object.set("root_x", Value::Num(pivot[0] + (field(object, "root_x") - pivot[0]) * factor));
                 object.set("root_y", Value::Num(pivot[1] + (field(object, "root_y") - pivot[1]) * factor));
             }
@@ -405,11 +409,13 @@ impl Editor {
             return Err(EditError::Unported("mirrorSelection of a branch".into()));
         }
         let (center, selected_only) = transform_options(options)?;
-        self.transform_selection("Flip figures", center, selected_only, |editor, object, pivot, root, figure| {
+        self.transform_selection("Flip figures", center, selected_only, |place, object| {
+            let (editor, figure, pivot) = (place.editor, place.figure, place.pivot);
             let previous = editor.origin_rotation(figure, &Value::object(object.clone()))?;
             // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
-            let boxed = editor.box_mirror(figure, &Value::object(object.clone()), horizontal)?;
-            if root {
+            let flipped = |at: usize| place.objects.get(at).and_then(uid).is_some_and(|u| place.ids.contains(&u));
+            let boxed = editor.box_mirror(figure, place.objects, place.slot, &flipped, horizontal)?;
+            if place.root {
                 if horizontal {
                     object.set("root_x", Value::Num(2.0 * pivot[0] - field(object, "root_x")));
                 } else {
@@ -448,11 +454,13 @@ impl Editor {
         self.object_edit("Rotate figure", |editor| {
             let figures: Vec<Value> = editor.report.get("figure_types").and_then(Value::elements).map(|items| items.iter().collect()).unwrap_or_default();
             let ids: Vec<u32> = editor.drag.as_ref().unwrap().before.iter().filter_map(uid).collect();
-            for (slot, object) in editor.frame_objects().iter().enumerate() {
+            let objects = editor.frame_objects();
+            for (slot, object) in objects.iter().enumerate() {
                 if uid(object).is_some_and(|u| ids.contains(&u)) {
+                    let held = crate::box_pose::inherits_holder(&figures, &objects, object);
                     let record = editor.frame_object_mut(slot).unwrap();
                     map_numbers(record, "angles", |a| a + radians);
-                    if let Some(figure) = figures.iter().find(|figure| num(figure, "figure_type_id") == num(object, "figure_type_id")) { crate::origin::rotate_support(figure, record, radians); }
+                    if let Some(figure) = figures.iter().find(|figure| num(figure, "figure_type_id") == num(object, "figure_type_id")) { turn_with_angles(figure, record, radians, held); }
                     record.remove("runtime_segments");
                 }
             }
@@ -474,15 +482,26 @@ impl Editor {
     pub(crate) fn reset_pose(&mut self) -> Result<bool, EditError> {
         self.object_edit("Reset pose", |editor| {
             let figures: Vec<Value> = editor.report.get("figure_types").and_then(Value::elements).map(|e| e.iter().collect()).unwrap_or_default();
-            for (slot, object) in editor.selection_frame()?.iter().enumerate() {
+            let objects = editor.selection_frame()?;
+            for (slot, object) in objects.iter().enumerate() {
                 if !uid(object).is_some_and(|u| editor.selection.uids.contains(&u)) {
                     continue;
                 }
                 let type_id = num(object, "figure_type_id");
                 let figure = figures.iter().find(|f| num(f, "figure_type_id") == type_id).cloned().unwrap_or(Value::Null);
                 let segments: Vec<Value> = figure.get("segments").and_then(Value::elements).map(|e| e.iter().collect()).unwrap_or_default();
+                // A box figure stands upright with every part at rest in its views (box_pose.rs); any other takes its definition's angles.
+                let boxed = editor.box_reset(&figure, &objects, slot)?;
                 let record = editor.frame_object_mut(slot).unwrap();
-                record.set("angles", Value::array(segments.iter().map(|s| s.get("angle_rad").cloned().unwrap_or(Value::Null)).collect()));
+                match boxed {
+                    Some((angles, pose)) => {
+                        record.set("angles", angles);
+                        if let Some(pose) = pose {
+                            record.set("_stykBox", pose);
+                        }
+                    }
+                    None => record.set("angles", Value::array(segments.iter().map(|s| s.get("angle_rad").cloned().unwrap_or(Value::Null)).collect())),
+                }
                 record.set("bend_flag", Value::Num(0.0));
                 record.set("len_flag", Value::Num(0.0));
                 record.set("lengths", Value::array(Vec::new()));
@@ -493,6 +512,29 @@ impl Editor {
             Ok(())
         })
     }
+}
+
+/// What [`Editor::transform_selection`] hands the transform of each figure: the frame as it was before the command, the figure's
+/// slot in it, the figures the command transforms, the figure definitions, the pivot, whether the figure is joined to none (it is a
+/// root) and its definition.
+pub(crate) struct Transformed<'a> {
+    pub editor: &'a Editor,
+    pub objects: &'a [Value],
+    pub slot: usize,
+    pub ids: &'a [u32],
+    pub figures: &'a [Value],
+    pub pivot: [f64; 2],
+    pub root: bool,
+    pub figure: &'a Value,
+}
+
+/// What else a figure's pose turns when a command turns the whole figure by `delta` radians, moving every stored angle by `delta`:
+/// an animation origin's retained bones (`origin::rotate_support`) and a box figure's roll (`box_pose::roll_with_angles`; `held` when
+/// the figure takes its orientation from the box part holding it, `box_pose::inherits_holder`). Every command that turns a whole
+/// figure calls it.
+pub(crate) fn turn_with_angles(figure: &Value, object: &mut Obj, delta: f64, held: bool) {
+    crate::origin::rotate_support(figure, object, delta);
+    crate::box_pose::roll_with_angles(figure, object, delta, held);
 }
 
 /// `finite(value, label)`.
