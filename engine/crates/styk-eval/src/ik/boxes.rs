@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use crate::boxes::{self, Orientation, Part, Picture, Placed, Rest};
+use crate::boxes::{self, BoxFigure, Orientation, Part, Picture, Placed, Rest};
 use crate::doc::{Figure, Object};
 
 /// The Reach of a controller that stores none (`_stykIK[handle].reach`): how far the first part of a chain of box parts may slide
@@ -203,6 +203,39 @@ pub(crate) fn slide(base: [f64; 2], end: [f64; 2], target: [f64; 2], limit: f64)
         return (share > 0.0).then_some([gap[0] * share, gap[1] * share]);
     }
     Some(gap)
+}
+
+/// Whether a part drawn from `start` to `end` was slid in by `by` (its slide as the scene draws it): toward where it hangs, against
+/// the way its bone points.
+pub(crate) fn slides_in(by: [f64; 2], start: [f64; 2], end: [f64; 2]) -> bool {
+    by[0] * (end[0] - start[0]) + by[1] * (end[1] - start[1]) < 0.0
+}
+
+/// What the part at `position` of a box figure's order slides up into: the part it hangs from, or for a part that hangs from the
+/// figure's root, the first part hanging from the root that carries others (the trunk: the body a leg of an upright figure goes up
+/// into, whether the figure stands at its hips or between its feet). `None` when there is none.
+fn slid_into(figure: &BoxFigure, position: usize) -> Option<usize> {
+    match figure.parent.get(position) {
+        Some(&parent) if parent != u32::MAX => Some(parent as usize),
+        _ => (0..figure.order.len()).find(|&trunk| trunk != position && figure.parent[trunk] == u32::MAX && figure.parent.contains(&(trunk as u32))),
+    }
+}
+
+/// How far behind the part it slid into a slid-in part is ordered (texels of depth): enough to sort behind it, too little to pass
+/// any other part.
+const BEHIND: f64 = 1e-6;
+
+/// Parts a pinned limb slid up into what they hang from (`slid_in`, positions in the figure's order) disappear into it, as a leg
+/// goes up into the body in a crouch: each is ordered just behind that part when it was nearer (its centre depth, which orders the
+/// parts and picking reads, docs/engine/boxes.md "The order of the parts"), so a limb nearer the viewer than the body is not drawn
+/// over it, and stays in front of a limb farther than it. A part slid out, or not slid, keeps its order.
+pub(crate) fn behind_what_they_slid_into(figure: &BoxFigure, boxes: &mut [boxes::PartGeometry], slid_in: &[usize]) {
+    for &position in slid_in {
+        let Some(behind) = slid_into(figure, position).and_then(|into| boxes.get(into)).map(|into| into.centre_depth - BEHIND) else { continue };
+        if let Some(part) = boxes.get_mut(position).filter(|part| part.centre_depth > behind) {
+            part.centre_depth = behind;
+        }
+    }
 }
 
 /// The orientation the figure in `slot` inherits from the part of a box figure it is joined to (docs/engine/boxes.md, Joins:

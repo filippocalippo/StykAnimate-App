@@ -315,7 +315,11 @@ entry the earlier key lacks goes in its place among the parts), every other fiel
 **The order of the parts.** Parts are ordered by the depth of their centres (the middle of their cubes of layer 0, the
 pivot without any), farther first, then by the figure's own stacking: the parts take the figure's own stacking values,
 sorted, the nearest part the highest, so a part stacks with the figure's other segments as it did. A part whose
-stacking the pose sets (its style's `zIndex`) keeps it.
+stacking the pose sets (its style's `zIndex`) keeps it. A part a pinned limb slid up into what it hangs from ([Inverse
+kinematics](#inverse-kinematics)) is ordered just behind that part (its parent part, or for a part hanging from the root the
+first part there that carries others, the trunk) when it was nearer, so a leg going up into the body in a crouch disappears
+into it rather than being drawn over it, and stays in front of a leg farther than it; its centre depth says so, and picking
+reads the same (`ik::boxes::behind_what_they_slid_into`).
 
 **What the geometry keeps** (`ObjectGeometry::boxes`, by position in `order`, `boxes::PartGeometry`): each part's own
 view, its orientation (its roll with it), rest direction (rolled), picture, the depth of its pivot from the root, of its
@@ -454,7 +458,9 @@ that a limb of rigid parts reaches its pin by moving as a whole:
   (the limb never leaves its hip) to `ik::boxes::MAX_REACH` (1, its whole length), `DEFAULT_REACH` (a quarter: a walk's and a
   jump's feet stay planted and the legs do not visibly leave the body) when it stores none or anything else. Past its Reach the
   limb is at its limit, pointing at the pin, its end short of it; crossing that edge neither flips nor jumps. Everything the part
-  carries moves with it; no angle changes. A skeleton without box figures never slides.
+  carries moves with it; no angle changes. A skeleton without box figures never slides. A part slid in is drawn behind what it
+  slid into ([The order of the parts](#evaluation)); with no depth test a flat part cannot be cut where it enters, so a limb slid
+  in while it lies across the body (an arm reaching over the chest) goes behind the body as a whole.
 - **The slide is the solver's, not the pose's.** It is worked out on every frame as the angles are, so a crouch tweened between
   two keys keeps the feet on their pins at every tick, not only on the keys, and every export draws the same. It is in texels of
   the figure's own frame (`Solution::slides`, by segment: `Picture::unshift` of the figure's root picture) and is added on top of

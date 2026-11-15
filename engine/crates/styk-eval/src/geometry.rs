@@ -911,6 +911,8 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         Some(figure) => refill(std::mem::take(&mut spare.geometry.boxes), figure.order.len(), Default::default()),
         None => Vec::new(),
     };
+    // Parts a pinned limb slid up into what they hang from (positions in the figure's order): drawn behind it below.
+    let mut slid_in: Vec<usize> = Vec::new();
     for &i in order {
         if cancelled() { return Built::new(ObjectGeometry::default()); }
         let i = i as usize;
@@ -991,6 +993,9 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             let count = centres.clone().count();
             let centre_depth = depth + if count == 0 { 0.0 } else { centres.map(|cube| picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2]).sum::<f64>() / count as f64 };
             boxes[position] = crate::boxes::PartGeometry { view, orientation, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth };
+            if slide != [0.0; 2] && crate::ik::boxes::slides_in(box_root.shift(slide), placed.start, placed.end) {
+                slid_in.push(position);
+            }
             bend = 0.0;
             length = rest.handle;
             end = placed.end;
@@ -1083,6 +1088,10 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         }
         let item = segment_items.last().unwrap();
         raw_segments[i] = RawSegment { drawing_end: item.end, points: item.points, thickness: item.thickness };
+    }
+    // A limb slid up into the body by inverse kinematics disappears into it (`crate::ik::boxes::behind_what_they_slid_into`).
+    if let Some(figure) = box_figure.filter(|_| !slid_in.is_empty()) {
+        crate::ik::boxes::behind_what_they_slid_into(figure, &mut boxes, &slid_in);
     }
     // Shape queries keep the same segment arithmetic and curve samples. Polygon
     // points, colors and drawable ordering do not change the joints just built.

@@ -699,6 +699,43 @@ fn a_crouch_and_a_jump_keep_the_feet_on_their_pins_at_every_tick() {
     }
 }
 
+/// The figure `uid`'s parts in the order they are drawn (segment ids, first drawn first) in `doc` at `tick`.
+fn drawn_order(doc: &Document, tick: f64, uid: u32) -> Vec<u32> {
+    let prepared = styk_eval::prepare(doc.clone());
+    let frame = prepared.evaluate(tick);
+    let slot = frame.objects.iter().position(|o| o.uid == uid).expect("the figure is in the frame") as u32;
+    let scene = geometry::build(&prepared.doc, &frame);
+    scene.items.iter().filter(|item| item.slot == slot && item.kind == geometry::ItemKind::Image).map(|item| item.index + 1).collect()
+}
+
+/// A leg slid up into the body disappears into it: crouched with its feet pinned, both legs are drawn behind the body (the leg
+/// nearer the viewer still in front of the farther one), where standing the nearer leg is drawn in front of it; an animal's leg
+/// slid up into the body it hangs from goes behind that body too. A leg slid out of the hip is drawn as standing.
+#[test]
+fn a_leg_slid_into_the_body_is_drawn_behind_it() {
+    let length = 12.0 * UNIT;
+    for (facing, mirror) in [(45.0, false), (135.0, false), (45.0, true), (90.0, false)] {
+        let free = standing(at_hips(), facing).mirrored(mirror);
+        let at = drawn(&[free.clone()]);
+        let pins = [pin(RIGHT_LEG, at.end(RIGHT_LEG)), pin(LEFT_LEG, at.end(LEFT_LEG))];
+        let place = |order: &[u32], id: u32| order.iter().position(|&o| o == id).expect("the part is drawn");
+        let standing_order = drawn_order(&document(&[vec![free.clone().pinned(&pins)]]), 0.0, SUBJECT);
+        let (near, far) = if place(&standing_order, RIGHT_LEG) > place(&standing_order, LEFT_LEG) { (RIGHT_LEG, LEFT_LEG) } else { (LEFT_LEG, RIGHT_LEG) };
+        assert!(place(&standing_order, near) > place(&standing_order, BODY), "facing {facing}: standing, the nearer leg is drawn in front of the body");
+        let crouched = drawn_order(&document(&[vec![free.clone().at([320.0, 400.0 + length / 2.0]).pinned(&pins)]]), 0.0, SUBJECT);
+        assert!(place(&crouched, far) < place(&crouched, near) && place(&crouched, near) < place(&crouched, BODY), "facing {facing} mirror {mirror}: crouched, both legs behind the body ({crouched:?})");
+        let raised = drawn_order(&document(&[vec![free.clone().at([320.0, 400.0 - length / 8.0]).pinned(&pins)]]), 0.0, SUBJECT);
+        assert_eq!(raised, standing_order, "facing {facing}: a leg slid out is drawn as standing");
+    }
+    // An animal's legs hang from its body: one slid up into it is drawn behind it.
+    let free = standing(ANIMAL, 45.0);
+    let at = drawn(&[free.clone()]);
+    let pins: Vec<Pin> = ANIMAL_LEGS.iter().map(|&leg| pin(leg, at.end(leg))).collect();
+    let lowered = drawn_order(&document(&[vec![free.at([320.0, 410.0]).pinned(&pins)]]), 0.0, SUBJECT);
+    let body = lowered.iter().position(|&o| o == ANIMAL_BODY).unwrap();
+    assert!(ANIMAL_LEGS.iter().all(|leg| lowered.iter().position(|o| o == leg).unwrap() < body), "the animal's legs slid into its body are behind it ({lowered:?})");
+}
+
 /// A chain of a thigh and a shin bends first: within its reach the knee takes the pin and nothing slides; pulled past it, the
 /// thigh slides out of the hip within its Reach (a share of the thigh) and the foot stays on its pin; past that the straight leg
 /// points at its pin and stops short.
