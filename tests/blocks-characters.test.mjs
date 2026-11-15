@@ -1,8 +1,8 @@
 // Block characters in the app (docs/BLOCKS.md, "Box figures" and "Items"; src/blocks/characters.mjs, box-turn.mjs, box-sections.mjs):
 // on an editor the engine owns, in verify mode, what the interface does with the game art service and the box commands. A player from
-// a skin and a mob are added, each one history step; Q and E turn the selection a view and a held key is one step; a drag with the
-// depth key held turns a part a view every 24 px, without flicker at a boundary, a flick turning one view and the body turning the
-// whole figure; a mob's look is changed in one step that keeps its pose; an item dropped on a hand is inserted and held in one step
+// a skin and a mob are added, each one history step; Q and E turn the selection a view and a held key is one step; with the depth
+// key held the point of a part under the pointer follows it (turn and tilt together, in whole views, worked out from the engine's read
+// and checked against it), the body turning the whole figure; a mob's look is changed in one step that keeps its pose; an item dropped on a hand is inserted and held in one step
 // that undo takes back whole, at rest in a rolled hand, and goes to the other hand when its holder flips; Properties shows Facing, Turn
 // and Looks for box figures only, and a box figure's roll as its Angle. The service reads the made-up game and mob
 // shapes of tests/support/game-art-fixture.mjs, and the skin is drawn by the test: nothing of any game.
@@ -19,7 +19,7 @@ import {decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
 import {gameArt} from '../src/blocks/app-context.mjs';
 import {placeFigure} from '../src/blocks/characters.mjs';
 import {createTurnTracker, installBoxTurning, pressTargetAt, seenView, signedDegrees, stepOptions, tiltWordsKey, trunkOf, turnFor, turnSetting, turnTarget, turnWordsKey} from '../src/blocks/box-turn.mjs';
-import {regionOutline} from '../src/blocks/box-turn-cue.mjs';
+import {createGrabTracker, grabFrame} from '../src/blocks/box-grab.mjs';
 import {viewDegrees, viewIndex} from '../src/blocks/box-dial.mjs';
 import {boxLookSections, boxSections, forgetSources, nextLook} from '../src/blocks/box-sections.mjs';
 import {looksLikeSkin} from '../src/blocks/skin-dialog.mjs';
@@ -163,108 +163,264 @@ test('Q and E turn the selection a view, Shift tilts a part, the body turns the 
   turning.cancel();
 });
 
-test('a drag with the depth key held turns a part a view every 24 px and tilts it up or down, as one history step', async () => {
+/**
+ * Where the engine puts a part's handle (docs/engine/boxes.md, "The joint") once its points are drawn as `frame.place` says, its
+ * turn and tilt `turn` and `tilt` views on: along its bone as drawn, at least 0.4 of the bone's length, along the model's axis most
+ * across it for a bone seen end-on (up, then the character's left, then its front).
+ */
+function handleOf(frame, box, turn, tilt) {
+  const base = frame.place(turn, tilt, box.pivot), far = frame.place(turn, tilt, box.end), bone = box.end.map((n, i) => n - box.pivot[i]);
+  const [a, b, c, d] = frame.linear, full = Math.hypot(...bone) * Math.sqrt(Math.abs(a * d - b * c));
+  let dx = far.x - base.x, dy = far.y - base.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > full * 1e-9)) {
+    const across = [Math.abs(bone[1]), Math.abs(bone[0]), Math.abs(bone[2])];
+    const axis = across[0] <= across[1] && across[0] <= across[2] ? [0, 1, 0] : across[1] <= across[2] ? [1, 0, 0] : [0, 0, 1];
+    const tip = frame.place(turn, tilt, box.pivot.map((n, i) => n + axis[i]));
+    dx = tip.x - base.x; dy = tip.y - base.y;
+  }
+  const norm = Math.hypot(dx, dy), handle = Math.max(length, 0.4 * full);
+  return {x: base.x + dx / norm * handle, y: base.y + dy / norm * handle};
+}
+
+test('where a point of a part lands in another view is where the engine draws it: each part\'s end after a real step, in many poses', async () => {
+  const {editor, uid} = await withPlayer();
+  const figure = definition(editor, shown(editor, uid).figure_type_id), boxOf = segment => figure.segments.find(s => Number(s.segment_id) === segment)._stykBox;
+  const poses = [
+    {facing: 0},
+    {facing: 90, parts: {Head: [45, 45]}},
+    {facing: -135, parts: {Body: [0, 45], 'Left arm': [90, -45]}, roll: 0.6, mirror: true, scale: 1.5},
+    {facing: 45, parts: {'Right leg': [45, 90], Head: [-90, 0]}, roll: -1.2},
+  ];
+  let checked = 0;
+  for (const setup of poses) {
+    editor.select(uid, -1); editor.resetPose(); editor.setBoxFacing({facing: setup.facing});
+    for (const [name, [turn, tilt]] of Object.entries(setup.parts ?? {})) editor.setBoxPart({segment: partNamed(editor, name).segment, turn, tilt});
+    // Every part swung away from its rest: a change of view keeps its swing, which `linear` carries.
+    editor.updateObject({angles: shown(editor, uid).angles.map((angle, i) => angle + 0.15 * ((i % 3) - 1))});
+    if (setup.mirror) editor.updateObject({image_text_flags: 1});
+    if (setup.scale) editor.scaleSelection(setup.scale, {});
+    if (setup.roll) editor.rotateFigure(setup.roll);
+    const pose = editor.getBoxPose(), trunk = trunkOf(pose).segment;
+    for (const part of pose.parts.filter(entry => !entry.node)) {
+      const whole = part.segment === trunk;
+      for (const [turn, tilt] of [[1, 0], [0, 1], [-1, 1], [2, -1]]) {
+        const frame = grabFrame(pose, figure, {grab: part.segment, whole, tilt: part.segment});
+        const expected = handleOf(frame, boxOf(part.segment), turn, tilt);
+        editor.beginDrag('Turn');
+        // The body turns the whole figure (its facing) and leans by its own tilt; any other part turns about its parent.
+        if (whole) { editor.stepBoxTurn({turn}); editor.stepBoxTurn({segment: part.segment, tilt}); } else editor.stepBoxTurn({segment: part.segment, turn, tilt});
+        const end = editor.getBoxPose().parts.find(entry => entry.segment === part.segment).end;
+        editor.cancelDrag();
+        assert.ok(Math.hypot(end.x - expected.x, end.y - expected.y) < 1e-3, `${part.name} in ${JSON.stringify(setup)}, ${turn} and ${tilt} views on: the engine draws its end at ${JSON.stringify(end)}, not ${JSON.stringify(expected)}`);
+        checked++;
+      }
+    }
+  }
+  assert.equal(checked, 4 * 6 * 4);
+});
+
+/** The player turned to `facing` with every part at rest, selected as a whole. */
+function standing(editor, uid, facing) {
+  editor.select(uid, -1); editor.resetPose(); editor.setBoxFacing({facing});
+  for (const part of editor.getBoxPose().parts) editor.setBoxPart({segment: part.segment, turn: 0, tilt: 0});
+}
+/** A point (scene units) `t` of the way from part `name`'s base to its end, moved `dx, dy`. */
+const along = (editor, name, t, dx = 0, dy = 0) => {
+  const part = partNamed(editor, name);
+  return {x: part.base.x + (part.end.x - part.base.x) * t + dx, y: part.base.y + (part.end.y - part.base.y) * t + dy};
+};
+/** With D held over part `name` (the artwork pick finds it), a drag from `at` by `dx, dy` in twelve moves, slow enough not to be a flick. */
+function dragPart(app, editor, uid, name, at, dx, dy, time) {
+  app.art = name ? {uid, part: segmentIndex(editor, name)} : null;
+  pointer(app.overlay, 'pointerdown', at.x, at.y, time);
+  for (let step = 1; step <= 12; step++) pointer(app.overlay, 'pointermove', at.x + dx * step / 12, at.y + dy * step / 12, time + 300 + step * 20);
+  pointer(app.overlay, 'pointerup', at.x + dx, at.y + dy, time + 600);
+}
+const viewOf = (editor, name) => { const view = partNamed(editor, name).view; return [signedDegrees(view.turnDegrees), signedDegrees(view.tiltDegrees)]; };
+
+test('holding D, the point of a part under the pointer follows it: seen from the front sideways turns a head, up tilts it, a diagonal does both, each drag one history step', async () => {
+  const {editor, uid} = await withPlayer();
+  const app = fakeApp(editor), turning = installBoxTurning(app);
+  app.held = true;
+  standing(editor, uid, 0);
+  // While D is held the message slot names what a drag turns, in words that fit the rule.
+  app.art = {uid, part: segmentIndex(editor, 'Head')};
+  pointer(app.overlay, 'pointermove', along(editor, 'Head', 0.5).x, along(editor, 'Head', 0.5).y, 100);
+  assert.deepEqual([turning.message().title, turning.message().message], ['Head', '· front · 0° · drag to turn it']);
+  // Sideways across the middle of the face: the face follows the pointer to the side, two views, and never tilts.
+  const before = JSON.stringify(editor.serialize());
+  app.art = {uid, part: segmentIndex(editor, 'Head')};
+  const face = along(editor, 'Head', 0.5);
+  pointer(app.overlay, 'pointerdown', face.x, face.y, 1000);
+  for (const [x, time] of [[face.x + 8, 1300], [face.x + 14, 1320]]) pointer(app.overlay, 'pointermove', x, face.y, time);
+  assert.deepEqual([turning.message().title, turning.message().message], ['Head', '· turned right · 45°'], 'while it turns, what turns and its view');
+  for (const [x, time] of [[face.x + 30, 1340], [face.x + 90, 1360], [face.x + 30, 1380]]) pointer(app.overlay, 'pointermove', x, face.y, time);
+  pointer(app.overlay, 'pointerup', face.x + 30, face.y, 1400);
+  assert.deepEqual(viewOf(editor, 'Head'), [90, 0], 'turned to the side, as far as the face can follow, and not tilted');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'one undo takes the whole drag back');
+  // Up from the face tilts it up; a diagonal turns and tilts it in one drag, said in one line.
+  dragPart(app, editor, uid, 'Head', along(editor, 'Head', 0.5), 0, -20, 2000);
+  assert.deepEqual(viewOf(editor, 'Head'), [0, 45], 'up tilts it up');
+  editor.undo();
+  const diagonal = JSON.stringify(editor.serialize());
+  app.art = {uid, part: segmentIndex(editor, 'Head')};
+  pointer(app.overlay, 'pointerdown', face.x, face.y, 3000);
+  for (let step = 1; step <= 12; step++) pointer(app.overlay, 'pointermove', face.x + step * 1.5, face.y - step * 1.5, 3300 + step * 20);
+  assert.equal(turning.message().message, '· turned right · 45° · tilted up · 45°');
+  pointer(app.overlay, 'pointerup', face.x + 18, face.y - 18, 3600);
+  assert.deepEqual(viewOf(editor, 'Head'), [45, 45], 'a diagonal turns and tilts');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), diagonal, 'in one step of history');
+  // Esc during a drag puts it back, with no step of history.
+  const untouched = {undo: editor.undoLabel, document: JSON.stringify(editor.serialize())};
+  pointer(app.overlay, 'pointerdown', face.x, face.y, 4000);
+  for (const [x, time] of [[face.x + 20, 4300], [face.x + 30, 4320]]) pointer(app.overlay, 'pointermove', x, face.y, time);
+  turning.cancel();
+  assert.deepEqual({undo: editor.undoLabel, document: JSON.stringify(editor.serialize())}, untouched);
+  pointer(app.overlay, 'pointerup', face.x + 30, face.y, 4400);
+  // A quick flick turns one view along the way it went, however far.
+  pointer(app.overlay, 'pointerdown', face.x, face.y, 5000);
+  pointer(app.overlay, 'pointermove', face.x + 60, face.y, 5040);
+  pointer(app.overlay, 'pointerup', face.x + 70, face.y, 5060);
+  assert.deepEqual(viewOf(editor, 'Head'), [45, 0], 'one view');
+  // A limb hanging down twists when its surface is dragged sideways.
+  editor.undo();
+  dragPart(app, editor, uid, 'Right arm', along(editor, 'Right arm', 0.5, 1), 20, 0, 6000);
+  assert.ok(viewOf(editor, 'Right arm')[0] !== 0 && viewOf(editor, 'Right arm')[1] === 0, `the arm twists: ${viewOf(editor, 'Right arm')}`);
+  app.held = false;
+  assert.equal(turning.message(), null, 'and nothing once D is up');
+});
+
+test('seen from the side, a drag up at the face raises it and at the back of the head lowers it, forward over the top nods it, and a hanging arm pulled forward comes forward', async () => {
   const {editor, uid} = await withPlayer();
   const app = fakeApp(editor);
   installBoxTurning(app);
-  const head = segmentIndex(editor, 'Head');
-  app.art = {uid, part: head};
   app.held = true;
-  const before = JSON.stringify(editor.serialize());
-  pointer(app.overlay, 'pointerdown', 100, 100, 0);
-  // Slowly to the right: a view at 16 px, two at 40, none added by trembling at the boundary.
-  for (const [x, time] of [[110, 300], [117, 320], [139, 340], [142, 360], [138, 380], [141, 400]]) pointer(app.overlay, 'pointermove', x, 100, time);
-  assert.equal(partNamed(editor, 'Head').view.turnDegrees, 90, 'two views at 40 px; 38 to 42 px stays two');
-  pointer(app.overlay, 'pointerup', 141, 100, 420);
-  assert.equal(partNamed(editor, 'Head').view.turnDegrees, 90);
-  assert.equal(editor.getBoxPose().object, uid);
+  // Facing right: the face is toward the screen's right, 8 texels of 4 units across.
+  standing(editor, uid, 90);
+  dragPart(app, editor, uid, 'Head', along(editor, 'Head', 0.5, 13), 0, -60, 1000);
+  assert.ok(viewOf(editor, 'Head')[1] > 0, `up at the face tilts it up: ${viewOf(editor, 'Head')}`);
   editor.undo();
-  assert.equal(JSON.stringify(editor.serialize()), before, 'the drag is one step of history');
-  editor.redo();
-  // Up tilts it up (its front raised).
-  pointer(app.overlay, 'pointerdown', 100, 100, 1000);
-  for (const [y, time] of [[95, 1300], [80, 1320]]) pointer(app.overlay, 'pointermove', 100, y, time);
-  pointer(app.overlay, 'pointerup', 100, 80, 1340);
-  assert.equal(partNamed(editor, 'Head').view.tiltDegrees, 45);
-  // A quick flick turns one view however far it goes.
-  pointer(app.overlay, 'pointerdown', 100, 100, 2000);
-  pointer(app.overlay, 'pointermove', 180, 100, 2040);
-  pointer(app.overlay, 'pointerup', 190, 100, 2060);
-  assert.equal(partNamed(editor, 'Head').view.turnDegrees, 135, 'one view more');
-  // Over the body: the whole figure turns, its facing.
-  app.art = {uid, part: segmentIndex(editor, 'Body')};
-  pointer(app.overlay, 'pointerdown', 100, 100, 3000);
-  for (const [x, time] of [[80, 3300], [55, 3320]]) pointer(app.overlay, 'pointermove', x, 100, time);
-  pointer(app.overlay, 'pointerup', 55, 100, 3340);
-  assert.equal(signedDegrees(editor.getBoxPose().view.turnDegrees), -90, 'the facing turned left two views');
-  // Up over the body leans it, and everything it carries with it.
-  const lean = partNamed(editor, 'Body').view.tiltDegrees;
-  pointer(app.overlay, 'pointerdown', 100, 100, 3500);
-  for (const [y, time] of [[95, 3800], [80, 3820]]) pointer(app.overlay, 'pointermove', 100, y, time);
-  pointer(app.overlay, 'pointerup', 100, 80, 3840);
-  assert.equal(partNamed(editor, 'Body').view.tiltDegrees, lean + 45, 'the body leans a view');
-  // Without the key, or over a figure that is not a box figure, the stage's own handling is left alone.
-  app.held = false;
-  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 4000).defaultPrevented, false);
-  app.held = true;
-  const stick = editor.evaluatedFrame.objects.find(object => object.unique_id !== uid).unique_id;
-  app.art = {uid: stick};
-  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 4100).defaultPrevented, false, 'a stick figure under the pointer keeps D for depth posing');
-  app.art = null; app.handle = {uid: stick, joint: 1, kind: 'segment'};
-  editor.select(null);
-  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 4200).defaultPrevented, false, 'and so does its joint, with no block character selected');
+  dragPart(app, editor, uid, 'Head', along(editor, 'Head', 0.5, -13), 0, -60, 2000);
+  assert.ok(viewOf(editor, 'Head')[1] < 0, `up at the back of the head tilts it down: ${viewOf(editor, 'Head')}`);
+  editor.undo();
+  dragPart(app, editor, uid, 'Head', along(editor, 'Head', 0.97), 30, 0, 3000);
+  assert.deepEqual(viewOf(editor, 'Head'), [0, -45], 'forward over the top nods it, and does not turn it');
+  editor.undo();
+  dragPart(app, editor, uid, 'Right arm', along(editor, 'Right arm', 0.9), 40, 0, 4000);
+  assert.ok(viewOf(editor, 'Right arm')[1] > 0, `the hand pulled forward brings the arm forward: ${viewOf(editor, 'Right arm')}`);
 });
 
-test('with the depth key held a drag tilts every part, whatever is under the pointer, and the message says which way to drag', async () => {
+test('over the body the whole figure turns and leans, over the origin or beside the selection a point in front of it is held, and D stays a 3D rig\'s', async () => {
   const {editor, uid} = await withPlayer();
   const app = fakeApp(editor);
   const turning = installBoxTurning(app);
-  const drag = (time, dx, dy) => {
-    pointer(app.overlay, 'pointerdown', 100, 100, time);
-    for (let step = 1; step <= 12; step++) pointer(app.overlay, 'pointermove', 100 + dx * step / 12, 100 + dy * step / 12, time + 300 + step * 20);
-    pointer(app.overlay, 'pointerup', 100 + dx, 100 + dy, time + 600);
-  };
   app.held = true;
-  editor.select(uid, -1);
-  const joints = Object.fromEntries(['Head', 'Body', 'Right arm', 'Left arm', 'Right leg', 'Left leg'].map(name => [name, segmentIndex(editor, name)]));
-  const tiltOf = name => editor.getBoxPose({object: uid}).parts.find(entry => entry.name === name).view.tiltDegrees;
-  // Every part the artwork pick finds tilts up two views on a 60 px drag up, the figure not selected and no joint shown.
-  for (const name of ['Head', 'Right arm', 'Left arm', 'Right leg', 'Left leg']) {
-    editor.select(null);
-    app.art = {uid, part: joints[name]};
-    drag(1000, 0, -60);
-    assert.equal(tiltOf(name), 90, `${name} tilts`);
-  }
-  // A drag that starts 8 px sideways and then goes up still tilts.
-  app.art = {uid, part: joints.Head};
-  pointer(app.overlay, 'pointerdown', 100, 100, 2000);
-  pointer(app.overlay, 'pointermove', 108, 100, 2300);
-  for (let step = 1; step <= 12; step++) pointer(app.overlay, 'pointermove', 108, 100 - step * 5, 2320 + step * 20);
-  pointer(app.overlay, 'pointerup', 108, 40, 2600);
-  assert.deepEqual([partNamed(editor, 'Head').view.turnDegrees, partNamed(editor, 'Head').view.tiltDegrees], [0, 180], 'two views of tilt more, no turn');
-  // Over the origin, or over nothing with the figure selected: the whole figure, as Q and E: sideways turns it, up leans its body.
+  standing(editor, uid, 0);
+  // Over the body: sideways turns the whole figure (its facing), and the message names the figure.
+  const chest = along(editor, 'Body', 0.5);
+  app.art = {uid, part: segmentIndex(editor, 'Body')};
+  pointer(app.overlay, 'pointermove', chest.x + 1, chest.y, 500);
+  assert.deepEqual([turning.message().title, turning.message().message], ['Steve', '· front · 0° · drag to turn it']);
+  dragPart(app, editor, uid, 'Body', chest, 40, 0, 1000);
+  assert.equal(signedDegrees(editor.getBoxPose().view.turnDegrees), 90, 'the figure turned to face right');
+  assert.deepEqual(viewOf(editor, 'Body'), [0, 0], 'the body itself neither turned nor leaned');
+  editor.undo();
+  // Seen from the side, the chest pulled forward leans the body forward (its front lowered), and everything it carries with it.
+  standing(editor, uid, 90);
+  dragPart(app, editor, uid, 'Body', along(editor, 'Body', 0.85), 40, 0, 2000);
+  assert.ok(viewOf(editor, 'Body')[1] < 0 && signedDegrees(editor.getBoxPose().view.turnDegrees) === 90, `the body leans forward: ${viewOf(editor, 'Body')}`);
+  editor.undo();
+  // Over the origin, and over nothing with the figure selected: the whole figure, held by a point in front of its body.
+  standing(editor, uid, 0);
+  const origin = shown(editor, uid);
   app.art = null; app.handle = {uid, joint: -1, kind: 'origin'};
-  drag(3000, 30, 0);
-  assert.equal(editor.getBoxPose().view.turnDegrees, 45, 'over the origin the figure turns');
+  dragPart(app, editor, uid, null, {x: origin.root_x, y: origin.root_y}, 30, 0, 3000);
+  assert.ok(signedDegrees(editor.getBoxPose().view.turnDegrees) > 0, 'over the origin a drag to the right turns the figure right');
+  editor.undo();
   app.handle = null;
   editor.select(uid, -1);
-  const lean = partNamed(editor, 'Body').view.tiltDegrees;
-  drag(4000, 0, -30);
-  assert.equal(partNamed(editor, 'Body').view.tiltDegrees, lean + 45, 'over nothing the selected figure leans its body');
-  assert.equal(editor.selectedJoint, -1, 'and stays selected as a whole');
-  // While D is held and nothing is dragged, the message names what a drag turns and which way to drag.
-  app.art = {uid, part: joints.Head};
-  pointer(app.overlay, 'pointermove', 100, 100, 5000);
-  assert.match(turning.message().message, /· drag sideways to turn, up to tilt$/);
-  assert.equal(turning.message().title, 'Head');
-  app.art = {uid, part: joints.Body};
-  pointer(app.overlay, 'pointermove', 101, 100, 5010);
-  assert.deepEqual([turning.message().title, /· drag sideways to turn, up to lean$/.test(turning.message().message)], ['Steve', true], 'the body: the figure turns, its body leans');
-  pointer(app.overlay, 'pointerdown', 101, 100, 5100);
-  assert.doesNotMatch(turning.message().message, /drag/, 'not while a drag is under way');
-  pointer(app.overlay, 'pointerup', 101, 100, 5400);
+  dragPart(app, editor, uid, null, {x: origin.root_x + 300, y: origin.root_y}, 0, 40, 4000);
+  assert.ok(viewOf(editor, 'Body')[1] !== 0 && editor.selectedJoint === -1, `over nothing the selected figure leans its body, and stays selected whole: ${viewOf(editor, 'Body')}`);
+  editor.undo();
+  // Without the key, or over a figure that is not a box figure, the stage's own handling is left alone.
   app.held = false;
-  assert.equal(turning.message(), null, 'and nothing once D is up');
+  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 5000).defaultPrevented, false);
+  app.held = true;
+  const stick = editor.evaluatedFrame.objects.find(object => object.unique_id !== uid).unique_id;
+  app.art = {uid: stick};
+  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 5100).defaultPrevented, false, 'a stick figure under the pointer keeps D for depth posing');
+  app.art = null; app.handle = {uid: stick, joint: 1, kind: 'segment'};
+  editor.select(null);
+  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 5200).defaultPrevented, false, 'and so does its joint, with no block character selected');
+});
+
+/** A made-up head (an 8-texel cube on a body) seen at `facing`, drawn 4 scene units a texel: the frame a drag of it works in. */
+function headFrame(facing, steps = 8) {
+  const r = degrees => { const c = Math.cos(degrees * Math.PI / 180), s = Math.sin(degrees * Math.PI / 180); return [c, 0, s, 0, 1, 0, -s, 0, c]; };
+  const pose = {steps, orient: r(facing), linear: [4, 0, 0, -4], parts: [
+    {segment: 1, parent: null, orient: r(facing), linear: [4, 0, 0, -4], base: {x: 0, y: 0}, view: {turnDegrees: 0}},
+    {segment: 2, parent: 1, orient: r(facing), linear: [4, 0, 0, -4], base: {x: 0, y: -48}, view: {turnDegrees: 0}}]};
+  const figure = {segments: [
+    {segment_id: 1, _stykBox: {pivot: [0, 0, 0], end: [0, 12, 0], cubes: [{origin: [-4, 0, -2], size: [8, 12, 4]}]}},
+    {segment_id: 2, _stykBox: {pivot: [0, 12, 0], end: [0, 20, 0], cubes: [{origin: [-4, 12, -4], size: [8, 8, 8]}]}}]};
+  return grabFrame(pose, figure, {grab: 2, tilt: 2});
+}
+
+test('a turning drag: views come from where the pointer is, past half a view, a lever on the axis of a turn turns nothing, and a flick is one view', () => {
+  const frame = headFrame(0);
+  const tracker = (point, options = {}) => {
+    const held = point.normal ? point : {point, normal: [0, 0, 1]};
+    return createGrabTracker({place: (turn, tilt) => frame.place(turn, tilt, held.point), shows: (turn, tilt) => frame.shows(turn, tilt, held.normal), at: frame.place(0, 0, held.point), time: 0, views: 8, ...options});
+  };
+  // The middle of the face (4 texels in front of the turn's axis): a view each 15 px or so, the second as the face reaches the side.
+  const face = [0, 16, 4], start = frame.place(0, 0, face), drag = tracker(face);
+  assert.deepEqual(drag.move(start.x + 9, start.y, 300), {turn: 0, tilt: 0}, 'not yet past half a view');
+  assert.deepEqual(drag.move(start.x + 12, start.y, 320), {turn: 1, tilt: 0});
+  for (const [x, time] of [[11.5, 340], [12.5, 360], [11, 380]]) assert.equal(drag.move(start.x + x, start.y, time).turn, 1, 'a pointer resting between two views keeps its view');
+  assert.equal(drag.move(start.x + 60, start.y, 400).turn, 2, 'a fast move passes the views on the way');
+  assert.equal(drag.move(start.x + 400, start.y, 420).turn, 2, 'and no further than the point can follow: past the side, the face would turn away');
+  assert.deepEqual(drag.move(start.x, start.y, 440), {turn: 0, tilt: 0}, 'back where it started, the views come back');
+  assert.deepEqual(drag.move(start.x - 30, start.y - 30, 460), {turn: -2, tilt: 2}, 'a diagonal turns and tilts');
+  // A flick: a young drag passes no more than a view, and what it travels further is let go of.
+  const flick = tracker(face);
+  assert.equal(flick.move(start.x + 200, start.y, 50).turn, 1, 'a young drag passes no more than a view');
+  assert.equal(flick.move(start.x + 205, start.y, 400).turn, 1, 'and goes on from where the pointer is');
+  assert.equal(flick.move(start.x + 230, start.y, 420).turn, 2);
+  const short = tracker(face);
+  short.move(start.x + 7, start.y, 40);
+  assert.deepEqual(short.end(60), {turn: 1, tilt: 0}, 'a flick too short to reach a view still turns the one it went toward');
+  // Seen from the side: over the top, forward nods it and the turn (which moves the point alike) stays out.
+  const side = headFrame(90), sideways = (held, options = {}) => createGrabTracker({place: (turn, tilt) => side.place(turn, tilt, held.point),
+    shows: (turn, tilt) => side.shows(turn, tilt, held.normal), at: side.place(0, 0, held.point), time: 0, views: 8, ...options});
+  const edge = {point: [-4, 19.9, 0], normal: [-1, 0, 0]}, over = side.place(0, 0, edge.point);
+  assert.deepEqual(sideways(edge).move(over.x + 40, over.y, 300), {turn: 0, tilt: -1});
+  // Pressed on the axis of the turn (the middle of the top) a drag every way turns nothing: no leverage; the tilt still follows, and
+  // a fast drag every way never spins it.
+  const onAxis = {point: [0, 20, 0], normal: [0, 1, 0]}, top = side.place(0, 0, onAxis.point), still = sideways(onAxis);
+  assert.deepEqual(still.move(top.x + 20, top.y, 300), {turn: 0, tilt: -1}, 'forward, the tilt follows: it nods');
+  for (let i = 0, was = still.tilt; i < 40; i++) {
+    const views = still.move(top.x + 500 * Math.cos(i), top.y + 500 * Math.sin(i), 340 + i);
+    assert.ok(views.turn === 0 && Math.abs(views.tilt - was) <= 4, `no leverage for the turn, and at most four views a move: ${JSON.stringify(views)} after ${was}`);
+    was = views.tilt;
+  }
+});
+
+test('Properties\' Tilt label scrubs a view every 24 px sideways, a boundary needs 4 px past it either way, and a flick is one view', () => {
+  const tracker = createTurnTracker({x: 0, y: 0, time: 0});
+  assert.equal(tracker.move(15, 30, 320).steps, 0, 'the first view at 12 + 4 px, up or down counting for nothing');
+  assert.equal(tracker.move(17, 0, 340).steps, 1);
+  assert.equal(tracker.move(9, 0, 360).steps, 1, 'back to 9 px keeps the view');
+  assert.equal(tracker.move(7, 0, 380).steps, 0, 'and 7 px leaves it');
+  assert.equal(tracker.move(-100, 0, 400).steps, -4);
+  const flick = createTurnTracker({x: 0, y: 0, time: 0});
+  assert.equal(flick.move(200, 0, 50).steps, 1, 'a young scrub passes no more than a view');
+  assert.equal(flick.move(222, 0, 420).steps, 2, 'and what it travelled further is let go of');
+  const short = createTurnTracker({x: 0, y: 0, time: 0});
+  short.move(8, 0, 40);
+  assert.deepEqual(short.end(60), {axis: 'x', steps: 1}, 'a flick too short for a boundary still turns its view');
 });
 
 test('what a press with D held turns: the origin, the part under the pointer (the selected one where parts overlap), else the selection', () => {
@@ -299,47 +455,6 @@ test('the trunk is the root part that carries others, or a lone root part; the w
   assert.equal(facing.rows[1].rows[0].key, 'box_tilt', 'Facing shows the body\'s Tilt');
   assert.equal(facing.rows[1].rows[0].value, 45);
   assert.equal(facing.rows[1].rows[0].data['box-segment'], partNamed(editor, 'Body').segment);
-});
-
-test('the cue outlines where the pick finds the part, to within its precision, from a point inside it', () => {
-  // A box seen turned: a square of side 20 rotated 30°, centred at (50, 40).
-  const angle = Math.PI / 6, inside = ({x, y}) => {
-    const dx = x - 50, dy = y - 40, u = dx * Math.cos(angle) + dy * Math.sin(angle), v = -dx * Math.sin(angle) + dy * Math.cos(angle);
-    return Math.abs(u) <= 10 && Math.abs(v) <= 10;
-  };
-  let calls = 0;
-  const points = regionOutline(point => { calls++; return inside(point); }, {x: 47, y: 42}, {reach: 100, precision: 0.5});
-  assert.equal(points.length, 24);
-  for (const point of points) {
-    assert.ok(inside(point), 'every point is on the part');
-    const out = {x: point.x + (point.x - 47) * 0.6 / Math.hypot(point.x - 47, point.y - 42), y: point.y + (point.y - 42) * 0.6 / Math.hypot(point.x - 47, point.y - 42)};
-    assert.ok(!inside(out), 'and within the precision of its edge');
-  }
-  assert.ok(calls < 24 * 9, `a few picks a ray: ${calls}`);
-});
-
-test('a turning drag: the axis is the furthest until the first view, a boundary needs 4 px past it either way, and a flick is one view', () => {
-  const tracker = createTurnTracker({x: 0, y: 0, time: 0});
-  assert.deepEqual(tracker.move(3, 4, 200), {axis: null, steps: 0}, 'no axis before 6 px');
-  assert.deepEqual(tracker.move(10, 1, 300), {axis: 'x', steps: 0});
-  assert.equal(tracker.move(15, 2, 320).steps, 0, 'the first view at 12 + 4 px');
-  assert.equal(tracker.move(17, 0, 340).steps, 1);
-  assert.equal(tracker.move(17, 60, 350).axis, 'x', 'once a view has turned, up or down is not a tilt');
-  assert.equal(tracker.move(9, 0, 360).steps, 1, 'back to 9 px keeps the view');
-  assert.equal(tracker.move(7, 0, 380).steps, 0, 'and 7 px leaves it');
-  assert.equal(tracker.move(-100, 0, 400).steps, -4);
-  const flick = createTurnTracker({x: 0, y: 0, time: 0});
-  assert.equal(flick.move(200, 0, 50).steps, 1, 'a young drag passes no more than a view');
-  assert.equal(flick.move(210, 0, 400).steps, 1, 'and what it travelled further is let go of: the next view is a whole view on');
-  assert.equal(flick.move(222, 0, 420).steps, 2);
-  const short = createTurnTracker({x: 0, y: 0, time: 0, axes: 'x'});
-  short.move(8, 0, 40);
-  assert.deepEqual(short.end(60), {axis: 'x', steps: 1}, 'a flick too short for a boundary still turns its view');
-  const up = createTurnTracker({x: 0, y: 0, time: 0});
-  assert.deepEqual(up.move(2, -30, 300), {axis: 'y', steps: 1}, 'up tilts up');
-  const late = createTurnTracker({x: 0, y: 0, time: 0});
-  assert.deepEqual(late.move(8, 0, 300), {axis: 'x', steps: 0}, 'a drag that starts sideways');
-  assert.deepEqual(late.move(8, -60, 400), {axis: 'y', steps: 2}, 'and goes on up, before any view, tilts');
 });
 
 test('views are named as the viewer sees them, and the dial counts them from the front toward the viewer\'s right', () => {
