@@ -506,7 +506,8 @@ orientation of the part holding it (an item in a hand, [Joins](#joins)) has its 
 (`boxes::rest_angles_held`, the holder's part found by `boxes::locate`), and when a holder's view changes, every figure it holds
 that inherits, through a chain of them too, keeps its swing the same way in the same entry (its own pose does not change). A
 flip and a new shape (`replaceBoxModel`) work a held item out from the rest directions its hand gives it: before, and after
-(a flip of its holder by the same command flipped with it, `box_pose::holder_orientation`).
+(a flip of its holder by the same command flipped with it, `box_pose::holder_orientation`; held by the hand that is the
+mirror image of its own after such a flip, `box_pose::mirrored_hold`).
 
 **The whole figure turned.** Every command that turns a whole figure moves each stored angle by the turn, as for any figure,
 and for a box figure turns its roll by as much (`transform::turn_with_angles`, `box_pose::roll_with_angles`): rotate figure
@@ -518,13 +519,17 @@ drawn mirrored has its roll turned the other way. A figure that takes its orient
 a hand, `box_pose::inherits_holder`) is not rolled: the part's orientation carries its holder's roll, and its own turn is a
 swing of it. Scaling (`scaleSelection`, `scaleFiguresInFrames`, the inspector's Scale) scales a box figure about its origin
 and changes nothing of its pose. Reset pose stands a box figure upright again, its roll taken away and every part at rest in
-the views it has (facing, turns and tilts kept, as a flipped figure stays flipped).
+the views it has (facing, turns and tilts kept, as a flipped figure stays flipped), in the orientation its hand gives it when
+it is held; across frames (`resetPoseInFrames`, the range plan's `reset_box`, `Editor::box_reset`) it does the same on each.
 
 **Flip.** A horizontal flip (`mirrorFigure`, `mirrorSelection`, `mirrorFiguresInFrames`; `Editor::box_mirror`) of a box
 figure turns it to face the other way instead of mirroring its pictures, which would mirror its skin: the facing, the roll
 and every turn are negated, tilts kept, and each part takes the turn, tilt and swing (negated) of its mirror-image part, the
 part whose pivot, end and rest are its own mirrored across X = 0 and whose parent is its parent's mirror image (a part on the
-middle, or one without such a part, is its own). A symmetric shape then shows the mirror image of its picture (a figure
+middle, or one without such a part, is its own; two nodes pair whatever their rests, which say how what they hold lies and
+which a game gives both hands alike, `box_pose::twins`). What a part of the flipped figure holds is then held by that part's
+mirror image (`Editor::mirrored_join`, the join's `target_handle_id` moved, whatever kind of figure is held), which the flip
+gave the part's pose: a sword raised in the right hand is raised in the left, and the flipped picture is the mirror image. A symmetric shape then shows the mirror image of its picture (a figure
 lying on its back, flipped, faces the other way still lying on its back), flipped twice it is as it was, and the mirror flag
 (`image_text_flags`) is left as it was. A vertical flip is the same turned a half turn more (its roll `180 − roll`): the
 mirror image across the other axis, its skin unmirrored; turned over twice it is as it was. A segment that is not a part is

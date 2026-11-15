@@ -34,8 +34,10 @@ try {
   await page.evaluate(() => window.styk.settingsUI.commit({ uiScaleMode: 'manual', uiScale: 100 }));
   await page.keyboard.press('Escape');
   const connected = await page.evaluate(async () => {
-    const { gameArt } = await import('/src/blocks/app-context.mjs');
-    const pack = await (await gameArt()).connect({ type: 'download', what: 'client' });
+    // A service made for the script over the bridge: what it connects is kept by the main process, where the app's own
+    // service, first used after this, reads it.
+    const [{ createGameArtService }, { desktopPlatform }] = await Promise.all([import('/src/game-art/service.mjs'), import('/src/game-art/platforms.mjs')]);
+    const pack = await createGameArtService({ platform: desktopPlatform(window.stykDesktop) }).connect({ type: 'download', what: 'client' });
     const editor = window.styk.editor;
     editor.select(editor.evaluatedFrame.objects[0].unique_id, -1);
     return { kind: pack.kind, mobs: Boolean(pack.mobs?.connected) };

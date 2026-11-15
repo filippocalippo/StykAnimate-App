@@ -37,7 +37,9 @@ const figureName = (editor, uid) => {
  * Inserts `made` (a character, an item or an interface picture from the game art service: `{model, picture: {bytes},
  * name, source}`) into `editor`'s document, standing at `at` (the canvas's centre when absent) with `steps` views a turn
  * (16, or the figure's own); with `hold` (`{uid, id}`: a figure and one of its joints) it is joined there in the same
- * history step, at the playhead or across `frames` (a range of the timeline). Answers the new figure's pose, selected.
+ * history step, at the playhead or across `frames` (a range of the timeline), and laid at rest in the hand: a join keeps a
+ * figure where it was on the stage, and an item dropped on a hand is held the way the hand holds it, whatever the holder's
+ * view or roll. Answers the new figure's pose, selected.
  */
 export function placeFigure(editor, made, {at = null, name = made.name, hold = null, steps = null, frames = null, label = 'Hold item'} = {}) {
   const options = {model: made.model, picture: made.picture.bytes, name: String(name || made.model.name).slice(0, 160), source: made.source,
@@ -46,7 +48,9 @@ export function placeFigure(editor, made, {at = null, name = made.name, hold = n
   let object;
   editor.movieclipBatch(label, () => {
     object = editor.insertBoxFigure(options);
-    editor.joinFiguresInFrames(hold.uid, hold.id, frames, {uids: [object.unique_id], atPlayhead: !frames});
+    const range = {uids: [object.unique_id], atPlayhead: !frames};
+    editor.joinFiguresInFrames(hold.uid, hold.id, frames, range);
+    editor.resetPoseInFrames(frames, range);
   });
   return object;
 }

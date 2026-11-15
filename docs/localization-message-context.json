@@ -485,7 +485,7 @@
       "src/app.mjs:4777",
       "src/app.mjs:6027",
       "src/app.mjs:6042",
-      "src/blocks/characters.mjs:78"
+      "src/blocks/characters.mjs:82"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo2\"), \"app.finishTheFigureOrReturnToAnimateTo2\", {});"
   },
@@ -3286,13 +3286,13 @@
   },
   "blocksCharacters.addToStage": {
     "locations": [
-      "src/blocks/characters.mjs:133"
+      "src/blocks/characters.mjs:137"
     ],
     "context": "const addRow = run => ({label: interfaceText('blocksCharacters.addToStage'), labelKey: 'blocksCharacters.addToStage', icon: 'plus', run});"
   },
   "blocksCharacters.arms": {
     "locations": [
-      "src/blocks/box-sections.mjs:149",
+      "src/blocks/box-sections.mjs:148",
       "src/blocks/skin-dialog.mjs:108",
       "src/blocks/skin-dialog.mjs:117"
     ],
@@ -3300,32 +3300,32 @@
   },
   "blocksCharacters.blocks": {
     "locations": [
-      "src/blocks/characters.mjs:175"
+      "src/blocks/characters.mjs:179"
     ],
     "context": "{label: interfaceText('blocksCharacters.blocks'), labelKey: 'blocksCharacters.blocks', icon: 'tiles', run: () => openBlocks().catch(app.fail)},"
   },
   "blocksCharacters.build.message": {
     "locations": [
-      "src/blocks/characters.mjs:193"
+      "src/blocks/characters.mjs:197"
     ],
     "context": "titleKey: 'blocksCharacters.build.title', message: interfaceText('blocksCharacters.build.message'), messageKey: 'blocksCharacters.build.message'};"
   },
   "blocksCharacters.build.title": {
     "locations": [
-      "src/blocks/characters.mjs:192",
-      "src/blocks/characters.mjs:193"
+      "src/blocks/characters.mjs:196",
+      "src/blocks/characters.mjs:197"
     ],
     "context": "if (app.workspace() === 'rig' && editor.figure?._styk?.box) return {key: 'box-build', icon: 'lock', title: interfaceText('blocksCharacters.build.title'),"
   },
   "blocksCharacters.characterFromSkin": {
     "locations": [
-      "src/blocks/characters.mjs:174"
+      "src/blocks/characters.mjs:178"
     ],
     "context": "{label: interfaceText('blocksCharacters.characterFromSkin'), labelKey: 'blocksCharacters.characterFromSkin', icon: 'person', run: () => openSkinDialog({app: con"
   },
   "blocksCharacters.chooseSkin": {
     "locations": [
-      "src/blocks/characters.mjs:138"
+      "src/blocks/characters.mjs:142"
     ],
     "context": "menu: entry => [{label: interfaceText(entry.id === 'player-name' ? 'blocksCharacters.lookUpPlayer' : 'blocksCharacters.chooseSkin'), icon: 'person',"
   },
@@ -3337,7 +3337,7 @@
   },
   "blocksCharacters.classic": {
     "locations": [
-      "src/blocks/box-sections.mjs:150",
+      "src/blocks/box-sections.mjs:149",
       "src/blocks/skin-dialog.mjs:112"
     ],
     "context": "value: arms, label: interfaceText(arms === 'slim' ? 'blocksCharacters.slim' : 'blocksCharacters.classic'), labelKey: arms === 'slim' ? 'blocksCharacters.slim' :"
@@ -3394,34 +3394,34 @@
   },
   "blocksCharacters.dropToHold": {
     "locations": [
-      "src/blocks/characters.mjs:118",
-      "src/blocks/characters.mjs:190"
+      "src/blocks/characters.mjs:122",
+      "src/blocks/characters.mjs:194"
     ],
     "context": "return next ? interfaceText('blocksCharacters.dropToHold', {figure: next.figure, part: next.part}) : null;"
   },
   "blocksCharacters.facing": {
     "locations": [
-      "src/blocks/box-sections.mjs:115",
-      "src/blocks/box-sections.mjs:128"
+      "src/blocks/box-sections.mjs:114",
+      "src/blocks/box-sections.mjs:127"
     ],
     "context": "const name = target.whole ? interfaceText('blocksCharacters.facing') : interfaceText('blocksCharacters.turnOf', {name: target.part.name});"
   },
   "blocksCharacters.heldIn": {
     "locations": [
-      "src/blocks/characters.mjs:126"
+      "src/blocks/characters.mjs:130"
     ],
     "context": "if (hold) done('blocksCharacters.heldIn', {name: item.name ?? made.name, figure: figureName(editor, hold.uid), part: jointName(editor, hold.uid, hold.id)});"
   },
   "blocksCharacters.holdItem": {
     "locations": [
-      "src/blocks/characters.mjs:81"
+      "src/blocks/characters.mjs:85"
     ],
     "context": "label: interfaceText('blocksCharacters.holdItem')});"
   },
   "blocksCharacters.looks": {
     "locations": [
-      "src/blocks/box-sections.mjs:164",
-      "src/blocks/box-sections.mjs:165"
+      "src/blocks/box-sections.mjs:163",
+      "src/blocks/box-sections.mjs:164"
     ],
     "context": "return [{id: 'box-looks', title: interfaceText(info.entry?.kind === 'mob' || !info.entry ? 'blocksCharacters.looks' : 'blocksCharacters.pictures'),"
   },
@@ -3433,7 +3433,7 @@
   },
   "blocksCharacters.lookUpPlayer": {
     "locations": [
-      "src/blocks/characters.mjs:138"
+      "src/blocks/characters.mjs:142"
     ],
     "context": "menu: entry => [{label: interfaceText(entry.id === 'player-name' ? 'blocksCharacters.lookUpPlayer' : 'blocksCharacters.chooseSkin'), icon: 'person',"
   },
@@ -3457,28 +3457,28 @@
   },
   "blocksCharacters.packChanged": {
     "locations": [
-      "src/blocks/box-sections.mjs:333"
+      "src/blocks/box-sections.mjs:332"
     ],
     "context": "reskin(found.definition, made, 'blocksCharacters.packChanged');"
   },
   "blocksCharacters.pictures": {
     "locations": [
-      "src/blocks/box-sections.mjs:164",
-      "src/blocks/box-sections.mjs:165"
+      "src/blocks/box-sections.mjs:163",
+      "src/blocks/box-sections.mjs:164"
     ],
     "context": "return [{id: 'box-looks', title: interfaceText(info.entry?.kind === 'mob' || !info.entry ? 'blocksCharacters.looks' : 'blocksCharacters.pictures'),"
   },
   "blocksCharacters.picturesFrom": {
     "locations": [
-      "src/blocks/box-sections.mjs:158",
-      "src/blocks/box-sections.mjs:159"
+      "src/blocks/box-sections.mjs:157",
+      "src/blocks/box-sections.mjs:158"
     ],
     "context": "const from = elsewhere ? {kind: 'meta', text: info.label ? interfaceText('blocksCharacters.picturesFrom', {pack: info.label}) : interfaceText('blocksCharacters."
   },
   "blocksCharacters.picturesFromAnother": {
     "locations": [
-      "src/blocks/box-sections.mjs:158",
-      "src/blocks/box-sections.mjs:159"
+      "src/blocks/box-sections.mjs:157",
+      "src/blocks/box-sections.mjs:158"
     ],
     "context": "const from = elsewhere ? {kind: 'meta', text: info.label ? interfaceText('blocksCharacters.picturesFrom', {pack: info.label}) : interfaceText('blocksCharacters."
   },
@@ -3516,13 +3516,13 @@
   },
   "blocksCharacters.replaceSkin": {
     "locations": [
-      "src/blocks/box-sections.mjs:148"
+      "src/blocks/box-sections.mjs:147"
     ],
     "context": "label: interfaceText('blocksCharacters.replaceSkin'), labelKey: 'blocksCharacters.replaceSkin', data: {'box-replace-skin': ''}}, {t: interfaceText}, {size: 'sm'"
   },
   "blocksCharacters.skin": {
     "locations": [
-      "src/blocks/box-sections.mjs:146"
+      "src/blocks/box-sections.mjs:145"
     ],
     "context": "return [{id: 'box-skin', title: interfaceText('blocksCharacters.skin'), titleKey: 'blocksCharacters.skin', place: 'titled', rows: ["
   },
@@ -3534,92 +3534,92 @@
   },
   "blocksCharacters.slim": {
     "locations": [
-      "src/blocks/box-sections.mjs:150",
+      "src/blocks/box-sections.mjs:149",
       "src/blocks/skin-dialog.mjs:112"
     ],
     "context": "value: arms, label: interfaceText(arms === 'slim' ? 'blocksCharacters.slim' : 'blocksCharacters.classic'), labelKey: arms === 'slim' ? 'blocksCharacters.slim' :"
   },
   "blocksCharacters.tilt": {
     "locations": [
-      "src/blocks/box-sections.mjs:118"
+      "src/blocks/box-sections.mjs:117"
     ],
     "context": "const tilt = target.part && {kind: 'stepper-field', key: 'box_tilt', label: interfaceText('blocksCharacters.tilt'), labelKey: 'blocksCharacters.tilt', unit: '°'"
   },
   "blocksCharacters.tiltDown": {
     "locations": [
-      "src/blocks/box-sections.mjs:122"
+      "src/blocks/box-sections.mjs:121"
     ],
     "context": "down: {action: 'box-tilt-down', icon: 'step-down', label: interfaceText('blocksCharacters.tiltDown'), labelKey: 'blocksCharacters.tiltDown'},"
   },
   "blocksCharacters.tiltOf": {
     "locations": [
-      "src/blocks/box-sections.mjs:120"
+      "src/blocks/box-sections.mjs:119"
     ],
     "context": "groupLabel: interfaceText('blocksCharacters.tiltOf', {name: target.part.name}), tip: interfaceText('blocksCharacters.tiltTip'), tipKey: 'blocksCharacters.tiltTi"
   },
   "blocksCharacters.tiltTip": {
     "locations": [
-      "src/blocks/box-sections.mjs:120"
+      "src/blocks/box-sections.mjs:119"
     ],
     "context": "groupLabel: interfaceText('blocksCharacters.tiltOf', {name: target.part.name}), tip: interfaceText('blocksCharacters.tiltTip'), tipKey: 'blocksCharacters.tiltTi"
   },
   "blocksCharacters.tiltUp": {
     "locations": [
-      "src/blocks/box-sections.mjs:123"
+      "src/blocks/box-sections.mjs:122"
     ],
     "context": "up: {action: 'box-tilt-up', icon: 'step-up', label: interfaceText('blocksCharacters.tiltUp'), labelKey: 'blocksCharacters.tiltUp'}};"
   },
   "blocksCharacters.turn": {
     "locations": [
-      "src/blocks/box-sections.mjs:128"
+      "src/blocks/box-sections.mjs:127"
     ],
     "context": "const turn = {id: 'box-turn', title: target.whole ? interfaceText('blocksCharacters.facing') : interfaceText('blocksCharacters.turn'), titleKey: target.whole ? "
   },
   "blocksCharacters.turn.hint": {
     "locations": [
-      "src/blocks/box-turn.mjs:288"
+      "src/blocks/box-turn.mjs:298"
     ],
     "context": "return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};"
   },
   "blocksCharacters.turn.hintTitle": {
     "locations": [
-      "src/blocks/box-turn.mjs:288"
+      "src/blocks/box-turn.mjs:298"
     ],
     "context": "return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};"
   },
   "blocksCharacters.turn.selectFirst": {
     "locations": [
-      "src/blocks/box-turn.mjs:282"
+      "src/blocks/box-turn.mjs:292"
     ],
     "context": "if (flash) return {key: 'box-turn-nothing', icon: 'rotate', title: interfaceText('blocksCharacters.turn.selectFirst'), titleKey: 'blocksCharacters.turn.selectFi"
   },
   "blocksCharacters.turnLeft": {
     "locations": [
-      "src/blocks/box-sections.mjs:114"
+      "src/blocks/box-sections.mjs:113"
     ],
     "context": "label: interfaceText(direction < 0 ? 'blocksCharacters.turnLeft' : 'blocksCharacters.turnRight'), labelKey: direction < 0 ? 'blocksCharacters.turnLeft' : 'block"
   },
   "blocksCharacters.turnOf": {
     "locations": [
-      "src/blocks/box-sections.mjs:115"
+      "src/blocks/box-sections.mjs:114"
     ],
     "context": "const name = target.whole ? interfaceText('blocksCharacters.facing') : interfaceText('blocksCharacters.turnOf', {name: target.part.name});"
   },
   "blocksCharacters.turnRight": {
     "locations": [
-      "src/blocks/box-sections.mjs:114"
+      "src/blocks/box-sections.mjs:113"
     ],
     "context": "label: interfaceText(direction < 0 ? 'blocksCharacters.turnLeft' : 'blocksCharacters.turnRight'), labelKey: direction < 0 ? 'blocksCharacters.turnLeft' : 'block"
   },
   "blocksCharacters.useCurrentPack": {
     "locations": [
-      "src/blocks/box-sections.mjs:160"
+      "src/blocks/box-sections.mjs:159"
     ],
     "context": "const useCurrent = elsewhere && info.state === 'ready' ? [{label: interfaceText('blocksCharacters.useCurrentPack'), labelKey: 'blocksCharacters.useCurrentPack',"
   },
   "blocksCharacters.useCurrentPackTip": {
     "locations": [
-      "src/blocks/box-sections.mjs:161"
+      "src/blocks/box-sections.mjs:160"
     ],
     "context": "tip: interfaceText('blocksCharacters.useCurrentPackTip', {pack: info.currentLabel ?? ''}), tipKey: 'blocksCharacters.useCurrentPackTip', tipParams: {pack: info."
   },
@@ -3631,37 +3631,37 @@
   },
   "blocksCharacters.views": {
     "locations": [
-      "src/blocks/box-sections.mjs:124"
+      "src/blocks/box-sections.mjs:123"
     ],
     "context": "const views = {kind: 'segmented', mode: 'pressed', label: interfaceText('blocksCharacters.views'), labelKey: 'blocksCharacters.views', inline: Boolean(tilt), va"
   },
   "blocksCharacters.views16": {
     "locations": [
-      "src/blocks/box-sections.mjs:126"
+      "src/blocks/box-sections.mjs:125"
     ],
     "context": "options: [8, 16].map(count => ({value: count, label: interfaceText(count === 8 ? 'blocksCharacters.views8' : 'blocksCharacters.views16'), labelKey: count === 8 "
   },
   "blocksCharacters.views16Tip": {
     "locations": [
-      "src/blocks/box-sections.mjs:127"
+      "src/blocks/box-sections.mjs:126"
     ],
     "context": "tip: interfaceText(count === 8 ? 'blocksCharacters.views8Tip' : 'blocksCharacters.views16Tip'), tipKey: count === 8 ? 'blocksCharacters.views8Tip' : 'blocksChar"
   },
   "blocksCharacters.views8": {
     "locations": [
-      "src/blocks/box-sections.mjs:126"
+      "src/blocks/box-sections.mjs:125"
     ],
     "context": "options: [8, 16].map(count => ({value: count, label: interfaceText(count === 8 ? 'blocksCharacters.views8' : 'blocksCharacters.views16'), labelKey: count === 8 "
   },
   "blocksCharacters.views8Tip": {
     "locations": [
-      "src/blocks/box-sections.mjs:127"
+      "src/blocks/box-sections.mjs:126"
     ],
     "context": "tip: interfaceText(count === 8 ? 'blocksCharacters.views8Tip' : 'blocksCharacters.views16Tip'), tipKey: count === 8 ? 'blocksCharacters.views8Tip' : 'blocksChar"
   },
   "blocksCharacters.viewsDescription": {
     "locations": [
-      "src/blocks/box-sections.mjs:125"
+      "src/blocks/box-sections.mjs:124"
     ],
     "context": "description: interfaceText('blocksCharacters.viewsDescription'), descriptionKey: 'blocksCharacters.viewsDescription',"
   },
@@ -3698,7 +3698,7 @@
   "blocksWorld.blockLayer": {
     "locations": [
       "src/blocks/block-layer-settings.mjs:41",
-      "src/inspector-view.mjs:130"
+      "src/inspector-view.mjs:131"
     ],
     "context": "{id: 'block-layer', title: interfaceText('blocksWorld.blockLayer'), titleKey: 'blocksWorld.blockLayer',"
   },
@@ -4731,7 +4731,7 @@
   "builderOutliner.image": {
     "locations": [
       "src/builder-outliner.mjs:44",
-      "src/inspector-view.mjs:492"
+      "src/inspector-view.mjs:493"
     ],
     "context": "const KIND_LABEL = {line: 'builderOutliner.line', squareLine: 'builderOutliner.squareLine', circle: 'builderOutliner.circle', circleFill: 'builderOutliner.circl"
   },
@@ -4927,7 +4927,7 @@
     "locations": [
       "src/blocks/characters.mjs:29",
       "src/builder-surface-ui.mjs:21",
-      "src/inspector-view.mjs:479",
+      "src/inspector-view.mjs:480",
       "src/rig-controls.mjs:85",
       "src/rig-test-ui.mjs:45",
       "src/spatial-controls.mjs:77",
@@ -8764,7 +8764,7 @@
   "common.name": {
     "locations": [
       "src/background-dialog.mjs:62",
-      "src/inspector-view.mjs:307",
+      "src/inspector-view.mjs:308",
       "src/shell/layout-popover.mjs:213",
       "src/shell/layout-popover.mjs:222",
       "src/vfx-preset-ui.mjs:48",
@@ -8878,7 +8878,7 @@
     "locations": [
       "desktop/main.cjs:202",
       "src/application-menu.mjs:34",
-      "src/blocks/characters.mjs:71",
+      "src/blocks/characters.mjs:75",
       "src/hotkey-labels.mjs:46",
       "src/localization-bindings.mjs:204",
       "src/ui/command-catalog.mjs:101"
@@ -8910,9 +8910,9 @@
   },
   "counts.fills": {
     "locations": [
-      "src/inspector-view.mjs:430",
       "src/inspector-view.mjs:431",
-      "src/inspector-view.mjs:436"
+      "src/inspector-view.mjs:432",
+      "src/inspector-view.mjs:437"
     ],
     "context": "label: interfaceText(entry.meshColors?.length ? 'inspectorView.replaceFigureColor' : entry.polygons.length ? 'inspectorView.replaceColorSegmentsAndFills' : 'ins"
   },
@@ -8946,7 +8946,7 @@
   "counts.parts": {
     "locations": [
       "src/builder-outliner.mjs:232",
-      "src/inspector-view.mjs:480"
+      "src/inspector-view.mjs:481"
     ],
     "context": "figure ? interfaceText('counts.parts', {count: figure.segments.length}) : '';"
   },
@@ -8959,9 +8959,9 @@
   "counts.segments": {
     "locations": [
       "src/asset-library.mjs:260",
-      "src/inspector-view.mjs:430",
       "src/inspector-view.mjs:431",
-      "src/inspector-view.mjs:480"
+      "src/inspector-view.mjs:432",
+      "src/inspector-view.mjs:481"
     ],
     "context": "localizedText(row.querySelector('.styk-asset-detail'), 'counts.segments', {count: record.segmentCount});"
   },
@@ -16296,19 +16296,19 @@
   },
   "errors.inspectorBindings.canvasDimensionsMustBeWholePixelsBetween1": {
     "locations": [
-      "src/inspector-bindings.mjs:183"
+      "src/inspector-bindings.mjs:178"
     ],
     "context": "throw messageError(new Error(''), \"errors.inspectorBindings.canvasDimensionsMustBeWholePixelsBetween1\", {});"
   },
   "errors.inspectorBindings.enterAFiniteNumber": {
     "locations": [
-      "src/inspector-bindings.mjs:139"
+      "src/inspector-bindings.mjs:140"
     ],
     "context": "if (!Number.isFinite(value)) throw messageError(new Error(''), \"errors.inspectorBindings.enterAFiniteNumber\", {});"
   },
   "errors.inspectorBindings.selectionSizeMustBeGreaterThanZero": {
     "locations": [
-      "src/inspector-bindings.mjs:149"
+      "src/inspector-bindings.mjs:150"
     ],
     "context": "throw messageError(new Error(''), \"errors.inspectorBindings.selectionSizeMustBeGreaterThanZero\", {});"
   },
@@ -21735,7 +21735,7 @@
     "locations": [
       "src/app.mjs:1154",
       "src/export-sheet.mjs:504",
-      "src/inspector-view.mjs:289",
+      "src/inspector-view.mjs:290",
       "src/layer-timeline.mjs:779",
       "src/sheet-filmstrip.mjs:437"
     ],
@@ -23382,1059 +23382,1059 @@
   },
   "inspectorView.addFrame": {
     "locations": [
-      "src/inspector-view.mjs:291"
+      "src/inspector-view.mjs:292"
     ],
     "context": "actions: [{action: 'add-frame', icon: glyph('frame-plus', 'plus'), label: interfaceText(\"inspectorView.insertKeyframeF6\"), labelKey: \"inspectorView.insertKeyfra"
   },
   "inspectorView.align": {
     "locations": [
-      "src/inspector-view.mjs:333"
+      "src/inspector-view.mjs:334"
     ],
     "context": "{id: 'align', title: interfaceText(\"inspectorView.align\"), titleKey: \"inspectorView.align\", rows: [{kind: 'actions', label: interfaceText(\"inspectorView.align\")"
   },
   "inspectorView.alignBottom": {
     "locations": [
-      "src/inspector-view.mjs:324"
+      "src/inspector-view.mjs:325"
     ],
     "context": "messageTuple(['top', 'align-top', interfaceText(\"inspectorView.alignTop\")], {2: {key: \"inspectorView.alignTop\", params: {}}}), messageTuple(['center-y', 'align-"
   },
   "inspectorView.alignCenter": {
     "locations": [
-      "src/inspector-view.mjs:323"
+      "src/inspector-view.mjs:324"
     ],
     "context": "const align = [messageTuple(['left', 'align-left', interfaceText(\"inspectorView.alignLeft\")], {2: {key: \"inspectorView.alignLeft\", params: {}}}), messageTuple(["
   },
   "inspectorView.alignLeft": {
     "locations": [
-      "src/inspector-view.mjs:323"
+      "src/inspector-view.mjs:324"
     ],
     "context": "const align = [messageTuple(['left', 'align-left', interfaceText(\"inspectorView.alignLeft\")], {2: {key: \"inspectorView.alignLeft\", params: {}}}), messageTuple(["
   },
   "inspectorView.alignMiddle": {
     "locations": [
-      "src/inspector-view.mjs:324"
+      "src/inspector-view.mjs:325"
     ],
     "context": "messageTuple(['top', 'align-top', interfaceText(\"inspectorView.alignTop\")], {2: {key: \"inspectorView.alignTop\", params: {}}}), messageTuple(['center-y', 'align-"
   },
   "inspectorView.alignRight": {
     "locations": [
-      "src/inspector-view.mjs:323"
+      "src/inspector-view.mjs:324"
     ],
     "context": "const align = [messageTuple(['left', 'align-left', interfaceText(\"inspectorView.alignLeft\")], {2: {key: \"inspectorView.alignLeft\", params: {}}}), messageTuple(["
   },
   "inspectorView.alignTop": {
     "locations": [
-      "src/inspector-view.mjs:324"
+      "src/inspector-view.mjs:325"
     ],
     "context": "messageTuple(['top', 'align-top', interfaceText(\"inspectorView.alignTop\")], {2: {key: \"inspectorView.alignTop\", params: {}}}), messageTuple(['center-y', 'align-"
   },
   "inspectorView.angle": {
     "locations": [
-      "src/inspector-view.mjs:218",
-      "src/inspector-view.mjs:401",
-      "src/inspector-view.mjs:505",
-      "src/inspector-view.mjs:506"
+      "src/inspector-view.mjs:219",
+      "src/inspector-view.mjs:402",
+      "src/inspector-view.mjs:506",
+      "src/inspector-view.mjs:507"
     ],
     "context": "field(interfaceText(\"inspectorView.angle\"), 'rotation', ((o.angles[0] ?? 0) - (f.segments[0]?.angle_rad ?? 0)) * 180 / Math.PI, '°','','inspectorView.angle') +"
   },
   "inspectorView.appearance": {
     "locations": [
-      "src/inspector-view.mjs:334",
-      "src/inspector-view.mjs:411"
+      "src/inspector-view.mjs:335",
+      "src/inspector-view.mjs:412"
     ],
     "context": "{id: 'appearance', title: interfaceText(\"inspectorView.appearance\"), titleKey: \"inspectorView.appearance\", actions: [{action: 'reset-color', icon: 'reset', labe"
   },
   "inspectorView.applyCameraTransformToFigures": {
     "locations": [
-      "src/inspector-view.mjs:279"
+      "src/inspector-view.mjs:280"
     ],
     "context": "{action: 'camera-apply-figures', icon: 'check', label: interfaceText(\"inspectorView.applyCameraTransformToFigures\"), labelKey: \"inspectorView.applyCameraTransfo"
   },
   "inspectorView.applyCanvasMovesAndFigureCommandsToEvery": {
     "locations": [
-      "src/inspector-view.mjs:121"
+      "src/inspector-view.mjs:122"
     ],
     "context": "tip: interfaceText(\"inspectorView.applyCanvasMovesAndFigureCommandsToEvery\"), tipKey: \"inspectorView.applyCanvasMovesAndFigureCommandsToEvery\"},"
   },
   "inspectorView.applyToBranch": {
     "locations": [
-      "src/inspector-view.mjs:547"
+      "src/inspector-view.mjs:548"
     ],
     "context": "{kind: 'field-switch', id: 'builder-branch', label: interfaceText(\"inspectorView.applyToBranch\"), labelKey: \"inspectorView.applyToBranch\", checked: builderBranc"
   },
   "inspectorView.arrange": {
     "locations": [
-      "src/inspector-view.mjs:338",
-      "src/inspector-view.mjs:415",
-      "src/inspector-view.mjs:530"
+      "src/inspector-view.mjs:339",
+      "src/inspector-view.mjs:416",
+      "src/inspector-view.mjs:531"
     ],
     "context": "{id: 'arrange', title: interfaceText(\"inspectorView.arrange\"), titleKey: \"inspectorView.arrange\", rows: [{kind: 'grid', ratio: '3:2', rows: ["
   },
   "inspectorView.background": {
     "locations": [
-      "src/inspector-view.mjs:238"
+      "src/inspector-view.mjs:239"
     ],
     "context": "{id: 'background', title: interfaceText(\"inspectorView.background\"), titleKey: \"inspectorView.background\", actions: [{action: 'import-background', icon: 'image'"
   },
   "inspectorView.backgroundColor": {
     "locations": [
-      "src/inspector-view.mjs:240"
+      "src/inspector-view.mjs:241"
     ],
     "context": "{kind: 'color', id: 'background-color', label: interfaceText(\"inspectorView.backgroundColor\"), labelKey: \"inspectorView.backgroundColor\", value: color, caption:"
   },
   "inspectorView.backgroundImage": {
     "locations": [
-      "src/inspector-view.mjs:238"
+      "src/inspector-view.mjs:239"
     ],
     "context": "{id: 'background', title: interfaceText(\"inspectorView.background\"), titleKey: \"inspectorView.background\", actions: [{action: 'import-background', icon: 'image'"
   },
   "inspectorView.backgroundSettings": {
     "locations": [
-      "src/inspector-view.mjs:241"
+      "src/inspector-view.mjs:242"
     ],
     "context": "{kind: 'actions', items: [{action: 'background-style', icon: 'sliders', label: interfaceText(\"inspectorView.library\"), labelKey: \"inspectorView.library\", text: "
   },
   "inspectorView.bend": {
     "locations": [
-      "src/inspector-view.mjs:508"
+      "src/inspector-view.mjs:509"
     ],
     "context": "!boxPart && number(interfaceText(\"inspectorView.bend\"), 'joint_bend', degrees(object.bend_flag ? object.bends[joint] : segment.bend_rad || 0), '°', {labelKey: \""
   },
   "inspectorView.branchFrom": {
     "locations": [
-      "src/inspector-view.mjs:481"
+      "src/inspector-view.mjs:482"
     ],
     "context": ": editor.branchSelected ? {messageKey:'inspectorView.branchFrom',messageParams:{name:ownMessage}} : ownMessage;"
   },
   "inspectorView.bringForward": {
     "locations": [
-      "src/inspector-view.mjs:103",
-      "src/inspector-view.mjs:341",
-      "src/inspector-view.mjs:421"
+      "src/inspector-view.mjs:104",
+      "src/inspector-view.mjs:342",
+      "src/inspector-view.mjs:422"
     ],
     "context": "messageTuple(['back', 'send-to-back', interfaceText(\"inspectorView.sendToBack\")], {2: {key: \"inspectorView.sendToBack\", params: {}}}), messageTuple(['down', STE"
   },
   "inspectorView.bringPartForward": {
     "locations": [
-      "src/inspector-view.mjs:534"
+      "src/inspector-view.mjs:535"
     ],
     "context": "down: {action: 'segment-order-down', label: interfaceText(\"inspectorView.sendPartBackward\"), labelKey: \"inspectorView.sendPartBackward\", icon: STEP_DOWN}, up: {"
   },
   "inspectorView.bringToFront": {
     "locations": [
-      "src/inspector-view.mjs:103"
+      "src/inspector-view.mjs:104"
     ],
     "context": "messageTuple(['back', 'send-to-back', interfaceText(\"inspectorView.sendToBack\")], {2: {key: \"inspectorView.sendToBack\", params: {}}}), messageTuple(['down', STE"
   },
   "inspectorView.camera": {
     "locations": [
-      "src/inspector-view.mjs:136",
-      "src/inspector-view.mjs:257"
+      "src/inspector-view.mjs:137",
+      "src/inspector-view.mjs:258"
     ],
     "context": "const label = {camera: interfaceText(\"inspectorView.camera\"), scene: interfaceText(\"inspectorView.scene\"), layer: interfaceText(\"inspectorView.layer\"), frame: i"
   },
   "inspectorView.cameraControls": {
     "locations": [
-      "src/inspector-view.mjs:262"
+      "src/inspector-view.mjs:263"
     ],
     "context": "{id: 'tabs', rows: [{kind: 'segmented', mode: 'tab', description: interfaceText(\"inspectorView.cameraControls\"), descriptionKey: \"inspectorView.cameraControls\","
   },
   "inspectorView.canvas": {
     "locations": [
-      "src/inspector-view.mjs:235"
+      "src/inspector-view.mjs:236"
     ],
     "context": "{id: 'canvas', title: interfaceText(\"inspectorView.canvas\"), titleKey: \"inspectorView.canvas\", rows: [{kind: 'grid', rows: ["
   },
   "inspectorView.center": {
     "locations": [
-      "src/inspector-view.mjs:328"
+      "src/inspector-view.mjs:329"
     ],
     "context": "{action: 'rotate', label: interfaceText(\"inspectorView.rotate15\"), labelKey: \"inspectorView.rotate15\", text: true, tip: interfaceText(\"inspectorView.rotateTheSe"
   },
   "inspectorView.centerCameraHorizontally": {
     "locations": [
-      "src/inspector-view.mjs:275"
+      "src/inspector-view.mjs:276"
     ],
     "context": "{action: 'camera-center-x', icon: 'align-horizontal-center', label: interfaceText(\"inspectorView.centerCameraHorizontally\"), labelKey: \"inspectorView.centerCame"
   },
   "inspectorView.centerCameraVertically": {
     "locations": [
-      "src/inspector-view.mjs:276"
+      "src/inspector-view.mjs:277"
     ],
     "context": "{action: 'camera-center-y', icon: 'align-vertical-center', label: interfaceText(\"inspectorView.centerCameraVertically\"), labelKey: \"inspectorView.centerCameraVe"
   },
   "inspectorView.centerSelection": {
     "locations": [
-      "src/inspector-view.mjs:328"
+      "src/inspector-view.mjs:329"
     ],
     "context": "{action: 'rotate', label: interfaceText(\"inspectorView.rotate15\"), labelKey: \"inspectorView.rotate15\", text: true, tip: interfaceText(\"inspectorView.rotateTheSe"
   },
   "inspectorView.centreOnSelection": {
     "locations": [
-      "src/inspector-view.mjs:274"
+      "src/inspector-view.mjs:275"
     ],
     "context": "{kind: 'actions', label: interfaceText(\"inspectorView.centreOnSelection\"), labelKey: \"inspectorView.centreOnSelection\", items: ["
   },
   "inspectorView.clearCircle": {
     "locations": [
-      "src/inspector-view.mjs:491"
+      "src/inspector-view.mjs:492"
     ],
     "context": "messageTuple(['line', interfaceText(\"inspectorView.roundLine\")], {1: {key: \"inspectorView.roundLine\", params: {}}}), messageTuple(['squareLine', interfaceText(\""
   },
   "inspectorView.color": {
     "locations": [
-      "src/inspector-view.mjs:369"
+      "src/inspector-view.mjs:370"
     ],
     "context": "{kind: 'swatch', picker: 'native', value: hex(displayedColor(editor.report, figure, object, polygon.color_rgb)), label: interfaceText(\"inspectorView.color\", {na"
   },
   "inspectorView.colour": {
     "locations": [
-      "src/inspector-view.mjs:335",
-      "src/inspector-view.mjs:412",
-      "src/inspector-view.mjs:485",
-      "src/inspector-view.mjs:515"
+      "src/inspector-view.mjs:336",
+      "src/inspector-view.mjs:413",
+      "src/inspector-view.mjs:486",
+      "src/inspector-view.mjs:516"
     ],
     "context": "{kind: 'color', id: 'figure-color', label: interfaceText(\"inspectorView.colour\"), labelKey: \"inspectorView.colour\", description: interfaceText(\"inspectorView.fi"
   },
   "inspectorView.colourPages": {
     "locations": [
-      "src/inspector-view.mjs:433"
+      "src/inspector-view.mjs:434"
     ],
     "context": "palette.length > 32 && {kind: 'pager', label: interfaceText(\"inspectorView.colourPages\"), labelKey: \"inspectorView.colourPages\", text: pageText(paletteStart, 32"
   },
   "inspectorView.colours": {
     "locations": [
-      "src/inspector-view.mjs:427"
+      "src/inspector-view.mjs:428"
     ],
     "context": "{id: 'colours', title: interfaceText(\"inspectorView.colours\"), titleKey: \"inspectorView.colours\", place: 'titled', hidden: !whole, rows: ["
   },
   "inspectorView.combineConnected": {
     "locations": [
-      "src/inspector-view.mjs:345",
-      "src/inspector-view.mjs:425"
+      "src/inspector-view.mjs:346",
+      "src/inspector-view.mjs:426"
     ],
     "context": "{action: 'combine-figures', icon: 'combine', label: interfaceText(\"inspectorView.combineConnected\"), labelKey: \"inspectorView.combineConnected\", text: true, var"
   },
   "inspectorView.connection": {
     "locations": [
-      "src/inspector-view.mjs:344",
-      "src/inspector-view.mjs:423"
+      "src/inspector-view.mjs:345",
+      "src/inspector-view.mjs:424"
     ],
     "context": "{id: 'connection', title: interfaceText(\"inspectorView.connection\"), titleKey: \"inspectorView.connection\", place: 'titled', hidden: !joined, rows: [{kind: 'acti"
   },
   "inspectorView.connector": {
     "locations": [
-      "src/inspector-view.mjs:495"
+      "src/inspector-view.mjs:496"
     ],
     "context": "connector: {id: 'connector', title: interfaceText(\"inspectorView.connector\", {segment_id: segment.segment_id}), titleKey: \"inspectorView.connector\", titleParams"
   },
   "inspectorView.connectorProperties": {
     "locations": [
-      "src/inspector-view.mjs:496"
+      "src/inspector-view.mjs:497"
     ],
     "context": "{kind: 'segmented', mode: 'pressed', description: interfaceText(\"inspectorView.connectorProperties\"), descriptionKey: \"inspectorView.connectorProperties\", value"
   },
   "inspectorView.copyCameraPose": {
     "locations": [
-      "src/inspector-view.mjs:266"
+      "src/inspector-view.mjs:267"
     ],
     "context": "{action: 'camera-copy', icon: 'duplicate', label: interfaceText(\"inspectorView.copyCameraPose\"), labelKey: \"inspectorView.copyCameraPose\"},"
   },
   "inspectorView.deleteFill": {
     "locations": [
-      "src/inspector-view.mjs:356"
+      "src/inspector-view.mjs:357"
     ],
     "context": "{icon: 'trash', label: interfaceText(\"inspectorView.deleteFill\"), labelKey: \"inspectorView.deleteFill\", data: {'delete-polygon': index}},"
   },
   "inspectorView.deletePolygon": {
     "locations": [
-      "src/inspector-view.mjs:370"
+      "src/inspector-view.mjs:371"
     ],
     "context": "{icon: 'trash', label: interfaceText(\"inspectorView.deletePolygon\", {value: index + 1}), labelKey: \"inspectorView.deletePolygon\", labelParams: {value: index + 1"
   },
   "inspectorView.doesNotTurnWithItsParent": {
     "locations": [
-      "src/inspector-view.mjs:484"
+      "src/inspector-view.mjs:485"
     ],
     "context": "const staticSwitch = {kind: 'field-switch', id: 'static-joint', label: interfaceText(\"inspectorView.static\"), labelKey: \"inspectorView.static\", checked: isStati"
   },
   "inspectorView.doubleClickToRenameTheFigureDefinition": {
     "locations": [
-      "src/inspector-view.mjs:192"
+      "src/inspector-view.mjs:193"
     ],
     "context": "const figureRename = {id: 'figure-name', description: interfaceText(\"inspectorView.figureName\"), descriptionKey: \"inspectorView.figureName\", tip: interfaceText("
   },
   "inspectorView.doubleClickToRenameThePart": {
     "locations": [
-      "src/inspector-view.mjs:448"
+      "src/inspector-view.mjs:449"
     ],
     "context": "const partRename = {id: 'builder-joint-name', description: interfaceText(\"inspectorView.partName\"), descriptionKey: \"inspectorView.partName\", maxlength: 120, ti"
   },
   "inspectorView.drawing": {
     "locations": [
-      "src/inspector-view.mjs:131",
-      "src/inspector-view.mjs:222"
+      "src/inspector-view.mjs:132",
+      "src/inspector-view.mjs:223"
     ],
     "context": "if (drawing?.active) return {label: interfaceText(\"inspectorView.drawing\"), labelKey: \"inspectorView.drawing\", selection: 'drawing'};"
   },
   "inspectorView.drawingSets": {
     "locations": [
-      "src/inspector-view.mjs:195"
+      "src/inspector-view.mjs:196"
     ],
     "context": "const drawingSetsSection = html => ({id: 'drawing-sets', title: interfaceText(\"inspectorView.drawingSets\"), titleKey: \"inspectorView.drawingSets\", place: 'title"
   },
   "inspectorView.drawOrder": {
     "locations": [
-      "src/inspector-view.mjs:532",
-      "src/inspector-view.mjs:545"
+      "src/inspector-view.mjs:533",
+      "src/inspector-view.mjs:546"
     ],
     "context": "{kind: 'stepper-field', key: 'segment_z_order', label: interfaceText(\"inspectorView.order\"), labelKey: \"inspectorView.order\", description: interfaceText(\"inspec"
   },
   "inspectorView.drawOrderAndOneStepOrder": {
     "locations": [
-      "src/inspector-view.mjs:532"
+      "src/inspector-view.mjs:533"
     ],
     "context": "{kind: 'stepper-field', key: 'segment_z_order', label: interfaceText(\"inspectorView.order\"), labelKey: \"inspectorView.order\", description: interfaceText(\"inspec"
   },
   "inspectorView.duration": {
     "locations": [
-      "src/inspector-view.mjs:297"
+      "src/inspector-view.mjs:298"
     ],
     "context": "{id: 'timing', title: interfaceText(\"inspectorView.timing\"), titleKey: \"inspectorView.timing\", rows: [{kind: 'grid', rows: [number(interfaceText(\"inspectorView."
   },
   "inspectorView.editFramesTogether": {
     "locations": [
-      "src/inspector-view.mjs:120"
+      "src/inspector-view.mjs:121"
     ],
     "context": "{kind: 'field-switch', id: 'apply-range-movement', label: interfaceText(\"inspectorView.editFramesTogether\", {length: indices.length}), labelKey: \"inspectorView."
   },
   "inspectorView.editingFrameRange": {
     "locations": [
-      "src/inspector-view.mjs:114",
-      "src/inspector-view.mjs:115"
+      "src/inspector-view.mjs:115",
+      "src/inspector-view.mjs:116"
     ],
     "context": "const label = last - first + 1 === frames.length ? interfaceText('inspectorView.editingFrameRange', {first: first + 1, last: last + 1}) : interfaceText('inspect"
   },
   "inspectorView.editingFrames": {
     "locations": [
-      "src/inspector-view.mjs:114",
-      "src/inspector-view.mjs:115"
+      "src/inspector-view.mjs:115",
+      "src/inspector-view.mjs:116"
     ],
     "context": "const label = last - first + 1 === frames.length ? interfaceText('inspectorView.editingFrameRange', {first: first + 1, last: last + 1}) : interfaceText('inspect"
   },
   "inspectorView.editingTheWholeBranch": {
     "locations": [
-      "src/inspector-view.mjs:523"
+      "src/inspector-view.mjs:524"
     ],
     "context": "? {label: interfaceText(\"inspectorView.editingTheWholeBranch\", {value: plural(branchParts, 'part')}), labelKey: \"inspectorView.editingTheWholeBranch\", labelPara"
   },
   "inspectorView.editOnlyThisFrame": {
     "locations": [
-      "src/inspector-view.mjs:115"
+      "src/inspector-view.mjs:116"
     ],
     "context": "return {label, labelKey: last - first + 1 === frames.length ? 'inspectorView.editingFrameRange' : 'inspectorView.editingFrames', labelParams: {first: first + 1,"
   },
   "inspectorView.editOnlyThisPartB": {
     "locations": [
-      "src/inspector-view.mjs:523"
+      "src/inspector-view.mjs:524"
     ],
     "context": "? {label: interfaceText(\"inspectorView.editingTheWholeBranch\", {value: plural(branchParts, 'part')}), labelKey: \"inspectorView.editingTheWholeBranch\", labelPara"
   },
   "inspectorView.editText": {
     "locations": [
-      "src/inspector-view.mjs:408"
+      "src/inspector-view.mjs:409"
     ],
     "context": "{action: 'edit-text', icon: 'text', label: interfaceText(\"inspectorView.editText\"), labelKey: \"inspectorView.editText\", text: true, variant: 'outline', tip: int"
   },
   "inspectorView.editText2": {
     "locations": [
-      "src/inspector-view.mjs:408"
+      "src/inspector-view.mjs:409"
     ],
     "context": "{action: 'edit-text', icon: 'text', label: interfaceText(\"inspectorView.editText\"), labelKey: \"inspectorView.editText\", text: true, variant: 'outline', tip: int"
   },
   "inspectorView.exposure": {
     "locations": [
-      "src/inspector-view.mjs:292"
+      "src/inspector-view.mjs:293"
     ],
     "context": "number(interfaceText(\"inspectorView.exposure\"), 'duration', (next?.tick ?? track?.end ?? editor.tick + 1) - (key?.tick ?? editor.tick), 'frames', {min: 1, max: "
   },
   "inspectorView.figure": {
     "locations": [
-      "src/blocks/box-turn.mjs:121",
+      "src/blocks/box-turn.mjs:131",
       "src/blocks/characters.mjs:33",
-      "src/inspector-view.mjs:135",
-      "src/inspector-view.mjs:173",
-      "src/inspector-view.mjs:392",
-      "src/inspector-view.mjs:404",
-      "src/inspector-view.mjs:551"
+      "src/inspector-view.mjs:136",
+      "src/inspector-view.mjs:174",
+      "src/inspector-view.mjs:393",
+      "src/inspector-view.mjs:405",
+      "src/inspector-view.mjs:552"
     ],
     "context": "const figureName = findFigureType(editor.report.figure_types, pose.figure)?.name || interfaceText('inspectorView.figure');"
   },
   "inspectorView.figureColor": {
     "locations": [
-      "src/inspector-view.mjs:335"
+      "src/inspector-view.mjs:336"
     ],
     "context": "{kind: 'color', id: 'figure-color', label: interfaceText(\"inspectorView.colour\"), labelKey: \"inspectorView.colour\", description: interfaceText(\"inspectorView.fi"
   },
   "inspectorView.figureColorPalette": {
     "locations": [
-      "src/inspector-view.mjs:428"
+      "src/inspector-view.mjs:429"
     ],
     "context": "{kind: 'swatches', label: interfaceText(\"inspectorView.figureColorPalette\"), labelKey: \"inspectorView.figureColorPalette\", hidden: !palette.length, items: palet"
   },
   "inspectorView.figureLayer": {
     "locations": [
-      "src/inspector-view.mjs:96"
+      "src/inspector-view.mjs:97"
     ],
     "context": "kind: 'select', id: 'figure-layer', label: interfaceText(\"inspectorView.layer\"), labelKey: \"inspectorView.layer\", description: interfaceText(\"inspectorView.figu"
   },
   "inspectorView.figureName": {
     "locations": [
-      "src/inspector-view.mjs:192"
+      "src/inspector-view.mjs:193"
     ],
     "context": "const figureRename = {id: 'figure-name', description: interfaceText(\"inspectorView.figureName\"), descriptionKey: \"inspectorView.figureName\", tip: interfaceText("
   },
   "inspectorView.figures": {
     "locations": [
-      "src/inspector-view.mjs:135"
+      "src/inspector-view.mjs:136"
     ],
     "context": "return count > 1 ? {label: interfaceText(\"inspectorView.figures\"), labelKey: \"inspectorView.figures\", selection: 'figures'} : joint ? {label: interfaceText(\"ins"
   },
   "inspectorView.fill": {
     "locations": [
-      "src/inspector-view.mjs:353"
+      "src/inspector-view.mjs:354"
     ],
     "context": "return {kind: 'fill', target: {name: interfaceText('inspectorView.fillNumber', {index:index + 1}), nameKey:'inspectorView.fillNumber', nameParams:{index:index +"
   },
   "inspectorView.fillColor": {
     "locations": [
-      "src/inspector-view.mjs:355"
+      "src/inspector-view.mjs:356"
     ],
     "context": "{kind: 'swatch', picker: 'native', label: interfaceText(\"inspectorView.fillColor\"), labelKey: \"inspectorView.fillColor\", value: hex(displayedColor(editor.report"
   },
   "inspectorView.filledCircle": {
     "locations": [
-      "src/inspector-view.mjs:491"
+      "src/inspector-view.mjs:492"
     ],
     "context": "messageTuple(['line', interfaceText(\"inspectorView.roundLine\")], {1: {key: \"inspectorView.roundLine\", params: {}}}), messageTuple(['squareLine', interfaceText(\""
   },
   "inspectorView.fillNumber": {
     "locations": [
-      "src/inspector-view.mjs:353"
+      "src/inspector-view.mjs:354"
     ],
     "context": "return {kind: 'fill', target: {name: interfaceText('inspectorView.fillNumber', {index:index + 1}), nameKey:'inspectorView.fillNumber', nameParams:{index:index +"
   },
   "inspectorView.fillOrder": {
     "locations": [
-      "src/inspector-view.mjs:360",
-      "src/inspector-view.mjs:376"
+      "src/inspector-view.mjs:361",
+      "src/inspector-view.mjs:377"
     ],
     "context": "orderActions('polygon', index, 'inspectorView.fillOrder'),"
   },
   "inspectorView.fillPages": {
     "locations": [
-      "src/inspector-view.mjs:438"
+      "src/inspector-view.mjs:439"
     ],
     "context": "polygons.length > 12 && {kind: 'pager', label: interfaceText(\"inspectorView.fillPages\"), labelKey: \"inspectorView.fillPages\", text: pageText(start, 12, polygons"
   },
   "inspectorView.fills": {
     "locations": [
-      "src/inspector-view.mjs:436"
+      "src/inspector-view.mjs:437"
     ],
     "context": "{kind: 'value', label: interfaceText(\"inspectorView.fills\"), labelKey: \"inspectorView.fills\", text: polygons.length ? interfaceText('counts.fills', {count: poly"
   },
   "inspectorView.fit": {
     "locations": [
-      "src/inspector-view.mjs:273"
+      "src/inspector-view.mjs:274"
     ],
     "context": "{kind: 'actions', label: interfaceText(\"inspectorView.fit\"), labelKey: \"inspectorView.fit\", items: [{action: 'camera-align-view', icon: 'fit', label: interfaceT"
   },
   "inspectorView.fitCameraToCurrentCanvasView": {
     "locations": [
-      "src/inspector-view.mjs:273"
+      "src/inspector-view.mjs:274"
     ],
     "context": "{kind: 'actions', label: interfaceText(\"inspectorView.fit\"), labelKey: \"inspectorView.fit\", items: [{action: 'camera-align-view', icon: 'fit', label: interfaceT"
   },
   "inspectorView.fitView": {
     "locations": [
-      "src/inspector-view.mjs:273"
+      "src/inspector-view.mjs:274"
     ],
     "context": "{kind: 'actions', label: interfaceText(\"inspectorView.fit\"), labelKey: \"inspectorView.fit\", items: [{action: 'camera-align-view', icon: 'fit', label: interfaceT"
   },
   "inspectorView.framing": {
     "locations": [
-      "src/inspector-view.mjs:272"
+      "src/inspector-view.mjs:273"
     ],
     "context": "{id: 'framing', title: interfaceText(\"inspectorView.framing\"), titleKey: \"inspectorView.framing\", place: 'titled', hidden: motion, rows: ["
   },
   "inspectorView.geometry": {
     "locations": [
-      "src/inspector-view.mjs:504"
+      "src/inspector-view.mjs:505"
     ],
     "context": "joint: {id: 'joint', title: builder ? interfaceText(\"inspectorView.geometry\") : interfaceText(\"inspectorView.joint\"), titleKey: (builder ? \"inspectorView.geomet"
   },
   "inspectorView.guides": {
     "locations": [
-      "src/inspector-view.mjs:258"
+      "src/inspector-view.mjs:259"
     ],
     "context": "{id: 'preview', title: interfaceText(\"inspectorView.preview\"), titleKey: \"inspectorView.preview\", actions: [{action: 'camera-guides', icon: 'grid', label: inter"
   },
   "inspectorView.height": {
     "locations": [
-      "src/inspector-view.mjs:236"
+      "src/inspector-view.mjs:237"
     ],
     "context": "number(interfaceText(\"inspectorView.width\"), 'canvas_width', report.canvas_width, 'px', {min: 1, max: 16384, labelKey: \"inspectorView.width\", labelParams: {}}),"
   },
   "inspectorView.heightPx": {
     "locations": [
-      "src/inspector-view.mjs:331"
+      "src/inspector-view.mjs:332"
     ],
     "context": "number('W', 'group_width', b.maxX - b.minX, 'px', {min: 0.01, description: interfaceText(\"inspectorView.widthPx\"), descriptionKey: \"inspectorView.widthPx\"}), nu"
   },
   "inspectorView.importBackground": {
     "locations": [
-      "src/inspector-view.mjs:238"
+      "src/inspector-view.mjs:239"
     ],
     "context": "{id: 'background', title: interfaceText(\"inspectorView.background\"), titleKey: \"inspectorView.background\", actions: [{action: 'import-background', icon: 'image'"
   },
   "inspectorView.insertKeyframeF6": {
     "locations": [
-      "src/inspector-view.mjs:291"
+      "src/inspector-view.mjs:292"
     ],
     "context": "actions: [{action: 'add-frame', icon: glyph('frame-plus', 'plus'), label: interfaceText(\"inspectorView.insertKeyframeF6\"), labelKey: \"inspectorView.insertKeyfra"
   },
   "inspectorView.join": {
     "locations": [
-      "src/inspector-view.mjs:416"
+      "src/inspector-view.mjs:417"
     ],
     "context": "{action: 'join-figure', label: parent ? interfaceText(\"inspectorView.unjoin\") : interfaceText(\"inspectorView.join\"), labelKey: (parent ? \"inspectorView.unjoin\" "
   },
   "inspectorView.joinedTo": {
     "locations": [
-      "src/inspector-view.mjs:424"
+      "src/inspector-view.mjs:425"
     ],
     "context": "{kind: 'value', label: interfaceText(\"inspectorView.joinedTo\"), labelKey: \"inspectorView.joinedTo\", text: parent ? `${parentName} · ${object.join.target_handle_"
   },
   "inspectorView.joint": {
     "locations": [
-      "src/inspector-view.mjs:135",
-      "src/inspector-view.mjs:504"
+      "src/inspector-view.mjs:136",
+      "src/inspector-view.mjs:505"
     ],
     "context": "return count > 1 ? {label: interfaceText(\"inspectorView.figures\"), labelKey: \"inspectorView.figures\", selection: 'figures'} : joint ? {label: interfaceText(\"ins"
   },
   "inspectorView.joinToFigure": {
     "locations": [
-      "src/inspector-view.mjs:395"
+      "src/inspector-view.mjs:396"
     ],
     "context": "const joinLabel = parent ? interfaceText(\"inspectorView.unjoinFigure\") : interfaceText(\"inspectorView.joinToFigure\");"
   },
   "inspectorView.keyframe": {
     "locations": [
-      "src/inspector-view.mjs:296"
+      "src/inspector-view.mjs:297"
     ],
     "context": "return {kind: 'keyframe', target: {name: interfaceText('inspectorView.keyframe', {frame: (editor.frameIndex ?? 0) + 1}), nameKey:'inspectorView.keyframe', nameP"
   },
   "inspectorView.layer": {
     "locations": [
-      "src/inspector-view.mjs:96",
-      "src/inspector-view.mjs:136",
-      "src/inspector-view.mjs:290",
-      "src/inspector-view.mjs:306"
+      "src/inspector-view.mjs:97",
+      "src/inspector-view.mjs:137",
+      "src/inspector-view.mjs:291",
+      "src/inspector-view.mjs:307"
     ],
     "context": "kind: 'select', id: 'figure-layer', label: interfaceText(\"inspectorView.layer\"), labelKey: \"inspectorView.layer\", description: interfaceText(\"inspectorView.figu"
   },
   "inspectorView.layerName": {
     "locations": [
-      "src/inspector-view.mjs:307"
+      "src/inspector-view.mjs:308"
     ],
     "context": "{kind: 'text', id: 'inspector-layer-name', label: interfaceText(\"common.name\"), labelKey: \"common.name\", description: interfaceText(\"inspectorView.layerName\"), "
   },
   "inspectorView.length": {
     "locations": [
-      "src/inspector-view.mjs:507"
+      "src/inspector-view.mjs:508"
     ],
     "context": "!connector && !boxPart && number(interfaceText(\"inspectorView.length\"), 'joint_length', position, 'px', {min: 0, labelKey: \"inspectorView.length\", labelParams: "
   },
   "inspectorView.library": {
     "locations": [
-      "src/inspector-view.mjs:241"
+      "src/inspector-view.mjs:242"
     ],
     "context": "{kind: 'actions', items: [{action: 'background-style', icon: 'sliders', label: interfaceText(\"inspectorView.library\"), labelKey: \"inspectorView.library\", text: "
   },
   "inspectorView.liveCameraOutput": {
     "locations": [
-      "src/inspector-view.mjs:259"
+      "src/inspector-view.mjs:260"
     ],
     "context": "{kind: 'preview', label: interfaceText(\"inspectorView.liveCameraOutput\"), labelKey: \"inspectorView.liveCameraOutput\", media: {tag: 'canvas', key: 'camera-monito"
   },
   "inspectorView.matchNextCameraPose": {
     "locations": [
-      "src/inspector-view.mjs:278"
+      "src/inspector-view.mjs:279"
     ],
     "context": "{action: 'camera-locate-next', icon: 'chevron-right', label: interfaceText(\"inspectorView.matchNextCameraPose\"), labelKey: \"inspectorView.matchNextCameraPose\", "
   },
   "inspectorView.matchPreviousCameraPose": {
     "locations": [
-      "src/inspector-view.mjs:277"
+      "src/inspector-view.mjs:278"
     ],
     "context": "{action: 'camera-locate-previous', icon: 'chevron-left', label: interfaceText(\"inspectorView.matchPreviousCameraPose\"), labelKey: \"inspectorView.matchPreviousCa"
   },
   "inspectorView.mergeTheConnectedFiguresIntoOne": {
     "locations": [
-      "src/inspector-view.mjs:425"
+      "src/inspector-view.mjs:426"
     ],
     "context": "{kind: 'actions', items: [{action: 'combine-figures', icon: 'combine', label: interfaceText(\"inspectorView.combineConnected\"), labelKey: \"inspectorView.combineC"
   },
   "inspectorView.mixed": {
     "locations": [
-      "src/inspector-view.mjs:96",
-      "src/inspector-view.mjs:412"
+      "src/inspector-view.mjs:97",
+      "src/inspector-view.mjs:413"
     ],
     "context": "kind: 'select', id: 'figure-layer', label: interfaceText(\"inspectorView.layer\"), labelKey: \"inspectorView.layer\", description: interfaceText(\"inspectorView.figu"
   },
   "inspectorView.motion": {
     "locations": [
       "src/camera-motion-timeline.mjs:24",
-      "src/inspector-view.mjs:263"
+      "src/inspector-view.mjs:264"
     ],
     "context": "return [{id:'motion',kind:'motion',name:interfaceText('inspectorView.motion'),nameKey:'inspectorView.motion',motions:clips,lanes,laneCount:packed.length,"
   },
   "inspectorView.moveFiguresToLayer": {
     "locations": [
-      "src/inspector-bindings.mjs:37"
+      "src/inspector-bindings.mjs:38"
     ],
     "context": "const changed=await ctx.changeFigureLayer(interfaceText('inspectorView.moveFiguresToLayer'),options=>editor.assignFiguresToLayerAsync(uids,id,options), {labelKe"
   },
   "inspectorView.nextColors": {
     "locations": [
-      "src/inspector-view.mjs:435"
+      "src/inspector-view.mjs:436"
     ],
     "context": "next: {action: 'palette-next', icon: 'chevron-right', label: interfaceText(\"inspectorView.nextColors\"), labelKey: \"inspectorView.nextColors\", disabled: paletteS"
   },
   "inspectorView.nextPolygons": {
     "locations": [
-      "src/inspector-view.mjs:440"
+      "src/inspector-view.mjs:441"
     ],
     "context": "next: {action: 'polygons-next', icon: 'chevron-right', label: interfaceText(\"inspectorView.nextPolygons\"), labelKey: \"inspectorView.nextPolygons\", disabled: sta"
   },
   "inspectorView.noFills": {
     "locations": [
-      "src/inspector-view.mjs:436"
+      "src/inspector-view.mjs:437"
     ],
     "context": "{kind: 'value', label: interfaceText(\"inspectorView.fills\"), labelKey: \"inspectorView.fills\", text: polygons.length ? interfaceText('counts.fills', {count: poly"
   },
   "inspectorView.none": {
     "locations": [
-      "src/inspector-view.mjs:424"
+      "src/inspector-view.mjs:425"
     ],
     "context": "{kind: 'value', label: interfaceText(\"inspectorView.joinedTo\"), labelKey: \"inspectorView.joinedTo\", text: parent ? `${parentName} · ${object.join.target_handle_"
   },
   "inspectorView.oneStep": {
     "locations": [
-      "src/inspector-view.mjs:340"
+      "src/inspector-view.mjs:341"
     ],
     "context": "{kind: 'actions', label: interfaceText(\"inspectorView.oneStep\"), labelKey: \"inspectorView.oneStep\", items: ["
   },
   "inspectorView.opacity": {
     "locations": [
-      "src/inspector-view.mjs:219",
-      "src/inspector-view.mjs:336",
-      "src/inspector-view.mjs:358",
-      "src/inspector-view.mjs:373",
-      "src/inspector-view.mjs:413",
-      "src/inspector-view.mjs:488",
-      "src/inspector-view.mjs:489"
+      "src/inspector-view.mjs:220",
+      "src/inspector-view.mjs:337",
+      "src/inspector-view.mjs:359",
+      "src/inspector-view.mjs:374",
+      "src/inspector-view.mjs:414",
+      "src/inspector-view.mjs:489",
+      "src/inspector-view.mjs:490"
     ],
     "context": "field(interfaceText(\"inspectorView.opacity\"), 'figure_opacity', (1 - (o.field28 ?? 0) / 255) * 100, '%', 'min=\"0\" max=\"100\"','inspectorView.opacity'))}</section"
   },
   "inspectorView.order": {
     "locations": [
-      "src/inspector-view.mjs:374",
-      "src/inspector-view.mjs:419",
-      "src/inspector-view.mjs:532",
-      "src/inspector-view.mjs:545"
+      "src/inspector-view.mjs:375",
+      "src/inspector-view.mjs:420",
+      "src/inspector-view.mjs:533",
+      "src/inspector-view.mjs:546"
     ],
     "context": "{kind: 'number', key: `polygon_${index}_z_order`, label: interfaceText(\"inspectorView.order\"), labelKey: \"inspectorView.order\", precision: 0, value: order.get(`"
   },
   "inspectorView.orderAndOneStepOrder": {
     "locations": [
-      "src/inspector-view.mjs:419"
+      "src/inspector-view.mjs:420"
     ],
     "context": "{kind: 'stepper-field', key: 'figure_z_order', label: interfaceText(\"inspectorView.order\"), labelKey: \"inspectorView.order\", description: interfaceText(\"inspect"
   },
   "inspectorView.partName": {
     "locations": [
-      "src/inspector-view.mjs:448"
+      "src/inspector-view.mjs:449"
     ],
     "context": "const partRename = {id: 'builder-joint-name', description: interfaceText(\"inspectorView.partName\"), descriptionKey: \"inspectorView.partName\", maxlength: 120, ti"
   },
   "inspectorView.pasteCameraPose": {
     "locations": [
-      "src/inspector-view.mjs:267"
+      "src/inspector-view.mjs:268"
     ],
     "context": "{action: 'camera-paste', icon: 'clipboard', label: interfaceText(\"inspectorView.pasteCameraPose\"), labelKey: \"inspectorView.pasteCameraPose\", disabled: !editor."
   },
   "inspectorView.placement": {
     "locations": [
-      "src/inspector-view.mjs:175"
+      "src/inspector-view.mjs:176"
     ],
     "context": "{id: 'placement', title: interfaceText(\"inspectorView.placement\"), titleKey: \"inspectorView.placement\", place: 'titled', open: true, hidden: joint >= 0, rows: ["
   },
   "inspectorView.playback": {
     "locations": [
-      "src/inspector-view.mjs:244"
+      "src/inspector-view.mjs:245"
     ],
     "context": "{id: 'playback', title: interfaceText(\"inspectorView.playback\"), titleKey: \"inspectorView.playback\", rows: [{kind: 'grid', rows: [number(interfaceText(\"inspecto"
   },
   "inspectorView.polygon": {
     "locations": [
-      "src/inspector-view.mjs:354",
-      "src/inspector-view.mjs:366"
+      "src/inspector-view.mjs:355",
+      "src/inspector-view.mjs:367"
     ],
     "context": "{kind: 'list-row', label: interfaceText(\"inspectorView.polygon\", {value: index + 1}), labelKey: \"inspectorView.polygon\", labelParams: {value: index + 1}, lead: "
   },
   "inspectorView.position": {
     "locations": [
-      "src/inspector-view.mjs:501"
+      "src/inspector-view.mjs:502"
     ],
     "context": "{kind: 'number', id: 'rig-position', label: interfaceText(\"inspectorView.position\"), labelKey: \"inspectorView.position\", description: interfaceText(\"inspectorVi"
   },
   "inspectorView.preview": {
     "locations": [
-      "src/inspector-view.mjs:258"
+      "src/inspector-view.mjs:259"
     ],
     "context": "{id: 'preview', title: interfaceText(\"inspectorView.preview\"), titleKey: \"inspectorView.preview\", actions: [{action: 'camera-guides', icon: 'grid', label: inter"
   },
   "inspectorView.previousColors": {
     "locations": [
-      "src/inspector-view.mjs:434"
+      "src/inspector-view.mjs:435"
     ],
     "context": "previous: {action: 'palette-previous', icon: 'chevron-left', label: interfaceText(\"inspectorView.previousColors\"), labelKey: \"inspectorView.previousColors\", dis"
   },
   "inspectorView.previousPolygons": {
     "locations": [
-      "src/inspector-view.mjs:439"
+      "src/inspector-view.mjs:440"
     ],
     "context": "previous: {action: 'polygons-previous', icon: 'chevron-left', label: interfaceText(\"inspectorView.previousPolygons\"), labelKey: \"inspectorView.previousPolygons\""
   },
   "inspectorView.primaryColorOpacity": {
     "locations": [
-      "src/inspector-view.mjs:489"
+      "src/inspector-view.mjs:490"
     ],
     "context": "{min: 0, max: 100, id: 'segment-opacity', field: false, description: interfaceText(\"inspectorView.primaryColorOpacity\"), descriptionKey: \"inspectorView.primaryC"
   },
   "inspectorView.primaryOpacity": {
     "locations": [
-      "src/inspector-view.mjs:488",
-      "src/inspector-view.mjs:489"
+      "src/inspector-view.mjs:489",
+      "src/inspector-view.mjs:490"
     ],
     "context": "const alpha = number(secondary ? interfaceText(\"inspectorView.primaryOpacity\") : interfaceText(\"inspectorView.opacity\"), 'segment_opacity', opacity(segment.tran"
   },
   "inspectorView.rate": {
     "locations": [
-      "src/inspector-view.mjs:244"
+      "src/inspector-view.mjs:245"
     ],
     "context": "{id: 'playback', title: interfaceText(\"inspectorView.playback\"), titleKey: \"inspectorView.playback\", rows: [{kind: 'grid', rows: [number(interfaceText(\"inspecto"
   },
   "inspectorView.recolorAllSegments": {
     "locations": [
-      "src/inspector-view.mjs:412"
+      "src/inspector-view.mjs:413"
     ],
     "context": "{kind: 'color', id: 'figure-color', label: interfaceText(\"inspectorView.colour\"), labelKey: \"inspectorView.colour\", description: interfaceText(\"inspectorView.re"
   },
   "inspectorView.replaceColorSegments": {
     "locations": [
-      "src/inspector-view.mjs:430",
-      "src/inspector-view.mjs:431"
+      "src/inspector-view.mjs:431",
+      "src/inspector-view.mjs:432"
     ],
     "context": "label: interfaceText(entry.meshColors?.length ? 'inspectorView.replaceFigureColor' : entry.polygons.length ? 'inspectorView.replaceColorSegmentsAndFills' : 'ins"
   },
   "inspectorView.replaceColorSegmentsAndFills": {
     "locations": [
-      "src/inspector-view.mjs:430",
-      "src/inspector-view.mjs:431"
+      "src/inspector-view.mjs:431",
+      "src/inspector-view.mjs:432"
     ],
     "context": "label: interfaceText(entry.meshColors?.length ? 'inspectorView.replaceFigureColor' : entry.polygons.length ? 'inspectorView.replaceColorSegmentsAndFills' : 'ins"
   },
   "inspectorView.replaceFigureColor": {
     "locations": [
-      "src/inspector-view.mjs:430",
-      "src/inspector-view.mjs:431"
+      "src/inspector-view.mjs:431",
+      "src/inspector-view.mjs:432"
     ],
     "context": "label: interfaceText(entry.meshColors?.length ? 'inspectorView.replaceFigureColor' : entry.polygons.length ? 'inspectorView.replaceColorSegmentsAndFills' : 'ins"
   },
   "inspectorView.resetColors": {
     "locations": [
-      "src/inspector-view.mjs:334",
-      "src/inspector-view.mjs:411"
+      "src/inspector-view.mjs:335",
+      "src/inspector-view.mjs:412"
     ],
     "context": "{id: 'appearance', title: interfaceText(\"inspectorView.appearance\"), titleKey: \"inspectorView.appearance\", actions: [{action: 'reset-color', icon: 'reset', labe"
   },
   "inspectorView.rotate15": {
     "locations": [
-      "src/inspector-view.mjs:328"
+      "src/inspector-view.mjs:329"
     ],
     "context": "{action: 'rotate', label: interfaceText(\"inspectorView.rotate15\"), labelKey: \"inspectorView.rotate15\", text: true, tip: interfaceText(\"inspectorView.rotateTheSe"
   },
   "inspectorView.rotateTheSelection15": {
     "locations": [
-      "src/inspector-view.mjs:328"
+      "src/inspector-view.mjs:329"
     ],
     "context": "{action: 'rotate', label: interfaceText(\"inspectorView.rotate15\"), labelKey: \"inspectorView.rotate15\", text: true, tip: interfaceText(\"inspectorView.rotateTheSe"
   },
   "inspectorView.rotation": {
     "locations": [
-      "src/inspector-view.mjs:270"
+      "src/inspector-view.mjs:271"
     ],
     "context": "number(interfaceText(\"inspectorView.zoom\"), 'camera_scale', (c.scale || 1) * 100, '%', {min: 0.01, description: interfaceText(\"inspectorView.scale2\"), descripti"
   },
   "inspectorView.roundLine": {
     "locations": [
-      "src/inspector-view.mjs:491"
+      "src/inspector-view.mjs:492"
     ],
     "context": "messageTuple(['line', interfaceText(\"inspectorView.roundLine\")], {1: {key: \"inspectorView.roundLine\", params: {}}}), messageTuple(['squareLine', interfaceText(\""
   },
   "inspectorView.s": {
     "locations": [
-      "src/inspector-view.mjs:234"
+      "src/inspector-view.mjs:235"
     ],
     "context": "{id: 'summary', rows: [{kind: 'meta', text: interfaceText(\"inspectorView.s\", {value: plural(figures, 'figure'), value2: plural(frames, 'frame'), value3: num(fra"
   },
   "inspectorView.scale": {
     "locations": [
-      "src/inspector-view.mjs:176",
-      "src/inspector-view.mjs:217",
-      "src/inspector-view.mjs:402"
+      "src/inspector-view.mjs:177",
+      "src/inspector-view.mjs:218",
+      "src/inspector-view.mjs:403"
     ],
     "context": "number('X', 'root_x', object.root_x, 'px'), number('Y', 'root_y', object.root_y, 'px'), number(interfaceText(\"inspectorView.scale\"), 'scale', object.scale * 100"
   },
   "inspectorView.scale2": {
     "locations": [
-      "src/inspector-view.mjs:270"
+      "src/inspector-view.mjs:271"
     ],
     "context": "number(interfaceText(\"inspectorView.zoom\"), 'camera_scale', (c.scale || 1) * 100, '%', {min: 0.01, description: interfaceText(\"inspectorView.scale2\"), descripti"
   },
   "inspectorView.scene": {
     "locations": [
-      "src/inspector-view.mjs:136",
-      "src/inspector-view.mjs:233"
+      "src/inspector-view.mjs:137",
+      "src/inspector-view.mjs:234"
     ],
     "context": "const label = {camera: interfaceText(\"inspectorView.camera\"), scene: interfaceText(\"inspectorView.scene\"), layer: interfaceText(\"inspectorView.layer\"), frame: i"
   },
   "inspectorView.secondaryColor": {
     "locations": [
-      "src/inspector-view.mjs:513",
-      "src/inspector-view.mjs:515"
+      "src/inspector-view.mjs:514",
+      "src/inspector-view.mjs:516"
     ],
     "context": "switch: {id: 'segment-gradient-enabled', label: interfaceText(\"inspectorView.secondaryColor\"), labelKey: \"inspectorView.secondaryColor\", checked: secondary, con"
   },
   "inspectorView.secondaryColorOpacity": {
     "locations": [
-      "src/inspector-view.mjs:516"
+      "src/inspector-view.mjs:517"
     ],
     "context": "number(interfaceText(\"inspectorView.secondaryOpacity\"), 'segment_gradient_opacity', (1 - (segment.secondary.a ?? 0) / 255) * 100, '%', {min: 0, max: 100, descri"
   },
   "inspectorView.secondaryOpacity": {
     "locations": [
-      "src/inspector-view.mjs:516"
+      "src/inspector-view.mjs:517"
     ],
     "context": "number(interfaceText(\"inspectorView.secondaryOpacity\"), 'segment_gradient_opacity', (1 - (segment.secondary.a ?? 0) / 255) * 100, '%', {min: 0, max: 100, descri"
   },
   "inspectorView.secondColour": {
     "locations": [
-      "src/inspector-view.mjs:512"
+      "src/inspector-view.mjs:513"
     ],
     "context": "secondColour: {id: 'second-colour', title: interfaceText(\"inspectorView.secondColour\"), titleKey: \"inspectorView.secondColour\", place: 'titled', open: secondary"
   },
   "inspectorView.segment": {
     "locations": [
-      "src/inspector-view.mjs:497"
+      "src/inspector-view.mjs:498"
     ],
     "context": "{value: 'segment', label: interfaceText(\"inspectorView.segment\"), labelKey: \"inspectorView.segment\", data: {'connector-part': 'segment'}}, {value: 'slider', lab"
   },
   "inspectorView.segmentColor": {
     "locations": [
-      "src/inspector-view.mjs:485"
+      "src/inspector-view.mjs:486"
     ],
     "context": "const colour = {kind: 'color', picker: 'paint', id: 'segment-color', label: interfaceText(\"inspectorView.colour\"), labelKey: \"inspectorView.colour\", description"
   },
   "inspectorView.segmentShape": {
     "locations": [
-      "src/inspector-view.mjs:490"
+      "src/inspector-view.mjs:491"
     ],
     "context": "const shapeSelect = {kind: 'select', id: 'segment-shape', label: interfaceText(\"inspectorView.shape\"), labelKey: \"inspectorView.shape\", description: interfaceTe"
   },
   "inspectorView.selectedFigures": {
     "locations": [
-      "src/inspector-view.mjs:136",
-      "src/inspector-view.mjs:325"
+      "src/inspector-view.mjs:137",
+      "src/inspector-view.mjs:326"
     ],
     "context": "const label = {camera: interfaceText(\"inspectorView.camera\"), scene: interfaceText(\"inspectorView.scene\"), layer: interfaceText(\"inspectorView.layer\"), frame: i"
   },
   "inspectorView.selection": {
     "locations": [
-      "src/inspector-view.mjs:327"
+      "src/inspector-view.mjs:328"
     ],
     "context": "{id: 'selection', title: interfaceText(\"inspectorView.selection\"), titleKey: \"inspectorView.selection\", actions: ["
   },
   "inspectorView.sendBackward": {
     "locations": [
-      "src/inspector-view.mjs:103",
-      "src/inspector-view.mjs:341",
-      "src/inspector-view.mjs:421"
+      "src/inspector-view.mjs:104",
+      "src/inspector-view.mjs:342",
+      "src/inspector-view.mjs:422"
     ],
     "context": "messageTuple(['back', 'send-to-back', interfaceText(\"inspectorView.sendToBack\")], {2: {key: \"inspectorView.sendToBack\", params: {}}}), messageTuple(['down', STE"
   },
   "inspectorView.sendPartBackward": {
     "locations": [
-      "src/inspector-view.mjs:534"
+      "src/inspector-view.mjs:535"
     ],
     "context": "down: {action: 'segment-order-down', label: interfaceText(\"inspectorView.sendPartBackward\"), labelKey: \"inspectorView.sendPartBackward\", icon: STEP_DOWN}, up: {"
   },
   "inspectorView.sendToBack": {
     "locations": [
-      "src/inspector-view.mjs:103"
+      "src/inspector-view.mjs:104"
     ],
     "context": "messageTuple(['back', 'send-to-back', interfaceText(\"inspectorView.sendToBack\")], {2: {key: \"inspectorView.sendToBack\", params: {}}}), messageTuple(['down', STE"
   },
   "inspectorView.shape": {
     "locations": [
-      "src/inspector-view.mjs:490"
+      "src/inspector-view.mjs:491"
     ],
     "context": "const shapeSelect = {kind: 'select', id: 'segment-shape', label: interfaceText(\"inspectorView.shape\"), labelKey: \"inspectorView.shape\", description: interfaceTe"
   },
   "inspectorView.showCompositionGuides": {
     "locations": [
-      "src/inspector-view.mjs:258"
+      "src/inspector-view.mjs:259"
     ],
     "context": "{id: 'preview', title: interfaceText(\"inspectorView.preview\"), titleKey: \"inspectorView.preview\", actions: [{action: 'camera-guides', icon: 'grid', label: inter"
   },
   "inspectorView.slidePosition": {
     "locations": [
-      "src/inspector-view.mjs:501"
+      "src/inspector-view.mjs:502"
     ],
     "context": "{kind: 'number', id: 'rig-position', label: interfaceText(\"inspectorView.position\"), labelKey: \"inspectorView.position\", description: interfaceText(\"inspectorVi"
   },
   "inspectorView.slider": {
     "locations": [
-      "src/inspector-view.mjs:497",
-      "src/inspector-view.mjs:500"
+      "src/inspector-view.mjs:498",
+      "src/inspector-view.mjs:501"
     ],
     "context": "{value: 'segment', label: interfaceText(\"inspectorView.segment\"), labelKey: \"inspectorView.segment\", data: {'connector-part': 'segment'}}, {value: 'slider', lab"
   },
   "inspectorView.squareLine": {
     "locations": [
-      "src/inspector-view.mjs:491"
+      "src/inspector-view.mjs:492"
     ],
     "context": "messageTuple(['line', interfaceText(\"inspectorView.roundLine\")], {1: {key: \"inspectorView.roundLine\", params: {}}}), messageTuple(['squareLine', interfaceText(\""
   },
   "inspectorView.static": {
     "locations": [
-      "src/inspector-view.mjs:484"
+      "src/inspector-view.mjs:485"
     ],
     "context": "const staticSwitch = {kind: 'field-switch', id: 'static-joint', label: interfaceText(\"inspectorView.static\"), labelKey: \"inspectorView.static\", checked: isStati"
   },
   "inspectorView.stop": {
     "locations": [
-      "src/inspector-view.mjs:115",
-      "src/inspector-view.mjs:523"
+      "src/inspector-view.mjs:116",
+      "src/inspector-view.mjs:524"
     ],
     "context": "return {label, labelKey: last - first + 1 === frames.length ? 'inspectorView.editingFrameRange' : 'inspectorView.editingFrames', labelParams: {first: first + 1,"
   },
   "inspectorView.style": {
     "locations": [
-      "src/inspector-view.mjs:527",
-      "src/inspector-view.mjs:542"
+      "src/inspector-view.mjs:528",
+      "src/inspector-view.mjs:543"
     ],
     "context": "{id: 'style', title: interfaceText(\"inspectorView.style\"), titleKey: \"inspectorView.style\", hidden: slider, rows: [{kind: 'grid', rows: [{...colour, span: 2}, w"
   },
   "inspectorView.text": {
     "locations": [
       "src/asset-library.mjs:23",
-      "src/inspector-view.mjs:407",
-      "src/inspector-view.mjs:492"
+      "src/inspector-view.mjs:408",
+      "src/inspector-view.mjs:493"
     ],
     "context": "const KIND_MESSAGES={Movieclip:'assetLibrary.movieclip',Text:'inspectorView.text',Image:'assetLibrary.image',Figure:'assetLibrary.figure',Box:'assetLibrary.boxF"
   },
   "inspectorView.timing": {
     "locations": [
-      "src/inspector-view.mjs:136",
-      "src/inspector-view.mjs:297"
+      "src/inspector-view.mjs:137",
+      "src/inspector-view.mjs:298"
     ],
     "context": "const label = {camera: interfaceText(\"inspectorView.camera\"), scene: interfaceText(\"inspectorView.scene\"), layer: interfaceText(\"inspectorView.layer\"), frame: i"
   },
   "inspectorView.transform": {
     "locations": [
-      "src/inspector-view.mjs:263",
-      "src/inspector-view.mjs:265",
-      "src/inspector-view.mjs:399"
+      "src/inspector-view.mjs:264",
+      "src/inspector-view.mjs:266",
+      "src/inspector-view.mjs:400"
     ],
     "context": "{value: 'transform', label: interfaceText(\"inspectorView.transform\"), labelKey: \"inspectorView.transform\", data: {'camera-tab': 'transform'}}, {value: 'motion',"
   },
   "inspectorView.transformDrawing": {
     "locations": [
-      "src/inspector-view.mjs:216"
+      "src/inspector-view.mjs:217"
     ],
     "context": "const pose = drawing.tool === 'transform' && o ? `<section class=\"inspector-section\"><div class=\"inspector-title\"><span data-i18n=\"inspectorView.transformDrawin"
   },
   "inspectorView.unjoin": {
     "locations": [
-      "src/inspector-view.mjs:416"
+      "src/inspector-view.mjs:417"
     ],
     "context": "{action: 'join-figure', label: parent ? interfaceText(\"inspectorView.unjoin\") : interfaceText(\"inspectorView.join\"), labelKey: (parent ? \"inspectorView.unjoin\" "
   },
   "inspectorView.unjoinFigure": {
     "locations": [
-      "src/inspector-view.mjs:395"
+      "src/inspector-view.mjs:396"
     ],
     "context": "const joinLabel = parent ? interfaceText(\"inspectorView.unjoinFigure\") : interfaceText(\"inspectorView.joinToFigure\");"
   },
   "inspectorView.valueValue1Gradient": {
     "locations": [
-      "src/inspector-view.mjs:486"
+      "src/inspector-view.mjs:487"
     ],
     "context": "paint: paintCSS(paint), caption: solid ? undefined : interfaceText('inspectorView.valueValue1Gradient', {value: {messageKey: 'colorPicker.' + paint.type}, value"
   },
   "inspectorView.white": {
     "locations": [
-      "src/inspector-view.mjs:231"
+      "src/inspector-view.mjs:232"
     ],
     "context": "const name = background?.name || interfaceText(\"inspectorView.white\"), figures = frame.figures, frames = editor.totalTicks ?? report.keyframes.length;"
   },
   "inspectorView.whiteCircle": {
     "locations": [
-      "src/inspector-view.mjs:491"
+      "src/inspector-view.mjs:492"
     ],
     "context": "messageTuple(['line', interfaceText(\"inspectorView.roundLine\")], {1: {key: \"inspectorView.roundLine\", params: {}}}), messageTuple(['squareLine', interfaceText(\""
   },
   "inspectorView.width": {
     "locations": [
-      "src/inspector-view.mjs:236",
-      "src/inspector-view.mjs:487"
+      "src/inspector-view.mjs:237",
+      "src/inspector-view.mjs:488"
     ],
     "context": "number(interfaceText(\"inspectorView.width\"), 'canvas_width', report.canvas_width, 'px', {min: 1, max: 16384, labelKey: \"inspectorView.width\", labelParams: {}}),"
   },
   "inspectorView.widthPx": {
     "locations": [
-      "src/inspector-view.mjs:331"
+      "src/inspector-view.mjs:332"
     ],
     "context": "number('W', 'group_width', b.maxX - b.minX, 'px', {min: 0.01, description: interfaceText(\"inspectorView.widthPx\"), descriptionKey: \"inspectorView.widthPx\"}), nu"
   },
   "inspectorView.zIndex": {
     "locations": [
-      "src/inspector-view.mjs:419"
+      "src/inspector-view.mjs:420"
     ],
     "context": "{kind: 'stepper-field', key: 'figure_z_order', label: interfaceText(\"inspectorView.order\"), labelKey: \"inspectorView.order\", description: interfaceText(\"inspect"
   },
   "inspectorView.zoom": {
     "locations": [
-      "src/inspector-view.mjs:270"
+      "src/inspector-view.mjs:271"
     ],
     "context": "number(interfaceText(\"inspectorView.zoom\"), 'camera_scale', (c.scale || 1) * 100, '%', {min: 0.01, description: interfaceText(\"inspectorView.scale2\"), descripti"
   },
   "inspectorView.zoom2": {
     "locations": [
-      "src/inspector-view.mjs:260"
+      "src/inspector-view.mjs:261"
     ],
     "context": "caption: [`${editor.report.canvas_width} × ${editor.report.canvas_height}`, {text: interfaceText(\"inspectorView.zoom2\", {value: num(100 / c.scale)}), textKey: \""
   },

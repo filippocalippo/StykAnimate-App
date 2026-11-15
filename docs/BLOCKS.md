@@ -95,9 +95,10 @@ session commands, one history step each, part of an open gesture when there is o
 part's swing, and the swing of an item the figure holds, and a swing is today's pose edit. Rotating a whole box
 figure (Rotate figure, the inspector's Angle, the canvas transform, a range of frames) turns its roll and every stored
 angle together, so it turns as one piece; scaling scales it about its origin; Reset pose stands it up at rest in its
-views. A flip turns a box figure to face the other way, its skin unmirrored and its roll mirrored (lying on its back,
-flipped, it still lies on its back); flipped upside down it is that turned a half turn more. A held item keeps its swing
-under what its hand gives it through all of these. `replaceBoxPicture` gives every instance a new skin and
+views, on one frame or across a range. A flip turns a box figure to face the other way, its skin unmirrored and its roll
+mirrored (lying on its back, flipped, it still lies on its back), each arm taking the other's pose and what a hand holds going
+to the other hand with it, so a raised sword is still raised; flipped upside down it is that turned a half turn more. A held
+item keeps its swing under what its hand gives it through all of these. `replaceBoxPicture` gives every instance a new skin and
 `replaceBoxModel` a new shape (classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface
 reads of a pose, its roll included. Every other
 command works on a box figure as on any figure, except those that would change its joints (Build, Set Origin,
@@ -134,7 +135,8 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   preview worker; a press on a notch or a drag around it turns it (a drag is one history step), the arrow keys step it,
   Home goes to the front; beside it the view's words and a step either way; **Tilt** for a part in the Order stepper's
   grammar ("Tilt ↓ 0 ↑", its label dragged sideways a view every 24 px); the views a turn has (45° │ 22.5°). A part's
-  Joint section shows its swing and Static alone. A mob's **Looks** are the choices the service lists for it (switches,
+  Joint section shows its swing and Static alone. Transform's **Angle** of a box figure is its roll (`figureAngleDegrees`,
+  src/blocks/box-turn.mjs: 90 lies it down clockwise), written through Rotate figure, so the body's own swing does not show in it. A mob's **Looks** are the choices the service lists for it (switches,
   selects and colour swatches, only those it has and those whose `requires` hold), each change one history step that gives
   it the new shape and picture (`replaceBoxModel`), its pose kept; a player's **Skin** shows its picture, **Replace…** and
   Classic │ Slim; a figure whose pictures came from a pack that is not the one in use says where they came from, with **Use
@@ -155,7 +157,7 @@ a block's middle) and a node marks its tip. It inherits the orientation of the p
 same thing with a block's picture. Join works for it as for any figure.
 
 Dropped from the Library onto a joint of any figure it is inserted and joined there in one history step, with no facing
-of its own (a hand holds it as a tool); while it is dragged over a joint the cursor carries its picture and the message
+of its own and at rest in the hand (a hand holds it as a tool, the holder lying down too); while it is dragged over a joint the cursor carries its picture and the message
 slot says where it would be held ("Drop to hold in Steve · Right hand"), and afterwards what was held where, with Undo.
 Dropped elsewhere it is only inserted ([FIGURE-JOINING.md](FIGURE-JOINING.md#joining-to-a-box-figure)). An interface
 picture (a heart, the hotbar, its selection) is a flat figure of its own made by the service (`sprite`), inserted the same

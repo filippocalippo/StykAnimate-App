@@ -16,7 +16,6 @@
 import {t as interfaceText} from '../localization.mjs';
 import {escapeHTML, renderButton} from '../inspector-kit.mjs';
 import {findFigureType} from '../figure-types.mjs';
-import {playerShape} from '../game-art/player-shapes.mjs';
 import {gameArt} from './app-context.mjs';
 import {dialMarkup, installDials, paintDial, viewDegrees} from './box-dial.mjs';
 import {boxPicture, forgetPictures, keptPicture, poseDocument} from './box-pictures.mjs';
@@ -347,7 +346,12 @@ export function installBoxSections(app) {
   async function changeArms(arms) {
     const definition = selectedDefinition(editor);
     if (!definition || slimArms(definition) === (arms === 'slim')) return;
-    run(() => { app.finishEdit(); editor.replaceBoxModel({figure: definition.figure_type_id, model: playerShape(arms)}); });
+    // The player shapes load with the game art, not at launch.
+    try {
+      const {playerShape} = await import('../game-art/player-shapes.mjs');
+      if (editor.object?.figure_type_id !== definition.figure_type_id) return;
+      run(() => { app.finishEdit(); editor.replaceBoxModel({figure: definition.figure_type_id, model: playerShape(arms)}); });
+    } catch (error) { app.fail(error); }
   }
 
   return {

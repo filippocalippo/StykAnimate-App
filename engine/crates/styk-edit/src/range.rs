@@ -911,8 +911,10 @@ impl Editor {
         let version = num(&self.report, "version").unwrap_or(f64::NAN);
         let mirror_origin = |figure: &Value, source: &Value, record: &mut Obj, horizontal| self.mirror_origin_support(figure, source, record, horizontal);
         let mirror_box = |figure: &Value, objects: &[Value], slot: usize, flipped: &dyn Fn(usize) -> bool, horizontal| self.box_mirror(figure, objects, slot, flipped, horizontal);
+        let reset_box = |figure: &Value, objects: &[Value], slot: usize| self.box_reset(figure, objects, slot);
+        let mirror_join = |objects: &[Value], slot: usize, flipped: &dyn Fn(usize) -> bool| self.mirrored_join(objects, slot, flipped);
         let bounds = |record: &Value, slots: &[usize]| self.app_bounds(record, slots);
-        let context = crate::range_plan::Context { figures, version, canvas, layer_of: &layer_of, geometry: &geometry, bounds: &bounds, mirror_origin: &mirror_origin, mirror_box: &mirror_box };
+        let context = crate::range_plan::Context { figures, version, canvas, layer_of: &layer_of, geometry: &geometry, bounds: &bounds, mirror_origin: &mirror_origin, mirror_box: &mirror_box, mirror_join: &mirror_join, reset_box: &reset_box };
         crate::range_plan::plan(&context, frame, uids, operation)
     }
 
@@ -1050,6 +1052,10 @@ impl Editor {
                 let mut record = object.as_obj().cloned().unwrap_or_default();
                 // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
                 let boxed = match figure { Some(figure) => editor.box_mirror(figure, &objects, slot, &flipped, horizontal)?, None => None };
+                // Held in a hand that has a mirror image, it is held in that one, which the flip gives the hand's pose.
+                if let Some(join) = editor.mirrored_join(&objects, slot, &flipped)? {
+                    record.set("join", join);
+                }
                 match &boxed {
                     Some((angles, pose)) => {
                         record.set("angles", angles.clone());

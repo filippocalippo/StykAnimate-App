@@ -627,7 +627,7 @@ fn a_rolled_box_figure_flips_as_its_mirror_image() {
 }
 
 /// Reset pose stands a box figure up again: its roll is taken away and every part rests in the views it has (its facing and
-/// turns kept, as a flipped figure stays flipped).
+/// turns kept, as a flipped figure stays flipped). Reset across frames stands it the same way, not in its definition's angles.
 #[test]
 fn reset_pose_stands_a_box_figure_up_at_rest_in_its_views() {
     let parsed = model(UPRIGHT);
@@ -642,6 +642,13 @@ fn reset_pose_stands_a_box_figure_up_at_rest_in_its_views() {
     assert_eq!(pose(&reset), views);
     assert!(reset.get("_stykBox").unwrap().get("roll").is_none(), "no roll is stored");
     close(&swings(&parsed, &reset), &[0.0; 7], "every part at rest");
+    editor.ok("undo", "[]");
+    editor.ok("resetPoseInFrames", &format!(r#"[null, {{"uids":[{uid}],"atPlayhead":true}}]"#));
+    editor.undo_redo(&before);
+    let across = editor.object(uid);
+    assert_eq!(pose(&across), views, "across frames");
+    assert!(across.get("_stykBox").unwrap().get("roll").is_none(), "no roll is stored across frames");
+    close(&angles(&across), &angles(&reset), "across frames, as on one");
 }
 
 /// The read gives the roll as stored, and the tween gesture writes the roll it tweened: a breakdown half way between a standing key
@@ -712,6 +719,71 @@ fn a_held_item_keeps_its_swing_through_its_holders_rotation_flip_and_a_new_shape
     let answer = editor.call_bytes("replaceBoxModel", &format!(r#"[{{"figure":{type_id},"model":{longer},"picture":{{"@bytes":0}}}}]"#), skin(32, 16));
     assert_eq!(answer.get("status").and_then(Value::as_str), Some("ok"), "{}", text(&answer));
     close(&[swing(&mut editor)], &[0.3], "a new shape in the hand");
+}
+
+/// A figure held in a hand of a figure that flips moves to the mirror-image hand, which the flip gives the first hand's pose: the
+/// flipped picture is the mirror image, a sword raised in the right hand raised in the left, its swing mirrored under that hand. It
+/// is the same for a figure that keeps its own view, and for every flip command; flipped back it is in the first hand again.
+#[test]
+fn a_flip_puts_what_a_hand_holds_in_the_mirror_image_hand() {
+    // Both hands hold a tool the same way (the same rest, as the player's hands have): they are each other's mirror image all the same.
+    let two_handed = UPRIGHT.replace(r#""node":true,"pivot":[-6,12,0]"#, r#""node":true,"rest":[0,-90,0],"pivot":[-6,12,0]"#).replace(
+        r#"{"id":"rightLeg""#,
+        r#"{"id":"leftHand","name":"Left hand","parent":"leftArm","node":true,"rest":[0,-90,0],"pivot":[6,12,0],"end":[6,12,0]},
+ {"id":"rightLeg""#,
+    );
+    assert!(two_handed.contains(r#""rest":[0,-90,0],"pivot":[-6,12,0]"#), "the right hand's rest is set");
+    let mut editor = Editor::new();
+    let holder = editor.insert(&two_handed, r#","facing":30"#);
+    let hand = |editor: &mut Editor, name: &str| {
+        let parts = editor.read("getBoxPose", &format!(r#"[{{"object":{holder}}}]"#));
+        let parts: Vec<Value> = parts.get("parts").and_then(Value::elements).unwrap().iter().collect();
+        parts.iter().find(|p| p.get("name").and_then(Value::as_str) == Some(name)).and_then(|p| p.get("segment").and_then(Value::as_f64)).unwrap() as u32
+    };
+    let (right, left) = (hand(&mut editor, "Right hand"), hand(&mut editor, "Left hand"));
+    let item = editor.insert(ITEM, "");
+    editor.ok("joinFigure", &format!("[{holder}, {right}]"));
+    let held_at = |editor: &mut Editor| editor.object(item).path(&["join", "target_handle_id"]).and_then(Value::as_f64).unwrap() as u32;
+    // Its swing as drawn, under the hand it is held at now (as the test above measures it).
+    let swing = |editor: &mut Editor| {
+        let handle = held_at(editor);
+        let tree = editor.report().clone();
+        let document = styk_eval::load::Loader::new().document(&tree, "").unwrap();
+        let (holding_object, sword) = (editor.object(holder), editor.object(item));
+        let figure = |object: &Value| document.figure(object.get("figure_type_id").and_then(Value::as_f64).unwrap() as u32).unwrap().clone();
+        let (holding, held) = (figure(&holding_object), figure(&sword));
+        let index = holding.segments.iter().position(|s| s.id == handle).unwrap();
+        let orientation = boxes::locate(&holding, Some(&pose(&holding_object)), None, index).unwrap().orientation;
+        let mut rest = vec![0.0; held.segments.len()];
+        boxes::rest_angles_held(&held, Some(&pose(&sword)), Some(&orientation), UNIT, false, &mut rest);
+        angles(&sword)[0] - rest[0]
+    };
+    let at_rest = swing(&mut editor);
+    let stored = angles(&editor.object(item))[0];
+    editor.ok("updateObject", &format!(r#"[{{"angles":[{}]}}]"#, stored + 0.3 - at_rest));
+    editor.ok("select", &format!("[{holder}, -1]"));
+    for method in ["mirrorFigure", "mirrorSelection", "mirrorFiguresInFrames"] {
+        let args = if method == "mirrorSelection" { r#"["horizontal", {}]"# } else { r#"["horizontal"]"# };
+        let before = editor.report().clone();
+        editor.ok(method, args);
+        editor.undo_redo(&before);
+        assert_eq!(held_at(&mut editor), left, "{method}: in the left hand");
+        close(&[swing(&mut editor)], &[-0.3], &format!("{method}: its swing mirrored under the left hand"));
+        editor.ok(method, args);
+        assert_eq!(held_at(&mut editor), right, "{method} twice: in the right hand again");
+        close(&[swing(&mut editor)], &[0.3], &format!("{method} twice"));
+    }
+    // Upside down is the sideways flip turned a half turn more: the same hand.
+    editor.ok("mirrorFigure", r#"["vertical"]"#);
+    assert_eq!(held_at(&mut editor), left, "upside down");
+    editor.ok("mirrorFigure", r#"["vertical"]"#);
+    // A figure that does not take its hand's view (an item that asks not to, as any other figure) moves the same.
+    let own = editor.insert(&ITEM.replace(r#""inherit":true"#, r#""inherit":false"#), "");
+    editor.ok("joinFigure", &format!("[{holder}, {right}]"));
+    editor.ok("select", &format!("[{holder}, -1]"));
+    editor.ok("mirrorFigure", r#"["horizontal"]"#);
+    assert_eq!(editor.object(own).path(&["join", "target_handle_id"]).and_then(Value::as_f64), Some(left as f64), "a figure of its own view too");
+    assert_eq!(held_at(&mut editor), left, "and the first item with it");
 }
 
 // ------------------------------------------------------------------ a new skin, a new shape

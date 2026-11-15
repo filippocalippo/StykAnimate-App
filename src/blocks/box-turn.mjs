@@ -101,6 +101,16 @@ export function boxPose(editor, uid = editor.selectedUid) {
   try { return editor.getBoxPose?.({object: uid}) ?? null; } catch { return null; }
 }
 
+/**
+ * The selected figure's Angle as Properties shows and writes it, in degrees: a box figure's roll (the whole character's
+ * turn in the picture, which its body's own swing does not change), any other figure's root angle less its rest.
+ */
+export function figureAngleDegrees(editor) {
+  const roll = boxPose(editor)?.roll;
+  if (Number.isFinite(roll)) return roll;
+  return ((editor.object?.angles[0] ?? 0) - (editor.figure?.segments[0]?.angle_rad ?? 0)) * 180 / Math.PI;
+}
+
 /** Whether figure type `typeId` is a box figure (an item too), from its definition. */
 export function isBoxFigureType(editor, typeId) {
   return Boolean(findFigureType(editor.report?.figure_types, typeId)?._styk?.box);

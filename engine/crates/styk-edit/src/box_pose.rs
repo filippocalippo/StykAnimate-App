@@ -263,6 +263,23 @@ fn holder(objects: &[Value], object: &Value) -> Option<(usize, u32)> {
     Some((slot, handle))
 }
 
+/// Where the figure at `slot` of `objects` is held after a flip that flips its holder (`flipped` says which slots the command flips):
+/// the holder's slot and the segment id of the mirror-image part of the one it is held at, which the flip gives that part's pose
+/// ([`twins`]; a sword in a raised right hand goes to the left hand, raised now), so the flipped picture is the mirror image with
+/// what was held still held. `None` when it is held by no part of a box figure the command flips, or the part has no mirror image.
+fn mirrored_hold(document: &styk_eval::doc::Document, objects: &[Value], slot: usize, flipped: &dyn Fn(usize) -> bool) -> Option<(usize, u32)> {
+    let (at, handle) = holder(objects, objects.get(slot)?)?;
+    if !flipped(at) {
+        return None;
+    }
+    let figure = document.figure(num(objects.get(at)?, "figure_type_id")? as u32)?;
+    let boxes = figure.box_figure.as_deref()?;
+    let index = figure.segments.iter().position(|s| s.id == handle)?;
+    let position = boxes.position.get(index).copied().filter(|&p| p != u32::MAX)? as usize;
+    let twin = *twins(figure, &boxes.order, &boxes.parent).get(position)?;
+    (twin != position).then(|| (at, figure.segments[boxes.order[twin] as usize].id))
+}
+
 /// Each figure's box pose by slot: as stored ([`read_pose`]), or as a command is about to leave it.
 type PoseOf<'a> = dyn Fn(usize) -> Option<Pose> + 'a;
 
@@ -287,6 +304,12 @@ fn held_orientation_posed(document: &styk_eval::doc::Document, objects: &[Value]
 fn holder_orientation(document: &styk_eval::doc::Document, objects: &[Value], slot: usize, depth: usize, pose_of: &PoseOf) -> Option<Orientation> {
     let object = objects.get(slot).filter(|_| depth <= MAX_HOLD_DEPTH)?;
     let (at, handle) = holder(objects, object)?;
+    part_orientation(document, objects, at, handle, depth, pose_of)
+}
+
+/// The orientation of the part `handle` (a segment id) of the box figure at `at` of `objects`, each figure posed as `pose_of` says,
+/// with what that figure inherits in turn (`depth` the length of the chain so far). `None` when it is not a part of a box figure.
+fn part_orientation(document: &styk_eval::doc::Document, objects: &[Value], at: usize, handle: u32, depth: usize, pose_of: &PoseOf) -> Option<Orientation> {
     let holder_figure = document.figure(num(objects.get(at)?, "figure_type_id")? as u32)?;
     let index = holder_figure.segments.iter().position(|s| s.id == handle)?;
     let above = held_orientation_posed(document, objects, at, depth + 1, pose_of);
@@ -345,7 +368,8 @@ fn held_below(objects: &[Value], slot: usize, top: usize) -> bool {
 
 /// For each part of a box figure (by position in its order), the part that is its mirror image across the character's middle
 /// (X = 0): the same pivot and end mirrored, the rest orientation mirrored, hanging from its parent's mirror image. A part on
-/// the middle, or one with no such part, is its own.
+/// the middle, or one with no such part, is its own. Two nodes are not asked for mirrored rests: a node draws nothing, and its rest
+/// says how what it holds lies, which a game gives both hands alike (the player's `HAND_REST`, docs/GAME-ART.md).
 fn twins(figure: &Figure, order: &[u32], parent: &[u32]) -> Vec<usize> {
     let parts: Vec<Option<&boxes::Part>> = order.iter().map(|&i| figure.segments.get(i as usize).and_then(|s| s.box_part.as_deref())).collect();
     let near = |a: f64, b: f64| (a - b).abs() <= TWIN_TOLERANCE;
@@ -361,7 +385,7 @@ fn twins(figure: &Figure, order: &[u32], parent: &[u32]) -> Vec<usize> {
         // Parents come first, so a parent's twin is known.
         let parent_twin = parent.get(p).copied().filter(|&at| at != u32::MAX).map(|at| twin[at as usize] as u32).unwrap_or(u32::MAX);
         let found = (p + 1..parts.len()).find(|&q| {
-            !matched[q] && parent.get(q).copied() == Some(parent_twin) && parts[q].is_some_and(|other| mirrored(part.pivot, other.pivot) && mirrored(part.end, other.end) && rest_mirrored(part.rest, other.rest) && part.node == other.node)
+            !matched[q] && parent.get(q).copied() == Some(parent_twin) && parts[q].is_some_and(|other| mirrored(part.pivot, other.pivot) && mirrored(part.end, other.end) && (part.node || rest_mirrored(part.rest, other.rest)) && part.node == other.node)
         });
         if let Some(q) = found {
             (twin[p], twin[q], matched[p], matched[q]) = (q, p, true, true);
@@ -626,7 +650,12 @@ impl Editor {
             }
         };
         let held_before = held_orientation(&document, objects, slot, 0);
-        let held_after = held_orientation_posed(&document, objects, slot, 0, &flipped_pose);
+        // Held by a hand that has a mirror image, it is held by that one after ([`Editor::mirrored_join`]).
+        let held_after = match mirrored_hold(&document, objects, slot, flipped) {
+            Some((at, handle)) if boxes.inherit => part_orientation(&document, objects, at, handle, 0, &flipped_pose),
+            Some(_) => None,
+            None => held_orientation_posed(&document, objects, slot, 0, &flipped_pose),
+        };
         let drawn = drawn_as(object);
         let (old, new) = (rest_angles(&figure, before.as_ref(), held_before.as_ref(), drawn), rest_angles(&figure, Some(&after), held_after.as_ref(), drawn));
         let twin = twins(&figure, &boxes.order, &boxes.parent);
@@ -646,6 +675,19 @@ impl Editor {
             })
             .collect();
         Ok(Some((Value::nums(&angles), pose_record(object.get("_stykBox").filter(|_| before.is_some()), &after))))
+    }
+
+    /// The join of the figure at `slot` of `objects` (the frame before a flip; `flipped` says which of its figures the command flips)
+    /// after the flip: held at the mirror-image part of the part of a box figure it was held at, when the command flips that figure
+    /// ([`mirrored_hold`]), whatever kind of figure it is; `None` when its join stays as it is.
+    pub(crate) fn mirrored_join(&self, objects: &[Value], slot: usize, flipped: &dyn Fn(usize) -> bool) -> Result<Option<Value>, EditError> {
+        let Some(join) = objects.get(slot).and_then(|object| object.get("join")).filter(|join| join.is_object()) else { return Ok(None) };
+        let document = self.prepared()?.doc.clone();
+        Ok(mirrored_hold(&document, objects, slot, flipped).map(|(_, handle)| {
+            let mut moved = join.as_obj().cloned().unwrap_or_default();
+            moved.set("target_handle_id", Value::Num(handle as f64));
+            Value::object(moved)
+        }))
     }
 
     /// `resetPose` of a box figure, the figure at `slot` of `objects`: it stands upright again (its roll taken away) with every part at

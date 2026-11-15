@@ -120,7 +120,9 @@ Unjoining keeps the visible position as for any figure; the held figure then has
 item says in the message slot and on the cursor where it would be held ("Drop to hold in Steve · Right hand"): the joint
 under the pointer of any figure (a stick figure's hand too), or the hand of the box part under it. Dropped there it is
 inserted and joined to that joint in one history step (`placeFigure`: `insertBoxFigure` and `joinFiguresInFrames` in one
-`movieclipBatch`, at the playhead or across the frames selected), with no facing of its own: a hand holds it as a tool. The
+`movieclipBatch`, at the playhead or across the frames selected), with no facing of its own and its pose reset there
+(`resetPoseInFrames`): a join keeps a figure where it was on the stage, and an item dropped on a hand lies the way the hand
+holds a tool, whatever the holder's view or roll. The
 message says what was held where, with Undo. Dropped anywhere else it is only inserted. Join (J) and Connection work on it
 as on any figure.
 

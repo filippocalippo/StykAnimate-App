@@ -313,7 +313,8 @@ and connected children follow their parent endpoints. Each command is one undo s
 A box figure ([BLOCKS.md](BLOCKS.md)) flips by turning to face the other way rather than
 by mirroring its pictures, so its skin stays the right way round: its facing, its roll and
 its parts' turns are mirrored, and each part takes the pose of its mirror-image part (an arm
-the other arm's). A figure lying on its back, flipped, faces the other way still lying on
+the other arm's), and what a hand holds goes to the other hand with that hand's pose, so a
+raised sword stays raised. A figure lying on its back, flipped, faces the other way still lying on
 its back. The figure's mirror flag is left as it was. Flipped upside down, a box figure is
 the sideways flip turned a half turn more. A segment or branch flip of a box figure
 reflects those parts' angles as it does for any figure.

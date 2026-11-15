@@ -415,6 +415,10 @@ impl Editor {
             // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
             let flipped = |at: usize| place.objects.get(at).and_then(uid).is_some_and(|u| place.ids.contains(&u));
             let boxed = editor.box_mirror(figure, place.objects, place.slot, &flipped, horizontal)?;
+            // Held in a hand that has a mirror image, it is held in that one, which the flip gives the hand's pose.
+            if let Some(join) = editor.mirrored_join(place.objects, place.slot, &flipped)? {
+                object.set("join", join);
+            }
             if place.root {
                 if horizontal {
                     object.set("root_x", Value::Num(2.0 * pivot[0] - field(object, "root_x")));

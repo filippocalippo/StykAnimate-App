@@ -24,6 +24,7 @@ import {t as interfaceText} from './localization.mjs';
 import {joinedDrawingSetsView} from './movieclip-drawings-view.mjs';
 import {spatialSections} from './spatial-controls.mjs';
 import {boxLookSections, boxSections} from './blocks/box-sections.mjs';
+import {figureAngleDegrees} from './blocks/box-turn.mjs';
 import {drawingInspector, DRAWING_TOOLS} from './drawing-view.mjs';
 import {rigSections} from './rig-controls.mjs';
 import {figureJoinAction} from './figure-join-action.mjs';
@@ -398,7 +399,7 @@ function figureDescriptor(editor, figure, number, {range, scope, drawingSets, sp
   // Every selection's title carries its kind's glyph (a figure's person, a text's T, an image's frame).
   const transform = {id: 'transform', title: interfaceText("inspectorView.transform"), titleKey: "inspectorView.transform", place: builder ? 'titled' : 'core', rows: [{kind: 'grid', rows: [
     number('X', 'root_x', object.root_x, 'px'), number('Y', 'root_y', object.root_y, 'px'),
-    number(interfaceText("inspectorView.angle"), 'rotation', degrees((object.angles[0] ?? 0) - (figure.segments[0]?.angle_rad ?? 0)), '°', {labelKey: "inspectorView.angle", labelParams: {}}),
+    number(interfaceText("inspectorView.angle"), 'rotation', figureAngleDegrees(editor), '°', {labelKey: "inspectorView.angle", labelParams: {}}),
     number(interfaceText("inspectorView.scale"), 'scale', object.scale * 100, '%', {min: 0.01, labelKey: "inspectorView.scale", labelParams: {}}),
   ]}]};
   return {kind, target: {name: figure.name || interfaceText("inspectorView.figure"), ...(!figure.name?{nameKey:"inspectorView.figure"}:{}), glyph: kind === 'text' ? 'text' : kind === 'image' ? 'image' : 'person', rename: figureRename},

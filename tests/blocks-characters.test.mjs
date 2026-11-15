@@ -3,7 +3,8 @@
 // a skin and a mob are added, each one history step; Q and E turn the selection a view and a held key is one step; a drag with the
 // depth key held turns a part a view every 24 px, without flicker at a boundary, a flick turning one view and the body turning the
 // whole figure; a mob's look is changed in one step that keeps its pose; an item dropped on a hand is inserted and held in one step
-// that undo takes back whole; Properties shows Facing, Turn and Looks for box figures only. The service reads the made-up game and mob
+// that undo takes back whole, at rest in a rolled hand, and goes to the other hand when its holder flips; Properties shows Facing, Turn
+// and Looks for box figures only, and a box figure's roll as its Angle. The service reads the made-up game and mob
 // shapes of tests/support/game-art-fixture.mjs, and the skin is drawn by the test: nothing of any game.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,6 +22,8 @@ import {createTurnTracker, installBoxTurning, signedDegrees, stepOptions, tiltWo
 import {viewDegrees, viewIndex} from '../src/blocks/box-dial.mjs';
 import {boxLookSections, boxSections, forgetSources, nextLook} from '../src/blocks/box-sections.mjs';
 import {looksLikeSkin} from '../src/blocks/skin-dialog.mjs';
+import {inspectorDescriptor} from '../src/inspector-view.mjs';
+import {applyInspectorChange, inspectorBindings} from '../src/inspector-bindings.mjs';
 import {listedFigureRows} from '../src/figure-types.mjs';
 import {modifiersFor} from '../src/touch/modifier-dock.mjs';
 import {getPivotHandles} from '../src/canvas-interactions.mjs';
@@ -270,6 +273,27 @@ test('an item dropped on a hand is inserted and held there in one history step, 
   editor.redo();
   assert.equal(shown(editor, held.unique_id)?.join?.target_handle_id, hand.segment);
 
+  // Dropped on the hand of a figure lying down, an item lies at rest in that hand as one held before the fall does.
+  const slotOfHolder = () => editor.evaluatedFrame.objects.findIndex(object => object.unique_id === uid);
+  const pointing = id => { const g = [...editor.geometry.objects.values()].find(entry => entry.obj?.unique_id === id); return g.segments[0].angle; };
+  editor.select(uid, -1);
+  editor.rotateFigure(Math.PI / 2);
+  const second = placeFigure(editor, sword, {at: {x: 300, y: 50}, hold: {uid, id: hand.segment}});
+  assert.ok(Math.abs(Math.atan2(Math.sin(pointing(second.unique_id) - pointing(held.unique_id)), Math.cos(pointing(second.unique_id) - pointing(held.unique_id)))) < 1e-9,
+    'at rest in the hand of a rolled figure, whatever way it pointed before');
+  editor.undo();
+  editor.select(uid, -1);
+  editor.rotateFigure(-Math.PI / 2);
+
+  // Flipped, the holder holds it in the other hand, which the flip gives the first hand's pose: the picture's mirror image.
+  const leftHand = editor.getBoxPose({object: uid}).parts.find(entry => entry.node && entry.name === 'Left hand');
+  editor.select(uid, -1);
+  editor.mirrorFigure('horizontal');
+  assert.equal(shown(editor, held.unique_id).join.target_handle_id, leftHand.segment, 'in the left hand after a flip');
+  const flipped = editor.geometry.objects.get(slotOfHolder()), grip = [...editor.geometry.objects.values()].find(g => g.obj?.unique_id === held.unique_id).root;
+  assert.ok(Math.hypot(grip.x - flipped.joints.get(leftHand.segment).x, grip.y - flipped.joints.get(leftHand.segment).y) < 1e-6, 'its grip at that hand');
+  editor.undo();
+
   // Turned so that the sword points away, the holder draws it behind itself (as playback does): its joints are drawn and
   // picked under the holder's too. Turned the other way it is drawn in the order the key gives, in front.
   const slotOf = id => editor.evaluatedFrame.objects.findIndex(object => object.unique_id === id);
@@ -308,6 +332,20 @@ test('Properties shows Facing for a box figure, Turn and Tilt for its part, Look
   assert.equal(looks.id, 'box-looks');
   const fields = looks.rows.flatMap(row => row.rows ?? [row]).map(row => row.label).filter(Boolean);
   assert.deepEqual(fields.slice(0, 3), service.looks(beast).filter(choice => !choice.requires).map(choice => choice.name).slice(0, 3));
+
+  // Transform's Angle of a box figure is its roll, whatever its body's own swing; typed, it rolls the figure through Rotate figure.
+  const angle = () => inspectorDescriptor({editor}).sections.find(section => section?.id === 'transform').rows[0].rows.find(row => row?.key === 'rotation').value;
+  const body = segmentIndex(editor, 'Body');
+  editor.updateObject({angles: editor.object.angles.map((value, index) => index === body ? value + 0.4 : value)});
+  assert.equal(angle(), 0, "the body's swing is not the figure's angle");
+  const ctx = {editor, state: {}, stats: {feature() {}}, guarded: run => run, pause() {}, finishCurrentEdit() {}, queueUI() {}, requestRender() {},
+    rangeFrames: () => undefined, builderActive: () => false, usesBuilderBranch: () => false};
+  const field = value => ({id: '', name: '', dataset: {field: 'rotation'}, value: String(value), get valueAsNumber() { return Number(this.value); },
+    matches: selector => selector === '[data-field]'});
+  applyInspectorChange(inspectorBindings(ctx), {target: field(90)});
+  assert.ok(Math.abs(editor.getBoxPose().roll - 90) < 1e-9 && Math.abs(angle() - 90) < 1e-9, 'typed 90, it lies down clockwise');
+  applyInspectorChange(inspectorBindings(ctx), {target: field(-30)});
+  assert.ok(Math.abs(editor.getBoxPose().roll + 30) < 1e-9, 'and leans back');
 });
 
 test('a skin is told from a picture by its header, the Add menu lists no carrier or cel, Turn is in the touch dock and Q and E are Animate\'s', async () => {

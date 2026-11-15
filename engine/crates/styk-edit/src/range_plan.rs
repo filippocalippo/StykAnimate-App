@@ -140,6 +140,12 @@ pub(crate) struct Context<'a> {
     /// A box figure's flip (`Editor::box_mirror`: its definition, the frame before, its slot there and which slots the operation
     /// flips): its angles and box pose, `None` for a figure flipped as a picture.
     pub mirror_box: &'a dyn Fn(&Value, &[Value], usize, &dyn Fn(usize) -> bool, bool) -> Result<Option<(Value, Value)>, EditError>,
+    /// A figure's join after a flip (`Editor::mirrored_join`: the frame before, its slot there and which slots the operation flips):
+    /// held at the mirror-image part of a box figure's hand that holds it, `None` when its join stays.
+    pub mirror_join: &'a dyn Fn(&[Value], usize, &dyn Fn(usize) -> bool) -> Result<Option<Value>, EditError>,
+    /// A box figure's reset (`Editor::box_reset`: its definition, the frame before and its slot there): upright with every part at
+    /// rest in its views, its angles and box pose (`None` when it stores none); `None` for a figure that takes its definition's angles.
+    pub reset_box: &'a dyn Fn(&Value, &[Value], usize) -> Result<Option<(Value, Option<Value>)>, EditError>,
 }
 
 /// A planned frame (`{frame, changedUids, structural}`).
@@ -691,13 +697,17 @@ pub(crate) fn plan(context: &Context, frame: &Value, uids: &[u32], operation: &O
             for &slot in &slots {
                 let original = &objects[slot];
                 let Some(figure) = figure_of(context.figures, original) else { return Err(invalid("errors.rangeFigureOperations.unknownFigureDefinition")) };
-                let angles: Vec<f64> = segments_of(Some(figure)).iter().map(|s| given(s, "angle_rad").unwrap_or(0.0)).collect();
+                // A box figure stands upright at rest in its views, as `resetPose` stands it on one frame.
+                let (angles, pose) = match (context.reset_box)(figure, &objects, slot)? {
+                    Some((angles, pose)) => (numbers(Some(&angles)), pose.filter(|pose| original.get("_stykBox") != Some(pose))),
+                    None => (segments_of(Some(figure)).iter().map(|s| given(s, "angle_rad").unwrap_or(0.0)).collect(), None),
+                };
                 let held = numbers(original.get("angles"));
                 let mut reset = original.as_obj().cloned().unwrap_or_default();
                 crate::origin::reset_support(figure, &mut reset);
                 let ghosts_changed = original.path(&["_stykAnimationOrigin", "ghosts"]) != reset.get("_stykAnimationOrigin").and_then(|origin| origin.get("ghosts"));
                 let empty = |key: &str| original.get(key).and_then(Value::array_len).is_none_or(|n| n == 0);
-                if !ghosts_changed && original.get("runtime_segments").is_none() && !original.get("len_flag").is_some_and(Value::truthy) && !original.get("bend_flag").is_some_and(Value::truthy) && empty("lengths") && empty("bends") && held.len() == angles.len() && held.iter().zip(&angles).all(|(a, b)| a == b) {
+                if !ghosts_changed && pose.is_none() && original.get("runtime_segments").is_none() && !original.get("len_flag").is_some_and(Value::truthy) && !original.get("bend_flag").is_some_and(Value::truthy) && empty("lengths") && empty("bends") && held.len() == angles.len() && held.iter().zip(&angles).all(|(a, b)| a == b) {
                     continue;
                 }
                 let mut patch = vec![
@@ -708,6 +718,7 @@ pub(crate) fn plan(context: &Context, frame: &Value, uids: &[u32], operation: &O
                     ("bends", Value::array(Vec::new())),
                 ];
                 if ghosts_changed { patch.push(("_stykAnimationOrigin", reset.get("_stykAnimationOrigin").cloned().unwrap_or(Value::Null))); }
+                if let Some(pose) = pose { patch.push(("_stykBox", pose)); }
                 changes.patch(slot, patch, &["runtime_segments"]);
             }
             if changes.changes.is_empty() {
@@ -975,6 +986,10 @@ pub(crate) fn plan(context: &Context, frame: &Value, uids: &[u32], operation: &O
                         }
                         // A box figure turns to face the other way (box_pose.rs); any other figure is mirrored as a picture.
                         let boxed = match figure { Some(figure) => (context.mirror_box)(figure, &objects, slot, &|at| transformed.contains(&at), horizontal)?, None => None };
+                        // Held in a hand that has a mirror image, it is held in that one, which the flip gives the hand's pose.
+                        if let Some(join) = (context.mirror_join)(&objects, slot, &|at| transformed.contains(&at))? {
+                            patch.push(("join", join));
+                        }
                         let pose = match boxed {
                             Some((angles, pose)) => {
                                 patch.push(("angles", angles));
