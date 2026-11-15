@@ -36,6 +36,8 @@ struct Editor {
     session: Session,
     tick: f64,
     auto_key: bool,
+    /// Where the identities the view hands the session start (a call that draws them more than once needs others).
+    uuids: usize,
 }
 
 impl Editor {
@@ -44,11 +46,11 @@ impl Editor {
     }
 
     fn on(tree: Value) -> Editor {
-        Editor { session: Session::start(tree, STATE).unwrap(), tick: 0.0, auto_key: false }
+        Editor { session: Session::start(tree, STATE).unwrap(), tick: 0.0, auto_key: false, uuids: 0 }
     }
 
     fn view(&self) -> String {
-        let uuids: Vec<String> = (1..=8).map(|i| format!("[\"uuid\",\"00000000-0000-4000-8000-{i:012}\"]")).collect();
+        let uuids: Vec<String> = (self.uuids + 1..=self.uuids + 8).map(|i| format!("[\"uuid\",\"00000000-0000-4000-8000-{i:012}\"]")).collect();
         format!(
             r#"{{"tick":{},"frameIndex":0,"selectedUid":null,"selectedUids":[],"selectedJoint":-1,"activeLayerId":"{BLOCK_LAYER}","autoKey":{},"draws":[{}],"drawPool":true,"patch":true,"lazy":{{"keyframes":[],"figure_types":[],"_styk.frameSources":[],"_styk.blockWorlds":[]}}}}"#,
             self.tick,
@@ -648,4 +650,128 @@ fn a_gesture_begun_over_an_open_one_lands_it_first_and_a_refused_box_keeps_its_c
     assert_eq!(editor.drawn("world-1").unwrap().get(Cell::new(2, 2)), 1);
     editor.ok("commitBlockPaint", "[]");
     assert_eq!(editor.cell("world-1", 2, 2), 1);
+}
+
+// ------------------------------------------------------------------ breaking and placing as effects (docs/BLOCKS.md "Breaking, placing and drops")
+
+impl Editor {
+    /// The effect clips of the document.
+    fn clips(&self) -> Vec<Value> {
+        self.report().path(&["_styk", "vfxClips", "clips"]).and_then(Value::elements).map(|e| e.iter().collect()).unwrap_or_default()
+    }
+
+    /// What the engine's Break and Place effects draw at `tick`, from the document as it is.
+    fn effect_sprites(&self, tick: f64) -> Vec<styk_eval::vfx::blocks::Sprite> {
+        let doc = styk_eval::from_value(self.report(), "blocks").unwrap();
+        let mut out = Vec::new();
+        styk_eval::vfx::blocks::draw(&doc, BLOCK_LAYER, tick, &|_| None, &mut out);
+        out
+    }
+}
+
+const CRACKS: &str = r#"{"id":"effect/cracks","name":"Cracks","data_url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=","frames":1,"frametime":1,"mean":[0,0,0,0]}"#;
+
+#[test]
+fn an_animated_break_makes_its_clip_and_the_key_where_the_block_leaves_in_one_step() {
+    let mut editor = Editor::new();
+    // Auto key off: the effect's key is made all the same, where the cracks end.
+    editor.tick = 2.0;
+    let before = editor.report().clone();
+    let depth = editor.depth();
+    let answer = editor.ok("addBlockEffect", &format!(r#"[{{"kind":"break","length":5,"cells":{{"x0":1,"y0":10,"x1":1,"y1":10}},"cracks":{CRACKS}}}]"#));
+    assert_eq!(editor.depth(), depth + 1, "the clip, the key and the cracks are one entry");
+    assert_eq!(answer.get("result").and_then(Value::array_len), Some(1), "one clip: {}", text(&answer));
+    let keys = editor.keys();
+    assert_eq!(keys.iter().map(|(tick, _)| *tick).collect::<Vec<_>>(), [0.0, 7.0, SECOND_KEY as f64], "a key where the cracks end");
+    assert_eq!(editor.cell(&keys[1].1, 1, 10), 0, "the block has left there");
+    assert_eq!(editor.cell("world-1", 1, 10), 1, "and is still there before it");
+    assert_eq!(editor.cell("world-2", 1, 10), 0, "carried into the later key, which still held it");
+    let clips = editor.clips();
+    assert_eq!(clips.len(), 1);
+    let clip = &clips[0];
+    assert_eq!(text(clip.get("target").unwrap()), format!(r#"{{"kind":"layer","id":"{BLOCK_LAYER}"}}"#));
+    assert_eq!((clip.get("start").and_then(Value::as_f64), clip.get("duration").and_then(Value::as_f64)), (Some(2.0), Some(5.0 + 14.0 + 36.0)), "the cracks, the pieces and the drop");
+    let effect = clip.get("effects").unwrap().item(0).unwrap();
+    assert_eq!(effect.get("type").and_then(Value::as_str), Some("blockBreak"));
+    let params = effect.get("params").unwrap();
+    for (key, value) in [("x", 1.0), ("y", 10.0), ("width", 1.0), ("height", 1.0), ("pieces", 16.0), ("drop", 1.0), ("collector", 0.0)] {
+        assert_eq!(params.get(key).and_then(Value::as_f64), Some(value), "{key}");
+    }
+    let palette = editor.report().path(&["_styk", "blockPalette"]).unwrap();
+    assert_eq!(palette.item(palette.array_len().unwrap() - 1).unwrap().get("id").and_then(Value::as_str), Some("effect/cracks"), "the cracks joined the palette");
+    // What the engine draws of it: cracks until the key, then the stone's pieces and its drop.
+    let cracks = editor.effect_sprites(3.0);
+    assert_eq!(cracks.len(), 1);
+    assert!(matches!(cracks[0].picture, styk_eval::vfx::blocks::Picture::Cracks { .. }));
+    assert_eq!(editor.effect_sprites(7.0).len(), 17);
+    assert!(editor.effect_sprites(57.0).is_empty(), "nothing after the clip");
+    editor.undo_redo(&before);
+    // A second Break brings no second copy of the cracks.
+    let count = editor.report().path(&["_styk", "blockPalette"]).and_then(Value::array_len);
+    editor.tick = 12.0;
+    editor.uuids = 100;
+    editor.ok("addBlockEffect", &format!(r#"[{{"kind":"break","length":3,"drop":false,"cells":[{{"x0":0,"y0":10,"x1":0,"y1":10}},{{"x0":63,"y0":10,"x1":63,"y1":10}}],"cracks":{CRACKS}}}]"#));
+    assert_eq!(editor.report().path(&["_styk", "blockPalette"]).and_then(Value::array_len), count);
+    let clips = editor.clips();
+    assert_eq!(clips.len(), 3, "one clip a rectangle");
+    assert_eq!(clips[2].get("duration").and_then(Value::as_f64), Some(3.0 + 14.0), "without a drop");
+    let last = editor.keys().last().unwrap().clone();
+    assert_eq!((last.0, editor.cell(&last.1, 0, 10), editor.cell(&last.1, 63, 10)), (15.0, 0, 0));
+}
+
+#[test]
+fn an_animated_place_makes_its_clip_and_the_key_where_the_block_arrives_in_one_step() {
+    let mut editor = Editor::new();
+    editor.tick = 3.0;
+    let before = editor.report().clone();
+    editor.ok("addBlockEffect", r#"[{"kind":"place","length":3,"block":2,"puff":true,"cells":{"x0":40,"y0":40,"x1":41,"y1":40}}]"#);
+    let keys = editor.keys();
+    assert_eq!(keys.iter().map(|(tick, _)| *tick).collect::<Vec<_>>(), [0.0, 6.0, SECOND_KEY as f64]);
+    assert_eq!((editor.cell(&keys[1].1, 40, 40), editor.cell(&keys[1].1, 41, 40), editor.cell("world-1", 40, 40)), (2, 2, 0));
+    let clip = editor.clips().remove(0);
+    assert_eq!((clip.get("start").and_then(Value::as_f64), clip.get("duration").and_then(Value::as_f64)), (Some(3.0), Some(3.0 + 8.0)));
+    let effect = clip.get("effects").unwrap().item(0).unwrap();
+    let params = effect.get("params").unwrap();
+    assert_eq!([params.get("width"), params.get("height"), params.get("puff")].map(|v| v.and_then(Value::as_f64)), [Some(2.0), Some(1.0), Some(1.0)]);
+    // The two blocks grow into their cells until the key, where they overshoot, then puff.
+    assert_eq!(editor.effect_sprites(3.0).len(), 2);
+    assert_eq!(editor.effect_sprites(6.0).len(), 2 + 12, "on the key: both blocks, and both puffs");
+    editor.undo_redo(&before);
+}
+
+#[test]
+fn an_animated_break_or_place_is_refused_where_it_cannot_be_made() {
+    let mut editor = Editor::new();
+    let cell = |x: i32, y: i32| format!(r#""cells":{{"x0":{x},"y0":{y},"x1":{x},"y1":{y}}}"#);
+    assert_eq!(editor.refused("addBlockEffect", &format!(r#"[{{"kind":"break",{}}}]"#, cell(30, 30))), "errors.blocks.nothingToBreakHere");
+    assert_eq!(editor.refused("addBlockEffect", &format!(r#"[{{"kind":"place",{}}}]"#, cell(30, 30))), "errors.blocks.chooseABlockToPlace");
+    assert_eq!(editor.refused("addBlockEffect", &format!(r#"[{{"kind":"place","block":1,{}}}]"#, cell(0, 10))), "errors.blocks.theseCellsHoldThisBlock");
+    assert_eq!(editor.refused("addBlockEffect", r#"[{"kind":"break","cells":{"x0":0,"y0":10,"x1":8,"y1":10}}]"#), "errors.blocks.effectCellsTooMany");
+    assert_eq!(editor.refused("addBlockEffect", &format!(r#"[{{"kind":"break","length":0,{}}}]"#, cell(0, 10))), "errors.blocks.effectLengthOutOfRange");
+    assert_eq!(editor.refused("addBlockEffect", &format!(r#"[{{"kind":"break","layer":"{FIGURE_LAYER}",{}}}]"#, cell(0, 10))), "errors.blocks.chooseABlockLayer");
+    // A block layer takes only its own effects, and they go on no other target.
+    assert_eq!(editor.refused("addVfxClip", &format!(r#"[{{"kind":"layer","id":"{BLOCK_LAYER}"}},"glow",{{}}]"#)), "errors.blocks.blockLayersTakeOnlyTheirEffects");
+    assert_eq!(editor.refused("addVfxClip", r#"[{"kind":"figure","uid":1},"blockBreak",{}]"#), "errors.blocks.chooseABlockLayer");
+}
+
+#[test]
+fn a_block_effects_clip_is_edited_copied_and_pasted_as_any_clip_and_never_moves_its_key() {
+    let mut editor = Editor::new();
+    editor.tick = 2.0;
+    let answer = editor.ok("addBlockEffect", r#"[{"kind":"break","length":5,"cells":{"x0":1,"y0":10,"x1":1,"y1":10}}]"#);
+    let id = answer.get("result").unwrap().item(0).unwrap();
+    let id = text(&id);
+    let keys = editor.keys();
+    editor.ok("setVfxClip", &format!(r#"[{id},{{"start":4}}]"#));
+    editor.ok("setVfxClipParameters", &format!(r#"[{id},"{}",{{"pieces":4,"drop":0}},{{}}]"#, editor.clips()[0].get("effects").unwrap().item(0).unwrap().get("id").and_then(Value::as_str).unwrap()));
+    assert_eq!(editor.keys(), keys, "the key stays where it was");
+    assert_eq!(editor.effect_sprites(7.0).len(), 4, "the cracks now take three frames, then four pieces and no drop");
+    editor.uuids = 100;
+    editor.ok("duplicateVfxClip", &format!("[{id}]"));
+    assert_eq!(editor.clips().len(), 2);
+    assert_eq!(text(editor.clips()[1].get("target").unwrap()), format!(r#"{{"kind":"layer","id":"{BLOCK_LAYER}"}}"#));
+    // A copy after the key finds the cell empty already and draws nothing.
+    let copy_start = editor.clips()[1].get("start").and_then(Value::as_f64).unwrap();
+    assert!(copy_start > 7.0);
+    assert!(editor.effect_sprites(copy_start + 1.0).is_empty(), "the copy, after the key, finds the cell empty");
 }

@@ -10,6 +10,7 @@
 //! connected group, and the generated effects, every effect resolved
 //! ([`Effect`]) the way the editor hands it to an effect executor.
 
+pub mod blocks;
 pub mod clips;
 pub mod generated;
 pub mod frame;

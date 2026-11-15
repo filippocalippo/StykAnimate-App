@@ -96,6 +96,20 @@ impl Param for u32 {
     }
 }
 
+/// A whole number that may be negative (a cell of a block layer).
+impl Param for i32 {
+    const KIND: ParamKind = ParamKind::Integer;
+    fn value(&self) -> ParamValue {
+        ParamValue::Num(*self as f64)
+    }
+    fn from_value(value: &ParamValue) -> Option<Self> {
+        match value {
+            ParamValue::Num(n) if n.fract() == 0.0 && (i32::MIN as f64..=i32::MAX as f64).contains(n) => Some(*n as i32),
+            _ => None,
+        }
+    }
+}
+
 impl Param for bool {
     const KIND: ParamKind = ParamKind::Toggle;
     fn value(&self) -> ParamValue {
@@ -649,6 +663,25 @@ effects! {
         x: f64 = ("x", 0.5, -1, 2),
         y: f64 = ("y", 0.5, -1, 2),
     }
+    /// Breaking blocks of a block layer (docs/BLOCKS.md "Breaking, placing and drops", [`crate::vfx::blocks`]), on a layer
+    /// target only. `x`, `y`, `width` and `height` name the cells, in the layer's own cell coordinates.
+    BlockBreak = "blockBreak", "Break", "Blocks", generator: true, scene_only: false {
+        x: i32 = ("x", 0, -65536, 65535),
+        y: i32 = ("y", 0, -65536, 65535),
+        width: u32 = ("width", 1, 1, 8),
+        height: u32 = ("height", 1, 1, 8),
+        pieces: u32 = ("pieces", 16, 0, 16),
+        drop: bool = ("drop", 1, 0, 1),
+        collector: u32 = ("collector", 0, 0, 4294967295u32),
+    }
+    /// Placing blocks of a block layer, on a layer target only.
+    BlockPlace = "blockPlace", "Place", "Blocks", generator: true, scene_only: false {
+        x: i32 = ("x", 0, -65536, 65535),
+        y: i32 = ("y", 0, -65536, 65535),
+        width: u32 = ("width", 1, 1, 8),
+        height: u32 = ("height", 1, 1, 8),
+        puff: bool = ("puff", 0, 0, 1),
+    }
 }
 
 /// Parameters added after the editor's recordings (`engine/tests/edit`, `tests/fixtures/owner-references`, the vfx fixtures)
@@ -763,9 +796,15 @@ impl Kind {
     }
 
     /// `effectAvailable`: whether the catalogue offers the type for the scene ([`Kind::on_scene`]) or for objects (any that is
-    /// not a camera effect, nor a vignette).
+    /// not a camera effect, nor a vignette, nor an effect of a block layer, which the block tools make).
     pub fn available(self, scene: bool) -> bool {
-        if scene { self.on_scene() } else { !self.scene_only() && self != Kind::Vignette }
+        if scene { self.on_scene() } else { !self.scene_only() && self != Kind::Vignette && !self.is_block() }
+    }
+
+    /// An effect of a block layer (Break, Place): drawn by [`crate::vfx::blocks`] from the layer's world, never by the
+    /// generated effects' particles. It goes on a layer target only, and a layer target takes nothing else.
+    pub fn is_block(self) -> bool {
+        matches!(self, Kind::BlockBreak | Kind::BlockPlace)
     }
 }
 
@@ -796,7 +835,7 @@ impl Params {
             Params::Bloom(p) => p.intensity == 0.0,
             Params::LightSweep(p) => p.intensity == 0.0,
             Params::Crt(p) => p.amount == 0.0 && p.curvature == 0.0 && p.chromatic == 0.0,
-            Params::Particles(_) | Params::Aura(_) | Params::Beam(_) | Params::Smoke(_) | Params::Explosion(_) => false,
+            Params::Particles(_) | Params::Aura(_) | Params::Beam(_) | Params::Smoke(_) | Params::Explosion(_) | Params::BlockBreak(_) | Params::BlockPlace(_) => false,
         }
     }
 

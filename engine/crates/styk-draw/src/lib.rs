@@ -284,6 +284,11 @@ pub const F_DRAWING: u32 = 1 << 12;
 /// edge is the same vector in both (a face anchored at another corner is turned round with a
 /// reversed rectangle). Nothing is drawn twice along the edge, so translucent faces and
 /// transparent texels show no line either.
+///
+/// A face's `color` multiplies its picture (premultiplied: each channel by the colour's, then
+/// all by its alpha), as a chunk of blocks' colour does: a box part's faces are white, a piece of
+/// a broken block (docs/BLOCKS.md "Breaking, placing and drops") takes its layer's shade and its
+/// block's tint. With [`F_TINT`] it draws its coverage in the colour, as any picture does.
 pub const F_FACE: u32 = 1 << 26;
 
 /// The atlas uv rectangle of a [`F_FACE`] record's face: `row` (its paint row, in texels of the

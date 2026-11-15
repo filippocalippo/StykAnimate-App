@@ -18,13 +18,24 @@ pub enum Target {
     /// One node of an instance. Without a figure type (`*`) it is never drawn;
     /// with another figure's type it is skipped.
     Segment { uid: u32, handle: u32, figure_type: Option<u32> },
+    /// A block layer (`{kind: 'layer', id: 'layer-<n>'}`), by the number of its id: the target of its Break and Place
+    /// effects ([`super::blocks`]), and of nothing else.
+    Layer { layer: u32 },
 }
 
 impl Target {
     pub fn uid(&self) -> Option<u32> {
         match self {
-            Target::Scene => None,
+            Target::Scene | Target::Layer { .. } => None,
             Target::Figure { uid } | Target::Segment { uid, .. } => Some(*uid),
+        }
+    }
+
+    /// The id of a layer target's layer (`layer-<n>`).
+    pub fn layer_id(&self) -> Option<String> {
+        match self {
+            Target::Layer { layer } => Some(format!("layer-{layer}")),
+            _ => None,
         }
     }
 }
@@ -110,8 +121,15 @@ impl Clip {
         self.effects.iter().any(|effect| !effect.kind().is_generator())
     }
 
+    /// Whether the clip holds effects the generated effects' particles draw (an effect of a block layer is drawn by
+    /// [`super::blocks`] instead).
     pub fn has_generators(&self) -> bool {
-        self.effects.iter().any(|effect| effect.kind().is_generator())
+        self.effects.iter().any(|effect| effect.kind().is_generator() && !effect.kind().is_block())
+    }
+
+    /// Whether the clip holds an effect of a block layer (Break, Place).
+    pub fn has_block_effects(&self) -> bool {
+        self.effects.iter().any(|effect| effect.kind().is_block())
     }
 
     /// `sampleVfxClip`: the effects with their keys sampled at `tick`. With
@@ -211,19 +229,28 @@ pub struct Clips {
     pub scene: Vec<u32>,
     /// Figure and node clips by target uid, by position in `clips`.
     pub by_uid: HashMap<u32, Vec<u32>>,
+    /// Clips of block layers (layer targets), by position in `clips`.
+    pub layers: Vec<u32>,
 }
 
 impl Clips {
     pub fn new(clips: Vec<Arc<Clip>>) -> Clips {
         let mut scene = Vec::new();
+        let mut layers = Vec::new();
         let mut by_uid: HashMap<u32, Vec<u32>> = HashMap::new();
         for (i, clip) in clips.iter().enumerate() {
-            match clip.target.uid() {
-                None => scene.push(i as u32),
-                Some(uid) => by_uid.entry(uid).or_default().push(i as u32),
+            match clip.target {
+                Target::Scene => scene.push(i as u32),
+                Target::Layer { .. } => layers.push(i as u32),
+                Target::Figure { uid } | Target::Segment { uid, .. } => by_uid.entry(uid).or_default().push(i as u32),
             }
         }
-        Clips { clips, scene, by_uid }
+        Clips { clips, scene, by_uid, layers }
+    }
+
+    /// The clips of the block layer numbered `layer` (`layer-<n>`), in saved order.
+    pub fn of_layer(&self, layer: u32) -> impl Iterator<Item = &Arc<Clip>> {
+        self.layers.iter().map(|&i| &self.clips[i as usize]).filter(move |clip| clip.target == Target::Layer { layer })
     }
 
     /// The clips for `uid`, in saved order.

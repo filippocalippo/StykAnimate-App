@@ -750,7 +750,7 @@ impl Recorder<'_> {
                 self.simple(op::CRT, base, strength, Numbers { p: [p.amount, p.spacing * scale, p.curvature, p.chromatic * scale], q: [phase, 0.0, 0.0, 0.0], ..Default::default() })
             }
             // Generated effects draw artwork of their own; they never reach a filter stack.
-            P::Particles(_) | P::Aura(_) | P::Beam(_) | P::Smoke(_) | P::Explosion(_) => base,
+            P::Particles(_) | P::Aura(_) | P::Beam(_) | P::Smoke(_) | P::Explosion(_) | P::BlockBreak(_) | P::BlockPlace(_) => base,
         };
     }
 
