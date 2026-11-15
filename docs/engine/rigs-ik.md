@@ -24,7 +24,8 @@ preserves an already-open drag, document, counters and history.
 | `parse.rs` | `_stykIK` → `Table` (lenient) |
 | `solve.rs` | `solve_points`: analytic two-bone solve, FABRIK for longer chains; `bend_reference` |
 | `layout.rs` | chains, follower branches, attachment offsets on a `Skeleton` |
-| `object.rs` | `solve_object`: every pinned controller of one `Skeleton` and `Pose` → `Solution` |
+| `object.rs` | `solve_object`: every pinned controller of one `Skeleton` and `Pose` → `Solution`; `box_limb` |
+| `boxes.rs` | parts of box figures in a solve (`Boxes`, `Pose::boxes`): placed as the geometry draws them, a chain moved along its parts' links, a part's default chain (`limb`), what a held figure inherits ([boxes.md](boxes.md#inverse-kinematics)) |
 | `rig.rs` | `RigContext` (evaluate, refine, spatial solve, orientation), `authored_rig_target` |
 | `spatial.rs` | 3D target space, quaternion helpers |
 | `joined.rs` | assemblies of joined figures → one temporary skeleton → per-slot solutions |

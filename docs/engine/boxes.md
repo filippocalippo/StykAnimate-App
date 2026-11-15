@@ -5,7 +5,7 @@ turned views ([BLOCKS.md](../BLOCKS.md) is the contract of the whole feature). T
 exact meaning of what a document stores, the typed views `styk_eval::boxes` reads it into, what is refused and the
 limits, how a pose of one is evaluated and drawn, how figures joined to one are placed and ordered, items, and the
 commands that make and change one. Built: reading, validating and keeping the records, evaluation, drawing, joins,
-items as box models, what the interface reads of it, a tool that draws a model at every view, the [commands](#commands),
+items as box models, [inverse kinematics](#inverse-kinematics) on its parts, what the interface reads of it, a tool that draws a model at every view, the [commands](#commands),
 the Pivot export's refusal, and the interface ([BLOCKS.md](../BLOCKS.md#box-figures)).
 
 ## Contract
@@ -411,6 +411,45 @@ turned or rolled between two keys: a sword raised in a hand that faces right at 
 from one key's swing to the other's. Only a figure that inherits and is joined does this, at the cost of locating its hand
 at each key the interval reads.
 
+## Inverse kinematics
+
+A controller on a part works as on a stick figure ([inverse-kinematics.md](../inverse-kinematics.md),
+[rigs-ik.md](rigs-ik.md)): switched on, it pins the part's handle where it is drawn and nothing moves; pinned, the solve
+derives the part's stored angle (and its chain's) so that the handle reaches for the pin; dragged, a pinned handle moves its
+pin, an unpinned one is solved to the pointer and baked. What differs is where the solver finds the limb, which is where the
+geometry draws it, not where stored lengths would put it:
+
+- **A part is placed as it is drawn.** The solver places a part with `boxes::place`, the function the geometry draws it with: it
+  starts where its pivot falls under the part it hangs from (or under its figure's root, at the joint the figure hangs from),
+  moved by its offset, and its joint is its handle, `Rest::handle` along its stored angle. Its segment's stored length is not
+  read. What a pose fixes of each part for a solve (its orientation, rest direction and offset, none of which an angle changes)
+  is `ik::boxes::Boxes`, made once per solve (`Boxes::of` for one figure; a joined assembly adds each box figure of it at its
+  place in the temporary skeleton, its root at the joint it is joined to, an inheriting figure under the orientation its hand
+  gives it: `ik::boxes::held`, as `boxes::locate` finds it).
+- **A chain moves along the links its parts have** (`Boxes::links`). A part's link to a part hanging from it is that part's pivot
+  as its picture places it, a rigid arm that turns with the part's angle; its link to anything else, and the last part's, is its
+  handle. What no angle of the chain turns (a later part's offset, where a figure held at a joint starts) is taken off the
+  target, so the solver's points are the links added up from where the first part starts. After the solve each part's angle
+  turns as far as its link did. A part does not stretch: a chain holding one is solved without it.
+- **One rigid part points straight at its pin**: its handle is on the pin while the pin is as far from its start as the handle
+  is long, and past that (or nearer) the part points at it, the closest a rigid part comes. A planted foot of a figure moved
+  along therefore swings about its hip and lifts a little as the hip passes it, never flips or jumps (`ik::solve_points` with a
+  chain of one is a direction). A chain of several parts (a thigh and a shin, a tail) is solved as any chain, its bend side
+  chosen or continued (Both).
+- **The default chain of a part is its limb** (`ik::boxes::limb`): the part and each part above it that carries nothing else, so
+  a leg or an arm drives itself and never swings the body it hangs from, a hand at the end of an arm takes the arm, and a thigh
+  and a shin, or a tail, go together. A longer chain is chosen in the inspector as for any figure (`maxLength`).
+- **What cannot apply is not offered.** `getIKSettings` answers `canStretch: false` for a chain holding a part, and `canBend`
+  false while the chain is one part; the inspector's IK section leaves those controls out (`src/ik-view.mjs`). `setNodeIK`
+  refuses them: `allowStretch: true` with `errors.boxFigures.aPartCannotStretch`, a side for a chain of one part with
+  `errors.boxFigures.aSinglePartHasNoBend`. A stretch a document already stores is ignored on a box chain.
+- **Captures read the same limb.** Switching IK on, pinning, a chain changed and a motion path read a chain holding parts as the
+  solver moves it (`ik::box_limb`, `Assembly::box_limb`) for its bend reference, so the solve continues from the limb it sees.
+
+A skeleton without box figures carries no `Boxes` and is solved with exactly the arithmetic it had (the recorded IK fixtures
+and parity hold it). Not done: a box figure with rig relationships is solved through its rig, which places its parts as stick
+segments.
+
 ## Items
 
 An item is a box figure made from a flat picture (`src/game-art/item-shapes.mjs`, `itemShape(picture, {kind, grip,
@@ -613,9 +652,15 @@ and taken away by Reset pose, swings kept through a change of view on
 a figure whose bones lie along its facing and of an item held through its holder's change of view, every whole-figure
 rotation rolling it, mirrored, scaled, the flip sideways and upside down and with a roll, reset pose, a held item through
 its holder's rotation and flip and a new shape, a new skin and shape, the read, the refusals, the figure file, the clipboard
-between two documents, the tween gesture and the Pivot export); `tests/box-figures.test.mjs` (the same on an editor the engine
-owns, in verify mode, the picture handed over as bytes, a project saved and opened again, Build opened on one); `cargo test -p
-styk-eval --test suite -- boxes:: box_geometry:: box_joins::` (`tests/boxes.rs` reading; `tests/box_geometry.rs` evaluation, a
+between two documents, the tween gesture and the Pivot export; IK on a part switched on and off with nothing moving, its default
+chain and the settings it refuses, pinned feet through a move, a roll, a turn, a tilt and a body swung, a pinned foot dragged and
+an unpinned one swung as without IK); `tests/box-figures.test.mjs` (the same on an editor the engine
+owns, in verify mode, the picture handed over as bytes, a project saved and opened again, Build opened on one, IK on a leg and
+the IK section it shows); `cargo test -p
+styk-eval --test suite -- boxes:: box_geometry:: box_joins:: box_ik::` (`tests/box_ik.rs` inverse kinematics: a foot pinned
+where it is drawn at every view, mirrored and rolled, staying on its pin while the figure moves, rolls and leans, with an
+offset, through a walk with planted feet tick by tick, across keys and views, a thigh and a shin and a tail of two parts, and a
+figure holding an item; `tests/boxes.rs` reading; `tests/box_geometry.rs` evaluation, a
 part carrying what hangs from it, the swing a tween interpolates, a rolled figure the upright picture turned at several
 facings and rolls (mirrored too), a rolled figure picked where it is drawn, a part's offset moving its picture by exactly that
 much at every facing, rolled, mirrored and scaled, an offset tweened while a turn holds, bounds, picking and handles following

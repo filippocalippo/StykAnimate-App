@@ -110,7 +110,10 @@ mirrored (lying on its back, flipped, it still lies on its back), each part taki
 and what a hand holds going to the other hand with it, so a raised sword is still raised; flipped upside down it is that
 turned a half turn more. Reset pose also takes the offsets away. A held item keeps its swing
 under what its hand gives it through all of these. `replaceBoxPicture` gives every instance a new skin and
-`replaceBoxModel` a new shape (classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface
+`replaceBoxModel` a new shape (classic to slim arms), keeping poses part by part. Inverse kinematics works on a box figure as on a stick figure: IK on a foot or a hand pins it where it is
+drawn, and the leg swings about its hip to keep the foot on its pin while the figure moves, rolls, leans or turns, for as
+far as a rigid leg reaches; a leg or an arm drives itself alone by default, and stretch and a bend side for a single part
+are not offered ([engine/boxes.md](engine/boxes.md#inverse-kinematics)). `getBoxPose` is what the interface
 reads of a pose, its roll, each part's offset and where each part's base and handle are on the stage included. Every other
 command works on a box figure as on any figure, except those that would change its joints (Build, Set Origin,
 Disconnect, copying a branch of it) and Combine, which refuse it with a message.
