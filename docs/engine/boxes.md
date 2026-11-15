@@ -453,7 +453,10 @@ sixteen views for the player, a zombie and a skeleton holding a sword and a pick
 - **Handles**: a part's joint and its start, as for any segment (the segment row's `START`), so a box figure is posed by
   its handles today. The start is the part's **base**, where its pivot is drawn with its offset and everything above it: the
   point a person drags to move the part as a whole (`moveBoxPart`), while its joint (its end) is still dragged to swing it,
-  about that base. `getBoxPose` gives both for each part (`base`, `end`) with the segment they belong to.
+  about that base. `getBoxPose` gives both for each part (`base`, `end`) with the segment they belong to. The interface
+  shows no base for the trunk (a part with no parent whose pivot is the model's origin, `_stykBox.pivot` all 0: its base is
+  the figure's origin in every view) and draws a base that would cover another handle a little along its bone
+  ([BLOCKS.md](../BLOCKS.md), "Moving a part").
 - **Bounds** (`drawlist::app_bounds`, `vfx::layers::item_extent`, a follow camera's extent): a part covers its cubes'
   corners, not its picture laid along its segment.
 - **Picking**: the artwork pick draws the figure's faces, so a click on a face selects the figure, and answers the part

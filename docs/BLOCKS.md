@@ -150,21 +150,29 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   selected flips the whole character, the part staying selected: a part's own angle flipped alone is not what a person
   flipping a character means.
 - *Moving a part* (src/blocks/part-handles.mjs, the one module that knows the engine's part offsets). The selected part
-  shows a second handle where it hangs (an arm's shoulder, a leg's hip, the head's neck, the body's waist), in the orange
-  of a figure's origin beside the red end that swings it; only the selected part shows it, drawn over the others, so a
-  small character stays calm and a base on another joint (the head's on the body's end) is the one a press takes.
-  Dragging it moves the part and everything that hangs from it under the pointer (`moveBoxPart`, one history step), with
-  the cursor and the message slot saying what it does; a double-click on it, **Put back in place** in the stage menu and
-  **Put back** in Properties put it back where it hangs, and **Reset part** (the menu, the quick row, Pose's title, a
-  shortcut a person can give it) puts all of its pose back at rest. An engine without part offsets shows none of these.
+  shows a second handle where it hangs (an arm's shoulder, a leg's hip, the head's neck), in the orange of a figure's
+  origin beside the red end that swings it; only the selected part shows it, drawn over the others, so a small character
+  stays calm. The trunk (the part that hangs from the root with its pivot at the model's origin: the body) has none, and
+  no Position or Put back in place: moving it is moving the figure, which its origin does. This is read from the model,
+  not a name: legs that hang from the root beside the trunk keep theirs. A base that would touch another handle of its
+  figure (the head's on the body's end) is drawn and found one handle-width along the part's own bone instead (never
+  past half the way to the part's end handle), so each of them is grabbed where it is drawn; it is placed again when a
+  zoom resizes the handles, and stays where the press found it, under the pointer, until the release. Dragging it moves
+  the part and everything that hangs from it under the pointer (`moveBoxPart`, one history step, Esc puts it back), each
+  move costing what a joint's drag costs: the edit and a redraw, Properties following on the release. Before the press
+  the cursor and the message slot say what it does ("Head · drag to move it as a whole · double-click puts it back"),
+  and the message stays through the drag (with the depth key held they give way to turning); a click without a move
+  changes nothing. A double-click on it, **Put back in place** in the stage menu and **Put back** in Properties put it
+  back where it hangs, and **Reset part** (the menu, the quick row, Pose's title, a shortcut a person can give it) puts
+  all of its pose back at rest, the trunk's too. An engine without part offsets shows none of these.
 - *Properties.* A box figure leads with **Facing**, a selected part (its body too) with **Pose**: a dial (one canvas painted in place, a
   `role=slider` and one tab stop whose value a screen reader says, "Turned right, 45°") with a notch per view, seen from
   above with the viewer at the bottom, and the figure or the part in its current view drawn in its middle by the engine's
   preview worker; a press on a notch or a drag around it turns it (a drag is one history step), the arrow keys step it,
   Home goes to the front; beside it the view's words and a step either way; **Tilt** for a part in the Order stepper's
   grammar ("Tilt ↓ 0 ↑", its label dragged sideways a view every 24 px) beside its **Angle** (the joint's own field);
-  its **Position**, X and Y in scene pixels at the figure's scale from where it hangs, typed or dragged by the label, with
-  **Put back**; the views a turn has (45° │ 22.5°). A part has no Joint section, and its Style holds only its opacity (a
+  its **Position** (not the trunk's), X and Y in scene pixels at the figure's scale from where it hangs, typed or dragged
+  by the label, with **Put back**; the views a turn has (45° │ 22.5°). A part has no Joint section, and its Style holds only its opacity (a
   box part is drawn by its depth and shaped by its model). Its quick row is Flip (the character) and Reset; a box
   figure's says On top and Behind for its draw order, never Front and Back beside a Facing dial. Transform's **Angle** of a box figure is its roll (`figureAngleDegrees`,
   src/blocks/box-turn.mjs: 90 lies it down clockwise), written through Rotate figure, so the body's own swing does not show in it. A mob's **Looks** are the choices the service lists for it (switches,

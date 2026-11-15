@@ -107,15 +107,25 @@ export function selectedBase(editor, geometry, {tool = 'select', builder = false
  * would touch another of `own` (its figure's handles), the head's base on the body's end; then one handle-width along the part's
  * own bone, toward its end handle, so both are grabbed where they are drawn. Never past half the way to its own end handle, so a
  * part seen small keeps its base between where it hangs and its end. Radii are scene units at the view's scale (the handles' own).
+ * `along` (scene units) places it that far along the bone instead: the base being dragged stays where the press found it.
  */
-function basePoint(start, end, own) {
-  const touches = own.some(handle => handle.point && Math.hypot(handle.point.x - start.x, handle.point.y - start.y) < end.radius + handle.radius);
-  if (!touches) return start;
+function basePoint(start, end, own, along = null) {
   const dx = end.point.x - start.x, dy = end.point.y - start.y, length = Math.hypot(dx, dy);
-  if (!(length > 0)) return start;
-  const along = Math.min(2 * end.radius, length / 2) / length;
-  return {x: start.x + dx * along, y: start.y + dy * along};
+  if (along === null) {
+    const touches = own.some(handle => handle.point && Math.hypot(handle.point.x - start.x, handle.point.y - start.y) < end.radius + handle.radius);
+    if (!touches) return start;
+    along = Math.min(2 * end.radius, length / 2);
+  }
+  if (!(length > 0) || !(along > 0)) return start;
+  return {x: start.x + dx * along / length, y: start.y + dy * along / length};
 }
+
+/**
+ * The base being dragged, `{uid, joint, along}`: how far along its bone from where its part hangs it was drawn at the press (scene
+ * units). It is drawn there until the release, under the pointer, whatever the part comes to touch or leaves on the way: a base
+ * that moved off the body's end would otherwise jump a handle-width from under the pointer. One drag at a time.
+ */
+let held = null;
 
 /**
  * Adds the selected part's base handle to `handles` (`getPivotHandles`'s, with its groups), in a group of its own after the others:
@@ -129,7 +139,8 @@ export function appendBaseHandle(handles, geometry, {editor, tool, builder}) {
   const own = handles.groups?.findLast(group => group.uid === base.uid)?.handles ?? handles.filter(handle => handle.uid === base.uid);
   const end = own.findLast(handle => handle.joint === base.joint && handle.kind === 'segment');
   if (!end) return handles;
-  const handle = {...end, kind: 'base', point: basePoint(base.point, end, own), action: 'move-part', color: PIVOT_HANDLE_COLORS.origin,
+  const along = held?.uid === base.uid && held.joint === base.joint ? held.along : null;
+  const handle = {...end, kind: 'base', point: basePoint(base.point, end, own, along), action: 'move-part', color: PIVOT_HANDLE_COLORS.origin,
     selected: true, joined: false, static: false, ik: false, connector: false};
   handles.groups?.push({uid: base.uid, offset: handles.length, handles: [handle]});
   handles.push(handle);
@@ -173,6 +184,8 @@ export function installPartHandles(app) {
     if (!editor.beginDrag('Move part')) return;
     overlay.setPointerCapture(event.pointerId);
     gesture = {pointer: event.pointerId, ...partOf(hit), last: app.worldPoint(event), moved: false};
+    const start = hit.g?.segments?.[hit.joint]?.start;
+    held = start ? {uid: hit.uid, joint: hit.joint, along: Math.hypot(hit.point.x - start.x, hit.point.y - start.y)} : null;
     say();
   }
 
@@ -194,7 +207,7 @@ export function installPartHandles(app) {
   function finish(commit) {
     const ended = gesture;
     if (!ended) return;
-    gesture = null;
+    gesture = null; held = null;
     if (overlay.hasPointerCapture?.(ended.pointer)) overlay.releasePointerCapture(ended.pointer);
     if (editor.dragging) commit && ended.moved ? editor.commitDrag() : editor.cancelDrag();
     app.queueUI(); app.requestRender(); say();
@@ -255,7 +268,7 @@ export function installPartHandles(app) {
   overlay.addEventListener('pointermove', guard(event => {
     if (gesture || event.buttons) return;
     const hit = baseAt(event), next = hit ? partOf(hit) : null;
-    if (next) overlay.style.cursor = 'move';
+    if (next && !app.depthHeld()) overlay.style.cursor = 'move';
     if ((next?.segment ?? null) !== (hover?.segment ?? null) || next?.uid !== hover?.uid) { hover = next; say(); }
   }));
   overlay.addEventListener('pointerleave', () => { if (hover) { hover = null; say(); } });
@@ -269,9 +282,11 @@ export function installPartHandles(app) {
         const name = editor.figure?.segments?.[editor.selectedJoint]?.name;
         return name ? {key: 'box-part-behind', icon: 'layers', title: name, message: `· ${interfaceText('blocksCharacters.part.clickBehind')}`} : null;
       }
-      if (!part) return null;
-      const key = gesture ? 'blocksCharacters.part.moving' : 'blocksCharacters.part.baseHint';
-      return {key: 'box-part-move', icon: 'move', title: part.name, message: `· ${interfaceText(key)}`};
+      // With the depth key held a press turns what is under it, whatever handle is there: turning says what it does.
+      if (!part || (!gesture && app.depthHeld())) return null;
+      // The same words from the hover through the drag and after it: the slot does not change under a press or a release (a change of
+      // its words lays the page out again, which cost a press and a release about 5 ms each), and Esc ends the drag as it ends any.
+      return {key: 'box-part-move', icon: 'move', title: part.name, message: `· ${interfaceText('blocksCharacters.part.baseHint')}`};
     },
     /** The stage menu's rows for the selected part: put it back in place (a part that moves by its base), or reset all of its pose. */
     menuRows() {
