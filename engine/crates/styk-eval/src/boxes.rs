@@ -1416,7 +1416,7 @@ impl OrderLists {
     /// The groups of solids given (`groups`, in the order of the guess: the farther first) drawn back to front, into `order` as
     /// positions in that list: each group after every group whose boxes are behind its own where their pictures overlap (summed over
     /// its boxes, the larger overlap winning where they disagree), and otherwise in the guess's order, which also breaks a circle.
-    fn solve(&mut self, exact: bool) -> Ordered {
+    fn solve(&mut self, exact: bool, set: &[(u16, u16)]) -> Ordered {
         let count = self.groups.len();
         let words = count.div_ceil(64);
         self.after.clear();
@@ -1425,6 +1425,13 @@ impl OrderLists {
         let mut tests = 0;
         for i in 0..count {
             for j in i + 1..count {
+                // A pair whose order is set is not judged.
+                if let Some(&(behind, front)) = set.iter().find(|&&(a, b)| (a as usize, b as usize) == (i, j) || (a as usize, b as usize) == (j, i)) {
+                    let (behind, front) = (behind as usize, front as usize);
+                    self.after[behind * words + front / 64] |= 1 << (front % 64);
+                    found.ordered += 1;
+                    continue;
+                }
                 let ((a0, a1, ab), (b0, b1, bb)) = (self.groups[i], self.groups[j]);
                 if !bounds_meet(ab, bb) {
                     continue;
@@ -1548,12 +1555,18 @@ impl OrderLists {
 /// order they are drawn. A part is drawn after every part whose boxes are behind its own where their pictures overlap (in the scene:
 /// each part's swing, offset and roll place it), and parts whose pictures do not overlap keep the guess's order.
 pub fn order_parts<'p>(parts: impl Iterator<Item = (&'p Part, &'p PartGeometry)>, out: &mut Vec<u16>) -> Ordered {
+    order_parts_setting(parts, &[], out)
+}
+
+/// [`order_parts`] with the order of some pairs set rather than judged: `set` holds pairs of positions in `parts`, the one drawn
+/// behind first (a limb that inverse kinematics slid up into the part it hangs from is drawn behind that part: [`crate::ik::boxes`]).
+pub fn order_parts_setting<'p>(parts: impl Iterator<Item = (&'p Part, &'p PartGeometry)>, set: &[(u16, u16)], out: &mut Vec<u16>) -> Ordered {
     with_order_lists(|lists| {
         lists.clear();
         for (part, placed) in parts {
             lists.group(part.cubes.iter().filter(|cube| cube.layer == 0).map(|cube| Solid::of(&placed.picture, placed.depth, cube)));
         }
-        let found = lists.solve(false);
+        let found = lists.solve(false, set);
         out.clear();
         out.extend_from_slice(&lists.order);
         found
@@ -1569,7 +1582,7 @@ pub fn order_solids(solids: &[Solid], out: &mut Vec<u16>) -> Ordered {
         for &solid in solids {
             lists.group(std::iter::once(solid));
         }
-        let found = lists.solve(true);
+        let found = lists.solve(true, &[]);
         out.clear();
         out.extend_from_slice(&lists.order);
         found
@@ -1609,7 +1622,7 @@ pub fn face_order(part: &Part, orient: &Matrix) -> Arc<[u16]> {
             let face = lists.faces[at];
             lists.group(std::iter::once(face));
         }
-        lists.solve(true);
+        lists.solve(true, &[]);
         lists.order.iter().map(|&at| lists.guess[guess[at as usize]].1).collect()
     });
     part.orders.keep(orient, &order);
