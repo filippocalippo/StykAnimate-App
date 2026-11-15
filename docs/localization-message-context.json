@@ -3274,13 +3274,13 @@
   },
   "blocksCharacters.addAsPicture": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:123"
+      "src/blocks/skin-dialog.mjs:128"
     ],
     "context": "...(offerPicture ? [{label: interfaceText('blocksCharacters.addAsPicture'), labelKey: 'blocksCharacters.addAsPicture', value: 'picture', variant: 'outline', id:"
   },
   "blocksCharacters.addCharacter": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:124"
+      "src/blocks/skin-dialog.mjs:129"
     ],
     "context": "{label: interfaceText('blocksCharacters.addCharacter'), labelKey: 'blocksCharacters.addCharacter', value: 'character', variant: 'primary', id: 'blocks-skin-add'"
   },
@@ -3293,8 +3293,8 @@
   "blocksCharacters.arms": {
     "locations": [
       "src/blocks/box-sections.mjs:203",
-      "src/blocks/skin-dialog.mjs:108",
-      "src/blocks/skin-dialog.mjs:117"
+      "src/blocks/skin-dialog.mjs:113",
+      "src/blocks/skin-dialog.mjs:122"
     ],
     "context": "{kind: 'segmented', mode: 'pressed', label: interfaceText('blocksCharacters.arms'), labelKey: 'blocksCharacters.arms', value: slim ? 'slim' : 'classic', options"
   },
@@ -3331,14 +3331,14 @@
   },
   "blocksCharacters.chooseSkinFile": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:103"
+      "src/blocks/skin-dialog.mjs:108"
     ],
     "context": "const choose = button('blocksCharacters.chooseSkinFile', 'data-skin-choose');"
   },
   "blocksCharacters.classic": {
     "locations": [
       "src/blocks/box-sections.mjs:204",
-      "src/blocks/skin-dialog.mjs:112"
+      "src/blocks/skin-dialog.mjs:117"
     ],
     "context": "value: arms, label: interfaceText(arms === 'slim' ? 'blocksCharacters.slim' : 'blocksCharacters.classic'), labelKey: arms === 'slim' ? 'blocksCharacters.slim' :"
   },
@@ -3433,7 +3433,7 @@
   },
   "blocksCharacters.lookUp": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:98"
+      "src/blocks/skin-dialog.mjs:103"
     ],
     "context": "lookUp = button('blocksCharacters.lookUp', 'data-skin-look-up');"
   },
@@ -3445,13 +3445,13 @@
   },
   "blocksCharacters.nameIsSent": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:101"
+      "src/blocks/skin-dialog.mjs:106"
     ],
     "context": "appendLocalized(side, row, element('p', 'blocks-fineprint', 'blocksCharacters.nameIsSent'));"
   },
   "blocksCharacters.orDropASkin": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:104"
+      "src/blocks/skin-dialog.mjs:109"
     ],
     "context": "appendLocalized(side, status, choose, element('p', 'blocks-fineprint', 'blocksCharacters.orDropASkin'));"
   },
@@ -3547,27 +3547,27 @@
   },
   "blocksCharacters.plainSkin": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:147"
+      "src/blocks/skin-dialog.mjs:158"
     ],
     "context": "if (!byName) localizedText(status, skin ? 'blocksCharacters.skinFile' : 'blocksCharacters.plainSkin', {name});"
   },
   "blocksCharacters.player": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:82",
-      "src/blocks/skin-dialog.mjs:180"
+      "src/blocks/skin-dialog.mjs:83",
+      "src/blocks/skin-dialog.mjs:191"
     ],
     "context": "let skin = null, name = interfaceText('blocksCharacters.player'), arms = null, made = null, index = 0, sequence = 0;"
   },
   "blocksCharacters.playerNameLabel": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:93",
-      "src/blocks/skin-dialog.mjs:96"
+      "src/blocks/skin-dialog.mjs:97",
+      "src/blocks/skin-dialog.mjs:100"
     ],
     "context": "const label = element('span', 'ui-field-label', 'blocksCharacters.playerNameLabel');"
   },
   "blocksCharacters.playerNameTitle": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:128"
+      "src/blocks/skin-dialog.mjs:133"
     ],
     "context": "title: interfaceText(byName ? 'blocksCharacters.playerNameTitle' : 'blocksCharacters.yourSkinTitle'), titleKey: byName ? 'blocksCharacters.playerNameTitle' : 'b"
   },
@@ -3585,7 +3585,7 @@
   },
   "blocksCharacters.previewTurn": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:86"
+      "src/blocks/skin-dialog.mjs:87"
     ],
     "context": "preview.innerHTML = dialMarkup({id: 'blocks-skin-dial', name: interfaceText('blocksCharacters.previewTurn'), nameKey: 'blocksCharacters.previewTurn', index: 0, "
   },
@@ -3603,14 +3603,14 @@
   },
   "blocksCharacters.skinFile": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:147"
+      "src/blocks/skin-dialog.mjs:158"
     ],
     "context": "if (!byName) localizedText(status, skin ? 'blocksCharacters.skinFile' : 'blocksCharacters.plainSkin', {name});"
   },
   "blocksCharacters.slim": {
     "locations": [
       "src/blocks/box-sections.mjs:204",
-      "src/blocks/skin-dialog.mjs:112"
+      "src/blocks/skin-dialog.mjs:117"
     ],
     "context": "value: arms, label: interfaceText(arms === 'slim' ? 'blocksCharacters.slim' : 'blocksCharacters.classic'), labelKey: arms === 'slim' ? 'blocksCharacters.slim' :"
   },
@@ -3766,7 +3766,7 @@
   },
   "blocksCharacters.yourSkinTitle": {
     "locations": [
-      "src/blocks/skin-dialog.mjs:128"
+      "src/blocks/skin-dialog.mjs:133"
     ],
     "context": "title: interfaceText(byName ? 'blocksCharacters.playerNameTitle' : 'blocksCharacters.yourSkinTitle'), titleKey: byName ? 'blocksCharacters.playerNameTitle' : 'b"
   },
@@ -8738,7 +8738,7 @@
       "src/blocks/blocks-settings.mjs:100",
       "src/blocks/build-dialog.mjs:125",
       "src/blocks/game-art-dialog.mjs:94",
-      "src/blocks/skin-dialog.mjs:122",
+      "src/blocks/skin-dialog.mjs:127",
       "src/builder-surface-ui.mjs:23",
       "src/color-picker.mjs:155",
       "src/color-picker.mjs:157",
@@ -9434,10 +9434,16 @@
   },
   "desktop.gameArtSources.errors.gitHubAsksToWait": {
     "locations": [
-      "desktop/game-art-sources.cjs:635",
+      "desktop/game-art-sources.cjs:672",
       "src/game-art/web-shapes.mjs:131"
     ],
     "context": "const asksToWait = error => error?.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait';"
+  },
+  "desktop.gameArtSources.errors.tooManyPlayerLookups": {
+    "locations": [
+      "desktop/game-art-sources.cjs:625"
+    ],
+    "context": "const limited = error => error.messageKey === 'desktop.gameArtSources.errors.tooManyPlayerLookups';"
   },
   "desktop.libraryStore.errors.aFolderCannotBeMovedIntoItself": {
     "locations": [

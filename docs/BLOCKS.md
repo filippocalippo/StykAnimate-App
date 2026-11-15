@@ -179,7 +179,10 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   file or drop one (until then it shows the app's own plain skin, which Add character adds), the arms preselected from the
   file, a preview the engine draws that turns with the same dial Properties has, and **Add character**; the figure is named
   after the file. **Player name…** (where the build can look one up) asks for the name and says that the typed name is sent
-  to the game's service. A PNG of a skin's size dropped on the stage opens the same dialog, with **Add as picture** for an
+  to the game's service: **Look up** shows the player, and **Add character** (or Enter) with a name not looked up yet looks
+  it up and adds the player once found, named as the profile writes the name in whatever case it was typed; a failure (no
+  such player, no connection, a rate limit, a service that changed) says what happened in the dialog, which stays open with
+  the name typed ([GAME-ART.md](GAME-ART.md#a-skin-by-player-name)). A PNG of a skin's size dropped on the stage opens the same dialog, with **Add as picture** for an
   ordinary image; any other picture is imported as before. The Add menu's **Blocks…** opens the Library on Blocks with its
   search focused.
 - *Selecting a part.* A click on a part's faces selects that part (the artwork pick answers the part under the point,

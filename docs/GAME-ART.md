@@ -564,13 +564,27 @@ archive 77.7 s (63 s downloading 170 MB, 13 s unpacking it); file by file 11.3, 
 
 ### A skin by player name
 
-Desktop only. The typed name, and nothing else, goes to `api.mojang.com/users/profiles/minecraft/<name>`; the
-answer's profile id to `sessionserver.mojang.com/session/minecraft/profile/<id>`; the skin address that profile
-gives must be on `textures.minecraft.net` and is asked over HTTPS. The answer is the PNG (64×64, or the older
-64×32) and whether the profile says slim arms. A name is 1 to 16 letters, digits or underscores. Lookups run one
-at a time and at most one a second; a name looked up in the last ten minutes is answered again without asking (16
-names at most); a "too many requests" answer stops lookups for as long as the service asks (a minute when it does
-not say).
+Desktop only. The typed name, and nothing else, goes to `api.minecraftservices.com/minecraft/profile/lookup/name/<name>`,
+the address the game's documentation names now; when that answers anything but a profile, "no such player" or "too many
+requests" (a 403, a server error, an answer of another shape, no connection), the older
+`api.mojang.com/users/profiles/minecraft/<name>` is asked once (it is documented to answer a stray 403 now and then).
+The answer's profile id goes to `sessionserver.mojang.com/session/minecraft/profile/<id>`; the skin address that
+profile gives must be on `textures.minecraft.net` and is asked over HTTPS. The answer is the PNG (64×64, or the
+older 64×32), the player's name in the profile's own letter case, and whether the profile says slim arms. A name is
+1 to 16 letters, digits or underscores. Lookups run one at a time and at most one a second; a name looked up in the
+last ten minutes is answered again without asking (16 names at most); a "too many requests" answer stops lookups for
+as long as the service asks (a minute when it does not say).
+
+Checked against the real services on 2026-11-15: both profile addresses answer `{id, name}`, and an unknown name with
+404 and `{path, errorMessage}` (the older address once answered 204, which is still read as "no such player").
+
+Each failure is said in plain words (`playerFailure`): an unknown name "No player has this name."; a player without a
+skin of their own "This player uses a default skin."; no connection "Could not reach <host>. Check your connection
+and try again."; a rate limit "Too many player lookups. Wait a minute and try again."; a server error "<host> did not
+answer as expected. Try again later."; and any answer this version cannot read (another status, a redirect, a profile
+or session of another shape) "The game's player service answered in a way this version does not understand. An
+update of StykAnimate may fix it." The page shows the sentence alone, without what Electron puts before an error of
+the main process (`failureMessage`, `src/blocks/connection.mjs`).
 
 ### The store
 
@@ -622,7 +636,14 @@ one shapes archive (192 MiB) exist at a time.
   only a loopback address is accepted): a verified download, a wrong hash, a redirect to another host, a stall,
   continuing a broken download, cancelling, the mob shapes read from a made-up release tree (progress while assembled,
   a changed file, `have`, a cancel, and the archive read instead when the API asks to wait, before or partway), the
-  installed game (made by the test), a chosen pack, and skin lookups.
+  installed game (made by the test), a chosen pack, and skin lookups with each of their failures (an unknown name in
+  both answers the services give, a stray 403 answered by the older address, a server error, answers of another shape,
+  a rate limit, no network), against replies of the services' recorded shapes that the stand-in writes.
+- `npm run test:player-name:desktop` (`scripts/smoke-player-name.mjs`): Library › Blocks › Player name… in a real
+  window. Against the stand-in, a name typed in other letter case than the profile's looked up and added, a name added
+  with Enter alone, and each failure said in the dialog with the name still typed. Then, when the machine reaches the
+  real services (it skips and says so when it does not), a made-up name nobody has is answered "No player has this
+  name."; with `STYK_PLAYER_NAME` set, that player is looked up and added too. No real name is in the repository.
 - `npm run test:game-art:desktop` (`scripts/smoke-game-art.mjs`): every call above in a real window against the
   stand-in, an installed game the script makes and a scratch store, and a check that the window itself still
   cannot reach the network; then one whole connection through the service: the stand-in serves a made-up client

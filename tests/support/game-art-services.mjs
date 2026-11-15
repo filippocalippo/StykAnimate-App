@@ -154,17 +154,28 @@ export async function startGameArtServices({ clientSize = 300 * 1024, shapesSize
     if (host === 'github.com' && route === `/Mojang/bedrock-samples/releases/download/${tag}/${assetName}`)
       return response.writeHead(302, { location: state.shapesRedirect ?? `https://release-assets.githubusercontent.com/github-production-release-asset/1/${assetName}?sig=made-up`, 'content-length': 0 }).end();
     if (host === 'release-assets.githubusercontent.com' && route === `/github-production-release-asset/1/${assetName}`) return response.end(file(request, response, shapes));
-    if (host === 'api.mojang.com') {
+    // The player profile services: the current address and the older one answer alike (an unknown name is a 404 with an error
+    // body, as both did on 2026-11-15; the older one once answered 204). `state.profiles` makes them fail: 'limited' (429 on
+    // both), 'forbidden' (a stray 403 from the current one only), 'down' (500 on both), 'changed' (a profile of another shape)
+    // and 'offline' (the connection drops, as with no network).
+    if (host === 'api.minecraftservices.com' || host === 'api.mojang.com') {
+      const current = host === 'api.minecraftservices.com';
+      if (state.profiles === 'offline') return request.socket.destroy();
       if (state.profiles === 'limited') return send(response, 429, Buffer.from('<html>Too many</html>'), { 'retry-after': '30' });
-      const name = /^\/users\/profiles\/minecraft\/(\w+)$/.exec(route)?.[1]?.toLowerCase();
-      if (name === 'blockbuilder') return json(response, { id: PLAYER_ID, name: 'BlockBuilder' });
-      if (name === 'slimone') return json(response, { id: SLIM_ID, name: 'SlimOne' });
-      if (name === 'plainone') return json(response, { id: '1'.repeat(32), name: 'PlainOne' });
-      if (name === 'farskin') return json(response, { id: '2'.repeat(32), name: 'FarSkin' });
-      return response.writeHead(204).end();
+      if (state.profiles === 'forbidden' && current) return send(response, 403, Buffer.from('<html>Forbidden</html>'));
+      if (state.profiles === 'down') return send(response, 500, Buffer.from('<html>Error</html>'));
+      const name = (current ? /^\/minecraft\/profile\/lookup\/name\/(\w+)$/ : /^\/users\/profiles\/minecraft\/(\w+)$/).exec(route)?.[1]?.toLowerCase();
+      const known = { blockbuilder: [PLAYER_ID, 'BlockBuilder'], slimone: [SLIM_ID, 'SlimOne'], plainone: ['1'.repeat(32), 'PlainOne'], farskin: ['2'.repeat(32), 'FarSkin'],
+        oddsession: ['3'.repeat(32), 'OddSession'] }[name];
+      if (known && state.profiles === 'changed') return json(response, { uuid: known[0], username: known[1] });
+      if (known) return json(response, { id: known[0], name: known[1] });
+      if (name === 'oldempty') return response.writeHead(204).end();
+      return send(response, 404, Buffer.from(JSON.stringify({ path: route, errorMessage: `Couldn't find any profile with name ${name}` })), { 'content-type': 'application/json' });
     }
     if (host === 'sessionserver.mojang.com') {
       const id = /^\/session\/minecraft\/profile\/([a-f0-9]{32})$/.exec(route)?.[1];
+      // A profile whose session is of a shape the app does not know.
+      if (id === '3'.repeat(32)) return json(response, { id, name: 'OddSession', skins: [] });
       const textures = { [PLAYER_ID]: { SKIN: { url: `http://textures.minecraft.net/texture/${SKIN_HASH}` } },
         [SLIM_ID]: { SKIN: { url: `http://textures.minecraft.net/texture/${SLIM_HASH}`, metadata: { model: 'slim' } } },
         ['1'.repeat(32)]: {}, ['2'.repeat(32)]: { SKIN: { url: `http://example.com/texture/${SKIN_HASH}` } } }[id];

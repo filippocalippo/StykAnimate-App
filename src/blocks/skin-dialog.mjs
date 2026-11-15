@@ -16,6 +16,7 @@ import {t as interfaceText} from '../localization.mjs';
 import {appUI, gameArt} from './app-context.mjs';
 import {dialMarkup, dialValueText, installDials, paintDial, viewDegrees} from './box-dial.mjs';
 import {boxPicture, keptPicture, poseDocument} from './box-pictures.mjs';
+import {failureMessage} from './connection.mjs';
 
 /** The preview's picture, in CSS pixels (its dial is larger). */
 const PREVIEW = 112;
@@ -87,13 +88,17 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
   const dial = preview.firstElementChild;
   const side = element('div', 'blocks-skin-side');
   const status = element('span', 'blocks-skin-file');
-  let nameInput = null, lookUp = null;
+  let nameInput = null, lookUp = null, lookedUp = null;
+  const typedName = () => nameInput?.value.trim() ?? '';
+  /** Whether the player shown is the one the field names. */
+  const lookedUpNow = () => Boolean(skin) && lookedUp === typedName().toLowerCase();
   if (byName) {
     const field = element('label', 'ui-field blocks-skin-name');
     const label = element('span', 'ui-field-label', 'blocksCharacters.playerNameLabel');
     nameInput = element('input', 'ui-field-input');
     nameInput.maxLength = 16; nameInput.spellcheck = false; nameInput.autocomplete = 'off'; nameInput.autofocus = true;
     localizedAttribute(nameInput, 'aria-label', 'blocksCharacters.playerNameLabel');
+    nameInput.addEventListener('input', () => sync());
     appendLocalized(field, label, nameInput);
     lookUp = button('blocksCharacters.lookUp', 'data-skin-look-up');
     const row = element('div', 'blocks-skin-row');
@@ -129,20 +134,26 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
     body, actions, typing: Boolean(byName),
     onSubmit: value => {
       if (value === 'picture') return undefined;
-      // Enter in the name field looks the name up first.
-      if (byName && nameInput.value.trim() && nameInput.value.trim() !== name) { void lookUpName(); return false; }
-      if (!made) return false;
-      try { place(made, {name}); }
-      catch (error) { dialog.setError(error?.messageKey ? {messageKey: error.messageKey, messageParams: error.messageParams} : String(error?.message ?? error)); return false; }
-      return undefined;
+      // A name not looked up yet (Enter or Add character after typing one) is looked up, and the player added once found.
+      if (byName && !lookedUpNow()) { if (typedName()) void lookUpName({add: true}); return false; }
+      return add() ? undefined : false;
     },
   });
   const primary = dialog.element.querySelector('#blocks-skin-add');
 
   // ---- the character and its preview
 
+  /** Says why something failed: the cause's own words, without what Electron puts before an error of the main process. */
+  const say = error => { const words = failureMessage(error); dialog.setError(words.key ? {messageKey: words.key, messageParams: words.params} : words.text); };
+  /** Places the character made; false (and the cause said) when it cannot be placed. */
+  function add() {
+    if (!made) return false;
+    try { place(made, {name}); return true; }
+    catch (error) { say(error); return false; }
+  }
   const sync = () => {
-    primary.disabled = !made || byName && !skin;
+    // A name can be added before it is looked up: Add character looks it up first.
+    primary.disabled = byName ? !typedName() && !made : !made;
     for (const item of armButtons) item.setAttribute('aria-pressed', String(item.dataset.skinArms === (arms ?? (made && slim(made.model) ? 'slim' : 'classic'))));
     if (!byName) localizedText(status, skin ? 'blocksCharacters.skinFile' : 'blocksCharacters.plainSkin', {name});
   };
@@ -170,7 +181,7 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
     } catch (error) {
       if (ticket !== sequence) return;
       made = null;
-      dialog.setError(error?.messageKey ? {messageKey: error.messageKey, messageParams: error.messageParams} : String(error?.message ?? error));
+      say(error);
     }
     sync(); paint();
   }
@@ -181,17 +192,23 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
     arms = null;
     await remake();
   }
-  async function lookUpName() {
-    const typed = nameInput.value.trim();
-    if (!typed) return;
+  /**
+   * Looks the typed name up and shows that player; with `add`, adds them once found and closes the dialog. A failure says
+   * why and leaves the dialog open with the name as typed. The service answers a player's name in its own letter case
+   * ("notch" is Notch), so what was looked up is remembered as typed, without case.
+   */
+  async function lookUpName({add: then = false} = {}) {
+    const typed = typedName();
+    if (!typed || dialog.element.getAttribute('aria-busy')) return;
     lookUp.disabled = true; dialog.setBusy(true); dialog.setError('');
     try {
       const found = await service.skinByName(typed);
-      skin = new Uint8Array(found.bytes); name = found.name ?? typed; arms = found.slim ? 'slim' : 'classic';
+      skin = new Uint8Array(found.bytes); name = found.name ?? typed; arms = found.slim ? 'slim' : 'classic'; lookedUp = typed.toLowerCase();
       await remake();
     } catch (error) {
-      dialog.setError(error?.messageKey ? {messageKey: error.messageKey, messageParams: error.messageParams} : String(error?.message ?? error));
+      say(error);
     } finally { lookUp.disabled = false; dialog.setBusy(false); sync(); }
+    if (then && made && lookedUpNow() && add()) dialog.close('character');
   }
 
   const stopDials = installDials(dialog.element, {

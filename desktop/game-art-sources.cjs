@@ -22,7 +22,8 @@ const HOSTS = Object.freeze({
   raw: 'raw.githubusercontent.com',
   github: 'github.com',
   assets: ['release-assets.githubusercontent.com', 'objects.githubusercontent.com'],
-  profiles: 'api.mojang.com',
+  profiles: 'api.minecraftservices.com',
+  oldProfiles: 'api.mojang.com',
   sessions: 'sessionserver.mojang.com',
   textures: 'textures.minecraft.net',
 });
@@ -591,26 +592,60 @@ class GameArtSources {
     return result;
   }
 
-  async lookupSkin(name) {
-    const tooMany = error => {
-      if (error?.status !== 429) return error;
+  /**
+   * A failure of a player lookup in the words a person reads. A "too many requests" answer stops lookups for as long as
+   * the service asks (a minute when it does not say); a server error keeps "try again later"; any other answer this
+   * version cannot read (another status, a redirect, an answer of another shape or size) means the service changed. Not
+   * reaching the host keeps its own words.
+   */
+  playerFailure(error) {
+    if (error?.status === 429) {
       const seconds = Math.min(600, Math.max(1, Number(error.retryAfter) || 60));
       this.coolUntil = this.now() + seconds * 1000;
       return fail('tooManyPlayerLookups');
+    }
+    if (error?.status >= 500) return error;
+    const key = String(error?.messageKey ?? '').replace(/^desktop\.gameArtSources\.errors\./, '');
+    return error?.status || ['theAnswerCouldNotBeRead', 'aRedirectWasRefused', 'theServiceSentMoreThanExpected'].includes(key) ? fail('thePlayerServiceHasChanged') : error;
+  }
+
+  /**
+   * The profile `{id, name}` a name belongs to, or null when no player has it. Asked of the profile service the game's
+   * documentation names now, and of the older address once when that answers anything but a profile, "no such player"
+   * or "too many requests" (the older address is documented to answer a stray 403 now and then).
+   */
+  async playerProfile(name) {
+    const ask = async host => {
+      const route = host === HOSTS.profiles ? `/minecraft/profile/lookup/name/${name}` : `/users/profiles/minecraft/${name}`;
+      const answer = await this.fetchJSON(new URL(`https://${host}${route}`), this.limits.profile, { status: [200, 204, 404] });
+      if (answer.status !== 200) return null;
+      if (!/^[a-f0-9]{32}$/.test(answer.value?.id ?? '')) throw fail('thePlayerServiceHasChanged');
+      return answer.value;
     };
-    let profile;
-    try { profile = (await this.fetchJSON(new URL(`https://${HOSTS.profiles}/users/profiles/minecraft/${name}`), this.limits.profile, { status: [200, 204, 404] })); }
-    catch (error) { throw tooMany(error); }
-    if (profile.status !== 200 || !/^[a-f0-9]{32}$/.test(profile.value?.id ?? '')) throw fail('noPlayerHasThisName');
+    const limited = error => error.messageKey === 'desktop.gameArtSources.errors.tooManyPlayerLookups';
+    try { return await ask(HOSTS.profiles); }
+    catch (error) {
+      const failure = this.playerFailure(error);
+      if (limited(failure)) throw failure;
+      try { return await ask(HOSTS.oldProfiles); }
+      catch (other) { const second = this.playerFailure(other); throw limited(second) ? second : failure; }
+    }
+  }
+
+  async lookupSkin(name) {
+    const profile = await this.playerProfile(name);
+    if (!profile) throw fail('noPlayerHasThisName');
     let session;
-    try { session = (await this.fetchJSON(new URL(`https://${HOSTS.sessions}/session/minecraft/profile/${profile.value.id}`), this.limits.session)).value; }
-    catch (error) { throw tooMany(error); }
-    let textures = null;
-    try {
-      const property = session?.properties?.find(item => item?.name === 'textures');
-      if (typeof property?.value === 'string' && property.value.length <= 16 * KiB) textures = JSON.parse(Buffer.from(property.value, 'base64').toString('utf8'))?.textures;
-    } catch { textures = null; }
-    const skin = textures?.SKIN;
+    try { session = await this.fetchJSON(new URL(`https://${HOSTS.sessions}/session/minecraft/profile/${profile.id}`), this.limits.session, { status: [200, 204] }); }
+    catch (error) { throw this.playerFailure(error); }
+    // "No content": the service knows no player by that profile.
+    if (session.status === 204) throw fail('noPlayerHasThisName');
+    const property = Array.isArray(session.value?.properties) ? session.value.properties.find(item => item?.name === 'textures') : null;
+    let textures;
+    try { textures = typeof property?.value === 'string' && property.value.length <= 16 * KiB ? JSON.parse(Buffer.from(property.value, 'base64').toString('utf8'))?.textures : undefined; }
+    catch { textures = undefined; }
+    if (!textures || typeof textures !== 'object') throw fail('thePlayerServiceHasChanged');
+    const skin = textures.SKIN;
     if (!skin) throw fail('thisPlayerUsesADefaultSkin');
     let url = null;
     try {
@@ -619,11 +654,13 @@ class GameArtSources {
         url = new URL(`https://${HOSTS.textures}${named.pathname}`);
     } catch { url = null; }
     if (!url) throw fail('theSkinIsNotASkinPicture');
-    const { bytes } = await this.fetchBytes(url, this.limits.skin);
+    let bytes;
+    try { ({ bytes } = await this.fetchBytes(url, this.limits.skin)); }
+    catch (error) { throw this.playerFailure(error); }
     const width = bytes.length >= 24 ? bytes.readUInt32BE(16) : 0, height = bytes.length >= 24 ? bytes.readUInt32BE(20) : 0;
     if (!bytes.subarray(0, 8).equals(PNG) || bytes.subarray(12, 16).toString('latin1') !== 'IHDR' || width !== 64 || (height !== 64 && height !== 32))
       throw fail('theSkinIsNotASkinPicture');
-    const shown = typeof profile.value.name === 'string' && PLAYER_NAME.test(profile.value.name) ? profile.value.name : name;
+    const shown = typeof profile.name === 'string' && PLAYER_NAME.test(profile.name) ? profile.name : name;
     return { name: shown, slim: skin.metadata?.model === 'slim', width, height, bytes: arrayBuffer(bytes) };
   }
 
