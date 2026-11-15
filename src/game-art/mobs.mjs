@@ -14,8 +14,9 @@ import {readMobShapes, mobLook, composeLook, mobLookData, mobFromLookData} from 
  * 227 looks of 90 mobs, and many more when choices combine, are not stored ahead. */
 
 /** The reader's version: 2 moves the bones the game moves in its code (shapes-poses.mjs) and names mobs by the app's
- * own table, so a store read by 1 is read again with the next connection. */
-export const MOBS_READER = 2;
+ * own table; 3 makes every shape a posing rig (shapes-rig.mjs: the origin at the centre of weight). A store read by an
+ * older one is read again with the next connection. */
+export const MOBS_READER = 3;
 const ROOT_MARKERS = Object.freeze(['entity/', 'models/']);
 const DECODED_CACHE_BYTES = 48 * 1024 * 1024;
 

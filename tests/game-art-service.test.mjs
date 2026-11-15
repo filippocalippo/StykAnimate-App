@@ -519,7 +519,7 @@ test('a block the game draws on a mob is added from a connected pack: the snow g
   const dressed = await service.character((await service.catalogue()).get('mob/snow_golem'));
   const head = dressed.model.parts.find(part => part.id === 'head');
   assert.equal(head.cubes.length, 2, 'the pumpkin is a cube of the head, so the head inside never draws over it');
-  assert.deepEqual([head.cubes[1].size, head.cubes[1].origin], [[10, 10, 10], [-5, 12.5, -5]], 'five eighths of a block, centred five and a half texels above the neck');
+  assert.deepEqual([head.cubes[1].size, head.cubes[1].origin], [[10, 10, 10], [-5, 12, -5]], 'five eighths of a block, centred five texels above the bottom of the head');
   assert.deepEqual(dressed.model.texture, {w: 64, h: 80}, 'a row of block pictures below the mob\'s own');
   assert.deepEqual([await pixel(dressed.picture.bytes, 8, 72), await pixel(dressed.picture.bytes, 24, 72), await pixel(dressed.picture.bytes, 40, 72)],
     [[250, 120, 0, 255], [200, 100, 0, 255], [90, 160, 40, 255]], 'its carved face, its side and its top');

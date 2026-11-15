@@ -44,8 +44,9 @@ const figureName = (editor, uid) => {
  * view or roll. Answers the new figure's pose, selected.
  */
 export function placeFigure(editor, made, {at = null, name = made.name, hold = null, steps = null, frames = null, label = 'Hold item'} = {}) {
+  // A long animal's model says it is first seen from its side (`facing`, docs/BLOCKS.md, "A model made for posing").
   const options = {model: made.model, picture: made.picture.bytes, name: String(name || made.model.name).slice(0, 160), source: made.source,
-    ...(at ? {at: {x: at.x, y: at.y}} : {}), ...(steps === 16 ? {steps: 16} : {})};
+    ...(at ? {at: {x: at.x, y: at.y}} : {}), ...(steps === 16 ? {steps: 16} : {}), ...(made.model.facing ? {facing: made.model.facing} : {})};
   if (!hold) return editor.insertBoxFigure(options);
   let object;
   editor.movieclipBatch(label, () => {

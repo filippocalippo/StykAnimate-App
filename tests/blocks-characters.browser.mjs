@@ -26,7 +26,7 @@ const origin = process.env.STYK_URL ?? backend.origin;
 const skin = Buffer.from(rgbaPNG(64, 64, (x, y) => [x * 4 % 256, y * 4 % 256, 128, 255]));
 let browser;
 const checks = [];
-const check = (name, value) => { assert.ok(value, name); checks.push(name); console.log('PASS', name); };
+const check = (name, value, seen = '') => { assert.ok(value, `${name} ${seen}`); checks.push(name); console.log('PASS', name); };
 // The panels and the message slot follow an edit a moment after it: what the screen shows is read until it shows it.
 const eventually = async (read, timeout = 5000) => {
   for (const until = Date.now() + timeout; ;) {
@@ -109,7 +109,8 @@ try {
   await page.locator('#properties-tab').click();
 
   // ---- A click on a part selects it ----
-  const head = await toPage({x: 640, y: 270 - 28 * 4});
+  // The player stands at its hips (the origin, at the stage's middle height); the middle of its head is 16 texels above, 4 units each.
+  const head = await toPage({x: 640, y: 270 - 16 * 4});
   await page.mouse.click(head.x, head.y);
   check('a click on the head\'s face selects the head', await page.evaluate(() => window.styk.editor.figure.segments[window.styk.editor.selectedJoint]?.name) === 'Head');
 
@@ -376,16 +377,13 @@ try {
   check('the outline goes when D is released', await eventually(async () => !(await cueAt(headOnPage))));
 
   // ---- The trunk has no base; a head's base keeps off the body's end ----
-  // A player standing as the rigs stand every figure (docs/BLOCKS.md, "A model made for posing"): its origin at the hips, where its
-  // body hangs. Its model is moved so here; that changes nothing once the app's own player shape stands that way.
+  // The app's player stands as the rigs stand every figure (docs/BLOCKS.md, "A model made for posing"): its origin at the hips, where
+  // its body hangs.
   const hips = await page.evaluate(async () => {
     const [{gameArt}, {placeFigure}] = await Promise.all([import('/src/blocks/app-context.mjs'), import('/src/blocks/characters.mjs')]);
-    const made = await (await gameArt()).playerCharacter('default'), parts = made.model.parts;
-    const body = parts.find(part => part.parent == null && parts.some(other => other.parent === part.id));
-    const shift = point => point.map((value, axis) => value - body.pivot[axis]);
-    const model = {...made.model, parts: parts.map(part => ({...part, pivot: shift(part.pivot), end: shift(part.end),
-      cubes: part.cubes.map(cube => ({...cube, origin: shift(cube.origin), ...(cube.pivot ? {pivot: shift(cube.pivot)} : {})}))}))};
-    const e = window.styk.editor, object = placeFigure(e, {...made, model}, {at: {x: 1040, y: 420}, name: 'Hips'});
+    const made = await (await gameArt()).playerCharacter('default'), body = made.model.parts.find(part => part.id === 'body');
+    if (body.parent != null || body.pivot.some(value => value !== 0)) throw new Error('the player does not stand at its hips');
+    const e = window.styk.editor, object = placeFigure(e, made, {at: {x: 1040, y: 420}, name: 'Hips'});
     e.select(object.unique_id, -1);
     return object.unique_id;
   });
@@ -507,7 +505,7 @@ try {
   const armAngle = () => page.evaluate(uid => { const e = window.styk.editor, o = e.evaluatedFrame.objects.find(object => object.unique_id === uid);
     const figure = e.report.figure_types.find(f => f.figure_type_id === o.figure_type_id);
     return o.angles[figure.segments.findIndex(s => s.name === 'Right arm')]; }, player);
-  const swungFrom = await armAngle(), beforeSwing = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  const swungFrom = await armAngle(), beforeArmSwing = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
   await page.mouse.move(armEndOnPage.x, armEndOnPage.y); await page.waitForTimeout(50);
   await page.mouse.down();
   for (let step = 1; step <= 6; step++) { await page.mouse.move(armEndOnPage.x + step * 5, armEndOnPage.y - step * 3); await page.waitForTimeout(20); }
@@ -519,7 +517,7 @@ try {
   }));
   check('with the arm selected, still no handle at the hand', await handlesAtHand() === 0);
   await page.keyboard.press('Control+z');
-  check('one undo puts the arm back', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeSwing);
+  check('one undo puts the arm back', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeArmSwing);
 
   // ---- IK on a foot: pinned where it is drawn, and the leg keeps it there while the figure is dragged by its origin ----
   // A rigid leg keeps its foot on its pin for as far as it reaches: the origin is dragged along the circle the foot's pin allows
@@ -565,6 +563,56 @@ try {
   check('one undo takes the drag back', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeDrag);
   await page.keyboard.press('Control+z');
   check('and one more switches IK off again', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeIK);
+
+  // ---- A four-legged animal through the reader: one trunk that carries the rest, and handles only on its boxes ----
+  // Made up here and laid out as the game keeps such shapes: a root without boxes that everything hangs beside, a body turning about a
+  // point on the ground, the head and four legs beside the body. The rig makes the body the trunk at the origin and hangs the head
+  // and the legs from it, and the animal starts seen from its side.
+  const animalTexture = Buffer.from(rgbaPNG(64, 32, (x, y) => [60 + x * 3, 90 + y * 4, 140, 255])).toString('base64');
+  const animal = await page.evaluate(async texture => {
+    const [{collectGeometries, convertGeometry}, {placeFigure}] = await Promise.all([import('/src/game-art/shapes.mjs'), import('/src/blocks/characters.mjs')]);
+    const leg = (name, x, z) => ({name, parent: 'root', pivot: [x, 6, z], cubes: [{origin: [x - 1.5, 0, z - 1.5], size: [3, 6, 3], uv: [0, 16]}]});
+    const file = {format_version: '1.12.0', 'minecraft:geometry': [{description: {identifier: 'geometry.test_animal', texture_width: 64, texture_height: 32}, bones: [
+      {name: 'root', pivot: [0, 0, 0]},
+      {name: 'body', parent: 'root', pivot: [0, 0, 0], cubes: [{origin: [-4, 6, -7], size: [8, 6, 14], uv: [20, 0]}]},
+      {name: 'head', parent: 'root', pivot: [0, 12, -7], cubes: [{origin: [-3, 9, -12], size: [6, 6, 5], uv: [0, 0]}]},
+      leg('leg0', -2.5, 5), leg('leg1', 2.5, 5), leg('leg2', -2.5, -5), leg('leg3', 2.5, -5)]}]};
+    const {model} = convertGeometry(collectGeometries([file]).geometries, 'geometry.test_animal');
+    const bytes = Uint8Array.from(atob(texture), c => c.charCodeAt(0)), e = window.styk.editor;
+    const object = placeFigure(e, {model, picture: {bytes}, name: 'Test animal'}, {at: {x: 300, y: 380}});
+    e.select(object.unique_id, -1); window.styk.requestRender();
+    return {uid: object.unique_id, facing: model.facing, roots: model.parts.filter(part => !part.parent).map(part => part.id)};
+  }, animalTexture);
+  const animalPose = () => page.evaluate(uid => window.styk.editor.getBoxPose({object: uid}), animal.uid);
+  let critter = await animalPose();
+  const byName = (pose, name) => pose.parts.find(part => part.name === name), trunkOf = pose => byName(pose, 'Body');
+  check('the made-up animal is one trunk with everything hanging from it, first seen from its side',
+    JSON.stringify(animal.roots) === '["body"]' && animal.facing === 90 && critter.facing === 90
+    && critter.parts.filter(part => part.name !== 'Body').every(part => part.parent === trunkOf(critter).segment), JSON.stringify({animal, parts: critter.parts.map(p => [p.name, p.parent])}));
+  // Every handle lies on a box: where the figure's picture is, never in the air beside it (as the game's root turned about the ground).
+  await page.waitForFunction(uid => window.styk.state.renderer.pickArtwork?.(window.styk.editor.getBoxPose({object: uid}).parts[0].end, {scale: window.styk.state.view.scale})?.uid === uid, animal.uid, {timeout: 5000});
+  const onPicture = await page.evaluate(uid => {
+    const {editor, state} = window.styk, pose = editor.getBoxPose({object: uid});
+    return pose.parts.flatMap(part => [['base', part.base], ['end', part.end]].map(([kind, point]) => ({name: `${part.name} ${kind}`, hit: state.renderer.pickArtwork?.(point, {scale: state.view.scale})?.uid === uid})));
+  }, animal.uid);
+  check('every base and end of the animal lies on its picture', onPicture.length === 12 && onPicture.every(entry => entry.hit), JSON.stringify(onPicture.filter(entry => !entry.hit)));
+  // The body's end, dragged, swings the body about the origin, and the head and all four legs go with it.
+  const swingFrom = await toPage(trunkOf(critter).end), beforeSwing = critter;
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, e.figure.segments.findIndex(s => s.name === 'Body')); window.styk.requestRender(); }, animal.uid);
+  await page.waitForTimeout(150);
+  await page.mouse.move(swingFrom.x, swingFrom.y); await page.waitForTimeout(50);
+  await page.mouse.down();
+  for (let step = 1; step <= 6; step++) { await page.mouse.move(swingFrom.x - step * 2, swingFrom.y - step * 6); await page.waitForTimeout(20); }
+  await page.mouse.up();
+  critter = await animalPose();
+  const hub = trunkOf(critter).base, gap = (name, pose) => Math.hypot(byName(pose, name).base.x - trunkOf(pose).base.x, byName(pose, name).base.y - trunkOf(pose).base.y);
+  const carried = ['Head', 'Back right leg', 'Back left leg', 'Front right leg', 'Front left leg'].map(name => ({name,
+    moved: Math.hypot(byName(critter, name).base.x - byName(beforeSwing, name).base.x, byName(critter, name).base.y - byName(beforeSwing, name).base.y),
+    kept: Math.abs(gap(name, critter) - gap(name, beforeSwing)), offset: byName(critter, name).offset}));
+  check('a drag of the body\'s end swings the body about the origin and carries the head and all four legs',
+    Math.hypot(hub.x - trunkOf(beforeSwing).base.x, hub.y - trunkOf(beforeSwing).base.y) < 1e-6
+    && carried.every(part => part.moved > 1 && part.kept < 0.01 && part.offset.every(value => value === 0)), JSON.stringify(carried));
+  await page.keyboard.press('Control+z');
 
   // ---- A skin dropped on the stage ----
   const count = (await figures()).length;

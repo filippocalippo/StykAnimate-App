@@ -451,7 +451,8 @@ test('Properties shows Facing for a box figure, Turn and Tilt for its part, Look
   const facing = boxSections(editor);
   assert.deepEqual(facing.map(section => section.id), ['box-turn']);
   assert.equal(facing[0].titleKey, 'blocksCharacters.facing');
-  assert.match(facing[0].rows[0].html, /role="slider"[^>]*aria-valuemax="7"[^>]*aria-valuenow="0"[^>]*aria-valuetext="Front, 0°"/, 'one slider, a screen reader hears its view');
+  // The made-up beast is a long four-legged animal: it starts seen from its side (its model's facing).
+  assert.match(facing[0].rows[0].html, /role="slider"[^>]*aria-valuemax="7"[^>]*aria-valuenow="2"[^>]*aria-valuetext="Facing right, 90°"/, 'one slider, a screen reader hears its view');
   editor.select(mob.unique_id, segmentIndex(editor, 'Head') >= 0 ? segmentIndex(editor, 'Head') : 1);
   const turn = boxSections(editor, {joint: true});
   assert.equal(turn[0].titleKey, 'blocksCharacters.pose', 'a part has its whole pose in one section');
