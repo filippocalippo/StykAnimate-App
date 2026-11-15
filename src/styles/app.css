@@ -107,6 +107,7 @@
 @import url("./features/onion.css");
 @import url("./features/library.css");
 @import url("./features/blocks.css");  /* Blocks: the Library's third source, Connect game art, Settings › Blocks */
+@import url("./features/blocks-characters.css");  /* Blocks: block characters' turn dial, Facing and Turn, Skin, the skin dialog */
 @import url("./features/audio.css");
 @import url("./features/view-options.css");
 @import url("./features/settings.css");

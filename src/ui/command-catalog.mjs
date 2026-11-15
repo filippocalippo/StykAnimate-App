@@ -294,6 +294,9 @@ group('tools', [
   ['handle-edit-hold', english["commands.handleEditHold"], 'nodes', {...internal, labelKey: "commands.handleEditHold"}],
   ['isolate-hold', english["commands.isolateHold"], 'eye', {labelKey: "commands.isolateHold", aliasOf: 'toggle-isolate', palette: false}],
   ['depth-hold', english["commands.depthHold"], 'rotate', {...internal, labelKey: "commands.depthHold"}],
+  // Turning a box figure (src/blocks/box-turn.mjs): Q and E on the selection; Properties' Facing and Turn are their visible home.
+  ['box-turn-left', english["blocksCharacters.command.turnLeft"], 'rotate-step', {labelKey: "blocksCharacters.command.turnLeft", modes: ['animate'], keywords: ['turn', 'facing', 'view', 'block character', 'tilt']}],
+  ['box-turn-right', english["blocksCharacters.command.turnRight"], 'rotate-step', {labelKey: "blocksCharacters.command.turnRight", modes: ['animate'], keywords: ['turn', 'facing', 'view', 'block character', 'tilt']}],
 ]);
 group('drawing', [
   ['drawing-brush', english["commands.drawingBrush"], 'brush', {...draw, labelKey: "commands.drawingBrush"}],

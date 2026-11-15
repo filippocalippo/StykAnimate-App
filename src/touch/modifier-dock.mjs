@@ -33,6 +33,8 @@ const MODIFIERS = Object.freeze({
   transform: {alt: true, label: interfaceText("modifierDock.transform"), labelKey: "modifierDock.transform", icon: 'transform', hint: interfaceText("modifierDock.dragAJointToRotateAndScaleThe")},
   handles: {held: 'handle-edit-hold', label: interfaceText("modifierDock.handles"), labelKey: "modifierDock.handles", icon: 'nodes', hint: interfaceText("modifierDock.dragJointsToMoveTheirHandlesHoldR")},
   depth: {held: 'depth-hold', label: interfaceText("modifierDock.depth"), labelKey: "modifierDock.depth", icon: 'depth', hint: interfaceText("modifierDock.dragA3dPartTowardOrAwayFrom")},
+  // The same held key turns a box figure (src/blocks/box-turn.mjs).
+  turn: {held: 'depth-hold', label: interfaceText("blocksCharacters.dock.turn"), labelKey: "blocksCharacters.dock.turn", icon: 'rotate', hint: interfaceText("blocksCharacters.dock.turnHint")},
   line: {shift: true, label: interfaceText("modifierDock.line"), labelKey: "modifierDock.line", icon: 'line', hint: interfaceText("modifierDock.aStraightLineFromTheLastStrokeShift")},
   pick: {alt: true, label: interfaceText("modifierDock.pick"), labelKey: "modifierDock.pick", icon: 'eyedropper', hint: interfaceText("modifierDock.pickAColourFromTheCanvasAlt")},
   size: {ctrl: true, label: interfaceText("modifierDock.size"), labelKey: "modifierDock.size", icon: 'maximize', hint: interfaceText("modifierDock.dragToResizeTheBrushCtrl")},
@@ -55,11 +57,13 @@ export const MODIFIER_SETS = Object.freeze({
 
 /**
  * The modifier names a workspace's tool offers ([] for none). `spatial`: the selected figure has 3D parts, which
- * Animate's posing tools can move in depth.
+ * Animate's posing tools can move in depth; `box`: it is a box figure, which they turn (both hold the depth key).
  */
-export function modifiersFor(workspace, tool, {spatial = false} = {}) {
+export function modifiersFor(workspace, tool, {spatial = false, box = false} = {}) {
   const names = [...(MODIFIER_SETS[workspace]?.[tool] ?? [])];
-  if (spatial && workspace === 'animate' && (tool === 'select' || tool === 'pose')) names.push('depth');
+  const posing = workspace === 'animate' && (tool === 'select' || tool === 'pose');
+  if (spatial && posing) names.push('depth');
+  else if (box && posing) names.push('turn');
   return names;
 }
 
@@ -106,7 +110,7 @@ const SHAPED = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'];
  * installModifierDock({touch, workspace, viewport, host, context, setHeld})
  *   touch     the touch mode: the dock shows only while it is on
  *   host      where the dock goes (the workspace grid; layout/touch.css places it on the stage)
- *   context() {workspace: 'animate' | 'draw' | 'rig', tool, spatial (the selection has 3D parts)}
+ *   context() {workspace: 'animate' | 'draw' | 'rig', tool, spatial (the selection has 3D parts), box (it is a box figure)}
  *   setHeld(command, down)  a held key without a mouse equivalent
  * Returns {sync(), active, destroy()}; call sync() when the selection changes (its 3D parts offer Depth).
  */
@@ -199,8 +203,8 @@ export function installModifierDock({touch, host, viewport, context, setHeld = (
 
   /** Follows the workspace and tool: the offered buttons change, and a latched modifier ends with its tool. */
   function sync() {
-    const {workspace, tool, spatial = false} = context?.() ?? {};
-    const names = touch?.active ? modifiersFor(workspace, tool, {spatial}) : [];
+    const {workspace, tool, spatial = false, box = false} = context?.() ?? {};
+    const names = touch?.active ? modifiersFor(workspace, tool, {spatial, box}) : [];
     const key = `${workspace}|${tool}|${names.join(',')}`;
     if (key !== lastKey) {
       if (lastKey) clear();

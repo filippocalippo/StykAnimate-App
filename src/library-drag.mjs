@@ -42,13 +42,20 @@ export function installLibraryDrag(source, target, {getAsset, onStart, position,
     if (!drag?.ghost) return;
     const destination = destinationAt(drag), over = destination?.element;
     drag.ghost.style.transform = `translate3d(${drag.clientX + 14}px, ${drag.clientY + 14}px, 0)`;
+    // An asset that can land on something on the stage (a Blocks item on a joint, src/blocks/characters.mjs) says where:
+    // its words take the cursor's hint, and the asset says it in the message slot too. Nothing is drawn on the stage.
+    if (drag.asset.over) {
+      const said = drag.asset.over(destination?.kind === 'canvas' ? position(drag) : null);
+      if (said !== drag.said) { drag.said = said; drag.over = undefined; }
+    }
     if (drag.over !== over) {
       drag.over?.classList.remove('library-folder-drop-target');
       drag.over = over;
       target.classList.toggle('library-drop-target', destination?.kind === 'canvas');
       if (destination?.kind === 'folder') over.classList.add('library-folder-drop-target');
       doc.documentElement.classList.toggle('library-pointer-over-target', destination?.kind === 'canvas');
-      localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? "libraryDrag.addToScene" : "libraryDrag.dropOnAFolderOrCanvas")), (destination?.kind === 'folder' ? {name: destination.name} : (destination ? {} : {})));
+      if (drag.said) { drag.hint.textContent = drag.said; }
+      else localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? "libraryDrag.addToScene" : "libraryDrag.dropOnAFolderOrCanvas")), (destination?.kind === 'folder' ? {name: destination.name} : (destination ? {} : {})));
     }
     const scroll = source.parentElement, rect = scroll.getBoundingClientRect();
     if (drag.clientX >= rect.left && drag.clientX <= rect.right && drag.clientY >= rect.top && drag.clientY <= rect.bottom) {
@@ -67,6 +74,7 @@ export function installLibraryDrag(source, target, {getAsset, onStart, position,
     target.classList.remove('library-drop-target');
     doc.documentElement.classList.remove('library-pointer-dragging', 'library-pointer-over-target');
     if (ended.card.hasPointerCapture(ended.pointerId)) ended.card.releasePointerCapture(ended.pointerId);
+    if (!drop) ended.asset.leave?.();
     if (ended.ghost) {
       suppressClick = true;
       event?.preventDefault(); event?.stopPropagation();
@@ -94,7 +102,8 @@ export function installLibraryDrag(source, target, {getAsset, onStart, position,
       onStart?.(drag.asset);
       const ghost = doc.createElement('div'); ghost.className = 'library-drag-ghost'; ghost.setAttribute('aria-hidden', 'true');
       ghost.style.setProperty('--library-matte', win.getComputedStyle(drag.card.querySelector('.library-thumbnail')).backgroundColor);
-      const thumbnail = drag.card.querySelector('.library-thumbnail img');
+      // The card's picture: its thumbnail, or a Blocks card's cell of its atlas (drawn as the card draws it).
+      const thumbnail = drag.card.querySelector('.library-thumbnail img, .library-thumbnail .blocks-picture:not([style*="display: none"])');
       if (thumbnail) appendLocalized(ghost, thumbnail.cloneNode());
       const name = doc.createElement('span'); name.textContent = drag.asset.name; appendLocalized(ghost, name);
       const hint = doc.createElement('small'); localizedText(hint, (drag.asset.kind === 'folder' ? "libraryDrag.dropOnAFolder" : "libraryDrag.dropOnAFolderOrCanvas"), (drag.asset.kind === 'folder' ? {} : {})); appendLocalized(ghost, hint); drag.hint = hint;

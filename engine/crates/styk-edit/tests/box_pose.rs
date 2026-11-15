@@ -401,6 +401,31 @@ fn a_dragged_turn_of_many_steps_is_one_undo() {
     assert_eq!(text(editor.report()), text(&before), "one undo takes the whole gesture back");
 }
 
+/// The stage draws a turn as it is dragged: the frame the session shows during the gesture is seen in the view each step made, a
+/// part's own turn too (an upright part's turn changes no stored angle, only the box pose).
+#[test]
+fn the_frame_on_show_during_a_dragged_turn_shows_each_view() {
+    let mut editor = Editor::new();
+    editor.insert(UPRIGHT, "");
+    let head = |editor: &mut Editor| {
+        let view = editor.view();
+        let shown = editor.session.show(&view, false).unwrap();
+        let slot = shown.frame.objects.iter().position(|o| Some(o.uid) == editor.uid).unwrap();
+        let figure = shown.prepared.doc.figure(shown.frame.objects[slot].figure).unwrap();
+        let index = figure.segments.iter().position(|s| s.id == 2).unwrap();
+        let position = figure.box_figure.as_ref().unwrap().position[index] as usize;
+        shown.scene.objects[slot].boxes[position].view.turn
+    };
+    assert_eq!(head(&mut editor), 0);
+    editor.ok("beginDrag", r#"["Turn"]"#);
+    editor.ok("stepBoxTurn", r#"[{"segment":2,"turn":1}]"#);
+    assert_eq!(head(&mut editor), 1, "the head's first step is drawn while the gesture is open");
+    editor.ok("stepBoxTurn", r#"[{"segment":2,"turn":1}]"#);
+    assert_eq!(head(&mut editor), 2, "and its second");
+    editor.ok("commitDrag", "[]");
+    assert_eq!(head(&mut editor), 2);
+}
+
 #[test]
 fn turn_commands_refuse_what_they_cannot_turn() {
     let mut editor = Editor::new();

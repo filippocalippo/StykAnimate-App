@@ -105,6 +105,12 @@ const commands = {
   "depth-hold": {
     "key": "commands.depthHold"
   },
+  "box-turn-left": {
+    "key": "blocksCharacters.command.turnLeft"
+  },
+  "box-turn-right": {
+    "key": "blocksCharacters.command.turnRight"
+  },
   "toggle-isolate": {
     "key": "hotkeyCaptions.command.toggleIsolate"
   },
@@ -464,6 +470,9 @@ export const hotkeyCategoryMessages = {
   "View & camera": {
     "key": "hotkeyCaptions.category.viewCamera"
   },
+  "Turning": {
+    "key": "blocksCharacters.command.category"
+  },
   "Canvas": {
     "key": "hotkeyCaptions.category.canvas"
   },
@@ -513,6 +522,9 @@ export const hotkeyScopeMessages = {
   },
   "drawing": {
     "key": "hotkeyCaptions.scope.drawing"
+  },
+  "animate": {
+    "key": "blocksCharacters.command.scope"
   }
 };
 export const hotkeyLabelMessage = id => commands[id] ?? null;

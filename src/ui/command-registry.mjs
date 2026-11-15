@@ -24,9 +24,9 @@ import {COMMAND_CATALOG, COMMAND_CATEGORIES} from './command-catalog.mjs';
 import {kitText, translator} from './ui-strings.mjs';
 
 // The scopes app.mjs (hotkeyScopes) hands to HotkeyManager.match, in its order; 'global' is tried last.
-const SCOPE_ORDER = Object.freeze(['drawing', 'polygon', 'hover', 'canvas', 'builder', 'timeline', 'simple', 'library', 'global']);
-// The scopes a workspace keeps active whatever has focus: painting in Draw, the figure builder in Build.
-export const MODE_SCOPES = Object.freeze({draw: Object.freeze(['drawing']), rig: Object.freeze(['builder'])});
+const SCOPE_ORDER = Object.freeze(['drawing', 'polygon', 'hover', 'canvas', 'builder', 'timeline', 'simple', 'library', 'animate', 'global']);
+// The scopes a workspace keeps active whatever has focus: painting in Draw, the figure builder in Build, turning in Animate.
+export const MODE_SCOPES = Object.freeze({draw: Object.freeze(['drawing']), rig: Object.freeze(['builder']), animate: Object.freeze(['animate'])});
 const ARIA_KEYS = Object.freeze({Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']',
   Minus: '-', Equal: '=', Backquote: '`'});
 const physical = (binding, mac) => binding.replace('Mod', mac ? 'Meta' : 'Ctrl').split('+').sort().join('+');
