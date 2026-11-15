@@ -182,7 +182,7 @@ function contextDescriptor({
   const segment = figure.segments[joint];
   const order = new Map(builderDrawables(figure).map((item, index) => [`${item.kind}:${item.index}`, index + 1]));
   // A box figure's Facing, or a part's Turn, leads its context; its Looks or Skin follow the figure's own sections (src/blocks/box-sections.mjs).
-  const spatial = builder ? [] : [...boxSections(editor, {joint: joint >= 0 && Boolean(segment)}), ...spatialSections(editor, {hotkeyLabel})];
+  const spatial = builder ? [] : [...boxSections(editor, {joint: joint >= 0 && Boolean(segment), number}), ...spatialSections(editor, {hotkeyLabel})];
   const shared = {range, scope, drawingSets, spatial, boxLooks: builder ? [] : boxLookSections(editor), order, tool, builder, builderBranch};
   // Pivot origins use -1; segment endpoint indices start at zero.
   return joint >= 0 && segment
@@ -403,7 +403,7 @@ function figureDescriptor(editor, figure, number, {range, scope, drawingSets, sp
     number(interfaceText("inspectorView.scale"), 'scale', object.scale * 100, '%', {min: 0.01, labelKey: "inspectorView.scale", labelParams: {}}),
   ]}]};
   return {kind, target: {name: figure.name || interfaceText("inspectorView.figure"), ...(!figure.name?{nameKey:"inspectorView.figure"}:{}), glyph: kind === 'text' ? 'text' : kind === 'image' ? 'image' : 'person', rename: figureRename},
-    quick: {context: builder ? 'build' : kind}, scope, sections: [
+    quick: {context: builder ? 'build' : figure._styk?.box ? 'box' : kind}, scope, sections: [
       range, drawingSets, ...spatial,
       {id: 'text', title: interfaceText("inspectorView.text"), titleKey: "inspectorView.text", hidden: kind !== 'text' && !figure.text_assets?.some(asset => asset.glyphs?.length), rows: [{kind: 'actions', items: [
         {action: 'edit-text', icon: 'text', label: interfaceText("inspectorView.editText"), labelKey: "inspectorView.editText", text: true, variant: 'outline', tip: interfaceText("inspectorView.editText2"), tipKey: "inspectorView.editText2"},
@@ -502,7 +502,7 @@ function jointDescriptor(editor, figure, segment, number, {range, scope, drawing
       {kind: 'number', id: 'rig-position', label: interfaceText("inspectorView.position"), labelKey: "inspectorView.position", description: interfaceText("inspectorView.slidePosition"), descriptionKey: "inspectorView.slidePosition", unit: '%', value: Math.round(position * 10000) / 100, min: 0, max: 100, precision: 2},
       staticSwitch,
     ]}]},
-    joint: {id: 'joint', title: builder ? interfaceText("inspectorView.geometry") : interfaceText("inspectorView.joint"), titleKey: (builder ? "inspectorView.geometry" : "inspectorView.joint"), titleParams: (builder ? {} : {}), hidden: slider, rows: [{kind: 'grid', rows: [
+    joint: {id: 'joint', title: builder ? interfaceText("inspectorView.geometry") : interfaceText("inspectorView.joint"), titleKey: (builder ? "inspectorView.geometry" : "inspectorView.joint"), titleParams: (builder ? {} : {}), hidden: slider || (boxPart && !builder), rows: [{kind: 'grid', rows: [
       !connector && number(interfaceText("inspectorView.angle"), 'joint_angle', degrees(lock ? editor.geometry.objects.get(editor.selectedSlot)?.segments[joint]?.angle : object.angles[joint] ?? segment.angle_rad), '°',
         {disabled: Boolean(lock), labelKey: "inspectorView.angle", labelParams: {}}),
       !connector && !boxPart && number(interfaceText("inspectorView.length"), 'joint_length', position, 'px', {min: 0, labelKey: "inspectorView.length", labelParams: {}}),
@@ -538,13 +538,14 @@ function jointDescriptor(editor, figure, segment, number, {range, scope, drawing
         ...rigSections(editor, {hidden: slider}),
       ]};
   }
-  return {kind: 'joint', target: {name: title, ...titleBinding, glyph: part ? 'link' : 'nodes'}, quick: {context: 'joint'}, scope, sections: [
+  return {kind: 'joint', target: {name: title, ...titleBinding, glyph: part ? 'link' : 'nodes'}, quick: {context: boxPart ? 'box-part' : 'joint'}, scope, sections: [
     range, drawingSets, ...spatial, sections.connector, sections.slider, sections.joint, sections.ik,
     {id: 'style', title: interfaceText("inspectorView.style"), titleKey: "inspectorView.style", hidden: slider, rows: [
       {kind: 'grid', rows: [
         !boxPart && width, !boxPart && colour, alpha,
-        number(interfaceText("inspectorView.order"), 'segment_z_order', order.get(`segment:${joint}`), '', {min: 1, max: order.size, description: interfaceText("inspectorView.drawOrder"), descriptionKey: "inspectorView.drawOrder", labelKey: "inspectorView.order", labelParams: {}}),
-        shapeSelect,
+        // A box part is drawn by its depth and shaped by its model: its opacity is all of Style that applies.
+        !boxPart && number(interfaceText("inspectorView.order"), 'segment_z_order', order.get(`segment:${joint}`), '', {min: 1, max: order.size, description: interfaceText("inspectorView.drawOrder"), descriptionKey: "inspectorView.drawOrder", labelKey: "inspectorView.order", labelParams: {}}),
+        !boxPart && shapeSelect,
         {kind: 'field-switch', id: 'builder-branch', label: interfaceText("inspectorView.applyToBranch"), labelKey: "inspectorView.applyToBranch", checked: builderBranch, span: 2, hidden: !(isBuilderContext(tool) && single)},
       ]},
     ]},

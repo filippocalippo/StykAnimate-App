@@ -114,10 +114,12 @@ group('Drawing', [
   ['drawing-mirror','Toggle mirror painting',['Shift+KeyM']],['drawing-swap-colors','Swap drawing colors',['KeyX']],['drawing-flip-view','Flip view horizontally',['KeyM']],
 ], 'drawing');
 // A box figure (docs/BLOCKS.md): Q and E turn the selection a view, Shift tilts it; a held key repeats, and the hold is one
-// history step. Animate's own scope, so Draw's and Build's keys stay theirs.
+// history step. Animate's own scope, so Draw's and Build's keys stay theirs. Reset part has no key of its own until a person
+// gives it one (its double-click, its menu row and Properties' Reset are its homes).
 group('Turning', [
   ['box-turn-left', 'Turn left one view (Shift: tilt down)', ['KeyQ'], {hold: true, repeat: true, extraShift: true}],
   ['box-turn-right', 'Turn right one view (Shift: tilt up)', ['KeyE'], {hold: true, repeat: true, extraShift: true}],
+  ['box-part-reset', 'Reset part'],
 ], 'animate');
 // A block layer in Draw (docs/BLOCKS.md): its tools and the hotbar's nine slots. The scope comes before Draw's, so B, E, G,
 // L, U and the digits are the block tools' while a block layer is selected and the painting tools' otherwise.

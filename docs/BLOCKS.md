@@ -128,14 +128,27 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   history step. While D is held, or a turn is under way, the message slot says what turns and its view ("Head · turned
   right · 45°"). Nothing is drawn on the stage.
 - *Keys.* Q and E turn the selection a view (Shift: tilt), Animate's own keys; a held key repeats a view about every
-  150 ms and the hold is one history step.
-- *Properties.* A box figure leads with **Facing**, a selected part with **Turn**: a dial (one canvas painted in place, a
+  150 ms and the hold is one history step. Flip (Shift+H, Shift+V, the quick row, the menu) with a part of a box figure
+  selected flips the whole character, the part staying selected: a part's own angle flipped alone is not what a person
+  flipping a character means.
+- *Moving a part* (src/blocks/part-handles.mjs, the one module that knows the engine's part offsets). The selected part
+  shows a second handle where it hangs (an arm's shoulder, a leg's hip, the head's neck, the body's waist), in the orange
+  of a figure's origin beside the red end that swings it; only the selected part shows it, drawn over the others, so a
+  small character stays calm and a base on another joint (the head's on the body's end) is the one a press takes.
+  Dragging it moves the part and everything that hangs from it under the pointer (`moveBoxPart`, one history step), with
+  the cursor and the message slot saying what it does; a double-click on it, **Put back in place** in the stage menu and
+  **Put back** in Properties put it back where it hangs, and **Reset part** (the menu, the quick row, Pose's title, a
+  shortcut a person can give it) puts all of its pose back at rest. An engine without part offsets shows none of these.
+- *Properties.* A box figure leads with **Facing**, a selected part (its body too) with **Pose**: a dial (one canvas painted in place, a
   `role=slider` and one tab stop whose value a screen reader says, "Turned right, 45°") with a notch per view, seen from
   above with the viewer at the bottom, and the figure or the part in its current view drawn in its middle by the engine's
   preview worker; a press on a notch or a drag around it turns it (a drag is one history step), the arrow keys step it,
   Home goes to the front; beside it the view's words and a step either way; **Tilt** for a part in the Order stepper's
-  grammar ("Tilt ↓ 0 ↑", its label dragged sideways a view every 24 px); the views a turn has (45° │ 22.5°). A part's
-  Joint section shows its swing and Static alone. Transform's **Angle** of a box figure is its roll (`figureAngleDegrees`,
+  grammar ("Tilt ↓ 0 ↑", its label dragged sideways a view every 24 px) beside its **Angle** (the joint's own field);
+  its **Position**, X and Y in scene pixels at the figure's scale from where it hangs, typed or dragged by the label, with
+  **Put back**; the views a turn has (45° │ 22.5°). A part has no Joint section, and its Style holds only its opacity (a
+  box part is drawn by its depth and shaped by its model). Its quick row is Flip (the character) and Reset; a box
+  figure's says On top and Behind for its draw order, never Front and Back beside a Facing dial. Transform's **Angle** of a box figure is its roll (`figureAngleDegrees`,
   src/blocks/box-turn.mjs: 90 lies it down clockwise), written through Rotate figure, so the body's own swing does not show in it. A mob's **Looks** are the choices the service lists for it (switches,
   selects and colour swatches, only those it has and those whose `requires` hold), each change one history step that gives
   it the new shape and picture (`replaceBoxModel`), its pose kept; a player's **Skin** shows its picture, **Replace…** and

@@ -521,6 +521,7 @@ Interface: stays in JS.
 | `src/blocks/game-art-dialog.mjs` |  | stays | Blocks interface: the Connect game art dialog (docs/BLOCKS.md) |
 | `src/blocks/library-list.mjs` |  | stays | Blocks interface: the Library source as data (docs/BLOCKS.md) |
 | `src/blocks/library-source.mjs` |  | stays | Blocks interface: the Library's Blocks source (docs/BLOCKS.md) |
+| `src/blocks/part-handles.mjs` |  | stays | Blocks interface: moving a part of a box figure by its base handle, and putting it back (docs/BLOCKS.md) |
 | `src/blocks/skin-dialog.mjs` |  | stays | Blocks interface: a player from a skin or a player name (docs/BLOCKS.md) |
 | `src/builder-aids.mjs` |  | stays |  |
 | `src/builder-context-menu.mjs` |  | stays |  |

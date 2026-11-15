@@ -317,7 +317,8 @@ the other arm's), and what a hand holds goes to the other hand with that hand's 
 raised sword stays raised. A figure lying on its back, flipped, faces the other way still lying on
 its back. The figure's mirror flag is left as it was. Flipped upside down, a box figure is
 the sideways flip turned a half turn more. A segment or branch flip of a box figure
-reflects those parts' angles as it does for any figure.
+reflects those parts' angles as it does for any figure; the interface's Flip with a part of a box figure selected flips the
+whole character instead ([BLOCKS.md](BLOCKS.md#box-figures)).
 
 ## Box figure commands
 

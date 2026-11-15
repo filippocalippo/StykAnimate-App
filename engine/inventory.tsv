@@ -110,6 +110,7 @@ src/blocks/box-dial.mjs	ui	-	stays	Blocks interface: the turn dial of a box figu
 src/blocks/box-pictures.mjs	ui	-	stays	Blocks interface: pictures of box figures drawn by the engine's preview worker (docs/BLOCKS.md)
 src/blocks/box-sections.mjs	ui	-	stays	Blocks interface: a box figure's Facing, Turn, Looks and Skin in Properties (docs/BLOCKS.md)
 src/blocks/box-turn.mjs	ui	-	stays	Blocks interface: turning a box figure on the stage and by keys (docs/BLOCKS.md)
+src/blocks/part-handles.mjs	ui	-	stays	Blocks interface: moving a part of a box figure by its base handle, and putting it back (docs/BLOCKS.md)
 src/blocks/build-dialog.mjs	ui	-	stays	Blocks interface: the dialog that brings in a build (docs/BLOCKS.md)
 src/blocks/builds-job.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)
 src/blocks/builds-worker.mjs	platform	-	stays	a build (schematic, structure or Litematica file) read and sliced into a block world on the person's machine, in a worker (docs/BUILDS.md)

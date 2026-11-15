@@ -5,6 +5,7 @@ import { spatialControlMode } from './spatial-controls.mjs';
 import { rigDetailsShown } from './rig-control-details.mjs';
 import { affineProjection } from './motion-path.mjs';
 import { isBuilderContext } from './builder-aids.mjs';
+import { appendBaseHandle } from './blocks/part-handles.mjs';
 
 /** How long the view's scale stays still before a zoom has rested and the joints are painted at their exact sizes. */
 const ZOOM_REST_MS = 150;
@@ -144,6 +145,8 @@ export function createCanvasHandles(app) {
       autoSize: settings.autoSizeHandles,
       maxDiameter: settings.handleSize * 2,
     });
+    // The selected part of a box figure shows where it hangs too (src/blocks/part-handles.mjs): drawn last, found first.
+    if (!selectStatic) appendBaseHandle(built, geometry, {editor, tool: state.tool, builder: Boolean(builderMode?.active)});
     if (selectStatic) selectionHandleCache.set(geometry, {key, handles: built});
     else handleCache = { geometry, key, unscaled, handles: built };
     return built;

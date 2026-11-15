@@ -111,6 +111,9 @@ const commands = {
   "box-turn-right": {
     "key": "blocksCharacters.command.turnRight"
   },
+  "box-part-reset": {
+    "key": "blocksCharacters.part.reset"
+  },
   "toggle-isolate": {
     "key": "hotkeyCaptions.command.toggleIsolate"
   },

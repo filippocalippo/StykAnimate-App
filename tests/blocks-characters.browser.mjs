@@ -128,7 +128,7 @@ try {
   // ---- The dial in Properties ----
   const dial = page.locator('#box-dial');
   await dial.waitFor();
-  check('Properties shows Turn for the head, a slider a screen reader names', await page.locator('[data-section="box-turn"]').getByText('Turn', {exact: true}).isVisible()
+  check("Properties shows the head's Pose, a slider a screen reader names", await page.locator('[data-section="box-turn"]').getByText('Pose', {exact: true}).isVisible()
     && await dial.getAttribute('role') === 'slider' && await dial.getAttribute('aria-valuetext') === 'Turned away, right, 135°');
   const box = await dial.boundingBox(), centre = {x: box.x + box.width / 2, y: box.y + box.height / 2}, r = box.width / 2 - 6;
   const beforeDial = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));

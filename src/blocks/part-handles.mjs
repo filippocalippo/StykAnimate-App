@@ -1,0 +1,206 @@
+/**
+ * Moving a part of a box figure as a whole (docs/BLOCKS.md, "Box figures"): the selected part's base handle on the stage, where
+ * the part hangs (an arm's shoulder, a leg's hip, the head's neck, the body's waist), its drag, its double-click, and the Reset
+ * rows of Properties and the stage's menu.
+ *
+ * The one module that knows the engine's part offsets (docs/engine/boxes.md): `moveBoxPart({object, segment, dx, dy})` (a move
+ * in scene units, as the pointer gives it), `resetBoxPart({object, segment?, what})` and `getBoxPose`'s `offset` of a part. A
+ * build of the engine without them shows no base handle and no Position.
+ *
+ * The handle's look is the app's own: the orange of a figure's origin, which moves what it belongs to, beside the red end that
+ * swings the part. Only the selected part shows it, drawn over the others, so a small character stays calm and a base that
+ * falls on another joint (the head's on the body's end) is the one a press takes.
+ */
+import {t as interfaceText} from '../localization.mjs';
+import {PIVOT_HANDLE_COLORS} from '../canvas-interactions.mjs';
+
+/** The engine's part offsets on `editor`, or null when this build of the engine has none. */
+export function partOffsets(editor) {
+  if (typeof editor?.moveBoxPart !== 'function' || typeof editor.resetBoxPart !== 'function') return null;
+  return {
+    /** Moves part `segment` of figure `object` by `dx, dy` scene units, the open gesture's step or one of its own. */
+    move: (object, segment, dx, dy) => editor.moveBoxPart({object, segment, dx, dy}),
+    /** Puts back `what` of the part ('offset', 'turn', 'swing' or 'all'), or of every part with no segment: one step. */
+    reset: (object, segment, what) => editor.resetBoxPart({object, ...(segment == null ? {} : {segment}), what}),
+    /** Sets the part's offset, texels of the model in the figure's own frame (x right, y up). */
+    set: (object, segment, offset) => editor.setBoxPart({object, segment, offset}),
+  };
+}
+
+/** A part's offset from where it hangs, `[x, y]` texels (x right, y up in the figure's own frame), from `getBoxPose`'s part. */
+export const offsetOf = part => Array.isArray(part?.offset) ? [Number(part.offset[0]) || 0, Number(part.offset[1]) || 0] : [0, 0];
+
+/** The offset as Properties shows it: scene pixels at the figure's scale (`k` per texel), y down as the app's Y is. */
+export const positionOf = (part, k) => { const [x, y] = offsetOf(part); return {x: x * k, y: y === 0 ? 0 : -y * k}; };
+
+/** The offset Properties' X or Y writes: `x, y` scene pixels at `k` per texel, back in texels. */
+export const offsetFor = (x, y, k) => [x / k, y === 0 ? 0 : -y / k];
+
+/** The selected part of a box figure, `{uid, segment, name}` (not a hand: a node is its own end), or null. */
+export function selectedPart(editor) {
+  if (editor.selectedUids?.size !== 1 || !(editor.selectedJoint >= 0)) return null;
+  const segment = editor.figure?.segments?.[editor.selectedJoint];
+  if (!segment?._stykBox || segment._stykBox.node) return null;
+  return {uid: editor.selectedUid, segment: Number(segment.segment_id), name: segment.name || ''};
+}
+
+/** Puts back `what` of the selected part ('offset' or 'all'), one step of history; false when there is none to put back. */
+export function resetPart(editor, what = 'all') {
+  const offsets = partOffsets(editor), part = selectedPart(editor);
+  if (!offsets || !part) return false;
+  offsets.reset(part.uid, part.segment, what);
+  return true;
+}
+
+/** Scene units a texel of the selected figure: its unit times its scale. */
+export function texelOf(editor, definition) {
+  const unit = Number(definition?._styk?.box?.unit) || 4, scale = Number(editor.object?.scale) || 1;
+  return unit * Math.abs(scale);
+}
+
+/**
+ * The selected part's base, `{uid, slot, joint, segment, name, point}`, when one shows: the engine moves parts, a single figure is
+ * selected with one of its parts (not a hand: a node is its own end), and the stage is posing (the select or pose tool, not Build).
+ * `point` is where the part hangs on the stage now (its segment's start, the geometry's own).
+ */
+export function selectedBase(editor, geometry, {tool = 'select', builder = false} = {}) {
+  if (builder || !['select', 'pose'].includes(tool) || !partOffsets(editor)) return null;
+  if (editor.selectedUids?.size !== 1 || !(editor.selectedJoint >= 0)) return null;
+  const slot = editor.selectedSlot, g = geometry?.objects?.get(slot), segment = g?.segments?.[editor.selectedJoint];
+  const box = segment?.seg?._stykBox;
+  if (!box || typeof box !== 'object' || box.node || !segment.start) return null;
+  return {uid: g.obj.unique_id, slot, joint: editor.selectedJoint, segment: Number(segment.seg.segment_id), name: segment.seg.name || '', point: segment.start};
+}
+
+/**
+ * Adds the selected part's base handle to `handles` (`getPivotHandles`'s, with its groups), in a group of its own after the others:
+ * drawn last and so found first. It takes the size of the part's end handle and the origin's colour. Answers `handles`.
+ */
+export function appendBaseHandle(handles, geometry, {editor, tool, builder}) {
+  const base = selectedBase(editor, geometry, {tool, builder});
+  if (!base) return handles;
+  const end = handles.findLast(handle => handle.uid === base.uid && handle.joint === base.joint && handle.kind === 'segment');
+  if (!end) return handles;
+  const handle = {...end, kind: 'base', point: base.point, action: 'move-part', color: PIVOT_HANDLE_COLORS.origin,
+    selected: true, joined: false, static: false, ik: false, connector: false};
+  handles.groups?.push({uid: base.uid, offset: handles.length, handles: [handle]});
+  handles.push(handle);
+  return handles;
+}
+
+/**
+ * The base handle's gestures on the stage. `app` is what the Blocks interface reaches of the app (characters.mjs): the editor, the
+ * stage's overlay and viewport, `worldPoint(event)`, `jointAt(point)` (the handle nearest a point, as the stage finds it), the
+ * depth key, the message slot. A press on the base moves the part with every move of the pointer, one step of history; a
+ * double-click puts it back. Answers `{message(), menuRows(), reset(what), cancel()}`.
+ */
+export function installPartHandles(app) {
+  const {editor, overlay} = app;
+  let gesture = null, hover = null;
+
+  const baseAt = event => {
+    if (!partOffsets(editor)) return null;
+    const hit = app.jointAt(app.worldPoint(event));
+    return hit?.kind === 'base' ? hit : null;
+  };
+  const partOf = hit => {
+    const segment = hit.g?.segments?.[hit.joint]?.seg;
+    return {uid: hit.uid, segment: Number(segment?.segment_id), name: segment?.name || ''};
+  };
+  const say = () => app.syncModeMessage();
+
+  function begin(event) {
+    if (gesture || event.button !== 0 || !event.isPrimary || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || app.depthHeld()) return;
+    if (app.workspace() !== 'animate') return;
+    const hit = baseAt(event);
+    if (!hit) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    app.pause(); app.finishEdit();
+    app.viewport.focus({preventScroll: true});
+    if (!editor.beginDrag('Move part')) return;
+    overlay.setPointerCapture(event.pointerId);
+    gesture = {pointer: event.pointerId, ...partOf(hit), last: app.worldPoint(event), moved: false};
+    say();
+  }
+
+  function move(event) {
+    if (!gesture || event.pointerId !== gesture.pointer) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    // Esc or another command ended the session's gesture: this one ends with it.
+    if (!editor.dragging) { finish(false); return; }
+    const at = app.worldPoint(event), dx = at.x - gesture.last.x, dy = at.y - gesture.last.y;
+    if (!dx && !dy) return;
+    // Each step moves by what the pointer moved since the last: the part keeps the place the press took on it, so nothing jumps.
+    partOffsets(editor)?.move(gesture.uid, gesture.segment, dx, dy);
+    gesture.last = at; gesture.moved = true;
+    app.requestRender(); app.queueUI();
+    say();
+  }
+
+  function finish(commit) {
+    const ended = gesture;
+    if (!ended) return;
+    gesture = null;
+    if (overlay.hasPointerCapture?.(ended.pointer)) overlay.releasePointerCapture(ended.pointer);
+    if (editor.dragging) commit && ended.moved ? editor.commitDrag() : editor.cancelDrag();
+    app.queueUI(); app.requestRender(); say();
+  }
+
+  function reset(what = 'all') {
+    if (!selectedPart(editor)) return false;
+    app.pause(); app.finishEdit();
+    resetPart(editor, what);
+    app.queueUI(); app.requestRender();
+    return true;
+  }
+
+  const guard = app.guarded;
+  overlay.addEventListener('pointerdown', guard(begin), {capture: true});
+  overlay.addEventListener('pointermove', guard(move), {capture: true});
+  const up = guard(event => {
+    if (!gesture || event.pointerId !== gesture.pointer) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    finish(event.type === 'pointerup');
+  });
+  overlay.addEventListener('pointerup', up, {capture: true});
+  overlay.addEventListener('pointercancel', up, {capture: true});
+  overlay.addEventListener('lostpointercapture', event => { if (gesture && event.pointerId === gesture.pointer) guard(() => finish(true))(); });
+  // A double-click on the base puts the part back where it hangs.
+  overlay.addEventListener('dblclick', guard(event => {
+    const hit = !gesture && baseAt(event);
+    if (!hit) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    const part = partOf(hit);
+    app.pause(); app.finishEdit();
+    partOffsets(editor)?.reset(part.uid, part.segment, 'offset');
+    app.queueUI(); app.requestRender();
+  }), {capture: true});
+  // After the stage's own hover (which sets the cursor every move): over the base, the cursor and the message slot say what it does.
+  overlay.addEventListener('pointermove', guard(event => {
+    if (gesture || event.buttons) return;
+    const hit = baseAt(event), next = hit ? partOf(hit) : null;
+    if (next) overlay.style.cursor = 'move';
+    if ((next?.segment ?? null) !== (hover?.segment ?? null) || next?.uid !== hover?.uid) { hover = next; say(); }
+  }));
+  overlay.addEventListener('pointerleave', () => { if (hover) { hover = null; say(); } });
+
+  return {
+    reset,
+    /** The message slot's words while the base is dragged or the pointer rests on it: `stageHead.showMode`'s argument. */
+    message() {
+      const part = gesture ?? hover;
+      if (!part) return null;
+      const key = gesture ? 'blocksCharacters.part.moving' : 'blocksCharacters.part.baseHint';
+      return {key: 'box-part-move', icon: 'move', title: part.name, message: `· ${interfaceText(key)}`};
+    },
+    /** The stage menu's rows for the selected part: put it back in place, or reset all of its pose. */
+    menuRows() {
+      if (!partOffsets(editor) || !selectedPart(editor)) return [];
+      return [
+        {label: interfaceText('blocksCharacters.part.putBackInPlace'), labelKey: 'blocksCharacters.part.putBackInPlace', icon: 'reset', run: () => reset('offset')},
+        {label: interfaceText('blocksCharacters.part.reset'), labelKey: 'blocksCharacters.part.reset', icon: 'reset', run: () => reset('all')},
+      ];
+    },
+    cancel() { if (gesture) finish(false); },
+  };
+}

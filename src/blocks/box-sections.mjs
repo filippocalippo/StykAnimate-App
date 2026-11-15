@@ -1,8 +1,10 @@
 /**
  * A box figure's sections in Properties (docs/BLOCKS.md, "Box figures" › In the interface; experience.md §5.1):
  *
- * - **Facing** (the figure) and **Turn** (a selected part): the turn dial (box-dial.mjs) with the view's words beside it
- *   and a step either way; for a part, **Tilt** in the Order stepper's grammar ("Tilt ↓ 0° ↑"); the views a turn has
+ * - **Facing** (the figure) and **Pose** (a selected part): the turn dial (box-dial.mjs) with the view's words beside it
+ *   and a step either way; for a part everything about it in one place: **Tilt** in the Order stepper's grammar
+ *   ("Tilt ↓ 0° ↑") beside its **Angle** (its swing, the joint's own field), its **Position** (how far it is moved from
+ *   where it hangs, src/blocks/part-handles.mjs) with **Put back**, and **Reset part** in the title; the views a turn has
  *   (45° │ 22.5°) as a quiet choice. A part that carries the others (a torso) turns the whole figure, as a drag on it does.
  * - **Looks** (a mob): the choices the game art service lists for it (a baby, a coat, a profession, a colour), only those
  *   it has; each change is one history step that re-skins the figure.
@@ -20,6 +22,7 @@ import {gameArt} from './app-context.mjs';
 import {dialMarkup, installDials, paintDial, viewDegrees} from './box-dial.mjs';
 import {boxPicture, forgetPictures, keptPicture, poseDocument} from './box-pictures.mjs';
 import {boxPose, createTurnTracker, degreesText, signedDegrees, turnTargetOf, turnWordsKey} from './box-turn.mjs';
+import {offsetFor, offsetOf, partOffsets, positionOf, resetPart, texelOf} from './part-handles.mjs';
 
 /** The size of the inspector's dial in CSS pixels (its picture is the middle of it). */
 const DIAL_PICTURE = 64;
@@ -97,10 +100,11 @@ function pictureKey(definition, object, segment) {
 }
 
 /**
- * The core section of the selected box figure for the inspector, Facing (the figure) or Turn (`joint`: a part), first in its
- * context; [] when the selection is not one box figure.
+ * The core section of the selected box figure for the inspector, Facing (the figure) or Pose (`joint`: a part), first in its
+ * context; [] when the selection is not one box figure. `number(label, key, value, unit, extra)` is the inspector's own number
+ * row (its precision and animated values); without it a part's Angle and Position are left out.
  */
-export function boxSections(editor, {joint = false} = {}) {
+export function boxSections(editor, {joint = false, number = null} = {}) {
   if (editor.selectedUids?.size !== 1) return [];
   const definition = selectedDefinition(editor);
   if (!definition) return [];
@@ -124,10 +128,34 @@ export function boxSections(editor, {joint = false} = {}) {
     description: interfaceText('blocksCharacters.viewsDescription'), descriptionKey: 'blocksCharacters.viewsDescription',
     options: [8, 16].map(count => ({value: count, label: interfaceText(count === 8 ? 'blocksCharacters.views8' : 'blocksCharacters.views16'), labelKey: count === 8 ? 'blocksCharacters.views8' : 'blocksCharacters.views16',
       tip: interfaceText(count === 8 ? 'blocksCharacters.views8Tip' : 'blocksCharacters.views16Tip'), tipKey: count === 8 ? 'blocksCharacters.views8Tip' : 'blocksCharacters.views16Tip', data: {'box-steps': count}}))};
-  const turn = {id: 'box-turn', title: target.whole ? interfaceText('blocksCharacters.facing') : interfaceText('blocksCharacters.turn'), titleKey: target.whole ? 'blocksCharacters.facing' : 'blocksCharacters.turn',
-    rows: [{kind: 'markup', html: `<div class="box-turn" data-section="box-turn-control">${dial}${turnSide(target.view, {stepLeft: stepButton(-1), stepRight: stepButton(1)})}</div>`},
-      tilt ? {kind: 'grid', rows: [tilt, views]} : views]};
-  return [turn];
+  const control = {kind: 'markup', html: `<div class="box-turn" data-section="box-turn-control">${dial}${turnSide(target.view, {stepLeft: stepButton(-1), stepRight: stepButton(1)})}</div>`};
+  // The figure faces; a part, its body too (whose turn turns the figure, as a drag on it does), has its whole pose here.
+  if (!target.part) return [{id: 'box-turn', title: interfaceText('blocksCharacters.facing'), titleKey: 'blocksCharacters.facing', rows: [control, views]}];
+  return [{id: 'box-turn', title: interfaceText('blocksCharacters.pose'), titleKey: 'blocksCharacters.pose',
+    actions: partOffsets(editor) ? [{action: 'box-part-reset', icon: 'reset', label: interfaceText('blocksCharacters.part.reset'), labelKey: 'blocksCharacters.part.reset',
+      tip: interfaceText('blocksCharacters.part.resetTip', {name: target.part.name}), tipKey: 'blocksCharacters.part.resetTip', tipParams: {name: target.part.name}}] : [],
+    rows: [control, {kind: 'grid', rows: [tilt, number && partAngle(editor, number)].filter(Boolean)}, ...partPosition(editor, definition, pose, target.part, number), {...views, inline: false}]}];
+}
+
+/** A part's Angle: its swing, the joint's own field (`joint_angle`, which the inspector writes as any joint's angle). */
+function partAngle(editor, number) {
+  const joint = editor.selectedJoint, angle = editor.object?.angles?.[joint] ?? editor.figure?.segments?.[joint]?.angle_rad ?? 0;
+  return number(interfaceText('inspectorView.angle'), 'joint_angle', angle * 180 / Math.PI, '°', {labelKey: 'inspectorView.angle', labelParams: {},
+    description: interfaceText('blocksCharacters.part.angleDescription'), descriptionKey: 'blocksCharacters.part.angleDescription'});
+}
+
+/** A part's Position (how far it is moved from where it hangs) with Put back, when the engine moves parts. */
+function partPosition(editor, definition, pose, part, number) {
+  if (!number || !partOffsets(editor)) return [];
+  const entry = pose.parts.find(candidate => candidate.segment === part.segment), at = positionOf(entry, texelOf(editor, definition));
+  const moved = offsetOf(entry).some(value => value !== 0);
+  const field = (axis, value) => number(axis, `box_offset_${axis.toLowerCase()}`, value, 'px', {field: false,
+    description: interfaceText(`blocksCharacters.part.position${axis}`), descriptionKey: `blocksCharacters.part.position${axis}`});
+  const putBack = renderButton({action: 'box-part-put-back', icon: 'reset', text: true, size: 'sm', disabled: !moved,
+    label: interfaceText('blocksCharacters.part.resetPosition'), labelKey: 'blocksCharacters.part.resetPosition',
+    tip: interfaceText('blocksCharacters.part.resetPositionTip'), tipKey: 'blocksCharacters.part.resetPositionTip'}, {t: interfaceText}, {size: 'sm'});
+  return [{kind: 'markup', html: `<div class="ui-row box-position-row"><span class="ui-row-label" data-i18n="blocksCharacters.part.position">${escapeHTML(interfaceText('blocksCharacters.part.position'))}</span>${putBack}</div>`},
+    {kind: 'grid', rows: [field('X', at.x), field('Y', at.y)]}];
 }
 
 /** The titled sections of the selected box figure, after its core ones: Looks (a mob), Skin (a player), where its pictures came from. */
@@ -249,6 +277,18 @@ export function installBoxSections(app) {
   app.actions['box-turn-right'] = () => step(t => t.whole ? {turn: 1} : {segment: t.part.segment, turn: 1});
   app.actions['box-tilt-down'] = () => step(t => t.part ? {segment: t.part.segment, tilt: -1} : {tilt: 0});
   app.actions['box-tilt-up'] = () => step(t => t.part ? {segment: t.part.segment, tilt: 1} : {tilt: 0});
+  // The part put back where it hangs, or all of its pose reset (src/blocks/part-handles.mjs): one history step each.
+  app.actions['box-part-put-back'] = () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'offset'); });
+  app.actions['box-part-reset'] = () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'all'); });
+
+  /** The selected part's offset after Position's `axis` ('x' or 'y') is set to `value` scene pixels, or null. */
+  const offsetWith = (axis, value) => {
+    const t = target(), definition = selectedDefinition(editor);
+    if (!t?.part || !definition || !Number.isFinite(value)) return null;
+    const k = texelOf(editor, definition), now = positionOf(t.pose.parts.find(part => part.segment === t.part.segment), k);
+    return {segment: t.part.segment, offset: offsetFor(axis === 'x' ? value : now.x, axis === 'y' ? value : now.y, k)};
+  };
+  const positionAxis = element => /^box_offset_([xy])$/.exec(element?.dataset?.property ?? '')?.[1] ?? null;
 
   // Tilt typed in degrees, and its label dragged sideways a step every 24 px, as the stage's D-drag does.
   root.addEventListener('change', guard(event => {
@@ -258,10 +298,42 @@ export function installBoxSections(app) {
       if (t?.part && Number.isFinite(value)) run(() => { app.finishEdit(); editor.setBoxPart({segment: t.part.segment, tilt: value}); });
       return;
     }
+    const axis = positionAxis(event.target.closest?.('input[data-property]'));
+    if (axis) {
+      const next = offsetWith(axis, Number(event.target.value));
+      if (next) run(() => { app.finishEdit(); partOffsets(editor)?.set(editor.selectedUid, next.segment, next.offset); });
+      return;
+    }
     const look = event.target.closest?.('[data-box-look]');
     if (look && (look.tagName === 'SELECT' || look.type === 'checkbox')) void changeLook(look.dataset.boxLook, look.type === 'checkbox' ? (look.checked ? 1 : 0) : look.value);
   }));
   let scrub = null;
+  let slide = null;
+  root.addEventListener('pointerdown', guard(event => {
+    const handle = event.target.closest?.('[data-property-scrub]'), axis = handle && positionAxis(handle.closest('.ui-field')?.querySelector('input[data-property]'));
+    if (!axis || event.button !== 0) return;
+    const t = target(), definition = selectedDefinition(editor);
+    if (!t?.part || !definition || !partOffsets(editor)) return;
+    event.preventDefault(); event.stopPropagation();
+    app.pause(); app.finishEdit();
+    if (!editor.beginDrag('Move part')) return;
+    handle.setPointerCapture(event.pointerId);
+    const start = positionOf(t.pose.parts.find(part => part.segment === t.part.segment), texelOf(editor, definition))[axis];
+    slide = {handle, pointer: event.pointerId, axis, start, x: event.clientX};
+  }), {capture: true});
+  root.addEventListener('pointermove', guard(event => {
+    if (!slide || event.pointerId !== slide.pointer) return;
+    const scale = event.shiftKey ? .1 : 1, next = offsetWith(slide.axis, slide.start + (event.clientX - slide.x) * scale);
+    if (next) run(() => { partOffsets(editor)?.set(editor.selectedUid, next.segment, next.offset); });
+  }));
+  const endSlide = guard(event => {
+    if (!slide || event.pointerId !== slide.pointer) return;
+    const ended = slide; slide = null;
+    run(() => { if (editor.dragging) event.type === 'pointercancel' ? editor.cancelDrag() : editor.commitDrag(); });
+    if (ended.handle.hasPointerCapture?.(event.pointerId)) ended.handle.releasePointerCapture(event.pointerId);
+  });
+  root.addEventListener('pointerup', endSlide);
+  root.addEventListener('pointercancel', endSlide);
   root.addEventListener('pointerdown', guard(event => {
     const label = event.target.closest?.('[data-property-row="box_tilt"] [data-property-scrub]');
     const t = label && event.button === 0 && target();

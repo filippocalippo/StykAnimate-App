@@ -18,6 +18,7 @@ import {appUI, gameArt} from './app-context.mjs';
 import {registerCardKind} from './card-kinds.mjs';
 import {installBoxSections} from './box-sections.mjs';
 import {boxPose, installBoxTurning} from './box-turn.mjs';
+import {installPartHandles} from './part-handles.mjs';
 import {chooseSkinFile, looksLikeSkin, openSkinDialog} from './skin-dialog.mjs';
 
 /** The name of joint `id` of figure `uid` as a person reads it: the part's name, else "Joint 4"; the origin is "origin". */
@@ -68,6 +69,21 @@ export function installBlocksCharacters(app) {
   const context = {...app, hasBoxFigures, chooseSkinFile: () => chooseSkinFile(),
     say: message => appUI()?.toasts?.show({message: interfaceText(message.messageKey, message.messageParams), messageKey: message.messageKey, messageParams: message.messageParams})};
   const turning = installBoxTurning(context);
+  const parts = installPartHandles(context);
+
+  // Flip (Shift+H, Shift+V, the quick button, the menu) with a part of a box figure selected turns the whole character the other
+  // way, the part staying selected: a part's angle flipped alone is not what a person flipping a character means.
+  for (const [id, axis] of [['mirror', 'horizontal'], ['mirror-vertical', 'vertical']]) {
+    const flip = app.actions?.[id];
+    if (typeof flip !== 'function') continue;
+    app.actions[id] = (...args) => {
+      const uid = editor.selectedUid, joint = editor.selectedJoint;
+      if (editor.selectedUids?.size !== 1 || !(joint >= 0) || !editor.figure?._styk?.box) return flip(...args);
+      editor.select(uid, -1);
+      try { return app.rangeFrames() ? editor.mirrorFiguresInFrames(axis, app.rangeFrames()) : editor.mirrorFigure(axis); }
+      finally { editor.select(uid, joint); }
+    };
+  }
   const sections = installBoxSections(context);
 
   /** Says `key` in the message slot with Undo, as a wide edit does ("Diamond Sword held in Steve · Right hand · Undo"). */
@@ -195,9 +211,11 @@ export function installBlocksCharacters(app) {
       // Build opens a box figure unchanged; what it cannot change there it says while it is open (its joints are its shape's).
       if (app.workspace() === 'rig' && editor.figure?._styk?.box) return {key: 'box-build', icon: 'lock', title: interfaceText('blocksCharacters.build.title'),
         titleKey: 'blocksCharacters.build.title', message: interfaceText('blocksCharacters.build.message'), messageKey: 'blocksCharacters.build.message'};
-      return turning.message();
+      return parts.message() ?? turning.message();
     },
-    cancel: () => turning.cancel(),
+    /** The stage menu's rows for a selected part of a box figure (put it back in place, reset it). */
+    menuRows: () => parts.menuRows(),
+    cancel: () => { parts.cancel(); turning.cancel(); },
     dispose() { for (const remove of removals) remove(); },
   };
 }

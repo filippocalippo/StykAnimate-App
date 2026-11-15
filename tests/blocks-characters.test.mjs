@@ -321,8 +321,19 @@ test('Properties shows Facing for a box figure, Turn and Tilt for its part, Look
   assert.match(facing[0].rows[0].html, /role="slider"[^>]*aria-valuemax="7"[^>]*aria-valuenow="0"[^>]*aria-valuetext="Front, 0°"/, 'one slider, a screen reader hears its view');
   editor.select(mob.unique_id, segmentIndex(editor, 'Head') >= 0 ? segmentIndex(editor, 'Head') : 1);
   const turn = boxSections(editor, {joint: true});
-  assert.equal(turn[0].titleKey, 'blocksCharacters.turn');
+  assert.equal(turn[0].titleKey, 'blocksCharacters.pose', 'a part has its whole pose in one section');
   assert.equal(turn[0].rows[1].rows[0].key, 'box_tilt', 'Tilt in the stepper\'s grammar');
+  // In Properties, the part's Pose holds its Angle beside Tilt; the Joint section and what a box part does not have (draw order,
+  // shape) are left out, and its quick row flips the character and resets the part instead of Front and Back.
+  const part = inspectorDescriptor({editor}), sectionsOf = descriptor => descriptor.sections.filter(Boolean);
+  const pose = sectionsOf(part).find(section => section.id === 'box-turn');
+  assert.deepEqual(pose.rows[1].rows.map(row => row.key), ['box_tilt', 'joint_angle']);
+  assert.ok(sectionsOf(part).find(section => section.id === 'joint').hidden, 'no Joint section beside Pose');
+  const style = sectionsOf(part).find(section => section.id === 'style').rows[0].rows.filter(Boolean);
+  assert.ok(!style.some(row => row.key === 'segment_z_order' || row.id === 'segment-shape'), 'no draw order or shape for a box part');
+  assert.equal(part.quick.context, 'box-part');
+  editor.select(mob.unique_id, -1);
+  assert.equal(inspectorDescriptor({editor}).quick.context, 'box', "a character's quick row says On top and Behind");
   // Looks are read from the service once, then shown: the choices this mob has.
   editor.select(mob.unique_id, -1);
   forgetSources();
