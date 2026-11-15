@@ -968,6 +968,11 @@ pub struct Solid {
     pub half: [[f64; 3]; 3],
     /// `[x0, y0, x1, y1]`.
     pub bounds: [f64; 4],
+    /// The outline of its picture ([`Solid::outline`]), how many corners it has and twice its area: worked out once, every pair it is
+    /// judged in reads them.
+    outline: [[f64; 2]; 6],
+    corners: u8,
+    area: f64,
 }
 
 impl Solid {
@@ -982,8 +987,17 @@ impl Solid {
 
     /// A flat solid: a parallelogram (a face) about `centre` with half-edges `a` and `b`.
     pub fn flat(centre: [f64; 3], a: [f64; 3], b: [f64; 3]) -> Solid {
-        let (rx, ry) = (a[0].abs() + b[0].abs(), a[1].abs() + b[1].abs());
-        Solid { centre, half: [a, b, [0.0; 3]], bounds: [centre[0] - rx, centre[1] - ry, centre[0] + rx, centre[1] + ry] }
+        Solid::about(centre, [a, b, [0.0; 3]])
+    }
+
+    /// The solid about `centre` with half-edges `half`, its bounds and outline worked out.
+    fn about(centre: [f64; 3], half: [[f64; 3]; 3]) -> Solid {
+        let reach = |k: usize| half.iter().map(|h: &[f64; 3]| h[k].abs()).sum::<f64>();
+        let (rx, ry) = (reach(0), reach(1));
+        let mut solid = Solid { centre, half, bounds: [centre[0] - rx, centre[1] - ry, centre[0] + rx, centre[1] + ry], ..Default::default() };
+        let (outline, corners) = solid.outline();
+        (solid.outline, solid.corners, solid.area) = (outline, corners as u8, twice_area(&outline[..corners]));
+        solid
     }
 
     /// The box about `pivot`, each vector of the view (`orient` applied) taken through `picture`.
@@ -991,16 +1005,15 @@ impl Solid {
         let [low, high] = [cube.corners[0], cube.corners[7]];
         let centre = picture(apply(orient, std::array::from_fn(|axis| (low[axis] + high[axis]) / 2.0 - pivot[axis])));
         let half = std::array::from_fn(|axis| picture(apply(orient, std::array::from_fn(|k| (cube.corners[1 << axis][k] - low[k]) / 2.0))));
-        let reach = |k: usize| half.iter().map(|h: &[f64; 3]| h[k].abs()).sum::<f64>();
-        let (rx, ry) = (reach(0), reach(1));
-        Solid { centre, half, bounds: [centre[0] - rx, centre[1] - ry, centre[0] + rx, centre[1] + ry] }
+        Solid::about(centre, half)
     }
 
     /// The box with its centre drawn `by` further (its pivot's place) and `depth` nearer.
     fn moved(self, by: [f64; 2], depth: f64) -> Solid {
         let [x, y, z] = self.centre;
         let b = self.bounds;
-        Solid { centre: [x + by[0], y + by[1], z + depth], bounds: [b[0] + by[0], b[1] + by[1], b[2] + by[0], b[3] + by[1]], ..self }
+        let outline = self.outline.map(|[cx, cy]| [cx + by[0], cy + by[1]]);
+        Solid { centre: [x + by[0], y + by[1], z + depth], bounds: [b[0] + by[0], b[1] + by[1], b[2] + by[0], b[3] + by[1]], outline, ..self }
     }
 
     /// The outline of its picture, a convex polygon (counter-clockwise with x right and y up), and how many corners it has: the
@@ -1029,8 +1042,9 @@ impl Solid {
         (corners, 2 * count)
     }
 
-    /// The depth of its surface nearest the viewer at `point` of its picture: the largest depth of the faces whose pictures hold the
-    /// point. `None` outside its picture.
+    /// The depth of its surface nearest the viewer at `point` of its picture: the largest depth of the faces pointing at the viewer
+    /// whose pictures hold the point (of each pair of opposite faces, the one whose half-edge across it points at the viewer, as
+    /// [`Solid::front_faces`] says). `None` outside its picture.
     fn front(&self, point: [f64; 2]) -> Option<f64> {
         let d = [point[0] - self.centre[0], point[1] - self.centre[1]];
         let mut front: Option<f64> = None;
@@ -1040,17 +1054,50 @@ impl Solid {
             if det == 0.0 {
                 continue;
             }
-            for side in [-1.0, 1.0] {
-                // The face where the box's coordinate along `hk` is `side`: the point is `centre + side·hk + u·hi + v·hj` there.
-                let r = [d[0] - side * hk[0], d[1] - side * hk[1]];
-                let (u, v) = ((r[0] * hj[1] - r[1] * hj[0]) / det, (hi[0] * r[1] - hi[1] * r[0]) / det);
-                if u.abs() <= 1.0 + 1e-9 && v.abs() <= 1.0 + 1e-9 {
-                    let z = self.centre[2] + side * hk[2] + u * hi[2] + v * hj[2];
-                    front = Some(front.map_or(z, |nearest| nearest.max(z)));
-                }
+            // The face where the box's coordinate along `hk` is `side`: the point is `centre + side·hk + u·hi + v·hj` there.
+            let side = if hk[2] < 0.0 { -1.0 } else { 1.0 };
+            let r = [d[0] - side * hk[0], d[1] - side * hk[1]];
+            let (u, v) = ((r[0] * hj[1] - r[1] * hj[0]) / det, (hi[0] * r[1] - hi[1] * r[0]) / det);
+            if u.abs() <= 1.0 + 1e-9 && v.abs() <= 1.0 + 1e-9 {
+                let z = self.centre[2] + side * hk[2] + u * hi[2] + v * hj[2];
+                front = Some(front.map_or(z, |nearest| nearest.max(z)));
             }
         }
         front
+    }
+}
+
+impl Solid {
+    /// Whether its picture and `other`'s overlap with some area, not only touching: no edge of either outline separates them (two
+    /// convex pictures that do not overlap are separated along a side of one), each overlapping along every side by more than a
+    /// billionth of their reach there.
+    fn overlaps(&self, other: &Solid) -> bool {
+        if self.corners < 4 || other.corners < 4 {
+            return false;
+        }
+        let reach = |solid: &Solid, n: [f64; 2]| solid.half.iter().map(|h| (h[0] * n[0] + h[1] * n[1]).abs()).sum::<f64>();
+        self.half.iter().chain(other.half.iter()).all(|h| {
+            let n = [-h[1], h[0]];
+            if n == [0.0, 0.0] {
+                return true;
+            }
+            let (ra, rb) = (reach(self, n), reach(other, n));
+            let apart = ((other.centre[0] - self.centre[0]) * n[0] + (other.centre[1] - self.centre[1]) * n[1]).abs();
+            ra + rb - apart > (ra + rb) * 1e-9
+        })
+    }
+
+    /// Whether `point` lies inside its picture, more than a billionth of its size from its outline: a point on an edge (a centre on
+    /// the side of a box it touches) is on it however the picture is turned and rounded.
+    fn holds(&self, point: [f64; 2]) -> bool {
+        let count = self.corners as usize;
+        let margin = 1e-9 * (self.bounds[2] - self.bounds[0] + self.bounds[3] - self.bounds[1]);
+        count >= 4
+            && (0..count).all(|at| {
+                let (p, q) = (self.outline[at], self.outline[(at + 1) % count]);
+                let edge = [q[0] - p[0], q[1] - p[1]];
+                edge[0] * (point[1] - p[1]) - edge[1] * (point[0] - p[0]) > margin * (edge[0].abs() + edge[1].abs())
+            })
     }
 }
 
@@ -1064,42 +1111,48 @@ fn twice_area(corners: &[[f64; 2]]) -> f64 {
         .sum()
 }
 
-/// A convex polygon being clipped: up to sixteen corners (a convex polygon of six sides clipped by one of six has at most twelve).
+/// A convex polygon being clipped: up to sixteen corners (a convex polygon of six sides clipped by one of six has at most twelve),
+/// clipped from one of its two lists into the other and back, nothing copied.
 #[derive(Clone, Copy)]
 struct Polygon {
-    corners: [[f64; 2]; 16],
+    lists: [[[f64; 2]; 16]; 2],
+    /// The list that holds it, and how many corners.
+    list: usize,
     count: usize,
 }
 
 impl Polygon {
     fn of(corners: &[[f64; 2]]) -> Polygon {
-        let mut polygon = Polygon { corners: [[0.0; 2]; 16], count: corners.len().min(16) };
-        polygon.corners[..polygon.count].copy_from_slice(&corners[..polygon.count]);
+        let mut polygon = Polygon { lists: [[[0.0; 2]; 16]; 2], list: 0, count: corners.len().min(16) };
+        polygon.lists[0][..polygon.count].copy_from_slice(&corners[..polygon.count]);
         polygon
     }
 
     fn corners(&self) -> &[[f64; 2]] {
-        &self.corners[..self.count]
+        &self.lists[self.list][..self.count]
     }
 
     /// The part where `side` is not negative (`side` linear); `false` when less than a triangle is left.
     fn clip(&mut self, side: impl Fn([f64; 2]) -> f64) -> bool {
-        let mut clipped = [[0.0; 2]; 16];
+        let [first, second] = &mut self.lists;
+        let (from, to) = if self.list == 0 { (&*first, second) } else { (&*second, first) };
         let mut kept = 0;
-        for k in 0..self.count {
-            let (s, t) = (self.corners[k], self.corners[(k + 1) % self.count]);
-            let (ds, dt) = (side(s), side(t));
-            if ds >= 0.0 && kept < clipped.len() {
-                clipped[kept] = s;
+        let mut last = from[self.count - 1];
+        let mut last_side = side(last);
+        for &corner in &from[..self.count] {
+            let here = side(corner);
+            if (last_side >= 0.0) != (here >= 0.0) && kept < 16 {
+                let f = last_side / (last_side - here);
+                to[kept] = [last[0] + f * (corner[0] - last[0]), last[1] + f * (corner[1] - last[1])];
                 kept += 1;
             }
-            if (ds >= 0.0) != (dt >= 0.0) && kept < clipped.len() {
-                let f = ds / (ds - dt);
-                clipped[kept] = [s[0] + f * (t[0] - s[0]), s[1] + f * (t[1] - s[1])];
+            if here >= 0.0 && kept < 16 {
+                to[kept] = corner;
                 kept += 1;
             }
+            (last, last_side) = (corner, here);
         }
-        (self.corners, self.count) = (clipped, kept);
+        (self.list, self.count) = (1 - self.list, kept);
         kept >= 3
     }
 
@@ -1196,27 +1249,34 @@ impl Solid {
     }
 }
 
-/// Where the pictures of `a` and `b` overlap: a point inside the overlap (the mean of its corners) and twice its area. `None` where
+/// Where the pictures of `a` and `b` overlap: a point inside the overlap (its centroid) and twice its area. `None` where
 /// they do not overlap, or only touch: an overlap of no more than a millionth of the smaller picture.
 fn overlap(a: &Solid, b: &Solid) -> Option<([f64; 2], f64)> {
-    let ((outline_a, na), (outline_b, nb)) = (a.outline(), b.outline());
+    let (na, nb) = (a.corners as usize, b.corners as usize);
     if na < 4 || nb < 4 {
         return None;
     }
-    let smaller = twice_area(&outline_a[..na]).min(twice_area(&outline_b[..nb]));
+    let smaller = a.area.min(b.area);
     if !(smaller > 0.0) {
         return None;
     }
-    let mut both = Polygon::of(&outline_a[..na]);
-    if !both.clip_by(&outline_b[..nb]) {
+    let mut both = Polygon::of(&a.outline[..na]);
+    if !both.clip_by(&b.outline[..nb]) {
         return None;
     }
     let area = twice_area(both.corners());
     if !(area > smaller * 1e-6) {
         return None;
     }
-    let sum = both.corners().iter().fold([0.0; 2], |sum, c| [sum[0] + c[0], sum[1] + c[1]]);
-    Some(([sum[0] / both.count as f64, sum[1] / both.count as f64], area))
+    // Its centroid, the middle of its area: a corner listed twice, as clipping at a corner may list it, adds nothing.
+    let corners = both.corners();
+    let mut sum = [0.0; 2];
+    for at in 0..corners.len() {
+        let (p, q) = (corners[at], corners[(at + 1) % corners.len()]);
+        let cross = p[0] * q[1] - p[1] * q[0];
+        sum = [sum[0] + (p[0] + q[0]) * cross, sum[1] + (p[1] + q[1]) * cross];
+    }
+    Some(([sum[0] / (3.0 * area), sum[1] / (3.0 * area)], area))
 }
 
 /// Which of two boxes is in front where their pictures overlap: over how much of the overlap (twice its area) `a` is nearer the
@@ -1231,13 +1291,19 @@ fn overlap(a: &Solid, b: &Solid) -> Option<([f64; 2], f64)> {
 /// each is nearer, and the order right over more of it is the one taken. Every number here is a sum, product or quotient, so every
 /// platform decides alike.
 pub fn in_front(a: &Solid, b: &Solid) -> Option<[f64; 2]> {
-    judge(a, b).map(|(split, _)| split)
+    judge(a, b, true).map(|(split, _)| split)
 }
 
-/// [`in_front`], and the point of the overlap it was judged at.
-fn judge(a: &Solid, b: &Solid) -> Option<([f64; 2], [f64; 2])> {
+/// [`in_front`], and the point of the overlap it was judged at. Not `exact`, two boxes whose depths overlap are judged at that one
+/// point whether or not they pass through each other: exact for two that do not, and for two that do, the whole overlap goes to the
+/// one nearer there, without the split (what a figure's parts are ordered by in every frame, where limbs swung across a body in
+/// the picture pass through it all the time: the split is worked out only where the boxes of two parts disagree).
+fn judge(a: &Solid, b: &Solid, exact: bool) -> Option<([f64; 2], [f64; 2])> {
     if !bounds_meet(a.bounds, b.bounds) {
         return None;
+    }
+    if !exact {
+        return judge_at_a_point(a, b);
     }
     let (point, area) = overlap(a, b)?;
     let (da, db) = (a.depths(), b.depths());
@@ -1247,7 +1313,7 @@ fn judge(a: &Solid, b: &Solid) -> Option<([f64; 2], [f64; 2])> {
     if db[0] >= da[1] {
         return Some(([0.0, area], point));
     }
-    if !a.apart(b) {
+    if exact && !a.apart(b) {
         let split = a.fronts(b);
         return (split[0] > area * 1e-6 || split[1] > area * 1e-6).then_some((split, point));
     }
@@ -1257,6 +1323,33 @@ fn judge(a: &Solid, b: &Solid) -> Option<([f64; 2], [f64; 2])> {
         Some(([area, 0.0], point))
     } else if zb > za + level {
         Some(([0.0, area], point))
+    } else {
+        None
+    }
+}
+
+/// [`judge`] not exact, cheaply: whether the pictures overlap by their sides alone, then their depths, then the two surfaces nearest
+/// the viewer at one point of both pictures (one box's centre inside the other's picture, else the middle of the overlap). Each
+/// side's number is 1 for the one in front: only its sign is read, unless the boxes of two parts disagree, where every pair is
+/// judged again exactly.
+fn judge_at_a_point(a: &Solid, b: &Solid) -> Option<([f64; 2], [f64; 2])> {
+    if !a.overlaps(b) {
+        return None;
+    }
+    let point = if a.holds([b.centre[0], b.centre[1]]) {
+        [b.centre[0], b.centre[1]]
+    } else if b.holds([a.centre[0], a.centre[1]]) {
+        [a.centre[0], a.centre[1]]
+    } else {
+        overlap(a, b)?.0
+    };
+    let (da, db) = (a.depths(), b.depths());
+    let (za, zb) = if da[0] >= db[1] || db[0] >= da[1] { (da[1], db[1]) } else { (a.front(point)?, b.front(point)?) };
+    let level = 1e-9 * (1.0 + za.abs().max(zb.abs()));
+    if za > zb + level {
+        Some(([1.0, 0.0], point))
+    } else if zb > za + level {
+        Some(([0.0, 1.0], point))
     } else {
         None
     }
@@ -1277,7 +1370,7 @@ pub struct Ordered {
     /// so it cannot be drawn between another's boxes: the one in front over the larger overlap is drawn in front.
     pub interleaved: u32,
     /// Pairs of boxes that pass through each other, each nearer the viewer over some of their overlap: no order of the two is right
-    /// everywhere ([`in_front`]).
+    /// everywhere ([`in_front`]). Counted where the split is worked out: between parts, only where their boxes disagree.
     pub crossing: u32,
     /// Boxes in a circle (each in front of the next, the last in front of the first): no order is right; the guess broke it.
     pub circles: u32,
@@ -1297,8 +1390,8 @@ struct OrderLists {
     done: Vec<bool>,
     guess: Vec<(f64, u16)>,
     faces: Vec<Solid>,
-    /// The pairs of boxes of two groups judged, with where.
-    judged: Vec<([f64; 2], [f64; 2], Solid, Solid)>,
+    /// The pairs of boxes of two groups judged (by their places in `solids`), with where.
+    judged: Vec<([f64; 2], [f64; 2], u32, u32)>,
     order: Vec<u16>,
 }
 
@@ -1323,7 +1416,7 @@ impl OrderLists {
     /// The groups of solids given (`groups`, in the order of the guess: the farther first) drawn back to front, into `order` as
     /// positions in that list: each group after every group whose boxes are behind its own where their pictures overlap (summed over
     /// its boxes, the larger overlap winning where they disagree), and otherwise in the guess's order, which also breaks a circle.
-    fn solve(&mut self) -> Ordered {
+    fn solve(&mut self, exact: bool) -> Ordered {
         let count = self.groups.len();
         let words = count.div_ceil(64);
         self.after.clear();
@@ -1341,8 +1434,8 @@ impl OrderLists {
                 let (mut votes_i, mut votes_j) = (false, false);
                 let (group_i, group_j) = (&self.solids[a0 as usize..a1 as usize], &self.solids[b0 as usize..b1 as usize]);
                 self.judged.clear();
-                for a in group_i {
-                    for b in group_j {
+                for (at_a, a) in (a0..).zip(group_i) {
+                    for (at_b, b) in (b0..).zip(group_j) {
                         if !bounds_meet(a.bounds, b.bounds) {
                             continue;
                         }
@@ -1351,13 +1444,13 @@ impl OrderLists {
                             continue;
                         }
                         tests += 1;
-                        if let Some(([a_front, b_front], point)) = judge(a, b) {
+                        if let Some(([a_front, b_front], point)) = judge(a, b, exact) {
                             front_i += a_front;
                             front_j += b_front;
                             found.crossing += u32::from(a_front > 0.0 && b_front > 0.0);
                             votes_i |= a_front > b_front;
                             votes_j |= b_front > a_front;
-                            self.judged.push(([a_front, b_front], point, *a, *b));
+                            self.judged.push(([a_front, b_front], point, at_a, at_b));
                         }
                     }
                 }
@@ -1367,8 +1460,13 @@ impl OrderLists {
                 if votes_i && votes_j {
                     found.interleaved += 1;
                     let (mut shown_i, mut shown_j) = (0.0, 0.0);
-                    for (split, point, a, b) in &self.judged {
-                        if frontmost(a, group_i, *point) && frontmost(b, group_j, *point) {
+                    for &(judged, point, a, b) in &self.judged {
+                        let (a, b) = (&self.solids[a as usize], &self.solids[b as usize]);
+                        // Where two boxes pass through each other, the overlap split exactly where each is nearer.
+                        let split = if exact { Some(judged) } else { judge(a, b, true).map(|(split, _)| split) };
+                        let Some(split) = split else { continue };
+                        found.crossing += u32::from(!exact && split[0] > 0.0 && split[1] > 0.0);
+                        if frontmost(a, group_i, point) && frontmost(b, group_j, point) {
                             shown_i += split[0];
                             shown_j += split[1];
                         }
@@ -1455,7 +1553,7 @@ pub fn order_parts<'p>(parts: impl Iterator<Item = (&'p Part, &'p PartGeometry)>
         for (part, placed) in parts {
             lists.group(part.cubes.iter().filter(|cube| cube.layer == 0).map(|cube| Solid::of(&placed.picture, placed.depth, cube)));
         }
-        let found = lists.solve();
+        let found = lists.solve(false);
         out.clear();
         out.extend_from_slice(&lists.order);
         found
@@ -1471,7 +1569,7 @@ pub fn order_solids(solids: &[Solid], out: &mut Vec<u16>) -> Ordered {
         for &solid in solids {
             lists.group(std::iter::once(solid));
         }
-        let found = lists.solve();
+        let found = lists.solve(true);
         out.clear();
         out.extend_from_slice(&lists.order);
         found
@@ -1511,7 +1609,7 @@ pub fn face_order(part: &Part, orient: &Matrix) -> Arc<[u16]> {
             let face = lists.faces[at];
             lists.group(std::iter::once(face));
         }
-        lists.solve();
+        lists.solve(true);
         lists.order.iter().map(|&at| lists.guess[guess[at as usize]].1).collect()
     });
     part.orders.keep(orient, &order);
