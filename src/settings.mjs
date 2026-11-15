@@ -16,7 +16,7 @@ import { normalizeSectionMemory } from './inspector-kit.mjs';
 import {normalizeExportPreferences} from './export-request.mjs';
 
 import { normalizeFingerDraw, normalizeTouchSetting } from './touch/touch-mode.mjs';
-import { createBlocksSettings, normalizeTurnSteps } from './blocks/blocks-settings.mjs';
+import { createBlocksSettings, normalizePosingHints, normalizeTurnSteps } from './blocks/blocks-settings.mjs';
 
 export const EDITOR_SETTINGS_KEY = "stykanimate.editor.settings.v1";
 export const DEFAULT_EDITOR_SETTINGS = Object.freeze({
@@ -103,6 +103,8 @@ export const DEFAULT_EDITOR_SETTINGS = Object.freeze({
   tutorialsDone: Object.freeze([]),
   // Blocks (docs/BLOCKS.md): the views a new block character or part turns through, 8 (45°) or 16 (22.5°).
   blocksTurnSteps: 8,
+  // How many times the message slot has said how to turn a block character (src/blocks/characters.mjs): it stops at three.
+  blocksPosingHints: 0,
   // Blocks in Draw (src/blocks/block-tools.mjs): the hotbar's nine slots and the blocks used last, by block id.
   blocksHotbar: Object.freeze([]),
   blocksRecent: Object.freeze([]),
@@ -209,6 +211,7 @@ export function normalizeEditorSettings(value = {}) {
   if (['recent', 'name', 'modified'].includes(value?.homeSort)) result.homeSort = value.homeSort;
   result.tutorialsDone = normalizeTutorialsDone(value?.tutorialsDone);
   result.blocksTurnSteps = normalizeTurnSteps(value?.blocksTurnSteps);
+  result.blocksPosingHints = normalizePosingHints(value?.blocksPosingHints);
   result.blocksHotbar = normalizeBlockIds(value?.blocksHotbar, 9, {slots: true});
   result.blocksRecent = normalizeBlockIds(value?.blocksRecent, 24);
   return result;

@@ -130,6 +130,10 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   root that carries others) or the origin the whole figure turns, and up or down over the body leans it. A drag is one
   history step. While D is held, or a turn is under way, the message slot says what turns and its view ("Head · turned
   right · 45°"). Nothing is drawn on the stage.
+- *Finding out.* The first three times a person clicks or adds a block character (once a session; the editor setting
+  `blocksPosingHints` counts them), the message slot's quiet hint says how it turns: "Q and E turn what you selected, Shift
+  tilts it, or hold D and drag on the character". The shortcut editor lists Turning, and the dial's tooltip and steps name
+  their keys.
 - *Keys.* Q and E turn the selection a view (Shift: tilt), Animate's own keys; a held key repeats a view about every
   150 ms and the hold is one history step. Flip (Shift+H, Shift+V, the quick row, the menu) with a part of a box figure
   selected flips the whole character, the part staying selected: a part's own angle flipped alone is not what a person

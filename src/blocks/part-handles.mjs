@@ -184,6 +184,7 @@ export function installPartHandles(app) {
     const pressed = press;
     press = null;
     if (!pressed || gesture || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_SLOP) return;
+    app.posingHint?.();
     const hit = app.pick(pressed.point, {artwork: true}), parts = hit?.kind === 'segment-body' ? hit.parts ?? [] : [];
     if (parts.length < 2 || hit.uid !== editor.selectedUid) return;
     const at = pressed.uid === hit.uid ? parts.indexOf(pressed.joint) : -1;

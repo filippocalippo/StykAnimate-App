@@ -14,7 +14,8 @@
 import {t as interfaceText} from '../localization.mjs';
 import {messageError} from '../localized-error.mjs';
 import {figureRows, findFigureType} from '../figure-types.mjs';
-import {appUI, gameArt} from './app-context.mjs';
+import {appUI, commitSettings, gameArt} from './app-context.mjs';
+import {POSING_HINTS} from './blocks-settings.mjs';
 import {registerCardKind} from './card-kinds.mjs';
 import {installBoxSections} from './box-sections.mjs';
 import {boxPose, installBoxTurning} from './box-turn.mjs';
@@ -68,6 +69,18 @@ export function installBlocksCharacters(app) {
   const hasBoxFigures = () => figureRows(editor.report.figure_types ?? []).some(row => row.kind === 'Box' || row.kind === 'Item');
   const context = {...app, hasBoxFigures, chooseSkinFile: () => chooseSkinFile(),
     say: message => appUI()?.toasts?.show({message: interfaceText(message.messageKey, message.messageParams), messageKey: message.messageKey, messageParams: message.messageParams})};
+  /**
+   * The first few times a person clicks or adds a block character (once a session, three times in all), the message slot says how
+   * it turns: Q and E, Shift to tilt, D and a drag. Quiet (the slot's hint, below every other message) and gone in a few seconds.
+   */
+  let hinted = false;
+  context.posingHint = () => {
+    const shown = Number(app.settings()?.blocksPosingHints) || 0;
+    if (hinted || shown >= POSING_HINTS || app.workspace() !== 'animate' || !editor.figure?._styk?.box || editor.figure._styk.box.item) return;
+    hinted = true;
+    appUI()?.toasts?.show({message: interfaceText('blocksCharacters.posingHint'), messageKey: 'blocksCharacters.posingHint', slot: 'hint', timeout: 7000});
+    commitSettings({blocksPosingHints: shown + 1});
+  };
   const turning = installBoxTurning(context);
   const parts = installPartHandles(context);
 
@@ -100,6 +113,7 @@ export function installBlocksCharacters(app) {
     const object = placeFigure(editor, made, {at, name, hold, steps: Number(app.settings()?.blocksTurnSteps), frames: hold ? app.rangeFrames() || null : null,
       label: interfaceText('blocksCharacters.holdItem')});
     app.setTool('select'); app.queueUI(); app.requestRender();
+    if (!hold) context.posingHint();
     return object;
   }
   const guardedAsync = run => async (...args) => { try { return await run(...args); } catch (error) { app.fail(error); return null; } };

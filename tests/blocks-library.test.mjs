@@ -126,6 +126,11 @@ test('packs move a place with the keys and land where they are dropped; the turn
   assert.equal(normalizeTurnSteps('16'), 16); assert.equal(normalizeTurnSteps(22.5), 8); assert.equal(normalizeTurnSteps(undefined), 8);
   assert.equal(normalizeEditorSettings({blocksTurnSteps: '16'}).blocksTurnSteps, 16);
   assert.equal(normalizeEditorSettings({blocksTurnSteps: 12}).blocksTurnSteps, 8);
+  // The posing hint counts the times it was shown, and stops at three.
+  assert.equal(DEFAULT_EDITOR_SETTINGS.blocksPosingHints, 0);
+  assert.equal(normalizeEditorSettings({blocksPosingHints: 2}).blocksPosingHints, 2);
+  assert.equal(normalizeEditorSettings({blocksPosingHints: 9}).blocksPosingHints, 3);
+  assert.equal(normalizeEditorSettings({blocksPosingHints: 'many'}).blocksPosingHints, 0);
 });
 
 test('progress reads as plain words with one bar from the choice to the stored pack', () => {

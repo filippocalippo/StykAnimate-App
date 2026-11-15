@@ -22,6 +22,9 @@ const MB = 1024 * 1024;
 /** The turn steps a person can choose: 8 views (45°) or 16 (22.5°); BLOCKS.md stores the same `steps`. */
 export const TURN_STEPS = Object.freeze([8, 16]);
 export const normalizeTurnSteps = value => Number(value) === 16 ? 16 : 8;
+/** How many times the posing hint has been shown, 0 to POSING_HINTS (src/blocks/characters.mjs). */
+export const POSING_HINTS = 3;
+export const normalizePosingHints = value => Math.max(0, Math.min(POSING_HINTS, Math.floor(Number(value)) || 0));
 // Sizes in MB, with a decimal under 10 MB; a pack of a few kilobytes reads 0.1 MB, never 0.
 const megabytes = bytes => ({format: 'number', value: bytes > 0 ? Math.max(0.1, bytes / MB) : 0, options: {maximumFractionDigits: bytes < 10 * MB ? 1 : 0}});
 

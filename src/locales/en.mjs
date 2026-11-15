@@ -7012,6 +7012,7 @@ const messages = {
   "blocksCharacters.part.baseHint": "drag to move it as a whole · double-click puts it back",
   "blocksCharacters.part.moving": "Esc puts it back",
   "blocksCharacters.part.clickBehind": "click again for the part behind",
+  "blocksCharacters.posingHint": "Q and E turn what you selected, Shift tilts it, or hold D and drag on the character",
   "blocksCharacters.turnOf": "Turn of {name}",
   "blocksCharacters.turnLeft": "Turn left",
   "blocksCharacters.turnRight": "Turn right",
