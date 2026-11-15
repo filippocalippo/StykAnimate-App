@@ -5,16 +5,16 @@
  * tint). Nothing else is drawn, and nothing while D is up.
  *
  * A part's outline comes from the engine's artwork pick, the one a press asks (docs/engine/boxes.md, "Picking"), so it is the
- * place where a press takes that part: from a point on the part, the distance along each of 32 rays at which the pick stops
- * finding it, to within 0.75 screen pixels. It is worked out once for a target, a revision of the document, a frame and a zoom
- * (two hundred picks or so, a few milliseconds, only while D is held) and kept until one of them changes.
+ * place where a press takes that part: from a point on the part, the distance along each of 24 rays at which the pick stops
+ * finding it, to within a screen pixel. It is worked out once for a target, a revision of the document, a frame and a zoom
+ * (about 170 picks, 5 ms on a desktop, only while D is held) and kept until one of them changes.
  */
 import {drawFillHighlight} from '../builder-fill.mjs';
 
 /** Rays an outline is measured along. */
-const RAYS = 32;
+const RAYS = 24;
 /** How near the outline is to the pick's edge, in screen pixels. */
-const PRECISION_PX = 0.75;
+const PRECISION_PX = 1;
 
 /**
  * The outline of the region where `inside(point)` holds, as seen from `seed` (a point inside it), in the same units: a point

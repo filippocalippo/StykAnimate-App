@@ -298,13 +298,13 @@ test('the cue outlines where the pick finds the part, to within its precision, f
   };
   let calls = 0;
   const points = regionOutline(point => { calls++; return inside(point); }, {x: 47, y: 42}, {reach: 100, precision: 0.5});
-  assert.equal(points.length, 32);
+  assert.equal(points.length, 24);
   for (const point of points) {
     assert.ok(inside(point), 'every point is on the part');
     const out = {x: point.x + (point.x - 47) * 0.6 / Math.hypot(point.x - 47, point.y - 42), y: point.y + (point.y - 42) * 0.6 / Math.hypot(point.x - 47, point.y - 42)};
     assert.ok(!inside(out), 'and within the precision of its edge');
   }
-  assert.ok(calls < 32 * 9, `a few picks a ray: ${calls}`);
+  assert.ok(calls < 24 * 9, `a few picks a ray: ${calls}`);
 });
 
 test('a turning drag: the axis is the furthest until the first view, a boundary needs 4 px past it either way, and a flick is one view', () => {
