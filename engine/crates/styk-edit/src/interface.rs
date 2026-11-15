@@ -293,6 +293,18 @@ impl Editor {
             let bounds = styk_eval::drawlist::app_bounds_of(&shown.scene, shown.prepared.doc.as_ref(), &slots);
             styk_eval::geometry::pack_groups_with(&shown.scene, &slots, &bounds, &light, &mut packet);
         }
+        // The order the frame is drawn in, after the groups, where it is not the record's: a figure a box figure holds is drawn
+        // beside its holder (`eval::apply_box_holds`), and the joints the interface draws and picks follow what is drawn.
+        let recorded = shown.record.get("object_draw_order").and_then(Value::numbers);
+        let drawn = &shown.frame.draw_order;
+        let same = match recorded {
+            Some(recorded) => recorded.len() == drawn.len() && recorded.iter().zip(drawn).all(|(a, b)| *a == f64::from(*b)),
+            None => drawn.iter().enumerate().all(|(at, slot)| at == *slot as usize),
+        };
+        if !same {
+            packet.push(drawn.len() as f64);
+            packet.extend(drawn.iter().map(|slot| f64::from(*slot)));
+        }
         Ok(packet)
     }
 

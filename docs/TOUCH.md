@@ -197,7 +197,7 @@ current tool:
 
 | Workspace and tool | Buttons |
 | --- | --- |
-| Animate, Select and pose | Bend (the right button) · Stretch (Ctrl) · Add (Shift) · Transform (Alt) · Handles (hold R), and Depth (hold D) while the selected figure has 3D parts |
+| Animate, Select and pose | Bend (the right button) · Stretch (Ctrl) · Add (Shift) · Transform (Alt) · Handles (hold R), and Depth (hold D) while the selected figure has 3D parts, or Turn (the same held D) while it is a block character: a finger dragged sideways over a part turns it a view at a time, up or down tilts it ([BLOCKS.md](BLOCKS.md#box-figures)) |
 | Animate, Tweener | Add |
 | Animate, Edit joints | Bend · Stretch |
 | Build | Bend · Stretch · Add (by tool) |

@@ -36,8 +36,8 @@ Two words are kept apart everywhere, in stored names, modules and commands: a **
 ## Box figures
 
 A box figure is an ordinary figure whose segments carry a box. What it stores, how it is evaluated and drawn,
-how figures joined to it are placed and ordered, its commands and its refusal by the Pivot export are built
-([engine/boxes.md](engine/boxes.md)); its interface is planned.
+how figures joined to it are placed and ordered, its commands, its refusal by the Pivot export and its interface are built
+([engine/boxes.md](engine/boxes.md), and below).
 
 **Stored.** On the figure: `_styk.box = {version: 1, unit, steps, texture: {w, h}, inherit?, item?, source?}`
 (`unit`: scene units per texel; `steps`: 8 or 16, the default for its poses; `inherit: true`: joined to a part of a box
@@ -93,11 +93,45 @@ Disconnect, copying a branch of it) and Combine, which refuse it with a message.
 **Refused.** A Pivot file cannot hold a box figure: the export names the feature, as it does for the others it
 cannot keep (a Pivot figure file refuses only when the figure it saves is one).
 
-**In the interface** (Planned). A box figure's Properties show **Facing**, a part's show **Turn**: a dial with a notch per
-view and the current view drawn in its middle, with a step either way beside it and Tilt as a stepper. On the
-stage, holding the depth key (D) and dragging sideways turns what is under the pointer one view at a time, and
-up or down tilts it; Q and E turn the selection a step, with Shift they tilt. Nothing is drawn on the stage for
-this; the stage header says the view while the key is held. Touch gets Turn in the modifier dock.
+**In the interface** (`src/blocks/`: `characters.mjs` wires it, `box-turn.mjs`, `box-dial.mjs`, `box-sections.mjs`,
+`box-pictures.mjs`, `skin-dialog.mjs`; styles `src/styles/features/blocks-characters.css`).
+
+- *Adding one.* The Library's Characters, Mobs, Items and Interface cards put their figure at the stage's centre (a
+  double-click or Enter) or where the card is dropped, one history step, with the turn step the editor setting
+  `blocksTurnSteps` gives. **Your skin…** (and the Add menu's **Character from skin…**) opens a small dialog: choose a skin
+  file or drop one (until then it shows the app's own plain skin, which Add character adds), the arms preselected from the
+  file, a preview the engine draws that turns with the same dial Properties has, and **Add character**; the figure is named
+  after the file. **Player name…** (where the build can look one up) asks for the name and says that the typed name is sent
+  to the game's service. A PNG of a skin's size dropped on the stage opens the same dialog, with **Add as picture** for an
+  ordinary image; any other picture is imported as before. The Add menu's **Blocks…** opens the Library on Blocks with its
+  search focused.
+- *Selecting a part.* A click on a part's faces selects that part (the artwork pick answers the part under the point,
+  `picking::box_part_at`), as a click on a limb's stroke selects that joint.
+- *Turning on the stage.* Holding the depth key (D) and dragging sideways over a part turns it a view every 24 px (a
+  boundary needs 4 px past it either way, so a pointer resting on one never flickers; a flick under 180 ms turns one view
+  however far it goes), up or down tilts it, the axis chosen by the first clear movement; over the body (a part at the
+  root that carries others) or the origin the whole figure turns, and up or down over the body leans it. A drag is one
+  history step. While D is held, or a turn is under way, the message slot says what turns and its view ("Head · turned
+  right · 45°"). Nothing is drawn on the stage.
+- *Keys.* Q and E turn the selection a view (Shift: tilt), Animate's own keys; a held key repeats a view about every
+  150 ms and the hold is one history step.
+- *Properties.* A box figure leads with **Facing**, a selected part with **Turn**: a dial (one canvas painted in place, a
+  `role=slider` and one tab stop whose value a screen reader says, "Turned right, 45°") with a notch per view, seen from
+  above with the viewer at the bottom, and the figure or the part in its current view drawn in its middle by the engine's
+  preview worker; a press on a notch or a drag around it turns it (a drag is one history step), the arrow keys step it,
+  Home goes to the front; beside it the view's words and a step either way; **Tilt** for a part in the Order stepper's
+  grammar ("Tilt ↓ 0 ↑", its label dragged sideways a view every 24 px); the views a turn has (45° │ 22.5°). A part's
+  Joint section shows its swing and Static alone. A mob's **Looks** are the choices the service lists for it (switches,
+  selects and colour swatches, only those it has and those whose `requires` hold), each change one history step that gives
+  it the new shape and picture (`replaceBoxModel`), its pose kept; a player's **Skin** shows its picture, **Replace…** and
+  Classic │ Slim; a figure whose pictures came from a pack that is not the one in use says where they came from, with **Use
+  current pack**. Nothing in them shows key state.
+- *Touch.* The modifier dock offers **Turn** (the held D) while the selected figure is a box figure.
+- *Build* opens a box figure unchanged and says, while it is open, that its joints come from its shape.
+
+In the timeline a turn is part of the pose key, as `_stykBox` is: it holds until the next key in both views, the Simple
+view's cards and inbetweens are drawn from the document as the stage draws it, Auto key keys it as any pose edit, and the
+tweener tweens the swing and keeps the earlier key's view.
 
 ## Items
 
@@ -107,8 +141,16 @@ texels at each edge, so turned edge-on it is a thin line in its own colours; its
 a block's middle) and a node marks its tip. It inherits the orientation of the part it is joined to. A held block is the
 same thing with a block's picture. Join works for it as for any figure.
 
-(Planned) Dropped from the library onto a joint it is inserted and joined there in one history step, facing the way
-the hand holds it; dropped elsewhere it is inserted. The interface figures (hotbar, hearts) are ordinary figures too.
+Dropped from the Library onto a joint of any figure it is inserted and joined there in one history step, with no facing
+of its own (a hand holds it as a tool); while it is dragged over a joint the cursor carries its picture and the message
+slot says where it would be held ("Drop to hold in Steve · Right hand"), and afterwards what was held where, with Undo.
+Dropped elsewhere it is only inserted ([FIGURE-JOINING.md](FIGURE-JOINING.md#joining-to-a-box-figure)). An interface
+picture (a heart, the hotbar, its selection) is a flat figure of its own made by the service (`sprite`), inserted the same
+way.
+
+**Not built yet.** A figure of interface pictures with a choice per state (hearts full, half or empty; a hotbar slot
+selected): each sprite is a figure of its own today, and a figure that switches between them needs the pose choices of
+`src/rig-pose-choices.mjs` to take the pictures of a box figure's part.
 
 ## Block layers
 

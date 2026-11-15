@@ -40,6 +40,11 @@ Artwork picking skips hidden/locked figures and transparent pixels; it runs only
 click, using a three-pixel scratch surface and the existing geometry painter.
 Build tools and explicit handle-target modes retain their handle-only behavior.
 
+A block character's parts are picked by their faces: the artwork pick answers the part under the point
+(`styk_eval::picking::box_part_at`, the `part` of `pickArtwork`), so a click on a head selects the head, as a click on a
+limb's stroke selects that joint, and a drag on it swings the part. Holding D and dragging over a block character turns
+the part, or the whole figure from its body or origin, instead ([hotkeys.md](hotkeys.md), [BLOCKS.md](BLOCKS.md#box-figures)).
+
 Settings → Canvas → Pasted figure depth defaults to **Same Z-index**. **In front**
 places pasted figures in front of the destination layer's existing figures,
 retaining their relative painter order and internal joins. The preference applies
@@ -321,7 +326,13 @@ gesture: a turn dragged across many views is one undo step), and `replaceBoxPict
 `replaceBoxModel` change the skin or shape of every instance. Copy, paste, duplicate,
 delete, layers, stacking, scale, opacity, joining, the library, movieclips and range edits
 treat a box figure as any figure. Build cannot change its joints, and Combine and the
-Pivot export refuse it, each with a message.
+Pivot export refuse it, each with a message; while a box figure is open in Build the message slot says so ("Its joints
+come from its shape").
+
+In Properties a box figure leads with **Facing**, and a selected part with **Turn**: the turn dial, its view's words and a
+step either way, **Tilt** for a part, and the views a turn has (45° │ 22.5°); a mob adds **Looks**, a player **Skin**, and a
+figure whose pictures came from another pack says so and offers **Use current pack** (src/blocks/box-sections.mjs). A part's
+Joint section shows its swing (Angle) and Static alone: its stored length, bend, width and colour draw nothing.
 
 ## Alt-drag figure transforms
 

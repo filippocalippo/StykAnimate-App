@@ -23,6 +23,7 @@ import {boxLookSections, boxSections, forgetSources, nextLook} from '../src/bloc
 import {looksLikeSkin} from '../src/blocks/skin-dialog.mjs';
 import {listedFigureRows} from '../src/figure-types.mjs';
 import {modifiersFor} from '../src/touch/modifier-dock.mjs';
+import {getPivotHandles} from '../src/canvas-interactions.mjs';
 import {HOTKEY_BY_ID, HotkeyManager} from '../src/hotkeys.mjs';
 import {javaGame, mobShapes} from './support/game-art-fixture.mjs';
 import {rgbaPNG} from './support/zip-fixture.mjs';
@@ -215,6 +216,26 @@ test('views are named as the viewer sees them, and the dial counts them from the
   assert.equal(viewIndex(33.75, 16), 2);
 });
 
+test('a turn is part of the pose key: it holds between keys even when they ease, and Auto key keys it at the playhead', async () => {
+  const {editor, uid} = await withPlayer();
+  const layer = editor.layerForUid(uid), facing = tick => { editor.seek(tick, {allowBeyondEnd: true}); editor.select(uid, -1); return editor.getBoxPose().view.turnDegrees; };
+  const keys = () => editor.layerFrameKeys(layer).map(key => key.tick);
+  // The player was added to the key at 0; a copy of that key at 4 holds it too (the fixture's next key is at 6).
+  editor.sheetInsertKey([layer], 4, {blank: false});
+  editor.sheetSetEasing([layer], 0, 4, {interpolation: 'linear'});
+  editor.seek(4); editor.select(uid, -1);
+  editor.setBoxFacing({facing: 90});
+  assert.deepEqual([facing(0), facing(2), facing(3), facing(4)], [0, 0, 0, 90], 'the view holds until the next key, never sliding');
+  editor.autoKey = true;
+  editor.seek(2); editor.select(uid, -1);
+  const before = JSON.stringify(editor.serialize());
+  editor.stepBoxTurn({turn: -1});
+  assert.ok(keys().includes(2), `Auto key made a key at the playhead: ${JSON.stringify(keys())}`);
+  assert.deepEqual([facing(0), facing(2), facing(4)], [0, 315, 90], 'the key before keeps its view');
+  editor.undo();
+  assert.equal(JSON.stringify(editor.serialize()), before, 'one undo step');
+});
+
 test('a mob\'s look changes in one history step that re-skins it and keeps its pose', async () => {
   const service = await connected(), editor = editorOn();
   const beast = (await service.catalogue()).get('mob/beast');
@@ -248,6 +269,20 @@ test('an item dropped on a hand is inserted and held there in one history step, 
   assert.equal(JSON.stringify(editor.serialize()), before, 'one undo takes the item and its join away');
   editor.redo();
   assert.equal(shown(editor, held.unique_id)?.join?.target_handle_id, hand.segment);
+
+  // Turned so that the sword points away, the holder draws it behind itself (as playback does): its joints are drawn and
+  // picked under the holder's too. Turned the other way it is drawn in the order the key gives, in front.
+  const slotOf = id => editor.evaluatedFrame.objects.findIndex(object => object.unique_id === id);
+  const seen = [0, 90, 180, 270].map(facing => {
+    editor.select(uid, -1);
+    editor.setBoxFacing({facing});
+    const order = editor.geometry.drawOrder;
+    const handles = getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: uid});
+    const firstOf = id => handles.findIndex(handle => handle.uid === id);
+    return {facing, behind: Boolean(order) && order.indexOf(slotOf(held.unique_id)) < order.indexOf(slotOf(uid)), order, jointsUnder: firstOf(held.unique_id) < firstOf(uid)};
+  });
+  assert.ok(seen.some(view => view.behind) && seen.some(view => view.order === null), `behind in some views, in front in others: ${JSON.stringify(seen)}`);
+  assert.ok(seen.every(view => view.jointsUnder === view.behind), 'its joints lie under the holder\'s exactly where its picture does');
 });
 
 test('Properties shows Facing for a box figure, Turn and Tilt for its part, Looks for a mob, and nothing for a stick figure', async () => {

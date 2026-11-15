@@ -116,6 +116,18 @@ join itself is stored as any join is; three things follow from it when a frame i
 
 Unjoining keeps the visible position as for any figure; the held figure then has its own facing alone again.
 
+**An item dropped on a joint** (src/blocks/characters.mjs). Dragged from the Library's Blocks source over the stage, an
+item says in the message slot and on the cursor where it would be held ("Drop to hold in Steve · Right hand"): the joint
+under the pointer of any figure (a stick figure's hand too), or the hand of the box part under it. Dropped there it is
+inserted and joined to that joint in one history step (`placeFigure`: `insertBoxFigure` and `joinFiguresInFrames` in one
+`movieclipBatch`, at the playhead or across the frames selected), with no facing of its own: a hand holds it as a tool. The
+message says what was held where, with Undo. Dropped anywhere else it is only inserted. Join (J) and Connection work on it
+as on any figure.
+
+The joints drawn on the stage, and picked, follow the order the frame is drawn in: when a held figure is drawn behind its
+holder, the session's geometry read sends that order (`interface_geometry`, after the groups) and `getPivotHandles` lays the
+joints out by it, so the held figure's joints lie under its holder's as its picture does.
+
 ## Disconnecting a segment
 
 In Animate, a joint's canvas context menu (and the command palette) offers

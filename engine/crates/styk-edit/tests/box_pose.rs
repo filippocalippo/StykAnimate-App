@@ -628,6 +628,30 @@ fn a_box_figure_is_not_combined_with_the_figures_joined_to_it() {
     assert_eq!(text(editor.report()), before);
 }
 
+/// The frame the stage draws while editing orders a held figure as playback and export do (`eval::apply_box_holds`): just behind
+/// its holder when the hand is turned away from the viewer, just in front when turned toward it.
+#[test]
+fn the_frame_on_show_draws_a_held_figure_behind_its_holder_turned_away() {
+    let joined = r#""join":{"target_object_slot":0,"target_unique_id":1,"target_handle_id":5}"#;
+    let document = box_support::document(box_support::BLANK_PNG);
+    let plain = format!(r#""unique_id":{},"figure_type_id":{}"#, box_support::PLAIN, box_support::PLAIN_FIGURE);
+    let at = document.find(&plain).unwrap();
+    let end = at + document[at..].find(r#""join":null"#).unwrap();
+    let tree = parse(&format!("{}{joined}{}", &document[..end], &document[end + r#""join":null"#.len()..]));
+    let state = format!(r#"{{"tick":0,"frameIndex":0,"selectedUid":{boxed},"selectedUids":[{boxed}],"selectedJoint":-1,"nextUid":10}}"#, boxed = box_support::BOXED);
+    let mut editor = Editor { session: Session::start(tree, &state).unwrap(), tick: 0.0, uid: Some(box_support::BOXED), uids: vec![box_support::BOXED], joint: -1.0, active: String::new(), last: String::new(), metadata: String::new() };
+    let mut held_first = Vec::new();
+    for facing in [90, 270] {
+        editor.ok("setBoxFacing", &format!(r#"[{{"facing":{facing}}}]"#));
+        let view = editor.view();
+        let shown = editor.session.show(&view, false).unwrap();
+        let slot = |uid: u32| shown.frame.objects.iter().position(|o| o.uid == uid).unwrap() as u32;
+        let position = |uid: u32| shown.frame.draw_order.iter().position(|&s| s == slot(uid)).unwrap();
+        held_first.push(position(box_support::PLAIN) < position(box_support::BOXED));
+    }
+    assert_eq!(held_first.iter().filter(|&&first| first).count(), 1, "behind its holder in one view and in front in the other: {held_first:?}");
+}
+
 #[test]
 fn a_box_figure_is_copied_pasted_duplicated_stacked_scaled_and_deleted_as_any_figure() {
     let parsed = model(UPRIGHT);
