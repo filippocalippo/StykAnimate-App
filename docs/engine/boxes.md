@@ -502,6 +502,15 @@ different views do, and a held item's tween locates its hand at each key it read
 2 × 2 product for its start; a tween whose keys move a part tweens two numbers for it and holds a copy of the earlier key's pose
 with them, as a tweened roll does. A pose without offsets pays one comparison a part.
 
+A drag of a part's base costs what a swing of it by its end costs: each pointer move is one `moveBoxPart` of the open
+gesture, the same session call as a joint drag's `poseJoint` and as long (0.4 to 0.6 ms in the app), and one redraw; the
+interface follows on the release (src/blocks/part-handles.mjs). Measured 2026-11-15 in headless Chrome on the development
+machine, other work keeping it busy, 90 moves at 60 a second read from the app's own trace: on a player alone a base drag's
+frames did 1.09 ms of interface work on average against 1.06 ms for a swing of the same leg, and on the `blocks-characters`
+workload 0.84 to 1.35 ms against 0.72 to 1.22 ms for the same arm, the frames' 95th percentile 7.0 ms for both. Before,
+every move also refreshed the whole interface (the inspector alone 5 to 6 ms) and drew the stage twice: 3.4 to 3.8 ms on
+average, with 47 to 85 of about 370 frames over 16 ms.
+
 Measured 2026-11-14 on the development machine (Ryzen 5 5500), which other work kept busy throughout. Natively on one
 thread (`RAYON_NUM_THREADS=1 styk bench`, a release build without link-time optimisation, the texture not decoded so every
 face counts as inked: 4,203 records a frame), before the encoder and the rest direction were made cheaper: evaluation and
