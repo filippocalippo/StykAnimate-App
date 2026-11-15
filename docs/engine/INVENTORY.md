@@ -15,11 +15,11 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | `styk-drawing` | 36 | 168 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
 | `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 328 KiB | 10 | 32 | 2 | 2 | 34 | 31 % | 56 % | 17 % |
+| `styk-eval` | 80 | 330 KiB | 10 | 32 | 2 | 2 | 34 | 31 % | 56 % | 17 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
 | `styk-formats` | 56 | 722 KiB | 21 | 7 | 1 | 22 | 5 | 67 % | 8 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 358 | 2027 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
+| **Total** | 358 | 2029 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
 
 ## Engine modules
 
@@ -503,6 +503,7 @@ Interface: stays in JS.
 | `src/background-dialog.mjs` |  | stays |  |
 | `src/blocks/app-context.mjs` |  | stays | Blocks interface: what it reaches of the app (docs/BLOCKS.md) |
 | `src/blocks/block-catalogue.mjs` |  | stays | Blocks interface: the blocks a person paints with, from game art or made by the app (docs/BLOCKS.md) |
+| `src/blocks/block-effects.mjs` |  | stays | Blocks interface: Break and Place animated as effects, their option, the cracks and the call (docs/BLOCKS.md) |
 | `src/blocks/block-hotbar.mjs` |  | stays | Blocks interface: the current block and the hotbar in the stage header (docs/BLOCKS.md) |
 | `src/blocks/block-layer-settings.mjs` |  | stays | Blocks interface: a block layer in Properties, its palette or its settings (docs/BLOCKS.md) |
 | `src/blocks/block-layers.mjs` |  | stays | Blocks interface: making a block layer and opening Draw on it (docs/BLOCKS.md) |

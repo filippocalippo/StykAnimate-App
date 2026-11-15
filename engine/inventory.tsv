@@ -99,6 +99,7 @@ src/background-dialog.mjs	ui	-	stays
 src/base64.mjs	engine	styk-formats::container	ported	Rust: styk-doc JSON base64
 src/blocks/app-context.mjs	ui	-	stays	Blocks interface: what it reaches of the app (docs/BLOCKS.md)
 src/blocks/block-catalogue.mjs	ui	-	stays	Blocks interface: the blocks a person paints with, from game art or made by the app (docs/BLOCKS.md)
+src/blocks/block-effects.mjs	ui	-	stays	Blocks interface: Break and Place animated as effects, their option, the cracks and the call (docs/BLOCKS.md)
 src/blocks/block-hotbar.mjs	ui	-	stays	Blocks interface: the current block and the hotbar in the stage header (docs/BLOCKS.md)
 src/blocks/block-layer-settings.mjs	ui	-	stays	Blocks interface: a block layer in Properties, its palette or its settings (docs/BLOCKS.md)
 src/blocks/block-layers.mjs	ui	-	stays	Blocks interface: making a block layer and opening Draw on it (docs/BLOCKS.md)

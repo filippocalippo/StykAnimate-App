@@ -86,7 +86,7 @@ test('the interface registry agrees with the engine registry: parameters, defaul
  const scene=new Set([...onScene[1].matchAll(/Kind::(\w+)/g)].map(m=>kinds.get(m[1]).name));
  for(const type of Object.keys(VFX_REGISTRY)){
   assert.equal(effectAvailable(type,true),scene.has(type),`${type} on the scene`);
-  assert.equal(effectAvailable(type,false),!VFX_REGISTRY[type].scene&&type!=='vignette',`${type} on a figure`);
+  assert.equal(effectAvailable(type,false),!VFX_REGISTRY[type].scene&&type!=='vignette'&&!VFX_REGISTRY[type].block,`${type} on a figure`);
  }
 });
 
