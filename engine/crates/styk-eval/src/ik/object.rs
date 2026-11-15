@@ -12,7 +12,9 @@ use styk_math::{atan2, cos, sin};
 
 use crate::doc::{FigurePlan, Polyfill, Segment};
 
+use super::boxes::{Boxes, Links};
 use super::layout::spatial_bone;
+use crate::boxes::Placed;
 use super::rig::{authored_rig_target, RigContext, RigSources, Sample};
 use super::solve::solve_points;
 use super::{bend_reference, hypot, wrap, BendReference, Controller, Table, EPS};
@@ -31,6 +33,13 @@ pub struct Skeleton<'a> {
     pub sources: Option<&'a RigSources<'a>>,
 }
 
+impl<'a> Skeleton<'a> {
+    /// A figure's own bones, as it stands in the document.
+    pub fn of(figure: &'a crate::doc::Figure) -> Skeleton<'a> {
+        Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None }
+    }
+}
+
 /// The pose channels a solve reads (`object` in `solveObjectIK`).
 pub struct Pose<'a> {
     pub scale: f64,
@@ -46,9 +55,26 @@ pub struct Pose<'a> {
     pub figure_angle: f64,
     /// Part proportions of a 3D pose by bone handle (`_stykSpatial.shape`).
     pub shape: Option<&'a std::collections::BTreeMap<u32, crate::doc::SpatialShape>>,
+    /// The parts of box figures as the pose shows them ([`Boxes`]): placed where the geometry draws them, not by stored lengths.
+    /// `None` for a skeleton without box figures.
+    pub boxes: Option<&'a Boxes<'a>>,
 }
 
-impl Pose<'_> {
+impl<'a> Pose<'a> {
+    /// The pose an evaluated `object` gives `figure` at `angles` (one per segment), its box parts `boxes` (`Boxes::of`).
+    pub fn of(figure: &crate::doc::Figure, object: &'a crate::doc::Object, angles: &'a [f64], boxes: Option<&'a Boxes<'a>>) -> Pose<'a> {
+        Pose {
+            scale: object.scale,
+            angles,
+            lengths: object.lengths.as_deref(),
+            bends: object.bends.as_deref(),
+            mirror: object.image_text_flags,
+            figure_angle: super::figure_angle(figure, object),
+            shape: object.spatial.as_ref().and_then(|s| s.shape.as_ref()),
+            boxes,
+        }
+    }
+
     /// `object.len_flag ? object.lengths[i] : segment.length`.
     pub(crate) fn length(&self, i: usize, segment: &Segment) -> f64 {
         match self.lengths {
@@ -99,11 +125,13 @@ pub struct Solution {
 pub(crate) struct Points {
     pub root: [f64; 2],
     pub at: Vec<Option<[f64; 2]>>,
+    /// Where each part of a box figure is drawn, by segment index (empty without box figures).
+    pub placed: Vec<Placed>,
 }
 
 impl Points {
     pub fn new(root: [f64; 2], count: usize) -> Points {
-        Points { root, at: vec![None; count] }
+        Points { root, at: vec![None; count], placed: Vec::new() }
     }
 
     /// `points.get(id)`.
@@ -124,6 +152,59 @@ fn chord(skeleton: &Skeleton, pose: &Pose, i: usize, lengths: Option<&[f64]>) ->
     let bend = pose.bend(i, s);
     let length = lengths.map(|l| l[i]).unwrap_or_else(|| pose.length(i, s)) * pose.scale;
     (bend, length * if bend.abs() < EPS { 1.0 } else { 2.0 * sin(bend / 2.0) / bend })
+}
+
+/// Places segment `i` from its parent at `angles[i]`: a part of a box figure as the geometry draws it (where its pivot falls under
+/// the part it hangs from, its joint its handle: `crate::boxes::place`), whatever its segment's stored length; any other segment
+/// at its parent's end, as long as its (scaled, maybe stretched) length.
+fn forward(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], points: &mut Points, angles: &[f64], lengths: Option<&[f64]>, i: usize) {
+    if let Some(boxes) = pose.boxes
+        && let Some(joint) = boxes.root_joint(i)
+        && let Some(placed) = boxes.place(i, angles[i], &points.placed, points.get(skeleton, joint).unwrap_or(root))
+    {
+        points.at[i] = Some(placed.end);
+        points.placed[i] = placed;
+        return;
+    }
+    let s = &skeleton.segments[i];
+    let p = points.get(skeleton, s.parent).unwrap_or(root);
+    let (bend, signed) = chord(skeleton, pose, i, lengths);
+    let a = angles[i] + bend / 2.0;
+    points.at[i] = Some([p[0] + cos(a) * signed, p[1] + sin(a) * signed]);
+}
+
+/// Every joint of the skeleton placed at `angles` ([`forward`], parents first), with room for where box parts are drawn.
+fn placed_all(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], angles: &[f64]) -> Points {
+    let mut points = Points::new(root, skeleton.segments.len());
+    if pose.boxes.is_some() {
+        points.placed = vec![Placed::default(); skeleton.segments.len()];
+    }
+    for &i in &skeleton.plan.order {
+        forward(skeleton, pose, root, &mut points, angles, None, i as usize);
+    }
+    points
+}
+
+/// How a chain holding parts of box figures moves (`Boxes::links`), from `points` placed at `angles`; `None` for a chain
+/// without one, or a skeleton with rig relationships (whose joints its rig places).
+fn box_links(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], points: &Points, angles: &[f64], chain: &[usize]) -> Option<Links> {
+    let boxes = pose.boxes.filter(|boxes| skeleton.plan.rig.is_none() && chain.iter().any(|&i| boxes.is_part(i)))?;
+    let start = |i: usize| if boxes.is_part(i) { points.placed[i].start } else { points.get(skeleton, skeleton.segments[i].parent).unwrap_or(root) };
+    Some(boxes.links(chain, angles, &points.placed, &start, &|i| points.at[i].unwrap_or(NAN)))
+}
+
+/// The joints of `chain` (segment indices, base first) as the solver moves them, and the lengths between them, for a chain holding
+/// parts of box figures: the base where the first part starts, then each part's link (to where the next part hangs from it, or to
+/// its handle). What a controller captures its bend from, so that the solve continues from the limb it sees. `None` for a chain
+/// without parts, whose joints are where the geometry draws them.
+pub fn box_limb(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], chain: &[usize]) -> Option<(Vec<[f64; 2]>, Vec<f64>)> {
+    let points = placed_all(skeleton, pose, root, pose.angles);
+    let links = box_links(skeleton, pose, root, &points, pose.angles, chain)?;
+    let mut joints = vec![links.base];
+    for (j, link) in links.links.iter().enumerate() {
+        joints.push([joints[j][0] + link[0], joints[j][1] + link[1]]);
+    }
+    Some((joints, links.links.iter().map(|link| hypot(link[0], link[1])).collect()))
 }
 
 /// `solveObjectIK(figure, object, root, layout, controllers)`.
@@ -149,13 +230,7 @@ pub fn solve_object_with(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], contr
     let mut points = Points::new(root, segments.len());
     let mut results: Vec<(u32, Outcome)> = Vec::new();
     let mut claimed: HashSet<usize> = HashSet::new();
-    let forward = |points: &mut Points, angles: &[f64], lengths: Option<&[f64]>, i: usize| {
-        let s = &segments[i];
-        let p = points.get(skeleton, s.parent).unwrap_or(root);
-        let (bend, signed) = chord(skeleton, pose, i, lengths);
-        let a = angles[i] + bend / 2.0;
-        points.at[i] = Some([p[0] + cos(a) * signed, p[1] + sin(a) * signed]);
-    };
+    let forward = |points: &mut Points, angles: &[f64], lengths: Option<&[f64]>, i: usize| forward(skeleton, pose, root, points, angles, lengths, i);
     let rig = skeleton.plan.rig.as_deref().map(|plan| {
         let handles = active.iter().flat_map(|(id, c)| std::iter::once(*id).chain(c.spatial_followers.iter().flat_map(|table| table.keys().copied())));
         RigContext::new(skeleton, pose, root, handles, plan)
@@ -171,9 +246,7 @@ pub fn solve_object_with(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], contr
     };
     let mut rig_sample: Option<Sample> = rig.as_ref().map(|rig| refresh(rig, &mut points, &angles, None));
     if rig.is_none() {
-        for &i in &skeleton.plan.order {
-            forward(&mut points, &angles, None, i as usize);
-        }
+        points = placed_all(skeleton, pose, root, &angles);
     }
     let chains: HashMap<u32, Vec<usize>> = active.iter().map(|(id, c)| (*id, skeleton.chain(*id, c.chain_length))).collect();
     if active.len() > 1 {
@@ -203,17 +276,38 @@ pub fn solve_object_with(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], contr
             continue;
         }
         claimed.extend(chain.iter().copied());
-        let target = [c.target.x, c.target.y];
         let first = chain[0];
         let last = chain[chain.len() - 1];
+        // A chain with parts of box figures moves along the links its parts have (`Boxes::links`): each turns with its part's angle
+        // about the part's start, and what no angle turns (an offset, where a held figure starts) is taken off the target.
+        let links: Option<Links> = box_links(skeleton, pose, root, &points, &angles, chain);
+        let parts = pose.boxes.filter(|_| links.is_some());
+        let target = match &links {
+            Some(links) => [c.target.x - links.shift[0], c.target.y - links.shift[1]],
+            None => [c.target.x, c.target.y],
+        };
         let state_start = |sample: &Option<Sample>, i: usize| sample.as_ref().and_then(|s| s.states[i]).map(|s| s.start);
-        let base = state_start(&rig_sample, first).or_else(|| points.get(skeleton, segments[first].parent)).unwrap_or(root);
-        let mut positions: Vec<[f64; 2]> = std::iter::once(base).chain(chain.iter().map(|&i| points.at[i].unwrap_or(NAN))).collect();
-        // (bend, signed span) per chain bone. Rigged bones use their evaluated span.
+        let (base, mut positions) = match &links {
+            Some(links) => {
+                let mut positions = vec![links.base];
+                for (j, link) in links.links.iter().enumerate() {
+                    positions.push([positions[j][0] + link[0], positions[j][1] + link[1]]);
+                }
+                (links.base, positions)
+            }
+            None => {
+                let base = state_start(&rig_sample, first).or_else(|| points.get(skeleton, segments[first].parent)).unwrap_or(root);
+                (base, std::iter::once(base).chain(chain.iter().map(|&i| points.at[i].unwrap_or(NAN))).collect())
+            }
+        };
+        // (bend, signed span) per chain bone. Rigged bones use their evaluated span; a part of a box figure its link's.
         let mut chords: Vec<(f64, f64)> = chain
             .iter()
-            .map(|&i| {
-                if rig.is_some() && !spatial_bone(&segments[i]) {
+            .enumerate()
+            .map(|(j, &i)| {
+                if let Some(links) = links.as_ref().filter(|_| parts.is_some_and(|boxes| boxes.is_part(i))) {
+                    (0.0, hypot(links.links[j][0], links.links[j][1]))
+                } else if rig.is_some() && !spatial_bone(&segments[i]) {
                     let p = points.at[i].unwrap_or(NAN);
                     let start = state_start(&rig_sample, i).unwrap_or(root);
                     (0.0, hypot(p[0] - start[0], p[1] - start[1]))
@@ -234,7 +328,8 @@ pub fn solve_object_with(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], contr
             }
             _ => distance,
         };
-        let stretch = if c.allow_stretch && reach > EPS { 1f64.max(spatial_distance / reach) } else { 1.0 };
+        // A part of a box figure is drawn at the length its view gives it: a chain holding one does not stretch.
+        let stretch = if c.allow_stretch && reach > EPS && links.is_none() { 1f64.max(spatial_distance / reach) } else { 1.0 };
         if stretch > 1.0 {
             let lengths = lengths.get_or_insert_with(|| segments.iter().enumerate().map(|(i, s)| pose.length(i, s)).collect());
             for (j, &i) in chain.iter().enumerate() {
@@ -253,7 +348,11 @@ pub fn solve_object_with(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], contr
                 continue;
             }
             let (dx, dy) = (positions[j + 1][0] - positions[j][0], positions[j + 1][1] - positions[j][1]);
-            let mut a = atan2(dy, dx) - bend / 2.0 - if signed < 0.0 { PI } else { 0.0 };
+            let mut a = match links.as_ref().filter(|_| parts.is_some_and(|boxes| boxes.is_part(i))) {
+                // A part's link turns with its angle: the angle turns as far as the link did.
+                Some(links) => angles[i] + (atan2(dy, dx) - atan2(links.links[j][1], links.links[j][0])),
+                None => atan2(dy, dx) - bend / 2.0 - if signed < 0.0 { PI } else { 0.0 },
+            };
             if let Some(state) = rig_sample.as_ref().and_then(|s| s.states[i]) {
                 // The solved direction is in rendered space: invert the joint's
                 // derived local space to find the authored angle that draws it.

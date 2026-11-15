@@ -227,6 +227,11 @@ impl Editor {
             let (start, end) = (geometry.starts[entry.index], geometry.ends[entry.index]);
             if k == 0 { points.push(start); } points.push(end); lengths.push(hypot(end[0] - start[0], end[1] - start[1]));
         }
+        // A chain holding parts of box figures is captured as the solver moves it, at the angles the assembly is displayed with.
+        let displayed: Vec<f64> = (0..assembly.angles().len()).map(|i| { let entry = assembly.entry(i); displayed_angle(prepared, frame, scene, &solved, entry.slot, entry.index) }).collect();
+        if let Some((joints, spans)) = assembly.box_limb(&chain, &displayed) {
+            (points, lengths) = (joints, spans);
+        }
         let geometry = geometry_of(slot).ok_or_else(|| unported("of an unresolved owner"))?;
         let figure = figure_of(prepared, frame, slot).ok_or_else(|| unported("without a definition"))?;
         let index = figure.plan.index_of.get(&handle).copied().ok_or_else(|| unported("without a joint"))? as usize;
@@ -424,7 +429,7 @@ impl Editor {
         let source = self.frame_objects().get(slot).cloned().ok_or_else(|| unported("outside the frame"))?;
         let prepared = self.prepared()?;
         let figure = source.get("figure_type_id").and_then(Value::as_f64).and_then(|id| prepared.doc.figure(id as u32)).ok_or_else(|| unported("of a figure without a definition"))?;
-        let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+        let skeleton = Skeleton::of(figure);
         let angles = source.get("angles").and_then(Value::numbers).filter(|a| a.len() >= figure.segments.len()).ok_or_else(|| unported("of a pose without every angle"))?;
         let table = ik::parse::table(source.get("_stykIK"));
         for (key, c) in controllers(&source) {
@@ -552,7 +557,7 @@ impl Editor {
         let bones: Vec<(usize, usize)> = match &assembly {
             Some(assembly) => assembly.chain(slot, handle, controller.chain_length).into_iter().map(|i| (assembly.entry(i).slot, assembly.entry(i).index)).collect(),
             None => {
-                let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+                let skeleton = Skeleton::of(figure);
                 skeleton.chain(handle, controller.chain_length).into_iter().map(|i| (slot, i)).collect()
             }
         };
@@ -571,7 +576,7 @@ impl Editor {
             }
         }
         // `ikChain(this.figure, handle, pin.chainLength)`: the limb in the figure's own bones.
-        let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+        let skeleton = Skeleton::of(figure);
         let chain = skeleton.chain(handle, controller.chain_length);
         let solved_lengths = solve_frame(&prepared, &frame, &scene).remove(&id).and_then(|s| s.solution.lengths);
         Ok(PinnedLimb { points, chain, solved_lengths })
@@ -599,7 +604,7 @@ impl Editor {
         let key = handle.to_string();
         let current = object.path(&["_stykIK", &key]).cloned().unwrap_or(Value::Null);
         let controller = ik::parse::table(object.get("_stykIK")).and_then(|table| table.get(handle).cloned()).ok_or_else(|| unported("with a controller the engine cannot read"))?;
-        let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+        let skeleton = Skeleton::of(figure);
         let angles = object.get("angles").and_then(Value::numbers).filter(|a| a.len() >= figure.segments.len()).ok_or_else(|| unported("of a pose without every angle"))?;
 
         // capture(figure, object, geometry, handle, controller), kept for the gesture once it
@@ -666,6 +671,8 @@ impl Editor {
             None
         };
         let bends = if object.get("bend_flag").is_some_and(Value::truthy) { object.get("bends").and_then(Value::numbers) } else { None };
+        // A box figure's parts are solved from where they are drawn (`ik::Boxes`).
+        let parts = ik::Boxes::of(figure, evaluated, held_in(prepared, frame, slot_in(frame, id).unwrap_or(slot)).as_ref());
         let pose = Pose {
             scale: object.get("scale").and_then(Value::as_f64).unwrap_or(f64::NAN),
             angles: &angles,
@@ -674,6 +681,7 @@ impl Editor {
             mirror: object.get("image_text_flags").is_some_and(Value::truthy),
             figure_angle: ik::figure_angle(figure, evaluated),
             shape: evaluated.spatial.as_ref().and_then(|s| s.shape.as_ref()),
+            boxes: parts.as_ref(),
         };
         let table = Table { controllers: BTreeMap::from([(handle, temporary)]) };
         let solution = ik::solve_object_with(&skeleton, &pose, geometry.root, &table, follow).ok_or_else(|| unported("the solver did not reach"))?;
@@ -762,9 +770,61 @@ pub(crate) fn bake_object(record: &mut Obj, solved: &Solved) {
 }
 
 /// The figures' typed views by slot, as geometry resolves them.
-fn figure_of<'a>(prepared: &'a Prepared, frame: &'a Frame, slot: usize) -> Option<&'a std::sync::Arc<styk_eval::doc::Figure>> {
+pub(crate) fn figure_of<'a>(prepared: &'a Prepared, frame: &'a Frame, slot: usize) -> Option<&'a std::sync::Arc<styk_eval::doc::Figure>> {
     let object = frame.objects.get(slot)?;
     object.figure_override.as_ref().or_else(|| prepared.doc.figure(object.figure))
+}
+
+/// What the figure in `slot` inherits from the part of a box figure holding it (`ik::boxes::held`), as the geometry places it.
+pub(crate) fn held_in(prepared: &Prepared, frame: &Frame, slot: usize) -> Option<styk_eval::boxes::Orientation> {
+    ik::boxes::held(&frame.objects, slot, &|s| figure_of(prepared, frame, s))
+}
+
+fn slot_in(frame: &Frame, uid: u32) -> Option<usize> {
+    frame.objects.iter().position(|o| o.uid == uid)
+}
+
+/// The limb `chain` (segment indices of the figure in `slot`, base first) as a controller captures it: its joints, the lengths
+/// between them, and the side it bends to (1 when straight). A chain holding parts of a box figure is read as the solver moves
+/// it, at the angles the figure is displayed with (`ik::box_limb`): from where each part starts, along its links. Any other limb
+/// is read where the geometry draws it.
+pub(crate) fn captured_limb(prepared: &Prepared, frame: &Frame, scene: &Scene, solved: &HashMap<u32, Solved>, slot: usize, chain: &[usize]) -> Option<(Vec<[f64; 2]>, Vec<f64>, f64)> {
+    let object = frame.objects.get(slot)?;
+    let geometry = scene.objects.iter().find(|g| g.uid == object.uid && g.resolved)?;
+    let figure = figure_of(prepared, frame, slot)?;
+    let boxed = figure.box_figure.as_ref().and_then(|_| {
+        let angles: Vec<f64> = (0..figure.segments.len()).map(|i| displayed_angle(prepared, frame, scene, solved, slot, i)).collect();
+        let parts = ik::Boxes::of(figure, object, held_in(prepared, frame, slot).as_ref())?;
+        ik::box_limb(&Skeleton::of(figure), &Pose::of(figure, object, &angles, Some(&parts)), geometry.root, chain)
+    });
+    let (points, lengths) = boxed.unwrap_or_else(|| {
+        let points: Vec<[f64; 2]> = chain.first().map(|&i| geometry.starts[i]).into_iter().chain(chain.iter().map(|&i| geometry.ends[i])).collect();
+        let lengths = chain.iter().map(|&i| hypot(geometry.ends[i][0] - geometry.starts[i][0], geometry.ends[i][1] - geometry.starts[i][1])).collect();
+        (points, lengths)
+    });
+    let side = bend_side(&points);
+    Some((points, lengths, side))
+}
+
+/// The side a limb whose joints are `points` (base first) bends to: the sign of its joint farthest from the line from its base to
+/// its end, 1 when it is straight.
+fn bend_side(points: &[[f64; 2]]) -> f64 {
+    if points.len() < 3 {
+        return 1.0;
+    }
+    let (a, c) = (points[0], points[points.len() - 1]);
+    let mut cross = 0.0f64;
+    for b in &points[1..points.len() - 1] {
+        let value = (c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]);
+        if value.abs() > cross.abs() {
+            cross = value;
+        }
+    }
+    if cross.abs() > 1e-8 {
+        if cross < 0.0 { -1.0 } else { 1.0 }
+    } else {
+        1.0
+    }
 }
 
 /// `context()`: the assembly of joined figures that `slot` belongs to, when there is one
@@ -803,9 +863,10 @@ pub(crate) fn solve_frame(prepared: &Prepared, frame: &Frame, scene: &Scene) -> 
         let Some(figure) = figure_of(prepared, frame, slot) else { continue };
         // Where geometry draws the figure from: a joined figure hangs from its parent's joint.
         let root = scene.objects.iter().find(|g| g.uid == object.uid).map_or(object.root, |g| g.root);
-        let Some(solution) = ik::solve_local(figure, object, root) else { continue };
+        let held = held_in(prepared, frame, slot);
+        let Some(solution) = ik::solve_local(figure, object, root, held.as_ref()) else { continue };
         let table = object.ik.as_ref().unwrap();
-        let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+        let skeleton = Skeleton::of(figure);
         let angles: Vec<f64> = figure.segments.iter().enumerate().map(|(i, s)| object.angles.get(i).copied().unwrap_or(s.angle)).collect();
         // `results.get(id).followers`: `ikFollowers` of each controller that solved.
         let followers = solution
@@ -880,7 +941,7 @@ pub(crate) fn shape_angle(prepared: &Prepared, frame: &Frame, scene: &Scene, slo
     // including its first geometry-UID root lookup (not a resolved-only lookup).
     if ik::has_pinned(object) && let Some(figure) = figure_of(prepared, frame, slot) {
         let root = scene.objects.iter().find(|g| g.uid == object.uid).map_or(object.root, |g| g.root);
-        if let Some(angle) = ik::solve_local(figure, object, root).and_then(|solution| solution.angles.get(index).copied()) {
+        if let Some(angle) = ik::solve_local(figure, object, root, held_in(prepared, frame, slot).as_ref()).and_then(|solution| solution.angles.get(index).copied()) {
             return angle;
         }
     }
@@ -957,7 +1018,7 @@ fn turn_quaternion(q: &Value, delta: f64) -> [f64; 4] {
 /// planted 3D controller whose chain holds it.
 pub(crate) fn release_spatial_chain(record: &mut Obj, figure: &styk_eval::doc::Figure, index: usize) {
     let Some(table) = record.get("_stykIK").and_then(Value::as_obj).cloned() else { return };
-    let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+    let skeleton = Skeleton::of(figure);
     let mut changed = table.clone();
     let mut any = false;
     for (id, c) in table.iter() {

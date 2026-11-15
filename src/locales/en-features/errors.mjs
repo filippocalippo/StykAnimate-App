@@ -198,6 +198,8 @@ export default Object.freeze({
   "errors.boxFigures.chooseABoxFigure": "Choose a box figure.",
   "errors.boxFigures.thisBoxFiguresShapeCannotBeRead": "This box figure's shape cannot be read, so it cannot be turned or changed.",
   "errors.boxFigures.unlockTheLayerBeforeTurningTheFigure": "Unlock the figure's layer before turning it.",
+  "errors.boxFigures.aPartCannotStretch": "A part of a box figure keeps its length, so it cannot stretch.",
+  "errors.boxFigures.aSinglePartHasNoBend": "A chain of one part has no bend to choose. Make the chain longer first.",
   "errors.boxFigures.chooseAPartOfTheBoxFigure": "Choose a part of the box figure.",
   "errors.boxFigures.anglesMustBeFiniteDegrees": "Turns and tilts must be a number of degrees.",
   "errors.boxFigures.turnByWholeSteps": "Turn by whole steps.",

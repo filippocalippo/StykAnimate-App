@@ -598,7 +598,8 @@ fn an_offset_tweens_while_a_turn_holds() {
 }
 
 /// What the interface reads follows a part's offset: the bounds reach the arm where it was pulled to, a click there picks it and a
-/// click where it hung picks nothing, and its handle is where its end was drawn.
+/// click where it hung picks nothing, and its handle is where its end was drawn. The hand at its end has no handle while posing (a
+/// node part reads as static: a place to join to, docs/engine/boxes.md, Joins), and its joint, what is held there, moves with it.
 #[test]
 fn bounds_picking_and_handles_follow_an_offset() {
     let texture = opaque_texture();
@@ -621,9 +622,13 @@ fn bounds_picking_and_handles_follow_an_offset() {
     let still_scene = geometry::build(&still.doc, &still_frame);
     let still_handles = picking::handles(&still_scene, &still_frame, &HandleOptions { selected_uid: Some(1), ..Default::default() }).unwrap();
     let handle = |handles: &picking::Handles, id: u32| handles.handles.iter().find(|h| h.id == id).unwrap().point;
-    for (id, d) in [(3, [-10.0 * UNIT, 0.0]), (4, [-10.0 * UNIT, 0.0]), (2, [0.0, 0.0])] {
+    for (id, d) in [(3, [-10.0 * UNIT, 0.0]), (2, [0.0, 0.0])] {
         assert!(moved_to(handle(&still_handles, id), d, handle(&handles, id), 1e-3), "segment {id}'s handle");
     }
+    assert!(!handles.handles.iter().any(|h| h.id == 4), "no handle at the hand while posing");
+    let figure = prepared.doc.figure(1).unwrap();
+    let (was, now) = (still_scene.objects[0].joint(figure, 4).unwrap(), scene.objects[0].joint(figure, 4).unwrap());
+    assert!(moved_to(was, [-10.0 * UNIT, 0.0], now, 1e-3), "the hand's joint moves with the arm");
 }
 
 /// The handle of a part is along its stored angle at the length its bone is drawn, and at least `LEVER` of its full length: a bone

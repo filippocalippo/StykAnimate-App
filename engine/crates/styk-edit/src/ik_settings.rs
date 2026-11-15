@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use styk_doc::{Obj, Value};
+use styk_eval::doc::Figure;
 use styk_eval::ik::{BendReference, Skeleton};
 
 use crate::spatial_ik::{joined_quaternion_table, quaternion_table, spatial_target_value, Capture, CaptureSpec};
@@ -73,20 +74,57 @@ fn chain_of(settings: &Obj) -> u32 {
 }
 
 /// `getIKSettings()` without `maxLength`: the controller's record over the defaults (`max`
-/// is the longest chain from the node).
-fn settings_with(at: &At, max: u32) -> Obj {
+/// is the longest chain from the node, `chain` the one it drives when nobody chose: [`default_chain`]).
+fn settings_with(at: &At, max: u32, chain: u32) -> Obj {
     let mut settings = Obj::new();
     settings.set("enabled", Value::Bool(false));
     settings.set("pinned", Value::Bool(false));
     settings.set("allowStretch", Value::Bool(false));
     settings.set("bendDirection", Value::Num(0.0));
-    settings.set("chainLength", Value::Num(max.min(2) as f64));
+    settings.set("chainLength", Value::Num(chain.min(max) as f64));
     if let Some(controller) = at.controller.as_obj() {
         for (key, value) in controller.iter() {
             settings.set(key, value.clone());
         }
     }
     settings
+}
+
+/// The chain a controller ending at `handle` of `figure` drives when nobody chose: two bones, or on a box figure the part and the
+/// parts above it that carry nothing else (`ik::boxes::limb`), so a leg or an arm never takes the body it hangs from with it.
+fn default_chain(figure: &Figure, handle: u32) -> u32 {
+    styk_eval::ik::boxes::limb(figure, handle).unwrap_or(2)
+}
+
+/// What cannot mean anything for a chain holding a part of a box figure (`rigid`), which keeps the length its view draws it at:
+/// a stretch, and a side to bend to for a chain of that one part. Refused as other impossible settings are.
+fn refuse_rigid(rigid: bool, links: usize, entries: &[(String, Value)]) -> Result<(), EditError> {
+    let given = |key: &str| entries.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    if rigid && matches!(given("allowStretch"), Some(Value::Bool(true))) {
+        return Err(EditError::Invalid("errors.boxFigures.aPartCannotStretch".into()));
+    }
+    if rigid && links == 1 && given("bendDirection").and_then(Value::as_f64).is_some_and(|side| side != 0.0) {
+        return Err(EditError::Invalid("errors.boxFigures.aSinglePartHasNoBend".into()));
+    }
+    Ok(())
+}
+
+/// What the inspector leaves out for a chain holding a part of a box figure (`rigid`, `links` long): its stretch, and its bend
+/// side while the chain is that one part. Nothing is added for any other chain.
+fn mark_rigid(settings: &mut Obj, rigid: bool, links: usize) {
+    if rigid {
+        settings.set("canStretch", Value::Bool(false));
+        settings.set("canBend", Value::Bool(links > 1));
+    }
+}
+
+/// Whether a chain of an assembly (skeleton indices) holds a part of a box figure, and how long it is.
+fn rigid_in_assembly(prepared: &styk_eval::eval::Prepared, frame: &styk_eval::eval::Frame, assembly: &styk_eval::ik::joined::Assembly<'_>, chain: &[usize]) -> (bool, usize) {
+    let part = |i: usize| {
+        let entry = assembly.entry(i);
+        crate::ik::figure_of(prepared, frame, entry.slot).is_some_and(|figure| figure.box_figure.is_some() && figure.segments.get(entry.index).is_some_and(|s| s.box_part.is_some()))
+    };
+    (chain.iter().any(|&i| part(i)), chain.len())
 }
 
 /// `{...settings, ...patch}` checked as `setNodeIK` checks it: the names, the chain length
@@ -236,16 +274,24 @@ impl Editor {
         };
         let (prepared, frame) = self.evaluate_frame()?;
         let joined = frame.objects.iter().any(|object| object.join.is_some());
-        let max = match joined.then(|| crate::ik::assembly_of(&prepared, &frame, at.slot)).flatten() {
+        let object = frame.objects.get(at.slot).ok_or_else(|| EditError::Unported("the settings of a controller on a figure the engine does not draw".into()))?;
+        let figure = object.figure_override.clone().or_else(|| prepared.doc.figure(object.figure).cloned()).ok_or_else(|| EditError::Unported("the settings of a controller on a figure without a definition".into()))?;
+        let assembly = joined.then(|| crate::ik::assembly_of(&prepared, &frame, at.slot)).flatten();
+        let max = match &assembly {
             Some(assembly) => assembly.chain(at.slot, at.handle, MAX_CHAIN).len() as u32,
+            None => Skeleton::of(&figure).chain(at.handle, MAX_CHAIN).len() as u32,
+        };
+        let mut settings = settings_with(&at, max, default_chain(&figure, at.handle));
+        settings.set("maxLength", Value::Num(max as f64));
+        let length = chain_of(&settings);
+        let (rigid, links) = match &assembly {
+            Some(assembly) => rigid_in_assembly(&prepared, &frame, assembly, &assembly.chain(at.slot, at.handle, length)),
             None => {
-                let object = frame.objects.get(at.slot).ok_or_else(|| EditError::Unported("the settings of a controller on a figure the engine does not draw".into()))?;
-                let figure = object.figure_override.clone().or_else(|| prepared.doc.figure(object.figure).cloned()).ok_or_else(|| EditError::Unported("the settings of a controller on a figure without a definition".into()))?;
-                Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None }.chain(at.handle, MAX_CHAIN).len() as u32
+                let chain = Skeleton::of(&figure).chain(at.handle, length);
+                (styk_eval::ik::boxes::has_part(&figure, &chain), chain.len())
             }
         };
-        let mut settings = settings_with(&at, max);
-        settings.set("maxLength", Value::Num(max as f64));
+        mark_rigid(&mut settings, rigid, links);
         Ok(Value::object(settings))
     }
 
@@ -284,12 +330,14 @@ impl Editor {
             return self.set_joined_node_ik(at, &entries);
         }
         let (figure, prepared, frame, scene) = self.typed_figure(at.slot)?;
-        let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+        let skeleton = Skeleton::of(&figure);
         let max = skeleton.chain(at.handle, MAX_CHAIN).len() as u32;
-        let settings = settings_with(&at, max);
+        let settings = settings_with(&at, max, default_chain(&figure, at.handle));
         let (mut next, chain_length) = merged_patch(&settings, &entries, max)?;
+        let driven = skeleton.chain(at.handle, chain_length);
+        refuse_rigid(styk_eval::ik::boxes::has_part(&figure, &driven), driven.len(), &entries)?;
         if flag(&next, "enabled") {
-            let chain: std::collections::HashSet<usize> = skeleton.chain(at.handle, chain_length).into_iter().collect();
+            let chain: std::collections::HashSet<usize> = driven.into_iter().collect();
             for (id, other) in at.object.get("_stykIK").and_then(Value::as_obj).map(|t| t.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<Vec<_>>()).unwrap_or_default() {
                 let Ok(handle) = id.parse::<u32>() else { continue };
                 let length = other.get("chainLength").and_then(Value::as_f64).filter(|n| !n.is_nan()).map_or(0, |n| n.max(0.0).min(u32::MAX as f64) as u32);
@@ -370,8 +418,11 @@ impl Editor {
         let assembly = crate::ik::assembly_of(&prepared, &frame, at.slot).ok_or_else(|| unported("outside an assembly"))?;
         let id = assembly.id(at.slot, at.handle).ok_or_else(|| unported("without a handle"))?;
         let max = assembly.chain(at.slot, at.handle, MAX_CHAIN).len() as u32;
-        let settings = settings_with(&at, max);
+        let owner = crate::ik::figure_of(&prepared, &frame, at.slot).ok_or_else(|| unported("without a definition"))?;
+        let settings = settings_with(&at, max, default_chain(owner, at.handle));
         let (mut next, chain_length) = merged_patch(&settings, entries, max)?;
+        let (rigid, links) = rigid_in_assembly(&prepared, &frame, &assembly, &assembly.chain(at.slot, at.handle, chain_length));
+        refuse_rigid(rigid, links, entries)?;
         if flag(&next, "enabled") {
             let chain = assembly.chain(at.slot, at.handle, chain_length);
             for (&other, controller) in &assembly.controllers.controllers {
@@ -463,7 +514,7 @@ impl Editor {
                 None => {
                     let capture = self.capture_with(at.slot, at.handle, &spec)?;
                     let (figure, _, _, _) = self.typed_figure(at.slot)?;
-                    let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
+                    let skeleton = Skeleton::of(&figure);
                     (capture, branches_below(&skeleton, skeleton.follower_indices(at.handle)).into_iter().map(|i| (at.slot, i)).collect())
                 }
             };

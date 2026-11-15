@@ -1301,3 +1301,248 @@ fn an_item_held_in_a_hand_keeps_its_swing_when_the_hand_or_the_item_turns() {
     editor.ok("setBoxFacing", r#"[{"facing":90}]"#);
     close(&[swing(&mut editor)], &[0.3], "after the item's own facing");
 }
+
+// ------------------------------------------------------------------ inverse kinematics
+
+/// A long animal whose legs hang from its body (the body's pivot at the model's origin), made for the test.
+const ANIMAL: &str = r#"{"version":1,"name":"Animal","texture":{"w":64,"h":64},"steps":8,"parts":[
+ {"id":"body","name":"Body","pivot":[0,0,0],"end":[0,0,8],"cubes":[{"origin":[-4,6,-8],"size":[8,6,16],"uv":[0,32]}]},
+ {"id":"head","name":"Head","parent":"body","pivot":[0,10,8],"end":[0,10,14],"cubes":[{"origin":[-3,7,8],"size":[6,6,6],"uv":[0,0]}]},
+ {"id":"frontLeg","name":"Front leg","parent":"body","pivot":[-3,6,6],"end":[-3,0,6],"cubes":[{"origin":[-5,0,4],"size":[4,6,4],"uv":[0,16]}]},
+ {"id":"backLeg","name":"Back leg","parent":"body","pivot":[-3,6,-6],"end":[-3,0,-6],"cubes":[{"origin":[-5,0,-8],"size":[4,6,4],"uv":[32,16]}]}]}"#;
+
+/// A figure whose leg has a thigh and a shin, hanging from the root.
+const STRIDER: &str = r#"{"version":1,"name":"Strider","texture":{"w":64,"h":64},"steps":8,"parts":[
+ {"id":"body","name":"Body","pivot":[0,14,0],"end":[0,24,0],"cubes":[{"origin":[-4,14,-2],"size":[8,10,4],"uv":[16,16]}]},
+ {"id":"thigh","name":"Thigh","pivot":[-2,14,0],"end":[-2,7,0],"cubes":[{"origin":[-4,7,-2],"size":[4,7,4],"uv":[0,16]}]},
+ {"id":"shin","name":"Shin","parent":"thigh","pivot":[-2,7,0],"end":[-2,0,0],"cubes":[{"origin":[-4,0,-2],"size":[4,7,4],"uv":[0,32]}]}]}"#;
+
+/// UPRIGHT's legs: segment ids (their joints are the ids less one).
+const RIGHT_LEG: u32 = 6;
+const LEFT_LEG: u32 = 7;
+
+/// Switches IK on for the joint of segment `id` of figure `uid`.
+fn pin_joint(editor: &mut Editor, uid: u32, id: u32) {
+    editor.ok("select", &format!("[{uid}, {}]", id - 1));
+    editor.ok("setNodeIK", r#"[{"enabled":true}]"#);
+}
+
+/// The pin of the controller ending at segment `id` of figure `uid`.
+fn pin_of(editor: &mut Editor, uid: u32, id: u32) -> [f64; 2] {
+    let target = editor.object(uid).path(&["_stykIK", &id.to_string(), "target"]).cloned().expect("a controller");
+    [target.get("x").and_then(Value::as_f64).unwrap(), target.get("y").and_then(Value::as_f64).unwrap()]
+}
+
+fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-3
+}
+
+/// The part that is segment `id` points straight from its base at `pin`, its handle on the pin when it reaches that far.
+fn points_at(read: &Value, id: u32, pin: [f64; 2]) -> bool {
+    let (base, end) = (stage(read, id, "base"), stage(read, id, "end"));
+    let (length, reach) = ((end[0] - base[0]).hypot(end[1] - base[1]), (pin[0] - base[0]).hypot(pin[1] - base[1]));
+    reach < 1e-6 || near(end, [base[0] + (pin[0] - base[0]) / reach * length, base[1] + (pin[1] - base[1]) / reach * length])
+}
+
+/// Every part's base and handle where `was` has them.
+fn unmoved(was: &Value, now: &Value, ids: std::ops::RangeInclusive<u32>, what: &str) {
+    for id in ids {
+        for key in ["base", "end"] {
+            assert!(near(stage(was, id, key), stage(now, id, key)), "{what}: part {id}'s {key} moved from {:?} to {:?}", stage(was, id, key), stage(now, id, key));
+        }
+    }
+}
+
+/// IK switched on for a foot or a hand of a box figure pins it where it is drawn, and nothing moves, in every view; switched off,
+/// the limb stays as drawn. A leg or an arm drives itself alone by default (a part above it that carries other parts, the body,
+/// is not taken along); a hand at the end of an arm takes the arm; a thigh and a shin go together. The inspector is told that a
+/// rigid part does not stretch and that a chain of one part has no bend to choose. Each switch is one undo.
+#[test]
+fn ik_switched_on_for_a_part_pins_it_where_it_is_drawn() {
+    for (facing, roll, mirror) in [(0.0, 0.0, false), (90.0, 0.0, false), (135.0, 0.5, true), (270.0, -0.3, false)] {
+        let what = format!("facing {facing}, rolled {roll}, mirrored {mirror}");
+        let mut editor = Editor::new();
+        let uid = editor.insert(UPRIGHT, &format!(r#","facing":{facing}"#));
+        editor.ok("updateObject", r#"[{"angles":[-1.5707963267948966,-1.5707963267948966,1.9,1.3,1.5707963267948966,1.9,1.2]}]"#);
+        if mirror {
+            editor.ok("updateObject", r#"[{"image_text_flags":1}]"#);
+        }
+        if roll != 0.0 {
+            editor.ok("rotateFigure", &format!("[{roll}]"));
+        }
+        for (id, chain) in [(RIGHT_LEG, 1.0), (LEFT_LEG, 1.0), (3, 1.0), (5, 2.0)] {
+            editor.ok("select", &format!("[{uid}, {}]", id - 1));
+            let settings = editor.read("getIKSettings", "[]");
+            assert_eq!(settings.get("chainLength").and_then(Value::as_f64), Some(chain), "{what}: the chain part {id} drives by default");
+            assert_eq!(settings.get("canStretch"), Some(&Value::Bool(false)), "{what}: a part does not stretch");
+            assert_eq!(settings.get("canBend"), Some(&Value::Bool(chain > 1.0)), "{what}: a bend to choose only for a chain of parts");
+            let (was, before) = (editor.read("getBoxPose", "[]"), editor.report().clone());
+            editor.ok("setNodeIK", r#"[{"enabled":true}]"#);
+            editor.undo_redo(&before);
+            let now = editor.read("getBoxPose", "[]");
+            unmoved(&was, &now, 1..=7, &format!("{what}, IK on for part {id}"));
+            assert!(near(pin_of(&mut editor, uid, id), stage(&was, id, "end")), "{what}: part {id} is pinned where it is drawn");
+            editor.ok("setNodeIK", r#"[{"enabled":false}]"#);
+            unmoved(&was, &editor.read("getBoxPose", "[]"), 1..=7, &format!("{what}, IK off for part {id}"));
+        }
+    }
+    // An animal's leg hangs from its body: it drives itself alone. A shin takes its thigh, and has a bend to choose.
+    for (model, parts, id, chain, bend) in [(ANIMAL, 4, 3, 1.0, false), (ANIMAL, 4, 4, 1.0, false), (STRIDER, 3, 3, 2.0, true)] {
+        let mut editor = Editor::new();
+        let uid = editor.insert(model, r#","facing":45"#);
+        editor.ok("select", &format!("[{uid}, {}]", id - 1));
+        let settings = editor.read("getIKSettings", "[]");
+        assert_eq!(settings.get("chainLength").and_then(Value::as_f64), Some(chain), "part {id} of a model drives {chain} parts");
+        assert_eq!(settings.get("canBend"), Some(&Value::Bool(bend)));
+        let was = editor.read("getBoxPose", "[]");
+        editor.ok("setNodeIK", r#"[{"enabled":true}]"#);
+        unmoved(&was, &editor.read("getBoxPose", "[]"), 1..=parts, "IK on");
+    }
+}
+
+/// A stretch, or a side to bend to for a chain of one part, cannot mean anything for a rigid part: both are refused and change
+/// nothing. A chain of a thigh and a shin takes a side.
+#[test]
+fn a_rigid_part_refuses_a_stretch_and_a_bend_it_cannot_have() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, "");
+    pin_joint(&mut editor, uid, RIGHT_LEG);
+    let before = text(editor.report());
+    assert_eq!(editor.refused("setNodeIK", r#"[{"allowStretch":true}]"#), "errors.boxFigures.aPartCannotStretch");
+    assert_eq!(editor.refused("setNodeIK", r#"[{"bendDirection":1}]"#), "errors.boxFigures.aSinglePartHasNoBend");
+    assert_eq!(text(editor.report()), before, "a refusal changes nothing");
+    editor.ok("setNodeIK", r#"[{"bendDirection":0,"allowStretch":false}]"#);
+
+    let mut editor = Editor::new();
+    let uid = editor.insert(STRIDER, "");
+    pin_joint(&mut editor, uid, 3);
+    assert_eq!(editor.refused("setNodeIK", r#"[{"allowStretch":true}]"#), "errors.boxFigures.aPartCannotStretch");
+    let was = editor.read("getBoxPose", "[]");
+    editor.ok("setNodeIK", r#"[{"bendDirection":-1}]"#);
+    assert!(near(stage(&editor.read("getBoxPose", "[]"), 3, "end"), stage(&was, 3, "end")), "the foot stays on its pin with a side chosen");
+}
+
+/// With its feet pinned, a box figure moved by its origin, rolled, turned to another view or leaned keeps each foot on its pin for
+/// as far as its leg reaches, the leg swinging about its hip; past that the leg points at its pin. Each edit is one undo.
+#[test]
+fn pinned_feet_stay_put_while_the_figure_moves_rolls_and_turns() {
+    // Standing between its feet, and at its hips as the rigs make every figure.
+    let hips = box_support::lowered(UPRIGHT, 12.0);
+    for (model, mirror) in [(UPRIGHT, false), (UPRIGHT, true), (hips.as_str(), false)] {
+        let mut editor = Editor::new();
+        let uid = editor.insert(model, r#","facing":45"#);
+        if mirror {
+            editor.ok("updateObject", r#"[{"image_text_flags":1}]"#);
+        }
+        pin_joint(&mut editor, uid, RIGHT_LEG);
+        pin_joint(&mut editor, uid, LEFT_LEG);
+        let pins = [(RIGHT_LEG, pin_of(&mut editor, uid, RIGHT_LEG)), (LEFT_LEG, pin_of(&mut editor, uid, LEFT_LEG))];
+        editor.ok("select", &format!("[{uid}, -1]"));
+        for (method, args) in [
+            ("moveSelection", "[30, -4, {}]"),
+            ("moveSelection", "[-50, 6, {}]"),
+            ("rotateFigure", "[0.35]"),
+            ("setBoxFacing", r#"[{"facing":90}]"#),
+            ("stepBoxTurn", r#"[{"turn":1}]"#),
+            ("setBoxPart", r#"[{"segment":1,"tilt":45}]"#),
+        ] {
+            let before = editor.report().clone();
+            editor.ok(method, args);
+            editor.undo_redo(&before);
+            let now = editor.read("getBoxPose", "[]");
+            for (id, pin) in pins {
+                assert!(points_at(&now, id, pin), "mirrored {mirror}, after {method}({args}): leg {id} misses its pin {pin:?}");
+                assert_eq!(pin_of(&mut editor, uid, id), pin, "{method} keeps the pin where it is");
+            }
+        }
+    }
+    // An animal's legs hang from its body: its body swung keeps them on their pins.
+    let mut editor = Editor::new();
+    let uid = editor.insert(ANIMAL, r#","facing":90"#);
+    pin_joint(&mut editor, uid, 3);
+    pin_joint(&mut editor, uid, 4);
+    let pins = [(3, pin_of(&mut editor, uid, 3)), (4, pin_of(&mut editor, uid, 4))];
+    let body = stage(&editor.read("getBoxPose", "[]"), 1, "base");
+    editor.ok("select", &format!("[{uid}, 0]"));
+    editor.ok("rotateJoint", "[0.2, {}]");
+    let now = editor.read("getBoxPose", "[]");
+    assert!(near(stage(&now, 1, "base"), body), "the body turns about its own base");
+    for (id, pin) in pins {
+        assert!(points_at(&now, id, pin), "the animal's body swung: leg {id} misses its pin");
+    }
+}
+
+/// A pinned foot's handle dragged moves its pin and the leg follows; with IK on but not pinned, a part's handle dragged swings it
+/// to point at the pointer exactly as without IK (a chain of one rigid part has nothing else to solve). Each drag is one undo.
+#[test]
+fn dragging_a_part_with_ik_moves_its_pin_or_swings_it() {
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":135"#);
+    pin_joint(&mut editor, uid, RIGHT_LEG);
+    let base = stage(&editor.read("getBoxPose", "[]"), RIGHT_LEG, "base");
+    let before = editor.report().clone();
+    editor.ok("beginDrag", r#"["Pose"]"#);
+    for (dx, dy) in [(10.0, 30.0), (25.0, 38.0), (40.0, 20.0)] {
+        editor.ok("poseJoint", &format!("[{}, {}, {{}}]", base[0] + dx, base[1] + dy));
+    }
+    editor.ok("commitDrag", "[]");
+    editor.undo_redo(&before);
+    let pin = [base[0] + 40.0, base[1] + 20.0];
+    assert_eq!(pin_of(&mut editor, uid, RIGHT_LEG), pin, "the pin moved to the pointer");
+    assert!(points_at(&editor.read("getBoxPose", "[]"), RIGHT_LEG, pin), "the leg follows its pin");
+
+    // Unpinned: the handle dragged swings the leg as it swings without IK.
+    editor.ok("setNodeIK", r#"[{"pinned":false}]"#);
+    let pointer = [base[0] - 20.0, base[1] + 35.0];
+    let mut plain = Editor::new();
+    let other = plain.insert(UPRIGHT, r#","facing":135"#);
+    for (editor, uid) in [(&mut editor, uid), (&mut plain, other)] {
+        editor.ok("select", &format!("[{uid}, {}]", RIGHT_LEG - 1));
+        editor.ok("beginDrag", r#"["Pose"]"#);
+        editor.ok("poseJoint", &format!("[{}, {}, {{}}]", pointer[0], pointer[1]));
+        editor.ok("commitDrag", "[]");
+    }
+    let (with, without) = (angles(&editor.object(uid))[RIGHT_LEG as usize - 1], angles(&plain.object(other))[RIGHT_LEG as usize - 1]);
+    assert!((with - without).abs() < 1e-9 && (with - 35f64.atan2(-20.0)).abs() < 1e-9, "IK off a pin swings the leg as a drag does ({with}, {without})");
+    assert_eq!(editor.object(uid).path(&["_stykIK", &RIGHT_LEG.to_string(), "pinned"]), Some(&Value::Bool(false)), "the controller stays unpinned");
+}
+
+/// A hand (a node part) is a place to hold, not a joint a person poses: it reads as static whatever its stored bits say, so a
+/// figure made before the rule reads the same and nothing is written. Posing it does nothing; the arm's end, where the hand is,
+/// swings the arm and the hand with it, and IK switched on there drives the arm alone.
+#[test]
+fn a_hand_is_a_place_to_hold_not_a_joint_to_pose() {
+    const HAND: u32 = 5;
+    let mut editor = Editor::new();
+    let uid = editor.insert(UPRIGHT, r#","facing":45"#);
+    let stored = segment_record(&mut editor, uid, HAND);
+    assert!(stored.get("_stykBox").and_then(|b| b.get("node")) == Some(&Value::Bool(true)), "the hand is a node");
+    let was = editor.read("getBoxPose", "[]");
+    let at = stage(&was, HAND, "end");
+    assert!(near(at, stage(&was, 3, "end")), "the hand is where the arm ends");
+    let before = text(editor.report());
+    editor.ok("select", &format!("[{uid}, {}]", HAND - 1));
+    editor.ok("beginDrag", r#"["Pose"]"#);
+    assert_eq!(editor.ok("poseJoint", &format!("[{}, {}, {{}}]", at[0] + 30.0, at[1] - 10.0)), Value::Bool(false), "a hand is not posed");
+    editor.ok("cancelDrag", "[]");
+    assert_eq!(text(editor.report()), before, "posing a hand changes nothing");
+    assert_eq!(text(&segment_record(&mut editor, uid, HAND)), text(&stored), "nothing is written to make it static");
+
+    // The arm's end swings the arm; the hand goes with it.
+    editor.ok("select", &format!("[{uid}, 2]"));
+    let base = stage(&was, 3, "base");
+    editor.ok("beginDrag", r#"["Pose"]"#);
+    assert_eq!(editor.ok("poseJoint", &format!("[{}, {}, {{}}]", base[0] + 30.0, base[1] + 30.0)), Value::Bool(true));
+    editor.ok("commitDrag", "[]");
+    let now = editor.read("getBoxPose", "[]");
+    assert!(near(stage(&now, HAND, "end"), stage(&now, 3, "end")), "the hand stays at the arm's end");
+    assert!(!near(stage(&now, 3, "end"), stage(&was, 3, "end")), "the arm swung");
+    let settings = editor.read("getIKSettings", "[]");
+    assert_eq!(settings.get("chainLength").and_then(Value::as_f64), Some(1.0), "IK at the arm's end drives the arm alone");
+}
+
+/// The definition record of segment `id` of the figure `uid` draws.
+fn segment_record(editor: &mut Editor, uid: u32, id: u32) -> Value {
+    let type_id = editor.object(uid).get("figure_type_id").and_then(Value::as_f64).unwrap();
+    editor.definition(type_id).get("segments").and_then(Value::elements).unwrap().into_iter().find(|s| s.get("segment_id").and_then(Value::as_f64) == Some(id as f64)).expect("the segment")
+}

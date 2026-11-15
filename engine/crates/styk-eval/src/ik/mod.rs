@@ -11,6 +11,7 @@
 //! | [`solve`] | the point solver and the bend reference |
 //! | [`layout`] | chains, follower branches and attachment offsets |
 //! | [`object`] | the solve of every pinned controller of one skeleton |
+//! | [`boxes`] | the parts of box figures in a solve: where each starts, its link, the default chain of a part |
 //! | [`rig`] | the adapter to rig relationships and the inverse of a rig joint's local space |
 //! | [`spatial`] | 3D target space and the quaternion helpers only IK uses |
 //! | [`joined`] | assemblies of joined figures |
@@ -20,6 +21,7 @@
 //! The arithmetic follows the JavaScript operation by operation: the editor is
 //! the oracle the fixtures were recorded from (frozen), see docs/engine/rigs-ik.md.
 
+pub mod boxes;
 pub mod interpolate;
 pub mod joined;
 pub mod layout;
@@ -34,8 +36,9 @@ use std::f64::consts::PI;
 
 use crate::doc::{Figure, Object};
 
+pub use boxes::Boxes;
 pub use interpolate::{interpolate, tween, Channel};
-pub use object::{solve_object, solve_object_with, Outcome, Pose, Skeleton, Solution};
+pub use object::{box_limb, solve_object, solve_object_with, Outcome, Pose, Skeleton, Solution};
 pub use solve::{bend_reference, solve_points, Solved};
 
 /// `MAX_IK_CHAIN`: the most bones one chain may drive.
@@ -169,19 +172,12 @@ pub fn figure_angle(figure: &Figure, object: &Object) -> f64 {
 /// The derived pose of one object: what `evaluateIKPose` returns for a figure
 /// solved on its own. `None` when no controller is pinned (the pose is drawn as
 /// authored). Objects of a joined assembly take their solution from
-/// [`joined::solve`] instead.
-pub fn solve_local(figure: &Figure, object: &Object, root: [f64; 2]) -> Option<Solution> {
+/// [`joined::solve`] instead. A box figure's parts are placed as the geometry
+/// draws them, its root inheriting `held` when it inherits an orientation
+/// ([`boxes::held`]; the geometry's own `held`).
+pub fn solve_local(figure: &Figure, object: &Object, root: [f64; 2], held: Option<&crate::boxes::Orientation>) -> Option<Solution> {
     let table = object.ik.as_ref().filter(|table| table.has_pinned())?;
     let angles: Vec<f64> = figure.segments.iter().enumerate().map(|(i, s)| object.angles.get(i).copied().unwrap_or(s.angle)).collect();
-    let skeleton = Skeleton { segments: &figure.segments, plan: &figure.plan, polygons: &figure.polyfills, sources: None };
-    let pose = Pose {
-        scale: object.scale,
-        angles: &angles,
-        lengths: object.lengths.as_deref(),
-        bends: object.bends.as_deref(),
-        mirror: object.image_text_flags,
-        figure_angle: figure_angle(figure, object),
-        shape: object.spatial.as_ref().and_then(|s| s.shape.as_ref()),
-    };
-    solve_object(&skeleton, &pose, root, table)
+    let parts = Boxes::of(figure, object, held);
+    solve_object(&Skeleton::of(figure), &Pose::of(figure, object, &angles, parts.as_ref()), root, table)
 }

@@ -134,7 +134,11 @@ export function installBlocksCharacters(app) {
   function holderAt(point) {
     if (!point || app.workspace() !== 'animate') return null;
     const joint = app.jointAt(point);
-    if (joint && joint.uid != null && !app.isLocked?.(joint.uid)) return {uid: joint.uid, id: joint.id ?? 0};
+    if (joint && joint.uid != null && !app.isLocked?.(joint.uid)) {
+      // A hand shows no handle (a place to hold, not posed): the end of the part it hangs from holds in the hand.
+      const hand = boxPose(editor, joint.uid)?.parts.find(part => part.node && part.parent === joint.id);
+      return {uid: joint.uid, id: hand?.segment ?? joint.id ?? 0};
+    }
     const hit = app.pick(point, {artwork: true});
     if (!hit || hit.uid == null || !(hit.joint >= 0)) return null;
     const pose = boxPose(editor, hit.uid), segment = hit.id;

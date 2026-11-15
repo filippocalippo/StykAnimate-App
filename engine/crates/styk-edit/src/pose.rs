@@ -79,6 +79,10 @@ impl PoseOptions {
 
 /// `isStatic(segment)` on a figure record.
 pub(crate) fn is_static(segment: &Value) -> bool {
+    // A node part of a box figure (a hand) is a place to join to: static whatever its bits say (docs/engine/boxes.md, Joins).
+    if segment.path(&["_stykBox", "node"]).is_some_and(|v| matches!(v, Value::Bool(true))) {
+        return true;
+    }
     if let Some(aux) = segment.get("aux_code").filter(|v| !v.is_null()) {
         return (aux.as_f64().unwrap_or(0.0) as i64) & 1 != 0;
     }

@@ -85,7 +85,8 @@ A face whose picture has no ink is not drawn once the texture has been decoded. 
 is one picture of the frame.
 
 **Joined.** A figure is joined to a box figure with the ordinary Join, to any part's handle; a node part (a hand) is a
-handle that exists for this. It starts at that handle as the pose evaluates it, in every view. It is drawn just in front
+handle that exists for this. A hand is a place to hold, not a joint to pose: it reads as static, so while posing it shows
+no handle and a press at the end of the arm swings the arm; the Join tool and a Library drop still offer it. It starts at that handle as the pose evaluates it, in every view. It is drawn just in front
 of its holder when the end of the part it is joined to is nearer the viewer than the holder's upright axis, and just
 behind it when farther (level with it, a held box figure goes the way it points); this is worked out for each frame and
 never stored, and only while both have the same stacking order, so a person who gives the held figure another Order
@@ -158,7 +159,10 @@ mirrored (lying on its back, flipped, it still lies on its back), each part taki
 and what a hand holds going to the other hand with it, so a raised sword is still raised; flipped upside down it is that
 turned a half turn more. Reset pose also takes the offsets away. A held item keeps its swing
 under what its hand gives it through all of these. `replaceBoxPicture` gives every instance a new skin and
-`replaceBoxModel` a new shape (classic to slim arms), keeping poses part by part. `getBoxPose` is what the interface
+`replaceBoxModel` a new shape (classic to slim arms), keeping poses part by part. Inverse kinematics works on a box figure as on a stick figure: IK on a foot or a hand pins it where it is
+drawn, and the leg swings about its hip to keep the foot on its pin while the figure moves, rolls, leans or turns, for as
+far as a rigid leg reaches; a leg or an arm drives itself alone by default, and stretch and a bend side for a single part
+are not offered ([engine/boxes.md](engine/boxes.md#inverse-kinematics)). `getBoxPose` is what the interface
 reads of a pose, its roll, each part's offset and where each part's base and handle are on the stage included. Every other
 command works on a box figure as on any figure, except those that would change its joints (Build, Set Origin,
 Disconnect, copying a branch of it) and Combine, which refuse it with a message.

@@ -911,7 +911,12 @@ impl Loader {
                 _ => None,
             })
             .unwrap_or(Prim::Line);
-        let is_static = if let Some(aux) = int(s, "aux_code") {
+        // A node part of a box figure (a hand) is a place to join to, not something posed: static whatever its bits say
+        // (docs/engine/boxes.md, Joins), decided here so that a figure made before the rule reads the same.
+        let node = s.get("_stykBox").and_then(|b| b.get("node")).is_some_and(|v| matches!(v, Value::Bool(true)));
+        let is_static = if node {
+            true
+        } else if let Some(aux) = int(s, "aux_code") {
             aux & 1 != 0
         } else if let Some(raw) = s.get("static_raw") {
             truthy(Some(raw))

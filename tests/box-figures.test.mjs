@@ -2,7 +2,8 @@
 // model and its picture, turned, tilted, stepped, a part moved from where it hangs and put back, flipped, given a new skin or shape,
 // each one history entry that undoes and redoes in verify mode (the session's document and the read view are compared after every
 // call), read back as the interface reads the frame on show; what would break one is refused with its message; and it is saved and
-// opened again as a project, a figure file, a library item and a clipboard another document pastes. The picture crosses as its bytes.
+// opened again as a project, a figure file, a library item and a clipboard another document pastes; IK on a leg pins its foot where it
+// is drawn and the leg follows its pin. The picture crosses as its bytes.
 // Shapes and pictures are made by the test: nothing of any game.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,6 +17,7 @@ import {SESSION_READS} from '../src/engine/engine-commands.mjs';
 import {clipboardSnapshot, restoreClipboard} from '../src/shared-clipboard.mjs';
 import {librarySnapshot} from '../src/library-files.mjs';
 import {BuilderSession} from '../src/builder-session.mjs';
+import {ikSection} from '../src/ik-view.mjs';
 import {figureDocument, pivotDocument} from './support/engine-export.mjs';
 import {ownedEditorSync} from './support/owned-editor.mjs';
 import './support/engine-node.mjs';
@@ -321,4 +323,53 @@ test('Build opens a box figure without changing it, refuses its joints, and leav
   assert.notEqual(copy.unique_id, uid);
   assert.deepEqual(copy._stykBox, {facing: 45}, 'a copy keeps its pose');
   assert.deepEqual(definition(editor, copy.figure_type_id)._styk.box, definition(editor, typeId)._styk.box);
+});
+
+test('IK on a leg pins its foot where it is drawn and the leg follows its pin as the figure moves and turns, each step one entry the interface reads', () => {
+  const {editor, owner} = editorOn(fixture);
+  const {unique_id: uid} = insert(editor, {facing: 45});
+  const part = (pose, segment) => pose.parts.find(entry => entry.segment === segment);
+  const near = (a, b, what) => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-3, `${what}: ${JSON.stringify(a)} against ${JSON.stringify(b)}`);
+  // The leg points straight from its base at its pin: its handle on the pin while it reaches, short of it past that.
+  const pointsAt = (pose, segment, pin, what) => {
+    const {base, end} = part(pose, segment), reach = Math.hypot(pin.x - base.x, pin.y - base.y), length = Math.hypot(end.x - base.x, end.y - base.y);
+    near(end, {x: base.x + (pin.x - base.x) / reach * length, y: base.y + (pin.y - base.y) / reach * length}, what);
+  };
+  const leg = 6, slot = () => editor.evaluatedFrame.objects.findIndex(object => object.unique_id === uid);
+  editor.select(uid, leg - 1);
+  // A leg drives itself alone; the inspector leaves out what a rigid part cannot have.
+  const settings = editor.getIKSettings();
+  assert.deepEqual([settings.chainLength, settings.maxLength, settings.canStretch, settings.canBend], [1, 1, false, false]);
+  const section = JSON.stringify(ikSection({...settings, enabled: true, target: {rotation: 0}}));
+  assert.ok(section.includes('node-ik-pinned') && !section.includes('node-ik-stretch') && !section.includes('node-ik-bend'), 'no stretch and no bend for a leg');
+  assert.ok(JSON.stringify(ikSection({enabled: true, pinned: true, allowStretch: false, bendDirection: 0, chainLength: 2, maxLength: 2, target: {rotation: 0}})).includes('node-ik-stretch'), 'a stick figure keeps both');
+
+  // Switched on: pinned where the foot is drawn, nothing moves; the stage's joint is on the pin.
+  const standing = editor.getBoxPose();
+  undoable(editor, () => assert.equal(editor.setNodeIK({enabled: true}), true));
+  const pin = shown(editor, uid)._stykIK[leg].target;
+  near(pin, part(standing, leg).end, 'the pin is where the foot was drawn');
+  const pinned = editor.getBoxPose();
+  for (const {segment} of standing.parts) for (const key of ['base', 'end']) near(part(pinned, segment)[key], part(standing, segment)[key], `part ${segment}'s ${key}`);
+  near(editor.geometry.objects.get(slot()).joints.get(leg), pin, 'the stage draws the joint on its pin');
+  assert.throws(() => editor.setNodeIK({allowStretch: true}), refusedWith('errors.boxFigures.aPartCannotStretch'));
+  assert.throws(() => editor.setNodeIK({bendDirection: -1}), refusedWith('errors.boxFigures.aSinglePartHasNoBend'));
+
+  // Moved by its origin, rolled and turned to another view: the foot keeps to its pin, which stays where it is.
+  editor.select(uid, -1);
+  for (const [what, run] of [['moved', () => editor.moveSelection(24, -3, {})], ['rolled', () => editor.rotateFigure(0.3)], ['turned', () => editor.setBoxFacing({facing: 90})]]) {
+    undoable(editor, () => assert.equal(run(), true));
+    const now = editor.getBoxPose();
+    pointsAt(now, leg, pin, `${what}: the leg points at its pin`);
+    assert.deepEqual(shown(editor, uid)._stykIK[leg].target, pin, `${what}: the pin stays`);
+    near(editor.geometry.objects.get(slot()).joints.get(leg), part(now, leg).end, `${what}: the stage draws the joint where the read says`);
+  }
+
+  // Switched off, the leg stays as drawn.
+  editor.select(uid, leg - 1);
+  const shownNow = editor.getBoxPose();
+  undoable(editor, () => assert.equal(editor.setNodeIK({enabled: false}), true));
+  for (const key of ['base', 'end']) near(part(editor.getBoxPose(), leg)[key], part(shownNow, leg)[key], `IK off: the leg's ${key}`);
+  assert.equal(shown(editor, uid)._stykIK, undefined);
+  assert.deepEqual(owner.refused, {}, 'the session refused nothing it should run');
 });
