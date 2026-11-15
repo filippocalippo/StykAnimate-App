@@ -5,8 +5,9 @@
  * in the pose and in the picture, whatever the tool and the joints shown; the body leans; over the origin or no figure the
  * selection turns; what a drag would turn is outlined while D is held), Q and E, the dial in
  * Properties dragged and stepped with the arrow keys, a mob's look changed, an item dragged from the Library onto a hand (the
- * message slot says where it will be held; one undo takes it away), and a skin dropped on the stage offered as a character with
- * Add as picture for an ordinary image. The game and the mobs are the made-up archives of tests/support/game-art-fixture.mjs and
+ * message slot says where it will be held; one undo takes it away), a press on an arm's end swinging the arm with no handle drawn
+ * at its hand, IK on a foot keeping the foot on its pin while the figure is dragged by its origin, and a skin dropped on the stage
+ * offered as a character with Add as picture for an ordinary image. The game and the mobs are the made-up archives of tests/support/game-art-fixture.mjs and
  * the skin is drawn by the test: nothing of the game is used.
  *
  *   npm run test:blocks-characters            (starts its own server)
@@ -519,6 +520,83 @@ try {
   console.log(`a move of the base ${baseMove.toFixed(2)} ms, of a swing ${swingMove.toFixed(2)} ms`);
   check('a step of a base drag costs at most twice a step of a swing of the same part', baseMove <= 2 * swingMove);
 
+  // ---- A hand is a place to hold: a press on the arm's end swings the arm, and no handle is drawn at the hand ----
+  // The hand is a node at the arm's end. It reads as static: while posing it has no handle of its own (the Join tool and a Library
+  // drop still offer it), so a press there takes the arm.
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, -1); e.resetPose(); e.setBoxFacing({facing: 0}); window.styk.requestRender(); }, player);
+  const playerPart = name => page.evaluate(({uid, name}) => window.styk.editor.getBoxPose({object: uid}).parts.find(p => p.name === name), {uid: player, name});
+  const handAt = (await playerPart('Right hand')).base, armEnd = (await playerPart('Right arm')).end;
+  check('the right hand is where the right arm ends', Math.hypot(handAt.x - armEnd.x, handAt.y - armEnd.y) < 1e-6);
+  const handlesAtHand = () => page.evaluate(async uid => {
+    const {getPivotHandles} = await import('/src/canvas-interactions.mjs'), e = window.styk.editor;
+    const hand = e.figure.segments.findIndex(s => s.name === 'Right hand');
+    return getPivotHandles(e.geometry, {frame: e.evaluatedFrame, selectedUid: uid, selectedJoint: e.selectedJoint}).filter(h => h.uid === uid && h.joint === hand).length;
+  }, player);
+  const GREY = [0x80, 0x80, 0x80];
+  const armEndOnPage = await toPage(armEnd);
+  check('with the player selected, no handle is listed or drawn at its hand while posing', await eventually(async () => await handlesAtHand() === 0 && !(await drawnAt(armEndOnPage, GREY, 6))));
+  const armAngle = () => page.evaluate(uid => { const e = window.styk.editor, o = e.evaluatedFrame.objects.find(object => object.unique_id === uid);
+    const figure = e.report.figure_types.find(f => f.figure_type_id === o.figure_type_id);
+    return o.angles[figure.segments.findIndex(s => s.name === 'Right arm')]; }, player);
+  const swungFrom = await armAngle(), beforeArmSwing = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  await page.mouse.move(armEndOnPage.x, armEndOnPage.y); await page.waitForTimeout(50);
+  await page.mouse.down();
+  for (let step = 1; step <= 6; step++) { await page.mouse.move(armEndOnPage.x + step * 5, armEndOnPage.y - step * 3); await page.waitForTimeout(20); }
+  await page.mouse.up();
+  check('a press on the right arm\'s end selects the Right arm, not the Right hand', await eventually(async () => (await partName()) === 'Right arm'));
+  check('and the drag swings the arm, the hand going with it', await armAngle() !== swungFrom && await eventually(async () => {
+    const [hand, arm] = [await playerPart('Right hand'), await playerPart('Right arm')];
+    return Math.hypot(hand.base.x - arm.end.x, hand.base.y - arm.end.y) < 1e-3;
+  }));
+  check('with the arm selected, still no handle at the hand', await handlesAtHand() === 0);
+  await page.keyboard.press('Control+z');
+  check('one undo puts the arm back', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeArmSwing);
+
+  // ---- IK on a foot: pinned where it is drawn, and the leg keeps it there while the figure is dragged by its origin ----
+  // A rigid leg keeps its foot on its pin for as far as it reaches: the origin is dragged along the circle the foot's pin allows
+  // (the hip a leg's length from the pin), so the foot's handle stays exactly where it was.
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, -1); e.resetPose(); window.styk.requestRender(); }, player);
+  const leg = await playerPart('Right leg'), legCentre = {x: (leg.base.x + leg.end.x) / 2, y: (leg.base.y + leg.end.y) / 2};
+  await shown(legCentre, 'Right leg');
+  const legOnPage = await toPage(legCentre);
+  await page.mouse.click(legOnPage.x, legOnPage.y);
+  check('a click on the right leg selects it', await eventually(async () => (await partName()) === 'Right leg'));
+  await page.locator('#properties-tab').click();
+  const useIK = page.locator('#node-is-ik');
+  await useIK.waitFor({timeout: 5000});
+  const beforeIK = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  await useIK.click();
+  const pin = (await playerPart('Right leg')).end;
+  check('Use IK pins the foot where it is drawn: nothing moves', await eventually(async () => {
+    const object = await page.evaluate(uid => window.styk.editor.evaluatedFrame.objects.find(o => o.unique_id === uid), player), target = object._stykIK?.[(await playerPart('Right leg')).segment]?.target;
+    return target && Math.hypot(target.x - leg.end.x, target.y - leg.end.y) < 1e-3 && Math.hypot(pin.x - leg.end.x, pin.y - leg.end.y) < 1e-3;
+  }));
+  check('IK on a leg offers no Stretch and no Direction', await eventually(async () => await page.locator('#node-ik-pinned').isVisible()
+    && await page.locator('#node-ik-stretch').count() === 0 && await page.locator('[name="node-ik-bend"]').count() === 0));
+  const legLength = Math.hypot(leg.end.x - leg.base.x, leg.end.y - leg.base.y), turn = Math.PI / 6;
+  const rootAt = await page.evaluate(uid => { const o = window.styk.editor.evaluatedFrame.objects.find(object => object.unique_id === uid); return {x: o.root_x, y: o.root_y}; }, player);
+  // The hip swung a sixth of a half turn about the pin: right by L·sin, down by L·(1 − cos).
+  const shift = {x: legLength * Math.sin(turn), y: legLength * (1 - Math.cos(turn))};
+  await page.evaluate(uid => { window.styk.editor.select(uid, -1); window.styk.requestRender(); }, player);
+  await page.waitForTimeout(150);
+  const from = await toPage(rootAt), to = await toPage({x: rootAt.x + shift.x, y: rootAt.y + shift.y});
+  const beforeDrag = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
+  await page.mouse.move(from.x, from.y); await page.waitForTimeout(50);
+  await page.mouse.down();
+  for (let step = 1; step <= 8; step++) { await page.mouse.move(from.x + (to.x - from.x) * step / 8, from.y + (to.y - from.y) * step / 8); await page.waitForTimeout(20); }
+  await page.mouse.up();
+  const dragged = await page.evaluate(uid => { const o = window.styk.editor.evaluatedFrame.objects.find(object => object.unique_id === uid); return {x: o.root_x, y: o.root_y}; }, player);
+  check('the figure is dragged by its origin', Math.hypot(dragged.x - rootAt.x - shift.x, dragged.y - rootAt.y - shift.y) < 1);
+  check('the foot\'s handle is still where it was, the leg swung about its hip', await eventually(async () => {
+    const now = await playerPart('Right leg'), reach = Math.hypot(pin.x - now.base.x, pin.y - now.base.y), length = Math.hypot(now.end.x - now.base.x, now.end.y - now.base.y);
+    const closest = {x: now.base.x + (pin.x - now.base.x) / reach * length, y: now.base.y + (pin.y - now.base.y) / reach * length};
+    return Math.hypot(now.end.x - closest.x, now.end.y - closest.y) < 1e-3 && Math.hypot(now.end.x - pin.x, now.end.y - pin.y) < 1 && Math.abs(Math.atan2(now.end.x - now.base.x, now.end.y - now.base.y) + turn) < .05;
+  }));
+  await page.keyboard.press('Control+z');
+  check('one undo takes the drag back', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeDrag);
+  await page.keyboard.press('Control+z');
+  check('and one more switches IK off again', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeIK);
+
   // ---- A four-legged animal through the reader: one trunk that carries the rest, and handles only on its boxes ----
   // Made up here and laid out as the game keeps such shapes: a root without boxes that everything hangs beside, a body turning about a
   // point on the ground, the head and four legs beside the body. The rig makes the body the trunk at the origin and hangs the head
@@ -578,6 +656,8 @@ try {
   await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, e.figure.segments.findIndex(s => s.name === 'Head')); }, animal.uid);
   check("its head's dial and the Pose words say it is seen from its right", await eventually(async () =>
     await dial.getAttribute('aria-valuetext') === 'Facing right, 90°' && await poseWords() === 'Facing right'));
+  // Properties keeps its scroll from the steps before: the dial is brought to the middle of the panel, clear of its header.
+  await dial.evaluate(element => element.scrollIntoView({block: 'center'}));
   const animalDial = await dial.boundingBox(), beforeAnimalFront = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
   await page.mouse.click(animalDial.x + animalDial.width / 2, animalDial.y + animalDial.height - 6);
   check("the front chosen on it, the animal's head is seen from the front", await eventually(async () =>

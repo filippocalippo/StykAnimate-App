@@ -125,7 +125,7 @@ fn solved_poses_match_the_editor_exactly() {
                 joined.get(&slot).cloned().or_else(|| {
                     let object = evaluated.objects.get(slot)?;
                     assert!(object.join.is_none(), "{name}: a joined object outside a solved assembly");
-                    ik::solve_local(figure(slot)?, object, object.root)
+                    ik::solve_local(figure(slot)?, object, object.root, None)
                 })
             };
             let expected = frame.get("ik").and_then(Value::as_arr).unwrap_or(&[]);

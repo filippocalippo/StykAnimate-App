@@ -990,27 +990,20 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             let own = box_pose.map_or_else(Default::default, |pose| pose.part(seg.id));
             let view = crate::boxes::View::of(own, box_steps);
             let orientation = above_orientation.carry(&part.rest_matrix, view);
-            let orient = orientation.matrix;
-            let offset = above.view(part.pivot);
-            let mut placed = above.place(offset);
-            // A part that is not moved is placed exactly as before (nothing is added to it, not even a zero).
-            if own.offset != [0.0, 0.0] {
-                let [dx, dy] = box_root.shift(own.offset);
-                placed = [placed[0] + dx, placed[1] + dy];
-            }
-            start = [fround(placed[0]), fround(placed[1])];
             // Rolled, the part's rest direction turns with the figure and its points are placed turned; what it sees stays unrolled.
             let rest = crate::boxes::rest(part, &orientation.seen(), box_k, obj.image_text_flags);
-            let direction = [styk_math::cos(angle), styk_math::sin(angle)];
-            let picture = crate::boxes::Picture::new(part, orient, &rest, start, direction, box_k, obj.image_text_flags).rolled(orientation.roll);
-            let depth = above_depth + offset[2];
+            // Inverse kinematics places a part by the same function (`crate::ik::boxes`).
+            let placed = crate::boxes::place(&above, &box_root, part, &orientation, &rest, own.offset, angle, box_k, obj.image_text_flags);
+            let picture = placed.picture;
+            start = placed.start;
+            let depth = above_depth + placed.pivot[2];
             let centres = part.cubes.iter().filter(|cube| cube.layer == 0);
             let count = centres.clone().count();
             let centre_depth = depth + if count == 0 { 0.0 } else { centres.map(|cube| picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2]).sum::<f64>() / count as f64 };
             boxes[position] = crate::boxes::PartGeometry { view, orientation, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth };
             bend = 0.0;
             length = rest.handle;
-            end = [fround(start[0] + rest.handle * direction[0]), fround(start[1] + rest.handle * direction[1])];
+            end = placed.end;
         } else if let Some((h, true)) = rig_handle {
             end = [fround(h[0]), fround(h[1])];
         } else if bend.abs() < 1e-7 && start[0].is_finite() && start[1].is_finite() && angle.is_finite() && length.is_finite() {
@@ -2183,15 +2176,6 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             // Kept whether or not it can be reused, so that the build is numbered: what reads the scene learns the instance changed.
             return Some((i, built.clone(), previous.map(|_| Kept::new(&frame.objects[i], fig, fig_of[i], root, None, None, built))));
         }
-        // IK: a pinned object draws its derived pose, from its assembly or solved on its own (`evaluateIKPose`).
-        let local;
-        let ik = match joined_ik.get(&i) {
-            Some(solution) => Some(solution),
-            None => {
-                local = crate::ik::solve_local(fig, &frame.objects[i], root);
-                local.as_ref()
-            }
-        };
         // A box figure that inherits takes the orientation of the box part it is joined to, as its holder's build placed it.
         let held = fig.box_figure.as_deref().filter(|boxes| boxes.inherit).and(frame.objects[i].join).and_then(|j| {
             let geometry = &built.get(j.slot as usize)?.as_ref()?.geometry;
@@ -2199,6 +2183,16 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             let index = *holder.plan.index_of.get(&j.handle)? as usize;
             Some(geometry.boxes.get(*holder.box_figure.as_deref()?.position.get(index)? as usize)?.orientation)
         });
+        // IK: a pinned object draws its derived pose, from its assembly or solved on its own (`evaluateIKPose`), a box figure's parts
+        // placed as they are drawn here.
+        let local;
+        let ik = match joined_ik.get(&i) {
+            Some(solution) => Some(solution),
+            None => {
+                local = crate::ik::solve_local(fig, &frame.objects[i], root, held.as_ref());
+                local.as_ref()
+            }
+        };
         if let Some(kept) = reuse(previous, i, &frame.objects[i], fig, fig_of[i], root, ik, held.as_ref()) {
             return Some((i, kept, None));
         }

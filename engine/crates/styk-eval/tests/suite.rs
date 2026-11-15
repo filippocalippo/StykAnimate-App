@@ -4,6 +4,7 @@
 mod aura_beam_styles;
 mod blocks;
 mod box_geometry;
+mod box_ik;
 mod box_joins;
 mod boxes;
 mod build_memory;

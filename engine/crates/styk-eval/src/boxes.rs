@@ -664,6 +664,40 @@ impl Picture {
     }
 }
 
+/// Where a part is drawn at one stored angle ([`place`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Placed {
+    /// Where its pivot is drawn, offset included, rounded to `f32` as joints are.
+    pub start: [f64; 2],
+    /// Its joint: its handle, [`Rest::handle`] from its start along the stored angle, rounded to `f32`.
+    pub end: [f64; 2],
+    /// Its picture, swung to the stored angle and rolled with its orientation.
+    pub picture: Picture,
+    /// Its pivot as the picture it hangs from sees it (about that part's pivot): its depth below that part is the `z`.
+    pub pivot: [f64; 3],
+}
+
+/// Where a part seen in `orientation`, at rest along `rest`, is drawn with the stored angle `angle`: it starts where its pivot
+/// falls under `above` (the picture of the part it hangs from, or the figure's root picture), moved by its `offset` (texels, as a
+/// pose stores it) through the figure's root picture `root` ([`Picture::shift`]); its picture is swung onto the angle; its joint
+/// is its handle. `k` scene units a texel, mirrored when `mirror`. The geometry draws a part from it and inverse kinematics places
+/// a part by it, so both agree to the bit. A part that is not moved is placed with nothing added to it, not even a zero.
+#[allow(clippy::too_many_arguments)]
+pub fn place(above: &Picture, root: &Picture, part: &Part, orientation: &Orientation, rest: &Rest, offset: [f64; 2], angle: f64, k: f64, mirror: bool) -> Placed {
+    let fround = crate::geometry::fround;
+    let pivot = above.view(part.pivot);
+    let mut placed = above.place(pivot);
+    if offset != [0.0, 0.0] {
+        let [dx, dy] = root.shift(offset);
+        placed = [placed[0] + dx, placed[1] + dy];
+    }
+    let start = [fround(placed[0]), fround(placed[1])];
+    let direction = [styk_math::cos(angle), styk_math::sin(angle)];
+    let picture = Picture::new(part, orientation.matrix, rest, start, direction, k, mirror).rolled(orientation.roll);
+    let end = [fround(start[0] + rest.handle * direction[0]), fround(start[1] + rest.handle * direction[1])];
+    Placed { start, end, picture, pivot }
+}
+
 /// A part of a box figure as a pose shows it, by position in [`BoxFigure::order`] (`ObjectGeometry::boxes`): what its children,
 /// its faces and a figure joined to it are placed from.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -775,7 +809,7 @@ pub fn locate_from(figure: &crate::doc::Figure, pose: Option<&Pose>, root: &Orie
 
 /// Calls `visit` for each part of a figure in order with its position, its part, its own view and its orientation in `pose`, the
 /// root inheriting `held` ([`root_of`]).
-fn walk(boxes: &BoxFigure, segments: &[Segment], pose: Option<&Pose>, held: Option<&Orientation>, visit: impl FnMut(usize, &Part, View, &Orientation)) {
+pub(crate) fn walk(boxes: &BoxFigure, segments: &[Segment], pose: Option<&Pose>, held: Option<&Orientation>, visit: impl FnMut(usize, &Part, View, &Orientation)) {
     let steps = pose.map_or(boxes.steps, |pose| pose.steps_in(boxes));
     let parts = boxes.order.iter().zip(&boxes.parent).map(|(&index, &parent)| segments.get(index as usize).and_then(|segment| Some((&**segment.box_part.as_ref()?, parent, segment.id))));
     walk_parts(parts, steps, pose, &root_of(boxes, pose, held), visit);

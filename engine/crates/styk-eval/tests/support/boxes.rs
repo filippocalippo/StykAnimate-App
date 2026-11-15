@@ -124,3 +124,40 @@ pub fn document(texture: &str) -> String {
 pub fn tree(texture: &str) -> styk_doc::Value {
     styk_doc::json::parse(document(texture).as_bytes()).expect("the test document is JSON")
 }
+
+/// `model` (a box model's JSON) with its origin `by` texels higher: every pivot, end, cube origin and cube pivot lowered by it. A
+/// character made with its feet at the origin then stands at its hips, as the rigs make every figure (docs/BLOCKS.md, "A model made
+/// for posing").
+pub fn lowered(model: &str, by: f64) -> String {
+    use styk_doc::Value;
+    let lower = |object: &mut styk_doc::Obj, keys: &[&str]| {
+        for key in keys {
+            if let Some(mut point) = object.get(key).and_then(Value::numbers) {
+                point[1] -= by;
+                object.set(key, Value::nums(&point));
+            }
+        }
+    };
+    let record = styk_doc::json::parse(model.as_bytes()).expect("a model");
+    let mut top = record.as_obj().expect("a model is a record").clone();
+    let parts: Vec<Value> = record
+        .get("parts")
+        .and_then(Value::as_arr)
+        .expect("parts")
+        .iter()
+        .map(|part| {
+            let mut part = part.as_obj().expect("a part").clone();
+            lower(&mut part, &["pivot", "end"]);
+            let cubes: Vec<Value> = part.get("cubes").and_then(Value::as_arr).map(|cubes| cubes.to_vec()).unwrap_or_default();
+            let cubes = cubes.iter().map(|cube| {
+                let mut cube = cube.as_obj().expect("a cube").clone();
+                lower(&mut cube, &["origin", "pivot"]);
+                Value::object(cube)
+            });
+            part.set("cubes", Value::array(cubes.collect()));
+            Value::object(part)
+        })
+        .collect();
+    top.set("parts", Value::array(parts));
+    styk_doc::json::to_string(&Value::object(top))
+}
