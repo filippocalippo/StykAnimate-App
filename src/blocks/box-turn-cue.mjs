@@ -2,7 +2,7 @@
  * What a drag with the depth key held would turn, shown on the stage (docs/BLOCKS.md, "Box figures" › In the interface): the
  * part's outline, or the whole figure's bounds when the drag turns the whole figure, drawn on the overlay with the highlight
  * Build gives what the pointer is over (builder-fill.mjs `drawFillHighlight`, its preview: the selection blue, dashed, a light
- * tint). Nothing else is drawn, and nothing while D is up.
+ * tint over a part, the outline alone around a whole figure). Nothing else is drawn, and nothing while D is up.
  *
  * A part's outline comes from the engine's artwork pick, the one a press asks (docs/engine/boxes.md, "Picking"), so it is the
  * place where a press takes that part: from a point on the part, the distance along each of 24 rays at which the pick stops
@@ -79,7 +79,8 @@ export function createTurnCue({editor, pickArtwork, requestOverlayRender}) {
       const o = project({x: 0, y: 0}), u = project({x: 1, y: 0}), scale = Math.hypot(u.x - o.x, u.y - o.y) || 1;
       const key = `${target.uid}|${target.joint}|${editor.revision}|${editor.tick}|${scale.toFixed(4)}`;
       if (kept?.key !== key || kept.geometry !== editor.geometry) kept = {key, geometry: editor.geometry, points: outline(scale)};
-      drawFillHighlight(ctx, kept.points, project, {preview: true});
+      // A part takes the highlight's tint; a whole figure its outline alone: a tint over all of its bounds would cover the stage around it.
+      drawFillHighlight(ctx, kept.points, project, {preview: true, fill: target.joint >= 0});
     },
   };
 }
