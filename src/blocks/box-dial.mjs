@@ -11,6 +11,7 @@
  */
 import {escapeHTML} from '../inspector-kit.mjs';
 import {t as interfaceText} from '../localization.mjs';
+import {messageAttributes} from '../localization-bindings.mjs';
 import {degreesText, signedDegrees, turnWordsKey} from './box-turn.mjs';
 
 /** The view's index (0 at the front, counting toward the viewer's right) as degrees in (-180, 180]. */
@@ -27,14 +28,16 @@ export const dialValueText = (index, steps) => {
 };
 
 /**
- * The dial's markup: `{id, name, index, steps, disabled, size, owned}`. `name` is what it turns ("Facing", "Turn"); `owned`
- * marks its canvas as the caller's (the inspector keeps such a node as it is), its value the key the inspector knows it by.
+ * The dial's markup: `{id, name, index, steps, disabled, size, owned, tip}`. `name` is what it turns ("Facing", "Turn"); `owned`
+ * marks its canvas as the caller's (the inspector keeps such a node as it is), its value the key the inspector knows it by; `tip`
+ * (`{text, key}`) is its tooltip, how it is used.
  */
-export function dialMarkup({id, name, nameKey, index, steps, disabled = false, owned = null, size = 'md', data = {}}) {
+export function dialMarkup({id, name, nameKey, index, steps, disabled = false, owned = null, size = 'md', data = {}, tip = null}) {
   const degrees = viewDegrees(index, steps);
   const extra = Object.entries(data).map(([key, value]) => ` data-${key}="${escapeHTML(value)}"`).join('');
   return `<div class="box-dial" data-size="${size}" role="slider" tabindex="${disabled ? -1 : 0}" id="${escapeHTML(id)}" aria-label="${escapeHTML(name)}"${nameKey ? ` data-i18n-aria-label="${escapeHTML(nameKey)}"` : ''}`
     + ` aria-valuemin="0" aria-valuemax="${steps - 1}" aria-valuenow="${index}" aria-valuetext="${escapeHTML(dialValueText(index, steps))}" aria-disabled="${disabled}"`
+    + (tip ? ` data-tooltip="${escapeHTML(tip.text)}"${tip.key ? ` ${messageAttributes(tip.key, {}, 'data-tooltip')}` : ''}` : '')
     + ` data-box-dial data-index="${index}" data-steps="${steps}" data-degrees="${degrees}"${extra}>`
     + `<canvas class="box-dial-canvas" aria-hidden="true"${owned ? ` data-inspector-owned="${escapeHTML(owned)}"` : ''}></canvas></div>`;
 }

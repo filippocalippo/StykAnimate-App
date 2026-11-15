@@ -3374,9 +3374,15 @@
     ],
     "context": "export const degreesText = degrees => interfaceText('blocksCharacters.degrees', {value: {format: 'number', value: Math.abs(signedDegrees(degrees)), options: {ma"
   },
+  "blocksCharacters.dialTip": {
+    "locations": [
+      "src/blocks/box-sections.mjs:119"
+    ],
+    "context": "const dial = dialMarkup({id: 'box-dial', name, index, steps, owned: 'box-dial', tip: {text: interfaceText('blocksCharacters.dialTip'), key: 'blocksCharacters.di"
+  },
   "blocksCharacters.dialValue": {
     "locations": [
-      "src/blocks/box-dial.mjs:26"
+      "src/blocks/box-dial.mjs:27"
     ],
     "context": "return interfaceText('blocksCharacters.dialValue', {view: {messageKey: turnWordsKey(degrees, 'viewLabel')}, degrees: degreesText(degrees)});"
   },

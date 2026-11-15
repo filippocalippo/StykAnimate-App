@@ -116,7 +116,7 @@ export function boxSections(editor, {joint = false, number = null} = {}) {
   const stepButton = direction => ({action: direction < 0 ? 'box-turn-left' : 'box-turn-right', icon: direction < 0 ? 'chevron-left' : 'chevron-right', tabindex: -1,
     label: interfaceText(direction < 0 ? 'blocksCharacters.turnLeft' : 'blocksCharacters.turnRight'), labelKey: direction < 0 ? 'blocksCharacters.turnLeft' : 'blocksCharacters.turnRight'});
   const name = target.whole ? interfaceText('blocksCharacters.facing') : interfaceText('blocksCharacters.turnOf', {name: target.part.name});
-  const dial = dialMarkup({id: 'box-dial', name, index, steps, owned: 'box-dial', data: {
+  const dial = dialMarkup({id: 'box-dial', name, index, steps, owned: 'box-dial', tip: {text: interfaceText('blocksCharacters.dialTip'), key: 'blocksCharacters.dialTip'}, data: {
     turns: target.whole ? 'facing' : 'part', ...(target.whole ? {} : {segment: target.part.segment}), picture: pictureKey(definition, object, target.whole ? null : target.part.segment)}});
   const tilt = target.part && {kind: 'stepper-field', key: 'box_tilt', label: interfaceText('blocksCharacters.tilt'), labelKey: 'blocksCharacters.tilt', unit: '°',
     value: signedDegrees(target.tiltView.tiltDegrees), precision: 1,
