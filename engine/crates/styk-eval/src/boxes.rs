@@ -1528,6 +1528,15 @@ pub const KEPT_ORDERS: usize = 64;
 pub struct KeptOrders(std::sync::RwLock<Vec<(Matrix, Arc<[u16]>)>>);
 
 impl KeptOrders {
+    /// How many orientations it keeps an order for (at most [`KEPT_ORDERS`]).
+    pub fn len(&self) -> usize {
+        self.0.read().map_or(0, |kept| kept.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     fn find(&self, orient: &Matrix) -> Option<Arc<[u16]>> {
         let kept = self.0.read().ok()?;
         kept.iter().find(|(seen, _)| seen == orient).map(|(_, order)| order.clone())
