@@ -143,8 +143,8 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   whether joints are shown, on a figure selected or not. Over the body (the figure's trunk: the part at the root that
   carries others, or its one root part when that carries nothing, `trunkOf`) sideways turns the whole figure and up or
   down leans the body; over the figure's origin, or over no figure while one box figure is selected, the drag acts on the
-  selection as Q and E do (a whole figure's tilt is its body's lean). Over a joint or the artwork of any other figure, D
-  keeps posing 3D parts in depth. A drag is one history step. While D is held the part a drag would turn is outlined on
+  selection as Q and E do (a whole figure's tilt is its body's lean). Over a joint of a figure with 3D parts, or the artwork
+  of a figure that is not a box figure, D keeps posing 3D parts in depth; a flat figure's joints are passed over. A drag is one history step. While D is held the part a drag would turn is outlined on
   the stage with Build's highlight of what the pointer is over (the selection blue, dashed, a light tint), or the whole
   figure's bounds when the drag turns the whole figure; the outline is where the artwork pick finds that part
   (`box-turn-cue.mjs`), and it goes when D is released. The message slot names it, its view and which way to drag ("Head

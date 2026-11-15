@@ -155,6 +155,8 @@ export function turnTargetOf(editor, pose, segment) {
 const typeOf = (editor, uid) => editor.evaluatedFrame?.objects?.find(object => object.unique_id === uid)?.figure_type_id ?? null;
 /** Whether the figure `uid` is a box figure. */
 export const isBoxFigure = (editor, uid) => uid != null && isBoxFigureType(editor, typeOf(editor, uid));
+/** Whether the figure `uid` has parts posed in depth (a 3D rig), which D poses. */
+const posesInDepth = (editor, uid) => Boolean(findFigureType(editor.report.figure_types, typeOf(editor, uid))?.segments?.some(segment => segment._stykRig?.spatial));
 /** The segment id of joint `joint` of the figure `uid` (none for -1). */
 function segmentOf(editor, uid, joint) {
   if (!(joint >= 0)) return null;
@@ -163,19 +165,21 @@ function segmentOf(editor, uid, joint) {
 
 /**
  * What a drag with the depth key held turns, from what is under the pointer (pure): `handle` the stage's handle there (or
- * null), `artwork` the artwork pick there (`{uid, part, parts}`, or null), `selected` `{uid, joint, count}` and `isBox(uid)`.
+ * null), `artwork` the artwork pick there (`{uid, part, parts}`, or null), `selected` `{uid, joint, count}`, `isBox(uid)` and
+ * `posesInDepth(uid)` (a figure with 3D parts).
  * Answers `{uid, joint, from}` (`joint` -1: the whole figure), or null where the stage's own depth posing keeps the press:
  *
  * - a box figure's origin handle: that figure as a whole ('origin');
  * - a box figure's faces: the part under the pointer, or the selected part while it is among the parts there (as a click
  *   selects), whatever the tool and whether joints are shown ('part');
  * - no figure: the selection, when it is one box figure ('selection');
- * - a joint or the artwork of any other figure: null (D poses 3D parts in depth there).
+ * - a joint of a figure with 3D parts, or the artwork of any figure that is not a box figure: null (D poses 3D parts in
+ *   depth there); the joints of any other figure are passed over, as a box figure's are.
  */
-export function pressTargetAt({handle = null, artwork = null, selected = null, isBox}) {
+export function pressTargetAt({handle = null, artwork = null, selected = null, isBox, posesInDepth = () => false}) {
   if (handle?.uid != null) {
-    if (!isBox(handle.uid)) return null;
-    if (handle.kind === 'origin') return {uid: handle.uid, joint: -1, from: 'origin'};
+    if (!isBox(handle.uid) && posesInDepth(handle.uid)) return null;
+    if (handle.kind === 'origin' && isBox(handle.uid)) return {uid: handle.uid, joint: -1, from: 'origin'};
   }
   if (artwork?.uid != null) {
     if (!isBox(artwork.uid)) return null;
@@ -222,7 +226,7 @@ export function installBoxTurning(app) {
   function pressAt(point) {
     if (!point) return null;
     const handle = app.pick(point), artwork = app.pickArtwork?.(point) ?? null;
-    return pressTargetAt({handle, artwork, isBox: uid => isBoxFigure(editor, uid),
+    return pressTargetAt({handle, artwork, isBox: uid => isBoxFigure(editor, uid), posesInDepth: uid => posesInDepth(editor, uid),
       selected: {uid: editor.selectedUid, joint: editor.selectedJoint, count: editor.selectedUids?.size ?? 0}});
   }
   /** The turn target (`turnTargetOf`) of `found` (`pressTargetAt`'s answer), or null. */

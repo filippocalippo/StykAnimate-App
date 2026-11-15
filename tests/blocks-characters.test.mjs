@@ -200,7 +200,8 @@ test('a drag with the depth key held turns a part a view every 24 px and tilts i
   app.art = {uid: stick};
   assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 4100).defaultPrevented, false, 'a stick figure under the pointer keeps D for depth posing');
   app.art = null; app.handle = {uid: stick, joint: 1, kind: 'segment'};
-  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 4200).defaultPrevented, false, 'and so does a joint of one');
+  editor.select(null);
+  assert.equal(pointer(app.overlay, 'pointerdown', 100, 100, 4200).defaultPrevented, false, 'and so does its joint, with no block character selected');
 });
 
 test('with the depth key held a drag tilts every part, whatever is under the pointer, and the message says which way to drag', async () => {
@@ -267,7 +268,9 @@ test('what a press with D held turns: the origin, the part under the pointer (th
   assert.deepEqual(pressTargetAt({selected, isBox}), {uid: 1, joint: 3, from: 'selection'});
   assert.equal(pressTargetAt({selected: {uid: 1, joint: -1, count: 2}, isBox}), null, 'not for a selection of several');
   assert.equal(pressTargetAt({artwork: {uid: 7, part: null}, selected, isBox}), null, 'another figure\'s artwork keeps D');
-  assert.equal(pressTargetAt({handle: {uid: 7, joint: 2, kind: 'segment'}, selected, isBox}), null, 'and so does its joint');
+  assert.equal(pressTargetAt({handle: {uid: 7, joint: 2, kind: 'segment'}, selected, isBox, posesInDepth: uid => uid === 7}), null, 'and so does a joint of a 3D rig');
+  assert.deepEqual(pressTargetAt({handle: {uid: 7, joint: 2, kind: 'segment'}, artwork: {uid: 1, part: 2}, selected, isBox}), {uid: 1, joint: 2, from: 'part'},
+    'the joint of a flat stick figure over a part is passed over');
 });
 
 test('the trunk is the root part that carries others, or a lone root part; the whole figure tilts by leaning it', async () => {

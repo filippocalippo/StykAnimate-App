@@ -3652,43 +3652,43 @@
   },
   "blocksCharacters.turn.dragFigure": {
     "locations": [
-      "src/blocks/box-turn.mjs:378"
+      "src/blocks/box-turn.mjs:382"
     ],
     "context": "const dragWords = target => target.part && !target.whole ? 'blocksCharacters.turn.dragPart' : target.tiltPart ? 'blocksCharacters.turn.dragFigure' : 'blocksChar"
   },
   "blocksCharacters.turn.dragPart": {
     "locations": [
-      "src/blocks/box-turn.mjs:378"
+      "src/blocks/box-turn.mjs:382"
     ],
     "context": "const dragWords = target => target.part && !target.whole ? 'blocksCharacters.turn.dragPart' : target.tiltPart ? 'blocksCharacters.turn.dragFigure' : 'blocksChar"
   },
   "blocksCharacters.turn.dragSideways": {
     "locations": [
-      "src/blocks/box-turn.mjs:378"
+      "src/blocks/box-turn.mjs:382"
     ],
     "context": "const dragWords = target => target.part && !target.whole ? 'blocksCharacters.turn.dragPart' : target.tiltPart ? 'blocksCharacters.turn.dragFigure' : 'blocksChar"
   },
   "blocksCharacters.turn.hint": {
     "locations": [
-      "src/blocks/box-turn.mjs:390"
+      "src/blocks/box-turn.mjs:394"
     ],
     "context": "return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};"
   },
   "blocksCharacters.turn.hintTitle": {
     "locations": [
-      "src/blocks/box-turn.mjs:390"
+      "src/blocks/box-turn.mjs:394"
     ],
     "context": "return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};"
   },
   "blocksCharacters.turn.nothingToTilt": {
     "locations": [
-      "src/blocks/box-turn.mjs:346"
+      "src/blocks/box-turn.mjs:350"
     ],
     "context": "if (!target || !stepOptions(target, direction, shift)) { flashNothing(target ? 'blocksCharacters.turn.nothingToTilt' : 'blocksCharacters.turn.selectFirst'); ret"
   },
   "blocksCharacters.turn.selectFirst": {
     "locations": [
-      "src/blocks/box-turn.mjs:346"
+      "src/blocks/box-turn.mjs:350"
     ],
     "context": "if (!target || !stepOptions(target, direction, shift)) { flashNothing(target ? 'blocksCharacters.turn.nothingToTilt' : 'blocksCharacters.turn.selectFirst'); ret"
   },
