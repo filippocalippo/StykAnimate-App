@@ -116,6 +116,10 @@ pub struct Solution {
     pub angles: Vec<f64>,
     /// Unscaled lengths per segment, present once any chain stretched.
     pub lengths: Option<Vec<f64>>,
+    /// Per segment, how far a part of a box figure slid along itself to put its chain's end on its pin (`super::boxes::slide`), in
+    /// texels of its figure's own frame (the units of its offset, which it is added to: `super::boxes::slid`); `[0, 0]` for every
+    /// other segment. Present once any part slid; never for a skeleton without box figures.
+    pub slides: Option<Vec<[f64; 2]>>,
     /// Per controller handle, in solve order.
     pub results: Vec<(u32, Outcome)>,
 }
@@ -127,11 +131,14 @@ pub(crate) struct Points {
     pub at: Vec<Option<[f64; 2]>>,
     /// Where each part of a box figure is drawn, by segment index (empty without box figures).
     pub placed: Vec<Placed>,
+    /// How far the solve slid each part of a box figure, texels (as [`Solution::slides`]), by segment index (empty without box
+    /// figures).
+    pub slides: Vec<[f64; 2]>,
 }
 
 impl Points {
     pub fn new(root: [f64; 2], count: usize) -> Points {
-        Points { root, at: vec![None; count], placed: Vec::new() }
+        Points { root, at: vec![None; count], placed: Vec::new(), slides: Vec::new() }
     }
 
     /// `points.get(id)`.
@@ -155,12 +162,12 @@ fn chord(skeleton: &Skeleton, pose: &Pose, i: usize, lengths: Option<&[f64]>) ->
 }
 
 /// Places segment `i` from its parent at `angles[i]`: a part of a box figure as the geometry draws it (where its pivot falls under
-/// the part it hangs from, its joint its handle: `crate::boxes::place`), whatever its segment's stored length; any other segment
-/// at its parent's end, as long as its (scaled, maybe stretched) length.
+/// the part it hangs from, moved by its offset and the slide the solve gave it, its joint its handle: `crate::boxes::place`),
+/// whatever its segment's stored length; any other segment at its parent's end, as long as its (scaled, maybe stretched) length.
 fn forward(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], points: &mut Points, angles: &[f64], lengths: Option<&[f64]>, i: usize) {
     if let Some(boxes) = pose.boxes
         && let Some(joint) = boxes.root_joint(i)
-        && let Some(placed) = boxes.place(i, angles[i], &points.placed, points.get(skeleton, joint).unwrap_or(root))
+        && let Some(placed) = boxes.place(i, angles[i], points.slides.get(i).copied().unwrap_or_default(), &points.placed, points.get(skeleton, joint).unwrap_or(root))
     {
         points.at[i] = Some(placed.end);
         points.placed[i] = placed;
@@ -178,6 +185,7 @@ fn placed_all(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], angles: &[f64]) 
     let mut points = Points::new(root, skeleton.segments.len());
     if pose.boxes.is_some() {
         points.placed = vec![Placed::default(); skeleton.segments.len()];
+        points.slides = vec![[0.0; 2]; skeleton.segments.len()];
     }
     for &i in &skeleton.plan.order {
         forward(skeleton, pose, root, &mut points, angles, None, i as usize);
@@ -339,6 +347,17 @@ pub fn solve_object_with(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], contr
         }
         let spans: Vec<f64> = chords.iter().map(|c| c.1.abs()).collect();
         let mut result = solve_points(&mut positions, &spans, target, c.bend_direction, c.bend_reference.as_ref());
+        // What the angles of a chain of box parts cannot reach of its pin, its first part takes by sliding along the line from where it
+        // hangs toward the pin: in as far as it must, out within the controller's Reach (`super::boxes::slide`). Everything the part
+        // carries moves with it when the chain is placed again below; no angle changes.
+        if let (Some(links), Some(boxes)) = (&links, parts)
+            && let Some(by) = super::boxes::slide(links.base, positions[chain.len()], target, c.reach * hypot(links.links[0][0], links.links[0][1]))
+            && let Some(texels) = boxes.texels(first, by)
+        {
+            points.slides[first] = texels;
+            let end = positions[chain.len()];
+            result.error = hypot(target[0] - end[0] - by[0], target[1] - end[1] - by[1]);
+        }
         // Angle change per segment index, inherited by everything below the chain.
         let mut deltas: HashMap<usize, f64> = HashMap::new();
         let original: Vec<f64> = chain.iter().map(|&i| angles[i]).collect();
@@ -453,5 +472,6 @@ pub fn solve_object_with(skeleton: &Skeleton, pose: &Pose, root: [f64; 2], contr
         }
         results.push((id, Outcome { conflict: false, iterations: result.iterations, error: result.error, stretch, chain: chain.clone(), bend_reference: result.bend_reference }));
     }
-    Some(Solution { angles, lengths, results })
+    let slides = points.slides.iter().any(|slide| *slide != [0.0; 2]).then_some(points.slides);
+    Some(Solution { angles, lengths, slides, results })
 }

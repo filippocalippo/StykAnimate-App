@@ -1,7 +1,9 @@
 //! Inverse kinematics on box figures (docs/engine/boxes.md, "Inverse kinematics"): a part is solved from where the geometry draws
 //! it (its pivot as the part it hangs from places it, with its offset) and its joint is its handle along its stored angle, not
-//! its segment's stored length. A pinned foot stays on its pin while the figure moves, rolls, leans and turns, for as far as a
-//! rigid leg reaches; past that the leg points at its pin. Every model and picture is made here: nothing of any game.
+//! its segment's stored length. A pinned foot stays exactly on its pin while the figure moves, rolls, leans and turns: the leg
+//! swings about where it hangs to point at the pin and slides along itself so that its end is on it, up into the body as far as
+//! it must, out of it within its Reach; past that the leg points at its pin and stops short. Every model and picture is made
+//! here: nothing of any game.
 
 use styk_doc::Value;
 use styk_eval::boxes::{self, PartPose, Pose};
@@ -65,17 +67,25 @@ const HELD: u32 = 2;
 
 // ------------------------------------------------------------------ documents
 
-/// A controller pinning the end of `handle` at `at`, driving `chain` parts.
+/// A controller pinning the end of `handle` at `at`, driving `chain` parts; `reach` its stored Reach (absent: the default).
 #[derive(Clone, Copy)]
 struct Pin {
     handle: u32,
     chain: u32,
     at: [f64; 2],
     bend: f64,
+    reach: Option<f64>,
 }
 
 fn pin(handle: u32, at: [f64; 2]) -> Pin {
-    Pin { handle, chain: 1, at, bend: 0.0 }
+    Pin { handle, chain: 1, at, bend: 0.0, reach: None }
+}
+
+impl Pin {
+    fn reach(mut self, reach: f64) -> Pin {
+        self.reach = Some(reach);
+        self
+    }
 }
 
 /// One figure of a key: its model, where and how it stands, each part's swing (radians, by segment id) on top of its rest
@@ -161,8 +171,9 @@ fn object(slot: usize, figure: &Figure, slot_of: &dyn Fn(u32) -> usize) -> Strin
         .pins
         .iter()
         .map(|p| {
+            let reach = p.reach.map_or(String::new(), |reach| format!(r#","reach":{reach:?}"#));
             format!(
-                r#""{}":{{"enabled":true,"pinned":true,"allowStretch":false,"bendDirection":{:?},"chainLength":{},"target":{{"x":{:?},"y":{:?},"rotation":0}},"followers":{{}}}}"#,
+                r#""{}":{{"enabled":true,"pinned":true,"allowStretch":false,"bendDirection":{:?},"chainLength":{},"target":{{"x":{:?},"y":{:?},"rotation":0}},"followers":{{}}{reach}}}"#,
                 p.handle, p.bend, p.chain, p.at[0], p.at[1]
             )
         })
@@ -335,10 +346,10 @@ fn a_pinned_foot_stays_put_while_the_figure_moves_rolls_and_leans() {
                     assert!(pins.iter().all(|p| same(moved.end(p.handle), p.at)), "unmoved, both feet are on their pins");
                 }
             }
-            // Lowered by less than a leg, the hips come closer to the pins than the legs are long: each leg points at its pin and
-            // its end goes past it, the nearest a rigid leg comes. Moved along the ground, the foot stops short of it.
+            // Lowered by less than a leg, the hips come closer to the pins than the legs are long: each leg slides up into the body
+            // and its end is on its pin (before the slide, a rigid leg pointing at its pin pushed its end past it).
             let lowered = drawn(&[free.clone().at([320.0, 404.0]).pinned(&pins)]);
-            assert!(distance(lowered.start(RIGHT_LEG), pins[0].at) < lowered.handle(RIGHT_LEG));
+            assert!(pins.iter().all(|p| same(lowered.end(p.handle), p.at)), "{} facing {facing} mirror {mirror} lowered: the feet stay on their pins", figure_id(model));
         }
     }
     // A long animal's legs hang from its body: swinging the body, leaning it (a tilt) or moving it keeps each foot on its pin.
@@ -379,8 +390,9 @@ fn a_leg_moved_from_where_it_hangs_keeps_its_foot_on_its_pin() {
 }
 
 /// A walk made with pins: the hips move along while the feet are planted in turn (one foot's pin stays while the other's moves to
-/// its next step). At every tick each pinned foot points at its pin and is on it while the leg reaches; no leg flips, spins or
-/// jitters between ticks, also as a pin crosses the edge of its leg's reach.
+/// its next step). At every tick each pinned foot is exactly on its pin, the leg sliding in and out of the hip as the hips pass over
+/// it (a rigid leg that only swung lifted its foot there), or where a long stride takes the hips past the leg's Reach it points at
+/// its pin and stops short; no leg flips, spins or jitters between ticks.
 #[test]
 fn a_walk_with_planted_feet_keeps_each_foot_on_its_pin() {
     for (model, facing) in [(CHARACTER, 90.0), (CHARACTER, 45.0), (CHARACTER, 0.0), (at_hips(), 90.0), (at_hips(), 45.0)] {
@@ -398,15 +410,16 @@ fn a_walk_with_planted_feet_keeps_each_foot_on_its_pin() {
             })
             .collect();
         let doc = document(&keys);
+        let unpinned = document(&keys.iter().map(|key| key.iter().map(|f| f.clone().pinned(&[])).collect()).collect::<Vec<_>>());
         let prepared = styk_eval::prepare(doc.clone());
         let mut last: Option<Drawn> = None;
         for tick in 0..(keys.len() as u32 - 1) * DURATION {
             let frame = prepared.evaluate(tick as f64);
             let table = frame.objects[0].ik.as_ref().expect("the pins tween with the key");
-            let now = drawn_in(&doc, tick as f64, SUBJECT);
+            let (now, hangs) = (drawn_in(&doc, tick as f64, SUBJECT), drawn_in(&unpinned, tick as f64, SUBJECT));
             for leg in [RIGHT_LEG, LEFT_LEG] {
                 let target = table.get(leg).expect("a pinned leg").target;
-                assert!(points_at(now.start(leg), now.end(leg), [target.x, target.y]), "model {} facing {facing} tick {tick}: leg {leg} misses its pin", figure_id(model));
+                holds_its_pin(&now, leg, hangs.start(leg), [target.x, target.y], DEFAULT_REACH, &format!("model {} facing {facing} tick {tick}", figure_id(model)));
                 if let Some(last) = &last {
                     let turned = styk_eval::ik::wrap(now.angle(leg) - last.angle(leg)).abs();
                     assert!(turned < 0.2, "facing {facing} tick {tick}: leg {leg} jumped {turned} radians");
@@ -427,7 +440,7 @@ fn a_limb_of_several_parts_solves_along_where_each_part_starts() {
         let at = drawn(&[free.clone()]);
         let foot = at.end(SHIN);
         for bend in [0.0, 1.0, -1.0] {
-            let pins = [Pin { handle: SHIN, chain: 2, at: foot, bend }];
+            let pins = [Pin { handle: SHIN, chain: 2, at: foot, bend, reach: None }];
             let pinned = drawn(&[free.clone().pinned(&pins)]);
             assert!(same(pinned.end(SHIN), foot), "facing {facing} bend {bend}: the foot left its pin");
             // Hips lowered and raised: the foot stays on its pin while the two parts reach; the knee keeps its side.
@@ -452,13 +465,13 @@ fn a_limb_of_several_parts_solves_along_where_each_part_starts() {
     let free = standing(ANIMAL, 90.0);
     let at = drawn(&[free.clone()]);
     let target = [at.end(TAIL_TIP)[0] + 3.0, at.end(TAIL_TIP)[1] - 4.0];
-    let pinned = drawn(&[free.pinned(&[Pin { handle: TAIL_TIP, chain: 2, at: target, bend: 0.0 }])]);
+    let pinned = drawn(&[free.pinned(&[Pin { handle: TAIL_TIP, chain: 2, at: target, bend: 0.0, reach: None }])]);
     assert!(same(pinned.end(TAIL_TIP), target), "the tail reaches its pin");
     assert!(same(pinned.end(ANIMAL_BODY), at.end(ANIMAL_BODY)) && same(pinned.start(ANIMAL_BODY), at.start(ANIMAL_BODY)), "the body stays");
 }
 
-/// A figure holding an item is solved with the item as one assembly: its legs are placed as when it holds nothing, and an arm
-/// pinned by its end keeps the item in its hand.
+/// A figure holding an item is solved with the item as one assembly: its legs are placed as when it holds nothing, slide onto their
+/// pins as they do then, and an arm pinned by its end keeps the item in its hand.
 #[test]
 fn a_figure_holding_an_item_is_solved_as_one_without_it() {
     for (model, facing) in [(CHARACTER, 0.0), (CHARACTER, 90.0), (CHARACTER, 225.0), (at_hips(), 45.0)] {
@@ -469,9 +482,10 @@ fn a_figure_holding_an_item_is_solved_as_one_without_it() {
         let pinned = drawn(&[holder.clone().pinned(&pins), item.clone()]);
         assert!(pins.iter().all(|p| same(pinned.end(p.handle), p.at)), "facing {facing}: switching IK on in an assembly moved a limb");
         let moved = document(&[vec![holder.clone().at([300.0, 396.0]).pinned(&pins), item.clone()]]);
+        let hangs = drawn_in(&document(&[vec![holder.clone().at([300.0, 396.0]), item.clone()]]), 0.0, SUBJECT);
         let (subject, held) = (drawn_in(&moved, 0.0, SUBJECT), drawn_in(&moved, 0.0, HELD));
         for p in pins {
-            assert!(points_at(subject.start(p.handle), subject.end(p.handle), p.at), "facing {facing}: limb {} misses its pin when holding an item", p.handle);
+            holds_its_pin(&subject, p.handle, hangs.start(p.handle), p.at, DEFAULT_REACH, &format!("{} facing {facing}, holding an item", figure_id(model)));
         }
         assert!(same(held.root, subject.end(RIGHT_HAND)), "facing {facing}: the item stays in the hand");
     }
@@ -493,7 +507,261 @@ fn a_pinned_foot_stays_on_its_pin_between_keys_and_across_views() {
     for tick in 0..=2 * DURATION {
         let now = drawn_in(&doc, tick as f64, SUBJECT);
         for p in pins {
-            assert!(points_at(now.start(p.handle), now.end(p.handle), p.at), "tick {tick}: leg {} misses its pin", p.handle);
+            assert!(same(now.end(p.handle), p.at), "tick {tick}: leg {} is off its pin", p.handle);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ a pinned end stays on its pin
+
+/// The Reach a controller has when it stores none: a quarter of the part's length.
+const DEFAULT_REACH: f64 = 0.25;
+
+/// The legs of each model that slide in and out of what they hang from, and their length as drawn (scene units).
+fn legged() -> [(&'static str, Vec<u32>, f64); 3] {
+    [(CHARACTER, vec![RIGHT_LEG, LEFT_LEG], 12.0 * UNIT), (at_hips(), vec![RIGHT_LEG, LEFT_LEG], 12.0 * UNIT), (ANIMAL, ANIMAL_LEGS.to_vec(), 6.0 * UNIT)]
+}
+
+/// How far the part `id` of `pinned` slid along the line from where it hangs (`hang`: its start as drawn without IK, the figure
+/// placed alike) toward its pin: negative up into what it hangs from, positive out of it. `None` when its start is off that line.
+fn slide(pinned: &Drawn, id: u32, hang: [f64; 2], pin: [f64; 2]) -> Option<f64> {
+    let (start, reach) = (pinned.start(id), distance(hang, pin));
+    let moved = [start[0] - hang[0], start[1] - hang[1]];
+    if reach < 1e-6 {
+        return Some(-moved[0].hypot(moved[1]));
+    }
+    let along = [(pin[0] - hang[0]) / reach, (pin[1] - hang[1]) / reach];
+    let across = moved[0] * along[1] - moved[1] * along[0];
+    (across.abs() < 1e-3).then_some(moved[0] * along[0] + moved[1] * along[1])
+}
+
+/// Checks a pinned part against the rule: it slid along the line from where it hangs to its pin by how far the pin is from there
+/// less its length, out of what it hangs from no further than `share` of its length; its end is on the pin, or past the limit it
+/// points at the pin and stops short by what the limit kept.
+fn holds_its_pin(pinned: &Drawn, id: u32, hang: [f64; 2], pin: [f64; 2], share: f64, what: &str) {
+    let reach = share * pinned.handle(id);
+    let slid = slide(pinned, id, hang, pin).unwrap_or_else(|| panic!("{what}: part {id} left the line from where it hangs to its pin"));
+    let wanted = distance(hang, pin) - pinned.handle(id);
+    let (start, end) = (pinned.start(id), pinned.end(id));
+    if wanted <= reach {
+        assert!(same(end, pin), "{what}: part {id} is off its pin: {end:?} for {pin:?}");
+        assert!((slid - wanted).abs() < 1e-3, "{what}: part {id} slid {slid}, not {wanted}");
+    } else {
+        assert!((slid - reach).abs() < 1e-3, "{what}: part {id} is out by {slid}, not by its Reach {reach}");
+        assert!(points_at(start, end, pin) && (distance(end, pin) - (wanted - reach)).abs() < 1e-3, "{what}: part {id} points at its pin and stops short of it by what its Reach kept");
+    }
+}
+
+/// Feet pinned where they stand, the hips lowered by half a leg: each leg slides up into the body along the line from its hip to
+/// its pin, its end exactly on the pin; raised within the legs' Reach, each slides out and stays on its pin; raised past it, each
+/// leg is out by its Reach, points at its pin and stops short. Seen from the front, the side and three-quarters, mirrored and
+/// rolled, standing between its feet, at its hips and as a long animal, with and without a person's own offset on a leg.
+#[test]
+fn pinned_feet_stay_on_their_pins_as_the_hips_go_down_and_up() {
+    for (model, legs, length) in legged() {
+        let reach = DEFAULT_REACH * length;
+        for facing in [0.0, 90.0, 45.0, 135.0] {
+            for (mirror, roll) in [(false, 0.0), (true, 0.0), (false, 25.0), (true, -40.0)] {
+                for offset in [None, Some([1.5, -2.0])] {
+                    let mut free = standing(model, facing).mirrored(mirror).rolled(roll);
+                    if let Some(offset) = offset {
+                        free = free.part(legs[0], PartPose { offset, ..Default::default() });
+                    }
+                    let at = drawn(&[free.clone()]);
+                    let pins: Vec<Pin> = legs.iter().map(|&leg| pin(leg, at.end(leg))).collect();
+                    for dy in [length / 2.0, length / 5.0, -reach / 2.0, -reach, -(reach + length / 5.0), -(reach + length)] {
+                        let moved = free.clone().at([320.0, 400.0 + dy]);
+                        let (hangs, pinned) = (drawn(&[moved.clone()]), drawn(&[moved.pinned(&pins)]));
+                        for p in &pins {
+                            let what = format!("{} facing {facing} mirror {mirror} roll {roll} offset {offset:?} moved down {dy}", figure_id(model));
+                            holds_its_pin(&pinned, p.handle, hangs.start(p.handle), p.at, DEFAULT_REACH, &what);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The hips swept a unit a step up through the edge of the legs' Reach, sideways past it and both at once: each pinned leg's start
+/// and end move by about the hips' step at most and its direction turns smoothly, never flipping or jumping where the slide meets
+/// its limit.
+#[test]
+fn the_edge_of_reach_is_crossed_without_a_flip_or_a_jump() {
+    for (facing, mirror) in [(0.0, false), (90.0, false), (135.0, true)] {
+        let free = standing(at_hips(), facing).mirrored(mirror);
+        let at = drawn(&[free.clone()]);
+        let pins = [pin(RIGHT_LEG, at.end(RIGHT_LEG)), pin(LEFT_LEG, at.end(LEFT_LEG))];
+        for (dx, dy) in [(0.0, -1.0), (1.0, 0.0), (1.0, -0.5)] {
+            let mut last: Option<Drawn> = None;
+            for step in 0..=80 {
+                let k = step as f64 - 20.0;
+                let now = drawn(&[free.clone().at([320.0 + dx * k, 400.0 + dy * k]).pinned(&pins)]);
+                if let Some(last) = &last {
+                    for p in pins {
+                        let moved = distance(now.start(p.handle), last.start(p.handle)).max(distance(now.end(p.handle), last.end(p.handle)));
+                        let turned = styk_eval::ik::wrap(now.angle(p.handle) - last.angle(p.handle)).abs();
+                        assert!(moved < 1.5 && turned < 0.05, "facing {facing} step {step} along {dx},{dy}: leg {} jumped {moved} units and turned {turned}", p.handle);
+                    }
+                }
+                last = Some(now);
+            }
+        }
+    }
+}
+
+/// A pinned foot's pin moved straight up by a third of a leg (a foot dragged up): the leg slides up into the body and its end is on
+/// the new pin, and nothing else moves; moved further up, sideways and down it swings and slides to it within its Reach. In every
+/// view, mirrored, rolled and with a person's own offset on the leg.
+#[test]
+fn a_pinned_foot_moved_up_goes_up_onto_its_pin() {
+    let length = 12.0 * UNIT;
+    let cases = [
+        (0.0, false, 0.0, None),
+        (90.0, false, 0.0, None),
+        (45.0, false, 0.0, None),
+        (135.0, true, 0.0, None),
+        (90.0, false, 30.0, None),
+        (0.0, false, 0.0, Some([1.5, -2.0])),
+        (270.0, true, -20.0, Some([-1.0, 3.0])),
+    ];
+    for (facing, mirror, roll, offset) in cases {
+        let mut free = standing(at_hips(), facing).mirrored(mirror).rolled(roll);
+        if let Some(offset) = offset {
+            free = free.part(RIGHT_LEG, PartPose { offset, ..Default::default() });
+        }
+        let at = drawn(&[free.clone()]);
+        let foot = at.end(RIGHT_LEG);
+        for (dx, dy) in [(0.0, -length / 3.0), (0.0, -length * 0.9), (length / 4.0, -length / 6.0), (-length / 3.0, 2.0), (0.0, length / 2.0)] {
+            let what = format!("facing {facing} mirror {mirror} roll {roll} offset {offset:?}, foot moved {dx},{dy}");
+            let to = [foot[0] + dx, foot[1] + dy];
+            let pinned = drawn(&[free.clone().pinned(&[pin(RIGHT_LEG, to)])]);
+            holds_its_pin(&pinned, RIGHT_LEG, at.start(RIGHT_LEG), to, DEFAULT_REACH, &what);
+            if dx == 0.0 && dy < 0.0 {
+                assert!(same(pinned.end(RIGHT_LEG), to), "{what}: a foot dragged up is under the pointer");
+            }
+            for id in (1..=at.ends.len() as u32).filter(|&id| id != RIGHT_LEG) {
+                assert!(same(pinned.start(id), at.start(id)) && same(pinned.end(id), at.end(id)), "{what}: part {id} moved");
+            }
+        }
+    }
+}
+
+/// The Reach a controller stores bounds how far its part comes out: 0 never pulls a leg out of its hip (raised, it points at its pin
+/// from where it hangs and stops short; lowered, it still slides in onto its pin), a larger one lets it out further, and a value
+/// that is not a share from 0 to 1 reads as the default.
+#[test]
+fn reach_bounds_how_far_a_leg_comes_out() {
+    let length = 12.0 * UNIT;
+    let free = standing(at_hips(), 90.0);
+    let at = drawn(&[free.clone()]);
+    for (stored, share) in [(Some(0.0), 0.0), (Some(0.25), 0.25), (Some(0.6), 0.6), (Some(1.0), 1.0), (None, DEFAULT_REACH), (Some(-0.5), DEFAULT_REACH), (Some(1.5), DEFAULT_REACH)] {
+        for dy in [length / 3.0, -length / 6.0, -length / 2.0, -length] {
+            let moved = free.clone().at([320.0, 400.0 + dy]);
+            let p = pin(RIGHT_LEG, at.end(RIGHT_LEG));
+            let p = match stored {
+                Some(reach) => p.reach(reach),
+                None => p,
+            };
+            let pinned = drawn(&[moved.clone().pinned(&[p])]);
+            let hang = drawn(&[moved]).start(RIGHT_LEG);
+            holds_its_pin(&pinned, RIGHT_LEG, hang, p.at, share, &format!("Reach {stored:?}, moved down {dy}"));
+            if share == 0.0 && dy < 0.0 {
+                assert!(same(pinned.start(RIGHT_LEG), hang), "Reach 0, raised {dy}: the leg stays in its hip");
+            }
+        }
+    }
+}
+
+/// Keys of a crouch and a jump with both feet pinned where they stand: the hips tween down by half a leg, up within the legs'
+/// Reach and back, and at every tick between the keys both feet are exactly on their pins, the legs sliding as far as the tweened
+/// hips need (the slide is solved on every frame, not stored in a key).
+#[test]
+fn a_crouch_and_a_jump_keep_the_feet_on_their_pins_at_every_tick() {
+    let length = 12.0 * UNIT;
+    for facing in [90.0, 45.0, 0.0] {
+        let free = standing(at_hips(), facing);
+        let at = drawn(&[free.clone()]);
+        let pins = [pin(RIGHT_LEG, at.end(RIGHT_LEG)), pin(LEFT_LEG, at.end(LEFT_LEG))];
+        let keys = vec![
+            vec![free.clone().pinned(&pins)],
+            vec![free.clone().at([320.0, 400.0 + length / 2.0]).swung(BODY, 0.2).pinned(&pins)],
+            vec![free.clone().at([322.0, 400.0 - DEFAULT_REACH * length * 0.8]).pinned(&pins)],
+            vec![free.clone().pinned(&pins)],
+        ];
+        let doc = document(&keys);
+        for tick in 0..=3 * DURATION {
+            let now = drawn_in(&doc, tick as f64, SUBJECT);
+            for p in pins {
+                assert!(same(now.end(p.handle), p.at), "facing {facing} tick {tick}: leg {} is off its pin: {:?} for {:?}", p.handle, now.end(p.handle), p.at);
+            }
+        }
+    }
+}
+
+/// The figure `uid`'s parts in the order they are drawn (segment ids, first drawn first) in `doc` at `tick`.
+fn drawn_order(doc: &Document, tick: f64, uid: u32) -> Vec<u32> {
+    let prepared = styk_eval::prepare(doc.clone());
+    let frame = prepared.evaluate(tick);
+    let slot = frame.objects.iter().position(|o| o.uid == uid).expect("the figure is in the frame") as u32;
+    let scene = geometry::build(&prepared.doc, &frame);
+    scene.items.iter().filter(|item| item.slot == slot && item.kind == geometry::ItemKind::Image).map(|item| item.index + 1).collect()
+}
+
+/// A leg slid up into the body disappears into it: crouched with its feet pinned, both legs are drawn behind the body (the leg
+/// nearer the viewer still in front of the farther one), where standing the nearer leg is drawn in front of it; an animal's leg
+/// slid up into the body it hangs from goes behind that body too. A leg slid out of the hip is drawn as standing.
+#[test]
+fn a_leg_slid_into_the_body_is_drawn_behind_it() {
+    let length = 12.0 * UNIT;
+    for (facing, mirror) in [(45.0, false), (135.0, false), (45.0, true), (90.0, false)] {
+        let free = standing(at_hips(), facing).mirrored(mirror);
+        let at = drawn(&[free.clone()]);
+        let pins = [pin(RIGHT_LEG, at.end(RIGHT_LEG)), pin(LEFT_LEG, at.end(LEFT_LEG))];
+        let place = |order: &[u32], id: u32| order.iter().position(|&o| o == id).expect("the part is drawn");
+        let standing_order = drawn_order(&document(&[vec![free.clone().pinned(&pins)]]), 0.0, SUBJECT);
+        let (near, far) = if place(&standing_order, RIGHT_LEG) > place(&standing_order, LEFT_LEG) { (RIGHT_LEG, LEFT_LEG) } else { (LEFT_LEG, RIGHT_LEG) };
+        assert!(place(&standing_order, near) > place(&standing_order, BODY), "facing {facing}: standing, the nearer leg is drawn in front of the body");
+        let crouched = drawn_order(&document(&[vec![free.clone().at([320.0, 400.0 + length / 2.0]).pinned(&pins)]]), 0.0, SUBJECT);
+        assert!(place(&crouched, far) < place(&crouched, near) && place(&crouched, near) < place(&crouched, BODY), "facing {facing} mirror {mirror}: crouched, both legs behind the body ({crouched:?})");
+        let raised = drawn_order(&document(&[vec![free.clone().at([320.0, 400.0 - length / 8.0]).pinned(&pins)]]), 0.0, SUBJECT);
+        assert_eq!(raised, standing_order, "facing {facing}: a leg slid out is drawn as standing");
+    }
+    // An animal's legs hang from its body: one slid up into it is drawn behind it.
+    let free = standing(ANIMAL, 45.0);
+    let at = drawn(&[free.clone()]);
+    let pins: Vec<Pin> = ANIMAL_LEGS.iter().map(|&leg| pin(leg, at.end(leg))).collect();
+    let lowered = drawn_order(&document(&[vec![free.at([320.0, 410.0]).pinned(&pins)]]), 0.0, SUBJECT);
+    let body = lowered.iter().position(|&o| o == ANIMAL_BODY).unwrap();
+    assert!(ANIMAL_LEGS.iter().all(|leg| lowered.iter().position(|o| o == leg).unwrap() < body), "the animal's legs slid into its body are behind it ({lowered:?})");
+}
+
+/// A chain of a thigh and a shin bends first: within its reach the knee takes the pin and nothing slides; pulled past it, the
+/// thigh slides out of the hip within its Reach (a share of the thigh) and the foot stays on its pin; past that the straight leg
+/// points at its pin and stops short.
+#[test]
+fn a_chain_of_parts_bends_first_and_slides_only_what_the_bend_cannot_reach() {
+    let (thigh, shin) = (7.0 * UNIT, 7.0 * UNIT);
+    let reach = DEFAULT_REACH * thigh;
+    for facing in [0.0, 90.0, 135.0] {
+        let free = standing(STRIDER, facing).swung(THIGH, 0.4).swung(SHIN, -0.5);
+        let foot = drawn(&[free.clone()]).end(SHIN);
+        let pins = [Pin { handle: SHIN, chain: 2, at: foot, bend: 0.0, reach: None }];
+        for dy in [-4.0, 10.0, 20.0, 30.0, 34.0, 40.0, 60.0] {
+            let what = format!("facing {facing} raised {dy}");
+            let moved = free.clone().at([326.0, 400.0 - dy]);
+            let (hangs, pinned) = (drawn(&[moved.clone()]), drawn(&[moved.pinned(&pins)]));
+            let hip = hangs.start(THIGH);
+            let (wanted, end) = (distance(hip, foot) - (thigh + shin), pinned.end(SHIN));
+            let slid = slide(&pinned, THIGH, hip, foot).unwrap_or_else(|| panic!("{what}: the thigh left the line from its hip to the pin"));
+            if wanted <= 0.0 {
+                assert!(same(end, foot) && slid.abs() < 1e-3, "{what}: within the bend's reach the foot is on its pin and nothing slides ({slid})");
+            } else if wanted <= reach {
+                assert!(same(end, foot) && (slid - wanted).abs() < 1e-3, "{what}: the thigh slides out {slid}, not {wanted}, its foot on its pin");
+            } else {
+                assert!((slid - reach).abs() < 1e-3 && (distance(end, foot) - (wanted - reach)).abs() < 1e-3, "{what}: out by its Reach and short of the pin");
+                assert!(points_at(pinned.start(THIGH), end, foot), "{what}: the straight leg points at its pin");
+            }
         }
     }
 }

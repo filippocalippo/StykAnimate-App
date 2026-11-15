@@ -5,7 +5,7 @@ How the Rust engine (`engine/crates/styk-eval`) evaluates IK, and where it meets
 ## Contract
 
 - A pose object carries its controllers (`_stykIK`, `Object::ik`), keyed by the handle they end at. Only a controller that is **enabled and pinned** changes what a frame looks like: geometry derives the angles of its chain, and with stretch its lengths. Unpinned and disabled controllers are editing state.
-- A solve is a pure function of the evaluated frame. It returns an `ik::Solution` (angles, optional lengths) that `geometry::build` reads in place of the pose's channels. Nothing is written to the document, nothing is cached between frames, and no solver state is carried: any tick evaluates on any thread, in any order.
+- A solve is a pure function of the evaluated frame. It returns an `ik::Solution` (angles, optional lengths, and for box parts optional slides added to their offsets) that `geometry::build` reads in place of the pose's channels. Nothing is written to the document, nothing is cached between frames, and no solver state is carried: any tick evaluates on any thread, in any order.
 - Evaluation order: (1) `ik::joined::solve` once per frame, for every joined assembly with a pin; (2) per object, after its root is resolved from its join, the assembly's solution or `ik::solve_local`; (3) the object's rig and geometry are evaluated from the solved channels.
 - Between two keys, controllers tween with the pose (`ik::tween`, called from `eval::tween_object`): target position, target rotation and follower angles use the timeline's own channel sampler (linear, eased, Auto, Pivot's cubic). A controller tweens only toward a controller of the same handle that is enabled and pinned alike; otherwise the first key's controller holds.
 
@@ -24,8 +24,8 @@ preserves an already-open drag, document, counters and history.
 | `parse.rs` | `_stykIK` → `Table` (lenient) |
 | `solve.rs` | `solve_points`: analytic two-bone solve, FABRIK for longer chains; `bend_reference` |
 | `layout.rs` | chains, follower branches, attachment offsets on a `Skeleton` |
-| `object.rs` | `solve_object`: every pinned controller of one `Skeleton` and `Pose` → `Solution`; `box_limb` |
-| `boxes.rs` | parts of box figures in a solve (`Boxes`, `Pose::boxes`): placed as the geometry draws them, a chain moved along its parts' links, a part's default chain (`limb`), what a held figure inherits ([boxes.md](boxes.md#inverse-kinematics)) |
+| `object.rs` | `solve_object`: every pinned controller of one `Skeleton` and `Pose` → `Solution` (angles, stretched lengths, the slides of box parts); `box_limb` |
+| `boxes.rs` | parts of box figures in a solve (`Boxes`, `Pose::boxes`): placed as the geometry draws them, a chain moved along its parts' links, the slide that puts a pinned chain of parts' end on its pin within its Reach (`slide`, `slid`, `reach`), a part's default chain (`limb`), what a held figure inherits ([boxes.md](boxes.md#inverse-kinematics)) |
 | `rig.rs` | `RigContext` (evaluate, refine, spatial solve, orientation), `authored_rig_target` |
 | `spatial.rs` | 3D target space, quaternion helpers |
 | `joined.rs` | assemblies of joined figures → one temporary skeleton → per-slot solutions |

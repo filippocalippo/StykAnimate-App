@@ -9,7 +9,10 @@ import {t as interfaceText} from './localization.mjs';
  * stepper, the bend direction (native radios, whose change handler sets it)
  * and the target's rotation. A part of a box figure is rigid: the engine says
  * so (`canStretch` false, `canBend` false while its chain is that one part)
- * and those controls are left out (docs/engine/boxes.md, Inverse kinematics).
+ * and those controls are left out; in Stretch's place it offers Reach (`reach`,
+ * a share of the part's length up to `maxReach`, shown as a percentage), how far
+ * the part may slide out to reach its pin (docs/engine/boxes.md, Inverse
+ * kinematics).
  */
 export function ikSection(ik) {
   return {id: 'ik', title: interfaceText("ikView.ik"), titleKey: "ikView.ik", rows: [
@@ -21,6 +24,10 @@ export function ikSection(ik) {
         {kind: 'field-switch', id: 'node-ik-pinned', label: interfaceText("ikView.pinned"), labelKey: "ikView.pinned", checked: ik.pinned, tip: interfaceText("ikView.keepTheJointWhereItIsWhenThe"), tipKey: "ikView.keepTheJointWhereItIsWhenThe"},
         ...(ik.canStretch === false ? [] : [{kind: 'field-switch', id: 'node-ik-stretch', label: interfaceText("ikView.stretch"), labelKey: "ikView.stretch", checked: ik.allowStretch, tip: interfaceText("ikView.allowStretch"), tipKey: "ikView.allowStretch"}]),
       ]},
+      ...(ik.reach === undefined ? [] : [{kind: 'grid', rows: [
+        {kind: 'number', id: 'node-ik-reach', label: interfaceText("ikView.reach"), labelKey: "ikView.reach", description: interfaceText("ikView.howFarThePartSlidesOutToReach"), descriptionKey: "ikView.howFarThePartSlidesOutToReach", unit: '%', step: 5, precision: 0,
+          value: Math.round(ik.reach * 100), min: 0, max: Math.round(ik.maxReach * 100)},
+      ]}]),
       {kind: 'stepper', id: 'node-ik-chain', label: interfaceText("ikView.chain"), labelKey: "ikView.chain", description: interfaceText("ikView.ikChainLength"), descriptionKey: "ikView.ikChainLength", value: ik.chainLength, min: 1, max: ik.maxLength, step: 1,
         down: {label: interfaceText("ikView.shorterChain"), labelKey: "ikView.shorterChain"}, up: {label: interfaceText("ikView.longerChain"), labelKey: "ikView.longerChain"}},
       ...(ik.canBend === false ? [] : [{kind: 'segmented', mode: 'radio', name: 'node-ik-bend', label: interfaceText("ikView.direction"), labelKey: "ikView.direction", description: interfaceText("ikView.ikBendDirection"), descriptionKey: "ikView.ikBendDirection", value: ik.bendDirection,

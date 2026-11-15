@@ -78,6 +78,7 @@ fn controller(c: &Value) -> Option<Controller> {
                 shape: r.get("shape").and_then(Value::numbers),
             })
         }),
+        reach: super::boxes::reach(number(c, "reach")),
     })
 }
 
@@ -113,5 +114,20 @@ mod tests {
         assert_eq!(c.spatial_followers.as_ref().unwrap()[&5], [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(c.spatial_target.as_ref().unwrap().normals, Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]));
         assert!(!table.get(3).unwrap().active());
+        assert_eq!(c.reach, crate::ik::boxes::DEFAULT_REACH, "a controller without a Reach has the default");
+    }
+
+    #[test]
+    fn reads_a_reach_from_0_to_the_maximum_and_the_default_for_anything_else() {
+        let reach = |text: &str| {
+            let value = styk_doc::json::parse(format!(r#"{{"7":{{"enabled":true,"pinned":true,"chainLength":1,"bendDirection":0,"target":{{"x":0,"y":0,"rotation":0}},"followers":{{}}{text}}}}}"#).as_bytes()).unwrap();
+            table(Some(&value)).unwrap().get(7).unwrap().reach
+        };
+        assert_eq!(reach(r#","reach":0"#), 0.0);
+        assert_eq!(reach(r#","reach":0.6"#), 0.6);
+        assert_eq!(reach(r#","reach":1"#), crate::ik::boxes::MAX_REACH);
+        for other in ["", r#","reach":-0.1"#, r#","reach":1.5"#, r#","reach":"far""#, r#","reach":null"#] {
+            assert_eq!(reach(other), crate::ik::boxes::DEFAULT_REACH, "{other}");
+        }
     }
 }

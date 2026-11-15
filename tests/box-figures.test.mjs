@@ -325,7 +325,7 @@ test('Build opens a box figure without changing it, refuses its joints, and leav
   assert.deepEqual(definition(editor, copy.figure_type_id)._styk.box, definition(editor, typeId)._styk.box);
 });
 
-test('IK on a leg pins its foot where it is drawn and the leg follows its pin as the figure moves and turns, each step one entry the interface reads', () => {
+test('IK on a leg pins its foot where it is drawn and the foot stays on its pin as the figure moves, turns and crouches, each step one entry the interface reads', () => {
   const {editor, owner} = editorOn(fixture);
   const {unique_id: uid} = insert(editor, {facing: 45});
   const part = (pose, segment) => pose.parts.find(entry => entry.segment === segment);
@@ -337,12 +337,14 @@ test('IK on a leg pins its foot where it is drawn and the leg follows its pin as
   };
   const leg = 6, slot = () => editor.evaluatedFrame.objects.findIndex(object => object.unique_id === uid);
   editor.select(uid, leg - 1);
-  // A leg drives itself alone; the inspector leaves out what a rigid part cannot have.
+  // A leg drives itself alone; the inspector leaves out what a rigid part cannot have and offers its Reach in Stretch's place.
   const settings = editor.getIKSettings();
-  assert.deepEqual([settings.chainLength, settings.maxLength, settings.canStretch, settings.canBend], [1, 1, false, false]);
+  assert.deepEqual([settings.chainLength, settings.maxLength, settings.canStretch, settings.canBend, settings.reach, settings.maxReach], [1, 1, false, false, 0.25, 1]);
   const section = JSON.stringify(ikSection({...settings, enabled: true, target: {rotation: 0}}));
   assert.ok(section.includes('node-ik-pinned') && !section.includes('node-ik-stretch') && !section.includes('node-ik-bend'), 'no stretch and no bend for a leg');
-  assert.ok(JSON.stringify(ikSection({enabled: true, pinned: true, allowStretch: false, bendDirection: 0, chainLength: 2, maxLength: 2, target: {rotation: 0}})).includes('node-ik-stretch'), 'a stick figure keeps both');
+  assert.ok(section.includes('"id":"node-ik-reach"') && section.includes('"value":25') && section.includes('"max":100'), 'Reach as a percentage of the leg');
+  const stick = JSON.stringify(ikSection({enabled: true, pinned: true, allowStretch: false, bendDirection: 0, chainLength: 2, maxLength: 2, target: {rotation: 0}}));
+  assert.ok(stick.includes('node-ik-stretch') && !stick.includes('node-ik-reach'), 'a stick figure keeps both and has no Reach');
 
   // Switched on: pinned where the foot is drawn, nothing moves; the stage's joint is on the pin.
   const standing = editor.getBoxPose();
@@ -365,11 +367,25 @@ test('IK on a leg pins its foot where it is drawn and the leg follows its pin as
     near(editor.geometry.objects.get(slot()).joints.get(leg), part(now, leg).end, `${what}: the stage draws the joint where the read says`);
   }
 
-  // Switched off, the leg stays as drawn.
+  // Crouched (the hips moved down by half a leg): the leg slides up into the body, its foot exactly on its pin and the stage's
+  // joint there; the stored offset stays the person's (the slide is the solver's).
+  undoable(editor, () => assert.equal(editor.moveSelection(0, 24, {}), true));
+  const crouched = editor.getBoxPose();
+  near(part(crouched, leg).end, pin, 'crouched: the foot is on its pin');
+  near(editor.geometry.objects.get(slot()).joints.get(leg), pin, 'crouched: the stage draws the joint on its pin');
+  assert.deepEqual(part(crouched, leg).offset, [0, 0], 'crouched: the stored offset is untouched');
+  // Its Reach is set in one entry; one that is not a share from 0 to 100% is refused.
+  editor.select(uid, leg - 1);
+  undoable(editor, () => assert.equal(editor.setNodeIK({reach: 0.5}), true));
+  assert.equal(editor.getIKSettings().reach, 0.5);
+  assert.throws(() => editor.setNodeIK({reach: 2}), refusedWith('errors.boxFigures.reachIsAShareOfThePart'));
+
+  // Switched off, the leg stays as drawn: its slide is now its offset.
   editor.select(uid, leg - 1);
   const shownNow = editor.getBoxPose();
   undoable(editor, () => assert.equal(editor.setNodeIK({enabled: false}), true));
   for (const key of ['base', 'end']) near(part(editor.getBoxPose(), leg)[key], part(shownNow, leg)[key], `IK off: the leg's ${key}`);
+  assert.notDeepEqual(part(editor.getBoxPose(), leg).offset, [0, 0], "IK off: the slide is kept as the leg's offset");
   assert.equal(shown(editor, uid)._stykIK, undefined);
   assert.deepEqual(owner.refused, {}, 'the session refused nothing it should run');
 });

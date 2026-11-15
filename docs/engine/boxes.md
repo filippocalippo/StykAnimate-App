@@ -315,7 +315,11 @@ entry the earlier key lacks goes in its place among the parts), every other fiel
 **The order of the parts.** Parts are ordered by the depth of their centres (the middle of their cubes of layer 0, the
 pivot without any), farther first, then by the figure's own stacking: the parts take the figure's own stacking values,
 sorted, the nearest part the highest, so a part stacks with the figure's other segments as it did. A part whose
-stacking the pose sets (its style's `zIndex`) keeps it.
+stacking the pose sets (its style's `zIndex`) keeps it. A part a pinned limb slid up into what it hangs from ([Inverse
+kinematics](#inverse-kinematics)) is ordered just behind that part (its parent part, or for a part hanging from the root the
+first part there that carries others, the trunk) when it was nearer, so a leg going up into the body in a crouch disappears
+into it rather than being drawn over it, and stays in front of a leg farther than it; its centre depth says so, and picking
+reads the same (`ik::boxes::behind_what_they_slid_into`).
 
 **What the geometry keeps** (`ObjectGeometry::boxes`, by position in `order`, `boxes::PartGeometry`): each part's own
 view, its orientation (its roll with it), rest direction (rolled), picture, the depth of its pivot from the root, of its
@@ -426,13 +430,14 @@ at each key the interval reads.
 
 A controller on a part works as on a stick figure ([inverse-kinematics.md](../inverse-kinematics.md),
 [rigs-ik.md](rigs-ik.md)): switched on, it pins the part's handle where it is drawn and nothing moves; pinned, the solve
-derives the part's stored angle (and its chain's) so that the handle reaches for the pin; dragged, a pinned handle moves its
-pin, an unpinned one is solved to the pointer and baked. What differs is where the solver finds the limb, which is where the
-geometry draws it, not where stored lengths would put it:
+derives the part's stored angle (and its chain's), and how far the chain slides along itself, so that the handle is on the pin;
+dragged, a pinned handle moves its pin anywhere and the limb follows, an unpinned one is solved to the pointer and baked. What
+differs is where the solver finds the limb, which is where the geometry draws it, not where stored lengths would put it, and
+that a limb of rigid parts reaches its pin by moving as a whole:
 
 - **A part is placed as it is drawn.** The solver places a part with `boxes::place`, the function the geometry draws it with: it
   starts where its pivot falls under the part it hangs from (or under its figure's root, at the joint the figure hangs from),
-  moved by its offset, and its joint is its handle, `Rest::handle` along its stored angle. Its segment's stored length is not
+  moved by its offset and its slide, and its joint is its handle, `Rest::handle` along its stored angle. Its segment's stored length is not
   read. What a pose fixes of each part for a solve (its orientation, rest direction and offset, none of which an angle changes)
   is `ik::boxes::Boxes`, made once per solve (`Boxes::of` for one figure; a joined assembly adds each box figure of it at its
   place in the temporary skeleton, its root at the joint it is joined to, an inheriting figure under the orientation its hand
@@ -442,20 +447,41 @@ geometry draws it, not where stored lengths would put it:
   handle. What no angle of the chain turns (a later part's offset, where a figure held at a joint starts) is taken off the
   target, so the solver's points are the links added up from where the first part starts. After the solve each part's angle
   turns as far as its link did. A part does not stretch: a chain holding one is solved without it.
-- **One rigid part points straight at its pin**: its handle is on the pin while the pin is as far from its start as the handle
-  is long, and past that (or nearer) the part points at it, the closest a rigid part comes. A planted foot of a figure moved
-  along therefore swings about its hip and lifts a little as the hip passes it, never flips or jumps (`ik::solve_points` with a
-  chain of one is a direction). A chain of several parts (a thigh and a shin, a tail) is solved as any chain, its bend side
-  chosen or continued (Both).
+- **A pinned end is exactly on its pin: the limb moves as a whole.** A part is rigid, so what a chain's angles cannot reach of its
+  pin is taken by a **slide** of its first part along the line from where it hangs toward the pin, as block characters rigged in
+  3D programs keep a foot planted (`ik::boxes::slide`). One part swings to point from where it hangs at the pin (a chain of one
+  is a direction) and slides by how far the pin is from there less its length: negative, the limb is pushed up into what it hangs
+  from (a crouch: a leg may disappear into the body), positive, it is pulled out. A chain of several parts (a thigh and a shin, a
+  tail) bends first, as any chain, its side chosen or continued (Both), and only what the bend cannot reach is taken by a slide
+  of its first part. Sliding in has no limit; sliding out is limited to the controller's **Reach**, a share of that part's length
+  (its link in the solve: a single part's handle, a thigh's length to the shin's pivot), `reach` in `_stykIK[handle]`, from 0
+  (the limb never leaves its hip) to `ik::boxes::MAX_REACH` (1, its whole length), `DEFAULT_REACH` (a quarter: a walk's and a
+  jump's feet stay planted and the legs do not visibly leave the body) when it stores none or anything else. Past its Reach the
+  limb is at its limit, pointing at the pin, its end short of it; crossing that edge neither flips nor jumps. Everything the part
+  carries moves with it; no angle changes. A skeleton without box figures never slides. A part slid in is drawn behind what it
+  slid into ([The order of the parts](#evaluation)); with no depth test a flat part cannot be cut where it enters, so a limb slid
+  in while it lies across the body (an arm reaching over the chest) goes behind the body as a whole.
+- **The slide is the solver's, not the pose's.** It is worked out on every frame as the angles are, so a crouch tweened between
+  two keys keeps the feet on their pins at every tick, not only on the keys, and every export draws the same. It is in texels of
+  the figure's own frame (`Solution::slides`, by segment: `Picture::unshift` of the figure's root picture) and is added on top of
+  the part's offset (`ik::boxes::slid`) where the geometry places the part and where the solver does, so both agree to the bit;
+  a person's own offset (the base handle, Position) stays what it was. Across joined figures the assembly scatters each figure's
+  slides back with its angles. When the limb is let go of (IK switched off, its pin released, or its chain changed), its slide is
+  baked into the part's stored offset with the angles (`styk_edit::ik::bake_slides`, in `setNodeIK`), so nothing moves.
+  Dragging an unpinned limb by its end (a posing tool) swings it and does not slide it.
 - **The default chain of a part is its limb** (`ik::boxes::limb`): the part and each part above it that carries nothing else, so
   a leg or an arm drives itself and never swings the body it hangs from, a hand at the end of an arm takes the arm, and a thigh
   and a shin, or a tail, go together. A longer chain is chosen in the inspector as for any figure (`maxLength`).
-- **What cannot apply is not offered.** `getIKSettings` answers `canStretch: false` for a chain holding a part, and `canBend`
-  false while the chain is one part; the inspector's IK section leaves those controls out (`src/ik-view.mjs`). `setNodeIK`
-  refuses them: `allowStretch: true` with `errors.boxFigures.aPartCannotStretch`, a side for a chain of one part with
-  `errors.boxFigures.aSinglePartHasNoBend`. A stretch a document already stores is ignored on a box chain.
+- **What cannot apply is not offered.** `getIKSettings` answers `canStretch: false` for a chain holding a part, `canBend`
+  false while the chain is one part, and its `reach` (the share the solve uses) and `maxReach`; the inspector's IK section leaves
+  out Stretch and the bend side and shows Reach as a percentage in Stretch's place (`src/ik-view.mjs`). `setNodeIK` refuses what
+  cannot apply: `allowStretch: true` with `errors.boxFigures.aPartCannotStretch`, a side for a chain of one part with
+  `errors.boxFigures.aSinglePartHasNoBend`, a `reach` that is not a number from 0 to `MAX_REACH` with
+  `errors.boxFigures.reachIsAShareOfThePart`, and a `reach` for a chain without parts with
+  `errors.boxFigures.onlyAPartHasAReach`. A stretch a document already stores is ignored on a box chain, and a Reach on any other.
 - **Captures read the same limb.** Switching IK on, pinning, a chain changed and a motion path read a chain holding parts as the
-  solver moves it (`ik::box_limb`, `Assembly::box_limb`) for its bend reference, so the solve continues from the limb it sees.
+  solver moves it (`ik::box_limb`, `Assembly::box_limb`) for its bend reference, so the solve continues from the limb it sees. A
+  slide moves a whole chain without turning it, so a reference read without it is the same.
 
 A skeleton without box figures carries no `Boxes` and is solved with exactly the arithmetic it had (the recorded IK fixtures
 and parity hold it). Not done: a box figure with rig relationships is solved through its rig, which places its parts as stick
@@ -686,14 +712,19 @@ a figure whose bones lie along its facing and of an item held through its holder
 rotation rolling it, mirrored, scaled, the flip sideways and upside down and with a roll, reset pose, a held item through
 its holder's rotation and flip and a new shape, a new skin and shape, the read, the refusals, the figure file, the clipboard
 between two documents, the tween gesture and the Pivot export; IK on a part switched on and off with nothing moving, its default
-chain and the settings it refuses, pinned feet through a move, a roll, a turn, a tilt and a body swung, a pinned foot dragged and
-an unpinned one swung as without IK; a hand read as static, not posed, its arm swinging it); `tests/box-figures.test.mjs` (the same on an editor the engine
+chain and the settings it refuses, pinned feet through a move, a roll, a turn, a tilt and a body swung, the hips moved down and
+up with both feet staying on their pins and the stored offsets untouched, IK switched off and a pin released after a crouch
+moving nothing (the slide kept as the offset), Reach set and refused, a pinned foot dragged (up too, under the pointer) and an
+unpinned one swung as without IK; a hand read as static, not posed, its arm swinging it); `tests/box-figures.test.mjs` (the same on an editor the engine
 owns, in verify mode, the picture handed over as bytes, a project saved and opened again, Build opened on one, IK on a leg and
-the IK section it shows); `cargo test -p
+the IK section it shows, Reach in it, a crouch with the foot on its pin, IK off after it); `cargo test -p
 styk-eval --test suite -- boxes:: box_geometry:: box_joins:: box_ik::` (`tests/box_ik.rs` inverse kinematics: a foot pinned
 where it is drawn at every view, mirrored and rolled, staying on its pin while the figure moves, rolls and leans, with an
 offset, through a walk with planted feet tick by tick, across keys and views, a thigh and a shin and a tail of two parts, and a
-figure holding an item; `tests/boxes.rs` reading; `tests/box_geometry.rs` evaluation, a
+figure holding an item; the hips lowered by half a leg and raised within and past Reach with both feet pinned (front, side,
+three-quarters, mirrored, rolled, at the feet, at the hips, an animal, with an offset), the edge of Reach swept without a jump,
+a foot dragged up onto its pin, a stored Reach of 0 to 1 and anything else read as the default, a crouch and a jump tweened
+between keys with the feet on their pins at every tick, and a thigh and a shin sliding only what their bend cannot reach; `tests/boxes.rs` reading; `tests/box_geometry.rs` evaluation, a
 part carrying what hangs from it, the swing a tween interpolates, a rolled figure the upright picture turned at several
 facings and rolls (mirrored too), a rolled figure picked where it is drawn, a part's offset moving its picture by exactly that
 much at every facing, rolled, mirrored and scaled, an offset tweened while a turn holds, bounds, picking and handles following

@@ -1532,8 +1532,8 @@ fn a_rigid_part_refuses_a_stretch_and_a_bend_it_cannot_have() {
     assert!(near(stage(&editor.read("getBoxPose", "[]"), 3, "end"), stage(&was, 3, "end")), "the foot stays on its pin with a side chosen");
 }
 
-/// With its feet pinned, a box figure moved by its origin, rolled, turned to another view or leaned keeps each foot on its pin for
-/// as far as its leg reaches, the leg swinging about its hip; past that the leg points at its pin. Each edit is one undo.
+/// With its feet pinned, a box figure moved by its origin, rolled, turned to another view or leaned keeps each foot on its pin, the
+/// leg swinging about its hip and sliding along itself; past its Reach the leg points at its pin. Each edit is one undo.
 #[test]
 fn pinned_feet_stay_put_while_the_figure_moves_rolls_and_turns() {
     // Standing between its feet, and at its hips as the rigs make every figure.
@@ -1599,22 +1599,131 @@ fn dragging_a_part_with_ik_moves_its_pin_or_swings_it() {
     editor.undo_redo(&before);
     let pin = [base[0] + 40.0, base[1] + 20.0];
     assert_eq!(pin_of(&mut editor, uid, RIGHT_LEG), pin, "the pin moved to the pointer");
-    assert!(points_at(&editor.read("getBoxPose", "[]"), RIGHT_LEG, pin), "the leg follows its pin");
+    assert!(near(stage(&editor.read("getBoxPose", "[]"), RIGHT_LEG, "end"), pin), "the leg follows its pin, its end on it");
 
-    // Unpinned: the handle dragged swings the leg as it swings without IK.
+    // Dragged straight up by a third of a leg, the foot goes up with the pointer: the leg slides up into the body.
+    let up = [pin[0], pin[1] - 4.0 * UNIT];
+    let before = editor.report().clone();
+    editor.ok("beginDrag", r#"["Pose"]"#);
+    editor.ok("poseJoint", &format!("[{}, {}, {{}}]", up[0], up[1]));
+    editor.ok("commitDrag", "[]");
+    editor.undo_redo(&before);
+    let now = editor.read("getBoxPose", "[]");
+    assert!(near(stage(&now, RIGHT_LEG, "end"), up), "a pinned foot dragged up is under the pointer: {:?}", stage(&now, RIGHT_LEG, "end"));
+    assert_eq!(pose(&editor.object(uid)).part(RIGHT_LEG).offset, [0.0; 2], "the slide is the solver's: the stored offset is untouched");
+
+    // Unpinned: the leg stays where it was drawn (its slide kept as its offset), and its handle dragged swings it about its base as
+    // it swings without IK.
     editor.ok("setNodeIK", r#"[{"pinned":false}]"#);
-    let pointer = [base[0] - 20.0, base[1] + 35.0];
+    assert!(near(stage(&editor.read("getBoxPose", "[]"), RIGHT_LEG, "end"), up), "released, the foot stays where it was");
     let mut plain = Editor::new();
     let other = plain.insert(UPRIGHT, r#","facing":135"#);
     for (editor, uid) in [(&mut editor, uid), (&mut plain, other)] {
+        let base = stage(&editor.read("getBoxPose", "[]"), RIGHT_LEG, "base");
         editor.ok("select", &format!("[{uid}, {}]", RIGHT_LEG - 1));
         editor.ok("beginDrag", r#"["Pose"]"#);
-        editor.ok("poseJoint", &format!("[{}, {}, {{}}]", pointer[0], pointer[1]));
+        editor.ok("poseJoint", &format!("[{}, {}, {{}}]", base[0] - 20.0, base[1] + 35.0));
         editor.ok("commitDrag", "[]");
     }
     let (with, without) = (angles(&editor.object(uid))[RIGHT_LEG as usize - 1], angles(&plain.object(other))[RIGHT_LEG as usize - 1]);
     assert!((with - without).abs() < 1e-9 && (with - 35f64.atan2(-20.0)).abs() < 1e-9, "IK off a pin swings the leg as a drag does ({with}, {without})");
     assert_eq!(editor.object(uid).path(&["_stykIK", &RIGHT_LEG.to_string(), "pinned"]), Some(&Value::Bool(false)), "the controller stays unpinned");
+}
+
+/// The Reach of a pinned limb, as `getIKSettings` gives it (default `DEFAULT_REACH`).
+fn reach_of(editor: &mut Editor) -> Option<f64> {
+    editor.read("getIKSettings", "[]").get("reach").and_then(Value::as_f64)
+}
+
+/// The share of a part's length its leg slides out by when nobody chose.
+const DEFAULT_REACH: f64 = 0.25;
+
+/// A character standing at its hips with both feet pinned, its hips moved down by half a leg and up within the legs' Reach (each
+/// move one undo): both feet are exactly on their pins at every step, the legs sliding up into the body and back out, and the
+/// stored offsets stay the person's (the slide is the solver's). Then IK switched off for one leg and the other's pin released
+/// (each one undo) move nothing: each leg takes its slide into its offset. Moved afterwards, the legs go with the body.
+#[test]
+fn pinned_feet_stay_on_their_pins_as_the_hips_go_down_and_up_and_letting_go_moves_nothing() {
+    let hips = box_support::lowered(UPRIGHT, 12.0);
+    let leg = 12.0 * UNIT;
+    for (facing, mirror, roll) in [(90.0, false, 0.0), (45.0, true, 0.0), (0.0, false, 0.4)] {
+        let what = format!("facing {facing}, mirrored {mirror}, rolled {roll}");
+        let mut editor = Editor::new();
+        let uid = editor.insert(&hips, &format!(r#","facing":{facing}"#));
+        if mirror {
+            editor.ok("updateObject", r#"[{"image_text_flags":1}]"#);
+        }
+        if roll != 0.0 {
+            editor.ok("rotateFigure", &format!("[{roll}]"));
+        }
+        pin_joint(&mut editor, uid, RIGHT_LEG);
+        assert_eq!(reach_of(&mut editor), Some(DEFAULT_REACH), "{what}: a leg's Reach is the default");
+        pin_joint(&mut editor, uid, LEFT_LEG);
+        let pins = [(RIGHT_LEG, pin_of(&mut editor, uid, RIGHT_LEG)), (LEFT_LEG, pin_of(&mut editor, uid, LEFT_LEG))];
+        editor.ok("select", &format!("[{uid}, -1]"));
+        for (step, dy) in [("down by half a leg", leg / 2.0), ("up past standing", -leg * 0.7), ("down again", leg * 0.7)] {
+            let before = editor.report().clone();
+            editor.ok("moveSelection", &format!("[0, {dy}, {{}}]"));
+            editor.undo_redo(&before);
+            let now = editor.read("getBoxPose", "[]");
+            for (id, pin) in pins {
+                assert!(near(stage(&now, id, "end"), pin), "{what}, {step}: leg {id}'s foot at {:?}, not on its pin {pin:?}", stage(&now, id, "end"));
+                assert_eq!(pose(&editor.object(uid)).part(id).offset, [0.0; 2], "{what}, {step}: leg {id}'s stored offset stays the person's");
+            }
+        }
+        // Crouched: IK off for the right leg, the left's pin released. Nothing moves, and each leg's slide is now its offset.
+        let crouched = editor.read("getBoxPose", "[]");
+        for (id, patch) in [(RIGHT_LEG, r#"[{"enabled":false}]"#), (LEFT_LEG, r#"[{"pinned":false}]"#)] {
+            editor.ok("select", &format!("[{uid}, {}]", id - 1));
+            let before = editor.report().clone();
+            editor.ok("setNodeIK", patch);
+            editor.undo_redo(&before);
+            unmoved(&crouched, &editor.read("getBoxPose", "[]"), 1..=7, &format!("{what}, setNodeIK({patch}) on leg {id}"));
+            assert_ne!(pose(&editor.object(uid)).part(id).offset, [0.0; 2], "{what}: leg {id}'s slide is kept in its offset");
+        }
+        editor.ok("select", &format!("[{uid}, -1]"));
+        editor.ok("moveSelection", "[10, -5, {}]");
+        let moved = editor.read("getBoxPose", "[]");
+        for id in 1..=7 {
+            for key in ["base", "end"] {
+                let (a, b) = (stage(&crouched, id, key), stage(&moved, id, key));
+                assert!(near(b, [a[0] + 10.0, a[1] - 5.0]), "{what}: let go of, part {id}'s {key} moves with the figure");
+            }
+        }
+    }
+}
+
+/// A part's Reach is set with one undo and lets its leg further out onto its pin; a value that is not a share from 0 to 1, or a
+/// Reach for a stick figure's limb, is refused and changes nothing, and a stick figure's settings have none.
+#[test]
+fn reach_is_set_for_a_part_and_refused_where_it_cannot_apply() {
+    let hips = box_support::lowered(UPRIGHT, 12.0);
+    let leg = 12.0 * UNIT;
+    let mut editor = Editor::new();
+    let uid = editor.insert(&hips, r#","facing":90"#);
+    pin_joint(&mut editor, uid, RIGHT_LEG);
+    let pin = pin_of(&mut editor, uid, RIGHT_LEG);
+    // Raised by four tenths of a leg, past the default Reach: the leg points at its pin and stops short.
+    editor.ok("select", &format!("[{uid}, -1]"));
+    editor.ok("moveSelection", &format!("[0, {}, {{}}]", -leg * 0.4));
+    let short = editor.read("getBoxPose", "[]");
+    assert!(!near(stage(&short, RIGHT_LEG, "end"), pin) && points_at(&short, RIGHT_LEG, pin), "past its Reach the leg stops short, pointing at its pin");
+    editor.ok("select", &format!("[{uid}, {}]", RIGHT_LEG - 1));
+    let before = editor.report().clone();
+    editor.ok("setNodeIK", r#"[{"reach":0.5}]"#);
+    editor.undo_redo(&before);
+    assert_eq!(reach_of(&mut editor), Some(0.5));
+    assert!(near(stage(&editor.read("getBoxPose", "[]"), RIGHT_LEG, "end"), pin), "a larger Reach lets the leg out onto its pin");
+    let before = text(editor.report());
+    for bad in ["1.5", "-0.1", r#""far""#, "null"] {
+        let refused = editor.refused("setNodeIK", &format!(r#"[{{"reach":{bad}}}]"#));
+        assert!(refused.starts_with("errors.boxFigures.reachIsAShareOfThePart"), "Reach {bad}: {refused}");
+    }
+    assert_eq!(text(editor.report()), before, "a refusal changes nothing");
+    // A stick figure's limb has no Reach.
+    editor.ok("select", "[1, 3]");
+    assert_eq!(editor.refused("setNodeIK", r#"[{"enabled":true,"reach":0.5}]"#), "errors.boxFigures.onlyAPartHasAReach");
+    assert_eq!(reach_of(&mut editor), None, "a stick figure's settings have no Reach");
 }
 
 /// A hand (a node part) is a place to hold, not a joint a person poses: it reads as static whatever its stored bits say, so a
