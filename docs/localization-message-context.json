@@ -3652,31 +3652,31 @@
   },
   "blocksCharacters.turn.drag": {
     "locations": [
-      "src/blocks/box-turn.mjs:473"
+      "src/blocks/box-turn.mjs:476"
     ],
     "context": "const how = gesture ? '' : ` · ${interfaceText('blocksCharacters.turn.drag')}`;"
   },
   "blocksCharacters.turn.hint": {
     "locations": [
-      "src/blocks/box-turn.mjs:466"
+      "src/blocks/box-turn.mjs:469"
     ],
     "context": "return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};"
   },
   "blocksCharacters.turn.hintTitle": {
     "locations": [
-      "src/blocks/box-turn.mjs:466"
+      "src/blocks/box-turn.mjs:469"
     ],
     "context": "return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};"
   },
   "blocksCharacters.turn.nothingToTilt": {
     "locations": [
-      "src/blocks/box-turn.mjs:420"
+      "src/blocks/box-turn.mjs:423"
     ],
     "context": "if (!target || !stepOptions(target, direction, shift)) { flashNothing(target ? 'blocksCharacters.turn.nothingToTilt' : 'blocksCharacters.turn.selectFirst'); ret"
   },
   "blocksCharacters.turn.selectFirst": {
     "locations": [
-      "src/blocks/box-turn.mjs:420"
+      "src/blocks/box-turn.mjs:423"
     ],
     "context": "if (!target || !stepOptions(target, direction, shift)) { flashNothing(target ? 'blocksCharacters.turn.nothingToTilt' : 'blocksCharacters.turn.selectFirst'); ret"
   },

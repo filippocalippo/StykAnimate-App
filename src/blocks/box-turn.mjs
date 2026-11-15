@@ -11,12 +11,12 @@
  * ("Head · turned right · 45° · tilted up · 45°"). A view named or chosen anywhere is the view the part is seen in on the screen
  * (`seenView`, `turnFor`), not the turn it stores relative to its parent.
  *
- * What a press turns is `pressTargetAt` (pure). The engine does the turning (`stepBoxTurn` inside one open gesture,
+ * What a press turns is `pressTargetAt` (pure). The arithmetic of a drag (box-grab.mjs) is loaded when turning is installed, after the
+ * page's launch, which does not need it; a press before it has arrived turns nothing. The engine does the turning (`stepBoxTurn` inside one open gesture,
  * docs/engine/boxes.md "Commands"). `createTurnTracker` is the sideways scrub of Properties' Tilt label (box-sections.mjs).
  */
 import {t as interfaceText} from '../localization.mjs';
 import {findFigureType} from '../figure-types.mjs';
-import {createGrabTracker, frontPoint, grabFrame, grabPoint} from './box-grab.mjs';
 
 /** Pixels of a scrub a view. */
 export const TURN_STEP_PX = 24;
@@ -268,12 +268,13 @@ export function stepOptions(target, direction, tilt = false) {
  * Turning on the stage and by keys. `app` is what the Blocks interface reaches of the app (characters.mjs): the editor, the
  * app's state (its view's scale), the stage's overlay and viewport, `worldPoint(event)`, `pick(point)` (the stage's handle
  * there), `pickArtwork(point)` (the figure and part whose faces are there), the depth key's state and the message slot.
- * Answers `{held(down), run(id, event, modifiers), release(id), message(), cancel()}` for the app's key handling and its
- * message slot.
+ * Answers `{held(down), run(id, event, modifiers), release(id), message(), cancel(), ready}` for the app's key handling and its
+ * message slot; `ready` settles once the arithmetic of a drag has arrived.
  */
 export function installBoxTurning(app) {
   const {editor, overlay} = app;
-  let gesture = null, keyHold = null, flash = null, pointerAt = null, hover = null;
+  let gesture = null, keyHold = null, flash = null, pointerAt = null, hover = null, arithmetic = null;
+  const ready = import('./box-grab.mjs').then(module => { arithmetic = module; }, error => app.fail?.(error));
 
   const say = () => app.syncModeMessage();
   const animating = () => app.workspace() === 'animate';
@@ -307,6 +308,8 @@ export function installBoxTurning(app) {
    * Null when the engine does not say how the part is drawn.
    */
   function grip(target, found, point, time) {
+    if (!arithmetic) return null;
+    const {createGrabTracker, frontPoint, grabFrame, grabPoint} = arithmetic;
     const {pose} = target, root = pose.parts.find(entry => entry.parent === null && !entry.node);
     const grab = target.whole ? (target.tiltPart ?? root)?.segment : target.part.segment;
     // The whole figure leans by its body's tilt, which moves the point held only when it is on the body.
@@ -478,6 +481,7 @@ export function installBoxTurning(app) {
     /** The depth key went down or up (the app's held-key handling). */
     held() { syncHover(); say(); },
     run, release, message,
+    ready,
     get active() { return Boolean(gesture || keyHold); },
     cancel() { if (gesture) finish(false); endKeyHold(false); },
   };

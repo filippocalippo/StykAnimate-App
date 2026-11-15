@@ -242,6 +242,7 @@ const viewOf = (editor, name) => { const view = partNamed(editor, name).view; re
 test('holding D, the point of a part under the pointer follows it: seen from the front sideways turns a head, up tilts it, a diagonal does both, each drag one history step', async () => {
   const {editor, uid} = await withPlayer();
   const app = fakeApp(editor), turning = installBoxTurning(app);
+  await turning.ready;
   app.held = true;
   standing(editor, uid, 0);
   // While D is held the message slot names what a drag turns, in words that fit the rule.
@@ -296,7 +297,7 @@ test('holding D, the point of a part under the pointer follows it: seen from the
 test('seen from the side, a drag up at the face raises it and at the back of the head lowers it, forward over the top nods it, and a hanging arm pulled forward comes forward', async () => {
   const {editor, uid} = await withPlayer();
   const app = fakeApp(editor);
-  installBoxTurning(app);
+  await installBoxTurning(app).ready;
   app.held = true;
   // Facing right: the face is toward the screen's right, 8 texels of 4 units across.
   standing(editor, uid, 90);
@@ -317,6 +318,7 @@ test('over the body the whole figure turns and leans, over the origin or beside 
   const {editor, uid} = await withPlayer();
   const app = fakeApp(editor);
   const turning = installBoxTurning(app);
+  await turning.ready;
   app.held = true;
   standing(editor, uid, 0);
   // Over the body: sideways turns the whole figure (its facing), and the message names the figure.
