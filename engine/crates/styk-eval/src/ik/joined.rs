@@ -13,6 +13,7 @@ use crate::doc::{plan_figure, Figure, Object, Polyfill, Segment};
 use crate::eval::Frame;
 use crate::rig::{Rig, Spatial, Weighted};
 
+use super::boxes::Boxes;
 use super::object::{solve_object, Outcome, Pose, Skeleton, Solution};
 use super::rig::{plain_plan, RigGroup, RigSources};
 use super::{has_pinned, Angles, Controller, Table};
@@ -271,6 +272,8 @@ pub struct Assembly<'a> {
     pub controllers: Table,
     /// Skeleton id → the slot and handle of the controller's owner.
     owners: HashMap<u32, (usize, u32)>,
+    /// The parts of the box figures of the assembly, placed as the geometry draws them; `None` without any.
+    boxes: Option<Boxes<'a>>,
 }
 
 /// The followers of one controller's solve: by the owner's handles, and by the
@@ -314,7 +317,16 @@ impl<'a> Assembly<'a> {
             },
         });
         let by_uid: HashMap<u32, usize> = slots.iter().map(|&slot| (frame.objects[slot].uid, slot)).collect();
-        let mut assembly = Assembly { frame, slots: slots.to_vec(), graph, plan, sources, by_uid, controllers: Table::default(), owners: HashMap::new() };
+        // A box figure's parts start where its root hangs (the joint its object is joined to) and inherit what the part holding it
+        // shows (`boxes::held`), as the geometry places them.
+        let mut boxes: Option<Boxes<'a>> = None;
+        for &slot in slots {
+            let figure = graph.figures[&slot];
+            let Some(first) = figure.box_figure.as_ref().and_then(|_| graph.entries.iter().position(|entry| entry.slot == slot)) else { continue };
+            let held = super::boxes::held(&frame.objects, slot, figure_of);
+            boxes.get_or_insert_with(Boxes::default).add(figure, &frame.objects[slot], held.as_ref(), first, graph.roots[&slot]);
+        }
+        let mut assembly = Assembly { frame, slots: slots.to_vec(), graph, plan, sources, by_uid, controllers: Table::default(), owners: HashMap::new(), boxes };
         let mut controllers = BTreeMap::new();
         for &slot in slots {
             for (&handle, c) in frame.objects[slot].ik.iter().flat_map(|table| table.controllers.iter()) {
@@ -369,12 +381,19 @@ impl<'a> Assembly<'a> {
             mirror: false,
             figure_angle: graph.angles.first().copied().unwrap_or(0.0) - graph.segments.first().map(|s| s.angle).unwrap_or(0.0),
             shape: None,
+            boxes: self.boxes.as_ref(),
         }
     }
 
     /// The pose's angles by skeleton index (`graph.object.angles`).
     pub fn angles(&self) -> &[f64] {
         &self.graph.angles
+    }
+
+    /// [`super::box_limb`] of a chain of the skeleton, the pose at `angles` (by skeleton index: as it is displayed): `None` for a chain
+    /// without parts of box figures.
+    pub fn box_limb(&self, chain: &[usize], angles: &[f64]) -> Option<(Vec<[f64; 2]>, Vec<f64>)> {
+        super::box_limb(&self.skeleton(), &Pose { angles, ..self.pose() }, self.graph.root, chain)
     }
 
     /// `graph.solve(controllers)`.
