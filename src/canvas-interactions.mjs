@@ -415,14 +415,17 @@ export function pickCanvasHandle(geometry, point, options = {}) {
 /** Click-only expansion of movable line targets. Reuse evaluated curves and
  * handle permissions; the endpoint remains the pose target even at mid-segment.
  * A painted body can restrict the search to its owner to avoid picking through it.
+ * `parts` are every part of a box figure under the point, nearest first, and `keep` the selected part of that figure: it stays
+ * the one a press takes while it is among them, though another is in front of it.
  */
-export function pickCanvasSegment(geometry, point, {handles = getPivotHandles(geometry), uid, part, scale = 1, padding = 8} = {}) {
+export function pickCanvasSegment(geometry, point, {handles = getPivotHandles(geometry), uid, part, parts, keep = -1, scale = 1, padding = 8} = {}) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
   // A part of a box figure is found by the engine from its faces (the artwork pick's `part`, docs/engine/boxes.md): the click is
   // on that part's body, as a click on a limb's stroke is, so its joint is selected and a drag swings it.
   if (uid !== undefined && Number.isInteger(part)) {
-    const handle = handles.findLast(handle => handle.uid === uid && handle.joint === part && handle.action === 'pose');
-    if (handle) return {...handle, kind: 'segment-body', distanceSquared: 0};
+    const chosen = keep >= 0 && parts?.includes(keep) ? keep : part;
+    const handle = handles.findLast(handle => handle.uid === uid && handle.joint === chosen && handle.action === 'pose');
+    if (handle) return {...handle, kind: 'segment-body', parts: parts ?? [part], distanceSquared: 0};
   }
   const pad = padding / Math.max(.01, Math.abs(scale));
   for (let i = handles.length - 1; i >= 0; i--) {

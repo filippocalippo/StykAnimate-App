@@ -881,7 +881,8 @@ A click on artwork (`pick` in `src/app.mjs`) asks the stage which figure the fra
 locked left out, and each whose measured bounds reach the point (a movieclip's contents always) is drawn alone, without the
 background or effects, into a three-pixel surface centred on the point at the view's scale by the CPU rasterizer. The first
 whose centre pixel has any coverage is the answer, `{slot, uid}`, with `part` for a box figure: the part whose faces are under
-the point (`picking::box_part_at`, docs/engine/boxes.md), so a click on a head selects the head. A click hits what is painted:
+the point (`picking::box_part_at`, docs/engine/boxes.md), so a click on a head selects the head, and `parts` where several
+overlap, nearest first (`picking::box_parts_at`). A click hits what is painted:
 fills, curves, pictures, meshes, movieclip contents and transparency. The pictures it samples stay decoded between clicks within the rasterizer's budget.
 
 The stage asks on every pointer move over the stage, so what a pick works out of the frame is kept while the frame is on show

@@ -196,6 +196,22 @@ try {
   const afterUndo = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize()));
   check('one undo takes the item and its hold away', afterUndo === beforeItem);
 
+  // ---- Parts that overlap: a click takes the nearest, a click again the one behind ----
+  await page.locator('#properties-tab').click();
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, -1); e.resetPose(); e.setBoxFacing({facing: 90}); e.select(null); }, player);
+  const side = await page.evaluate(uid => {
+    const e = window.styk.editor, slot = e.evaluatedFrame.objects.findIndex(o => o.unique_id === uid), g = e.geometry.objects.get(slot);
+    const arm = g.segments.find(s => s.seg?.name === 'Right arm') ?? g.segments.find(s => s.seg?.name === 'Left arm');
+    return {x: (arm.start.x + arm.end.x) / 2, y: (arm.start.y + arm.end.y) / 2 - 6};
+  }, player);
+  const sidePoint = await toPage(side), partName = () => page.evaluate(() => window.styk.editor.figure?.segments?.[window.styk.editor.selectedJoint]?.name ?? null);
+  await page.mouse.click(sidePoint.x, sidePoint.y);
+  const nearest = await partName();
+  check('seen from the side, a click on the arm over the body takes the arm, and the message slot says a click again reaches behind',
+    /arm/i.test(nearest ?? '') && /click again for the part behind/.test(await page.locator('#toast').innerText()));
+  await page.mouse.click(sidePoint.x, sidePoint.y);
+  check('a click again takes the part behind it', (await partName()) === 'Body');
+
   // ---- A skin dropped on the stage ----
   const count = (await figures()).length;
   const drop = async () => {

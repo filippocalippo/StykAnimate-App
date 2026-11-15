@@ -566,7 +566,10 @@ impl Stage {
         let shapes = self.edit.shapes().filter(|(shown, _)| Arc::ptr_eq(shown, &frame)).map(|(_, scene)| scene);
         let hit = styk_export::pick::shown(&mut self.picker, &generation.prepared.doc, &generation.assets, generation.id, &frame, shapes.as_ref(), [number("x")?, number("y")?], request.get("scale").and_then(styk_doc::Value::as_f64).unwrap_or(1.0), &uids("hidden"), &uids("locked")).map_err(js_error)?;
         Ok(match hit {
+            // Where parts overlap, all of them, nearest first: a click again on the place reaches the one behind.
             Some(hit) => match hit.part {
+                Some(part) if hit.parts.len() > 1 => format!("{{\"slot\":{},\"uid\":{},\"part\":{},\"parts\":[{}]}}", hit.slot, hit.uid, part,
+                    hit.parts.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
                 Some(part) => format!("{{\"slot\":{},\"uid\":{},\"part\":{}}}", hit.slot, hit.uid, part),
                 None => format!("{{\"slot\":{},\"uid\":{}}}", hit.slot, hit.uid),
             },

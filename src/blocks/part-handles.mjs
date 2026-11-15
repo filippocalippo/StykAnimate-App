@@ -7,6 +7,10 @@
  * in scene units, as the pointer gives it), `resetBoxPart({object, segment?, what})` and `getBoxPose`'s `offset` of a part. A
  * build of the engine without them shows no base handle and no Position.
  *
+ * Parts overlap constantly in these figures: a click takes the nearest part under the pointer, a press keeps the selected part
+ * while it is under the pointer (canvas-interactions.mjs `pickCanvasSegment`'s `keep`), and a click again on the selected part
+ * where others overlap it selects the one behind (the engine's pick lists them all, nearest first), the message slot saying so.
+ *
  * The handle's look is the app's own: the orange of a figure's origin, which moves what it belongs to, beside the red end that
  * swings the part. Only the selected part shows it, drawn over the others, so a small character stays calm and a base that
  * falls on another joint (the head's on the body's end) is the one a press takes.
@@ -88,6 +92,11 @@ export function appendBaseHandle(handles, geometry, {editor, tool, builder}) {
   return handles;
 }
 
+/** How far a press may move and still be a click (CSS pixels). */
+const CLICK_SLOP = 4;
+/** How long the message slot says what a click on overlapping parts can reach. */
+const BEHIND_MESSAGE_MS = 2600;
+
 /**
  * The base handle's gestures on the stage. `app` is what the Blocks interface reaches of the app (characters.mjs): the editor, the
  * stage's overlay and viewport, `worldPoint(event)`, `jointAt(point)` (the handle nearest a point, as the stage finds it), the
@@ -96,7 +105,7 @@ export function appendBaseHandle(handles, geometry, {editor, tool, builder}) {
  */
 export function installPartHandles(app) {
   const {editor, overlay} = app;
-  let gesture = null, hover = null;
+  let gesture = null, hover = null, press = null, behind = null;
 
   const baseAt = event => {
     if (!partOffsets(editor)) return null;
@@ -165,6 +174,27 @@ export function installPartHandles(app) {
   overlay.addEventListener('pointerup', up, {capture: true});
   overlay.addEventListener('pointercancel', up, {capture: true});
   overlay.addEventListener('lostpointercapture', event => { if (gesture && event.pointerId === gesture.pointer) guard(() => finish(true))(); });
+  // A click again on the selected part where others overlap it selects the one behind it; after the stage's own press and
+  // release (which select the part the press keeps), and never for a press the base handle or the depth key took.
+  overlay.addEventListener('pointerdown', guard(event => {
+    press = event.button === 0 && event.isPrimary && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !app.depthHeld()
+      && app.workspace() === 'animate' ? {x: event.clientX, y: event.clientY, uid: editor.selectedUid, joint: editor.selectedJoint, point: app.worldPoint(event)} : null;
+  }), {capture: true});
+  overlay.addEventListener('pointerup', guard(event => {
+    const pressed = press;
+    press = null;
+    if (!pressed || gesture || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_SLOP) return;
+    const hit = app.pick(pressed.point, {artwork: true}), parts = hit?.kind === 'segment-body' ? hit.parts ?? [] : [];
+    if (parts.length < 2 || hit.uid !== editor.selectedUid) return;
+    const at = pressed.uid === hit.uid ? parts.indexOf(pressed.joint) : -1;
+    if (at >= 0) {
+      editor.select(hit.uid, parts[(at + 1) % parts.length]);
+      app.queueUI(); app.requestRender();
+    }
+    clearTimeout(behind?.timer);
+    behind = {timer: setTimeout(() => { behind = null; say(); }, BEHIND_MESSAGE_MS)};
+    say();
+  }));
   // A double-click on the base puts the part back where it hangs.
   overlay.addEventListener('dblclick', guard(event => {
     const hit = !gesture && baseAt(event);
@@ -189,6 +219,10 @@ export function installPartHandles(app) {
     /** The message slot's words while the base is dragged or the pointer rests on it: `stageHead.showMode`'s argument. */
     message() {
       const part = gesture ?? hover;
+      if (!part && behind) {
+        const name = editor.figure?.segments?.[editor.selectedJoint]?.name;
+        return name ? {key: 'box-part-behind', icon: 'layers', title: name, message: `· ${interfaceText('blocksCharacters.part.clickBehind')}`} : null;
+      }
       if (!part) return null;
       const key = gesture ? 'blocksCharacters.part.moving' : 'blocksCharacters.part.baseHint';
       return {key: 'box-part-move', icon: 'move', title: part.name, message: `· ${interfaceText(key)}`};

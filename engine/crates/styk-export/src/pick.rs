@@ -83,12 +83,13 @@ pub fn prepare(doc: &Document, document: u64, frame: &Arc<Frame>, scene: &Arc<Sc
 }
 
 /// What a click hit: the figure's slot in the frame and its identity, and for a box figure the part under the point (its segment's
-/// index, [`styk_eval::picking::box_part_at`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// index, [`styk_eval::picking::box_part_at`]) and every part there, nearest first (`parts`, [`styk_eval::picking::box_parts_at`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
     pub slot: usize,
     pub uid: u32,
     pub part: Option<usize>,
+    pub parts: Vec<usize>,
 }
 
 /// The figure whose artwork covers `point` (scene units) in `frame`, topmost first, skipping the figures
@@ -185,7 +186,8 @@ fn candidates(picker: &mut Picker, doc: &Document, assets: &Assets, frame: &Fram
         picker.images.ensure_cancellable(&list, doc, assets, cancelled).map_err(|error| error.to_string())?;
         let Some(picture) = picker.raster.render_cancellable(&list, &picker.images, &view, [3, 3], cancelled) else { return Ok(None); };
         if picture.pixels[(3 + 1) * 4 + 3] != 0 {
-            return Ok(Some(Hit { slot, uid: object.uid, part: styk_eval::picking::box_part_at(scene, frame, slot, point, reach) }));
+            let parts = styk_eval::picking::box_parts_at(scene, frame, slot, point, reach);
+            return Ok(Some(Hit { slot, uid: object.uid, part: parts.first().copied(), parts }));
         }
     }
     Ok(None)

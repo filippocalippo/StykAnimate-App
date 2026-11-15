@@ -586,20 +586,22 @@ fn box_part_depth(geometry: &ObjectGeometry, figure: &Figure, joint: usize, poin
 /// figure, one not built in `scene`, or a point on none of its parts. A click on artwork asks it of the figure it hit, so a person
 /// who clicks a head selects the head.
 pub fn box_part_at(scene: &Scene, frame: &Frame, slot: usize, point: [f64; 2], pad: f64) -> Option<usize> {
+    box_parts_at(scene, frame, slot, point, pad).first().copied()
+}
+
+/// Every part of the box figure in `slot` whose faces are under `point`, nearest first (equal depths in segment order): what a
+/// click again on the same place goes through, to reach a part behind another. Empty where [`box_part_at`] is `None`.
+pub fn box_parts_at(scene: &Scene, frame: &Frame, slot: usize, point: [f64; 2], pad: f64) -> Vec<usize> {
     if !point.iter().all(|v| v.is_finite()) {
-        return None;
+        return Vec::new();
     }
-    let (geometry, figure) = ready(scene, frame, slot).ok()?;
-    figure.box_figure.as_ref()?;
-    let mut best: Option<(usize, f64)> = None;
-    for joint in 0..figure.segments.len() {
-        if let Some(depth) = box_part_depth(geometry, figure, joint, point, pad)
-            && best.is_none_or(|(_, nearest)| depth > nearest)
-        {
-            best = Some((joint, depth));
-        }
+    let Ok((geometry, figure)) = ready(scene, frame, slot) else { return Vec::new() };
+    if figure.box_figure.is_none() {
+        return Vec::new();
     }
-    best.map(|(joint, _)| joint)
+    let mut parts: Vec<(usize, f64)> = (0..figure.segments.len()).filter_map(|joint| box_part_depth(geometry, figure, joint, point, pad).map(|depth| (joint, depth))).collect();
+    parts.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    parts.into_iter().map(|(joint, _)| joint).collect()
 }
 
 /// Click-only expansion of movable raw line targets; the endpoint descriptor

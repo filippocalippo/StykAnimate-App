@@ -3469,13 +3469,19 @@
   },
   "blocksCharacters.part.baseHint": {
     "locations": [
-      "src/blocks/part-handles.mjs:193"
+      "src/blocks/part-handles.mjs:227"
     ],
     "context": "const key = gesture ? 'blocksCharacters.part.moving' : 'blocksCharacters.part.baseHint';"
   },
+  "blocksCharacters.part.clickBehind": {
+    "locations": [
+      "src/blocks/part-handles.mjs:224"
+    ],
+    "context": "return name ? {key: 'box-part-behind', icon: 'layers', title: name, message: `· ${interfaceText('blocksCharacters.part.clickBehind')}`} : null;"
+  },
   "blocksCharacters.part.moving": {
     "locations": [
-      "src/blocks/part-handles.mjs:193"
+      "src/blocks/part-handles.mjs:227"
     ],
     "context": "const key = gesture ? 'blocksCharacters.part.moving' : 'blocksCharacters.part.baseHint';"
   },
@@ -3487,14 +3493,14 @@
   },
   "blocksCharacters.part.putBackInPlace": {
     "locations": [
-      "src/blocks/part-handles.mjs:200"
+      "src/blocks/part-handles.mjs:234"
     ],
     "context": "{label: interfaceText('blocksCharacters.part.putBackInPlace'), labelKey: 'blocksCharacters.part.putBackInPlace', icon: 'reset', run: () => reset('offset')},"
   },
   "blocksCharacters.part.reset": {
     "locations": [
       "src/blocks/box-sections.mjs:135",
-      "src/blocks/part-handles.mjs:201",
+      "src/blocks/part-handles.mjs:235",
       "src/hotkey-labels.mjs:115",
       "src/ui/command-catalog.mjs:301"
     ],

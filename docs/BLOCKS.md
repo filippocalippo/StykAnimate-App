@@ -120,7 +120,10 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   ordinary image; any other picture is imported as before. The Add menu's **Blocks…** opens the Library on Blocks with its
   search focused.
 - *Selecting a part.* A click on a part's faces selects that part (the artwork pick answers the part under the point,
-  `picking::box_part_at`), as a click on a limb's stroke selects that joint.
+  `picking::box_part_at`), as a click on a limb's stroke selects that joint: the nearest of the parts there. A press keeps
+  the selected part while it is under the pointer, though another is in front of it, so a drag swings what was chosen; a
+  click again on it where parts overlap selects the one behind (the pick lists them, `box_parts_at`), round to the nearest
+  after the last, and the message slot says so ("Right arm · click again for the part behind").
 - *Turning on the stage.* Holding the depth key (D) and dragging sideways over a part turns it a view every 24 px (a
   boundary needs 4 px past it either way, so a pointer resting on one never flickers; a flick under 180 ms turns one view
   however far it goes), up or down tilts it, the axis chosen by the first clear movement; over the body (a part at the

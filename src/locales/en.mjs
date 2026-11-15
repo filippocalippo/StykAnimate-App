@@ -7011,6 +7011,7 @@ const messages = {
   "blocksCharacters.part.resetTip": "Put {name} back at rest: its place, turn, tilt and angle",
   "blocksCharacters.part.baseHint": "drag to move it as a whole · double-click puts it back",
   "blocksCharacters.part.moving": "Esc puts it back",
+  "blocksCharacters.part.clickBehind": "click again for the part behind",
   "blocksCharacters.turnOf": "Turn of {name}",
   "blocksCharacters.turnLeft": "Turn left",
   "blocksCharacters.turnRight": "Turn right",

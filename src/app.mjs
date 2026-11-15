@@ -2185,7 +2185,7 @@ function pickedArtwork(p, geometry) {
   }
   const hit = state.renderer.pickArtwork?.(p, {scale: state.view.scale, hiddenUids: hidden, lockedUids: locked});
   const g = hit && geometry.objects.get(hit.slot);
-  return g ? {g, uid: hit.uid, part: hit.part, joint: -1, id: 0, kind: 'body', point: g.root, action: 'select'} : null;
+  return g ? {g, uid: hit.uid, part: hit.part, parts: hit.parts, joint: -1, id: 0, kind: 'body', point: g.root, action: 'select'} : null;
 }
 function pick(p, {preferSelected = false, artwork = false} = {}) {
   const geometry = editor.geometry;
@@ -2193,7 +2193,7 @@ function pick(p, {preferSelected = false, artwork = false} = {}) {
     if (!artwork || builderMode?.active || !['select','pose','tweener'].includes(state.tool) || state.handleEditHeld) return null;
     const hit = pickedArtwork(p, geometry);
     return (state.handles && state.tool !== 'tweener' && pickCanvasSegment(geometry, p,
-      {handles: canvasHandles(geometry), uid: hit?.uid, part: hit?.part, scale: state.view.scale})) || hit;
+      {handles: canvasHandles(geometry), uid: hit?.uid, part: hit?.part, parts: hit?.parts, keep: hit && hit.uid === editor.selectedUid ? editor.selectedJoint : -1, scale: state.view.scale})) || hit;
   };
   if (!state.handles) return body();
   const options = {

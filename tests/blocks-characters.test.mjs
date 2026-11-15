@@ -26,7 +26,8 @@ import {inspectorDescriptor} from '../src/inspector-view.mjs';
 import {applyInspectorChange, inspectorBindings} from '../src/inspector-bindings.mjs';
 import {listedFigureRows} from '../src/figure-types.mjs';
 import {modifiersFor} from '../src/touch/modifier-dock.mjs';
-import {getPivotHandles} from '../src/canvas-interactions.mjs';
+import {PIVOT_HANDLE_COLORS, getPivotHandles, pickCanvasSegment} from '../src/canvas-interactions.mjs';
+import {appendBaseHandle, offsetFor, partOffsets, positionOf, selectedBase} from '../src/blocks/part-handles.mjs';
 import {HOTKEY_BY_ID, HotkeyManager} from '../src/hotkeys.mjs';
 import {javaGame, mobShapes} from './support/game-art-fixture.mjs';
 import {rgbaPNG} from './support/zip-fixture.mjs';
@@ -357,6 +358,44 @@ test('Properties shows Facing for a box figure, Turn and Tilt for its part, Look
   assert.ok(Math.abs(editor.getBoxPose().roll - 90) < 1e-9 && Math.abs(angle() - 90) < 1e-9, 'typed 90, it lies down clockwise');
   applyInspectorChange(inspectorBindings(ctx), {target: field(-30)});
   assert.ok(Math.abs(editor.getBoxPose().roll + 30) < 1e-9, 'and leans back');
+});
+
+test('a selected part shows where it hangs as an orange handle, and a press keeps the selected part where parts overlap', async () => {
+  const {editor, uid} = await withPlayer();
+  const arm = segmentIndex(editor, 'Right arm'), body = segmentIndex(editor, 'Body'), hand = segmentIndex(editor, 'Right hand');
+  // The engine's part offsets, as the interface sees them once a build has them (this test's engine may not yet).
+  const calls = [], moving = new Proxy(editor, {get: (target, key) => key === 'moveBoxPart' || key === 'resetBoxPart' ? options => calls.push([key, options]) : Reflect.get(target, key, target)});
+  const handlesOf = joint => { editor.select(uid, joint); return getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: uid, selectedJoint: joint}); };
+  const appended = (joint, view = moving, options = {}) => {
+    const handles = handlesOf(joint), before = handles.length;
+    appendBaseHandle(handles, editor.geometry, {editor: view, tool: 'select', builder: false, ...options});
+    return handles.length > before ? handles : null;
+  };
+  if (!partOffsets(editor)) assert.equal(appended(arm, editor), null, 'no base handle where the engine cannot move parts');
+  const handles = appended(arm), base = handles.at(-1), slot = editor.evaluatedFrame.objects.findIndex(object => object.unique_id === uid);
+  const start = editor.geometry.objects.get(slot).segments[arm].start;
+  assert.equal(base.kind, 'base');
+  assert.equal(base.joint, arm);
+  assert.deepEqual([base.point.x, base.point.y], [start.x, start.y], 'where the arm hangs: its shoulder');
+  assert.equal(base.color, PIVOT_HANDLE_COLORS.origin, 'the orange that moves what it belongs to');
+  assert.notEqual(base.color, handles.find(handle => handle.uid === uid && handle.joint === arm && handle.kind === 'segment').color, 'unlike the red end that swings it');
+  assert.equal(handles.groups.at(-1).handles[0], base, 'in a group of its own, drawn last and found first');
+  assert.equal(appended(-1), null, 'not for the whole figure: a small character stays calm');
+  assert.equal(appended(hand), null, 'not for a hand, which is its own end');
+  assert.equal(appended(arm, moving, {builder: true}), null, 'not in Build');
+  assert.equal(appended(arm, moving, {tool: 'pen'}), null, 'only while posing');
+  editor.select(uid, arm);
+  assert.equal(selectedBase(moving, editor.geometry).segment, editor.figure.segments[arm].segment_id);
+  // Position is shown in scene pixels, y down as the app's Y, and written back in texels (x right, y up).
+  assert.deepEqual(positionOf({offset: [2, 1]}, 4), {x: 8, y: -4});
+  assert.deepEqual(offsetFor(8, -4, 4), [2, 1]);
+
+  // Where the arm and the body overlap, a press takes the nearest, unless the selected part is under the pointer too.
+  const all = handlesOf(arm), pick = keep => pickCanvasSegment(editor.geometry, {x: 0, y: 0}, {handles: all, uid, part: arm, parts: [arm, body], keep});
+  assert.equal(pick(-1).joint, arm);
+  assert.equal(pick(body).joint, body, 'the selected body stays the one a press takes, behind the arm');
+  assert.equal(pick(segmentIndex(editor, 'Head')).joint, arm, 'a selected part elsewhere does not');
+  assert.deepEqual(pick(-1).parts, [arm, body], 'the parts there go with the hit, for a click again');
 });
 
 test('a skin is told from a picture by its header, the Add menu lists no carrier or cel, Turn is in the touch dock and Q and E are Animate\'s', async () => {

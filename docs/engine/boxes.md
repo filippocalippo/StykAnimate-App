@@ -434,7 +434,8 @@ sixteen views for the player, a zombie and a skeleton holding a sword and a pick
 - **Picking**: the artwork pick draws the figure's faces, so a click on a face selects the figure, and answers the part
   under the point too (`picking::box_part_at`: the part whose faces are under the point, with ink and pointing at the
   viewer, the nearest of the figure's parts there; `styk_export::pick::Hit::part`, `part` in the stage's `pick_artwork`):
-  a click on a head selects the head. `picking::pick_segment` finds the same part among the handles' segments.
+  a click on a head selects the head. Where parts overlap it lists them all, nearest first (`picking::box_parts_at`,
+  `Hit::parts`, `parts` in `pick_artwork`'s answer when there are two or more), so a click again reaches the part behind. `picking::pick_segment` finds the same part among the handles' segments.
 - **Order**: a frame whose figures a box figure's hold reordered (`eval::apply_box_holds`) is drawn in that order; the
   session's geometry read sends it after the groups (`interface_geometry`) where it is not the record's, and the
   interface lays out and picks joints by it.
