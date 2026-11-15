@@ -61,6 +61,8 @@ function timingHTML(host,c,locked){
 
 /** The open effect's last line: the usual next step on the left (Combine, or Add to group), its own actions on the right. */
 function footHTML(host,c,locked,effects){
+ // A block layer's Break or Place has no next step and nothing to save or reset: it takes no other effect, and its cells are its tool's.
+ if(c.target.kind==='layer')return '';
  const single=effects.length===1,full=locked||c.effects.length>=VFX_LIMIT;
  const next=single
   ?`<button type="button" class="ui-button vfx-group-add" data-size="sm" data-variant="ghost" data-clip-action="group-add" aria-label="${esc(interfaceText('vfxClipInspector.combineWithAnotherEffect'))}" ${messageAttributes('vfxClipInspector.combineWithAnotherEffect',{},'aria-label')} data-tooltip="${esc(interfaceText('vfxClipInspector.layerAnotherEffectWithThisOneAsA'))}" ${messageAttributes('vfxClipInspector.layerAnotherEffectWithThisOneAsA',{},'data-tooltip')}${full?' disabled':''}>${icon('combine')}<span class="ui-label" ${messageAttributes('vfxPanel.combine')}>${esc(interfaceText('vfxPanel.combine'))}</span></button>`
