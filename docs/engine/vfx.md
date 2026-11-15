@@ -32,6 +32,7 @@ their existing UI owners.
 3. **Movieclip containers** (`buildMovieclipGeometrySteps`): an instance's `figure` stack is the clip's own scene stack at the instance's local time (`evaluate_clip`, only when the clip document has effects), then the instance's. The clip's own objects have their stacks in the clip frame's own `FrameVfx`.
 4. **Connected groups**: an object whose scope is on and whose connected stack is active owns a group: itself and every object joined below it, breadth first. Scopes nesting deeper than 16 leave the group out with a warning. The root's `figure` drops the effects the group applies (by identity).
 5. **Generated effects** (the clip loop of `collectLayers`): sampled at the tick, at most just before the clip's end, with opacity `strength × fade × effectStrength`, from `start + delay`.
+6. **A block layer's Break and Place** (`blockBreak`, `blockPlace`) are generated effects of a layer target: they live only in clips, are never a filter, and are not particles (`Clip::has_generators` leaves them out, so the batch and the anchors never see them). The encoder draws them in the layer's carrier's place from `vfx::blocks::draw` ([blocks.md](blocks.md#breaking-and-placing)); a layer target takes nothing else and they go on no other target, which the loader and the editing commands both hold to.
 
 ## Modules
 
@@ -41,7 +42,8 @@ their existing UI owners.
 | `registry.rs` | `Kind`, `Params` and one struct per type, `Spec`, option enums and their `RETIRED` options, `neutral`, `on_scene`, `available`, `ADDED` (the parameters the frozen recordings predate) |
 | `paint.rs` | `normalize`, `interpolate`, `js_round` |
 | `parse.rs` | saved effects, stacks and clips → typed (lenient) |
-| `clips.rs` | `Clip`, `Clips`, `Target`, `Channel`, `Key`, `sample_keys`, `Clip::{contains, time, fade, sample, active_at}` |
+| `clips.rs` | `Clip`, `Clips`, `Target` (a figure, a node, the scene, or a block layer: `Target::Layer`, whose clips `Clips::of_layer` lists), `Channel`, `Key`, `sample_keys`, `Clip::{contains, time, fade, sample, active_at}` |
+| `blocks.rs` | a block layer's Break and Place: `draw`, what they draw at a tick as `Sprite`s of palette pictures, from the layer's keys ([blocks.md](blocks.md#breaking-and-placing)) |
 | `frame.rs` | `evaluate` → `FrameVfx`, `generators` |
 | `frame.rs` | `composed`: the `FrameVfx` of an edit frame from the fields the editor composed |
 | `layers.rs` | `objectBounds` for effect layers: `item_extent`, `rounded` |

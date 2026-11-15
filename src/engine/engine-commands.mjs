@@ -24,7 +24,7 @@ export const SESSION_READS = Object.freeze(['animationValue', 'vfxEffects', 'seg
  * (the session's `bakeMovieclipBegin`, `bakeMovieclipSample` and `bakeMovieclipPublish`, with the thread given back between them) and
  * the drawing pixel commits (`commitDrawingPixels`, `resampleDrawing`) are the owner's compositions of session calls; `undo` and `redo` are its own. */
 export const SESSION_COMMANDS = Object.freeze([
-  'addAnimationKey', 'addAnimationKeys', 'addAudioTrack', 'addBlockDefinitions', 'addCameraMotion', 'addConnector', 'addDraftFrame', 'addDrawingFrame', 'addFigure',
+  'addAnimationKey', 'addAnimationKeys', 'addAudioTrack', 'addBlockDefinitions', 'addBlockEffect', 'addCameraMotion', 'addConnector', 'addDraftFrame', 'addDrawingFrame', 'addFigure',
   'addFigureInFrames', 'addMovieclipToNextKeyframes', 'addPaletteColor', 'addPaletteColors', 'addPolygon', 'addSegment', 'addSegments',
   'addSpriteSegment', 'addVfx', 'addVfxClip', 'addVfxGroup', 'addVfxGroupEffect', 'addVfxUserPreset', 'addWeightedJoint', 'alignCameraToView',
   'alignFiguresInFrames', 'alignHandle', 'alignSelection', 'applyCameraToFigures', 'applyVfxPreset', 'arrangeLayers', 'assignFiguresToLayer',

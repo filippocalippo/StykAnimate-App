@@ -1305,6 +1305,68 @@ export const effectMessages = Object.freeze({
         "labelKey": "vfxCatalog.parameter.explosion.y.label"
       }
     }
+  },
+  "blockBreak": {
+    "nameKey": "vfxCatalog.effect.blockBreak",
+    "categoryKey": "vfxCatalog.category.blocks",
+    "params": {
+      "effectStrength": {
+        "labelKey": "vfxCatalog.parameter.blockBreak.effectStrength.label"
+      },
+      "x": {
+        "labelKey": "vfxCatalog.parameter.blockBreak.x.label"
+      },
+      "y": {
+        "labelKey": "vfxCatalog.parameter.blockBreak.y.label"
+      },
+      "width": {
+        "labelKey": "vfxCatalog.parameter.blockBreak.width.label"
+      },
+      "height": {
+        "labelKey": "vfxCatalog.parameter.blockBreak.height.label"
+      },
+      "pieces": {
+        "labelKey": "vfxCatalog.parameter.blockBreak.pieces.label"
+      },
+      "drop": {
+        "labelKey": "vfxCatalog.parameter.blockBreak.drop.label",
+        "optionKeys": [
+          "vfxCatalog.parameter.blockBreak.drop.option.off",
+          "vfxCatalog.parameter.blockBreak.drop.option.on"
+        ]
+      },
+      "collector": {
+        "labelKey": "vfxCatalog.parameter.blockBreak.collector.label"
+      }
+    }
+  },
+  "blockPlace": {
+    "nameKey": "vfxCatalog.effect.blockPlace",
+    "categoryKey": "vfxCatalog.category.blocks",
+    "params": {
+      "effectStrength": {
+        "labelKey": "vfxCatalog.parameter.blockPlace.effectStrength.label"
+      },
+      "x": {
+        "labelKey": "vfxCatalog.parameter.blockPlace.x.label"
+      },
+      "y": {
+        "labelKey": "vfxCatalog.parameter.blockPlace.y.label"
+      },
+      "width": {
+        "labelKey": "vfxCatalog.parameter.blockPlace.width.label"
+      },
+      "height": {
+        "labelKey": "vfxCatalog.parameter.blockPlace.height.label"
+      },
+      "puff": {
+        "labelKey": "vfxCatalog.parameter.blockPlace.puff.label",
+        "optionKeys": [
+          "vfxCatalog.parameter.blockPlace.puff.option.off",
+          "vfxCatalog.parameter.blockPlace.puff.option.on"
+        ]
+      }
+    }
   }
 });
 export const presetMessages = Object.freeze({
@@ -1416,5 +1478,6 @@ export const categoryMessages = Object.freeze({
   "Blur": "vfxCatalog.category.blur",
   "Texture": "vfxCatalog.category.texture",
   "Generate": "vfxCatalog.category.generate",
+  "Blocks": "vfxCatalog.category.blocks",
   "Looks": "vfxCatalog.category.looks"
 });

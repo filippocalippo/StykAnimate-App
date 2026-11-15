@@ -113,8 +113,9 @@ test('a small effect keeps its secondary values in one section; titled sections 
     if (!large) assert.ok(view.sections.length <= 1 && (view.sections[0]?.id ?? 'more') === 'more', `${type} opens one section`);
     else assert.ok(view.sections.length > 1, `${type} groups its many values under titles`);
   }
-  // Every filter is small, every generated effect large, counting the values still arriving.
-  for (const type of Object.keys(VFX_REGISTRY)) assert.equal(singleSection(type), !isGeneratorType(type), type);
+  // Every filter is small, every generated effect large, counting the values still arriving; a block layer's Break and Place,
+  // generated but of a few values, are small.
+  for (const type of Object.keys(VFX_REGISTRY)) assert.equal(singleSection(type), !isGeneratorType(type) || Boolean(VFX_REGISTRY[type].block), type);
   // Shadow's one section reads in a sensible order: placement and spread, then the exact offsets, then its strength in a group.
   assert.deepEqual(presentEffect('shadow', defaults('shadow'), {group: true}).sections[0].items.flatMap(paramsOf), ['mode', 'spread', 'offsetX', 'offsetY', 'effectStrength']);
 });
@@ -199,7 +200,8 @@ test('the catalogue groups effects by what they do, the most used first, and los
   assert.deepEqual(sections.map(section => section.id), ['generate', 'outline', 'color', 'distort', 'texture']);
   assert.deepEqual(sections[1].types, ['glow', 'outline', 'shadow'], 'outline and shadow are with glow, not under Light');
   assert.equal(sections[3].types[0], 'blur', 'the distort group opens with blur, not the most obscure filter');
-  assert.deepEqual(new Set(sections.flatMap(section => section.types)), new Set(Object.keys(VFX_REGISTRY)));
+  // Every effect but a block layer's Break and Place, which the block tools make.
+  assert.deepEqual(new Set(sections.flatMap(section => section.types)), new Set(Object.keys(VFX_REGISTRY).filter(type => !VFX_REGISTRY[type].block)));
   for (const section of CATALOGUE) assert.ok(Object.hasOwn(english, catalogueKey(section.id)));
   assert.ok(sections[0].stills && sections[0].types.every(isGeneratorType));
   // A type the registry gains later is never lost: it joins More effects.

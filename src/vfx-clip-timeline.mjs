@@ -2,7 +2,7 @@ import {effectMessages,effectPropertyText} from './vfx-localization.mjs';
 import {appendLocalized, localizedAttribute} from './localization-bindings.mjs';
 
 import {t as interfaceText} from './localization.mjs';
-import {clipContains,vfxFadeAt} from './vfx-clips.mjs';
+import {clipContains,vfxFadeAt,vfxTargetLayer} from './vfx-clips.mjs';
 import {vfxDescriptor} from './vfx.mjs';
 import {vfxVisibleKeys,vfxChannelLabel,vfxChannelMessage} from './vfx-key-channels.mjs';
 import {openVfxChannelMenu} from './vfx-key-channel-menu.mjs';
@@ -31,9 +31,13 @@ export function visibleVfxKeys(keys,first,last,step){
 export function appendVfxRows(rows,editor,target={scene:editor._vfxTimelineScene,uid:editor.selectedUid}){
  if(!editor._vfxTimelineVisible)return rows;
  const byLayer=new Map();
+ // A block layer's Break and Place clips lie under its row while it is the active layer, as a figure's lie under its own
+ // while it is selected (docs/BLOCKS.md "Breaking, placing and drops").
+ const blockLayer=!target.scene&&editor.getLayer?.(editor.activeLayerId)?.blocks?editor.activeLayerId:null;
  for(const clip of editor.getVfxClips()){
-  if(target.scene?clip.target.kind!=='scene':clip.target.kind==='scene'||clip.target.uid!==target.uid)continue;
-  const id=clip.target.kind==='scene'?'scene':editor.layerForUid(clip.target.uid),list=byLayer.get(id)??[];list.push(clip);byLayer.set(id,list);
+  if(clip.target.kind==='layer'){if(clip.target.id!==blockLayer)continue;}
+  else if(target.scene?clip.target.kind!=='scene':clip.target.kind==='scene'||clip.target.uid!==target.uid)continue;
+  const id=vfxTargetLayer(editor,clip.target),list=byLayer.get(id)??[];list.push(clip);byLayer.set(id,list);
  }
  return rows.flatMap(row=>{
   const clips=byLayer.get(row.id);if(!clips?.length)return [row];
@@ -131,7 +135,7 @@ export function installVfxTimeline(Timeline){
  const paint=p._paint;p._paint=function(){paint.call(this);syncFadeHandles(this);};
  p._selectVfxRow=function(row,id){
   const clip=row.clips.find(c=>c.id===id)??row.clips[0];if(!clip)return;
-  const e=this.editor;if(clip.target.kind!=='scene'&&e.selectedUid!==clip.target.uid)e.select(clip.target.uid);
+  const e=this.editor;if(clip.target.kind!=='scene'&&clip.target.kind!=='layer'&&e.selectedUid!==clip.target.uid)e.select(clip.target.uid);
   e._selectedVfxKey=null;e._selectedVfxClip=clip.id;e._emit('vfx-selection',{source:'timeline'});this.update();
  };
  const down=p._pointerDown;p._pointerDown=function(event){

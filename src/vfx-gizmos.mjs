@@ -121,7 +121,10 @@ export class VfxGizmos {
   const selected=this.inspector.selectedEffect();if(!selected||!selected.effect.enabled)return null;
   if(this.editor.dragging&&!this.drag)return null;
   const options=this.getOptions();if(options.playing||options.vfxEnabled===false)return null;
-  const {target,effect}=selected,layer=this.editor.getLayer(target.kind==='scene'?'scene':this.editor.layerForUid(target.uid));if(layer?.locked)return null;
+  const {target,effect}=selected;
+  // A block layer's Break and Place have no handles: their cells are the tool's.
+  if(target.kind==='layer')return null;
+  const layer=this.editor.getLayer(target.kind==='scene'?'scene':this.editor.layerForUid(target.uid));if(layer?.locked)return null;
   let bounds,unit=1,map,inverse,origin=null;
   if(target.kind==='scene'&&isGeneratorType(effect.type)){
    // Generated effects live in stage coordinates, not the camera image.

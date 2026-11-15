@@ -3,8 +3,7 @@
 Blocks lets a person animate block characters, mobs, items and tile worlds as flat pictures, in the look of
 cut-out block animation: every part of a character is a box whose faces are pictures, shown in one of a fixed
 number of turned views, and a world is a grid of flat tiles. This page is the contract for the whole feature.
-It is built on the `minecraft` branch; the one section still marked **Planned** (breaking, placing and drops)
-describes what is agreed and not yet in the code, and loses the mark in the change that builds it. The engine's side is detailed in
+It is built on the `minecraft` branch. The engine's side is detailed in
 [engine/boxes.md](engine/boxes.md) (box parts) and [engine/blocks.md](engine/blocks.md) (block layers), the game
 art in [GAME-ART.md](GAME-ART.md); each is written by the change that builds its subject.
 
@@ -339,7 +338,7 @@ SVG of a frame with blocks is one picture of the frame; a Pivot file cannot keep
 **Edited.** Built: `createBlockLayer` (with its first key showing an empty world), `setBlockLayer`,
 `addBlockDefinitions` and `replaceBlockPictures` (by id), a blank or copied key through the timeline's own key
 commands, and `deleteLayer` taking the layer's worlds, each one history step; a block layer refuses figures, keys
-that do not hold, and for now effects on its blocks. Also built, each one history step with undo and redo
+that do not hold, and filters on its carriers (its Break and Place are effects of the layer, [below](#breaking-placing-and-drops)). Also built, each one history step with undo and redo
 ([engine/blocks.md](engine/blocks.md#editing)): a paint gesture for Place, Break and Box (`beginBlockPaint`,
 `updateBlockPaint`, `commitBlockPaint`, `cancelBlockPaint`) and a move gesture for a selected rectangle that moves, copies
 and flips it (`beginBlockMove` and the rest) keep a draft in the session that the stage draws in place of the stored world,
@@ -436,11 +435,81 @@ change reads the preview again; **Bring in** reads the slice and lands it, the n
 step (the session's batch; a new layer's key held for the whole animation, as above), standing on the artboard: its middle at the artboard's middle, its lowest row near its bottom.
 Draw opens on the layer, and the message says what came in, with Undo.
 
-## Breaking, placing and drops (Planned)
+## Breaking, placing and drops
 
-Break and Place are effects whose clips lie under their block layer. Break draws cracks over a cell for its
-length, then the block's own picture in pieces, and can leave a drop that a chosen figure collects; the block
-itself leaves at the key the clip ends on, made in the same history step.
+Break and Place are effects of a block layer: effect clips whose target is the layer, lying in effect lanes under its
+row, edited in the Effects panel, saved, undone, copied and pasted like any clip. The effect only draws; the blocks
+change at a key of the layer, which the tool that makes the clip writes in the same history step.
+
+**Stored.** An ordinary clip of `_styk.vfxClips` (start, duration, offset, switch, strength, fades, keys) whose `target`
+is `{kind: 'layer', id}`, the id of a block layer, and whose one effect is `blockBreak` or `blockPlace`. Their
+parameters: `x` and `y`, the top-left cell in the layer's own cell coordinates, and `width` and `height` (1 to 8), so a
+clip names at most 64 cells; Break's `pieces` (how many of the block's sixteen pieces fly, 0 to 16, 16 by default), `drop`
+(on by default) and `collector` (the unique id of the figure that collects the drop, 0 for none); Place's `puff` (off by
+default). `effectStrength` is the opacity, as for every generated effect. A layer target holds only these two effects,
+and they go on no other target. The clip stores no picture: the blocks are read from the layer's world. The cracks are one
+palette entry, `effect/cracks`: ten square frames stacked downwards, the game's own crack pictures composed by the
+interface when game art is connected, else a pattern the app draws; the first Break clip adds it, no cell ever holds
+it, and the layer's Pictures do not count it. A build that does not know these effects reads the clip as a record it
+cannot read and keeps it; a document without them is drawn, saved and exported as before.
+
+**Evaluated** (`styk_eval::vfx::blocks`), from the world each key of the layer holds (held until the next key), for each
+named cell: Break takes the block the cell holds on the clip's first frame, and its *moment* is the first frame inside
+the clip where the cell holds something else; Place takes the block the cell holds on the clip's last frame, and its
+moment is the first frame inside the clip where the cell holds it (none when it held it already before the clip). A
+cell whose block does not change inside the clip draws nothing, so a moved, trimmed or pasted clip never draws over a
+block that stays. Everything the effect draws lies inside its clip.
+
+- *Break.* From the clip's start to the moment, cracks over the cell in ten even stages. At the moment the block's own
+  picture flies apart in square pieces of a quarter of its side (sixteen a block, `pieces` of them chosen by a hash): each
+  is drawn a little smaller than its quarter, at a size of its own and a little off its place, and is already a frame into
+  its flight on the moment, so the block never seems to stay a frame longer and the burst never reads as a grid; it darts
+  outwards from where it was in the block and up, slows, falls under gravity, turns a little, bounces once on the top of a
+  filled cell below the broken one, and shrinks and fades over 14 frames. With `drop`, a copy of the block a
+  third of a cell wide hops out and bobs where the block was until the clip's end, resting on a filled cell below; with
+  a `collector` in the frame it flies to that figure's origin over the clip's last eight frames (at most half the time
+  after the moment), shrinking, and is gone at the end.
+- *Place.* From the clip's start to the moment the block grows from seven tenths of the cell to its size, up from where it
+  rests when the cell below holds a block (so it never floats), else from its middle; on the moment,
+  where the world shows it, it is drawn a twelfth larger, and the frame after a thirty-sixth, then only the world draws it.
+  With `puff`, six small pieces of its picture slide out from its lower edge and fade over 8 frames.
+- Motion is drawn, never stored: the generated effects' `fastmath` and integer hashes of the clip's id and the cell,
+  so every platform and both renderers draw the same pieces.
+
+**Drawn.** In the carrier's place, after the layer's chunks, through the carrier's placement (the layer's transform,
+its parallax, a movieclip around it): each crack stage, piece, drop and growing block is one `K_IMAGE | F_FACE` record
+naming a rectangle of a palette picture (the frame on show of an animated block), never smoothed. A face's colour
+multiplies its picture (box faces are white, so they are unchanged): the layer's shade, the block's tint and the clip's
+opacity, as the world's own cells are drawn. Onion skins, the stage with effects switched off and movieclip documents draw
+none of it. A frame names the pictures these records sample, as it names any picture.
+
+**Edited.** `addBlockEffect({layer, kind, tick, length, cells, block, cracks, drop, collector, pieces, puff})` (`kind` `break`
+or `place`; `cells` a rectangle `{x0, y0, x1, y1}` or a list of them, each at most 8 by 8 cells): one clip a rectangle from
+`tick`, and the world edit (Break empties the cells, Place puts `block` in them) landed at `tick + length` as an edit
+with Auto key on lands (a key there, the one on show copied, carried into later keys), the placed block and the cracks
+(`cracks`, a palette entry) joining the palette, all one history step: one undo removes the clips and the key together.
+The clips are written before the key, so a clip that outlasts the animation lengthens every layer that lasted as long and
+the key finds them all there.
+A clip lasts `length` and its aftermath: 14 frames for the pieces and 36 more with a drop (Break), 8 frames (Place).
+Refused, with a message: a layer that is not a block layer, hidden or locked; Break where every named cell is empty;
+Place without a block, or where every cell already holds it; a rectangle wider or taller than 8 cells; a `length` outside 1 to
+600. Every other edit of the clip is the effects timeline's own (timing, switch, parameters, delete, copy, paste), and
+none of them moves the key.
+
+**In the interface** (`src/blocks/block-effects.mjs`, which `block-tools.mjs` calls).
+
+- *The tools.* Break and Place in Draw have **Animated** in the stage header's options, with its length in **Frames**
+  beside it (12 for Break, 3 for Place, kept per tool in the editor setting `blocksAnimated`). With it on, a click makes
+  the clip and its key at the playhead, and a drag one clip for each further cell it crosses, in one history step; off,
+  the tools change the cells as before. The first Break clip brings the cracks in.
+- *The Effects panel.* With a block layer selected in Draw, or as the active layer with no figure selected, the panel's
+  target is the layer: its clips are listed as any clips, each card leading with what it has (Break: **Pieces**,
+  **Drop**, **Collected by**, a select of the figures on the frame and Nobody; Place: **Puff**), its timing the clip's own.
+  The catalogue offers nothing for a layer, and the card has no Combine, Save as preset or Reset: the tools make these
+  clips, which take no other effect and whose cells are the tool's. The layer's **Pictures** leaves the cracks out of its
+  count, and **Use current pack** gives them the pack's own crack pictures with the blocks.
+- *The timeline.* The clips lie in effect lanes under the layer's row while it is the selected layer, as a figure's clips
+  lie under its own row while it is selected; their keys and timing are edited there as any clip's.
 
 ## Game art
 
@@ -561,6 +630,13 @@ busy, a run of the commit before the change and one after it, back to back):
 The palette: frames as seen 6.9 ms, input to frame 16.1 ms at the 95th percentile, a keystroke's filtering at most 0.8 ms, a
 draw of the grid's visible rows at most 5.5 ms, and no node inserted while typing, scrolling or changing category (the app's
 tooltip, which writes its label as it shows, apart).
+
+**Breaking, measured** (a scratch run outside the repository, 2026-11-15, RTX 4070 SUPER, the engine in Node on one thread as
+`npm run perf -- engine` runs it, median of 15 rounds, two runs): the `blocks-world` workload with a hundred one-cell Breaks at
+once in view (1,649 faces on the moment) built its frame (`EngineHandle.frame_info`) in 0.88 and 1.28 ms against 0.60 and
+0.84 ms without them, and in 0.74 to 1.14 ms with their hundred crack stages; the same workload with a Particles burst of
+1,700 records took 1.36 and 1.71 ms. A hundred breaks cost about a third of a Particles effect of as many records, and the
+graphics card drew all three in the same time (`styk gpubench`: 0.22 to 0.23 ms at the median, 1,440 by 900 pixels).
 
 A paint step is drawn in the next frame on both: the frame stays within one display period and nothing is published
 until the commit. A step crosses into the engine as its arguments alone and answers its result alone (0.05 ms through the

@@ -52,6 +52,10 @@ const PARTICLE_LOOKS=[
  lookMotion({color:0xffd23c,rate:.6,life:8,size:18,radius:30,speed:.5,spread:360,endSize:.3,variation:.5,fadeIn:0,fade:.3,step:1}),
 ];
 // Looks whose particles turn (round ones, lightning flashes and pixels never do), and those drawn from a noise material (shading).
+// The cells a block layer's Break or Place names (docs/BLOCKS.md "Breaking, placing and drops"): its top-left cell in the
+// layer's own cell coordinates and how many cells it covers, set by the tool that makes the clip, never shown.
+const cell=(label,min,max,value)=>({...n(label,value,min,max,1),discrete:true,hidden:true});
+const blockCells={x:cell('Cell X',-65536,65535,0),y:cell('Cell Y',-65536,65535,0),width:cell('Width',1,8,1),height:cell('Height',1,8,1)};
 const turningLooks=[1,4,5,6,8,9,10,11,12,13,14,15,16,19,20,21,22],shadedLooks=[5,8,19];
 export const VFX_REGISTRY={
  turbulence:{name:'Turbulent displacement',category:'Distort',icon:'turbulence',params:{amount:n('Amount',12,0,128,1,'px'),size:n('Scale',48,4,512,1,'px'),evolution:n('Evolution',0,-10000,10000,.05),detail:{...n('Detail',3,1,4,1),discrete:true},seed:{...n('Seed',1,0,65535,1),discrete:true},speed:n('Speed',0,-1,1,.01,'/f')}},
@@ -92,6 +96,10 @@ export const VFX_REGISTRY={
   color:c('Color',0x8a8794),amount:n('Amount',3,0,60,.1,'/f'),size:n('Puff size',24,2,400,1,'px'),opacity:n('Opacity',1,0,1,.01,'%'),rise:n('Rise',1.2,-6,12,.05,'px/f'),direction:n('Direction',-90,-180,180,1,'°'),wind:n('Wind',0,-10,10,.05,'px/f'),life:n('Lifetime',60,4,400,1,'f'),
   ...advanced({emission:choice('Emission',0,['Continuous','Burst']),count:{...n('Count',16,1,400,1),when:{emission:[1]}},spread:n('Emitter size',12,0,2000,1,'px'),growth:n('Growth',3,.2,8,.05,'×'),turbulence:n('Turbulence',1,0,4),shading:n('Shading',1,0,1,.01,'%'),
    space:choice('Smoke',0,['Leave a trail','Follow target']),layer:choice('Draw',0,['In front of target','Behind target']),prefill:{...prefill,when:{emission:[0]}},...generatorTiming,...scenePosition})}},
+ // A block layer's Break and Place: generated, but drawn from the layer's own world by the engine (styk_eval::vfx::blocks), on a
+ // layer target only. The block tools make them with the key where their blocks change; the catalogue never offers them.
+ blockBreak:{name:'Break',category:'Blocks',icon:'blockBreak',generator:true,block:true,params:{...blockCells,pieces:{...n('Pieces',16,0,16,1),discrete:true},drop:toggle('Drop',1),collector:{...n('Collected by',0,0,4294967295,1),discrete:true,hidden:true}}},
+ blockPlace:{name:'Place',category:'Blocks',icon:'blockPlace',generator:true,block:true,params:{...blockCells,puff:toggle('Puff')}},
  explosion:{name:'Explosion',category:'Generate',icon:'explosion',generator:true,params:{style:style(['Fireball','Cartoon','Plasma','Smoke bomb','Mushroom cloud','Firework','Electric','Magic','Dust','Pixel'],[
    {color:0xff8a2a,step:0},{color:0xff9d2a,step:1},{color:0x5ad8ff,step:0},{color:0x8d8a99,step:0},{color:0xff7a2a,step:0},{color:spectrum([255,80,120],[255,200,60],[90,220,130],[70,170,255],[190,110,255]),step:0},
    {color:0x7fc8ff,step:0},{color:0xd67bff,step:0},{color:0xb49a7c,step:0},{color:0xff7a2a,step:1}],[2,3]),
@@ -99,5 +107,7 @@ export const VFX_REGISTRY={
 };
 for(const definition of Object.values(VFX_REGISTRY)){definition.params={effectStrength:n(definition.generator?'Opacity':'Effect strength',1,0,1,.01,'%'),...definition.params};for(const p of Object.values(definition.params))Object.freeze(p);Object.freeze(definition.params);Object.freeze(definition);}Object.freeze(VFX_REGISTRY);
 export const isGeneratorType=type=>Boolean(VFX_REGISTRY[type]?.generator);
+/** A block layer's Break or Place: only on a layer target, which takes nothing else. */
+export const isBlockEffectType=type=>Boolean(VFX_REGISTRY[type]?.block);
 const VFX_SCENE_TYPES=new Set(['tint','blur','grade','pixelate','noise','vignette','dissolve','rgbSplit','wave','shockwave','bloom','lightSweep','crt','turbulence','particles','beam','explosion','smoke']);
-export const effectAvailable=(type,scene)=>scene?VFX_SCENE_TYPES.has(type):!VFX_REGISTRY[type]?.scene&&type!=='vignette';
+export const effectAvailable=(type,scene)=>scene?VFX_SCENE_TYPES.has(type):!VFX_REGISTRY[type]?.scene&&type!=='vignette'&&!VFX_REGISTRY[type]?.block;
