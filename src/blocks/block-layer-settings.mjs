@@ -14,6 +14,7 @@
 import {t as interfaceText} from '../localization.mjs';
 import {parallaxView} from '../camera-motion-ui.mjs';
 import {blockReaders} from './block-catalogue.mjs';
+import {CRACKS_ID, cracksRecord, gameCracks} from './block-effects.mjs';
 
 const FIELDS = Object.freeze({blockCell: 'cell', blockDarken: 'darken'});
 const TOOL_NAMES = Object.freeze({place: 'blocksWorld.place', break: 'blocksWorld.break', fill: 'blocksWorld.fill', box: 'blocksWorld.box',
@@ -61,7 +62,8 @@ export function blockInspector(tools, {number}) {
 
 /** "18 blocks · 1.21.5", "18 blocks · made by the app", "18 blocks · 3 without a picture". */
 export function pictureSummary(tools) {
-  const palette = tools.editor.report._styk?.blockPalette ?? [];
+  // The cracks a Break draws are a picture of the palette, not a block (block-effects.mjs).
+  const palette = (tools.editor.report._styk?.blockPalette ?? []).filter(entry => entry.id !== CRACKS_ID);
   const packs = new Map((tools.set?.packs ?? []).map(pack => [pack.id, pack.version ?? pack.label]));
   let plain = 0, standIn = 0;
   const from = new Map();
@@ -140,8 +142,14 @@ export async function blockLayerAction(tools, name) {
       const made = paletteBlock({id: entry.id, key, name: entry.name, variant, entry: block.entry, color: [128, 128, 128]}, picture);
       records.push({id: made.id, data_url: made.data_url, frames: made.frames, frametime: made.frametime, ...(made.order ? {order: made.order} : {}), ...(made.tint ? {tint: made.tint} : {}), mean: made.mean, source: made.source});
     }
+    // The cracks a Break draws take the pack's own crack pictures too.
+    if (palette.some(entry => entry.id === CRACKS_ID)) {
+      const found = await gameCracks(service).catch(() => null);
+      if (found) { const {id, data_url, frames, frametime, mean, source} = cracksRecord(found.picture, found.source); records.push({id, data_url, frames, frametime, mean, source}); }
+    }
     if (records.length) tools.editor.replaceBlockPictures(records);
-    tools.say(records.length ? 'blocksWorld.repacked' : 'blocksWorld.nothingToRepack', {count: records.length});
+    const blocks = records.filter(record => record.id !== CRACKS_ID).length;
+    tools.say(blocks ? 'blocksWorld.repacked' : 'blocksWorld.nothingToRepack', {count: blocks});
   } catch (error) { tools.onError(error); } finally { tools.repacking = false; tools.onUI(); tools.onRender(); }
   return true;
 }

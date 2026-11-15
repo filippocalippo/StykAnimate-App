@@ -265,7 +265,11 @@ fn padding_and_slots_match_the_editor() {
 fn neutral_effects_match_the_editor() {
     let cases = vectors();
     let cases = cases.get("neutral").and_then(Value::as_arr).expect("neutral");
-    assert_eq!(cases.len(), vfx::Kind::ALL.len() + 11);
+    // One case for each type the recording knows (it predates a block layer's Break and Place, which are never neutral), and 11 more.
+    assert_eq!(cases.len(), vfx::Kind::ALL.iter().filter(|kind| !kind.is_block()).count() + 11);
+    for kind in [vfx::Kind::BlockBreak, vfx::Kind::BlockPlace] {
+        assert!(!vfx::Params::defaults(kind).neutral(), "{kind:?} draws even at its defaults");
+    }
     for case in cases {
         let effect = parse::effect(case.get("effect").unwrap()).expect("an effect");
         assert_eq!(Some(effect.params.neutral()), case.get("neutral").and_then(Value::as_bool), "{:?}", effect);

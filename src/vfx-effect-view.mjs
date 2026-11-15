@@ -75,6 +75,7 @@ function sectionHTML(host, ctx, section) {
 
 function itemHTML(host, ctx, item) {
   if (item.kind === 'aim') return aimHTML(host, ctx);
+  if (item.kind === 'collector') return collectorHTML(host, ctx);
   if (item.kind === 'pair') return pairHTML(host, ctx, item);
   if (item.kind === 'derived') return derivedHTML(host, ctx, item);
   return paramHTML(host, ctx, item);
@@ -217,6 +218,24 @@ function aimHTML(host, ctx) {
   // Unlocked, the stage point is two values; locked onto a node they wait (they still hold the point to come back to).
   const point = p.aimUid ? '' : pairHTML(host, ctx, {name: 'aim', params: ['aimX', 'aimY'], link: null, items: ['aimX', 'aimY'].map(param => ({kind: 'param', param, d: VFX_REGISTRY.beam.params[param], control: 'value'}))});
   return field + point;
+}
+
+/** Who collects a broken block's drop: a choice of the figures on the frame on show (block layers' carriers are not figures), or
+ * nobody. A figure no longer on the frame stays listed by its number while it is the one chosen. */
+function collectorHTML(host, ctx) {
+  const e = host.editor, {effect} = ctx, chosen = effect.params.collector ?? 0, clip = ctx.clip;
+  if (!clip) return '';
+  const objects = (e.evaluatedFrame?.objects ?? []).filter(o => !e.isBlockCarrier?.(o.unique_id));
+  const options = [[0, interfaceText('vfxPanel.collector.none'), 'vfxPanel.collector.none']];
+  for (const object of objects) {
+    const figure = findFigureType(e.report.figure_types, object.figure_type_id);
+    options.push([object.unique_id, figure?.name || interfaceText('vfxChannels.figure', {id: object.unique_id}), null]);
+  }
+  if (chosen && !options.some(([uid]) => uid === chosen)) options.push([chosen, interfaceText('vfxChannels.figure', {id: chosen}), null]);
+  const label = labelKey(effect.type, 'collector');
+  const select = `<select class="ui-select vfx-collector" data-clip-collector data-effect-id="${escapeHTML(effect.id)}" aria-label="${escapeHTML(text(label, 'Collected by'))}" ${messageAttributes(label, {}, 'aria-label')}${ctx.locked ? ' disabled' : ''}>` +
+    options.map(([uid, name, key]) => `<option value="${uid}"${uid === chosen ? ' selected' : ''}${key ? ` ${messageAttributes(key)}` : ''}>${escapeHTML(name)}</option>`).join('') + '</select>';
+  return `<div class="ui-field vfx-collector-field"><span class="ui-field-label" ${messageAttributes(label)}>${escapeHTML(text(label, 'Collected by'))}</span>${select}</div>`;
 }
 
 /** A value's wrapper: the binding it edits (a click selects its key channel) and whether its channel is the selected one. */

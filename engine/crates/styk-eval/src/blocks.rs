@@ -189,6 +189,59 @@ impl Placement {
     }
 }
 
+/// The keys of the block layer `layer` from its sheet track, in order: each key's tick and the world it shows (`None` for a
+/// blank key, or one whose carrier names a world the document lacks), held until the next key; `end` is where the layer's
+/// exposure ends. This reads the stored keys as `sampleLayerSheet` does for a block layer (whose keys hold and carry no
+/// movieclip patches) without evaluating a frame: what an effect of the layer reads of its world on other frames
+/// ([`crate::vfx::blocks`]).
+pub struct LayerKeys<'d> {
+    doc: &'d crate::doc::Document,
+    layer: &'d str,
+    track: &'d crate::doc::SheetTrack,
+}
+
+impl<'d> LayerKeys<'d> {
+    pub fn of(doc: &'d crate::doc::Document, layer: &'d str) -> Option<LayerKeys<'d>> {
+        let track = doc.sheet.as_ref()?.tracks.get(layer)?;
+        Some(LayerKeys { doc, layer, track })
+    }
+
+    /// Where the layer's exposure ends: past it the layer shows nothing.
+    pub fn end(&self) -> u32 {
+        self.track.end
+    }
+
+    /// The world shown at `tick` (`None` for nothing: before the first key, past the end, a blank key).
+    pub fn world_at(&self, tick: i64) -> Option<&'d World> {
+        if tick < 0 || tick >= self.track.end as i64 {
+            return None;
+        }
+        let key = self.track.keys.iter().rev().find(|k| !k.patch_only && k.tick as i64 <= tick)?;
+        self.world_of(key)
+    }
+
+    /// The keys after `from` and before `to` (ticks), with the world each shows. Where the exposure ends is not a key: a block
+    /// that stops showing there did not change.
+    pub fn between(&self, from: i64, to: i64) -> impl Iterator<Item = (i64, Option<&'d World>)> + '_ {
+        let end = self.track.end as i64;
+        self.track
+            .keys
+            .iter()
+            .filter(move |k| !k.patch_only && (k.tick as i64) > from && (k.tick as i64) < to && (k.tick as i64) < end)
+            .map(|k| (k.tick as i64, self.world_of(k)))
+    }
+
+    fn world_of(&self, key: &crate::doc::SheetKey) -> Option<&'d World> {
+        let crate::doc::SheetValue::Frame(Some(id)) = &key.value else { return None };
+        let frame = self.doc.pose_source(id)?;
+        frame.objects.iter().find_map(|object| {
+            let world = self.doc.figure(object.figure)?.block_world.as_deref()?;
+            let stored = self.doc.block_worlds.get(world)?;
+            (&*stored.layer == self.layer).then_some(&stored.world)
+        })
+    }
+}
+
 /// The document among `root` and its movieclips' documents that holds `figure` (by identity).
 pub fn document_of<'d>(root: &'d crate::doc::Document, figure: &Arc<crate::doc::Figure>) -> Option<&'d crate::doc::Document> {
     let mut stack = vec![root];

@@ -268,6 +268,61 @@ fn an_onion_skin_a_translucent_group_and_a_raster_layer_draw_faces_as_pictures()
     eprintln!("drawn on the CPU and on {:?}", gpus.iter().map(|g| &g.0).collect::<Vec<_>>());
 }
 
+/// A face's colour multiplies its picture (styk-draw `F_FACE`): a piece of a broken block in its layer's shade and its block's
+/// tint (docs/BLOCKS.md "Breaking, placing and drops"). Both renderers draw the faces of the box in a colour, at an opacity,
+/// each texel of a face multiplied by it channel by channel, and draw the same frame (D13); white faces are drawn as before.
+#[test]
+fn a_faces_colour_multiplies_its_picture_on_both_renderers() {
+    use styk_draw::*;
+    const SIZE: [u32; 2] = [96, 80];
+    let shape = face_scene::BOX;
+    let faces = shape.faces();
+    let colour = [200u8, 120, 60];
+    let opacity = 0.8;
+    let mut list = face_scene::scene(&faces);
+    for p in &mut list.prims {
+        p.color = rgba8(colour, opacity);
+    }
+    let list = Arc::new(list);
+    let white = Arc::new(face_scene::scene(&faces));
+    let assets = face_scene::assets();
+    let picture = face_scene::picture();
+    let mut images = styk_raster::Images::default();
+    images.add(&assets, &picture);
+    let view = plain_view([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], SIZE);
+    // A pixel inside the front, away from its edges: the texel there times the colour, at the opacity (premultiplied).
+    let (x, y) = (24usize, 40usize);
+    let check = |coloured: &[u8], plain: &[u8], who: &str| {
+        let pixel = |frame: &[u8]| -> [u8; 4] { frame[(y * SIZE[0] as usize + x) * 4..][..4].try_into().unwrap() };
+        let (texel, got) = (pixel(plain), pixel(coloured));
+        assert_eq!(texel[3], 255, "{who}: inside the front");
+        for c in 0..3 {
+            let want = texel[c] as f64 * colour[c] as f64 / 255.0 * opacity;
+            assert!((got[c] as f64 - want).abs() <= 1.5, "{who}: channel {c} is {} for a texel of {} in a colour of {}: {got:?}", got[c], texel[c], colour[c]);
+        }
+        assert!((got[3] as f64 - 255.0 * opacity).abs() <= 1.5, "{who}: at its opacity: {got:?}");
+    };
+    let cpu = styk_raster::render(&list, &images, &view, SIZE, Edges::Smooth).pixels;
+    let cpu_white = styk_raster::render(&white, &images, &view, SIZE, Edges::Smooth).pixels;
+    check(&cpu, &cpu_white, "CPU");
+    let gpus = adapters();
+    for (name, device, queue) in &gpus {
+        let mut renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
+        renderer.prepare_sprites(&assets);
+        renderer.upload_images(&assets, [&picture]);
+        renderer.set_list(&list);
+        let gpu = gpu_frame(device, queue, &mut renderer, &view, SIZE);
+        renderer.set_list(&white);
+        let gpu_white = gpu_frame(device, queue, &mut renderer, &view, SIZE);
+        check(&gpu, &gpu_white, name);
+        let (solid, mean) = d13(&gpu, &cpu, SIZE[0] as usize);
+        assert!(solid == 0 && mean <= 0.25, "{name}: against the CPU, {solid} solid pixels, mean {mean:.4}");
+        let (solid, mean) = d13(&gpu_white, &cpu_white, SIZE[0] as usize);
+        assert!(solid == 0 && mean <= 0.25, "{name}: white faces against the CPU, {solid} solid pixels, mean {mean:.4}");
+    }
+    eprintln!("drawn on the CPU and on {:?}", gpus.iter().map(|g| &g.0).collect::<Vec<_>>());
+}
+
 /// The world of `block_scene`'s pictures for the CPU.
 fn block_images() -> styk_raster::Images {
     let assets = block_scene::assets();

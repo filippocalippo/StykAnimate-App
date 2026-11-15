@@ -34,7 +34,9 @@ and where the art comes from and is kept on the desktop ([Desktop](#desktop)) an
   hotbar, its selection and the off-hand slot); versions before those sprites keep them on the shared sheets
   `textures/gui/icons.png` and `widgets.png`, and they are cut from there by position, scaled for a pack drawn at
   a higher resolution.
-- **Breaking**: the ten crack pictures `textures/block/destroy_stage_<n>.png`, as `effect/destroy_stage_<n>`.
+- **Breaking**: the ten crack pictures `textures/block/destroy_stage_<n>.png`, as `effect/destroy_stage_<n>`. The first
+  animated Break of a project puts them into its palette as one entry, `effect/cracks` (`src/blocks/block-effects.mjs`,
+  [BLOCKS.md](BLOCKS.md#breaking-placing-and-drops)), read through the service's `catalogue()` and `entryPicture()`.
 
 A **resource pack** usually changes pictures only. Read over the game it changes (the job's `base`), it is
 resolved through the game's own blockstates and models, and its catalogue lists exactly the entries that take a

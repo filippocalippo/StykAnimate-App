@@ -14,6 +14,7 @@ What's new in each version of StykAnimate.
 - Drop an item from the Library onto a hand to hold it, on block characters and stick figures alike.
 - Block layers: paint worlds wider than the stage in Draw, with a searchable palette and a hotbar on the number keys.
 - Bring in a build from a schematic or structure file.
+- Break and place blocks as animated effects: turn on Animated for the Break or Place tool in Draw. A broken block can leave a drop for a character to collect.
 - A redesigned VFX panel: each effect opens as a card with its most useful controls first and the rest under More settings.
 - New value fields in the VFX panel: drag to scrub, click to type a value, and hold Shift or Alt for fine steps.
 - Angle dials, visual style pickers and a Shuffle button for effects that have a random pattern.

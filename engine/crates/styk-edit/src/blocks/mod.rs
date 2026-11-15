@@ -15,6 +15,7 @@
 //! worlds' records sharing every chunk it did not change, as one entry that holds the records before and after (`worlds.rs`).
 
 mod commands;
+mod effects;
 mod gesture;
 mod landing;
 mod layer;

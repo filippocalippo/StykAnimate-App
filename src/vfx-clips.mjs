@@ -1,11 +1,18 @@
 import {messageError} from './localized-error.mjs';
 import {createVfx,validateVfxStack,validateVfxValue,vfxDescriptor,vfxOwnerKey} from './vfx.mjs';
 import {validateKeyEasing} from './keyframe-easing.mjs';
+import {isBlockEffectType} from './vfx-registry.mjs';
 
 const VFX_CLIP_LIMIT=4096;
 const empty=Object.freeze([]),validated=new WeakSet();
 export const vfxClips=report=>report?._styk?.vfxClips?.clips??empty;
-export const sameVfxTarget=(a,b)=>a.kind===b.kind&&a.uid===b.uid&&a.handleId===b.handleId&&a.figureTypeId===b.figureTypeId;
+export const sameVfxTarget=(a,b)=>a.kind===b.kind&&a.uid===b.uid&&a.handleId===b.handleId&&a.figureTypeId===b.figureTypeId&&a.id===b.id;
+/** The layer a clip's target lies under: the scene's, a block layer's own (`{kind: 'layer', id}`), or its figure's. */
+export const vfxTargetLayer=(editor,target)=>target.kind==='scene'?'scene':target.kind==='layer'?target.id:editor.layerForUid(target.uid);
+const isUserLayerId=id=>typeof id==='string'&&/^layer-[1-9]\d*$/.test(id);
+/** What the limit of simultaneous effects counts a clip under: its target, and for a block layer's clip the cell it starts at,
+ * since each clip of a block layer draws its own cells (the engine's `limit_key`). */
+const limitKey=c=>c.target.kind==='layer'?`layer/${c.target.id}/${c.effects[0]?.params?.x??0},${c.effects[0]?.params?.y??0}`:`${c.target.kind}/${c.target.uid??''}/${vfxOwnerKey(c.target)}`;
 export const clipContains=(clip,tick)=>clip.duration===null||tick>=clip.start&&tick<clip.start+clip.duration;
 export const clipTime=(clip,tick)=>Math.max(0,tick-clip.start+clip.offset);
 export function createVfxClip(target,type,id,effectId,{start=0,duration=null,includeAttached=false}={}){
@@ -19,7 +26,7 @@ export function validateVfxClips(state,{immutable=false}={}){
   if(!c||typeof c.id!=='string'||!/^[\w-]{1,80}$/.test(c.id)||ids.has(c.id))throw messageError(new Error(''), "errors.vfxClips.invalidEffectClipIdentity", {});ids.add(c.id);
   if(!immutable||!validated.has(c)){
    const t=c.target;
-   if(!t||!['figure','segment','scene'].includes(t.kind)||t.kind!=='scene'&&(!Number.isInteger(t.uid)||t.uid<0)||t.kind==='segment'&&(!Number.isInteger(t.handleId)||t.handleId<1||t.handleId>65535||t.figureTypeId!==undefined&&(!Number.isSafeInteger(t.figureTypeId)||t.figureTypeId<1)))throw messageError(new Error(''), "errors.vfxClips.invalidEffectClipTarget", {});
+   if(!t||!['figure','segment','scene','layer'].includes(t.kind)||t.kind==='layer'&&(!isUserLayerId(t.id)||!Array.isArray(c.effects)||c.effects.some(e=>!isBlockEffectType(e?.type)))||t.kind!=='layer'&&Array.isArray(c.effects)&&c.effects.some(e=>isBlockEffectType(e?.type))||!['scene','layer'].includes(t.kind)&&(!Number.isInteger(t.uid)||t.uid<0)||t.kind==='segment'&&(!Number.isInteger(t.handleId)||t.handleId<1||t.handleId>65535||t.figureTypeId!==undefined&&(!Number.isSafeInteger(t.figureTypeId)||t.figureTypeId<1)))throw messageError(new Error(''), "errors.vfxClips.invalidEffectClipTarget", {});
    if(typeof c.name!=='string'||c.name.length>120||typeof c.enabled!=='boolean'||typeof c.includeAttached!=='boolean'||![c.start,c.offset,c.fadeIn,c.fadeOut].every(n=>Number.isInteger(n)&&n>=0&&n<=10000000)||c.duration!==null&&(!Number.isInteger(c.duration)||c.duration<1||c.start+c.duration>10000000)||c.duration===null&&(c.start!==0||c.offset!==0)||!Number.isFinite(c.strength)||c.strength<0||c.strength>1)throw messageError(new Error(''), "errors.vfxClips.invalidEffectClipTiming", {});
    validateVfxStack(c.effects);
    if(!c.keys||typeof c.keys!=='object'||Array.isArray(c.keys)||Object.keys(c.keys).length>512)throw messageError(new Error(''), "errors.vfxClips.invalidEffectKeys", {});
@@ -31,7 +38,7 @@ export function validateVfxClips(state,{immutable=false}={}){
   }
   for(const keys of Object.values(c.keys))count+=keys.length;
   if(count>1000000)throw messageError(new Error(''), "errors.vfxClips.tooManyEffectKeys", {});
-  const target=`${c.target.kind}/${c.target.uid??''}/${vfxOwnerKey(c.target)}`,list=events.get(target)??[];
+  const target=limitKey(c),list=events.get(target)??[];
   if(c.enabled){list.push([c.start,c.effects.length]);if(c.duration!==null)list.push([c.start+c.duration,-c.effects.length]);}events.set(target,list);
  }
  for(const list of events.values()){let active=0;list.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);for(const [,change] of list){active+=change;if(active>64)throw messageError(new Error(''), "errors.vfxClips.aTargetSupportsUpTo64SimultaneousEffects", {});}}
