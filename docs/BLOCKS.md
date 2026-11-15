@@ -212,8 +212,8 @@ the game-art service and the build worker load lazily through `block-readers.mjs
 - **The layer's own settings**, in Properties with Break, Select, Pick or Pan: **Block layer** (Cell, Darken, Tint; its
   title action clears the shade), the layer's **Parallax** (the layer's own control), and **Pictures**: how many blocks the
   project holds and where their pictures came from ("18 blocks · 1.21.5", "made by the app", "3 without a picture"), with
-  **Use current pack**, which gives every block of the project the connected game art's picture for its id (and its
-  variant) as one history step (`replaceBlockPictures`). A scrub of a field lands as one `setBlockLayer` when it ends.
+  **Use current pack**, which gives every block of the project the connected game art's look for its id (and its
+  variant): its picture, frames, frame time and order, tint and mean colour, as one history step (`replaceBlockPictures`). A scrub of a field lands as one `setBlockLayer` when it ends.
 - **Time.** With Auto key on, an edit away from a key makes a key at the playhead; off, it edits the world on show for its
   whole hold, with the drawing layer's wording under the inspector ("Blocks · frames 1–20 · editing hold"). Blank keys,
   copies and holds are the timeline's own commands.

@@ -189,8 +189,11 @@ A carrier is drawn as its world's chunks ([Drawn](#drawn)); what is under a poin
   given) with its first key showing an empty world.
 - `setBlockLayer(id, {cell, origin, darken, tint})`: a `layers` entry; no world changes (a cell is an index into the grid).
 - `addBlockDefinitions([block, …])` answers each block's cell value; a block the palette has keeps its place and picture.
-  `replaceBlockPictures([{id, data_url, frames, frametime, order, mean, source}, …])` changes pack by id. Both are a `block-palette`
-  entry holding the palette before and after (weighed by the blocks that differ).
+  `replaceBlockPictures([{id, data_url, frames, frametime, order, tint, mean, source}, …])` changes pack by id: what a pack decides
+  about a block (its picture, frames, frame time and order, tint and mean colour, and where the picture came from) is replaced whole,
+  so a field a record leaves out goes (a still picture loses the old order, an untinted one the old tint; `frames` and `frametime` are 1
+  when not given), and the id, the name and fields this build does not know stay. Both are a `block-palette` entry holding the
+  palette before and after (weighed by the blocks that differ).
 - Keys are the timeline's own commands. On a block layer `sheetInsertKey` makes a blank key (an empty world) or a copy, and
   `sheetDuplicateFrameAfter` the next frame as a copy (`Editor::content_key`, `next_content`, shared with drawing layers); a copy
   inside `sheetMoveFrames`, the timeline's paste (whose clipboard carries the worlds of its carriers) and the drawing key all fork the
