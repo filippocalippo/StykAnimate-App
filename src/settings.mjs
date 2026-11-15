@@ -108,7 +108,17 @@ export const DEFAULT_EDITOR_SETTINGS = Object.freeze({
   // Blocks in Draw (src/blocks/block-tools.mjs): the hotbar's nine slots and the blocks used last, by block id.
   blocksHotbar: Object.freeze([]),
   blocksRecent: Object.freeze([]),
+  // Break and Place's Animated option in Draw (src/blocks/block-effects.mjs): per tool, on or off and its length in frames.
+  blocksAnimated: Object.freeze({break: Object.freeze({on: false, length: 12}), place: Object.freeze({on: false, length: 3})}),
 });
+/** `blocksAnimated`: per tool (break, place), whether Animated is on and its length, 1 to 600 frames. */
+export function normalizeBlocksAnimated(value) {
+  const read = tool => {
+    const given = value?.[tool], fallback = DEFAULT_EDITOR_SETTINGS.blocksAnimated[tool];
+    return Object.freeze({on: typeof given?.on === 'boolean' ? given.on : fallback.on, length: Number.isInteger(given?.length) && given.length >= 1 && given.length <= 600 ? given.length : fallback.length});
+  };
+  return Object.freeze({break: read('break'), place: read('place')});
+}
 /** Block ids (a palette id: 1 to 200 characters), at most `max` of them; the hotbar keeps empty slots as null, in place. */
 export function normalizeBlockIds(value, max, {slots = false} = {}) {
   if (!Array.isArray(value)) return Object.freeze([]);
@@ -214,6 +224,7 @@ export function normalizeEditorSettings(value = {}) {
   result.blocksPosingHints = normalizePosingHints(value?.blocksPosingHints);
   result.blocksHotbar = normalizeBlockIds(value?.blocksHotbar, 9, {slots: true});
   result.blocksRecent = normalizeBlockIds(value?.blocksRecent, 24);
+  result.blocksAnimated = normalizeBlocksAnimated(value?.blocksAnimated);
   return result;
 }
 const escape = (value) =>

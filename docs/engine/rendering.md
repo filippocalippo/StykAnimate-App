@@ -30,7 +30,10 @@ of its picture over any parallelogram (`u` and `v` are free vectors). Its `c` st
 picture table, residency, the soft copies and the CPU's atlas key are the picture's as for any image; its `paint`
 names a row `[u0, v0, u1, v1]`, the rectangle in the picture's texels (`face_rect` gives its atlas rectangle), shared
 within a list, a reversed pair mirroring it. Two faces that meet are written so the corners they share are the same
-`f32` points in both records (`(o + s·u) + t·v`, the order both renderers place a corner in).
+`f32` points in both records (`(o + s·u) + t·v`, the order both renderers place a corner in). A face's colour multiplies its
+picture channel by channel, as a chunk of blocks' colour does: a box part's faces are white, and a piece of a broken block
+([BLOCKS.md](../BLOCKS.md#breaking-placing-and-drops)) takes its layer's shade and its block's tint (`styk-raster/tests/gpu_parity.rs`
+holds both renderers to the same pixels).
 Generated effects are `K_PARTICLE` records
 (one per particle, in the shape bits of its kind, in its draw's local units) and
 `K_BEAM` records; each points at its draw's rows in `paints` (its transform to the

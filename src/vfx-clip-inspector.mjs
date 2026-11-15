@@ -2,7 +2,7 @@ import {effectMessages,effectNameMessage,easingMessageKeys} from './vfx-localiza
 
 import {t as interfaceText} from './localization.mjs';
 import {messageAttributes, messageHTML, localizedAttribute, appendLocalized} from './localization-bindings.mjs';
-import {clipTime} from './vfx-clips.mjs';
+import {clipTime,vfxTargetLayer} from './vfx-clips.mjs';
 import {VFX_REGISTRY,VFX_LIMIT,vfxDescriptor,createVfx} from './vfx.mjs';
 import {icon} from './icons.mjs';
 import {vfxIcon,vfxTile} from './vfx-icons.mjs';
@@ -23,7 +23,7 @@ const clipTile=c=>{const d=c.effects.length===1&&VFX_REGISTRY[c.effects[0].type]
 const iconButton=(name,label,glyph,{disabled=false,on=false,className='',menu=false}={}, _messages = {})=>`<button type="button" class="ui-icon-button${className?` ${className}`:''}" data-size="xs" data-clip-action="${name}" aria-label="${esc(label)}"${on?' data-on="true"':''}${menu?' aria-haspopup="menu"':''} ${disabled?'disabled':''} ${_messages.label ? messageAttributes(_messages.label.key, _messages.label.params, 'aria-label') : ''}>${icon(glyph)}</button>`;
 /** A quiet word button of the open effect's foot (Combine, Shuffle, Reset, Save as preset). */
 const footButton=(action,glyph,labelKey,{disabled=false,tipKey,word=true,effectId}={})=>`<button type="button" class="${word?'ui-button':'ui-icon-button'} vfx-foot-action" data-size="sm"${word?' data-variant="ghost"':''} data-clip-action="${action}"${effectId?` data-effect-id="${esc(effectId)}"`:''} aria-label="${esc(interfaceText(tipKey??labelKey))}" ${messageAttributes(tipKey??labelKey,{},'aria-label')} data-tooltip="${esc(interfaceText(tipKey??labelKey))}" ${messageAttributes(tipKey??labelKey,{},'data-tooltip')}${disabled?' disabled':''}>${glyph}${word?`<span class="ui-label" ${messageAttributes(labelKey)}>${esc(interfaceText(labelKey))}</span>`:''}</button>`;
-const lockedClip=(e,c)=>e.getLayer(c.target.kind==='scene'?'scene':e.layerForUid(c.target.uid))?.locked;
+const lockedClip=(e,c)=>e.getLayer(vfxTargetLayer(e,c.target))?.locked;
 // Generated clips stay listed while their particles are still visible. A clip switched off with its eye stays
 // listed where it would play, so switching it off never hides the switch that brings it back.
 export function filterVfxClips(editor,clips,{view='playhead',tick=0,selected=null,query=''}={}){
@@ -61,6 +61,8 @@ function timingHTML(host,c,locked){
 
 /** The open effect's last line: the usual next step on the left (Combine, or Add to group), its own actions on the right. */
 function footHTML(host,c,locked,effects){
+ // A block layer's Break or Place has no next step and nothing to save or reset: it takes no other effect, and its cells are its tool's.
+ if(c.target.kind==='layer')return '';
  const single=effects.length===1,full=locked||c.effects.length>=VFX_LIMIT;
  const next=single
   ?`<button type="button" class="ui-button vfx-group-add" data-size="sm" data-variant="ghost" data-clip-action="group-add" aria-label="${esc(interfaceText('vfxClipInspector.combineWithAnotherEffect'))}" ${messageAttributes('vfxClipInspector.combineWithAnotherEffect',{},'aria-label')} data-tooltip="${esc(interfaceText('vfxClipInspector.layerAnotherEffectWithThisOneAsA'))}" ${messageAttributes('vfxClipInspector.layerAnotherEffectWithThisOneAsA',{},'data-tooltip')}${full?' disabled':''}>${icon('combine')}<span class="ui-label" ${messageAttributes('vfxPanel.combine')}>${esc(interfaceText('vfxPanel.combine'))}</span></button>`
@@ -208,6 +210,7 @@ export function clipChange(host,event){
  const input=event.target,e=host.editor,id=input.closest('[data-clip-id]')?.dataset.clipId??host.renderedVfxClip?.id;
  if(input.hasAttribute('data-clip-view')){host.clipView=input.value;host.sync();return true;}
  if(input.hasAttribute('data-clip-search')){host.clipQuery=input.value;host.sync();return true;}
+ if(input.hasAttribute('data-clip-collector')){host.commit();host.beforeEdit();e.setVfxClipParameters(id,input.dataset.effectId,{collector:Number(input.value)});host.sync();host.onChange();return true;}
  if(input.dataset.clipEasing){const c=e.getVfxClips().find(c=>c.id===id),property=input.dataset.clipEasing,selected=currentKey(c,c.keys[property],e.tick);e.setVfxClipEasing(id,property,selected.tick,vfxDescriptor(property).discrete?'constant':input.value);host.sync();return true;}
  const key=input.dataset.clipField;if(!key)return false;host.commit();host.beforeEdit();
  if(key==='mode')e.setVfxClip(id,input.value==='always'?{duration:null,start:0,offset:0,fadeIn:0,fadeOut:0}:{start:Math.floor(e.tick),duration:Math.max(1,Math.min(24,e.totalTicks-Math.floor(e.tick))),offset:0});

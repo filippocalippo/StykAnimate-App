@@ -191,9 +191,23 @@ struct Ctx<'a> {
     /// This is the frame being edited, which draws a gesture's draft in place of its stored world (`Overrides::block_worlds`); an
     /// onion skin draws stored worlds.
     drafts: bool,
+    /// How far the frame moves objects, by slot (drags, parallax): where a block layer's drop flies to a figure is where it is drawn.
+    translations: &'a [(u32, [f64; 2])],
 }
 
 impl<'a> Ctx<'a> {
+    /// How far the frame moves the object in `slot` (a drag, its layer's parallax).
+    fn offset_of(&self, slot: u32) -> [f64; 2] {
+        self.translations.iter().find(|(at, _)| *at == slot).map_or([0.0, 0.0], |(_, d)| *d)
+    }
+
+    /// Where the figure with unique id `uid` has its origin as the frame draws it, or `None` when it is not in the frame.
+    fn origin_of(&self, uid: u32) -> Option<[f64; 2]> {
+        let object = self.scene.objects.iter().find(|o| o.uid == uid && o.resolved)?;
+        let d = self.offset_of(object.slot);
+        Some([object.root[0] + d[0], object.root[1] + d[1]])
+    }
+
     /// A colour of the item's figure as its object draws it (`objectColor`): its override
     /// or its colour transition.
     fn object_color(&self, c: [u8; 3], it: &Item) -> [u8; 3] {
@@ -334,7 +348,7 @@ impl<'a> Ctx<'a> {
                 }
                 // A block layer's carrier draws the world it names in place of its transparent pixel.
                 if fig.block_world.is_some()
-                    && blocks::carrier(self.blocks, out, &self.scene.figures[it.figure as usize], it, self.tint, self.drafts)
+                    && blocks::carrier(self.blocks, out, &self.scene.figures[it.figure as usize], it, self.tint, self.drafts, &|uid| self.origin_of(uid), self.offset_of(it.slot))
                 {
                     return;
                 }
@@ -1248,7 +1262,7 @@ fn runs_of_spans(scene: &Scene, span: (usize, usize)) -> Option<Vec<(usize, usiz
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn encode_scene_span(assets: &Assets, live: Option<LiveView<'_>>, blocks: &blocks::Source<'_>, scene: &Scene, hidden: &[bool], translations: &[(u32, [f64; 2])], tint: Option<[u8; 3]>, bypass: bool, current_drawing: bool, memory: Option<&mut EncodeMemory>, span: (usize, usize), text: bool) -> Encoded {
-    let ctx = Ctx { scene, assets, live, tint, blocks, drafts: current_drawing };
+    let ctx = Ctx { scene, assets, live, tint, blocks, drafts: current_drawing, translations };
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut of_slot: std::collections::HashMap<u32, (usize, usize)> = std::collections::HashMap::new();
     // A scene that says where its objects lie is not read item by item to find them (a dense frame's items are tens of megabytes).
@@ -1946,7 +1960,7 @@ pub fn encode_composed_span(doc: &Document, assets: &Assets, scene: &Scene, over
 #[allow(clippy::too_many_arguments)]
 fn assemble_composed(doc: &Document, assets: &Assets, scene: &Scene, overrides: &Overrides<'_>, ghosts: &[Ghost<'_>], order: Option<&[Layer]>, mut memory: Option<&mut EncodeMemory>, span: (usize, usize), text: bool) -> Assembled {
     let bypass = overrides.bypass_effects;
-    let blocks = blocks::Source::new(doc, assets, overrides.block_worlds, overrides.tick);
+    let blocks = blocks::Source::new(doc, assets, overrides.block_worlds, overrides.tick, !bypass);
     let current = encode_scene_span(assets, overrides.live, &blocks, scene, overrides.hidden, overrides.translations, None, bypass, true, memory.as_deref_mut(), span, text);
     let camera_stack = if bypass { None } else { scene.vfx.as_ref().map(|v| &v.scene).filter(|s| !s.is_empty()) };
     let ghost_scenes = encode_ghosts(assets, overrides.live, &blocks, ghosts, bypass, memory);

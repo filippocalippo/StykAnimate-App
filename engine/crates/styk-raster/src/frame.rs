@@ -573,7 +573,14 @@ impl<'a> Frame<'a> {
                     texture.nearest([q[0] * page - origin[0], q[1] * page - origin[1]])
                 }
             };
-            let src = if tint { scale([base[0] * tex[3], base[1] * tex[3], base[2] * tex[3], tex[3]], base[3]) } else { scale(tex, base[3]) };
+            // A face's colour multiplies its picture (styk-draw `F_FACE`); a box part's faces are white.
+            let src = if tint {
+                scale([base[0] * tex[3], base[1] * tex[3], base[2] * tex[3], tex[3]], base[3])
+            } else if face {
+                scale([tex[0] * base[0], tex[1] * base[1], tex[2] * base[2], tex[3]], base[3])
+            } else {
+                scale(tex, base[3])
+            };
             target.blend(y as usize * width + x as usize, mask, src, false);
         });
     }
