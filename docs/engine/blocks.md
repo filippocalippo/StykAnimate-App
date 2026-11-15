@@ -418,6 +418,20 @@ world it names:
   and nothing else (no fragment, and `BlockStore::prepare` uploads only the chunks a frame draws), and the CPU's coverage
   loop clips it at once.
 
+### Measured
+
+- **The engine benchmark `blocks`.** `npm run perf -- engine --workload blocks-world --benchmark blocks` (the engine alone in Node on
+  one thread, five rounds after a warm-up; 2026-11-15, the machine's reference work 2.34 ms a round): a frame at a key of the ground
+  layer 0.61 ms (±0.005; its list holds 6 chunk records, the chunks on the artboard), a frame inside the hold 0.59 ms, `blockAt`
+  0.067 ms, `blockChanges` at the key 0.32 ms (58 cells changed, the chunks the keys share skipped unread); 1.4 MB of engine memory
+  at the peak of a round.
+- **The processor's path, release build.** `cargo test --release -p styk-raster --test blocks -- timing --nocapture` (a frame of
+  1,920 by 1,080 pixels all covered; 2026-11-15, two runs, the machine 13 to 28% busy): 1,008 visible cells (45 pixels a cell)
+  55 to 59 ms whole and 17 to 18 ms in bands on four threads, 20,034 cells 83 to 91 and 27 ms, 200,256 cells 85 to 94 and 26 to
+  28 ms, the frame alone 2.4 to 3.3 and 1.9 to 2.8 ms, one picture over the frame 64 to 74 and 20 to 24 ms; the graphics card
+  0.25 to 0.46 ms for each. A frame of blocks costs the processor 0.8 to 1.5 times one picture over the same pixels
+  ([rendering.md](rendering.md#blocks) has the table and why).
+
 ### What the session draws instead (`Overrides::block_worlds`)
 
 A gesture that changes cells (the paint gesture, a move: [Editing](#editing)) keeps its draft in the session and has the stage
