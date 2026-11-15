@@ -769,6 +769,34 @@ pub(crate) fn bake_object(record: &mut Obj, solved: &Solved) {
     }
 }
 
+/// A pinned limb of a box figure let go of where it is drawn: each part of `chain` (segment indices of `figure`) that its solve
+/// slid along itself (`slides`, the solution's by segment index) takes the slide into its offset in the pose `record`, so switching
+/// the controller off, releasing its pin or changing its chain moves nothing (docs/engine/boxes.md, "Inverse kinematics"). While a
+/// limb is pinned its slide is the solver's and the stored offset is the person's own. Nothing is written for a chain no part of
+/// which slid.
+pub(crate) fn bake_slides(record: &mut Obj, figure: &styk_eval::doc::Figure, slides: Option<&[[f64; 2]]>, chain: &[usize]) {
+    use styk_eval::boxes::{self, MAX_OFFSET};
+    let Some(slides) = slides else { return };
+    let moved: Vec<(u32, [f64; 2])> = chain
+        .iter()
+        .filter_map(|&i| Some((figure.segments.get(i).filter(|segment| segment.box_part.is_some())?.id, *slides.get(i)?)))
+        .filter(|(_, slide)| *slide != [0.0; 2])
+        .collect();
+    if moved.is_empty() {
+        return;
+    }
+    let stored = record.get("_stykBox").filter(|pose| !pose.is_null()).cloned();
+    let held = stored.as_ref().and_then(|pose| boxes::parse_pose(pose).ok()).unwrap_or_default();
+    let mut shown = held.clone();
+    for (id, slide) in moved {
+        let part = shown.parts.entry(id).or_default();
+        part.offset = ik::boxes::slid(part.offset, slide).map(|axis| axis.clamp(-MAX_OFFSET, MAX_OFFSET));
+    }
+    let mut pose = stored.as_ref().and_then(Value::as_obj).cloned().unwrap_or_default();
+    boxes::write_tweened(&mut pose, &shown, &held);
+    record.set("_stykBox", Value::object(pose));
+}
+
 /// The figures' typed views by slot, as geometry resolves them.
 pub(crate) fn figure_of<'a>(prepared: &'a Prepared, frame: &'a Frame, slot: usize) -> Option<&'a std::sync::Arc<styk_eval::doc::Figure>> {
     let object = frame.objects.get(slot)?;

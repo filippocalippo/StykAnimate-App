@@ -16388,19 +16388,19 @@
   },
   "errors.inspectorBindings.canvasDimensionsMustBeWholePixelsBetween1": {
     "locations": [
-      "src/inspector-bindings.mjs:178"
+      "src/inspector-bindings.mjs:183"
     ],
     "context": "throw messageError(new Error(''), \"errors.inspectorBindings.canvasDimensionsMustBeWholePixelsBetween1\", {});"
   },
   "errors.inspectorBindings.enterAFiniteNumber": {
     "locations": [
-      "src/inspector-bindings.mjs:140"
+      "src/inspector-bindings.mjs:145"
     ],
     "context": "if (!Number.isFinite(value)) throw messageError(new Error(''), \"errors.inspectorBindings.enterAFiniteNumber\", {});"
   },
   "errors.inspectorBindings.selectionSizeMustBeGreaterThanZero": {
     "locations": [
-      "src/inspector-bindings.mjs:150"
+      "src/inspector-bindings.mjs:155"
     ],
     "context": "throw messageError(new Error(''), \"errors.inspectorBindings.selectionSizeMustBeGreaterThanZero\", {});"
   },
@@ -23164,121 +23164,133 @@
   },
   "ikView.allowStretch": {
     "locations": [
-      "src/ik-view.mjs:22"
+      "src/ik-view.mjs:25"
     ],
     "context": "...(ik.canStretch === false ? [] : [{kind: 'field-switch', id: 'node-ik-stretch', label: interfaceText(\"ikView.stretch\"), labelKey: \"ikView.stretch\", checked: i"
   },
   "ikView.bend": {
     "locations": [
-      "src/ik-view.mjs:27"
+      "src/ik-view.mjs:34"
     ],
     "context": "options: [messageTuple([-1, interfaceText(\"ikView.left\")], {1: {key: \"ikView.left\", params: {}}}), messageTuple([0, interfaceText(\"ikView.both\")], {1: {key: \"ik"
   },
   "ikView.both": {
     "locations": [
-      "src/ik-view.mjs:27"
+      "src/ik-view.mjs:34"
     ],
     "context": "options: [messageTuple([-1, interfaceText(\"ikView.left\")], {1: {key: \"ikView.left\", params: {}}}), messageTuple([0, interfaceText(\"ikView.both\")], {1: {key: \"ik"
   },
   "ikView.chain": {
     "locations": [
-      "src/ik-view.mjs:24"
+      "src/ik-view.mjs:31"
     ],
     "context": "{kind: 'stepper', id: 'node-ik-chain', label: interfaceText(\"ikView.chain\"), labelKey: \"ikView.chain\", description: interfaceText(\"ikView.ikChainLength\"), descr"
   },
   "ikView.direction": {
     "locations": [
-      "src/ik-view.mjs:26"
+      "src/ik-view.mjs:33"
     ],
     "context": "...(ik.canBend === false ? [] : [{kind: 'segmented', mode: 'radio', name: 'node-ik-bend', label: interfaceText(\"ikView.direction\"), labelKey: \"ikView.direction\""
   },
   "ikView.dragTheJointToMoveItsWholeChain": {
     "locations": [
-      "src/ik-view.mjs:17"
+      "src/ik-view.mjs:20"
     ],
     "context": "{kind: 'field-switch', id: 'node-is-ik', label: interfaceText(\"ikView.useIk\"), labelKey: \"ikView.useIk\", tip: interfaceText(\"ikView.dragTheJointToMoveItsWholeCh"
   },
+  "ikView.howFarThePartSlidesOutToReach": {
+    "locations": [
+      "src/ik-view.mjs:28"
+    ],
+    "context": "{kind: 'number', id: 'node-ik-reach', label: interfaceText(\"ikView.reach\"), labelKey: \"ikView.reach\", description: interfaceText(\"ikView.howFarThePartSlidesOutT"
+  },
   "ikView.ik": {
     "locations": [
-      "src/ik-view.mjs:15"
+      "src/ik-view.mjs:18"
     ],
     "context": "return {id: 'ik', title: interfaceText(\"ikView.ik\"), titleKey: \"ikView.ik\", rows: ["
   },
   "ikView.ikBendDirection": {
     "locations": [
-      "src/ik-view.mjs:26"
+      "src/ik-view.mjs:33"
     ],
     "context": "...(ik.canBend === false ? [] : [{kind: 'segmented', mode: 'radio', name: 'node-ik-bend', label: interfaceText(\"ikView.direction\"), labelKey: \"ikView.direction\""
   },
   "ikView.ikChainLength": {
     "locations": [
-      "src/ik-view.mjs:24"
+      "src/ik-view.mjs:31"
     ],
     "context": "{kind: 'stepper', id: 'node-ik-chain', label: interfaceText(\"ikView.chain\"), labelKey: \"ikView.chain\", description: interfaceText(\"ikView.ikChainLength\"), descr"
   },
   "ikView.ikOptions": {
     "locations": [
-      "src/ik-view.mjs:19"
+      "src/ik-view.mjs:22"
     ],
     "context": "{kind: 'group', id: 'node-ik-options', label: interfaceText(\"ikView.ikOptions\"), labelKey: \"ikView.ikOptions\", hidden: !ik.enabled, rows: ik.enabled ? ["
   },
   "ikView.ikTargetRotation": {
     "locations": [
-      "src/ik-view.mjs:29"
+      "src/ik-view.mjs:36"
     ],
     "context": "{kind: 'number', id: 'node-ik-rotation', label: interfaceText(\"ikView.rotation\"), labelKey: \"ikView.rotation\", description: interfaceText(\"ikView.ikTargetRotati"
   },
   "ikView.keepTheJointWhereItIsWhenThe": {
     "locations": [
-      "src/ik-view.mjs:21"
+      "src/ik-view.mjs:24"
     ],
     "context": "{kind: 'field-switch', id: 'node-ik-pinned', label: interfaceText(\"ikView.pinned\"), labelKey: \"ikView.pinned\", checked: ik.pinned, tip: interfaceText(\"ikView.ke"
   },
   "ikView.left": {
     "locations": [
-      "src/ik-view.mjs:27"
+      "src/ik-view.mjs:34"
     ],
     "context": "options: [messageTuple([-1, interfaceText(\"ikView.left\")], {1: {key: \"ikView.left\", params: {}}}), messageTuple([0, interfaceText(\"ikView.both\")], {1: {key: \"ik"
   },
   "ikView.longerChain": {
     "locations": [
-      "src/ik-view.mjs:25"
+      "src/ik-view.mjs:32"
     ],
     "context": "down: {label: interfaceText(\"ikView.shorterChain\"), labelKey: \"ikView.shorterChain\"}, up: {label: interfaceText(\"ikView.longerChain\"), labelKey: \"ikView.longerC"
   },
   "ikView.pinned": {
     "locations": [
-      "src/ik-view.mjs:21"
+      "src/ik-view.mjs:24"
     ],
     "context": "{kind: 'field-switch', id: 'node-ik-pinned', label: interfaceText(\"ikView.pinned\"), labelKey: \"ikView.pinned\", checked: ik.pinned, tip: interfaceText(\"ikView.ke"
   },
+  "ikView.reach": {
+    "locations": [
+      "src/ik-view.mjs:28"
+    ],
+    "context": "{kind: 'number', id: 'node-ik-reach', label: interfaceText(\"ikView.reach\"), labelKey: \"ikView.reach\", description: interfaceText(\"ikView.howFarThePartSlidesOutT"
+  },
   "ikView.right": {
     "locations": [
-      "src/ik-view.mjs:27"
+      "src/ik-view.mjs:34"
     ],
     "context": "options: [messageTuple([-1, interfaceText(\"ikView.left\")], {1: {key: \"ikView.left\", params: {}}}), messageTuple([0, interfaceText(\"ikView.both\")], {1: {key: \"ik"
   },
   "ikView.rotation": {
     "locations": [
-      "src/ik-view.mjs:29"
+      "src/ik-view.mjs:36"
     ],
     "context": "{kind: 'number', id: 'node-ik-rotation', label: interfaceText(\"ikView.rotation\"), labelKey: \"ikView.rotation\", description: interfaceText(\"ikView.ikTargetRotati"
   },
   "ikView.shorterChain": {
     "locations": [
-      "src/ik-view.mjs:25"
+      "src/ik-view.mjs:32"
     ],
     "context": "down: {label: interfaceText(\"ikView.shorterChain\"), labelKey: \"ikView.shorterChain\"}, up: {label: interfaceText(\"ikView.longerChain\"), labelKey: \"ikView.longerC"
   },
   "ikView.stretch": {
     "locations": [
-      "src/ik-view.mjs:22"
+      "src/ik-view.mjs:25"
     ],
     "context": "...(ik.canStretch === false ? [] : [{kind: 'field-switch', id: 'node-ik-stretch', label: interfaceText(\"ikView.stretch\"), labelKey: \"ikView.stretch\", checked: i"
   },
   "ikView.useIk": {
     "locations": [
-      "src/ik-view.mjs:17"
+      "src/ik-view.mjs:20"
     ],
     "context": "{kind: 'field-switch', id: 'node-is-ik', label: interfaceText(\"ikView.useIk\"), labelKey: \"ikView.useIk\", tip: interfaceText(\"ikView.dragTheJointToMoveItsWholeCh"
   },

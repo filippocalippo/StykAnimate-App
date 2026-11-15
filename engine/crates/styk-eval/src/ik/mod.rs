@@ -131,6 +131,10 @@ pub struct Controller {
     pub joined_spatial_followers: Option<BTreeMap<u32, Quaternions>>,
     pub spatial_target: Option<SpatialTarget>,
     pub bend_reference: Option<BendReference>,
+    /// `reach`: how far the first part of a chain of box parts may slide out of what it hangs from to put the chain's end on its
+    /// pin, a share of that part's length from 0 to [`boxes::MAX_REACH`] ([`boxes::DEFAULT_REACH`] when the controller stores none
+    /// or another value). Not read for a chain without box parts.
+    pub reach: f64,
 }
 
 impl Controller {

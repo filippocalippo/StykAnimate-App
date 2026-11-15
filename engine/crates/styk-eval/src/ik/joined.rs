@@ -412,7 +412,7 @@ impl<'a> Assembly<'a> {
             .map(|&slot| {
                 let object: &Object = &self.frame.objects[slot];
                 let angles = graph.figures[&slot].segments.iter().enumerate().map(|(i, s)| object.angles.get(i).copied().unwrap_or(s.angle)).collect();
-                Scattered { slot, solution: Solution { angles, lengths: None, results: Vec::new() }, followers: BTreeMap::new() }
+                Scattered { slot, solution: Solution { angles, lengths: None, slides: None, results: Vec::new() }, followers: BTreeMap::new() }
             })
             .collect();
         let at: HashMap<usize, usize> = self.slots.iter().enumerate().map(|(k, &slot)| (slot, k)).collect();
@@ -424,6 +424,10 @@ impl<'a> Assembly<'a> {
             {
                 let own = result.lengths.get_or_insert_with(|| vec![f64::NAN; graph.figures[&entry.slot].segments.len()]);
                 own[entry.index] = lengths[i] / entry.scale;
+            }
+            // A slide is in texels of its own figure's frame: it goes back as it is.
+            if let Some(&slide) = solution.slides.as_ref().and_then(|slides| slides.get(i)).filter(|slide| **slide != [0.0; 2]) {
+                result.slides.get_or_insert_with(|| vec![[0.0; 2]; graph.figures[&entry.slot].segments.len()])[entry.index] = slide;
             }
         }
         let skeleton = self.skeleton();

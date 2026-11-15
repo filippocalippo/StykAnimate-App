@@ -254,7 +254,8 @@ stamps with the paths: on a quarter of a backing pixel they differ no more than 
 Joint Properties keeps Static in Transform and gives IK its own section. Enabling
 IK reveals pinning, stretch, chain, rotation and bend direction controls nested
 beneath its toggle; for a part of a block character, which keeps its length, stretch
-is left out, and so is the bend direction while the chain is that one part. Appearance offers Secondary
+is left out, and so is the bend direction while the chain is that one part; Reach
+takes Stretch's place (how far the part may slide out of its hip to reach its pin). Appearance offers Secondary
 color only for circle primitives (white, filled or clear), including selections
 containing only circles; its color and opacity appear when enabled. Switching to
 a non-circle hides those controls without discarding existing native color data.

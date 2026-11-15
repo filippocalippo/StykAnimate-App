@@ -167,6 +167,7 @@ mod tests {
             joined_spatial_followers: None,
             spatial_target: None,
             bend_reference: None,
+            reach: crate::ik::boxes::DEFAULT_REACH,
         }
     }
 

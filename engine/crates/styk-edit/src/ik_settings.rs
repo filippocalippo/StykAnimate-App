@@ -2,8 +2,8 @@
 //! `setNodeIK` and `rotateIKTarget`).
 //!
 //! Switching a controller on (pinned where the limb is drawn) or off (the limb kept as
-//! drawn), pinning and releasing it, stretching, its chain length and bend side, a 3D limb's
-//! swivel, and turning a target. On joined figures the controllers act across the assembly
+//! drawn), pinning and releasing it, stretching, its chain length and bend side, the Reach of a
+//! chain of box parts, a 3D limb's swivel, and turning a target. On joined figures the controllers act across the assembly
 //! (`bakeGraph`, `captureFor` on the graph): the same settings run on its temporary skeleton,
 //! baking and capturing every figure of the assembly.
 
@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use styk_doc::{Obj, Value};
 use styk_eval::doc::Figure;
+use styk_eval::ik::boxes::MAX_REACH;
 use styk_eval::ik::{BendReference, Skeleton};
 
 use crate::spatial_ik::{joined_quaternion_table, quaternion_table, spatial_target_value, Capture, CaptureSpec};
@@ -18,7 +19,7 @@ use crate::{EditError, Editor};
 
 /// `MAX_IK_CHAIN`.
 const MAX_CHAIN: u32 = 256;
-const SETTINGS: [&str; 6] = ["enabled", "pinned", "allowStretch", "chainLength", "bendDirection", "swivel"];
+const SETTINGS: [&str; 7] = ["enabled", "pinned", "allowStretch", "chainLength", "bendDirection", "swivel", "reach"];
 
 fn truthy(value: &Value, key: &str) -> bool {
     value.get(key).is_some_and(Value::truthy)
@@ -97,7 +98,8 @@ fn default_chain(figure: &Figure, handle: u32) -> u32 {
 }
 
 /// What cannot mean anything for a chain holding a part of a box figure (`rigid`), which keeps the length its view draws it at:
-/// a stretch, and a side to bend to for a chain of that one part. Refused as other impossible settings are.
+/// a stretch, and a side to bend to for a chain of that one part; and for any other chain, a Reach (how far a rigid part slides out
+/// to reach its pin, a share from 0 to `MAX_REACH`). Refused as other impossible settings are.
 fn refuse_rigid(rigid: bool, links: usize, entries: &[(String, Value)]) -> Result<(), EditError> {
     let given = |key: &str| entries.iter().find(|(k, _)| k == key).map(|(_, v)| v);
     if rigid && matches!(given("allowStretch"), Some(Value::Bool(true))) {
@@ -106,15 +108,26 @@ fn refuse_rigid(rigid: bool, links: usize, entries: &[(String, Value)]) -> Resul
     if rigid && links == 1 && given("bendDirection").and_then(Value::as_f64).is_some_and(|side| side != 0.0) {
         return Err(EditError::Invalid("errors.boxFigures.aSinglePartHasNoBend".into()));
     }
+    if let Some(reach) = given("reach") {
+        if !rigid {
+            return Err(EditError::Invalid("errors.boxFigures.onlyAPartHasAReach".into()));
+        }
+        if !reach.as_f64().is_some_and(|reach| (0.0..=MAX_REACH).contains(&reach)) {
+            return Err(crate::invalid_with("errors.boxFigures.reachIsAShareOfThePart", vec![("max", Value::Num(MAX_REACH * 100.0))]));
+        }
+    }
     Ok(())
 }
 
-/// What the inspector leaves out for a chain holding a part of a box figure (`rigid`, `links` long): its stretch, and its bend
-/// side while the chain is that one part. Nothing is added for any other chain.
+/// What the inspector shows differently for a chain holding a part of a box figure (`rigid`, `links` long): no stretch, no bend
+/// side while the chain is that one part, and its Reach (`reach`, the share the solve uses: the stored one, else the default; up to
+/// `maxReach`). Nothing is added for any other chain.
 fn mark_rigid(settings: &mut Obj, rigid: bool, links: usize) {
     if rigid {
         settings.set("canStretch", Value::Bool(false));
         settings.set("canBend", Value::Bool(links > 1));
+        settings.set("reach", Value::Num(styk_eval::ik::boxes::reach(settings.get("reach").and_then(Value::as_f64))));
+        settings.set("maxReach", Value::Num(MAX_REACH));
     }
 }
 
@@ -378,6 +391,8 @@ impl Editor {
         let rest: Vec<Value> = self.figure_value(&at.object).get("segments").and_then(Value::elements).map(|e| e.iter().map(|s| s.get("length").cloned().unwrap_or(Value::Null)).collect()).unwrap_or_default();
         let old_chain = skeleton.chain(at.handle, chain_of(&settings));
         let released = !flag(&next, "enabled") || !flag(&next, "pinned");
+        // A part of a box figure slid onto its pin keeps where it is drawn once its limb is let go of or handed to another chain.
+        let let_go = released || given("chainLength").is_some();
         self.object_edit_with("Configure IK", false, |editor| {
             let record = editor.frame_object_mut(slot).unwrap();
             // The limb keeps the pose it is drawn with (`_bakeIKFollowers`, `solvedAngles`).
@@ -387,6 +402,9 @@ impl Editor {
                 }
                 crate::ik::bake_object(record, solved);
                 record.set("angles", Value::nums(&solved.solution.angles));
+                if let_go {
+                    crate::ik::bake_slides(record, &figure, solved.solution.slides.as_deref(), &old_chain);
+                }
                 // Releasing one controller must not change another limb's rest lengths.
                 if let Some(lengths) = solved.solution.lengths.as_ref().filter(|_| released) {
                     let flagged = record.get("len_flag").is_some_and(Value::truthy);
@@ -459,8 +477,12 @@ impl Editor {
                 next.set("bendReference", reference_value(&capture.bend_reference));
             }
         }
-        // Releasing a controller keeps the rest lengths its limb is drawn with, along the chain it had.
-        let released: Vec<_> = if !flag(&next, "enabled") || !flag(&next, "pinned") { assembly.chain(at.slot, at.handle, chain_of(&settings)).into_iter().map(|i| assembly.entry(i)).collect() } else { Vec::new() };
+        // Releasing a controller keeps the rest lengths its limb is drawn with, along the chain it had; releasing it or changing its
+        // chain keeps where the parts of box figures it slid are drawn.
+        let releasing = !flag(&next, "enabled") || !flag(&next, "pinned");
+        let old_chain: Vec<_> = assembly.chain(at.slot, at.handle, chain_of(&settings)).into_iter().map(|i| assembly.entry(i)).collect();
+        let let_go: Vec<_> = if releasing || given("chainLength").is_some() { old_chain.clone() } else { Vec::new() };
+        let released: Vec<_> = if releasing { old_chain } else { Vec::new() };
         let slots = assembly.slots.clone();
         let key = at.handle.to_string();
         self.object_edit_with("Configure IK", false, |editor| {
@@ -471,6 +493,10 @@ impl Editor {
                 if let Some(s) = solved.get(&object.uid) {
                     crate::ik::bake_object(record, s);
                     record.set("angles", Value::nums(&s.solution.angles));
+                    let slid: Vec<usize> = let_go.iter().filter(|entry| entry.slot == slot).map(|entry| entry.index).collect();
+                    if let Some(definition) = object.figure_override.as_ref().or_else(|| prepared.doc.figure(object.figure)).filter(|_| !slid.is_empty()) {
+                        crate::ik::bake_slides(record, definition, s.solution.slides.as_deref(), &slid);
+                    }
                     let indices: Vec<usize> = released.iter().filter(|entry| entry.slot == slot).map(|entry| entry.index).collect();
                     if let Some(lengths) = s.solution.lengths.as_ref().filter(|_| !indices.is_empty()) {
                         let definition = object.figure_override.as_ref().or_else(|| prepared.doc.figure(object.figure)).ok_or_else(|| unported("without a definition"))?;

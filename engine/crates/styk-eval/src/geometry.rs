@@ -980,8 +980,10 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             let orientation = above_orientation.carry(&part.rest_matrix, view);
             // Rolled, the part's rest direction turns with the figure and its points are placed turned; what it sees stays unrolled.
             let rest = crate::boxes::rest(part, &orientation.seen(), box_k, obj.image_text_flags);
-            // Inverse kinematics places a part by the same function (`crate::ik::boxes`).
-            let placed = crate::boxes::place(&above, &box_root, part, &orientation, &rest, own.offset, angle, box_k, obj.image_text_flags);
+            // Inverse kinematics places a part by the same function (`crate::ik::boxes`), and a pinned limb's part slid along itself on
+            // top of its offset (`crate::ik::Solution::slides`).
+            let slide = ik.and_then(|s| s.slides.as_ref()).and_then(|slides| slides.get(i)).copied().unwrap_or_default();
+            let placed = crate::boxes::place(&above, &box_root, part, &orientation, &rest, crate::ik::boxes::slid(own.offset, slide), angle, box_k, obj.image_text_flags);
             let picture = placed.picture;
             start = placed.start;
             let depth = above_depth + placed.pivot[2];
