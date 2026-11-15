@@ -828,16 +828,19 @@ fn box_orientation(scene: &Scene, it: &Item) -> Option<crate::boxes::Matrix> {
     box_picture(scene, fig, it).map(|(_, picture)| picture.orient)
 }
 
-/// Orders the parts of a box figure (its items among `items`, the figure's segments' items) by the depth of their centres, nearest
-/// last, then by the figure's own order: the parts take the stacking values the figure gives them, sorted, the nearest part the
-/// highest, so a part stacks with the figure's other segments as it did. A part whose stacking the pose sets (`SegmentStyle::z`)
-/// keeps it. The lists are the thread's own, kept between builds: a steady frame allocates nothing here.
+/// Orders the parts of a box figure (its items among `items`, the figure's segments' items) back to front as a depth test shows them
+/// (`boxes::order_parts`: each part after the parts whose boxes are behind its own where their pictures overlap), the guess (the
+/// depth of their centres, farther first, then the figure's own order) keeping the order of parts whose pictures do not overlap and
+/// breaking a circle: the parts take the stacking values the figure gives them, sorted, the front part the highest, so a part stacks
+/// with the figure's other segments as it did. A part whose stacking the pose sets (`SegmentStyle::z`) keeps it. A limb a pinned limb
+/// slid up into what it hangs from (`PartGeometry::slid_in`) is drawn behind that part, their order set rather than judged
+/// (`crate::boxes::slid_pairs`). The lists are the thread's own, kept between builds: a steady frame allocates nothing here.
 fn order_box_parts(fig: &Figure, obj: &Object, boxes: &[crate::boxes::PartGeometry], items: &mut [Item]) {
     thread_local! {
-        static ORDER: std::cell::RefCell<(Vec<(f64, f64, u32)>, Vec<f64>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+        static ORDER: std::cell::RefCell<(Vec<(f64, f64, u32)>, Vec<f64>, Vec<u16>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
     }
     let Some(figure) = fig.box_figure.as_deref() else { return };
-    ORDER.with_borrow_mut(|(parts, stacking)| {
+    ORDER.with_borrow_mut(|(parts, stacking, order)| {
         parts.clear();
         stacking.clear();
         for (at, it) in items.iter().enumerate() {
@@ -850,8 +853,19 @@ fn order_box_parts(fig: &Figure, obj: &Object, boxes: &[crate::boxes::PartGeomet
         }
         parts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         stacking.sort_unstable_by(f64::total_cmp);
-        for (&(_, _, at), &z) in parts.iter().zip(stacking.iter()) {
-            items[at as usize].z = z;
+        let placed = |&(_, _, at): &(f64, f64, u32)| {
+            let index = items[at as usize].index as usize;
+            fig.segments[index].box_part.as_deref().map(|part| (part, &boxes[figure.position[index] as usize]))
+        };
+        let set = crate::boxes::slid_pairs(figure, boxes, parts.len(), |at| figure.position.get(items[parts[at].2 as usize].index as usize).map(|&p| p as usize));
+        crate::boxes::order_parts_setting(parts.iter().filter_map(placed), &set, order);
+        // A part without a shape (none here: every position is a part) would leave the list shorter; the guess stands then.
+        if order.len() != parts.len() {
+            order.clear();
+            order.extend(0..parts.len() as u16);
+        }
+        for (&at, &z) in order.iter().zip(stacking.iter()) {
+            items[parts[at as usize].2 as usize].z = z;
         }
     });
 }
@@ -992,8 +1006,9 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             let centres = part.cubes.iter().filter(|cube| cube.layer == 0);
             let count = centres.clone().count();
             let centre_depth = depth + if count == 0 { 0.0 } else { centres.map(|cube| picture.view(std::array::from_fn(|axis| (cube.corners[0][axis] + cube.corners[7][axis]) / 2.0))[2]).sum::<f64>() / count as f64 };
-            boxes[position] = crate::boxes::PartGeometry { view, orientation, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth };
-            if slide != [0.0; 2] && crate::ik::boxes::slides_in(box_root.shift(slide), placed.start, placed.end) {
+            let slid = slide != [0.0; 2] && crate::ik::boxes::slides_in(box_root.shift(slide), placed.start, placed.end);
+            boxes[position] = crate::boxes::PartGeometry { view, orientation, rest, picture, depth, end_depth: depth + picture.view(part.end)[2], centre_depth, slid_in: slid };
+            if slid {
                 slid_in.push(position);
             }
             bend = 0.0;

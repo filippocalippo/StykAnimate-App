@@ -65,15 +65,20 @@ turns; the parts that hang from the root are placed by the model's origin, its c
 A part's offset moves it from there as a whole, with everything that hangs from it (an arm pulled away from the
 shoulder, a head lifted, a leg dropped, a body shifted over its legs): a move in the picture, scaled, mirrored and
 rolled with the figure, never turned by a view, so its depth, its faces and its rest direction do not change and a part
-moved but not swung is still at rest. Offsets tween between keys as positions do.
+moved but not swung is still at rest (where it now overlaps another part in the picture, the two are drawn in the order
+their depths give, as for a swing). Offsets tween between keys as positions do.
 The roll turns all of it, last, about that origin: every part, pivot, face, offset and handle, and each part's rest
 direction with them, so a part at rest stays at rest and a figure lying down is its standing picture turned. Which faces
 show, their order and their depths are not changed by it. Facing, turns and tilts hold between keys; the roll tweens as
 any angle does (the shorter way round), so a fall or a spin is keyed like any other turn.
 A part's handle is along its joint angle, at least four tenths of its bone's length from its start, so a bone seen
-end-on can still be grabbed. Faces pointing away are left out; the rest are drawn back to front within the part;
-parts are ordered by the depth of their centres, then by the figure's own order, and a stacking a pose sets for a
-part wins. Trigonometry that reaches a stored value uses `styk-math`.
+end-on can still be grabbed. Faces pointing away are left out; the rest are drawn back to front as a depth test would
+show them, without one: of two boxes whose pictures overlap, the one nearer the viewer there is drawn later (exact for
+boxes that do not pass through each other), the faces of a part ordered face by face and the parts of a figure part by
+part, a part being one drawn item. Where boxes pass through each other (arms crossed through a robe) or a part would have
+to be drawn between another's boxes, the order right over more of the overlap is taken; elsewhere the figure's own order
+stands, and a stacking a pose sets for a part wins. A click takes the part drawn in front. Trigonometry that reaches a
+stored value uses `styk-math`.
 
 **Drawn.** Each visible face is one image record with `F_FACE`, whose face rectangle is a row of the list's
 paints while the record keeps naming the whole picture, so the atlas, residency and the picture table do not
@@ -270,7 +275,9 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   above with the viewer at the bottom, and the figure or the part as it is seen in the figure now (its facing, every turn
   above it and the roll) drawn in its middle by the engine's preview worker, so its mark and its picture show the same view; a press on a notch or a drag around it turns it (a drag is one history step), the arrow keys step it,
   Home goes to the front; beside it the view's words and a step either way; **Tilt** for a part in the Order stepper's
-  grammar ("Tilt ↓ 0 ↑", its label dragged sideways a view every 24 px) beside its **Angle** (the joint's own field), and
+  grammar ("Tilt ↓ 0 ↑", its label dragged sideways a view every 24 px) beside its **Angle**: its swing in the picture, 0 at
+  rest in every view (a head facing right, a mirrored or a lying figure's included), typed or dragged by its label (one
+  history step), and
   under Facing the same Tilt of the body (its lean);
   its **Position** (not the trunk's), X and Y in scene pixels at the figure's scale from where it hangs, typed or dragged
   by the label, with **Put back**; the views a turn has (45° │ 22.5°). A part has no Joint section, and its Style holds only its opacity (a

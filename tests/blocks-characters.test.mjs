@@ -687,11 +687,11 @@ test('Properties shows Facing for a box figure, Turn and Tilt for its part, Look
   const turn = boxSections(editor, {joint: true});
   assert.equal(turn[0].titleKey, 'blocksCharacters.pose', 'a part has its whole pose in one section');
   assert.equal(turn[0].rows[1].rows[0].key, 'box_tilt', 'Tilt in the stepper\'s grammar');
-  // In Properties, the part's Pose holds its Angle beside Tilt; the Joint section and what a box part does not have (draw order,
+  // In Properties, the part's Pose holds its Angle (its swing) beside Tilt; the Joint section and what a box part does not have (draw order,
   // shape) are left out, and its quick row flips the character and resets the part instead of Front and Back.
   const part = inspectorDescriptor({editor}), sectionsOf = descriptor => descriptor.sections.filter(Boolean);
   const pose = sectionsOf(part).find(section => section.id === 'box-turn');
-  assert.deepEqual(pose.rows[1].rows.map(row => row.key), ['box_tilt', 'joint_angle']);
+  assert.deepEqual(pose.rows[1].rows.map(row => row.key), ['box_tilt', 'box_swing']);
   assert.ok(sectionsOf(part).find(section => section.id === 'joint').hidden, 'no Joint section beside Pose');
   const style = sectionsOf(part).find(section => section.id === 'style').rows[0].rows.filter(Boolean);
   assert.ok(!style.some(row => row.key === 'segment_z_order' || row.id === 'segment-shape'), 'no draw order or shape for a box part');
@@ -779,6 +779,36 @@ test('a selected part shows where it hangs as an orange handle, and a press keep
   assert.equal(pick(body).joint, body, 'the selected body stays the one a press takes, behind the arm');
   assert.equal(pick(segmentIndex(editor, 'Head')).joint, arm, 'a selected part elsewhere does not');
   assert.deepEqual(pick(-1).parts, [arm, body], 'the parts there go with the hit, for a click again');
+});
+
+test('a part\'s Angle in Pose is its swing: 0 at rest in every view, mirrored and lying down, and a typed one swings it, one step', async () => {
+  const {editor, uid} = await withPlayer();
+  const head = segmentIndex(editor, 'Head'), id = editor.figure.segments[head].segment_id;
+  const number = (label, key, value, unit, extra = {}) => ({kind: 'number', key, label, unit, value, ...extra});
+  const angleRow = () => boxSections(editor, {joint: true, number})[0].rows.flatMap(row => row.rows ?? [row]).find(row => row?.key === 'box_swing');
+  const close = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-9, `${what}: ${a} against ${b}`);
+  for (const facing of [0, 90, 135, 270]) {
+    editor.select(uid);
+    editor.setBoxFacing({facing});
+    editor.select(uid, head);
+    assert.equal(angleRow().field, false, 'written as a swing, not as the joint\'s stored angle');
+    close(angleRow().value, 0, `facing ${facing}: the head at rest`);
+  }
+  // Facing right the head's stored angle is its rest direction, not 0; the Angle is still 0.
+  assert.ok(Math.abs(editor.object.angles[head]) > 0.1, 'the stored angle holds the rest direction');
+  // Typed 30: one step, the head swung 30 degrees in the picture, read back as 30; undone, 0 again.
+  const stored = editor.object.angles[head];
+  undoable(editor, () => assert.equal(editor.setBoxPart({segment: id, swing: 30}), true));
+  close(angleRow().value, 30, 'the Angle reads what was typed');
+  close(editor.object.angles[head] - stored, Math.PI / 6, 'the head swung 30 degrees');
+  editor.undo();
+  close(angleRow().value, 0, 'undone');
+  // Flipped and lying down, at rest it still reads 0.
+  editor.select(uid);
+  editor.mirrorFigure('horizontal');
+  editor.rotateFigure(Math.PI / 2);
+  editor.select(uid, head);
+  close(angleRow().value, 0, 'flipped and lying down');
 });
 
 test('every handle of a box figure is a joint\'s full size, a hand of no length or a bone seen end-on beside it, and a stick figure\'s are sized as before', async () => {

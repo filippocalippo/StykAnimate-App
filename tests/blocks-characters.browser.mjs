@@ -5,7 +5,7 @@
  * up tilts every part in the pose and in the picture whatever the tool and the joints shown, right then up does both in one
  * undo, seen from the side up at the face and at the back of the head tilt opposite ways; the body leans; over the origin or no
  * figure the selection turns; nothing is drawn on the stage for it), an arm's handles as large as the head's, Q and E, the dial in
- * Properties dragged and stepped with the arrow keys, a mob's look changed, an item dragged from the Library onto a hand (the
+ * Properties dragged and stepped with the arrow keys, a part's Angle (its swing: 0 at rest facing right, typed, one undo), a mob's look changed, an item dragged from the Library onto a hand (the
  * message slot says where it will be held; one undo takes it away), a press on an arm's end swinging the arm with no handle drawn
  * at its hand, IK on both feet keeping them on their pins while the figure is dragged down by its origin and a pinned foot dragged up, and a skin dropped on the stage
  * offered as a character with Add as picture for an ordinary image. The game and the mobs are the made-up archives of tests/support/game-art-fixture.mjs and
@@ -187,6 +187,38 @@ try {
   check('and the dial\'s picture shows the head\'s front', await eventually(async () => await dialFace() === 'front', 10000));
   await page.keyboard.press('Control+z');
   check('one undo turns the head back', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeFront));
+
+  // ---- A part's Angle is its swing ----
+  // Facing right, the head at rest is stored pointing up the picture (the direction its bone is drawn in), and its Angle reads 0;
+  // typed 30 it swings 30 degrees clockwise in the picture about its base, reads 30, and one undo puts it back.
+  const angleField = page.locator('#inspector input[data-property="box_swing"]');
+  await angleField.scrollIntoViewIfNeeded();
+  const headBone = () => page.evaluate(uid => {
+    const part = window.styk.editor.getBoxPose({object: uid}).parts.find(p => p.name === 'Head');
+    return Math.atan2(part.end.y - part.base.y, part.end.x - part.base.x) * 180 / Math.PI;
+  }, player);
+  check('facing right, the head at rest reads Angle 0', await eventually(async () => Number(await angleField.inputValue()) === 0 && (await headNow()).swing === 0));
+  const [beforeAngle, restBone] = [await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())), await headBone()];
+  await angleField.fill('30');
+  await angleField.press('Enter');
+  check('typing 30 swings the head 30 degrees in the picture and reads 30', await eventually(async () => {
+    const turned = ((await headBone()) - restBone + 540) % 360 - 180;
+    return Math.abs(turned - 30) < 0.01 && Number(await angleField.inputValue()) === 30 && Math.abs((await headNow()).swing - 30) < 1e-9;
+  }));
+  await angleField.evaluate(input => input.blur());
+  await page.keyboard.press('Control+z');
+  check('one undo swings it back, Angle 0', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeAngle && Number(await angleField.inputValue()) === 0));
+  // Its label dragged 20 px to the right swings it 20 degrees, as one undo.
+  const angleLabel = page.locator('#inspector [data-property-row="box_swing"] [data-property-scrub]');
+  await angleLabel.scrollIntoViewIfNeeded();
+  const grip = await angleLabel.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  for (const dx of [5, 10, 15, 20]) { await page.mouse.move(grip.x + grip.width / 2 + dx, grip.y + grip.height / 2); await page.waitForTimeout(30); }
+  await page.mouse.up();
+  check('the Angle label dragged 20 px swings the head 20 degrees', await eventually(async () => Math.abs((await headNow()).swing - 20) < 1e-6 && Number(await angleField.inputValue()) === 20));
+  await page.keyboard.press('Control+z');
+  check('and one undo takes the drag back', await eventually(async () => await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeAngle));
   await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, -1); e.setBoxFacing({facing: 0}); }, player);
 
   // ---- A mob's look ----

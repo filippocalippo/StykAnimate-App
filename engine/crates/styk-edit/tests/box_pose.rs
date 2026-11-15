@@ -1033,7 +1033,7 @@ fn the_read_names_each_part_and_the_view_the_evaluation_shows() {
     let mut head = head.as_obj().unwrap().clone();
     head.remove_all(["orient", "linear"]);
     let head = &Value::object(head);
-    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"offset":[0,0],"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true},"base":{"x":200,"y":204},"end":{"x":200,"y":172}}"#);
+    assert_eq!(text(head), r#"{"segment":2,"index":1,"parent":1,"name":"Head","node":false,"turn":45,"tilt":22,"offset":[0,0],"swing":0,"view":{"turn":1,"tilt":0,"steps":8,"turnDegrees":45,"tiltDegrees":0},"seen":{"turnDegrees":135,"upright":true},"base":{"x":200,"y":204},"end":{"x":200,"y":172}}"#);
     let hand = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(5.0)).unwrap();
     assert_eq!((hand.get("node"), hand.get("parent").and_then(Value::as_f64)), (Some(&Value::Bool(true)), Some(3.0)));
     let leg = parts.iter().find(|p| p.get("segment").and_then(Value::as_f64) == Some(6.0)).unwrap();
@@ -1144,6 +1144,77 @@ fn the_read_places_a_parts_points_as_the_stage_draws_them() {
         let expected = [was[0] + l[0] * offset[0] + l[1] * offset[1], was[1] + l[2] * offset[0] + l[3] * offset[1]];
         assert!((now[0] - expected[0]).abs() < 1e-3 && (now[1] - expected[1]).abs() < 1e-3, "{what}: the snout moved to {now:?}, not {expected:?}");
     }
+}
+
+/// Each part's swing as the read gives it (`swing`, degrees): its stored angle less its rest direction in the view on show, 0 at rest
+/// in every view, rolled and mirrored, where the stored angle holds the rest direction too (a head facing right is stored at -90).
+fn read_swings(editor: &mut Editor) -> Vec<(u32, f64)> {
+    let read = editor.read("getBoxPose", "[]");
+    read.get("parts").unwrap().elements().unwrap().iter().map(|p| (p.get("segment").and_then(Value::as_f64).unwrap() as u32, p.get("swing").and_then(Value::as_f64).unwrap())).collect()
+}
+
+/// A part's swing reads 0 at rest whatever view, roll or mirror it is seen in, and `setBoxPart({segment, swing})` sets it: the stored
+/// angle becomes its rest angle plus the swing (what hangs from the part turning with it), one entry that undoes and redoes, the read
+/// giving back what was set, wrapped to a half turn either way. In a dragged gesture each call sets the swing anew and the whole
+/// drag is one undo.
+#[test]
+fn a_parts_swing_reads_0_at_rest_in_every_view_and_is_set_as_a_swing() {
+    let parsed = model(UPRIGHT);
+    for (facing, roll, mirror) in [(0.0, 0.0, false), (90.0, 0.0, false), (45.0, 0.0, false), (-90.0, 0.0, false), (135.0, 1.2, false), (90.0, 0.0, true), (225.0, -0.7, true)] {
+        let what = format!("facing {facing}, rolled {roll}, mirrored {mirror}");
+        let mut editor = Editor::new();
+        let uid = editor.insert(UPRIGHT, &format!(r#","facing":{facing}"#));
+        editor.ok("setBoxPart", r#"[{"segment":2,"turn":45}]"#);
+        if mirror {
+            // Mirrored as the app draws a picture mirrored, then every part put back at rest in what it shows.
+            editor.ok("updateObject", r#"[{"image_text_flags":1}]"#);
+            editor.ok("resetBoxPart", r#"[{"what":"swing"}]"#);
+        }
+        if roll != 0.0 {
+            editor.ok("rotateFigure", &format!("[{roll}]"));
+        }
+        for (segment, swing) in read_swings(&mut editor) {
+            assert!(swing == 0.0, "{what}: part {segment} reads {swing} at rest");
+        }
+        let at_rest = angles(&editor.object(uid));
+        assert!(at_rest[1].abs() > 0.1 || facing == 0.0, "{what}: the head's stored angle ({}) holds its rest direction", at_rest[1]);
+
+        // The head swung 30 degrees: one entry, its stored angle 30 degrees from its rest angle, the read 30, every other part at rest.
+        let before = editor.report().clone();
+        assert_eq!(editor.ok("setBoxPart", r#"[{"segment":2,"swing":30}]"#), Value::Bool(true));
+        editor.undo_redo(&before);
+        let swung = swings(&parsed, &editor.object(uid));
+        close(&[swung[1]], &[30f64.to_radians()], &format!("{what}: the head's stored angle"));
+        for (segment, swing) in read_swings(&mut editor) {
+            let expected = if segment == 2 { 30.0 } else { 0.0 };
+            assert!((swing - expected).abs() < 1e-9, "{what}: part {segment} reads {swing}, not {expected}");
+        }
+        // Setting what it has changes nothing; a swing past half a turn reads the other way round.
+        assert_eq!(editor.ok("setBoxPart", r#"[{"segment":2,"swing":30}]"#), Value::Bool(false), "{what}");
+        editor.ok("setBoxPart", r#"[{"segment":2,"swing":200}]"#);
+        let head = read_swings(&mut editor).into_iter().find(|&(segment, _)| segment == 2).unwrap().1;
+        assert!((head + 160.0).abs() < 1e-9, "{what}: 200 reads {head}");
+
+        // The right arm swung carries its hand: both turn by as much, the hand's swing with it.
+        editor.ok("setBoxPart", r#"[{"segment":3,"swing":-45}]"#);
+        let read: std::collections::HashMap<u32, f64> = read_swings(&mut editor).into_iter().collect();
+        assert!((read[&3] + 45.0).abs() < 1e-9 && (read[&5] + 45.0).abs() < 1e-9, "{what}: the arm and its hand {read:?}");
+
+        // Dragged: each call sets the swing anew, and the drag is one undo.
+        let before = editor.report().clone();
+        editor.ok("beginDrag", r#"["Swing part"]"#);
+        for swing in [10.0, 25.5, -12.0] {
+            editor.ok("setBoxPart", &format!(r#"[{{"segment":6,"swing":{swing}}}]"#));
+        }
+        editor.ok("commitDrag", "[]");
+        let leg = read_swings(&mut editor).into_iter().find(|&(segment, _)| segment == 6).unwrap().1;
+        assert!((leg + 12.0).abs() < 1e-9, "{what}: the leg reads {leg}");
+        editor.undo_redo(&before);
+    }
+    // A swing that is not a finite number of degrees is refused.
+    let mut editor = Editor::new();
+    editor.insert(UPRIGHT, "");
+    assert_eq!(editor.refused("setBoxPart", r#"[{"segment":2,"swing":"far"}]"#), "errors.boxFigures.anglesMustBeFiniteDegrees");
 }
 
 #[test]

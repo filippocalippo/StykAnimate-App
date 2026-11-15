@@ -536,13 +536,15 @@ fn a_part_offset_moves_its_picture_by_exactly_that_much() {
                         for (p, q) in a.boxes.iter().zip(&b.boxes) {
                             assert_eq!((p.view, p.orientation, p.rest, p.depth, p.end_depth, p.centre_depth), (q.view, q.orientation, q.rest, q.depth, q.end_depth, q.centre_depth), "{what}");
                         }
-                        // The same faces in the same order, showing the same pictures; those of the parts that move moved by the offset.
+                        // The same faces showing the same pictures (each face's picture is its own here); those of the parts that move
+                        // moved by the offset. Their order is where the pictures now overlap (`boxes::order_parts`), so parts that
+                        // overlap nothing may come in another order: what is drawn is the same.
                         let (p, q) = (faces(&still_list), faces(&moved_list));
                         assert_eq!(p.len(), q.len(), "{what}");
                         let rects = part_rects(moving);
-                        for (face, (p, q)) in p.iter().zip(&q).enumerate() {
+                        for (face, p) in p.iter().enumerate() {
                             let rect = row(&still_list, p);
-                            assert_eq!(rect, row(&moved_list, q), "{what}: face {face}");
+                            let q = q.iter().find(|q| row(&moved_list, q) == rect).unwrap_or_else(|| panic!("{what}: face {face} is drawn"));
                             let along = rects.iter().any(|r| same_rect(rect, *r));
                             for (c, e) in corners(p).iter().zip(corners(q)) {
                                 let (c, e) = ([c[0] as f64, c[1] as f64], [e[0] as f64, e[1] as f64]);
@@ -683,7 +685,8 @@ fn each_face_points_at_the_viewer_from_its_own_side() {
     assert_eq!(seen(7, 7), Face::Front.bit() | Face::Left.bit() | Face::Top.bit());
 }
 
-/// Each face that points at the viewer is one face record; parts are drawn by the depth of their centres, cubes of a part too.
+/// Each face that points at the viewer is one face record, drawn back to front as a depth test shows them (the faces of a part, and
+/// the parts of the figure).
 #[test]
 fn faces_point_at_the_viewer_and_nearer_parts_draw_later() {
     let keys = [Key::new(0.0), Key::new(90.0), Key::new(180.0)];
@@ -719,7 +722,7 @@ const COATED: &str = r#"{"version":1,"name":"Coated","texture":{"w":64,"h":64},"
  {"id":"body","parent":null,"pivot":[0,0,0],"end":[0,10,0],"cubes":[
   {"origin":[-5,6,-5],"size":[10,8,10],"uv":[0,0]},{"origin":[-4.5,2,-4.5],"size":[9,11,9],"uv":[0,32]}]}]}"#;
 
-/// Within a part the faces are drawn back to front by their own depths, not by their cubes' centres: from every side a coat
+/// Within a part the faces are drawn back to front as a depth test shows them, not by their cubes' centres: from every side a coat
 /// shows its own nearer face over the body inside it (a cube listed before another can be nearer).
 #[test]
 fn within_a_part_a_nearer_face_draws_later_whichever_cube_it_belongs_to() {
@@ -739,8 +742,8 @@ fn within_a_part_a_nearer_face_draws_later_whichever_cube_it_belongs_to() {
     }
 }
 
-/// Parts stack by the depth of their centres with the figure's own stacking values (seen from its right side, the left arm behind
-/// the body and the right arm in front), and a part whose stacking the pose sets keeps it.
+/// Parts stack back to front with the figure's own stacking values (seen from its right side, the left arm behind the body and the
+/// right arm in front), and a part whose stacking the pose sets keeps it.
 #[test]
 fn parts_stack_by_depth_unless_the_pose_sets_their_order() {
     let (right_arm, left_arm, body) = (2u32, 3u32, 0u32);
@@ -764,6 +767,72 @@ fn parts_stack_by_depth_unless_the_pose_sets_their_order() {
     object.set("_stykStyle", json(r#"{"segments":{"4":{"zIndex":99}}}"#));
     let (left, middle, right) = order(&tree);
     assert!(middle < right && right < left, "{left} {middle} {right}");
+}
+
+/// The order of a part's faces is worked out in its own view and kept with the part for each orientation it is seen in
+/// (`boxes::face_order`): a swing, a roll, a mirror and a scale move the part's boxes together in the picture and change no depth and
+/// no overlap between them, so the part's faces come in the same order whichever of them the pose has; and the part keeps at most
+/// `KEPT_ORDERS` orientations.
+#[test]
+fn a_parts_face_order_is_its_views_whatever_swings_rolls_or_mirrors_it() {
+    let model = boxes::parse_model(&json(COATED)).unwrap();
+    let sequence = |key: Key| {
+        let prepared = styk_eval::prepare(load(&model_document(COATED, &opaque_texture(), &[key])));
+        let (_, list) = draw_list(&prepared, 0.0, true);
+        faces(&list).iter().map(|p| row(&list, p)).collect::<Vec<_>>()
+    };
+    for facing in [45.0, 135.0, 315.0] {
+        let still = sequence(Key::new(facing));
+        assert!(still.len() >= 4, "facing {facing}: both cubes show faces");
+        let poses = [
+            Key { swings: vec![(0, 0.6)], ..Key::new(facing) },
+            Key { pose: Pose { facing, roll: 37.0, ..Default::default() }, ..Key::new(facing) },
+            Key { mirror: true, ..Key::new(facing) },
+            Key { scale: 1.7, ..Key::new(facing) },
+        ];
+        for (at, key) in poses.into_iter().enumerate() {
+            let posed = sequence(key);
+            assert_eq!(posed, still, "facing {facing}, pose {at}: the same faces in the same order");
+        }
+    }
+    // Seen in more orientations than it keeps, a part keeps the first of them and works the others out each time, alike.
+    let part = &model.parts[0].part;
+    let first = boxes::face_order(part, &boxes::orientation(&boxes::IDENTITY, boxes::View { turn: 1, tilt: 0, steps: 16 }));
+    for at in 0..2 * boxes::KEPT_ORDERS as u32 {
+        boxes::face_order(part, &boxes::rotation_matrix([at as f64 * 1.3, at as f64 * 2.9, 0.0]));
+    }
+    assert_eq!(part.orders.len(), boxes::KEPT_ORDERS);
+    assert_eq!(boxes::face_order(part, &boxes::orientation(&boxes::IDENTITY, boxes::View { turn: 1, tilt: 0, steps: 16 })), first);
+}
+
+/// A bar crossing in front of a body seen at three quarters, its centre far off to the side and farther than the body's: the bar is
+/// drawn after the body, and a click where they overlap takes the bar, the body behind it second (`box_parts_at`, `pick_segment`):
+/// picking goes by the order the faces are drawn in.
+const ACROSS: &str = r#"{"version":1,"name":"Across","texture":{"w":64,"h":64},"steps":16,"parts":[
+ {"id":"body","parent":null,"pivot":[0,0,0],"end":[0,10,0],"cubes":[{"origin":[-4,0,-2],"size":[8,10,4],"uv":[0,0]}]},
+ {"id":"bar","parent":null,"pivot":[-6,5,4],"end":[-6,9,4],"cubes":[{"origin":[-6,4,3],"size":[40,2,2],
+  "uv":{"front":{"uv":[0,40],"size":[8,2]},"back":{"uv":[0,44],"size":[8,2]},"right":{"uv":[10,40],"size":[2,2]},"left":{"uv":[14,40],"size":[2,2]},
+   "top":{"uv":[0,48],"size":[8,2]},"bottom":{"uv":[0,52],"size":[8,2]}}}]}]}"#;
+
+#[test]
+fn a_part_drawn_in_front_is_the_one_a_click_takes() {
+    let (body, bar) = (0usize, 1usize);
+    let prepared = styk_eval::prepare(load(&model_document(ACROSS, &opaque_texture(), &[Key::new(22.5)])));
+    let frame = prepared.evaluate(0.0);
+    let (scene, list) = draw_list(&prepared, 0.0, true);
+    let figure = prepared.doc.figure(frame.objects[0].figure).unwrap();
+    // The part each face record is of: the bar's pictures are all in the lower half of the texture.
+    let drawn: Vec<usize> = faces(&list).iter().map(|p| if row(&list, p)[1] >= 40.0 { bar } else { body }).collect();
+    assert!(drawn.iter().rposition(|&part| part == body) < drawn.iter().position(|&part| part == bar), "the body, then the bar: {drawn:?}");
+    // A point of the bar's front at (-2, 5, 5) of the model, in front of the body there.
+    let (s, c) = 22.5f64.to_radians().sin_cos();
+    let point = [200.0 + UNIT * (c * -2.0 + s * 5.0), 300.0 - UNIT * 5.0];
+    let segment_id = |index: usize| figure.segments[index].id;
+    let under: Vec<u32> = picking::box_parts_at(&scene, &frame, 0, point, 0.0).into_iter().map(segment_id).collect();
+    assert_eq!(under, [bar as u32 + 1, body as u32 + 1], "the bar, then the body behind it");
+    let handles = picking::handles(&scene, &frame, &HandleOptions { selected_uid: Some(1), ..Default::default() }).unwrap();
+    let hit = picking::pick_segment(&scene, &frame, &handles.handles, point, &SegmentPickOptions { padding: 0.0, ..Default::default() }).unwrap();
+    assert_eq!(hit.map(|hit| handles.handles[hit.handle].id), Some(bar as u32 + 1));
 }
 
 /// Faces that meet share their corners exactly (styk-draw `F_FACE`): a cube seen turned and tilted shows three faces with seven

@@ -214,7 +214,7 @@ pub(crate) fn slides_in(by: [f64; 2], start: [f64; 2], end: [f64; 2]) -> bool {
 /// What the part at `position` of a box figure's order slides up into: the part it hangs from, or for a part that hangs from the
 /// figure's root, the first part hanging from the root that carries others (the trunk: the body a leg of an upright figure goes up
 /// into, whether the figure stands at its hips or between its feet). `None` when there is none.
-fn slid_into(figure: &BoxFigure, position: usize) -> Option<usize> {
+pub(crate) fn slid_into(figure: &BoxFigure, position: usize) -> Option<usize> {
     match figure.parent.get(position) {
         Some(&parent) if parent != u32::MAX => Some(parent as usize),
         _ => (0..figure.order.len()).find(|&trunk| trunk != position && figure.parent[trunk] == u32::MAX && figure.parent.contains(&(trunk as u32))),

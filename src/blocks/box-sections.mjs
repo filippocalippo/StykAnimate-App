@@ -3,7 +3,8 @@
  *
  * - **Facing** (the figure) and **Pose** (a selected part): the turn dial (box-dial.mjs) with the view's words beside it
  *   and a step either way; for a part everything about it in one place: **Tilt** in the Order stepper's grammar
- *   ("Tilt ↓ 0° ↑") beside its **Angle** (its swing, the joint's own field), its **Position** (how far it is moved from
+ *   ("Tilt ↓ 0° ↑") beside its **Angle** (its swing: 0 at rest in every view, `getBoxPose`'s `swing`, written with
+ *   `setBoxPart`), its **Position** (how far it is moved from
  *   where it hangs, src/blocks/part-handles.mjs) with **Put back**, and **Reset part** in the title; the views a turn has
  *   (45° │ 22.5°) as a quiet choice. The dial and its words show the view the figure or the part is seen in (box-turn.mjs
  *   `seenView`), and a view chosen there is the view it is then seen in; a part's Tilt is its own, with a note while a part
@@ -160,13 +161,16 @@ export function boxSections(editor, {joint = false, number = null} = {}) {
   return [{id: 'box-turn', title: interfaceText('blocksCharacters.pose'), titleKey: 'blocksCharacters.pose',
     actions: partOffsets(editor) ? [{action: 'box-part-reset', icon: 'reset', label: interfaceText('blocksCharacters.part.reset'), labelKey: 'blocksCharacters.part.reset',
       tip: interfaceText('blocksCharacters.part.resetTip', {name: target.part.name}), tipKey: 'blocksCharacters.part.resetTip', tipParams: {name: target.part.name}}] : [],
-    rows: [control, {kind: 'grid', rows: [tilt, number && partAngle(editor, number)].filter(Boolean)}, ...[tiltNote(pose, target.tiltPart)].filter(Boolean), ...partPosition(editor, definition, pose, target.part, number), {...views, inline: false}]}];
+    rows: [control, {kind: 'grid', rows: [tilt, number && partAngle(target.part, number)].filter(Boolean)}, ...[tiltNote(pose, target.tiltPart)].filter(Boolean), ...partPosition(editor, definition, pose, target.part, number), {...views, inline: false}]}];
 }
 
-/** A part's Angle: its swing, the joint's own field (`joint_angle`, which the inspector writes as any joint's angle). */
-function partAngle(editor, number) {
-  const joint = editor.selectedJoint, angle = editor.object?.angles?.[joint] ?? editor.figure?.segments?.[joint]?.angle_rad ?? 0;
-  return number(interfaceText('inspectorView.angle'), 'joint_angle', angle * 180 / Math.PI, '°', {labelKey: 'inspectorView.angle', labelParams: {},
+/**
+ * A part's Angle: its swing in the picture, 0 at rest in whatever view it is seen in (`getBoxPose`'s `swing`, degrees as the app's
+ * angles turn), not the joint's stored angle, which also holds the direction its bone is drawn in at rest. Typed or dragged, it is
+ * written as a swing (`setBoxPart`, installBoxSections).
+ */
+function partAngle(part, number) {
+  return number(interfaceText('inspectorView.angle'), 'box_swing', part.swing ?? 0, '°', {field: false, labelKey: 'inspectorView.angle', labelParams: {},
     description: interfaceText('blocksCharacters.part.angleDescription'), descriptionKey: 'blocksCharacters.part.angleDescription'});
 }
 
@@ -313,14 +317,19 @@ export function installBoxSections(app) {
   app.actions['box-part-put-back'] = () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'offset'); });
   app.actions['box-part-reset'] = () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'all'); });
 
-  /** The selected part's offset after Position's `axis` ('x' or 'y') is set to `value` scene pixels, or null. */
-  const offsetWith = (axis, value) => {
-    const t = target(), definition = selectedDefinition(editor);
-    if (!t?.part || !definition || !Number.isFinite(value)) return null;
+  /**
+   * The selected part's field `input` is (its Angle, or Position's X or Y), as what a drag of it is called, its value now and how to
+   * set it (one session call: one history step, or a step of the gesture open); null for another field or when it cannot be set.
+   */
+  const partField = input => {
+    const key = input?.dataset?.property ?? '', t = target(), definition = selectedDefinition(editor);
+    if (!t?.part || !definition) return null;
+    if (key === 'box_swing') return {label: 'Swing part', value: t.part.swing ?? 0, set: value => editor.setBoxPart({segment: t.part.segment, swing: value})};
+    const axis = /^box_offset_([xy])$/.exec(key)?.[1];
+    if (!axis || !partOffsets(editor)) return null;
     const k = texelOf(editor, definition), now = positionOf(t.pose.parts.find(part => part.segment === t.part.segment), k);
-    return {segment: t.part.segment, offset: offsetFor(axis === 'x' ? value : now.x, axis === 'y' ? value : now.y, k)};
+    return {label: 'Move part', value: now[axis], set: value => partOffsets(editor)?.set(editor.selectedUid, t.part.segment, offsetFor(axis === 'x' ? value : now.x, axis === 'y' ? value : now.y, k))};
   };
-  const positionAxis = element => /^box_offset_([xy])$/.exec(element?.dataset?.property ?? '')?.[1] ?? null;
 
   // Tilt typed in degrees, and its label dragged sideways a step every 24 px, as the stage's D-drag does.
   root.addEventListener('change', guard(event => {
@@ -330,10 +339,10 @@ export function installBoxSections(app) {
       if (t?.tiltPart && Number.isFinite(value)) run(() => { app.finishEdit(); editor.setBoxPart({segment: t.tiltPart.segment, tilt: value}); });
       return;
     }
-    const axis = positionAxis(event.target.closest?.('input[data-property]'));
-    if (axis) {
-      const next = offsetWith(axis, Number(event.target.value));
-      if (next) run(() => { app.finishEdit(); partOffsets(editor)?.set(editor.selectedUid, next.segment, next.offset); });
+    const field = partField(event.target.closest?.('input[data-property]'));
+    if (field) {
+      const value = Number(event.target.value);
+      if (Number.isFinite(value)) run(() => { app.finishEdit(); field.set(value); });
       return;
     }
     const look = event.target.closest?.('[data-box-look]');
@@ -341,31 +350,39 @@ export function installBoxSections(app) {
   }));
   let scrub = null;
   let slide = null;
+  // A part's Angle and Position dragged by their labels: one gesture, a degree or a pixel a pixel of pointer (Shift a tenth).
+  // The click a drag ends with would land on the field's label, which puts the keys in the field (so Ctrl+Z would not undo the
+  // drag): it is swallowed, as the inspector's own drags do (property-controls.mjs).
+  let swallowClick = false;
   root.addEventListener('pointerdown', guard(event => {
-    const handle = event.target.closest?.('[data-property-scrub]'), axis = handle && positionAxis(handle.closest('.ui-field')?.querySelector('input[data-property]'));
-    if (!axis || event.button !== 0) return;
-    const t = target(), definition = selectedDefinition(editor);
-    if (!t?.part || !definition || !partOffsets(editor)) return;
+    const handle = event.target.closest?.('[data-property-scrub]'), field = handle && event.button === 0 && partField(handle.closest('.ui-field')?.querySelector('input[data-property]'));
+    if (!field) return;
     event.preventDefault(); event.stopPropagation();
+    swallowClick = false;
     app.pause(); app.finishEdit();
-    if (!editor.beginDrag('Move part')) return;
+    if (!editor.beginDrag(field.label)) return;
     handle.setPointerCapture(event.pointerId);
-    const start = positionOf(t.pose.parts.find(part => part.segment === t.part.segment), texelOf(editor, definition))[axis];
-    slide = {handle, pointer: event.pointerId, axis, start, x: event.clientX};
+    slide = {handle, pointer: event.pointerId, field, start: field.value, x: event.clientX};
   }), {capture: true});
   root.addEventListener('pointermove', guard(event => {
     if (!slide || event.pointerId !== slide.pointer) return;
-    const scale = event.shiftKey ? .1 : 1, next = offsetWith(slide.axis, slide.start + (event.clientX - slide.x) * scale);
-    if (next) run(() => { partOffsets(editor)?.set(editor.selectedUid, next.segment, next.offset); });
+    const scale = event.shiftKey ? .1 : 1, value = slide.start + (event.clientX - slide.x) * scale;
+    run(() => { slide.field.set(value); });
   }));
   const endSlide = guard(event => {
     if (!slide || event.pointerId !== slide.pointer) return;
     const ended = slide; slide = null;
+    swallowClick = event.type === 'pointerup';
     run(() => { if (editor.dragging) event.type === 'pointercancel' ? editor.cancelDrag() : editor.commitDrag(); });
     if (ended.handle.hasPointerCapture?.(event.pointerId)) ended.handle.releasePointerCapture(event.pointerId);
   });
   root.addEventListener('pointerup', endSlide);
   root.addEventListener('pointercancel', endSlide);
+  root.addEventListener('click', event => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    if (event.detail !== 0) { event.preventDefault(); event.stopPropagation(); }
+  }, {capture: true});
   root.addEventListener('pointerdown', guard(event => {
     const label = event.target.closest?.('[data-property-row="box_tilt"] [data-property-scrub]');
     const t = label && event.button === 0 && target();

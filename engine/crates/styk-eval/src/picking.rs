@@ -600,8 +600,17 @@ pub fn box_parts_at(scene: &Scene, frame: &Frame, slot: usize, point: [f64; 2], 
         return Vec::new();
     }
     let mut parts: Vec<(usize, f64)> = (0..figure.segments.len()).filter_map(|joint| box_part_depth(geometry, figure, joint, point, pad).map(|depth| (joint, depth))).collect();
-    parts.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    parts.into_iter().map(|(joint, _)| joint).collect()
+    // As they are drawn (`boxes::order_parts`), the guess farther first with equal depths in segment order from the back; then the
+    // last drawn first.
+    parts.sort_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+    let boxes = figure.box_figure.as_deref().expect("a box figure");
+    let mut order = Vec::new();
+    let set = crate::boxes::slid_pairs(boxes, &geometry.boxes, parts.len(), |at| boxes.position.get(parts[at].0).map(|&p| p as usize));
+    crate::boxes::order_parts_setting(parts.iter().filter_map(|&(joint, _)| Some((figure.segments[joint].box_part.as_deref()?, geometry.boxes.get(boxes.position[joint] as usize)?))), &set, &mut order);
+    if order.len() != parts.len() {
+        order = (0..parts.len() as u16).collect();
+    }
+    order.iter().rev().map(|&at| parts[at as usize].0).collect()
 }
 
 /// Click-only expansion of movable raw line targets; the endpoint descriptor
@@ -612,8 +621,10 @@ pub fn pick_segment(scene: &Scene, frame: &Frame, handles: &[Handle], point: [f6
         return Ok(None);
     }
     let pad = options.padding / max(0.01, options.scale.abs());
-    // A part of a box figure is picked by its faces; of the parts of one figure under the point, the nearest (docs/engine/boxes.md).
+    // A part of a box figure is picked by its faces; of the parts of one figure under the point, the one drawn in front
+    // (docs/engine/boxes.md).
     let mut part: Option<(u32, Hit, f64)> = None;
+    let mut under: Option<(usize, Vec<usize>)> = None;
     for (index, handle) in handles.iter().enumerate().rev() {
         if options.uid.is_some_and(|uid| uid != handle.uid) || handle.action != Action::Pose || handle.joint < 0 {
             continue;
@@ -637,10 +648,17 @@ pub fn pick_segment(scene: &Scene, frame: &Frame, handles: &[Handle], point: [f6
             return Err(QueryError::NotReady { slot });
         }
         if figure.box_figure.is_some() && segment.box_part.is_some() {
-            if let Some(depth) = box_part_depth(geometry, figure, joint, point, pad)
-                && part.is_none_or(|(_, _, nearest)| depth > nearest)
-            {
-                part = Some((handle.uid, Hit { handle: index, distance_squared: 0.0 }, depth));
+            // The parts under the point as they are drawn, the front one first ([`box_parts_at`]), worked out once a figure.
+            if box_part_depth(geometry, figure, joint, point, pad).is_some() {
+                if under.as_ref().is_none_or(|(at, _)| *at != slot) {
+                    under = Some((slot, box_parts_at(scene, frame, slot, point, pad)));
+                }
+                let front = under.as_ref().and_then(|(_, parts)| parts.iter().position(|&other| other == joint)).map(|rank| -(rank as f64));
+                if let Some(front) = front
+                    && part.is_none_or(|(_, _, nearest)| front > nearest)
+                {
+                    part = Some((handle.uid, Hit { handle: index, distance_squared: 0.0 }, front));
+                }
             }
             continue;
         }

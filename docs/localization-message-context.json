@@ -3293,7 +3293,7 @@
   },
   "blocksCharacters.arms": {
     "locations": [
-      "src/blocks/box-sections.mjs:203",
+      "src/blocks/box-sections.mjs:207",
       "src/blocks/skin-dialog.mjs:110",
       "src/blocks/skin-dialog.mjs:119"
     ],
@@ -3338,7 +3338,7 @@
   },
   "blocksCharacters.classic": {
     "locations": [
-      "src/blocks/box-sections.mjs:204",
+      "src/blocks/box-sections.mjs:208",
       "src/blocks/skin-dialog.mjs:114"
     ],
     "context": "value: arms, label: interfaceText(arms === 'slim' ? 'blocksCharacters.slim' : 'blocksCharacters.classic'), labelKey: arms === 'slim' ? 'blocksCharacters.slim' :"
@@ -3383,7 +3383,7 @@
   },
   "blocksCharacters.dialTip": {
     "locations": [
-      "src/blocks/box-sections.mjs:144"
+      "src/blocks/box-sections.mjs:145"
     ],
     "context": "const dial = dialMarkup({id: 'box-dial', name, index, steps, owned: 'box-dial', tip: {text: interfaceText('blocksCharacters.dialTip'), key: 'blocksCharacters.di"
   },
@@ -3414,8 +3414,8 @@
   },
   "blocksCharacters.facing": {
     "locations": [
-      "src/blocks/box-sections.mjs:143",
-      "src/blocks/box-sections.mjs:159"
+      "src/blocks/box-sections.mjs:144",
+      "src/blocks/box-sections.mjs:160"
     ],
     "context": "const name = target.whole ? interfaceText('blocksCharacters.facing') : interfaceText('blocksCharacters.turnOf', {name: target.part.name});"
   },
@@ -3440,8 +3440,8 @@
   },
   "blocksCharacters.looks": {
     "locations": [
-      "src/blocks/box-sections.mjs:218",
-      "src/blocks/box-sections.mjs:219"
+      "src/blocks/box-sections.mjs:222",
+      "src/blocks/box-sections.mjs:223"
     ],
     "context": "return [{id: 'box-looks', title: interfaceText(info.entry?.kind === 'mob' || !info.entry ? 'blocksCharacters.looks' : 'blocksCharacters.pictures'),"
   },
@@ -3477,13 +3477,13 @@
   },
   "blocksCharacters.packChanged": {
     "locations": [
-      "src/blocks/box-sections.mjs:436"
+      "src/blocks/box-sections.mjs:453"
     ],
     "context": "reskin(found.definition, made, 'blocksCharacters.packChanged');"
   },
   "blocksCharacters.part.angleDescription": {
     "locations": [
-      "src/blocks/box-sections.mjs:170"
+      "src/blocks/box-sections.mjs:174"
     ],
     "context": "description: interfaceText('blocksCharacters.part.angleDescription'), descriptionKey: 'blocksCharacters.part.angleDescription'});"
   },
@@ -3501,7 +3501,7 @@
   },
   "blocksCharacters.part.position": {
     "locations": [
-      "src/blocks/box-sections.mjs:184"
+      "src/blocks/box-sections.mjs:188"
     ],
     "context": "return [{kind: 'markup', html: `<div class=\"ui-row box-position-row\"><span class=\"ui-row-label\" data-i18n=\"blocksCharacters.part.position\">${escapeHTML(interfac"
   },
@@ -3513,7 +3513,7 @@
   },
   "blocksCharacters.part.reset": {
     "locations": [
-      "src/blocks/box-sections.mjs:161",
+      "src/blocks/box-sections.mjs:162",
       "src/blocks/part-handles.mjs:297",
       "src/hotkey-labels.mjs:115",
       "src/ui/command-catalog.mjs:301"
@@ -3522,40 +3522,40 @@
   },
   "blocksCharacters.part.resetPosition": {
     "locations": [
-      "src/blocks/box-sections.mjs:182"
+      "src/blocks/box-sections.mjs:186"
     ],
     "context": "label: interfaceText('blocksCharacters.part.resetPosition'), labelKey: 'blocksCharacters.part.resetPosition',"
   },
   "blocksCharacters.part.resetPositionTip": {
     "locations": [
-      "src/blocks/box-sections.mjs:183"
+      "src/blocks/box-sections.mjs:187"
     ],
     "context": "tip: interfaceText('blocksCharacters.part.resetPositionTip'), tipKey: 'blocksCharacters.part.resetPositionTip'}, {t: interfaceText}, {size: 'sm'});"
   },
   "blocksCharacters.part.resetTip": {
     "locations": [
-      "src/blocks/box-sections.mjs:162"
+      "src/blocks/box-sections.mjs:163"
     ],
     "context": "tip: interfaceText('blocksCharacters.part.resetTip', {name: target.part.name}), tipKey: 'blocksCharacters.part.resetTip', tipParams: {name: target.part.name}}] "
   },
   "blocksCharacters.pictures": {
     "locations": [
-      "src/blocks/box-sections.mjs:218",
-      "src/blocks/box-sections.mjs:219"
+      "src/blocks/box-sections.mjs:222",
+      "src/blocks/box-sections.mjs:223"
     ],
     "context": "return [{id: 'box-looks', title: interfaceText(info.entry?.kind === 'mob' || !info.entry ? 'blocksCharacters.looks' : 'blocksCharacters.pictures'),"
   },
   "blocksCharacters.picturesFrom": {
     "locations": [
-      "src/blocks/box-sections.mjs:212",
-      "src/blocks/box-sections.mjs:213"
+      "src/blocks/box-sections.mjs:216",
+      "src/blocks/box-sections.mjs:217"
     ],
     "context": "const from = elsewhere ? {kind: 'meta', text: info.label ? interfaceText('blocksCharacters.picturesFrom', {pack: info.label}) : interfaceText('blocksCharacters."
   },
   "blocksCharacters.picturesFromAnother": {
     "locations": [
-      "src/blocks/box-sections.mjs:212",
-      "src/blocks/box-sections.mjs:213"
+      "src/blocks/box-sections.mjs:216",
+      "src/blocks/box-sections.mjs:217"
     ],
     "context": "const from = elsewhere ? {kind: 'meta', text: info.label ? interfaceText('blocksCharacters.picturesFrom', {pack: info.label}) : interfaceText('blocksCharacters."
   },
@@ -3588,7 +3588,7 @@
   },
   "blocksCharacters.pose": {
     "locations": [
-      "src/blocks/box-sections.mjs:160"
+      "src/blocks/box-sections.mjs:161"
     ],
     "context": "return [{id: 'box-turn', title: interfaceText('blocksCharacters.pose'), titleKey: 'blocksCharacters.pose',"
   },
@@ -3606,13 +3606,13 @@
   },
   "blocksCharacters.replaceSkin": {
     "locations": [
-      "src/blocks/box-sections.mjs:202"
+      "src/blocks/box-sections.mjs:206"
     ],
     "context": "label: interfaceText('blocksCharacters.replaceSkin'), labelKey: 'blocksCharacters.replaceSkin', data: {'box-replace-skin': ''}}, {t: interfaceText}, {size: 'sm'"
   },
   "blocksCharacters.skin": {
     "locations": [
-      "src/blocks/box-sections.mjs:200"
+      "src/blocks/box-sections.mjs:204"
     ],
     "context": "return [{id: 'box-skin', title: interfaceText('blocksCharacters.skin'), titleKey: 'blocksCharacters.skin', place: 'titled', rows: ["
   },
@@ -3624,44 +3624,44 @@
   },
   "blocksCharacters.slim": {
     "locations": [
-      "src/blocks/box-sections.mjs:204",
+      "src/blocks/box-sections.mjs:208",
       "src/blocks/skin-dialog.mjs:114"
     ],
     "context": "value: arms, label: interfaceText(arms === 'slim' ? 'blocksCharacters.slim' : 'blocksCharacters.classic'), labelKey: arms === 'slim' ? 'blocksCharacters.slim' :"
   },
   "blocksCharacters.tilt": {
     "locations": [
-      "src/blocks/box-sections.mjs:147"
+      "src/blocks/box-sections.mjs:148"
     ],
     "context": "const tilt = target.tiltPart && {kind: 'stepper-field', key: 'box_tilt', label: interfaceText('blocksCharacters.tilt'), labelKey: 'blocksCharacters.tilt', unit:"
   },
   "blocksCharacters.tiltAddsTo": {
     "locations": [
-      "src/blocks/box-sections.mjs:117"
+      "src/blocks/box-sections.mjs:118"
     ],
     "context": "return {kind: 'meta', text: interfaceText('blocksCharacters.tiltAddsTo', params), textKey: 'blocksCharacters.tiltAddsTo', textParams: params};"
   },
   "blocksCharacters.tiltDown": {
     "locations": [
-      "src/blocks/box-sections.mjs:151"
+      "src/blocks/box-sections.mjs:152"
     ],
     "context": "down: {action: 'box-tilt-down', icon: 'step-down', label: interfaceText('blocksCharacters.tiltDown'), labelKey: 'blocksCharacters.tiltDown'},"
   },
   "blocksCharacters.tiltOf": {
     "locations": [
-      "src/blocks/box-sections.mjs:149"
+      "src/blocks/box-sections.mjs:150"
     ],
     "context": "groupLabel: interfaceText('blocksCharacters.tiltOf', {name: target.tiltPart.name}), tip: interfaceText('blocksCharacters.tiltTip'), tipKey: 'blocksCharacters.ti"
   },
   "blocksCharacters.tiltTip": {
     "locations": [
-      "src/blocks/box-sections.mjs:149"
+      "src/blocks/box-sections.mjs:150"
     ],
     "context": "groupLabel: interfaceText('blocksCharacters.tiltOf', {name: target.tiltPart.name}), tip: interfaceText('blocksCharacters.tiltTip'), tipKey: 'blocksCharacters.ti"
   },
   "blocksCharacters.tiltUp": {
     "locations": [
-      "src/blocks/box-sections.mjs:152"
+      "src/blocks/box-sections.mjs:153"
     ],
     "context": "up: {action: 'box-tilt-up', icon: 'step-up', label: interfaceText('blocksCharacters.tiltUp'), labelKey: 'blocksCharacters.tiltUp'}};"
   },
@@ -3697,31 +3697,31 @@
   },
   "blocksCharacters.turnLeft": {
     "locations": [
-      "src/blocks/box-sections.mjs:142"
+      "src/blocks/box-sections.mjs:143"
     ],
     "context": "label: interfaceText(direction < 0 ? 'blocksCharacters.turnLeft' : 'blocksCharacters.turnRight'), labelKey: direction < 0 ? 'blocksCharacters.turnLeft' : 'block"
   },
   "blocksCharacters.turnOf": {
     "locations": [
-      "src/blocks/box-sections.mjs:143"
+      "src/blocks/box-sections.mjs:144"
     ],
     "context": "const name = target.whole ? interfaceText('blocksCharacters.facing') : interfaceText('blocksCharacters.turnOf', {name: target.part.name});"
   },
   "blocksCharacters.turnRight": {
     "locations": [
-      "src/blocks/box-sections.mjs:142"
+      "src/blocks/box-sections.mjs:143"
     ],
     "context": "label: interfaceText(direction < 0 ? 'blocksCharacters.turnLeft' : 'blocksCharacters.turnRight'), labelKey: direction < 0 ? 'blocksCharacters.turnLeft' : 'block"
   },
   "blocksCharacters.useCurrentPack": {
     "locations": [
-      "src/blocks/box-sections.mjs:214"
+      "src/blocks/box-sections.mjs:218"
     ],
     "context": "const useCurrent = elsewhere && info.state === 'ready' ? [{label: interfaceText('blocksCharacters.useCurrentPack'), labelKey: 'blocksCharacters.useCurrentPack',"
   },
   "blocksCharacters.useCurrentPackTip": {
     "locations": [
-      "src/blocks/box-sections.mjs:215"
+      "src/blocks/box-sections.mjs:219"
     ],
     "context": "tip: interfaceText('blocksCharacters.useCurrentPackTip', {pack: info.currentLabel ?? ''}), tipKey: 'blocksCharacters.useCurrentPackTip', tipParams: {pack: info."
   },
@@ -3733,37 +3733,37 @@
   },
   "blocksCharacters.views": {
     "locations": [
-      "src/blocks/box-sections.mjs:153"
+      "src/blocks/box-sections.mjs:154"
     ],
     "context": "const views = {kind: 'segmented', mode: 'pressed', label: interfaceText('blocksCharacters.views'), labelKey: 'blocksCharacters.views', inline: Boolean(tilt), va"
   },
   "blocksCharacters.views16": {
     "locations": [
-      "src/blocks/box-sections.mjs:155"
+      "src/blocks/box-sections.mjs:156"
     ],
     "context": "options: [8, 16].map(count => ({value: count, label: interfaceText(count === 8 ? 'blocksCharacters.views8' : 'blocksCharacters.views16'), labelKey: count === 8 "
   },
   "blocksCharacters.views16Tip": {
     "locations": [
-      "src/blocks/box-sections.mjs:156"
+      "src/blocks/box-sections.mjs:157"
     ],
     "context": "tip: interfaceText(count === 8 ? 'blocksCharacters.views8Tip' : 'blocksCharacters.views16Tip'), tipKey: count === 8 ? 'blocksCharacters.views8Tip' : 'blocksChar"
   },
   "blocksCharacters.views8": {
     "locations": [
-      "src/blocks/box-sections.mjs:155"
+      "src/blocks/box-sections.mjs:156"
     ],
     "context": "options: [8, 16].map(count => ({value: count, label: interfaceText(count === 8 ? 'blocksCharacters.views8' : 'blocksCharacters.views16'), labelKey: count === 8 "
   },
   "blocksCharacters.views8Tip": {
     "locations": [
-      "src/blocks/box-sections.mjs:156"
+      "src/blocks/box-sections.mjs:157"
     ],
     "context": "tip: interfaceText(count === 8 ? 'blocksCharacters.views8Tip' : 'blocksCharacters.views16Tip'), tipKey: count === 8 ? 'blocksCharacters.views8Tip' : 'blocksChar"
   },
   "blocksCharacters.viewsDescription": {
     "locations": [
-      "src/blocks/box-sections.mjs:154"
+      "src/blocks/box-sections.mjs:155"
     ],
     "context": "description: interfaceText('blocksCharacters.viewsDescription'), descriptionKey: 'blocksCharacters.viewsDescription',"
   },
@@ -23592,13 +23592,13 @@
   },
   "inspectorView.angle": {
     "locations": [
-      "src/blocks/box-sections.mjs:169",
+      "src/blocks/box-sections.mjs:173",
       "src/inspector-view.mjs:219",
       "src/inspector-view.mjs:402",
       "src/inspector-view.mjs:506",
       "src/inspector-view.mjs:507"
     ],
-    "context": "return number(interfaceText('inspectorView.angle'), 'joint_angle', angle * 180 / Math.PI, '°', {labelKey: 'inspectorView.angle', labelParams: {},"
+    "context": "return number(interfaceText('inspectorView.angle'), 'box_swing', part.swing ?? 0, '°', {field: false, labelKey: 'inspectorView.angle', labelParams: {},"
   },
   "inspectorView.appearance": {
     "locations": [
