@@ -18,7 +18,7 @@ import {decodeTGA} from '../src/game-art/tga.mjs';
 import {decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
 import {gameArt} from '../src/blocks/app-context.mjs';
 import {placeFigure} from '../src/blocks/characters.mjs';
-import {createTurnTracker, installBoxTurning, pressTargetAt, signedDegrees, stepOptions, tiltWordsKey, trunkOf, turnTarget, turnWordsKey} from '../src/blocks/box-turn.mjs';
+import {createTurnTracker, installBoxTurning, pressTargetAt, seenView, signedDegrees, stepOptions, tiltWordsKey, trunkOf, turnFor, turnSetting, turnTarget, turnWordsKey} from '../src/blocks/box-turn.mjs';
 import {regionOutline} from '../src/blocks/box-turn-cue.mjs';
 import {viewDegrees, viewIndex} from '../src/blocks/box-dial.mjs';
 import {boxLookSections, boxSections, forgetSources, nextLook} from '../src/blocks/box-sections.mjs';
@@ -350,6 +350,106 @@ test('views are named as the viewer sees them, and the dial counts them from the
   assert.deepEqual([0, 1, 4, 7].map(index => viewDegrees(index, 8)), [0, 45, 180, -45]);
   assert.deepEqual([0, 44, -45, 100, 22.5, -22.5].map(degrees => viewIndex(degrees, 8)), [0, 1, 7, 2, 1, 7], 'the nearest view, a half away from zero');
   assert.equal(viewIndex(33.75, 16), 2);
+});
+
+/**
+ * A pose as `getBoxPose` reads it: `steps` views a turn, the figure facing `facing` views, and parts `[segment, parent, turn, tilt]`
+ * (their own turn and tilt in views, in their parent's frame).
+ */
+function posed(steps, facing, parts) {
+  const wrap = n => ((n % steps) + steps) % steps, degrees = n => signedDegrees(n * 360 / steps);
+  return {steps, facing: degrees(facing), view: {turn: wrap(facing), tilt: 0, steps, turnDegrees: degrees(facing), tiltDegrees: 0},
+    parts: parts.map(([segment, parent, turn = 0, tilt = 0]) => ({segment, parent, name: `Part ${segment}`, turn: degrees(turn), tilt: degrees(tilt),
+      view: {turn: wrap(turn), tilt: wrap(tilt), steps, turnDegrees: degrees(turn), tiltDegrees: degrees(tilt)}}))};
+}
+const seenDegrees = (pose, segment, options) => seenView(pose, segment, options).turnDegrees;
+
+test('a part shows the view it is seen in: the facing plus every turn from the root down to it, and setting it is the inverse', () => {
+  // A body (1) at the root, a head (2) on it: facing front, right, back and left, the head at rest and turned one view.
+  for (const facing of [0, 2, 4, 6]) {
+    assert.equal(seenDegrees(posed(8, facing, [[1, null], [2, 1]]), 2), signedDegrees(facing * 45), `the head at rest, facing ${facing * 45}°`);
+    assert.equal(seenDegrees(posed(8, facing, [[1, null], [2, 1, 1]]), 2), signedDegrees(facing * 45 + 45), `the head turned a view, facing ${facing * 45}°`);
+  }
+  assert.equal(seenDegrees(posed(8, 2, [[1, null], [2, 1]]), null), 90, 'the whole figure shows its facing');
+  // A chain of three, each turned a view, on a figure facing right: seen turned away to the left.
+  const chain = posed(8, 2, [[1, null, 1], [2, 1, 1], [3, 2, 1]]);
+  assert.deepEqual([1, 2, 3].map(segment => seenDegrees(chain, segment)), [135, 180, -135]);
+  // A lean above changes no turn: a head on a body leaning a quarter turn faces where the body faces plus its own turn.
+  assert.equal(seenDegrees(posed(8, 2, [[1, null, 0, 2], [2, 1, 1]]), 2), 135);
+  // Sixteen views: 90° and 67.5° are 157.5°.
+  assert.equal(seenDegrees(posed(16, 4, [[1, null], [2, 1, 3]]), 2), 157.5);
+  // Drawn mirrored (its mirror flag), every view shows the other way round; a flip, which negates the facing and every turn, needs nothing.
+  assert.equal(seenDegrees(posed(8, 2, [[1, null], [2, 1, 1]]), 2, {mirrored: true}), -135);
+  assert.equal(seenDegrees(posed(8, -2, [[1, null], [2, 1, -1]]), 2), -135, 'the flipped figure reads as its picture does');
+  // Setting is the inverse: the stored turn is the chosen view less what the parent shows.
+  assert.equal(turnFor(posed(8, 2, [[1, null], [2, 1]]), 2, 0), -90, 'facing right, the head seen from the front is turned a quarter left');
+  assert.equal(turnFor(posed(8, 2, [[1, null], [2, 1]]), null, 3), 135, 'the facing is the view itself');
+  for (const steps of [8, 16]) for (const mirrored of [false, true]) for (let index = 0; index < steps; index++) {
+    const pose = posed(steps, 3, [[1, null, 1, 1], [2, 1, 2], [3, 2, -1]]);
+    const part = pose.parts[2], stored = turnFor(pose, 3, index, {mirrored}), n = viewIndex(stored, steps);
+    part.turn = stored; part.view = {...part.view, turn: n, turnDegrees: viewDegrees(n, steps)};
+    assert.equal(seenView(pose, 3, {mirrored}).turn, index, `${steps} views${mirrored ? ', mirrored' : ''}: chosen ${index}, seen in it`);
+  }
+});
+
+test('Properties, the dial and the message slot say the view a part is seen in, and what is chosen there is what is seen', async () => {
+  const {editor, uid} = await withPlayer();
+  const head = segmentIndex(editor, 'Head');
+  // At every view of the figure, every part of an upright chain shows where the engine sees it from.
+  for (let index = 0; index < 8; index++) {
+    editor.select(uid, -1);
+    editor.setBoxFacing({facing: index * 45});
+    if (index % 2) editor.setBoxPart({segment: partNamed(editor, 'Head').segment, turn: -45});
+    const pose = editor.getBoxPose();
+    // A hand rests at an angle to its arm: below a rest the engine's `seen` is not all of the turn (`upright` false), so it is not compared.
+    const upright = pose.parts.filter(part => part.seen.upright);
+    assert.deepEqual(upright.map(part => part.name).filter(name => /Head|Body|arm|leg/.test(name)).length, 6, 'the head, body, arms and legs are upright');
+    for (const part of upright) {
+      assert.equal(seenView(pose, part.segment).turnDegrees, signedDegrees(part.seen.turnDegrees), `${part.name}, facing ${index * 45}°`);
+    }
+  }
+  editor.select(uid, -1);
+  editor.setBoxPart({segment: partNamed(editor, 'Head').segment, turn: 0});
+  editor.setBoxFacing({facing: 90});
+  editor.select(uid, head);
+  const pose = () => boxSections(editor, {joint: true})[0], html = () => pose().rows[0].html;
+  assert.match(html(), /aria-valuenow="2"[^>]*aria-valuetext="Facing right, 90°"/, 'the head of a figure facing right is seen from its right');
+  assert.match(html(), /data-i18n="blocksCharacters\.viewLabel\.facingRight"/, 'and the words beside the dial say so');
+  // The front notch chosen: the head is stored turned a quarter left, seen from the front, as one history step.
+  undoable(editor, () => editor.setBoxPart(turnSetting(turnTarget(editor), 0)));
+  assert.equal(partNamed(editor, 'Head').turn, -90);
+  assert.equal(partNamed(editor, 'Head').seen.turnDegrees, 0, 'the engine sees it from the front');
+  assert.match(html(), /aria-valuenow="0"[^>]*aria-valuetext="Front, 0°"/);
+  editor.undo();
+  assert.equal(partNamed(editor, 'Head').turn, 0, 'undo puts the head back');
+  // A step turns a view from where it is seen, and the message slot names that view.
+  const turning = installBoxTurning(fakeApp(editor));
+  turning.run('box-turn-right', {timeStamp: 0});
+  assert.equal(turning.message().message, '· turned away, right · 135°');
+  turning.release('box-turn-right');
+  editor.undo();
+  // Rolled a quarter turn (lying down), the head is still seen from its right: the roll turns the picture, not the view.
+  editor.rotateFigure(-Math.PI / 2);
+  assert.match(html(), /aria-valuetext="Facing right, 90°"/);
+  editor.undo();
+  // A lean above: the head's turn still adds to the facing, and its Tilt (its own) says whose tilt it rides on.
+  editor.setBoxPart({segment: partNamed(editor, 'Body').segment, tilt: 45});
+  assert.match(html(), /aria-valuetext="Facing right, 90°"/);
+  assert.deepEqual(pose().rows.find(row => row.textKey === 'blocksCharacters.tiltAddsTo')?.text, "Head's tilt adds to Body's (tilted up · 45°)");
+  assert.equal(pose().rows[1].rows[0].value, 0, 'the head\'s own tilt');
+  editor.undo();
+  assert.ok(!pose().rows.some(row => row.textKey === 'blocksCharacters.tiltAddsTo'), 'no note while nothing above leans');
+  // Drawn mirrored, its front points to the screen's left: the dial and a step go the way the picture does.
+  editor.select(uid, -1);
+  editor.updateObject({image_text_flags: 1});
+  editor.select(uid, head);
+  assert.match(html(), /aria-valuetext="Facing left, 90°"/);
+  turning.run('box-turn-right', {timeStamp: 1000});
+  assert.equal(turning.message().message, '· turned left · 45°', 'E turns it toward the screen\'s right');
+  turning.release('box-turn-right');
+  editor.setBoxPart(turnSetting(turnTarget(editor), 0));
+  assert.equal(partNamed(editor, 'Head').seen.turnDegrees, 0, 'the front chosen is the front seen');
+  turning.cancel();
 });
 
 test('a turn is part of the pose key: it holds between keys even when they ease, and Auto key keys it at the playhead', async () => {

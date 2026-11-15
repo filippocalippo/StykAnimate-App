@@ -6,7 +6,8 @@
  * whole figure's tilt is its body's lean); a held key repeats a few views a second and the whole hold is one history step, as
  * a drag is. While D is held the part a drag would turn is outlined on the stage (box-turn-cue.mjs), and the stage header's
  * message slot names it, its view and which way to drag ("Head · front · 0° · drag sideways to turn, up to tilt"); while a
- * turn is under way it names what turns and its view ("Head · turned right · 45°").
+ * turn is under way it names what turns and its view ("Head · turned right · 45°"). A view named or chosen anywhere is the view
+ * the part is seen in on the screen (`seenView`, `turnFor`), not the turn it stores relative to its parent.
  *
  * The arithmetic of a drag is `createTurnTracker` (pure): a view every `step` pixels from where the drag started, a few
  * pixels of hysteresis on each boundary so a pointer resting on one never flickers between two views, the axis the one the
@@ -80,6 +81,60 @@ export function signedDegrees(degrees) {
   return d > 180 ? d - 360 : d;
 }
 
+/** The view's index (0 at the front, counting toward the viewer's right) as degrees in (-180, 180]. */
+export const viewDegrees = (index, steps) => signedDegrees(index * 360 / steps);
+/** The index of `degrees` among `steps` views (the nearest, a half away from zero, as the engine rounds: `step_index`). */
+export function viewIndex(degrees, steps) {
+  const step = 360 / steps, n = Math.sign(degrees) * Math.round(Math.abs(degrees) / step);
+  return ((n % steps) + steps) % steps;
+}
+
+// ---- the view a part is seen in
+
+/** A part's own turn in whole views of `steps` (its `view` as the engine rounds it, else its stored turn rounded the same way). */
+const ownTurn = (entry, steps) => entry.view && entry.view.steps === steps ? entry.view.turn : viewIndex(Number(entry.turn) || 0, steps);
+const wrap = (index, steps) => ((index % steps) + steps) % steps;
+
+/**
+ * The turns of the box figure `pose` (`getBoxPose`) from its facing down to the part with segment id `segment` (null: the facing
+ * alone), added up in whole views and wrapped into 0..steps: the view a part is seen in as the figure stands, unmirrored. Each part
+ * turns about its parent's upright axis, so down a chain with no rest or tilt in it this is exactly where the engine sees the part
+ * from (its `seen`); where a part above leans it is still what a person means: a head on a leaning body faces where the body faces
+ * plus its own turn.
+ */
+function turnsDownTo(pose, segment) {
+  const steps = pose.steps, bySegment = new Map(pose.parts.map(entry => [entry.segment, entry]));
+  let sum = pose.view && pose.view.steps === steps ? pose.view.turn : viewIndex(Number(pose.facing) || 0, steps);
+  // At most one visit a part: a damaged chain that loops never hangs the interface.
+  for (let entry = bySegment.get(segment), left = pose.parts.length; entry && left > 0; entry = bySegment.get(entry.parent), left--) sum += ownTurn(entry, steps);
+  return wrap(sum, steps);
+}
+
+/**
+ * The view the part with segment id `segment` of the box figure `pose` describes is seen in, as a person reads it on the screen
+ * (null: the whole figure, its facing): `{turn, steps, turnDegrees}`, `turn` the view's index, 0 at the front counting toward the
+ * viewer's right. It is the figure's facing plus the turns of every part from the root down to it (`turnsDownTo`). A figure drawn
+ * mirrored (its mirror flag) shows every view the other way round: its front points to the screen's left when it faces right.
+ * The one rule for what the dial, Properties' words and the message slot say of a turn; `turnFor` is its inverse.
+ */
+export function seenView(pose, segment = null, {mirrored = false} = {}) {
+  const steps = pose.steps, sum = turnsDownTo(pose, segment), turn = mirrored ? wrap(-sum, steps) : sum;
+  return {turn, steps, turnDegrees: viewDegrees(turn, steps)};
+}
+
+/**
+ * The turn to store for the part with segment id `segment` (null: the figure's facing) so that it is seen in view `index`
+ * (`seenView`'s `turn`): the chosen view less what its parent shows, in degrees in (-180, 180].
+ */
+export function turnFor(pose, segment, index, {mirrored = false} = {}) {
+  const steps = pose.steps, seen = mirrored ? -index : index;
+  const above = segment == null ? 0 : turnsDownTo(pose, pose.parts.find(entry => entry.segment === segment)?.parent ?? null);
+  return viewDegrees(wrap(seen - above, steps), steps);
+}
+
+/** Whether the figure `uid` is drawn mirrored (its mirror flag, as the engine reads it: any value but none). */
+export const drawnMirrored = (editor, uid) => Boolean(editor.evaluatedFrame?.objects?.find(object => object.unique_id === uid)?.image_text_flags);
+
 /**
  * The words of a view: front, turned right, facing right, turned away to the right, back, and the same to the left. `form`
  * is 'view' for the words inside a line ("Head · turned right · 45°") and 'viewLabel' for words that stand alone (the dial).
@@ -141,14 +196,26 @@ export const isBody = (pose, part) => Boolean(part) && trunkOf(pose)?.segment ==
 
 /**
  * What a turn acts on for the part with segment id `segment` of the box figure `pose` describes (none: the whole figure):
- * `{pose, part, whole, name, view, figureName, tiltPart, tiltView}`. `whole` turns the figure's facing (no part, or its body);
- * a tilt tilts `tiltPart`: the part, or for the whole figure its body (a lean); null for a figure without a body.
+ * `{pose, part, whole, mirrored, name, view, figureName, tiltPart, tiltView}`. `whole` turns the figure's facing (no part, or its
+ * body); `view` is the view it is seen in (`seenView`: its turn as the screen shows it, its tilt its own); a tilt tilts
+ * `tiltPart`: the part, or for the whole figure its body (a lean); null for a figure without a body. A tilt is the part's own,
+ * in its parent's frame (`tiltView`): tilts about axes a turn lies between do not add up.
  */
 export function turnTargetOf(editor, pose, segment) {
   const part = segment != null ? pose.parts.find(entry => entry.segment === segment) ?? null : null;
   const figureName = findFigureType(editor.report.figure_types, pose.figure)?.name || interfaceText('inspectorView.figure');
-  const whole = !part || isBody(pose, part), tiltPart = part ?? trunkOf(pose);
-  return {pose, part, whole, figureName, name: whole ? figureName : part.name, view: whole ? pose.view : part.view, tiltPart, tiltView: tiltPart?.view ?? null};
+  const whole = !part || isBody(pose, part), tiltPart = part ?? trunkOf(pose), mirrored = drawnMirrored(editor, pose.object);
+  const view = {...(whole ? pose.view : part.view), ...seenView(pose, whole ? null : part.segment, {mirrored})};
+  return {pose, part, whole, mirrored, figureName, name: whole ? figureName : part.name, view, tiltPart, tiltView: tiltPart?.view ?? null};
+}
+
+/**
+ * What sets `target` (`turnTargetOf`) to be seen in view `index`: `setBoxFacing`'s options for the whole figure, `setBoxPart`'s for
+ * a part (`turnFor`). One call, so one history step.
+ */
+export function turnSetting(target, index) {
+  const {pose, mirrored} = target;
+  return target.whole ? {facing: turnFor(pose, null, index, {mirrored})} : {segment: target.part.segment, turn: turnFor(pose, target.part.segment, index, {mirrored})};
 }
 
 /** The figure type of what the figure `uid` shows on the current frame, or null. */
@@ -199,10 +266,14 @@ export function turnTarget(editor) {
   return pose ? turnTargetOf(editor, pose, editor.figure?.segments?.[editor.selectedJoint]?.segment_id) : null;
 }
 
-/** The step a turn or a tilt of `target` takes, as `stepBoxTurn`'s options. */
+/**
+ * The step a turn or a tilt of `target` takes, as `stepBoxTurn`'s options: a view either way from where it is seen (positive
+ * toward the viewer's right, so the stored turn goes the other way on a figure drawn mirrored), or a tilt (positive up).
+ */
 export function stepOptions(target, direction, tilt = false) {
   if (tilt) return target.tiltPart ? {segment: target.tiltPart.segment, tilt: direction} : null;
-  return target.whole ? {turn: direction} : {segment: target.part.segment, turn: direction};
+  const turn = target.mirrored ? -direction : direction;
+  return target.whole ? {turn} : {segment: target.part.segment, turn};
 }
 
 /**

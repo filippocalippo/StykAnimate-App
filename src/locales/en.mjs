@@ -7467,6 +7467,7 @@ const messages = {
   "blocksCharacters.turnRight": "Turn right",
   "blocksCharacters.tilt": "Tilt",
   "blocksCharacters.tiltOf": "Tilt of {name}",
+  "blocksCharacters.tiltAddsTo": "{part}'s tilt adds to {above}'s ({view})",
   "blocksCharacters.tiltTip": "Drag sideways to tilt a view at a time",
   "blocksCharacters.tiltDown": "Tilt down",
   "blocksCharacters.tiltUp": "Tilt up",
