@@ -149,7 +149,7 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   selection as Q and E do (a whole figure's tilt is its body's lean). Over a joint of a figure with 3D parts, or the artwork
   of a figure that is not a box figure, D keeps posing 3D parts in depth; a flat figure's joints are passed over. A drag is one history step. While D is held the part a drag would turn is outlined on
   the stage with Build's highlight of what the pointer is over (the selection blue, dashed, a light tint), or the whole
-  figure's bounds when the drag turns the whole figure; the outline is where the artwork pick finds that part
+  figure's bounds, outlined without the tint, when the drag turns the whole figure; the outline is where the artwork pick finds that part
   (`box-turn-cue.mjs`), and it goes when D is released. The message slot names it, its view and which way to drag ("Head
   · front · 0° · drag sideways to turn, up to tilt"; over the body "… up to lean"), and while a turn is under way what
   turns and its view ("Head · turned right · 45°").
