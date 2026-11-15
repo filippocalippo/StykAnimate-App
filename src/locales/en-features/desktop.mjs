@@ -82,6 +82,7 @@ export default Object.freeze({
   "desktop.gameArtSources.errors.noPlayerHasThisName": "No player has this name.",
   "desktop.gameArtSources.errors.thisPlayerUsesADefaultSkin": "This player uses a default skin.",
   "desktop.gameArtSources.errors.theSkinIsNotASkinPicture": "The skin from the game services is not a skin picture.",
+  "desktop.gameArtSources.errors.thePlayerServiceHasChanged": "The game's player service answered in a way this version does not understand. An update of StykAnimate may fix it.",
   "desktop.gameArtStore.errors.invalidPackDescription": "The description of this game art is not valid.",
   "desktop.gameArtStore.errors.notEnoughDiskSpace": "There is not enough disk space to keep this game art.",
   "desktop.gameArtStore.errors.anotherPackIsBeingWritten": "Wait for the game art being stored to finish.",

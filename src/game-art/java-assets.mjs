@@ -1,6 +1,7 @@
-import {COLOR_MAP_DEFAULT, DEFAULT_TINTS, tintMapFor, tintedWithoutIndex, toHex, validId} from './catalog.mjs';
+import {COLOR_MAP_DEFAULT, DEFAULT_SKIN, DEFAULT_TINTS, displayName, tintMapFor, tintedWithoutIndex, toHex, validId} from './catalog.mjs';
 import {CatalogBuilder} from './build.mjs';
 import {readSprites} from './sprites.mjs';
+import {analyse} from './pictures.mjs';
 
 /** Java Edition: a client archive or a resource pack laid out as `assets/minecraft/…` (docs/GAME-ART.md).
  * Blocks come from their blockstates and models, items from their item models, the interface sprites from the GUI
@@ -184,7 +185,38 @@ export async function readJavaAssets(layers, {decode, pictures, signal, progress
     progress({phase: 'interface', done: 0, total: 1});
     await readSprites({layers, builder, add, decode, sprite: key => [`${NS}textures/gui/sprites/${JAVA_SPRITES[key]}.png`], sheet: name => `${NS}textures/gui/${name}.png`});
   }
+  if (what.skins !== false && !changedOnly) await readPlayerSkins(layers, builder);
   return {builder, tints};
+}
+
+const PLAYER_SKINS = `${NS}textures/entity/player/`;
+/**
+ * The game's own player skins, the ones it gives a player who has none (docs/GAME-ART.md, "The game's own skins"): each
+ * name under `entity/player/` once, an entry of kind `skin` whose picture is its skin for classic arms (`wide/`) and,
+ * where the game has both, `slim` its skin for slim arms; a skin the game has for slim arms only is that picture, with
+ * `arms: 'slim'`. Versions before those folders keep one skin at `entity/<DEFAULT_SKIN>.png`. A picture that is not a
+ * skin's size is left out. Names and pictures are read from the archive: the app knows none of them.
+ */
+async function readPlayerSkins(layers, builder) {
+  const names = arms => layers.list(`${PLAYER_SKINS}${arms}/`, {extension: '.png'}).filter(validId);
+  const wide = new Set(names('wide')), slim = new Set(names('slim'));
+  const skins = [...new Set([...wide, ...slim])].sort().map(id => ({id, classic: wide.has(id) ? `${PLAYER_SKINS}wide/${id}.png` : null, slim: slim.has(id) ? `${PLAYER_SKINS}slim/${id}.png` : null}));
+  if (!skins.length) skins.push({id: DEFAULT_SKIN, classic: `${NS}textures/entity/${DEFAULT_SKIN}.png`, slim: null});
+  const skinSized = picture => picture.width >= 64 && picture.width % 64 === 0 && (picture.height === picture.width || picture.height * 2 === picture.width);
+  for (const {id, classic, slim: thin} of skins) {
+    const read = async path => {
+      const texture = path ? await builder.texture(path) : null;
+      return texture && skinSized(texture.picture) ? texture.picture : null;
+    };
+    const [wideSkin, slimSkin] = await Promise.all([read(classic), read(thin)]);
+    const main = wideSkin ?? slimSkin;
+    if (!main || builder.keys.has(`skin/${id}`)) continue;
+    const {transparency, mean} = analyse(main);
+    const entry = {key: `skin/${id}`, kind: 'skin', id, name: displayName(id), category: 'Skins', picture: await builder.pictures.add(main), width: main.width, height: main.height,
+      arms: wideSkin ? 'classic' : 'slim', transparency, mean: toHex(mean)};
+    if (wideSkin && slimSkin) entry.slim = {picture: await builder.pictures.add(slimSkin), width: slimSkin.width, height: slimSkin.height};
+    builder.keys.add(entry.key); builder.entries.push(entry);
+  }
 }
 
 /** The pictures of an item drawn flat (its model's layers, bottom first), or null for an item drawn as a block or

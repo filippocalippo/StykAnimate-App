@@ -1516,6 +1516,7 @@ export default Object.freeze({
   "errors.gameArt.thisIsNotACharacter": "This is not a character.",
   "errors.gameArt.thisIsNotAnItem": "This is not an item or a block.",
   "errors.gameArt.thisIsNotAnInterfacePicture": "This is not an interface picture.",
+  "errors.gameArt.thisSkinIsNotInTheGameArt": "This skin is not in the game art connected now.",
   "errors.gameArt.theMobsCouldNotBeAdded": "The game art was added, but its mobs were not: {cause} Connect the game again to add them.",
   "errors.gameArt.theGameArtStoppedUnexpectedly": "Something unexpected stopped the game art from being read.",
   "errors.builds.thisFileIsNotABuild": "This file is not a build. Choose a .schem, .nbt or .litematic file.",

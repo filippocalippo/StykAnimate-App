@@ -258,6 +258,11 @@ pictures arrive. Not done.
 
 ## What is bounded now
 
+- **Pictures of box figures in the interface** (`boxPictures`, `src/blocks/box-pictures.mjs`): the turn dial and the skin
+  dialog keep the last 32 they drew, the Library's mob and character cards the last 96 (each a bitmap of a card's size,
+  at most some 13 MB on a screen of two pixels a point), the least recently used closed first. The Library's are closed
+  when the game art changes; the dial's when the game art changes or another document opens.
+
 - **Pictures** (`styk_engine::images`, `Budgets::picture_bytes`): a picture is decoded only while the
   decoded pictures waiting for the renderer, and those being decoded, are under a thirtieth of the
   memory (64 MiB of 2 GiB); a decode that finds no room is parked (its queue node moves into the image

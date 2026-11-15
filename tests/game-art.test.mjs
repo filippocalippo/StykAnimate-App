@@ -8,7 +8,7 @@ import {decodeTGA} from '../src/game-art/tga.mjs';
 import {decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
 import english from '../src/locales/en.mjs';
 import {buildZip, rgbaPNG, writeTGA} from './support/zip-fixture.mjs';
-import {COLORS, bedrockPack, javaGame, javaGameFiles, javaPack} from './support/game-art-fixture.mjs';
+import {COLORS, SKIN_COLORS, bedrockPack, javaGame, javaGameFiles, javaPack} from './support/game-art-fixture.mjs';
 
 // Node has no browser decoder: the tests' own pictures are 8-bit RGBA, which the app's PNG reader takes. The browser
 // test (tests/game-art.browser.mjs) runs the worker with the browser's decoder on indexed, grey and 16-bit pictures.
@@ -82,7 +82,7 @@ test('a client archive becomes a catalogue of blocks, items, sprites and one atl
   // Listing order: kind, then category, then name.
   const kinds = catalogue.entries.map(e => e.kind);
   assert.deepEqual(kinds, [...kinds].sort((a, b) => ['block', 'item', 'ui', 'effect'].indexOf(a) - ['block', 'item', 'ui', 'effect'].indexOf(b)));
-  assert.deepEqual(catalogue.counts, {block: 9, item: 3, ui: 2, effect: 1, animated: 2, tinted: 3, approximate: 1, guessed: 0, pictures: pictures.size, pictureBytes: [...pictures.values()].reduce((n, b) => n + b.length, 0)});
+  assert.deepEqual(catalogue.counts, {block: 9, item: 3, ui: 2, effect: 1, skin: 0, animated: 2, tinted: 3, approximate: 1, guessed: 0, pictures: pictures.size, pictureBytes: [...pictures.values()].reduce((n, b) => n + b.length, 0)});
 
   // Every picture is a plain RGBA PNG named by its SHA-256.
   for (const [sha, bytes] of pictures) {
@@ -108,8 +108,25 @@ test('older versions keep the interface on shared sheets, cut by position', asyn
   assert.deepEqual(await pixel(pictures, hotbar.picture, 100, 10), COLORS.hotbar);
 });
 
+test("the game's own player skins are listed by name, each with its arm widths; an older version's one skin too", async () => {
+  const {catalogue, pictures} = await extract({source: javaGame({skins: true}), expect: 'game'});
+  const skins = catalogue.entries.filter(e => e.kind === 'skin');
+  assert.deepEqual(skins.map(e => [e.key, e.name, e.arms, Boolean(e.slim)]), [['skin/kit', 'Kit', 'slim', false], ['skin/rowan', 'Rowan', 'classic', false], ['skin/steve', 'Steve', 'classic', true]],
+    'one entry a name, after every other kind; a picture that is not a skin is left out');
+  assert.equal(catalogue.entries.at(-1).kind, 'skin');
+  const steve = skins.find(e => e.id === 'steve');
+  assert.deepEqual([steve.width, steve.height, steve.category, catalogue.counts.skin], [64, 64, 'Skins', 3]);
+  assert.deepEqual(await pixel(pictures, steve.picture, 8, 8), SKIN_COLORS.steve);
+  assert.deepEqual(await pixel(pictures, steve.slim.picture, 8, 8), SKIN_COLORS.steveSlim);
+  assert.equal(steve.atlas, undefined, 'skins take no atlas cell');
+  // Before the game kept a folder of skins, it had one.
+  const older = javaGameFiles().concat({name: 'assets/minecraft/textures/entity/steve.png', data: rgbaPNG(64, 32, () => SKIN_COLORS.rowan)});
+  const old = (await extract({source: buildZip(older), expect: 'game'})).catalogue.entries.filter(e => e.kind === 'skin');
+  assert.deepEqual(old.map(e => [e.key, e.arms, e.width, e.height]), [['skin/steve', 'classic', 64, 32]]);
+});
+
 test('a resource pack read over its game lists what it changes under the game\'s keys', async () => {
-  const pack = javaPack(), {catalogue, pictures} = await extract({source: pack, base: new Blob([javaGame()]), expect: 'pack'});
+  const pack = javaPack(), {catalogue, pictures} = await extract({source: pack, base: new Blob([javaGame({skins: true})]), expect: 'pack'});
   assert.deepEqual(catalogue.source, {edition: 'java', kind: 'pack', packFormat: 46, base: 'test-1', version: undefined, bytes: catalogue.source.bytes, entries: 5, sha256: sha256(pack)});
   assert.deepEqual(catalogue.entries.map(e => e.key), ['block/glimmer_stone', 'item/ruby_sword']);
   assert.deepEqual(await pixel(pictures, catalogue.entries[0].picture), COLORS.packStone);

@@ -106,6 +106,8 @@ export default Object.freeze({
   "blocksCharacters.orDropASkin": "Or drop a skin file here.",
   "blocksCharacters.skinFile": "{name}",
   "blocksCharacters.plainSkin": "The app's plain skin",
+  "blocksCharacters.gameSkins": "Game skins",
+  "blocksCharacters.connectForSkins": "Connect the game to use its own skins.",
   "blocksCharacters.playerNameLabel": "Name",
   "blocksCharacters.lookUp": "Look up",
   "blocksCharacters.nameIsSent": "The name you type is sent to the game's service to find that player's skin.",

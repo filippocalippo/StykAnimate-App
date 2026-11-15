@@ -1099,7 +1099,11 @@ framed by the dialog's view, and the examples gallery). `pose` (`Previews::pose`
 document, like an edit frame of the stage but through the camera it carries, with the document at the
 editor's revision: the parallax monitor (`src/camera-motion-ui.mjs`), which shows how a camera position
 moves the layers. Both run in the worker, on its device or the CPU, one request at a time, and hand the
-picture over as an `ImageBitmap`; a request cancelled before it starts is never sent.
+picture over as an `ImageBitmap`; a request cancelled before it starts is never sent. A `sketch` asked with `pixels`
+is read back in the worker and handed over as its RGBA pixels, of which the page makes the bitmap: a bitmap of the
+worker's GPU canvas costs the page's frames about 25 ms to bring in (measured in the desktop app on 2026-11-15:
+twenty new bitmaps painted into canvases cost one frame of 470 to 580 ms), which the Library's cards, many small
+pictures at once, cannot pay ([BLOCKS.md](../BLOCKS.md#in-the-library)).
 
 **The camera monitor** (`src/camera-monitor.mjs`, in the Camera inspector): where the engine drew
 the stage's frame, `drawCameraMonitor` on the stage (`Stage::render_monitor`) draws that frame
