@@ -284,7 +284,7 @@ fn a_box_pose_reads_and_one_that_does_not_make_sense_is_left_out() {
     let pose = |key: usize| doc.keyframes[key].objects[0].box_pose.clone().expect("a box pose");
     let a = pose(0);
     assert_eq!((a.facing, a.steps), (0.0, None));
-    assert_eq!(a.part(HEAD), boxes::PartPose { turn: 45.0, tilt: 0.0, ..Default::default() });
+    assert_eq!(a.part(HEAD), boxes::PartPose { turn: 45.0, tilt: 0.0, offset: [1.5, -2.0] });
     assert_eq!(a.part(TAIL), boxes::PartPose { turn: 0.0, tilt: -22.5, ..Default::default() });
     assert_eq!(a.part(BODY), boxes::PartPose::default());
     let b = pose(1);
@@ -299,6 +299,10 @@ fn a_box_pose_reads_and_one_that_does_not_make_sense_is_left_out() {
         (r#"{"parts":{"abc":{}}}"#, "not a segment id"),
         (r#"{"parts":{"02":{}}}"#, "not a segment id"),
         (r#"{"parts":{"2":{"turn":"x"}}}"#, "turn is not a finite number"),
+        (r#"{"parts":{"2":{"offset":[1]}}}"#, "offset of part 2 is not two numbers"),
+        (r#"{"parts":{"2":{"offset":"x"}}}"#, "offset of part 2 is not two numbers"),
+        (r#"{"parts":{"2":{"offset":[0,1e9]}}}"#, "offset of part 2 is not within 10000 texels"),
+        (r#"{"parts":{"2":{"offset":[1,"x"]}}}"#, "offset of part 2 is not two numbers"),
         (r#"{"parts":{"2":5}}"#, "is not a record"),
         (r#"{"parts":[]}"#, "parts are not a record"),
         (r#"5"#, "not a record"),

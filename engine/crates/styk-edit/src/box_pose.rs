@@ -34,6 +34,9 @@ const MAX_PICTURE_SIDE: u32 = 8192;
 const DEFAULT_UNIT: f64 = 4.0;
 /// How far apart two coordinates of a model may be and still count as each other's mirror image (texels).
 const TWIN_TOLERANCE: f64 = 1e-6;
+/// How far from its rest direction a part's stored angle may be and still be at rest for `resetBoxPart` (radians): the rounding of
+/// a turn worked out in floating point, never a swing a person made.
+const REST_TOLERANCE: f64 = 1e-12;
 
 fn invalid(key: &str) -> EditError {
     EditError::Invalid(key.into())
@@ -648,13 +651,19 @@ impl Editor {
         let mut changed = false;
         for id in ids {
             let Some(index) = figure.segments.iter().position(|s| s.id == *id) else { continue };
-            // The angle as the turns of the parts above left it.
+            // The angle as the turns of the parts above left it, and its rest the nearest way round: exactly its rest direction, so a
+            // part put back is at rest to the bit and putting it back again changes nothing.
             let angle = stored_angles(&self.frame_objects()[slot], &definition)[index];
             let delta = styk_math::shortest(rests[index] - angle);
-            if delta != 0.0 {
-                self.rotate_joint_by(slot, index, delta, true, false)?;
-                changed = true;
+            if delta.abs() <= REST_TOLERANCE {
+                continue;
             }
+            let rest = rests[index] + ((angle + delta - rests[index]) / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+            self.rotate_joint_by(slot, index, delta, true, false)?;
+            if let Some(record) = self.frame_object_mut(slot) {
+                crate::pose::set_item(record, "angles", index, rest);
+            }
+            changed = true;
         }
         Ok(changed)
     }
