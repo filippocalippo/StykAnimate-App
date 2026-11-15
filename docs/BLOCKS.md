@@ -151,8 +151,10 @@ the game-art service and the build worker load lazily through `block-readers.mjs
 
 - **Making one.** *New block layer* is offered wherever a drawing layer is made: the second row of Draw's + corner list, the
   timeline's New layer split and its menu's New layer rows, and the Layers popover's foot. The layer ("Blocks 1") is made,
-  selected (in the editor, the app and the timeline) and Draw opens on it; when the palette lacks the current block, the
-  block joins it in the same history step, so the first stroke is drawn as it goes. A layer's row in both timeline views
+  selected (in the editor, the app and the timeline) and Draw opens on it, in one history step that also holds its first key
+  for the whole animation (the timeline's own insert of frames on that layer alone), so a world painted once shows on every
+  frame, where a drawing layer's first cel holds one frame; when the palette lacks the current block, the block joins it in the
+  same step, so the first stroke is drawn as it goes. A layer's row in both timeline views
   reads as a drawing layer's does: a key wherever the world changes, hollow keys over neutral cels, and a block glyph after
   its name.
 - **The tools.** While a block layer is selected in Draw the rail shows **Place** (B), **Break** (E), **Fill** (G), **Box** (U),
@@ -169,8 +171,8 @@ the game-art service and the build worker load lazily through `block-readers.mjs
   does not move it there.
 - **The stage header** shows, for Place, Box, Pick and Fill, the current block (its picture and name; a click goes to the
   palette's search) and the **hotbar**: nine slots, chosen with the number keys 1 to 9 or a click; a block dragged from the
-  palette lands in a slot, and a slot's menu clears it. Choosing a block puts it in the active slot, as the game's inventory
-  does, unless a slot already holds it. Fill adds its mode; Select its commands while a selection exists. Slots and the
+  palette lands in a slot, and a slot's menu clears it. Choosing a block selects the slot that holds it, else puts it in the
+  first empty slot, else (all nine full) in the active slot, as the game's inventory does. Fill adds its mode; Select its commands while a selection exists. Slots and the
   blocks used last are kept by block id between sessions (`blocksHotbar`, `blocksRecent` in the editor settings).
 - **A world wider than the stage.** Pan and zoom go anywhere on the layer (zoom down to 0.1%); the artboard stays drawn as
   the camera's frame. Fit (Shift+1) frames the artboard; Fit selection (Shift+2, and the zoom menu's row) frames the
@@ -221,7 +223,7 @@ small dialog: the reader's preview of the slice and the build's size, **View** (
 shows, or One layer with its depth), **Into** (a new block layer named after the file, or the selected block layer), for a new
 layer a tick that adds the wall behind as a second, darker layer under it, and how many blocks have no picture yet. Each
 change reads the preview again; **Bring in** reads the slice and lands it, the new layers and their blocks, as one history
-step (the session's batch), standing on the artboard: its middle at the artboard's middle, its lowest row near its bottom.
+step (the session's batch; a new layer's key held for the whole animation, as above), standing on the artboard: its middle at the artboard's middle, its lowest row near its bottom.
 Draw opens on the layer, and the message says what came in, with Undo.
 
 ## Breaking, placing and drops (Planned)

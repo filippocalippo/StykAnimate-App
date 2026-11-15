@@ -168,7 +168,7 @@
     block-size: 148px; border-radius: var(--radius-md); scrollbar-width: thin;
   }
   .blocks-palette-grid:where(:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }
-  .blocks-palette-canvas { position: sticky; inset-block-start: 0; display: block; image-rendering: pixelated; pointer-events: none; }
+  .blocks-palette-canvas { position: sticky; inset-block-start: 0; display: block; inline-size: 100%; image-rendering: pixelated; pointer-events: none; }
   .blocks-palette-spacer { pointer-events: none; }
   .blocks-palette-hover { position: absolute; inset-block-start: 0; inset-inline-start: 0; border-radius: var(--radius-xs); cursor: pointer; }
   .blocks-palette-hover[hidden] { display: none; }

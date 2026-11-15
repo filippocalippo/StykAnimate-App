@@ -20,6 +20,8 @@
  * every edit is an editor call.
  */
 import {t as interfaceText} from '../localization.mjs';
+import {messageError} from '../localized-error.mjs';
+import {UserActionError} from '../user-action-error.mjs';
 import {worldToScreen} from '../renderer-geometry.mjs';
 import {registerCardKind} from './card-kinds.mjs';
 import {gameArt} from './app-context.mjs';
@@ -36,6 +38,10 @@ export const BLOCK_TOOLS = Object.freeze(['place', 'break', 'fill', 'box', 'sele
 const PAINTING = new Set(['place', 'fill', 'box']);
 const HOTBAR_SLOTS = 9;
 const RECENT = 24;
+/** The engine's refusals a person meets while editing blocks, as the app's user-action errors (warnings). */
+const REFUSALS = /^errors\.(?:blocks|editorLayerSheet)\./;
+export const asUserAction = error => (error && !(error instanceof UserActionError) && REFUSALS.test(error.messageKey ?? '')
+  ? messageError(new UserActionError(error.message), error.messageKey, error.messageParams ?? {}) : error);
 const toolOf = id => (typeof id === 'string' && id.startsWith('blocks-') ? id.slice(7) : null);
 const isBlockLayer = layer => Boolean(layer?.blocks && layer.kind === 'layer');
 const sameRect = (a, b) => a?.x0 === b?.x0 && a?.y0 === b?.y0 && a?.x1 === b?.x1 && a?.y1 === b?.y1;
@@ -43,7 +49,9 @@ const ordered = ({x0, y0, x1, y1}) => ({x0: Math.min(x0, x1), y0: Math.min(y0, y
 
 export class BlockTools {
   constructor({drawing, editor, state, overlay, viewport, onRender, onOverlayRender, onUI, onError, onStatus, beforeEdit}) {
-    Object.assign(this, {drawing, editor, state, overlay, viewport, onRender, onOverlayRender, onUI, onError, onStatus, beforeEdit});
+    // The engine's refusal of a block edit (a fill too large, a hidden layer, a cell past the world's edge) is the person's
+    // precondition, said as a warning, never an app failure to send feedback about or count as a problem.
+    Object.assign(this, {drawing, editor, state, overlay, viewport, onRender, onOverlayRender, onUI, onError: error => onError(asUserAction(error)), onStatus, beforeEdit});
     this.lastTool = 'place';
     this.drawTool = 'drawing-brush';
     this.fillMode = 'same';
@@ -186,7 +194,11 @@ export class BlockTools {
     const at = this.hotbar.ids.indexOf(id);
     if (slot !== null) this.hotbar.set(slot, id);
     else if (at >= 0) this.slot = at;
-    else this.hotbar.set(this.slot, id);
+    else {
+      const empty = this.hotbar.ids.indexOf(null);
+      if (empty >= 0) this.slot = empty;
+      this.hotbar.set(this.slot, id);
+    }
     if (slot !== null) this.slot = slot;
     this.current = {id, name: blockName(block), block};
     this.remember(id);

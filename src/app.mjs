@@ -3505,7 +3505,7 @@ async function importFilesTracked(files) {
   try {
     for (const file of files) {
       const started = performance.now();
-      try { if (/\.(schem|schematic|nbt|litematic)$/i.test(file.name)) { await drawingController?.blocks?.bringInBuild(file); continue; }
+      try { if (/\.(schem|schematic|nbt|litematic)$/i.test(file.name)) { status({messageKey: "app.ready", messageParams: {}}); await drawingController?.blocks?.bringInBuild(file); continue; }
       if (/\.(png|jpe?g|gif|bmp|webp)$/i.test(file.name)) {
         if (
           !(await importMediaFile(file, {

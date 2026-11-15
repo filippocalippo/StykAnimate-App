@@ -126,6 +126,24 @@ export async function loadBlocks(service) {
   return makeSet(list, {source, packs: view?.packs ?? [], service: source === 'game' ? service : null});
 }
 
+/**
+ * Matches in the order a person means them: the block named exactly what was typed, then the names that start with it, then
+ * those with a word that starts with its first word, then the rest, each group in the catalogue's order ("stone" gives Stone
+ * first, then Stone Bricks…, then Cobblestone; "oak log" gives Oak Log before Dark Oak Log).
+ */
+export function rankByName(blocks, query, locale) {
+  const typed = String(query).trim().toLocaleLowerCase(locale).replace(/\s+/g, ' ');
+  if (!typed) return blocks;
+  const first = typed.split(' ')[0];
+  const rank = block => {
+    const name = blockName(block).toLocaleLowerCase(locale);
+    if (name === typed) return 0;
+    if (name.startsWith(typed)) return 1;
+    return name.split(/\s+/).some(word => word.startsWith(first)) ? 2 : 3;
+  };
+  return blocks.map((block, index) => [rank(block), index, block]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , block]) => block);
+}
+
 /** The set's lookups and its search (library-list.mjs's, so the Library and the palette find the same blocks). */
 export function makeSet(blocks, {source = 'plain', packs = [], service = null, locale} = {}) {
   const byId = new Map(blocks.map(block => [block.id, block]));
@@ -138,8 +156,8 @@ export function makeSet(blocks, {source = 'plain', packs = [], service = null, l
     find(query = '', category = 'all', recent = []) {
       const current = locale ?? globalThis.document?.documentElement?.lang ?? 'en';
       if (!index || indexLocale !== current) { index = searchIndex(blocks.map(block => ({...block, id: block.id})), {words, locale: current}); indexLocale = current; }
-      const kept = filterEntries(blocks, index, {query, locale: current});
-      if (category === 'recent') {
+      const kept = rankByName(filterEntries(blocks, index, {query, locale: current}), query, current);
+      if (category === 'recent' && !query.trim()) {
         const order = new Map(recent.map((id, i) => [id, i]));
         return kept.filter(block => order.has(block.id)).sort((a, b) => order.get(a.id) - order.get(b.id));
       }

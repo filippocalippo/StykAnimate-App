@@ -40,6 +40,8 @@ async function setup({autoKey = false} = {}) {
   const layer = createBlockLayer(editor, {tools});
   assert.equal(editor._undo.length, depth + 1, 'the layer and its first block are one step');
   assert.ok(tools.paletteValue(tools.current.id), 'the current block is in the palette with the new layer');
+  const track = editor.report._styk.layerSheet.tracks[layer.id];
+  assert.deepEqual([track.keys.map(key => key.tick), track.end], [[0], editor.totalTicks], 'its first key holds for the whole animation');
   assert.equal(tools.railMode(), 'blocks', 'a block layer selected in Draw shows the block tools');
   return {editor, tools, state, layer: layer.id, errors, said};
 }
@@ -198,6 +200,29 @@ test('a block from game art joins the palette under the id a build brought in gi
   assert.deepEqual(set.find('rock').map(block => block.id), ['block/test_rock']);
   assert.deepEqual(set.find('', 'Wood'), []);
   assert.deepEqual(makeSet(plainBlocks().blocks).find('', 'recent', ['plain/log', 'plain/dirt']).map(block => block.id), ['plain/log', 'plain/dirt'], 'Recent lists the blocks used last, newest first');
+  // Search puts the block named what was typed first, then the names that start with it, among 1,100 a few letters find.
+  const named = makeSet(['Infested Stone Bricks', 'Cobblestone', 'Stone Bricks', 'Stone', 'Dark Oak Log', 'Oak Log'].map((name, i) => ({key: `k${i}`, id: `k${i}`, name, category: 'Building'})));
+  assert.deepEqual(named.find('stone').map(block => block.name), ['Stone', 'Stone Bricks', 'Infested Stone Bricks', 'Cobblestone']);
+  assert.deepEqual(named.find('oak log').map(block => block.name), ['Oak Log', 'Dark Oak Log']);
+});
+
+test('the engine\'s refusal of a block edit is said as the person\'s precondition, not an app failure', async () => {
+  const {editor, tools, said} = await setup();
+  const failures = [];
+  tools.onError = error => failures.push(error);
+  tools.setTool('fill');
+  // A fill in open air reaches past the cap: refused, nothing changed.
+  const depth = editor._undo.length;
+  tools.handle(event('pointerdown', at(5, 5)));
+  assert.equal(editor._undo.length, depth);
+  assert.ok(failures.length === 0 || failures.every(error => error.messageKey), JSON.stringify(said));
+  const {asUserAction} = await import('../src/blocks/block-tools.mjs');
+  const {UserActionError} = await import('../src/user-action-error.mjs');
+  const refusal = Object.assign(new Error('too large'), {messageKey: 'errors.blocks.theAreaToFillIsTooLarge', messageParams: {cells: 65536}});
+  const made = asUserAction(refusal);
+  assert.ok(made instanceof UserActionError && made.messageKey === refusal.messageKey && made.messageParams.cells === 65536);
+  const other = new Error('a bug');
+  assert.equal(asUserAction(other), other, 'anything else stays what it was');
 });
 
 test('a block layer\'s carrier is never selected or listed as a figure', async () => {

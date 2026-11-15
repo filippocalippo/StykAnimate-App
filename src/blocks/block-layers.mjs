@@ -17,15 +17,28 @@ export function nextBlockLayerName(editor) {
 }
 
 /**
- * Makes a block layer and selects it, as one history step (the engine's `createBlockLayer`). The block tools' current block joins
- * the palette in the same step when the palette lacks it, so the first stroke on the new layer is drawn as it goes and is one step
- * of its own. `tools` are the block tools (src/blocks/block-tools.mjs), the app's by default.
+ * The engine's `createBlockLayer` (call it inside a history batch), its first key then held for the whole animation: a world is
+ * painted once and shows on every frame (a drawing layer's first cel holds one frame). The timeline's own `sheetInsertFrames` on
+ * that layer alone, so no other layer moves.
+ */
+export function makeWorldLayer(editor, name, options = {}) {
+  const layer = editor.createBlockLayer(name, options), total = Math.floor(editor.totalTicks ?? 1);
+  if (total > 1) editor.sheetInsertFrames([layer.id], 1, total - 1);
+  return layer;
+}
+
+/**
+ * Makes a block layer and selects it, as one history step. The block tools' current block joins the palette in the same step
+ * when the palette lacks it, so the first stroke on the new layer is drawn as it goes and is one step of its own. `tools` are
+ * the block tools (src/blocks/block-tools.mjs), the app's by default.
  */
 export function createBlockLayer(editor, {tools = globalThis.window?.styk?.drawing?.blocks} = {}) {
   const name = nextBlockLayerName(editor), record = tools?.readyRecord?.() ?? null;
   let layer = null;
-  if (record) editor.movieclipBatch(interfaceText('blocksWorld.newBlockLayer'), () => { layer = editor.createBlockLayer(name); editor.addBlockDefinitions([record]); });
-  else layer = editor.createBlockLayer(name);
+  editor.movieclipBatch(interfaceText('blocksWorld.newBlockLayer'), () => {
+    layer = makeWorldLayer(editor, name);
+    if (record) editor.addBlockDefinitions([record]);
+  });
   selectBlockLayer(editor, layer.id);
   return layer;
 }

@@ -12,7 +12,7 @@ import {appendLocalized, localizedAttribute, localizedText} from '../localizatio
 import {t as interfaceText} from '../localization.mjs';
 import {appUI} from './app-context.mjs';
 import {blockReaders} from './block-catalogue.mjs';
-import {nextBlockLayerName, openDraw, selectBlockLayer} from './block-layers.mjs';
+import {makeWorldLayer, nextBlockLayerName, openDraw, selectBlockLayer} from './block-layers.mjs';
 
 const PREVIEW_DELAY = 120;
 /** The extensions this dialog reads. */
@@ -113,7 +113,7 @@ export async function bringInBuild(file, {editor, app = globalThis.window?.styk,
   missing.hidden = true;
   const depthRow = row(doc, 'blocksWorld.build.depth', depth, depthValue);
   depthRow.hidden = true;
-  const wallRow = row(doc, '', wallLabel);
+  const wallRow = row(doc, 'blocksWorld.build.wallRow', wallLabel);
   appendLocalized(body, picture, facts, row(doc, 'blocksWorld.build.view', view.root), row(doc, 'blocksWorld.build.slice', slice.root), depthRow,
     row(doc, 'blocksWorld.build.into', into.root), wallRow, missing);
 
@@ -185,10 +185,10 @@ export async function bringInBuild(file, {editor, app = globalThis.window?.styk,
       editor.movieclipBatch(interfaceText('blocksWorld.build.historyLabel'), () => {
         let wallLayer = null;
         if (!layer && result.wall) {
-          wallLayer = editor.createBlockLayer(interfaceText('blocksWorld.build.wallName', {name}), {darken: 0.45});
+          wallLayer = makeWorldLayer(editor, interfaceText('blocksWorld.build.wallName', {name}), {darken: 0.45});
           editor.importBlockWorld({layer: wallLayer.id, world: result.wall, blocks: result.blocks});
         }
-        const into = layer ?? editor.createBlockLayer(name);
+        const into = layer ?? makeWorldLayer(editor, name);
         editor.importBlockWorld({layer: into.id, world: result.world, blocks: result.blocks});
         landed = into;
       });

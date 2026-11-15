@@ -78,7 +78,8 @@ export class BlockPalette {
     this.grid.addEventListener('blur', () => this.schedule(), {signal});
     this.grid.addEventListener('pointermove', event => this.pointer(event), {signal});
     this.grid.addEventListener('pointerleave', () => this.setHovered(-1), {signal});
-    this.hover.addEventListener('click', () => { if (this.hovered >= 0) { this.active = this.hovered; this.chooseActive(); } }, {signal});
+    // A click chooses and leaves the keys with the grid (not the search field), so B, E, the digits… work at once.
+    this.hover.addEventListener('click', () => { if (this.hovered >= 0) { this.active = this.hovered; this.grid.focus({preventScroll: true}); this.chooseActive(); } }, {signal});
     this.hover.addEventListener('contextmenu', event => { event.preventDefault(); if (this.hovered >= 0) this.menu(this.hovered, {x: event.clientX, y: event.clientY}); }, {signal});
     this.hover.addEventListener('dragstart', event => this.dragStart(event), {signal});
     this.note.querySelector('button').addEventListener('click', () => openConnectDialog({}), {signal});
@@ -141,7 +142,9 @@ export class BlockPalette {
     this.tile = touchLayout() ? TILE_TOUCH : TILE;
     const width = this.grid.clientWidth;
     const scroller = this.panel ?? this.grid.parentElement;
-    const room = scroller ? scroller.getBoundingClientRect().bottom - this.grid.getBoundingClientRect().top - BOTTOM_GAP : MIN_HEIGHT;
+    // The panel's own bottom padding stays clear, so the grid fills the panel and the panel never scrolls.
+    const padding = scroller ? Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0 : 0;
+    const room = scroller ? scroller.getBoundingClientRect().bottom - padding - this.grid.getBoundingClientRect().top - BOTTOM_GAP : MIN_HEIGHT;
     const height = Math.max(MIN_HEIGHT, Math.floor(room));
     const changed = width !== this.width || height !== this.height;
     this.width = width; this.height = height;
@@ -163,7 +166,7 @@ export class BlockPalette {
     if (!this.root.isConnected || !this.width) return;
     const started = performance.now();
     const dpr = globalThis.devicePixelRatio || 1, w = Math.round(this.width * dpr), h = Math.round(this.height * dpr);
-    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; this.canvas.style.inlineSize = `${this.width}px`; this.canvas.style.blockSize = `${this.height}px`; }
+    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; this.canvas.style.blockSize = `${this.height}px`; }
     const ctx = this.canvas.getContext('2d'), colours = this.colours();
     ctx.clearRect(0, 0, w, h);
     const tile = this.tile, columns = this.columns, scroll = this.grid.scrollTop;
