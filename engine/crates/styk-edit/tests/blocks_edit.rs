@@ -580,12 +580,14 @@ fn timed<T>(run: impl FnOnce() -> T) -> (T, f64) {
 fn measured_a_million_cells_over_twenty_keys() {
     let (tree, filled) = million_cells(20);
     let mut editor = Editor::on(tree);
-    // Session::call is what a call costs the interface thread past the module's boundary: the view read, the command, the answer.
+    // Session::call is what a call costs the interface thread past the module's boundary: the view read, the command, the answer
+    // (a paint step: Session::gesture_step, its arguments and its result).
     editor.ok("beginBlockPaint", r#"[{"tool":"place","block":2}]"#);
     let mut steps = Vec::new();
     for step in 0..200 {
         let (x, y) = (100 + step, 200 + step / 3);
-        let (_, ms) = timed(|| editor.call("updateBlockPaint", &format!(r#"[{{"points":[{},{}]}}]"#, at(x, y), at(x + 1, y))));
+        // A step crosses as the interface sends it: its arguments alone (`Session::gesture_step`).
+        let (_, ms) = timed(|| editor.session.gesture_step("updateBlockPaint", &format!(r#"[{{"points":[{},{}]}}]"#, at(x, y), at(x + 1, y))));
         steps.push(ms);
     }
     steps.sort_by(f64::total_cmp);

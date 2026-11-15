@@ -352,13 +352,22 @@ changes nothing; a refused gesture update leaves the gesture as it was.
 
 `cargo test -p styk-edit --test suite -- blocks_edit::measured --nocapture` prints, and asserts nothing about speed, editing the
 million-cell world above over twenty keys through `Session::call` (the view read, the command and the answer, as the
-interface's thread pays for them past the module's boundary). On the development machine (2026-11-14, the workspace's test
-build with optimization, other jobs running; the range of two runs): a paint step 0.07 to 0.08 ms (median of 200, slowest
-0.23 to 0.29 ms), its commit, carried into nineteen keys, 1.3 to 1.4 ms with a patch of 952 bytes; a 10,000-cell fill 4.4 to
-5.2 ms, its undo 0.8 ms and redo 1.2 to 1.3 ms; a million cells brought in (2,098,184 bytes packed) 29 to 34 ms, its undo 0.5 to
-0.6 ms. Against [BLOCKS.md](../BLOCKS.md): a paint step within 0.3 ms, a
-commit within 5 ms with a patch under 2 KB, a fill or its undo within 100 ms. The engine's publication of the change and the
-stage's draw of it are not in these numbers.
+interface's thread pays for them past the module's boundary) and its steps through `Session::gesture_step`, as the interface
+sends them. On the development machine (2026-11-15, the workspace's test build with optimization; the range of two runs): a paint
+step 0.003 ms (median of 200, slowest 0.03 to 0.07 ms; 0.07 to 0.08 ms as a call), its commit, carried into nineteen keys, 0.97 to
+1.00 ms with a patch of 952 bytes (1.3 to 1.4 ms before the weighing and the count of distinct chunks were made cheap); a
+10,000-cell fill 2.3 to 2.8 ms, its undo 0.5 to 0.7 ms and redo 0.8 to 0.9 ms; a million cells brought in (2,098,184 bytes
+packed) 15.5 to 18.0 ms, its undo 0.3 to 0.6 ms. Against [BLOCKS.md](../BLOCKS.md): a paint step within 0.1 ms through
+the interface, a commit within 5 ms with a patch under 2 KB, a fill or its undo within 100 ms. The engine's publication of the
+change and the stage's draw of it are not in these numbers; through the interface in the app (BLOCKS.md "Measured against") a
+step is 0.05 ms and a commit 2.7 to 3.3 ms.
+
+Where the time went before (a CPU profile of the app's own owner in Node, engine built with names: `node
+scripts/engine-build.mjs --names`): a step as a call was 0.17 to 0.20 ms, of which the step itself (`update_block_paint`) was
+under 0.01 ms and the rest the call's machinery (building, sending and reading the view, the publication's dispatch, the
+answer's state, the interface adopting it). The commit's 3.4 to 4.4 ms went mostly to weighing the history entry (two hash sets
+of chunk addresses for each of twenty worlds) and to counting the document's distinct chunks through a hash set, both now
+replaced by the comparisons above; what is left is the carry into each later key and writing its record.
 
 ## Drawn
 
