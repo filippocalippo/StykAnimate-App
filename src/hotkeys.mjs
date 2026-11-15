@@ -184,11 +184,14 @@ export function eventBinding(event, mac = isMacPlatform()) {
 }
 function physical(binding, mac) { return binding.replace('Mod', mac ? 'Meta' : 'Ctrl').split('+').sort().join('+'); }
 function variants(command, binding) { return command.extraShift && !binding.includes('Shift+') ? [binding, `Shift+${binding}`] : [binding]; }
+// Animate's own keys are on wherever a person animates (every scope but Draw's and Build's comes with them), so an editor-wide
+// command given the same key would never run there: the two share a context for conflicts, as keys of one scope do.
+const conflictContext = scope => scope === 'animate' ? 'global' : scope;
 export function findHotkeyConflicts(bindings, id, candidate, mac = isMacPlatform()) {
   const command = HOTKEY_BY_ID.get(id);
   if (!command) return [];
   // Scoped shortcuts deliberately take precedence over general shortcuts.
-  return commands.filter(other => other.id !== id && other.scope === command.scope &&
+  return commands.filter(other => other.id !== id && conflictContext(other.scope) === conflictContext(command.scope) &&
     (bindings[other.id] ?? other.defaults).some(binding => variants(other, binding).some(a => variants(command, candidate).some(b => physical(a, mac) === physical(b, mac)))));
 }
 export function normalizeHotkeys(value, mac = isMacPlatform()) {

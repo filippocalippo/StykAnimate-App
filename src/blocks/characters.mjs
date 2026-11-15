@@ -61,8 +61,8 @@ export function placeFigure(editor, made, {at = null, name = made.name, hold = n
 /**
  * Installs the Blocks characters. `app` is what they reach of the app: `{editor, state, viewport, overlay, inspector,
  * actions, worldPoint, pick, jointAt, pause, finishEdit, setTool, queueUI, requestRender, syncModeMessage, fail, guarded,
- * rangeFrames, builderActive, workspace, settings, library, depthHeld}`. Answers what the app's keys, messages and drops
- * call: `{run, release, held, message, addMenuRows, offerSkin, cancel}`.
+ * rangeFrames, builderActive, workspace, settings, library, depthHeld, pickArtwork, requestOverlayRender}`. Answers what the app's
+ * keys, messages, overlay and drops call: `{run, release, held, message, drawOverlay, addMenuRows, offerSkin, cancel}`.
  */
 export function installBlocksCharacters(app) {
   const {editor} = app;
@@ -220,6 +220,8 @@ export function installBlocksCharacters(app) {
     run: (id, event, modifiers) => turning.run(id, event, modifiers),
     release: id => turning.release(id),
     held: down => turning.held(down),
+    /** Draws on the stage's overlay what a drag with D held would turn (box-turn-cue.mjs). */
+    drawOverlay: (ctx, project) => { if (app.workspace() === 'animate') turning.drawOverlay(ctx, project); },
     /** The stage header's mode message: a turn under way or the depth key held, or where a dragged item would be held. */
     message() {
       if (drop) return {key: 'box-drop', icon: 'join-figure', title: interfaceText('blocksCharacters.dropToHold', {figure: drop.figure, part: drop.part}), message: ''};

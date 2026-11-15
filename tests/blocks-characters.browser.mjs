@@ -1,7 +1,9 @@
 /**
  * Block characters in the browser build (docs/BLOCKS.md, "Box figures" and "Items"), with real pointer and key events: a mob
  * added from its Library card, a player from Your skin… (a file chosen, the preview drawn, Add character), a click on a part
- * selecting that part, the depth key held while a part is dragged sideways (two views, one undo), Q and E, the dial in
+ * selecting that part, the depth key held while a part is dragged sideways (two views, one undo) and up (every part tilts
+ * in the pose and in the picture, whatever the tool and the joints shown; the body leans; over the origin or no figure the
+ * selection turns; what a drag would turn is outlined while D is held), Q and E, the dial in
  * Properties dragged and stepped with the arrow keys, a mob's look changed, an item dragged from the Library onto a hand (the
  * message slot says where it will be held; one undo takes it away), and a skin dropped on the stage offered as a character with
  * Add as picture for an ordinary image. The game and the mobs are the made-up archives of tests/support/game-art-fixture.mjs and
@@ -266,6 +268,112 @@ try {
   await page.mouse.dblclick(movedBase.x, movedBase.y);
   arm = await armPart();
   check('a double-click on the base puts the arm back where it hangs', arm.offset[0] === 0 && arm.offset[1] === 0);
+
+  // ---- Holding D: every part tilts whatever the tool and joints shown, the body leans, and what a drag turns is outlined ----
+  await page.evaluate(([uid, mob]) => {
+    const e = window.styk.editor;
+    e.select(mob, -1); e.updateObject({root_x: 360});
+    e.select(uid, -1); e.resetPose();
+    for (const part of e.getBoxPose().parts) e.setBoxPart({segment: part.segment, turn: 0, tilt: 0});
+    e.select(null);
+  }, [player, beast]);
+  /** A point (scene units) where the stage's pick finds part `name` of figure `uid` on top, once the stage shows it. */
+  const partPoint = async (uid, name) => (await page.waitForFunction(({uid, name}) => {
+    const {editor, state} = window.styk, pose = editor.getBoxPose({object: uid}), part = pose?.parts.find(p => p.name === name);
+    const slot = editor.evaluatedFrame.objects.findIndex(o => o.unique_id === uid), g = editor.geometry.objects.get(slot);
+    if (!part?.base || !part.end) return null;
+    const cx = (part.base.x + part.end.x) / 2, cy = (part.base.y + part.end.y) / 2;
+    for (let r = 0; r < 30; r++) for (let a = 0; a < 16; a++) {
+      const p = {x: cx + r * Math.cos(a * Math.PI / 8), y: cy + r * Math.sin(a * Math.PI / 8)}, hit = state.renderer.pickArtwork?.(p, {scale: state.view.scale});
+      if (hit?.uid === uid && g.segments[hit.part]?.seg?.name === name) return p;
+    }
+    return null;
+  }, {uid, name})).jsonValue();
+  /** A clip of the page around figure `uid`, and the stage's picture in it (the overlay of joints and cues hidden). */
+  const clipOf = async uid => {
+    const b = await page.evaluate(uid => { const e = window.styk.editor; return e.geometry.objects.get(e.evaluatedFrame.objects.findIndex(o => o.unique_id === uid)).bounds; }, uid);
+    const a = await toPage({x: b.minX - 30, y: b.minY - 30}), c = await toPage({x: b.maxX + 30, y: b.maxY + 30});
+    return {x: a.x, y: a.y, width: c.x - a.x, height: c.y - a.y};
+  };
+  const picture = async clip => {
+    await page.evaluate(() => { document.getElementById('overlay').style.visibility = 'hidden'; });
+    try { return await page.screenshot({clip}); } finally { await page.evaluate(() => { document.getElementById('overlay').style.visibility = ''; }); }
+  };
+  const tiltOf = (uid, name) => page.evaluate(({uid, name}) => window.styk.editor.getBoxPose({object: uid}).parts.find(p => p.name === name).view.tiltDegrees, {uid, name});
+  const facingOf = uid => page.evaluate(uid => window.styk.editor.getBoxPose({object: uid}).view.turnDegrees, uid);
+  const up = Array.from({length: 12}, (_, i) => [0, -(i + 1) * 5]);
+  /** Holding D, a drag from `at` (page pixels) through `moves` (offsets from it), and D let go. */
+  const dragWithD = async (at, moves) => {
+    await page.locator('#viewport').focus();
+    await page.keyboard.down('d');
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    for (const [dx, dy] of moves) { await page.mouse.move(at.x + dx, at.y + dy); await page.waitForTimeout(20); }
+    await page.mouse.up();
+    await page.keyboard.up('d');
+  };
+  /** A D-drag up over part `name` of `uid` tilts that part a view or more and changes the picture; one undo takes it back. */
+  const tiltsUp = async (uid, name, moves = up) => {
+    const at = await toPage(await partPoint(uid, name)), clip = await clipOf(uid), before = await tiltOf(uid, name), shot = await picture(clip);
+    await dragWithD(at, moves);
+    const pose = (await tiltOf(uid, name)) - before >= 45, drawn = await eventually(async () => !(await picture(clip)).equals(shot));
+    await page.keyboard.press('Control+z');
+    return pose && drawn && (await tiltOf(uid, name)) === before;
+  };
+  await page.locator('#viewport').focus();
+  // Joints of unselected figures hidden (Ctrl+H) and the figure not selected: the press still finds the head by its faces.
+  await page.keyboard.press('Control+h');
+  check('with D held a drag up over the head of a figure that is not selected tilts it, in the pose and in the picture', await tiltsUp(player, 'Head'));
+  check('and over a leg', await tiltsUp(player, 'Right leg'));
+  await page.keyboard.press('Control+h');
+  // Joints hidden altogether (Shift+J): over the body, up leans it and sideways still turns the whole figure.
+  await page.keyboard.press('Shift+J');
+  check('with joints hidden, a drag up over the body leans the body', await tiltsUp(player, 'Body'));
+  const body = await toPage(await partPoint(player, 'Body'));
+  await dragWithD(body, [[5, 0], [15, 0], [25, 0], [30, 0]]);
+  check('and a drag sideways over the body turns the whole figure', (await facingOf(player)) === 45);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Shift+J');
+  // Another tool (Pan, H, whose drag pans): a D-drag up over an arm tilts the arm.
+  await page.keyboard.press('h');
+  check('with the Pan tool, a drag up over an arm tilts the arm', await tiltsUp(player, 'Right arm'));
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('v');
+  check('a drag that starts 5 px sideways and then goes 60 px up tilts', await tiltsUp(player, 'Head', [[5, 0], ...up.map(([, dy]) => [5, dy])]));
+  check('a mob\'s head tilts the same way', await tiltsUp(beast, 'Head'));
+  // Over the figure's origin, and over no figure while it is selected: the whole figure, as Q and E.
+  await page.evaluate(uid => window.styk.editor.select(uid, -1), player);
+  const root = await toPage(await page.evaluate(uid => { const e = window.styk.editor; return e.geometry.objects.get(e.evaluatedFrame.objects.findIndex(o => o.unique_id === uid)).root; }, player));
+  await dragWithD(root, [[5, 0], [15, 0], [25, 0], [30, 0]]);
+  check('over the origin a drag sideways turns the whole figure', (await facingOf(player)) === 45);
+  await page.keyboard.press('Control+z');
+  // A place on the stage (not under a panel or the stage header) with no figure under it, nor anything above it for 60 px.
+  const empty = await page.evaluate(() => {
+    const {state} = window.styk, rect = document.getElementById('viewport').getBoundingClientRect(), view = state.view;
+    const clear = (x, y) => document.elementFromPoint(x, y)?.id === 'overlay' && !state.renderer.pickArtwork({x: (x - rect.left - view.x) / view.scale, y: (y - rect.top - view.y) / view.scale}, {scale: view.scale});
+    for (let y = rect.bottom - 40; y > rect.top + 100; y -= 20) for (let x = rect.left + 80; x < rect.right - 80; x += 20)
+      if ([0, 30, 60].every(dy => clear(x, y - dy))) return {x, y};
+    return null;
+  });
+  const lean = await tiltOf(player, 'Body');
+  await dragWithD(empty, up);
+  check('over no figure, a drag up leans the selected figure\'s body', (await tiltOf(player, 'Body')) - lean === 90);
+  await page.keyboard.press('Control+z');
+  // While D is held, the part a drag would turn is outlined (the highlight's blue on the overlay), and the outline goes with D.
+  const headOnPage = await toPage(await partPoint(player, 'Head'));
+  const cueAt = point => page.evaluate(({x, y}) => {
+    const canvas = document.getElementById('overlay'), rect = canvas.getBoundingClientRect(), k = canvas.width / rect.width;
+    const [r, , b, a] = canvas.getContext('2d').getImageData(Math.round((x - rect.left) * k), Math.round((y - rect.top) * k), 1, 1).data;
+    return a > 0 && b > 200 && r < 80;
+  }, point);
+  await page.mouse.move(headOnPage.x + 1, headOnPage.y);
+  await page.mouse.move(headOnPage.x, headOnPage.y);
+  check('without D nothing is outlined', !(await cueAt(headOnPage)));
+  await page.keyboard.down('d');
+  check('while D is held the head under the pointer is outlined', await eventually(() => cueAt(headOnPage)));
+  check('and the message slot says which way to drag', await eventually(async () => /Head\s*· front · 0° · drag sideways to turn, up to tilt/.test(await page.locator('#toast').innerText())));
+  await page.keyboard.up('d');
+  check('the outline goes when D is released', await eventually(async () => !(await cueAt(headOnPage))));
 
   // ---- The trunk has no base; a head's base keeps off the body's end ----
   // The app's player stands as the rigs stand every figure (docs/BLOCKS.md, "A model made for posing"): its origin at the hips, where
