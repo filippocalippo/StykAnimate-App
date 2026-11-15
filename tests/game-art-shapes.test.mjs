@@ -56,10 +56,10 @@ test('a mirrored limb keeps its box layout and mirror; inflated, its faces are w
     {name: 'leftLeg', parent: 'body', mirror: true, pivot: [2, 6, 0], cubes: [{origin: [1, 0, -1], size: [2, 6, 2], uv: [16, 0]}]},
     {name: 'rightLeg', parent: 'body', pivot: [-2, 6, 0], cubes: [{origin: [-3, 0, -1], size: [2, 6, 2], uv: [16, 0], inflate: 0.5, mirror: true}]},
   ]), 'geometry.limbs');
-  // The legs stand below the body: the origin is the middle of its lower face, the hips (game Y 6).
-  assert.deepEqual(part(model, 'leftLeg').cubes[0], {origin: [1, -6, -1], size: [2, 6, 2], uv: [16, 0], mirror: true});
+  // The body carries nothing but its legs, so it bends at no waist: the origin is its middle (game Y 9), the legs hang from it.
+  assert.deepEqual(part(model, 'leftLeg').cubes[0], {origin: [1, -9, -1], size: [2, 6, 2], uv: [16, 0], mirror: true});
   const right = part(model, 'rightLeg').cubes[0];
-  assert.deepEqual([right.origin, right.size], [[-3.5, -6.5, -1.5], [3, 7, 3]], 'inflated by half a texel every way');
+  assert.deepEqual([right.origin, right.size], [[-3.5, -9.5, -1.5], [3, 7, 3]], 'inflated by half a texel every way');
   const expected = boxFaceRects([16, 0], [2, 6, 2], true);
   for (const face of ['front', 'back', 'right', 'left', 'top', 'bottom']) assert.deepEqual([...right.uv[face].uv, ...right.uv[face].size], expected[face], face);
   assert.equal(right.mirror, undefined);
