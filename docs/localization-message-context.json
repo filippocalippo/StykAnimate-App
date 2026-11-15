@@ -3690,7 +3690,7 @@
   },
   "blocksWorld.paintWith": {
     "locations": [
-      "src/blocks/block-palette.mjs:280",
+      "src/blocks/block-palette.mjs:284",
       "src/blocks/block-tools.mjs:84"
     ],
     "context": "items: [{label: interfaceText('blocksWorld.paintWith'), labelKey: 'blocksWorld.paintWith', icon: 'block', run: () => this.tools.choose(block)},"
@@ -3721,7 +3721,7 @@
   },
   "blocksWorld.putInSlot": {
     "locations": [
-      "src/blocks/block-palette.mjs:281"
+      "src/blocks/block-palette.mjs:285"
     ],
     "context": "{label: interfaceText('blocksWorld.putInSlot'), labelKey: 'blocksWorld.putInSlot', submenu: slots}]});"
   },
@@ -3771,7 +3771,7 @@
   },
   "blocksWorld.slotN": {
     "locations": [
-      "src/blocks/block-palette.mjs:277"
+      "src/blocks/block-palette.mjs:281"
     ],
     "context": "const slots = Array.from({length: 9}, (_, slot) => ({label: interfaceText('blocksWorld.slotN', {slot: slot + 1}), labelKey: 'blocksWorld.slotN', labelParams: {s"
   },

@@ -145,10 +145,14 @@ export class BlockPalette {
     // The panel's own bottom padding stays clear, so the grid fills the panel and the panel never scrolls.
     const padding = scroller ? Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0 : 0;
     const room = scroller ? scroller.getBoundingClientRect().bottom - padding - this.grid.getBoundingClientRect().top - BOTTOM_GAP : MIN_HEIGHT;
-    const height = Math.max(MIN_HEIGHT, Math.floor(room));
+    let height = Math.max(MIN_HEIGHT, Math.floor(room));
+    if (height !== this.height) this.grid.style.blockSize = `${height}px`;
+    // What sits under the grid (the plain blocks' note, the section's own spacing) comes off it too, so the panel fits.
+    const over = scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
+    if (over > 0 && height > MIN_HEIGHT) { height = Math.max(MIN_HEIGHT, height - over); this.grid.style.blockSize = `${height}px`; }
     const changed = width !== this.width || height !== this.height;
     this.width = width; this.height = height;
-    if (changed) { this.grid.style.blockSize = `${height}px`; this.layout(); }
+    if (changed) this.layout();
     this.schedule();
   }
 
