@@ -27,8 +27,8 @@ import {inspectorDescriptor} from '../src/inspector-view.mjs';
 import {applyInspectorChange, inspectorBindings} from '../src/inspector-bindings.mjs';
 import {listedFigureRows} from '../src/figure-types.mjs';
 import {modifiersFor} from '../src/touch/modifier-dock.mjs';
-import {PIVOT_HANDLE_COLORS, getPivotHandles, pickCanvasSegment} from '../src/canvas-interactions.mjs';
-import {appendBaseHandle, offsetFor, partOffsets, positionOf, resetPart, selectedBase} from '../src/blocks/part-handles.mjs';
+import {PIVOT_HANDLE_COLORS, getPivotHandles, pickCanvasHandle, pickCanvasSegment, rescalePivotHandles} from '../src/canvas-interactions.mjs';
+import {appendBaseHandle, isTrunk, offsetFor, partOffsets, positionOf, resetPart, selectedBase, selectedPart} from '../src/blocks/part-handles.mjs';
 import {HOTKEY_BY_ID, HotkeyManager} from '../src/hotkeys.mjs';
 import {javaGame, mobShapes} from './support/game-art-fixture.mjs';
 import {rgbaPNG} from './support/zip-fixture.mjs';
@@ -89,10 +89,21 @@ const shown = (editor, uid) => editor.evaluatedFrame.objects.find(object => obje
 const partNamed = (editor, name) => editor.getBoxPose().parts.find(entry => entry.name === name);
 const segmentIndex = (editor, name) => editor.figure.segments.findIndex(segment => segment.name === name);
 
-/** A player added to a new editor, selected. */
-async function withPlayer() {
-  const service = await connected(), editor = editorOn();
-  const object = placeFigure(editor, await service.playerCharacter(skin()), {name: 'Steve'});
+/**
+ * The player's model moved so that its body's pivot is the origin, as the rigs stand every figure (docs/BLOCKS.md, "A model made for
+ * posing": the origin at the hips). A model already standing that way is returned as it is.
+ */
+function atHips(model) {
+  const body = model.parts.find(part => part.parent == null && model.parts.some(other => other.parent === part.id));
+  const shift = point => point.map((value, axis) => value - body.pivot[axis]);
+  return {...model, parts: model.parts.map(part => ({...part, pivot: shift(part.pivot), end: shift(part.end),
+    cubes: part.cubes.map(cube => ({...cube, origin: shift(cube.origin), ...(cube.pivot ? {pivot: shift(cube.pivot)} : {})}))}))};
+}
+
+/** A player added to a new editor, selected; `atHips`: its model standing as the rigs stand every figure. */
+async function withPlayer({atHips: hips = false} = {}) {
+  const service = await connected(), editor = editorOn(), made = await service.playerCharacter(skin());
+  const object = placeFigure(editor, hips ? {...made, model: atHips(made.model)} : made, {name: 'Steve'});
   return {service, editor, uid: object.unique_id};
 }
 
@@ -537,6 +548,50 @@ test('a selected part shows where it hangs as an orange handle, and a press keep
   assert.equal(pick(body).joint, body, 'the selected body stays the one a press takes, behind the arm');
   assert.equal(pick(segmentIndex(editor, 'Head')).joint, arm, 'a selected part elsewhere does not');
   assert.deepEqual(pick(-1).parts, [arm, body], 'the parts there go with the hit, for a click again');
+});
+
+test('the trunk has no base of its own, and a base that would cover another handle is drawn and found a handle-width along its bone', async () => {
+  const {editor, uid} = await withPlayer({atHips: true});
+  const [body, head, leg, arm] = ['Body', 'Head', 'Right leg', 'Right arm'].map(name => segmentIndex(editor, name));
+  const slot = editor.evaluatedFrame.objects.findIndex(object => object.unique_id === uid), start = joint => editor.geometry.objects.get(slot).segments[joint].start;
+  const handlesOf = (joint, viewScale = 1) => {
+    editor.select(uid, joint);
+    return appendBaseHandle(getPivotHandles(editor.geometry, {frame: editor.evaluatedFrame, selectedUid: uid, selectedJoint: joint, viewScale}), editor.geometry, {editor, tool: 'select', builder: false});
+  };
+  const baseOf = handles => handles.filter(handle => handle.kind === 'base');
+  const endOf = (handles, joint) => handles.find(handle => handle.uid === uid && handle.joint === joint && handle.kind === 'segment');
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+  // The body hangs from the root with its pivot at the model's origin: moving it is moving the figure, which its origin does.
+  assert.ok(isTrunk(editor.figure.segments[body]) && !isTrunk(editor.figure.segments[leg]) && !isTrunk(editor.figure.segments[head]), 'the trunk is told from the model, not its name');
+  assert.deepEqual(baseOf(handlesOf(body)), [], 'no base on the body');
+  editor.select(uid, body);
+  assert.equal(selectedBase(editor, editor.geometry), null);
+  assert.equal(selectedPart(editor).movable, false, 'Put back in place is not offered for it');
+  const number = (label, key, value, unit, extra = {}) => ({kind: 'number', key, label, unit, value, ...extra});
+  const fieldsOf = () => boxSections(editor, {joint: true, number})[0].rows.flatMap(row => row.rows ?? [row]);
+  assert.ok(!fieldsOf().some(row => row?.key === 'box_offset_x'), 'nor Position in its Pose');
+  // A leg hangs from the root beside it and keeps its base, its Position and Put back.
+  assert.equal(baseOf(handlesOf(leg)).length, 1, 'a leg keeps its base');
+  assert.ok(fieldsOf().some(row => row?.key === 'box_offset_x') && selectedPart(editor).movable);
+
+  // The head hangs where the body ends: its base would cover the body's end handle, so it sits a handle-width up its own bone.
+  const handles = handlesOf(head), [base] = baseOf(handles), neck = start(head), bodyEnd = endOf(handles, body), headEnd = endOf(handles, head);
+  assert.ok(distance(neck, bodyEnd.point) < 1e-6, 'the head hangs at the body\'s end');
+  const along = Math.min(2 * headEnd.radius, distance(neck, headEnd.point) / 2);
+  assert.ok(Math.abs(distance(base.point, neck) - along) < 1e-6 && Math.abs(distance(base.point, neck) + distance(base.point, headEnd.point) - distance(neck, headEnd.point)) < 1e-6,
+    `a handle-width from the neck, toward the head's own end: ${JSON.stringify({base: base.point, neck, along})}`);
+  const pick = point => pickCanvasHandle(editor.geometry, point, {handles, nearest: true});
+  assert.equal(pick(base.point).kind, 'base', 'a press on the base takes the base');
+  assert.equal(pick(bodyEnd.point).joint, body, 'and one on the body\'s end swings the body');
+  // Zoomed, the joints are resized, not built again (canvas-handles.mjs): the base is placed afresh for its new size, once.
+  const zoomed = appendBaseHandle(rescalePivotHandles(handles, {viewScale: 4, maxDiameter: 10}), editor.geometry, {editor, tool: 'select', builder: false});
+  const [again] = baseOf(zoomed), zoomedEnd = endOf(zoomed, head);
+  assert.equal(baseOf(zoomed).length, 1);
+  assert.ok(zoomedEnd.radius < headEnd.radius && Math.abs(distance(again.point, neck) - Math.min(2 * zoomedEnd.radius, distance(neck, headEnd.point) / 2)) < 1e-6, 'closer in scene units when zoomed in');
+  // A base that touches nothing is where the part hangs: the arm's shoulder.
+  const shoulder = baseOf(handlesOf(arm))[0];
+  assert.deepEqual([shoulder.point.x, shoulder.point.y], [start(arm).x, start(arm).y]);
 });
 
 test('a skin is told from a picture by its header, the Add menu lists no carrier or cel, Turn is in the touch dock and Q and E are Animate\'s', async () => {

@@ -237,7 +237,19 @@ try {
   await page.mouse.move(basePoint.x + 1, basePoint.y + 1);
   await page.mouse.move(basePoint.x, basePoint.y);
   check('over the selected arm\'s base the message slot says it moves the arm', await eventually(async () => /Right arm\s*· drag to move it as a whole/.test(await page.locator('#toast').innerText())));
+  check('and the cursor says it moves', await page.evaluate(() => document.getElementById('overlay').style.cursor) === 'move');
   const beforeMove = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())), scale = await page.evaluate(() => window.styk.state.view.scale);
+  const history = () => page.evaluate(() => ({undo: window.styk.editor.undoLabel, document: JSON.stringify(window.styk.editor.serialize())}));
+  const untouched = await history();
+  await page.mouse.down(); await page.mouse.up();
+  check('a click on the base without a move changes nothing', JSON.stringify(await history()) === JSON.stringify(untouched));
+  await page.waitForTimeout(600); // past the double-click interval
+  await page.mouse.down();
+  for (let step = 1; step <= 4; step++) { await page.mouse.move(basePoint.x + step * 6, basePoint.y); await page.waitForTimeout(20); }
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  check('Esc during the drag puts the arm back, with no step of history', JSON.stringify(await history()) === JSON.stringify(untouched));
+  await page.mouse.move(basePoint.x, basePoint.y);
   await page.mouse.down();
   for (let step = 1; step <= 6; step++) { await page.mouse.move(basePoint.x + step * 5, basePoint.y + step * 4); await page.waitForTimeout(20); }
   await page.mouse.up();
@@ -361,6 +373,120 @@ try {
   check('and the message slot says which way to drag', await eventually(async () => /Head\s*· front · 0° · drag sideways to turn, up to tilt/.test(await page.locator('#toast').innerText())));
   await page.keyboard.up('d');
   check('the outline goes when D is released', await eventually(async () => !(await cueAt(headOnPage))));
+
+  // ---- The trunk has no base; a head's base keeps off the body's end ----
+  // A player standing as the rigs stand every figure (docs/BLOCKS.md, "A model made for posing"): its origin at the hips, where its
+  // body hangs. Its model is moved so here; that changes nothing once the app's own player shape stands that way.
+  const hips = await page.evaluate(async () => {
+    const [{gameArt}, {placeFigure}] = await Promise.all([import('/src/blocks/app-context.mjs'), import('/src/blocks/characters.mjs')]);
+    const made = await (await gameArt()).playerCharacter('default'), parts = made.model.parts;
+    const body = parts.find(part => part.parent == null && parts.some(other => other.parent === part.id));
+    const shift = point => point.map((value, axis) => value - body.pivot[axis]);
+    const model = {...made.model, parts: parts.map(part => ({...part, pivot: shift(part.pivot), end: shift(part.end),
+      cubes: part.cubes.map(cube => ({...cube, origin: shift(cube.origin), ...(cube.pivot ? {pivot: shift(cube.pivot)} : {})}))}))};
+    const e = window.styk.editor, object = placeFigure(e, {...made, model}, {at: {x: 1040, y: 420}, name: 'Hips'});
+    e.select(object.unique_id, -1);
+    return object.unique_id;
+  });
+  const hipsPart = name => page.evaluate(({uid, name}) => window.styk.editor.getBoxPose({object: uid}).parts.find(p => p.name === name), {uid: hips, name});
+  const selectPart = async name => {
+    await page.evaluate(({uid, name}) => { const e = window.styk.editor; e.select(uid, e.figure.segments.findIndex(s => s.name === name)); window.styk.requestRender(); }, {uid: hips, name});
+    await page.waitForTimeout(150);
+  };
+  const toast = () => page.locator('#toast').innerText();
+  // The body: over where it hangs (the origin) nothing offers to move the body, a drag there moves the whole figure, and neither the
+  // stage menu nor Properties offer to put it back.
+  await selectPart('Body');
+  const trunk = await hipsPart('Body'), atOrigin = await toPage(trunk.base);
+  await page.mouse.move(atOrigin.x + 2, atOrigin.y + 2); await page.mouse.move(atOrigin.x, atOrigin.y);
+  await page.waitForTimeout(300);
+  check('the body shows no base: nothing over the origin offers to move it', !/Body\s*· drag to move it as a whole/.test(await toast()));
+  const rootOf = () => page.evaluate(uid => { const o = window.styk.editor.evaluatedFrame.objects.find(object => object.unique_id === uid); return [o.root_x, o.root_y]; }, hips);
+  const rooted = await rootOf();
+  await page.mouse.down();
+  for (let step = 1; step <= 4; step++) { await page.mouse.move(atOrigin.x + step * 8, atOrigin.y); await page.waitForTimeout(20); }
+  await page.mouse.up();
+  check('a drag where the body hangs moves the whole figure, as its origin does', (await rootOf())[0] > rooted[0] && (await hipsPart('Body')).offset.every(value => value === 0));
+  await page.keyboard.press('Control+z');
+  await selectPart('Body');
+  const bodyFace = await toPage({x: (trunk.base.x + trunk.end.x) / 2, y: (trunk.base.y + trunk.end.y) / 2});
+  await page.mouse.click(bodyFace.x, bodyFace.y, {button: 'right'});
+  check('the body\'s stage menu offers Reset part but not Put back in place', await eventually(async () => await page.getByRole('menuitem', {name: 'Reset part'}).isVisible())
+    && !(await page.getByRole('menuitem', {name: 'Put back in place'}).count()));
+  await page.keyboard.press('Escape');
+  check('and its Pose has no Position', await eventually(async () => await page.locator('#inspector [data-section="box-turn-control"]').count() > 0 && !(await page.locator('#inspector input[data-property="box_offset_x"]').count())));
+
+  /** The centre of the overlay's pixels in `color` within `radius` page pixels of `point` (the handles as drawn), or null. */
+  const drawnAt = (point, color, radius) => page.evaluate(({point, color, radius}) => {
+    const canvas = document.getElementById('overlay'), rect = canvas.getBoundingClientRect(), k = canvas.width / rect.width;
+    const x0 = Math.round((point.x - rect.left - radius) * k), y0 = Math.round((point.y - rect.top - radius) * k), side = Math.round(2 * radius * k);
+    const data = canvas.getContext('2d').getImageData(x0, y0, side, side).data;
+    let x = 0, y = 0, n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (Math.abs(data[i] - color[0]) > 6 || Math.abs(data[i + 1] - color[1]) > 6 || Math.abs(data[i + 2] - color[2]) > 6 || data[i + 3] < 250) continue;
+      const at = i / 4;
+      x += at % side; y += Math.floor(at / side); n++;
+    }
+    // Zoomed out a handle is four pixels across: a few of its pixels are its colour exactly.
+    return n < 2 ? null : {x: rect.left + (x0 + x / n) / k, y: rect.top + (y0 + y / n) / k};
+  }, {point, color, radius});
+  const ORANGE = [0xff, 0x88, 0x00], RED = [0xff, 0x00, 0x00];
+  const bodyAngle = () => page.evaluate(uid => { const e = window.styk.editor, o = e.evaluatedFrame.objects.find(object => object.unique_id === uid);
+    const figure = e.report.figure_types.find(f => f.figure_type_id === o.figure_type_id);
+    return o.angles[figure.segments.findIndex(s => s.name === 'Body')]; }, hips);
+  /** A press at `at` dragged 24 px up and to the right, then released. */
+  const dragFrom = async at => {
+    await page.mouse.move(at.x, at.y); await page.waitForTimeout(50);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step++) { await page.mouse.move(at.x + step * 4, at.y - step * 4); await page.waitForTimeout(20); }
+    await page.mouse.up();
+  };
+  for (const zoom of ['as the stage opened', 'zoomed out']) {
+    if (zoom === 'zoomed out') await page.evaluate(() => { window.styk.state.view.scale *= .45; window.styk.requestRender(); });
+    await selectPart('Head');
+    await page.waitForTimeout(250);
+    const neck = await toPage((await hipsPart('Head')).base), hipsAt = await toPage(trunk.base), hipsToNeck = Math.hypot(neck.x - hipsAt.x, neck.y - hipsAt.y);
+    // Only the handles beside the neck: the figure's origin, orange too, is at the hips.
+    const near = await toPage(trunk.end), reach = Math.min(24, hipsToNeck * .6);
+    const base = await drawnAt(neck, ORANGE, reach), end = await drawnAt(near, RED, reach);
+    check(`${zoom}, the head's base and the body's end are drawn apart beside the neck`, base && end && Math.hypot(base.x - end.x, base.y - end.y) >= 3
+      && Math.hypot(end.x - neck.x, end.y - neck.y) < 2 && Math.hypot(base.x - neck.x, base.y - neck.y) < hipsToNeck / 2);
+    const angle = await bodyAngle();
+    await dragFrom(base);
+    const lifted = await hipsPart('Head');
+    check(`${zoom}, a press where the head's base is drawn moves the head`, lifted.offset.some(value => value !== 0) && await bodyAngle() === angle);
+    await page.keyboard.press('Control+z');
+    await selectPart('Head');
+    await dragFrom(end);
+    check(`${zoom}, a press where the body's end is drawn swings the body`, await bodyAngle() !== angle && (await hipsPart('Head')).offset.every(value => value === 0));
+    await page.keyboard.press('Control+z');
+  }
+  await page.evaluate(() => { window.styk.state.view.scale /= .45; window.styk.requestRender(); });
+
+  // ---- A base drag costs what a joint drag costs ----
+  // The owner found moving a part by its base laggy where swinging it was smooth: every pointer move refreshed the whole interface,
+  // five times the cost of the edit. This step holds the two to one budget on the same part: the main thread's work for a pointer
+  // move of a drag of the head's base at most twice a move of a swing of the head by its end (Chrome's own count of task time).
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const busy = async () => (await cdp.send('Performance.getMetrics')).metrics.find(metric => metric.name === 'TaskDuration').value * 1000;
+  const perMove = async at => {
+    await selectPart('Head');
+    await page.mouse.move(at.x, at.y); await page.waitForTimeout(150);
+    await page.mouse.down();
+    const started = await busy();
+    for (let step = 1; step <= 40; step++) { await page.mouse.move(at.x + Math.sin(step / 6) * 30, at.y - step); await page.waitForTimeout(16); }
+    const spent = await busy() - started;
+    await page.mouse.up();
+    await page.keyboard.press('Control+z');
+    return spent / 40;
+  };
+  await selectPart('Head');
+  const headBase = await drawnAt(await toPage((await hipsPart('Head')).base), ORANGE, 24), headEnd = await toPage((await hipsPart('Head')).end);
+  await perMove(headBase); await perMove(headEnd); // the first of each pays for compiling
+  const baseMove = await perMove(headBase), swingMove = await perMove(headEnd);
+  console.log(`a move of the base ${baseMove.toFixed(2)} ms, of a swing ${swingMove.toFixed(2)} ms`);
+  check('a step of a base drag costs at most twice a step of a swing of the same part', baseMove <= 2 * swingMove);
 
   // ---- A skin dropped on the stage ----
   const count = (await figures()).length;
