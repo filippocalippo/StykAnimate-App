@@ -536,13 +536,15 @@ fn a_part_offset_moves_its_picture_by_exactly_that_much() {
                         for (p, q) in a.boxes.iter().zip(&b.boxes) {
                             assert_eq!((p.view, p.orientation, p.rest, p.depth, p.end_depth, p.centre_depth), (q.view, q.orientation, q.rest, q.depth, q.end_depth, q.centre_depth), "{what}");
                         }
-                        // The same faces in the same order, showing the same pictures; those of the parts that move moved by the offset.
+                        // The same faces showing the same pictures (each face's picture is its own here); those of the parts that move
+                        // moved by the offset. Their order is where the pictures now overlap (`boxes::order_parts`), so parts that
+                        // overlap nothing may come in another order: what is drawn is the same.
                         let (p, q) = (faces(&still_list), faces(&moved_list));
                         assert_eq!(p.len(), q.len(), "{what}");
                         let rects = part_rects(moving);
-                        for (face, (p, q)) in p.iter().zip(&q).enumerate() {
+                        for (face, p) in p.iter().enumerate() {
                             let rect = row(&still_list, p);
-                            assert_eq!(rect, row(&moved_list, q), "{what}: face {face}");
+                            let q = q.iter().find(|q| row(&moved_list, q) == rect).unwrap_or_else(|| panic!("{what}: face {face} is drawn"));
                             let along = rects.iter().any(|r| same_rect(rect, *r));
                             for (c, e) in corners(p).iter().zip(corners(q)) {
                                 let (c, e) = ([c[0] as f64, c[1] as f64], [e[0] as f64, e[1] as f64]);
