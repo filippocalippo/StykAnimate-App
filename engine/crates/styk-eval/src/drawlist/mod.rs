@@ -531,7 +531,7 @@ impl<'a> Ctx<'a> {
         // The faces back to front (`boxes::part_faces`): by the depth of each face's centre, a second layer after the face under it.
         out.prims.reserve(part.cubes.len() * 3);
         out.paints.reserve(part.cubes.len() * 3);
-        crate::boxes::part_faces(&picture, part, |at| ink.map_or(crate::boxes::ALL_FACES, |ink| ink.faces(boxes, position, at)), |quad| {
+        crate::boxes::part_faces(&picture, part, |at| ink.map_or(crate::boxes::ALL_FACES, |ink| ink.faces(boxes, position, at)), |_, quad| {
             let (o, u, v) = (quad.o, quad.u, quad.v);
             let xs = [o[0], o[0] + u[0], o[0] + v[0], o[0] + u[0] + v[0]];
             let ys = [o[1], o[1] + u[1], o[1] + v[1], o[1] + u[1] + v[1]];

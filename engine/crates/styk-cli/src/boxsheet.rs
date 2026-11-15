@@ -35,6 +35,11 @@
 //!   --hold-swing D      the held item's swing from its rest direction, degrees (default 0)
 //!   --hold-unit U       the held item's texels in the model's (default 1)
 //!   --held-by-stick     the model is held by the hand of a made-up stick figure in each cell, as an item a stick figure holds
+//!   --depth-check PATH  also judge the order the engine draws the faces in against a depth test, which draws every pixel from the
+//!                       nearest face there that has ink: each cell's pixels drawn otherwise, written to PATH as JSON (one sample a
+//!                       pixel at its centre, both pictures from the same face records, so only the order tells them apart); not
+//!                       with --hold or --held-by-stick
+//!   --truth PATH        with --depth-check: the depth-tested sheet as a picture
 
 use styk_eval::boxes::{self, Pose};
 
@@ -60,10 +65,12 @@ struct Options {
     hold_swing: f64,
     hold_unit: f64,
     held_by_stick: bool,
+    depth_check: Option<String>,
+    truth: Option<String>,
 }
 
 fn options(rest: &[String]) -> Result<Options, String> {
-    let mut options = Options { steps: None, facings: Vec::new(), rolls: Vec::new(), tween: None, turns: Vec::new(), tilts: Vec::new(), swings: Vec::new(), offsets: Vec::new(), tween_offsets: Vec::new(), tween_back: false, walk: None, columns: 8, zoom: 4.0, cell: None, document: None, hold: None, hold_facing: 0.0, hold_swing: 0.0, hold_unit: 1.0, held_by_stick: false };
+    let mut options = Options { steps: None, facings: Vec::new(), rolls: Vec::new(), tween: None, turns: Vec::new(), tilts: Vec::new(), swings: Vec::new(), offsets: Vec::new(), tween_offsets: Vec::new(), tween_back: false, walk: None, columns: 8, zoom: 4.0, cell: None, document: None, hold: None, hold_facing: 0.0, hold_swing: 0.0, hold_unit: 1.0, held_by_stick: false, depth_check: None, truth: None };
     let mut args = rest.iter();
     let number = |value: Option<&String>, name: &str| -> Result<f64, String> { value.and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).ok_or(format!("{name} needs a number")) };
     let pair = |value: Option<&String>, name: &str| -> Result<(String, f64), String> {
@@ -101,8 +108,16 @@ fn options(rest: &[String]) -> Result<Options, String> {
             "--hold-swing" => options.hold_swing = number(args.next(), "--hold-swing")?,
             "--hold-unit" => options.hold_unit = number(args.next(), "--hold-unit")?.max(0.01),
             "--held-by-stick" => options.held_by_stick = true,
+            "--depth-check" => options.depth_check = Some(args.next().ok_or("--depth-check needs a path")?.clone()),
+            "--truth" => options.truth = Some(args.next().ok_or("--truth needs a path")?.clone()),
             other => return Err(format!("unknown option {other}")),
         }
+    }
+    if options.depth_check.is_some() && (options.hold.is_some() || options.held_by_stick) {
+        return Err("--depth-check judges one model a cell: not with --hold or --held-by-stick".into());
+    }
+    if options.truth.is_some() && options.depth_check.is_none() {
+        return Err("--truth needs --depth-check".into());
     }
     if options.steps.is_some_and(|steps| !boxes::STEPS.contains(&steps)) {
         return Err("--steps is 8 or 16".into());
@@ -350,11 +365,25 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
     let mut pixels: Vec<u8> = Vec::new();
     let mut faces = 0;
     let (side, width) = ((cell * zoom).round() as usize, size[0] as usize * 4);
+    let mut check = match &options.depth_check {
+        Some(_) => {
+            let picture = image::open(texture_path).map_err(|e| format!("{texture_path}: {e}"))?.to_rgba8();
+            Some(DepthCheck::new(picture, size, side, columns, cells.len()))
+        }
+        None => None,
+    };
     for tick in 0..frames {
         let frame = prepared.evaluate(tick as f64);
         let scene = styk_eval::geometry::build(&prepared.doc, &frame);
         let list = crate::encode_frame(&prepared, &assets, tick as f64, &frame, &scene, true, false);
         faces += list.prims.iter().filter(|p| p.kind & styk_eval::drawlist::F_FACE != 0).count();
+        if let Some(check) = check.as_mut() {
+            // One object a cell; a tween's cell `i` is its object at tick `i`.
+            let taken: Vec<usize> = if frames == 1 { (0..cells.len()).collect() } else { vec![tick] };
+            for at in taken {
+                check.cell(&scene, view.matrix, at);
+            }
+        }
         let drawn = styk_raster::render(&list, &images, &view, size, styk_raster::Edges::Smooth).straight();
         if frames == 1 {
             pixels = drawn;
@@ -368,7 +397,150 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
         }
     }
     image::save_buffer(out, &pixels, size[0], size[1], image::ColorType::Rgba8).map_err(|e| format!("{out}: {e}"))?;
-    Ok(format!("{}: {} cells ({} views a turn), {} face records, {}×{} px → {out}", model.name, cells.len(), steps, faces, size[0], size[1]))
+    let mut summary = format!("{}: {} cells ({} views a turn), {} face records, {}×{} px → {out}", model.name, cells.len(), steps, faces, size[0], size[1]);
+    if let (Some(check), Some(path)) = (check, &options.depth_check) {
+        let rows: Vec<String> = cells.iter().zip(&check.cells).map(|(&(facing, _, roll), &(covered, wrong))| format!(r#"{{"facing":{facing},"roll":{roll},"covered":{covered},"wrong":{wrong}}}"#)).collect();
+        let (covered, wrong) = check.cells.iter().fold((0, 0), |(c, w), &(covered, wrong)| (c + covered, w + wrong));
+        std::fs::write(path, format!(r#"{{"name":{:?},"steps":{steps},"covered":{covered},"wrong":{wrong},"cells":[{}]}}"#, model.name, rows.join(","))).map_err(|e| format!("{path}: {e}"))?;
+        if let Some(truth) = &options.truth {
+            image::save_buffer(truth, &check.truth, size[0], size[1], image::ColorType::Rgba8).map_err(|e| format!("{truth}: {e}"))?;
+        }
+        summary += &format!("; drawn otherwise by a depth test: {wrong} of {covered} pixels → {path}");
+    }
+    Ok(summary)
+}
+
+/// The order of a sheet's faces judged against a depth test (`--depth-check`): both pictures are made here from the faces the
+/// engine encodes, in the order it encodes them, one sample a pixel at its centre, so they differ only where the order does.
+struct DepthCheck {
+    picture: image::RgbaImage,
+    size: [u32; 2],
+    side: usize,
+    columns: usize,
+    /// By cell: the pixels a face covers, and those a depth test draws otherwise.
+    cells: Vec<(usize, usize)>,
+    /// The depth-tested sheet (straight RGBA).
+    truth: Vec<u8>,
+}
+
+/// One face record as the check draws it: where its picture's upper-left corner is drawn and its two edges from there (pixels), its
+/// depth there and along each edge, its picture in texels, its layer and its place in the order the engine draws.
+struct CheckedFace {
+    o: [f64; 2],
+    u: [f64; 2],
+    v: [f64; 2],
+    z: [f64; 3],
+    rect: boxes::FaceRect,
+    layer: u8,
+    order: u32,
+}
+
+/// The sheet's background, as the check draws it.
+const BACKGROUND: [u8; 4] = [41, 41, 43, 255];
+
+impl DepthCheck {
+    fn new(picture: image::RgbaImage, size: [u32; 2], side: usize, columns: usize, cells: usize) -> DepthCheck {
+        let truth = BACKGROUND.repeat(size[0] as usize * size[1] as usize);
+        DepthCheck { picture, size, side, columns, cells: vec![(0, 0); cells], truth }
+    }
+
+    /// Judges cell `at`, the box figure in slot `at` of `scene`, drawn through `matrix` (the sheet's view).
+    fn cell(&mut self, scene: &styk_eval::geometry::Scene, matrix: [f64; 6], at: usize) {
+        let to_pixel = |p: [f64; 2]| [matrix[0] * p[0] + matrix[2] * p[1] + matrix[4], matrix[1] * p[0] + matrix[3] * p[1] + matrix[5]];
+        let mut faces: Vec<CheckedFace> = Vec::new();
+        let mut texture = [1, 1];
+        for it in scene.items.iter().filter(|it| it.slot as usize == at && it.flags & styk_eval::geometry::ITEM_BOX != 0) {
+            let Some(fig) = scene.figures.get(it.figure as usize) else { continue };
+            let (Some(figure), Some((part, picture))) = (fig.box_figure.as_deref(), styk_eval::geometry::box_picture(scene, fig, it)) else { continue };
+            texture = figure.texture;
+            let position = figure.position[it.index as usize] as usize;
+            let Some(depth) = scene.objects.get(at).and_then(|object| object.boxes.get(position)).map(|placed| placed.depth) else { continue };
+            let ink = figure.ink();
+            boxes::part_faces(&picture, part, |cube| ink.map_or(boxes::ALL_FACES, |ink| ink.faces(figure, position, cube)), |cube, quad| {
+                let shape = &part.cubes[cube];
+                let Some(rect) = shape.faces[quad.face as usize] else { return };
+                let corners = boxes::view_corners(&picture, shape);
+                let [ul, ur, _, ll] = quad.face.corners().map(usize::from);
+                let [o, u, v] = [ul, ur, ll].map(|c| to_pixel(picture.place(corners[c])));
+                let order = faces.len() as u32;
+                faces.push(CheckedFace {
+                    o,
+                    u: [u[0] - o[0], u[1] - o[1]],
+                    v: [v[0] - o[0], v[1] - o[1]],
+                    z: [depth + corners[ul][2], corners[ur][2] - corners[ul][2], corners[ll][2] - corners[ul][2]],
+                    rect,
+                    layer: shape.layer,
+                    order,
+                });
+            });
+        }
+        // Every face's samples: (pixel, depth, layer, order, colour), the transparent ones left out.
+        let (column, row) = (at % self.columns, at / self.columns);
+        let [x0, y0] = [column * self.side, row * self.side];
+        let [x1, y1] = [(x0 + self.side).min(self.size[0] as usize), (y0 + self.side).min(self.size[1] as usize)];
+        let scale = [self.picture.width() as f64 / texture[0] as f64, self.picture.height() as f64 / texture[1] as f64];
+        let mut samples: Vec<(usize, f64, u8, u32, [u8; 4])> = Vec::new();
+        for face in &faces {
+            let det = face.u[0] * face.v[1] - face.u[1] * face.v[0];
+            if det == 0.0 {
+                continue;
+            }
+            let corners = [face.o, [face.o[0] + face.u[0], face.o[1] + face.u[1]], [face.o[0] + face.v[0], face.o[1] + face.v[1]], [face.o[0] + face.u[0] + face.v[0], face.o[1] + face.u[1] + face.v[1]]];
+            let low = |axis: usize| corners.iter().map(|c| c[axis]).fold(f64::INFINITY, f64::min);
+            let high = |axis: usize| corners.iter().map(|c| c[axis]).fold(f64::NEG_INFINITY, f64::max);
+            let (px0, px1) = ((low(0).floor().max(x0 as f64)) as usize, (high(0).ceil().min(x1 as f64)).max(0.0) as usize);
+            let (py0, py1) = ((low(1).floor().max(y0 as f64)) as usize, (high(1).ceil().min(y1 as f64)).max(0.0) as usize);
+            let [ru0, rv0, ru1, rv1] = face.rect.bounds();
+            for y in py0..py1 {
+                for x in px0..px1 {
+                    let d = [x as f64 + 0.5 - face.o[0], y as f64 + 0.5 - face.o[1]];
+                    let s = (d[0] * face.v[1] - d[1] * face.v[0]) / det;
+                    let t = (face.u[0] * d[1] - face.u[1] * d[0]) / det;
+                    if !(0.0..1.0).contains(&s) || !(0.0..1.0).contains(&t) {
+                        continue;
+                    }
+                    // The texel, clamped half a pixel of the picture inside the face's rectangle, as the renderers sample it.
+                    let texel = |at: f64, low: f64, high: f64, scale: f64| (at * scale).max(low * scale + 0.5).min(high * scale - 0.5).floor().max(0.0) as u32;
+                    let tx = texel(face.rect.u + s * face.rect.w, ru0, ru1, scale[0]).min(self.picture.width() - 1);
+                    let ty = texel(face.rect.v + t * face.rect.h, rv0, rv1, scale[1]).min(self.picture.height() - 1);
+                    let colour = self.picture.get_pixel(tx, ty).0;
+                    if colour[3] == 0 {
+                        continue;
+                    }
+                    samples.push((y * self.size[0] as usize + x, face.z[0] + s * face.z[1] + t * face.z[2], face.layer, face.order, colour));
+                }
+            }
+        }
+        samples.sort_by(|a, b| a.0.cmp(&b.0).then(a.3.cmp(&b.3)));
+        let over = |stack: &mut dyn Iterator<Item = [u8; 4]>| {
+            let mut out = [BACKGROUND[0] as f64, BACKGROUND[1] as f64, BACKGROUND[2] as f64];
+            for colour in stack {
+                let a = colour[3] as f64 / 255.0;
+                for k in 0..3 {
+                    out[k] = colour[k] as f64 * a + out[k] * (1.0 - a);
+                }
+            }
+            out.map(|v| v.round().clamp(0.0, 255.0) as u8)
+        };
+        let (mut covered, mut wrong) = (0, 0);
+        let mut start = 0;
+        let mut sorted: Vec<(f64, u8, u32, [u8; 4])> = Vec::new();
+        while start < samples.len() {
+            let pixel = samples[start].0;
+            let end = start + samples[start..].iter().take_while(|s| s.0 == pixel).count();
+            let painted = over(&mut samples[start..end].iter().map(|s| s.4));
+            sorted.clear();
+            sorted.extend(samples[start..end].iter().map(|s| (s.1, s.2, s.3, s.4)));
+            // Farther first; a second layer over the face under it (they lie at the same depth), then the engine's order.
+            sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+            let tested = over(&mut sorted.iter().map(|s| s.3));
+            covered += 1;
+            wrong += usize::from(painted != tested);
+            self.truth[pixel * 4..pixel * 4 + 3].copy_from_slice(&tested);
+            start = end;
+        }
+        self.cells[at] = (covered, wrong);
+    }
 }
 
 /// The sheet's document read, refused when a box figure of it was not read as one.
