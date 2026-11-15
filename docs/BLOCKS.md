@@ -332,6 +332,23 @@ software rendering (SwiftShader) on a machine other builds were loading):
 | The commit, carried into nineteen later keys | 10 ms | 10 ms |
 | Open the workload's JSON (15.7 MB, every key's chunks written out), save as `.styk` | 1.0 s, 0.24 s | 1.0 s, 0.64 s |
 
+**With the tools** (`blocks.place`: a mouse stroke through the Place tool in Draw; `blocks.palette`: the palette holding 1,300
+made-up blocks, typed into, changed in category and wheel-scrolled; `npm run perf -- run --workload blocks-world`, 2026-11-15,
+three passes, RTX 4070 SUPER, the machine 79% busy with other work, beside `blocks.paint`, the editor's calls alone, in the same run):
+
+| | Place tool | Editor's calls |
+| --- | ---: | ---: |
+| Frame as seen during the stroke | 7.0 ms | 6.9 ms |
+| Input to frame, 95th percentile | 10.0 ms | — |
+| A paint step (median, slowest) | 0.47, 1.36 ms | 0.44, 0.89 ms |
+| Paint steps sent in 1.5 s | 159 (one a frame) | one a frame |
+| Publications while the stroke is drawn | 0 | 0 |
+| The commit, carried into nineteen later keys | 4.1 ms | 4.9 ms |
+
+The palette: frames as seen 6.9 ms, input to frame 16.1 ms at the 95th percentile, a keystroke's filtering at most 0.8 ms, a
+draw of the grid's visible rows at most 5.5 ms, and no node inserted while typing, scrolling or changing category (the app's
+tooltip, which writes its label as it shows, apart).
+
 A paint step is drawn in the next frame on both: the frame stays within one display period and nothing is published
 until the commit. The step as the interface makes it is 0.5 ms, above the 0.3 ms planned for the session's step alone (which
 [engine/blocks.md](engine/blocks.md#editing) measures inside the session); the commit, which carries the stroke into every later
