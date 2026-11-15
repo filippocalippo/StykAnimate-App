@@ -15,11 +15,11 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | `styk-drawing` | 36 | 168 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
 | `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
 | `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 317 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 57 % | 18 % |
+| `styk-eval` | 80 | 328 KiB | 10 | 32 | 2 | 2 | 34 | 31 % | 56 % | 17 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
 | `styk-formats` | 56 | 722 KiB | 21 | 7 | 1 | 22 | 5 | 67 % | 8 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 358 | 2016 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
+| **Total** | 358 | 2027 KiB | 83 | 61 | 12 | 28 | 174 | 53 % | 18 % | 26 % |
 
 ## Engine modules
 
@@ -710,22 +710,27 @@ Interface: stays in JS.
 | `src/ui/ui-strings.mjs` |  | stays |  |
 | `src/ui/ui-toast.mjs` |  | stays |  |
 | `src/ui/ui-tooltip.mjs` |  | stays |  |
+| `src/ui/value-scale.mjs` |  | stays | Where a value field's value sits along its travel (linear, log, pow): the fill, the scrub and the coarse keys |
 | `src/ui/virtual-window.mjs` |  | stays | the rows of a long list that exist in the page |
 | `src/user-action-error.mjs` |  | stays |  |
 | `src/user-library.mjs` |  | stays |  |
 | `src/validation-labels.mjs` |  | stays |  |
 | `src/vfw-export-controls.mjs` |  | stays | export dialog and request |
+| `src/vfx-catalog-peek.mjs` |  | stays | The effects catalogue's preview card: a still and one line on what an effect or a preset does |
 | `src/vfx-clip-controls.mjs` |  | stays |  |
 | `src/vfx-clip-inspector.mjs` |  | stays |  |
 | `src/vfx-clip-timeline.mjs` |  | stays |  |
 | `src/vfx-clip-views.mjs` |  | stays | The effects timeline's clip tails and playing state, read from the session (vfxClips) |
+| `src/vfx-effect-view.mjs` |  | stays | One open effect in the VFX panel: its values and titled sections through the shared value control |
 | `src/vfx-gizmos.mjs` |  | stays |  |
 | `src/vfx-icons.mjs` |  | stays |  |
 | `src/vfx-inspector.mjs` |  | stays |  |
 | `src/vfx-key-channel-menu.mjs` |  | stays |  |
 | `src/vfx-localization.mjs` |  | stays |  |
+| `src/vfx-presentation.mjs` |  | stays | How the VFX panel presents each effect: the values that define it, its sections, controls, scales, words, the catalogue groups |
 | `src/vfx-preset-preview.mjs` |  | stays |  |
 | `src/vfx-preset-ui.mjs` |  | stays |  |
+| `src/vfx-style-picker.mjs` |  | stays | The VFX panel's visual picker of a look or a style: rendered stills of each option |
 | `src/web-support.js` |  | stays |  |
 
 ## Application services
