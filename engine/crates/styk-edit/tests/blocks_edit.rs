@@ -691,6 +691,10 @@ fn an_animated_break_makes_its_clip_and_the_key_where_the_block_leaves_in_one_st
     let clip = &clips[0];
     assert_eq!(text(clip.get("target").unwrap()), format!(r#"{{"kind":"layer","id":"{BLOCK_LAYER}"}}"#));
     assert_eq!((clip.get("start").and_then(Value::as_f64), clip.get("duration").and_then(Value::as_f64)), (Some(2.0), Some(5.0 + 14.0 + 36.0)), "the cracks, the pieces and the drop");
+    for layer in [FIGURE_LAYER, BLOCK_LAYER, "scene"] {
+        let end = editor.report().path(&["_styk", "layerSheet", "tracks", layer, "end"]).and_then(Value::as_f64);
+        assert_eq!(end, Some(57.0), "{layer}: a clip past the animation's end lengthens every layer, the figure that collects the drop's too");
+    }
     let effect = clip.get("effects").unwrap().item(0).unwrap();
     assert_eq!(effect.get("type").and_then(Value::as_str), Some("blockBreak"));
     let params = effect.get("params").unwrap();

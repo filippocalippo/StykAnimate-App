@@ -114,10 +114,6 @@ impl Editor {
         let layer = target.layer.clone();
         self.movieclip_batch(label, |editor| {
             let definitions: Vec<(u16, Value)> = definition.into_iter().collect();
-            editor.land(label, &target, true, &edit, &definitions)?;
-            if let Some(cracks) = &cracks {
-                editor.add_block_definitions(&Value::array(vec![cracks.clone()]))?;
-            }
             let mut clips = editor.vfx_clips();
             let mut ids = Vec::with_capacity(rects.len());
             for rect in &rects {
@@ -146,7 +142,13 @@ impl Editor {
                 clips.push(block_clip(&id, &layer, start, duration, Value::object(effect)));
                 ids.push(Value::str(&id));
             }
+            // The clips first: a clip that ends after the animation lengthens every layer that lasted as long as it (the effects
+            // timeline's rule), so the key landed after it, which may lie past the animation's old end, finds every layer there.
             editor.publish_vfx(clips, label)?;
+            editor.land(label, &target, true, &edit, &definitions)?;
+            if let Some(cracks) = &cracks {
+                editor.add_block_definitions(&Value::array(vec![cracks.clone()]))?;
+            }
             Ok(Value::array(ids))
         })
     }

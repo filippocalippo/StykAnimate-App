@@ -565,10 +565,11 @@ fn a_break_draws_cracks_until_the_block_leaves_then_its_pieces_and_a_drop_until_
     let corner = cell_corner(-64, 128);
     for s in pieces {
         let side = (s.u[0] * s.u[0] + s.u[1] * s.u[1]).sqrt();
-        assert!((side - 4.0).abs() < 1e-9, "a piece starts a quarter of the cell");
+        assert!(side > 2.0 && side < 3.5, "a piece starts smaller than a quarter of the cell: {side}");
         let at = [corner[0] + (s.rect[0] * 4.0 + 0.5) * 4.0, corner[1] + (s.rect[1] * 4.0 + 0.5) * 4.0];
         let c = centre(s);
-        assert!((c[0] - at[0]).abs() < 1e-9 && (c[1] - at[1]).abs() < 1e-9, "where it was in the block");
+        let moved = (c[0] - at[0]).hypot(c[1] - at[1]);
+        assert!(moved > 0.5 && moved < 6.0, "a frame's flight from where it was in the block: {moved}");
     }
     assert!((drop[0].u[0] - 16.0 / 3.0 * 0.5).abs() < 1e-9, "the drop pops out from half its size");
     // The pieces fly outwards and up, then fall and fade over their life.
@@ -646,6 +647,16 @@ fn a_place_grows_the_block_into_its_cell_until_it_arrives_and_pops() {
     assert!((size(10.0) - 16.0 * (1.0 + 1.0 / 12.0)).abs() < 1e-9, "a twelfth larger on the moment, over the world's block");
     assert!((size(11.0) - 16.0 * (1.0 + 1.0 / 36.0)).abs() < 1e-9);
     assert!(sprites(&doc, 12.0).is_empty(), "then the world draws it alone");
+    // On a block below, it grows up from where it rests rather than from its middle, so it never floats.
+    let mut resting = with_effects(&[block_clip("p", "blockPlace", 64, 1, 7, 11, "")], true);
+    let cells = edit(&mut resting, &["_styk", "blockWorlds", "world-2"]).get_mut("cells").unwrap().make_arr().unwrap();
+    let mut chunk: Vec<f64> = cells[1].numbers().unwrap();
+    chunk[2 * 64] = 1.0;
+    cells[1] = Value::nums(&chunk);
+    let resting = load(&resting);
+    let grown = sprites(&resting, 7.0)[0];
+    let bottom = grown.o[1] + grown.v[1];
+    assert!((bottom - (cell_corner(64, 1)[1] + 16.0)).abs() < 1e-9, "its foot on the block below: {bottom}");
     let puff = load(&with_effects(&[block_clip("p", "blockPlace", 64, 1, 7, 11, r#","puff":1"#)], true));
     assert_eq!(sprites(&puff, 12.0).len(), 6, "a puff of six pieces from its lower edge");
     assert!(sprites(&puff, 18.0).is_empty(), "gone after eight frames");

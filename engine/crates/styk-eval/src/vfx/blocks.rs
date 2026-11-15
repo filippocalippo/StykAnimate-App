@@ -239,20 +239,28 @@ fn pieces(count: u32, s: u32, place: &Place, block: u32, floor: Option<f64>, t: 
     // The pieces that fly: the `count` with the lowest hashes.
     let mut order: [(u32, u8); 16] = std::array::from_fn(|n| (pcg(s ^ (n as u32).wrapping_mul(0x9E37_79B9)), n as u8));
     order.sort_unstable();
-    let gravity = 0.024 * side;
+    let gravity = 0.022 * side;
     let life = PIECE_LIFE;
     let fade = ((life - t) / 4.0).clamp(0.0, 1.0);
-    let size = quarter * (1.0 - 0.45 * t / life);
+    // On the moment the pieces have flown a frame already, so the block never seems to be there one frame more. Each starts a little
+    // off its place in the block and at a size of its own, smaller than a quarter, and darts out quickly before drag slows it, so the
+    // burst never reads as the block cut into a grid; they shrink as they fall.
+    let t = t + 1.0;
+    // Sideways speed decays by DRAG a frame: the distance after t frames is v·(1 − DRAGᵗ)/(1 − DRAG).
+    const DRAG: f64 = 0.86;
+    let ln_drag = fastmath::ln(DRAG);
+    let reach = |v: f64, t: f64| v * (1.0 - fastmath::exp(t * ln_drag)) / (1.0 - DRAG);
     for &(_, n) in order.iter().take(count.min(16) as usize) {
         let (i, j) = ((n % 4) as f64, (n / 4) as f64);
         let k = n as f64;
+        let size = quarter * (0.55 + 0.3 * hash(k, 4, s)) * (1.0 - 0.45 * t / (life + 1.0));
         // Outwards from where it was in the block and up, a little different for each piece.
-        let vx = ((i - 1.5) * 0.045 + (hash(k, 1, s) - 0.5) * 0.05) * side;
-        let vy = (-0.13 - hash(k, 2, s) * 0.09 + (j - 1.5) * 0.012) * side;
-        let x0 = place.corner[0] + (i + 0.5) * quarter;
-        let y0 = place.corner[1] + (j + 0.5) * quarter;
-        let (mut x, mut y) = (x0 + vx * t, y0 + vy * t + 0.5 * gravity * t * t);
-        let half = quarter / 2.0;
+        let vx = ((i - 1.5) * 0.075 + (hash(k, 1, s) - 0.5) * 0.06) * side;
+        let vy = (-0.10 - hash(k, 2, s) * 0.07 + (j - 1.5) * 0.015) * side;
+        let x0 = place.corner[0] + (i + 0.5) * quarter + (hash(k, 5, s) - 0.5) * 0.16 * side;
+        let y0 = place.corner[1] + (j + 0.5) * quarter + (hash(k, 6, s) - 0.5) * 0.16 * side;
+        let (mut x, mut y) = (x0 + reach(vx, t), y0 + vy * t + 0.5 * gravity * t * t);
+        let half = size / 2.0;
         if let Some(floor) = floor {
             let ground = floor - half;
             // When it lands: y0 + vy·t + g·t²/2 = ground, the later root.
@@ -261,14 +269,13 @@ fn pieces(count: u32, s: u32, place: &Place, block: u32, floor: Option<f64>, t: 
             if disc >= 0.0 {
                 let landed = (-vy + disc.sqrt()) / gravity;
                 if landed >= 0.0 && t > landed {
-                    // One bounce, a third of the speed it landed with, then it lies and slides to a stop.
+                    // One bounce, a third of the speed it landed with, then it lies and slides a few frames more to a stop.
                     let speed = -(vy + gravity * landed) * 0.33;
                     let dt = t - landed;
                     let up = (-speed / gravity).max(0.0);
                     let bounce = if dt < 2.0 * up { speed * dt + 0.5 * gravity * dt * dt } else { 0.0 };
                     y = (ground + bounce).min(ground);
-                    let slide = dt.min(6.0);
-                    x = x0 + vx * landed + vx * 0.5 * (slide - slide * slide / 12.0);
+                    x = x0 + reach(vx, t.min(landed + 4.0));
                 }
             }
         }
@@ -346,7 +353,10 @@ fn placed(run: &Run<'_>, keys: &LayerKeys<'_>, place: &Place, tick: f64, out: &m
         None
     };
     if let Some(scale) = scale {
-        out.push(square(picture, whole(picture), centre, side * scale, 0.0, run.alpha));
+        // On a block below it grows up from where it rests, so it never floats; anywhere else from its middle.
+        let rests = value(keys.world_at(moment), place.below) != 0;
+        let at = if rests { [centre[0], place.corner[1] + side - side * scale / 2.0] } else { centre };
+        out.push(square(picture, whole(picture), at, side * scale, 0.0, run.alpha));
     }
     if p.puff && (0.0..PUFF_LIFE).contains(&t) {
         let s = seed(run.clip, place.cell);
