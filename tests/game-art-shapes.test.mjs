@@ -4,6 +4,7 @@ import {readFileSync, readdirSync, existsSync} from 'node:fs';
 import path from 'node:path';
 import {collectGeometries, resolveGeometry, convertGeometry, geometryToBoxModel, ShapeError, gamePoint, gameRotation} from '../src/game-art/shapes.mjs';
 import {composeRotation, decomposeRotation, boxFaceRects} from '../src/game-art/shapes-space.mjs';
+import {restCorners} from '../src/game-art/shapes-rig.mjs';
 import {evaluate, namesIn, isReference} from '../src/game-art/shapes-molang.mjs';
 import {readMobShapes, mobLook, resolveLook, composeLayers, composeLook, alphaIsMask, visible, mobLookData, mobFromLookData} from '../src/game-art/shapes-catalogue.mjs';
 import {normalLook} from '../src/game-art/mobs.mjs';
@@ -15,7 +16,7 @@ const convert = (file, id, options) => { const {geometries} = collectGeometries(
 const part = (model, id) => model.parts.find(p => p.id === id);
 const near = (actual, expected, message) => actual.forEach((n, i) => assert.ok(Math.abs(n - expected[i]) < 1e-5, `${message ?? ''} ${actual} ≈ ${expected}`));
 
-test('a two-box figure: the front turns from −Z to +Z, rotations change hand, the feet stand on Y = 0', () => {
+test('a two-box figure: the front turns from −Z to +Z, rotations change hand, the origin is the middle of the body', () => {
   const {model, warnings} = convert(modern('geometry.test_figure', [
     {name: 'body', pivot: [0, 4, 0], cubes: [{origin: [-2, 4, -1], size: [4, 6, 2], uv: [0, 0]}]},
     {name: 'head', parent: 'body', pivot: [0, 10, 0], cubes: [{origin: [-2, 10, -3], size: [4, 4, 4], uv: [12, 0], rotation: [10, 20, 30], pivot: [0, 12, -1]}]},
@@ -25,14 +26,16 @@ test('a two-box figure: the front turns from −Z to +Z, rotations change hand, 
   assert.equal(model.name, 'Test figure');
   assert.deepEqual(model.parts.map(p => [p.id, p.name, p.parent]), [['body', 'Body', null], ['head', 'Head', 'body']]);
   const body = part(model, 'body'), head = part(model, 'head');
-  assert.deepEqual(body.cubes[0], {origin: [-2, 0, -1], size: [4, 6, 2], uv: [0, 0]}, 'z from −1..1 stays −1..1; lowest point to Y = 0');
-  assert.deepEqual(head.cubes[0].origin, [-2, 6, -1], 'z −3..1 becomes −1..3');
+  // Nothing stands below the body, so the origin is its middle (game Y 7): every Y is 7 lower than the game's.
+  assert.deepEqual(body.cubes[0], {origin: [-2, -3, -1], size: [4, 6, 2], uv: [0, 0]}, 'z from −1..1 stays −1..1');
+  assert.deepEqual([body.pivot, body.end], [[0, 0, 0], [0, 3, 0]], 'the body turns about its middle and is grabbed at its top, where its head is');
+  assert.deepEqual(head.cubes[0].origin, [-2, 3, -1], 'z −3..1 becomes −1..3');
   assert.deepEqual(head.cubes[0].rotation, [10, -20, -30]);
-  assert.deepEqual(head.cubes[0].pivot, [0, 8, 1]);
-  assert.deepEqual(body.end, [0, 6, 0], 'a body is grabbed at the far end of its longest side');
+  assert.deepEqual(head.cubes[0].pivot, [0, 5, 1]);
+  assert.deepEqual(head.pivot, [0, 3, 0], 'the head turns where the game turns it, on its box where it meets the body');
   // A cube's sides tie, so the head is grabbed at whichever face centre its own rotation carries farthest from the
   // head's pivot.
-  const m = composeRotation([10, -20, -30]), centre = [0, 8, 1];
+  const m = composeRotation([10, -20, -30]), centre = [0, 5, 1];
   const faces = [[2, 0, 0], [-2, 0, 0], [0, 2, 0], [0, -2, 0], [0, 0, 2], [0, 0, -2]].map(d => [0, 1, 2].map(i => m[i * 3] * d[0] + m[i * 3 + 1] * d[1] + m[i * 3 + 2] * d[2] + centre[i]));
   const far = faces.reduce((a, b) => Math.hypot(...b.map((n, i) => n - head.pivot[i])) > Math.hypot(...a.map((n, i) => n - head.pivot[i])) ? b : a);
   near(head.end, far);
@@ -53,10 +56,10 @@ test('a mirrored limb keeps its box layout and mirror; inflated, its faces are w
     {name: 'leftLeg', parent: 'body', mirror: true, pivot: [2, 6, 0], cubes: [{origin: [1, 0, -1], size: [2, 6, 2], uv: [16, 0]}]},
     {name: 'rightLeg', parent: 'body', pivot: [-2, 6, 0], cubes: [{origin: [-3, 0, -1], size: [2, 6, 2], uv: [16, 0], inflate: 0.5, mirror: true}]},
   ]), 'geometry.limbs');
-  // The inflated leg reaches half a texel below the others, so everything rises by half a texel.
-  assert.deepEqual(part(model, 'leftLeg').cubes[0], {origin: [1, 0.5, -1], size: [2, 6, 2], uv: [16, 0], mirror: true});
+  // The legs stand below the body: the origin is the middle of its lower face, the hips (game Y 6).
+  assert.deepEqual(part(model, 'leftLeg').cubes[0], {origin: [1, -6, -1], size: [2, 6, 2], uv: [16, 0], mirror: true});
   const right = part(model, 'rightLeg').cubes[0];
-  assert.deepEqual([right.origin, right.size], [[-3.5, 0, -1.5], [3, 7, 3]]);
+  assert.deepEqual([right.origin, right.size], [[-3.5, -6.5, -1.5], [3, 7, 3]], 'inflated by half a texel every way');
   const expected = boxFaceRects([16, 0], [2, 6, 2], true);
   for (const face of ['front', 'back', 'right', 'left', 'top', 'bottom']) assert.deepEqual([...right.uv[face].uv, ...right.uv[face].size], expected[face], face);
   assert.equal(right.mirror, undefined);
@@ -108,9 +111,9 @@ test('second layers: a slightly inflated copy becomes layer 1 at the size under 
   const {model} = convert(modern('geometry.layers', [
     {name: 'head', pivot: [0, 0, 0], cubes: [{origin: [-4, 0, -4], size: [8, 8, 8], uv: [0, 0]}, {origin: [-4, 0, -4], size: [8, 8, 8], uv: [32, 0], inflate: 0.5}]},
     {name: 'hat', parent: 'head', pivot: [0, 0, 0], cubes: [{origin: [-4, 0, -4], size: [8, 8, 8], uv: [0, 16], inflate: 0.25}]},
-    {name: 'fleece', pivot: [0, 0, 0], cubes: [{origin: [-4, 0, -4], size: [8, 8, 8], uv: [0, 32]}, {origin: [-4, 0, -4], size: [8, 8, 8], uv: [32, 32], inflate: 1.5}]},
+    {name: 'fleece', pivot: [0, 0, 0], cubes: [{origin: [-4, -10, -4], size: [8, 8, 8], uv: [0, 32]}, {origin: [-4, -10, -4], size: [8, 8, 8], uv: [32, 32], inflate: 1.5}]},
   ]), 'geometry.layers');
-  assert.deepEqual(model.parts.map(p => p.id), ['head', 'fleece'], 'an overlay bone joins the part under it');
+  assert.deepEqual(model.parts.map(p => p.id).sort(), ['fleece', 'head'], 'an overlay bone joins the part under it');
   assert.deepEqual(part(model, 'head').cubes.map(c => [c.uv, c.layer ?? 0, c.size]), [[[0, 0], 0, [8, 8, 8]], [[32, 0], 1, [8, 8, 8]], [[0, 16], 1, [8, 8, 8]]]);
   const fleece = part(model, 'fleece').cubes[1];
   assert.equal(fleece.layer, undefined);
@@ -133,17 +136,19 @@ test('holding points become nodes; the trunk takes the loose head and arms and b
     ['body', null, false], ['head', 'body', false], ['rightArm', 'body', false], ['rightHand', 'rightArm', true],
     ['leftArm', 'body', false], ['leftHand', 'leftArm', true], ['rightLeg', null, false], ['leftLeg', null, false],
   ], 'the waist holds nothing and is left out; the lead is not a place to join');
-  assert.deepEqual(part(model, 'body').pivot, [0, 12, 0]);
-  assert.deepEqual(part(model, 'body').end, [0, 24, 0]);
-  assert.deepEqual(part(model, 'head').end, [0, 32, 0]);
-  assert.deepEqual(part(model, 'rightArm').end, [-6, 12, 0]);
+  // The origin is the hips (game Y 12): the body turns about the middle of its lower face, the legs hang from the root.
+  assert.deepEqual(part(model, 'body').pivot, [0, 0, 0]);
+  assert.deepEqual(part(model, 'body').end, [0, 12, 0]);
+  assert.deepEqual(part(model, 'head').end, [0, 20, 0]);
+  assert.deepEqual([part(model, 'rightArm').pivot, part(model, 'rightArm').end], [[-5, 10, 0], [-6, 0, 0]], 'the arm turns at the shoulder, where the game turns it');
+  assert.deepEqual([part(model, 'rightLeg').pivot, part(model, 'rightLeg').end], [[-2, 0, 0], [-2, -12, 0]]);
   // A hand holds what is joined to it as a held tool lies: a quarter turn within the hand (HAND_REST), so an item with no
   // facing of its own lies in the plane the arm swings in.
-  assert.deepEqual(part(model, 'rightHand'), {id: 'rightHand', name: 'Right hand', parent: 'rightArm', pivot: [-6, 15, -1], end: [-6, 15, -1], rest: [0, -90, 0], node: true, cubes: []});
+  assert.deepEqual(part(model, 'rightHand'), {id: 'rightHand', name: 'Right hand', parent: 'rightArm', pivot: [-6, 3, -1], end: [-6, 3, -1], rest: [0, -90, 0], node: true, cubes: []});
   assert.deepEqual(part(model, 'leftHand').rest, [0, -90, 0], 'a hand from a locator too');
   assert.equal(part(model, 'leftHand').name, 'Left hand');
   assert.deepEqual(model.parts.map(p => p.name).slice(-2), ['Right leg', 'Left leg']);
-  assert.ok(warnings.some(w => w.code === 'rigged' && w.trunk === 'body'));
+  assert.deepEqual(warnings, []);
 });
 
 test('numbered legs are named by where they stand; parts the model cannot hold are reported', () => {
@@ -156,7 +161,8 @@ test('numbered legs are named by where they stand; parts the model cannot hold a
   // The game's front is −Z: leg2 and leg3 stand at the front.
   assert.deepEqual(model.parts.map(p => p.name), ['Body', 'Back right leg', 'Back left leg', 'Front right leg', 'Front left leg']);
   assert.deepEqual(warnings.filter(w => w.code === 'textureMeshes'), [{code: 'textureMeshes', bone: 'flower'}]);
-  assert.deepEqual(part(model, 'body').end, [0, 8, 6], 'a body is grabbed at its front end when its ends tie');
+  assert.deepEqual([part(model, 'body').pivot, part(model, 'body').end], [[0, 0, 0], [0, 0, 6]], 'a long body turns about its middle and is grabbed at its front');
+  assert.equal(model.facing, 90, 'a long animal is first seen from its side');
 });
 
 test('a body box standing on end between a head and its legs is laid down', () => {
@@ -192,8 +198,10 @@ test('what cannot be a shape is refused with a code, never half made', () => {
     {name: 'b', parent: 'a', pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [2, 2, 2], uv: [0, 0]}, {origin: [0, 0, 0], size: [-1, 1, 1], uv: [0, 0]}]},
     {name: 'c', parent: 'gone', pivot: [0, 0, 0], cubes: [{origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0]}]},
   ]), 'geometry.odd');
-  assert.deepEqual(warnings.map(w => w.code).sort(), ['badCube', 'missingParent', 'parentLoop']);
-  assert.equal(model.parts.length, 3);
+  assert.deepEqual(warnings.map(w => w.code).filter(code => code !== 'merged').sort(), ['badCube', 'missingParent', 'parentLoop']);
+  // The loop is cut at a, which becomes the trunk; c, its parent missing, lies wholly inside a and becomes its box (the rig).
+  assert.deepEqual(warnings.filter(w => w.code === 'merged'), [{code: 'merged', bone: 'c', into: 'a'}]);
+  assert.equal(model.parts.length, 2);
 });
 
 test('every picture lies inside the texture: wholly beyond an edge it repeats, across an edge it is left out', () => {
@@ -446,21 +454,25 @@ test('bones the game moves in its code are moved by hand: a wolf\'s mane meets i
     return mobLook(mobs[0], context);
   };
   const centre = cube => cube.origin.map((n, i) => n + cube.size[i] / 2);
+  // Where a part's boxes are at rest, wherever the rig hangs it.
+  const middle = (model, id) => { const corners = restCorners(model).get(id); return [0, 1, 2].map(i => (Math.min(...corners.map(c => c[i])) + Math.max(...corners.map(c => c[i]))) / 2); };
   // A made-up body and mane, both hung at the same place as the file has them: the mane goes five texels forward.
   const bones = [{name: 'body', pivot: [0, 10, 2], cubes: [box([-3, 3, -1], [6, 9, 6])]}, {name: 'upperBody', pivot: [-1, 10, 2], cubes: [box([-4, 7, -1], [8, 6, 7])]},
     {name: 'leg0', pivot: [0, 6, 0], cubes: [box([-1, 0, -1], [2, 6, 2])]}];
   const wolf = lookOf('geometry.wolf', bones), other = lookOf('geometry.test_other', bones);
   const mane = model => model.parts.find(p => p.id === 'upperBody');
   assert.deepEqual(wolf.warnings.find(w => w.code === 'moved')?.bones, ['upperBody']);
-  near(mane(wolf.model).pivot, add3(mane(other.model).pivot, [0, 0, 5]), 'the pivot moves forward (+Z is the front)');
-  near(centre(mane(wolf.model).cubes[0]), add3(centre(mane(other.model).cubes[0]), [0, 0, 5]), 'and its box with it');
+  near(add3(middle(wolf.model, 'upperBody'), middle(wolf.model, 'body').map(n => -n)), add3(add3(middle(other.model, 'upperBody'), middle(other.model, 'body').map(n => -n)), [0, 0, 5]),
+    'its box moves forward from the body (+Z is the front)');
+  assert.ok(mane(wolf.model), 'and stays a part');
   assert.ok(!other.warnings.some(w => w.code === 'moved'), 'any other shape is as its file has it');
   // Twelve made-up spikes stacked above a 16-texel body: each goes to the middle of one of the body's edges.
   const spikes = Array.from({length: 12}, (_, i) => ({name: `spikepart${i}`, parent: 'head', pivot: [0, 24, 0], cubes: [box([-1, 19.5, -1], [2, 9, 2])]}));
   const guardian = lookOf('geometry.guardian', [{name: 'head', pivot: [0, 24, 0], cubes: [box([-8, 0, -8], [16, 16, 16])]}, ...spikes]);
-  // Measured from the body's centre: spikes below the body lift the whole shape (its lowest point stands on Y = 0).
-  const body = centre(guardian.model.parts.find(p => p.id === 'head').cubes[0]);
-  const spike = i => add3(centre(guardian.model.parts.find(p => p.id === `spikepart${i}`).cubes[0]), body.map(n => -n));
+  // Measured from the body's centre. A spike never moves by itself: the rig makes it a box of the body (`merged`), in order.
+  const host = guardian.model.parts.find(p => p.id === 'head'), body = centre(host.cubes[0]);
+  assert.deepEqual(guardian.model.parts.map(p => p.id), ['head']);
+  const spike = i => add3(centre(host.cubes[1 + i]), body.map(n => -n));
   near(spike(0), [0, 8, -8], 'top back edge (the game\'s +Z is the back)');
   near(spike(5), [8, 0, 8], 'a front corner edge, half way up');
   near(spike(11), [-8, -8, 0], 'bottom right edge');

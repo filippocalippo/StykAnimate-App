@@ -485,7 +485,7 @@
       "src/app.mjs:4766",
       "src/app.mjs:6017",
       "src/app.mjs:6032",
-      "src/blocks/characters.mjs:111"
+      "src/blocks/characters.mjs:112"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo2\"), \"app.finishTheFigureOrReturnToAnimateTo2\", {});"
   },
@@ -3286,7 +3286,7 @@
   },
   "blocksCharacters.addToStage": {
     "locations": [
-      "src/blocks/characters.mjs:167"
+      "src/blocks/characters.mjs:168"
     ],
     "context": "const addRow = run => ({label: interfaceText('blocksCharacters.addToStage'), labelKey: 'blocksCharacters.addToStage', icon: 'plus', run});"
   },
@@ -3300,32 +3300,32 @@
   },
   "blocksCharacters.blocks": {
     "locations": [
-      "src/blocks/characters.mjs:209"
+      "src/blocks/characters.mjs:210"
     ],
     "context": "{label: interfaceText('blocksCharacters.blocks'), labelKey: 'blocksCharacters.blocks', icon: 'tiles', run: () => openBlocks().catch(app.fail)},"
   },
   "blocksCharacters.build.message": {
     "locations": [
-      "src/blocks/characters.mjs:227"
+      "src/blocks/characters.mjs:228"
     ],
     "context": "titleKey: 'blocksCharacters.build.title', message: interfaceText('blocksCharacters.build.message'), messageKey: 'blocksCharacters.build.message'};"
   },
   "blocksCharacters.build.title": {
     "locations": [
-      "src/blocks/characters.mjs:226",
-      "src/blocks/characters.mjs:227"
+      "src/blocks/characters.mjs:227",
+      "src/blocks/characters.mjs:228"
     ],
     "context": "if (app.workspace() === 'rig' && editor.figure?._styk?.box) return {key: 'box-build', icon: 'lock', title: interfaceText('blocksCharacters.build.title'),"
   },
   "blocksCharacters.characterFromSkin": {
     "locations": [
-      "src/blocks/characters.mjs:208"
+      "src/blocks/characters.mjs:209"
     ],
     "context": "{label: interfaceText('blocksCharacters.characterFromSkin'), labelKey: 'blocksCharacters.characterFromSkin', icon: 'person', run: () => openSkinDialog({app: con"
   },
   "blocksCharacters.chooseSkin": {
     "locations": [
-      "src/blocks/characters.mjs:172"
+      "src/blocks/characters.mjs:173"
     ],
     "context": "menu: entry => [{label: interfaceText(entry.id === 'player-name' ? 'blocksCharacters.lookUpPlayer' : 'blocksCharacters.chooseSkin'), icon: 'person',"
   },
@@ -3400,8 +3400,8 @@
   },
   "blocksCharacters.dropToHold": {
     "locations": [
-      "src/blocks/characters.mjs:152",
-      "src/blocks/characters.mjs:224"
+      "src/blocks/characters.mjs:153",
+      "src/blocks/characters.mjs:225"
     ],
     "context": "return next ? interfaceText('blocksCharacters.dropToHold', {figure: next.figure, part: next.part}) : null;"
   },
@@ -3414,13 +3414,13 @@
   },
   "blocksCharacters.heldIn": {
     "locations": [
-      "src/blocks/characters.mjs:160"
+      "src/blocks/characters.mjs:161"
     ],
     "context": "if (hold) done('blocksCharacters.heldIn', {name: item.name ?? made.name, figure: figureName(editor, hold.uid), part: jointName(editor, hold.uid, hold.id)});"
   },
   "blocksCharacters.holdItem": {
     "locations": [
-      "src/blocks/characters.mjs:114"
+      "src/blocks/characters.mjs:115"
     ],
     "context": "label: interfaceText('blocksCharacters.holdItem')});"
   },
@@ -3439,7 +3439,7 @@
   },
   "blocksCharacters.lookUpPlayer": {
     "locations": [
-      "src/blocks/characters.mjs:172"
+      "src/blocks/characters.mjs:173"
     ],
     "context": "menu: entry => [{label: interfaceText(entry.id === 'player-name' ? 'blocksCharacters.lookUpPlayer' : 'blocksCharacters.chooseSkin'), icon: 'person',"
   },
@@ -3585,7 +3585,7 @@
   },
   "blocksCharacters.posingHint": {
     "locations": [
-      "src/blocks/characters.mjs:81"
+      "src/blocks/characters.mjs:82"
     ],
     "context": "appUI()?.toasts?.show({message: interfaceText('blocksCharacters.posingHint'), messageKey: 'blocksCharacters.posingHint', slot: 'hint', timeout: 7000});"
   },
@@ -8953,7 +8953,7 @@
     "locations": [
       "desktop/main.cjs:206",
       "src/application-menu.mjs:34",
-      "src/blocks/characters.mjs:104",
+      "src/blocks/characters.mjs:105",
       "src/hotkey-labels.mjs:46",
       "src/localization-bindings.mjs:204",
       "src/ui/command-catalog.mjs:101"

@@ -6,7 +6,8 @@
  * (they may hold comments) and hands the objects over. Every result is the same for the same input, whatever the
  * order of keys in the objects. */
 
-import {composeRotation, decomposeRotation, applyRotation, roundTexel, boxFaceRects, FACE_NAMES} from './shapes-space.mjs';
+import {composeRotation, decomposeRotation, applyRotation, multiplyRotation, roundTexel, boxFaceRects, centreOf, mainCube, FACE_NAMES} from './shapes-space.mjs';
+import {rigParts} from './shapes-rig.mjs';
 
 export const BOX_MODEL_VERSION = 1;
 /** Bounds on what one geometry may hold before it is refused: far above any mob of the game (the largest has 60
@@ -23,7 +24,7 @@ const LAYER_INFLATE = 0.5;
  * picture's own angle; out of a right hand its picture faces out, out of a left hand its mirror side does. */
 export const HAND_REST = Object.freeze([0, -90, 0]);
 /** A hand's rest: its bone's own, then what it holds turned within it as `HAND_REST` says. */
-export const handRest = (rest = [0, 0, 0]) => decomposeRotation(multiply(composeRotation(rest), composeRotation(HAND_REST)));
+export const handRest = (rest = [0, 0, 0]) => decomposeRotation(multiplyRotation(composeRotation(rest), composeRotation(HAND_REST)));
 /** The bones and locators that hold things: a figure joins an item to them. */
 const HAND_BONES = /^(?:right|left)_?item$|^held_?item$|^(?:right|left)_?hand$/i;
 /** Locators that are places to join a figure to (a hand, a seat). The game's other locators (leash points, particle
@@ -231,28 +232,28 @@ export function geometryToBoxModel(resolved, {name, hidden = () => false, pose =
   const crowded = kept.find(part => part.cubes.length > SHAPE_LIMITS.cubesPerPart);
   if (crowded) throw shapeError('tooManyCubes', {identifier: resolved.identifier, bone: crowded.name, count: crowded.cubes.length});
 
-  // 6. Rig: a trunk takes the loose parts that hang from its upper half (a humanoid's head and arms) and turns about
-  //    its lower end when parts stand below it (the legs), so a figure bends at the waist as people expect.
-  adoptLooseParts(kept, warn);
-  // 7. Where each part is grabbed, then the feet on Y = 0.
-  for (const part of kept) part.end = part.node ? part.pivot.slice() : endOf(part, kept);
-  // A lowest point within a twentieth of a texel of the ground is the ground (a leg turned a tenth of a degree).
-  const lowest = lowestPoint(kept);
-  if (Math.abs(lowest) >= 0.05) shiftY(kept, -lowest);
+  // 6. The rig (shapes-rig.mjs): one trunk at the origin, the centre of weight, carrying what is attached to it; no part
+  //    without boxes but the nodes; decoration made boxes of the part it sits on; a joint where each part meets its parent
+  //    and a handle at its far end. Nothing moves in the rest pose. Names keep reading where the game's parts stand.
+  for (const part of kept) part.gamePivot = part.pivot;
+  const rig = rigParts(kept, {warn});
 
-  // 8. Readable names, unique ids, parents before children.
-  const ordered = treeOrder(kept);
+  // 7. Readable names, unique ids; the rig gives parents before children.
+  const ordered = rig.parts;
   const ids = uniqueIds(ordered);
   const names = readableNames(ordered);
   const out = ordered.map(part => {
-    const item = {id: ids.get(part), name: names.get(part), parent: part.parent ? ids.get(kept.find(other => other.name === part.parent)) : null,
+    const item = {id: ids.get(part), name: names.get(part), parent: part.parent ? ids.get(ordered.find(other => other.name === part.parent)) : null,
       pivot: part.pivot.map(roundTexel), end: part.end.map(roundTexel)};
     if (!isZero(part.rest.map(roundTexel))) item.rest = part.rest.map(roundTexel);
     if (part.node) item.node = true;
     item.cubes = part.cubes.map(cube => writeCube(withinTexture(cube, texture, warn, part.name)));
     return item;
   });
-  return {model: {version: BOX_MODEL_VERSION, name: name ?? nameOfIdentifier(resolved.identifier), texture: {w: texture.w, h: texture.h}, steps: steps === 16 ? 16 : 8, parts: out}, warnings};
+  const model = {version: BOX_MODEL_VERSION, name: name ?? nameOfIdentifier(resolved.identifier), texture: {w: texture.w, h: texture.h}, steps: steps === 16 ? 16 : 8};
+  if (rig.facing) model.facing = rig.facing;
+  model.parts = out;
+  return {model, warnings};
 }
 
 /** A geometry, resolved and converted: `{model, warnings}`. */
@@ -313,8 +314,6 @@ function perFaceUV(raw, [w, h, d]) {
   return Object.fromEntries(FACE_NAMES.filter(face => faces[face]).map(face => [face, faces[face]]));
 }
 
-const centreOf = cube => cube.origin.map((n, i) => n + cube.size[i] / 2);
-
 /** Every picture inside the texture, as the engine requires (a figure with one outside is not drawn at all). A
  * face whose picture covers no texel (a flat plane's edge) is kept as it is. One wholly beyond an edge is moved
  * back by whole texture sizes, as the game's repeating sampler reads it (a flat sprite's back face); one that
@@ -350,13 +349,8 @@ function foldRotation(cube, rotation, about) {
   const outer = composeRotation(rotation);
   const moved = applyRotation(outer, pivot.map((n, i) => n - about[i])).map((n, i) => n + about[i]);
   const delta = moved.map((n, i) => n - pivot[i]);
-  const matrix = own ? multiply(outer, own) : outer;
+  const matrix = own ? multiplyRotation(outer, own) : outer;
   return {...cube, origin: cube.origin.map((n, i) => n + delta[i]), pivot: moved, rotation: decomposeRotation(matrix)};
-}
-function multiply(a, b) {
-  const out = new Array(9);
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
-  return out;
 }
 
 const sameBox = (a, b) => a.origin.every((n, i) => Math.abs(n - b.origin[i]) < 1e-6) && a.size.every((n, i) => Math.abs(n - b.size[i]) < 1e-6)
@@ -412,7 +406,7 @@ function layDownBodies(parts, partOf, warn) {
     const reach = h / 4;
     let front = false, back = false, below = 0;
     for (const child of part.bone.children) {
-      const box = partOf.get(child) && mainCube(partOf.get(child));
+      const box = partOf.get(child) && mainCube(partOf.get(child).cubes);
       if (!box) continue;
       const centre = box.origin[2] + box.size[2] / 2, level = box.origin[1] + box.size[1] / 2;
       const beside = level < lo[1] + 0.75 * h; // a head on top of an upright body (a bird) does not count
@@ -450,126 +444,7 @@ function joinSegments(parts, partOf, warn) {
   }
 }
 
-// ---- rig, ends and placement
-
-/** Corners of a cube in the part's space (its own rotation applied, not the part's). */
-function cornersOf(cube) {
-  const out = [], matrix = cube.rotation ? composeRotation(cube.rotation) : null;
-  for (let i = 0; i < 8; i++) {
-    const point = [0, 1, 2].map(axis => cube.origin[axis] + (i >> axis & 1 ? cube.size[axis] : 0));
-    out.push(matrix ? applyRotation(matrix, point.map((n, a) => n - cube.pivot[a])).map((n, a) => n + cube.pivot[a]) : point);
-  }
-  return out;
-}
-const volume = cube => cube.size[0] * cube.size[1] * cube.size[2];
-const area = ([w, h, d]) => w * h + h * d + w * d;
-/** The part's main box: the largest by volume (then by surface), first in the file on a tie. */
-function mainCube(part) {
-  let best = null;
-  for (const cube of part.cubes) if (!cube.layer && (!best || volume(cube) > volume(best) + 1e-9 || (Math.abs(volume(cube) - volume(best)) <= 1e-9 && area(cube.size) > area(best.size) + 1e-9))) best = cube;
-  return best;
-}
-const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-/** Where a person grabs a part: the centre of the end face of its main box that lies farthest from the pivot, among
- * the faces across the box's longest side (all sides when they tie, as for a head). Higher, then nearer the front,
- * then the character's right wins a tie. A part without a box reaches for its farthest child. */
-function endOf(part, all) {
-  const cube = mainCube(part);
-  if (!cube) {
-    const children = all.filter(other => other.parent === part.name);
-    let best = part.pivot;
-    for (const child of children) if (distance(child.pivot, part.pivot) > distance(best, part.pivot) + 1e-9) best = child.pivot;
-    return best.slice();
-  }
-  const longest = Math.max(...cube.size);
-  const matrix = cube.rotation ? composeRotation(cube.rotation) : null;
-  const candidates = [];
-  for (let axis = 0; axis < 3; axis++) {
-    if (cube.size[axis] < longest - 1e-6) continue;
-    for (const side of [0, 1]) {
-      const point = cube.origin.map((n, i) => i === axis ? n + side * cube.size[i] : n + cube.size[i] / 2);
-      candidates.push(matrix ? applyRotation(matrix, point.map((n, a) => n - cube.pivot[a])).map((n, a) => n + cube.pivot[a]) : point);
-    }
-  }
-  let best = candidates[0];
-  for (const point of candidates.slice(1)) {
-    const d = distance(point, part.pivot) - distance(best, part.pivot);
-    if (d > 1e-6 || (Math.abs(d) <= 1e-6 && (point[1] > best[1] + 1e-6 || (Math.abs(point[1] - best[1]) <= 1e-6 && (point[2] > best[2] + 1e-6 || (Math.abs(point[2] - best[2]) <= 1e-6 && point[0] < best[0] - 1e-6)))))) best = point;
-  }
-  return best.slice();
-}
-
-/** The game keeps a humanoid's head, arms and legs as separate roots, all turning about their own joints, with the
- * body hanging from the neck. For animation the body is the trunk: a root, not turned, with legs (other roots)
- * standing below it and a head centred on its top or arms at both sides of its upper half, none of them taller
- * than it, takes the head and arms as its children and turns about the centre of its lower face, so a figure
- * bends at the waist. Nothing moves in the rest pose. The most adopting trunk wins. */
-function adoptLooseParts(parts, warn) {
-  const roots = parts.filter(part => !part.parent && !part.node);
-  if (roots.filter(part => mainCube(part)).length < 3) return;
-  let best = null;
-  for (const trunk of roots) {
-    const cube = mainCube(trunk);
-    if (!cube || cube.rotation || !isZero(trunk.rest)) continue;
-    const [x0, y0, z0] = cube.origin, [x1, y1, z1] = cube.origin.map((n, i) => n + cube.size[i]);
-    const reach = 2, middle = (y0 + y1) / 2, within = (n, lo, hi) => n >= lo - reach && n <= hi + reach;
-    const others = roots.filter(part => part !== trunk);
-    const shorter = part => (mainCube(part)?.size[1] ?? 0) <= cube.size[1];
-    const heads = others.filter(part => shorter(part) && Math.abs(part.pivot[0] - (x0 + x1) / 2) <= 1 && Math.abs(part.pivot[2] - (z0 + z1) / 2) <= 1 && within(part.pivot[1], y1, y1));
-    const arms = others.filter(part => shorter(part) && !heads.includes(part) && within(part.pivot[2], z0, z1) && part.pivot[1] >= middle && part.pivot[1] <= y1 + reach
-      && (within(part.pivot[0], x0, x0) || within(part.pivot[0], x1, x1)));
-    const sides = new Set(arms.map(arm => Math.sign(arm.pivot[0] - (x0 + x1) / 2)));
-    const legs = others.filter(part => !heads.includes(part) && !arms.includes(part) && within(part.pivot[0], x0, x1) && within(part.pivot[1], y0, y0));
-    const adopted = [...heads, ...(sides.size === 2 ? arms : [])];
-    if (!legs.length || !adopted.length) continue;
-    if (!best || adopted.length > best.adopted.length) best = {trunk, cube, adopted};
-  }
-  if (!best) return;
-  const {trunk, cube, adopted} = best;
-  for (const part of adopted) part.parent = trunk.name;
-  trunk.pivot = [cube.origin[0] + cube.size[0] / 2, cube.origin[1], cube.origin[2] + cube.size[2] / 2];
-  warn('rigged', {trunk: trunk.name, adopted: adopted.map(part => part.name).sort()});
-}
-
-/** World corners in the rest pose: each cube through its part's rest rotation and every ancestor's. */
-function lowestPoint(parts) {
-  const byName = new Map(parts.map(part => [part.name, part]));
-  const transformOf = new Map();
-  const transform = part => {
-    if (transformOf.has(part)) return transformOf.get(part);
-    const parent = part.parent ? byName.get(part.parent) : null;
-    const own = composeRotation(part.rest);
-    const up = parent ? transform(parent) : null;
-    const apply = point => {
-      const local = applyRotation(own, point.map((n, i) => n - part.pivot[i])).map((n, i) => n + part.pivot[i]);
-      return up ? up(local) : local;
-    };
-    transformOf.set(part, apply);
-    return apply;
-  };
-  let lowest = Infinity;
-  for (const part of parts) for (const cube of part.cubes) for (const corner of cornersOf(cube)) lowest = Math.min(lowest, transform(part)(corner)[1]);
-  return Number.isFinite(lowest) ? lowest : 0;
-}
-function shiftY(parts, dy) {
-  const move = point => { point[1] += dy; };
-  for (const part of parts) {
-    move(part.pivot); move(part.end);
-    for (const cube of part.cubes) { move(cube.origin); if (cube.pivot) move(cube.pivot); }
-  }
-}
-
-function treeOrder(parts) {
-  const out = [], children = new Map();
-  for (const part of parts) {
-    const key = part.parent ?? null;
-    if (!children.has(key)) children.set(key, []);
-    children.get(key).push(part);
-  }
-  const visit = part => { out.push(part); for (const child of children.get(part.name) ?? []) visit(child); };
-  for (const root of children.get(null) ?? []) visit(root);
-  return out;
-}
+// ---- order, ids and names
 
 /** Ids are the game's bone names made safe (letters, digits, underscore), unique in the model; a hand is
  * `rightHand` or `leftHand`. */
@@ -623,7 +498,8 @@ function readableNames(parts) {
 /** Four legs standing at four corners: front right, front left, back right, back left (the character's right is
  * −X, its front +Z). More legs on two sides: right leg 1 … from the front. Null when the legs do not stand so. */
 function placeLimbs(parts) {
-  const xs = parts.map(part => part.pivot[0]), zs = parts.map(part => part.pivot[2]);
+  const where = new Map(parts.map(part => [part, part.gamePivot ?? part.pivot]));
+  const xs = parts.map(part => where.get(part)[0]), zs = parts.map(part => where.get(part)[2]);
   const sideOf = x => x < -1e-6 ? 'right' : x > 1e-6 ? 'left' : null;
   if (xs.some(x => !sideOf(x))) return null;
   const out = new Map();
@@ -632,14 +508,14 @@ function placeLimbs(parts) {
     if (zs.some(z => Math.abs(z - midZ) < 1e-6)) return null;
     const keys = new Set();
     for (const part of parts) {
-      const key = `${part.pivot[2] > midZ ? 'Front' : 'Back'} ${sideOf(part.pivot[0])} leg`;
+      const key = `${where.get(part)[2] > midZ ? 'Front' : 'Back'} ${sideOf(where.get(part)[0])} leg`;
       if (keys.has(key)) return null;
       keys.add(key); out.set(part, key);
     }
     return out;
   }
   for (const side of ['right', 'left']) {
-    const row = parts.filter(part => sideOf(part.pivot[0]) === side).sort((a, b) => b.pivot[2] - a.pivot[2]);
+    const row = parts.filter(part => sideOf(where.get(part)[0]) === side).sort((a, b) => where.get(b)[2] - where.get(a)[2]);
     row.forEach((part, index) => out.set(part, `${side === 'right' ? 'Right' : 'Left'} leg${row.length > 1 ? ` ${index + 1}` : ''}`));
   }
   return out;
