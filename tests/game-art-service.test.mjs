@@ -16,7 +16,7 @@ import {openZip} from '../src/zip-reader.mjs';
 import {decodeDrawingPNGBytes} from '../src/drawing-png.mjs';
 import english from '../src/locales/en.mjs';
 import {rgbaPNG} from './support/zip-fixture.mjs';
-import {COLORS, MOB_COLORS, javaGame, javaPack, mobShapes, mobShapesFiles} from './support/game-art-fixture.mjs';
+import {COLORS, MOB_COLORS, SKIN_COLORS, javaGame, javaPack, mobShapes, mobShapesFiles} from './support/game-art-fixture.mjs';
 import {startGameArtServices} from './support/game-art-services.mjs';
 import {decodePNG as decodeGamePNG} from './support/png-decode.mjs';
 
@@ -48,7 +48,7 @@ const GAME = javaGame(), PACK = javaPack(), SHAPES = mobShapes();
 
 /** A browser platform whose download hands over `GAME` as the game's servers would, counting its calls, and the mob
  * shapes as `shapes` (bytes of an archive the test made; without them GitHub cannot be reached). */
-function testPlatform({store = new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null}), download, shapes = null} = {}) {
+function testPlatform({store = new WebGameArtStore({backend: new MemoryBackend(), channel: null, storage: null}), download, shapes = null, game = GAME} = {}) {
   const downloads = [];
   const platform = webPlatform({store, download: download ?? (async (request, {signal, onProgress}) => {
     signal?.throwIfAborted();
@@ -58,8 +58,8 @@ function testPlatform({store = new WebGameArtStore({backend: new MemoryBackend()
       return {bytes: shapes.slice().buffer, size: shapes.length, sha256: sha256(shapes), version: 'v-test'};
     }
     downloads.push(request);
-    onProgress({phase: 'downloading', done: GAME.length, total: GAME.length});
-    return {bytes: GAME.slice().buffer, size: GAME.length, sha256: sha256(GAME), version: request.version ?? 'test-1', type: 'release'};
+    onProgress({phase: 'downloading', done: game.length, total: game.length});
+    return {bytes: game.slice().buffer, size: game.length, sha256: sha256(game), version: request.version ?? 'test-1', type: 'release'};
   })});
   return {platform, store, downloads};
 }
@@ -453,6 +453,32 @@ test("a player character from a person's skin, or from the app's own plain skin,
   assert.equal((await service.playerCharacter(slimSkin(), {arms: 'classic'})).model.parts.find(part => part.id === 'rightArm').cubes[0].size[0], 4);
   await assert.rejects(service.playerCharacter(rgbaPNG(16, 16, () => [1, 2, 3, 255])), error => error.messageKey === 'errors.skins.notASkinSize');
   await assert.rejects(service.playerCharacter(new Uint8Array([1, 2, 3])), error => error.messageKey === 'errors.skins.notAPicture');
+});
+
+test("a new player wears the game's default skin when the game is connected, and the app's plain skin when not", async () => {
+  const plainSha = (await createGameArtService({platform: testPlatform().platform, runJob: inPlace(), decodePicture: decode}).playerCharacter('plain')).source.sha256;
+  // A game read without skins (as by a version of the app before them): the plain skin, and no skins to offer.
+  const without = createGameArtService({platform: testPlatform().platform, runJob: inPlace(), decodePicture: decode});
+  await without.connect({type: 'download', what: 'client'}, {mobs: false});
+  assert.deepEqual(await without.skins(), []);
+  assert.deepEqual((await without.playerCharacter()).source, {kind: 'own-skin', sha256: plainSha, default: true});
+
+  const service = createGameArtService({platform: testPlatform({game: javaGame({skins: true})}).platform, runJob: inPlace(), decodePicture: decode});
+  await service.connect({type: 'download', what: 'client'}, {mobs: false});
+  const skins = await service.skins();
+  assert.deepEqual(skins.map(skin => [skin.key, skin.name, skin.arms.join(), skin.default]),
+    [['skin/steve', 'Steve', 'classic,slim', true], ['skin/kit', 'Kit', 'slim', false], ['skin/rowan', 'Rowan', 'classic', false]], 'the default first, then by name');
+  const arm = made => made.model.parts.find(part => part.id === 'rightArm').cubes[0].size[0];
+  const steve = await service.playerCharacter();
+  assert.deepEqual([steve.name, arm(steve), steve.source.kind, steve.source.skin, steve.source.sha256 === sha256(steve.picture.bytes)], ['Steve', 4, 'own-skin', 'skin/steve', true]);
+  assert.deepEqual(await pixel(steve.picture.bytes, 8, 8), SKIN_COLORS.steve);
+  const slim = await service.playerCharacter('default', {arms: 'slim'});
+  assert.deepEqual([arm(slim), ...await pixel(slim.picture.bytes, 8, 8)], [3, ...SKIN_COLORS.steveSlim], "slim arms wear the game's slim skin");
+  const kit = await service.playerCharacter(skins[1]);
+  assert.deepEqual([kit.name, arm(kit), ...await pixel(kit.picture.bytes, 8, 8)], ['Kit', 3, ...SKIN_COLORS.kit], 'a skin the game has for slim arms only is worn with them');
+  assert.equal(arm(await service.playerCharacter(skins[1], {arms: 'classic'})), 4, 'and with classic arms when asked');
+  assert.equal((await service.playerCharacter('plain')).source.sha256, plainSha, "the app's plain skin is still there");
+  await failsWith(service.playerCharacter({key: 'skin/nobody'}), 'not-a-skin');
 });
 
 test('items, blocks held as items and interface pictures come out as figures, made once and kept', async () => {

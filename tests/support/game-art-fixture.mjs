@@ -18,9 +18,15 @@ const cube = faces => ({elements: [{from: [0, 0, 0], to: [16, 16, 16], faces}]})
 const face = (texture, extra = {}) => ({texture, ...extra});
 const SIX = {north: face('#north'), east: face('#east'), south: face('#south'), west: face('#west'), up: face('#up'), down: face('#down')};
 
+/** The colours of the made-up player skins below: each skin is one colour, so a test can say which one a player wears.
+ * `steve` is the name the app wears by default; the other names are made up. */
+export const SKIN_COLORS = Object.freeze({steve: [40, 90, 200, 255], steveSlim: [40, 200, 90, 255], rowan: [200, 60, 40, 255], kit: [220, 200, 40, 255]});
+
 /** The files of a made-up client archive. `exotic` stores some pictures as the game sometimes does (indexed, grey,
- * 16-bit), which only the browser's decoder reads. `sheets` keeps the interface on the older shared sheets. */
-export function javaGameFiles({exotic = false, sheets = false} = {}) {
+ * 16-bit), which only the browser's decoder reads. `sheets` keeps the interface on the older shared sheets. `skins` adds
+ * player skins where the game keeps its own (one for both arm widths, one for classic arms only, one for slim only, and a
+ * picture that is not a skin's size). */
+export function javaGameFiles({exotic = false, sheets = false, skins = false} = {}) {
   const A = 'assets/minecraft/';
   const files = [
     {name: 'version.json', data: json({id: 'test-1', name: 'test-1'})},
@@ -109,6 +115,12 @@ export function javaGameFiles({exotic = false, sheets = false} = {}) {
   } else {
     files.push({name: `${A}textures/gui/sprites/hud/heart/full.png`, data: solid(COLORS.heart, 9, 9)});
     files.push({name: `${A}textures/gui/sprites/hud/hotbar.png`, data: solid(COLORS.hotbar, 182, 22)});
+  }
+  if (skins) {
+    const P = `${A}textures/entity/player/`;
+    files.push({name: `${P}wide/steve.png`, data: solid(SKIN_COLORS.steve, 64, 64)}, {name: `${P}slim/steve.png`, data: solid(SKIN_COLORS.steveSlim, 64, 64)},
+      {name: `${P}wide/rowan.png`, data: solid(SKIN_COLORS.rowan, 64, 64)}, {name: `${P}slim/kit.png`, data: solid(SKIN_COLORS.kit, 64, 64)},
+      {name: `${P}wide/tiny.png`, data: solid(SKIN_COLORS.kit, 16, 16)});
   }
   return files;
 }

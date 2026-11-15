@@ -5,6 +5,8 @@ import {messageError} from '../localized-error.mjs';
 export const CATALOG_VERSION = 1;
 export const BLOCK_CATEGORIES = Object.freeze(['Building', 'Natural', 'Wood', 'Stone', 'Ores', 'Plants', 'Coloured', 'Light', 'Redstone', 'Liquids']);
 export const ITEM_CATEGORIES = Object.freeze(['Tools', 'Weapons', 'Food', 'Materials', 'Other']);
+/** The name of the game's own skin a new player wears when the game is connected (docs/GAME-ART.md, "The game's own skins"). */
+export const DEFAULT_SKIN = 'steve';
 export const MOB_CATEGORIES = Object.freeze(['Animals', 'Monsters', 'Villagers', 'Water', 'Other']);
 
 // The game's files carry no categories, so these are rules on the shape of an id, written for this app and checked
@@ -168,7 +170,7 @@ export const toHex = ([r, g, b]) => '#' + [r, g, b].map(v => Math.max(0, Math.mi
 
 /** Entries in the order a library lists them: kind, then category in its table's order, then name. */
 export function sortEntries(entries) {
-  const kindOrder = {block: 0, item: 1, ui: 2, effect: 3, mob: 4}, categoryOrder = new Map([...BLOCK_CATEGORIES, ...ITEM_CATEGORIES, 'Interface', 'Effects', ...MOB_CATEGORIES].map((c, i) => [c, i]));
+  const kindOrder = {block: 0, item: 1, ui: 2, effect: 3, mob: 4, skin: 5}, categoryOrder = new Map([...BLOCK_CATEGORIES, ...ITEM_CATEGORIES, 'Interface', 'Effects', ...MOB_CATEGORIES].map((c, i) => [c, i]));
   return entries.sort((a, b) => (kindOrder[a.kind] - kindOrder[b.kind]) || ((categoryOrder.get(a.category) ?? 99) - (categoryOrder.get(b.category) ?? 99)) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.key < b.key ? -1 : 1));
 }
 
@@ -202,6 +204,7 @@ const ERROR_MESSAGES = {
   'not-a-character': 'errors.gameArt.thisIsNotACharacter',
   'not-an-item': 'errors.gameArt.thisIsNotAnItem',
   'not-a-sprite': 'errors.gameArt.thisIsNotAnInterfacePicture',
+  'not-a-skin': 'errors.gameArt.thisSkinIsNotInTheGameArt',
   'mobs-missing': 'errors.gameArt.theMobsCouldNotBeAdded',
   failed: 'errors.gameArt.theGameArtStoppedUnexpectedly',
 };

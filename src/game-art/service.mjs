@@ -1,6 +1,6 @@
 import {messageError} from '../localized-error.mjs';
 import {encodeRGBAPNG} from '../drawing-png.mjs';
-import {displayName, gameArtError, parseHex, sortEntries} from './catalog.mjs';
+import {DEFAULT_SKIN, displayName, gameArtError, parseHex, sortEntries} from './catalog.mjs';
 import {readsShapes, runGameArtJob} from './extract-client.mjs';
 import {desktopPlatform, webPlatform} from './platforms.mjs';
 import {sha256Hex} from './sha256.mjs';
@@ -476,16 +476,43 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
   }
 
   /**
-   * A player as a character, with no game art needed: `skin` is a skin file's bytes (a PNG) or `'default'`, the
-   * app's own plain skin. `{arms}` ('classic' or 'slim') overrides what the skin shows. Answers as `character`, with
-   * `source` `{kind: 'own-skin', sha256}` (`default: true` for the app's skin). A picture that is not a skin is
-   * refused with the skin reader's message.
+   * The game's own player skins in the merged view (docs/GAME-ART.md, "The game's own skins"): `[{key, id, name, pack,
+   * picture, arms, default}]`, `picture` the SHA-256 of its skin (for `picture()`), `arms` the arm widths the game has
+   * a skin for ('classic', 'slim'), the one a new player wears (`default`) first and the rest by name. Empty with no game connected, or a game read by a version of the app that
+   * did not read skins.
+   */
+  async function skins() {
+    const listed = (await catalogue()).entries.filter(entry => entry.kind === 'skin').map(entry => ({key: entry.key, id: entry.id, name: entry.name, pack: entry.pack, picture: entry.picture,
+      arms: entry.slim ? ['classic', 'slim'] : [entry.arms === 'slim' ? 'slim' : 'classic'], default: entry.id === DEFAULT_SKIN}));
+    return listed.sort((a, b) => Number(b.default) - Number(a.default));
+  }
+  /** The merged entry of the skin a new player wears, or null (no game connected, or a store that cannot be read). */
+  async function defaultGameSkin() {
+    try { return (await catalogue()).get(`skin/${DEFAULT_SKIN}`); } catch { return null; }
+  }
+
+  /**
+   * A player as a character, with no game art needed: `skin` is a skin file's bytes (a PNG); one of the game's own
+   * skins (a `skins()` item or its merged entry); `'plain'`, the app's own plain skin; or `'default'`, what a new player
+   * wears: the game's default skin (Steve) when the game is connected, else the app's plain skin. `{arms}` ('classic' or
+   * 'slim') overrides what the skin shows, and picks the game's skin for those arms where it has one. Answers as
+   * `character`, with `source` `{kind: 'own-skin', sha256}`, plus `default: true` for the app's skin and `skin` (its
+   * key) for one of the game's. A picture that is not a skin is refused with the skin reader's message.
    */
   async function playerCharacter(skin = 'default', {arms = null} = {}) {
     if (arms !== null && !PLAYER_ARMS.includes(arms)) throw new RangeError(`Unknown arms ${arms}`);
-    const own = skin !== 'default';
-    let decoded;
-    if (!own) decoded = defaultSkin();
+    const game = skin === 'default' ? await defaultGameSkin()
+      : typeof skin?.key === 'string' && skin.key.startsWith('skin/') ? (await catalogue()).get(skin.key) : null;
+    if (skin !== 'default' && skin !== 'plain' && typeof skin?.key === 'string' && !game) throw gameArtError('not-a-skin');
+    let decoded, name = null;
+    if (game) {
+      const wanted = arms ?? game.arms ?? 'classic';
+      // The game's skin for the arms wanted where it has one; else its only skin, worn with those arms.
+      const picked = wanted === 'slim' && game.slim ? game.slim.picture : game.picture;
+      decoded = await decode(await picture({pack: game.pack, picture: picked}), 'skin.png');
+      name = game.name;
+      arms ??= game.arms === 'slim' ? 'slim' : 'classic';
+    } else if (skin === 'default' || skin === 'plain') decoded = defaultSkin();
     else {
       const bytes = skin instanceof ArrayBuffer ? new Uint8Array(skin) : ArrayBuffer.isView(skin) ? new Uint8Array(skin.buffer, skin.byteOffset, skin.byteLength) : null;
       if (!bytes?.byteLength) throw messageError(new Error('Not a picture'), 'errors.skins.notAPicture');
@@ -495,8 +522,9 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
     const read = readSkin(decoded);
     const bytes = encodeRGBAPNG(read.picture.data, read.picture.width, read.picture.height), sha256 = await sha256Hex(bytes);
     const model = playerShape(arms ?? read.arms);
-    return {model, picture: {bytes, sha256, width: read.picture.width, height: read.picture.height}, name: model.name,
-      source: own ? {kind: 'own-skin', sha256} : {kind: 'own-skin', sha256, default: true}};
+    const plain = !game && (skin === 'default' || skin === 'plain');
+    return {model, picture: {bytes, sha256, width: read.picture.width, height: read.picture.height}, name: name ?? model.name,
+      source: game ? {kind: 'own-skin', sha256, skin: game.key} : plain ? {kind: 'own-skin', sha256, default: true} : {kind: 'own-skin', sha256}};
   }
 
   // ---- items and interface pictures as figures (docs/GAME-ART.md, "Items and interface pictures as figures")
@@ -571,7 +599,7 @@ export function createGameArtService({platform, runJob = runGameArtJob, pictureC
 
   function cancel() { job?.controller.abort(); }
 
-  return {status, sources, connect, cancel, catalogue, picture, atlas, shapes, shape, looks, character, playerCharacter, item, sprite, setOrder, remove, skinByName,
+  return {status, sources, connect, cancel, catalogue, picture, atlas, shapes, shape, looks, character, playerCharacter, skins, item, sprite, setOrder, remove, skinByName,
     reveal: () => platform.reveal(), on, get busy() { return Boolean(job); }};
 }
 

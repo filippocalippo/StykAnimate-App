@@ -15,8 +15,9 @@ import {localizedAttribute, localizedText, appendLocalized} from '../localizatio
 import {t as interfaceText} from '../localization.mjs';
 import {appUI, gameArt} from './app-context.mjs';
 import {dialMarkup, dialValueText, installDials, paintDial, viewDegrees} from './box-dial.mjs';
-import {boxPicture, keptPicture, poseDocument} from './box-pictures.mjs';
+import {boxPicture, keptPicture, madeDocument} from './box-pictures.mjs';
 import {failureMessage} from './connection.mjs';
+import {openConnectDialog} from './game-art-dialog.mjs';
 
 /** The preview's picture, in CSS pixels (its dial is larger). */
 const PREVIEW = 112;
@@ -45,12 +46,6 @@ export function chooseSkinFile() {
   });
 }
 
-/** A PNG's bytes as a data URL: the preview document carries its picture as the file format does. */
-function dataURL(bytes) {
-  let text = '';
-  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return `data:image/png;base64,${btoa(text)}`;
-}
 /** Whether a player model has slim arms. */
 const slim = model => Math.abs(model.parts.find(part => part.id === 'rightArm')?.cubes?.[0]?.size?.[0] ?? 4) === 3;
 /** A file's name without its extension: what the figure is called. */
@@ -79,9 +74,11 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
     return node;
   };
 
-  // State: the skin (null: the app's own), its name, the arms chosen, the character made of them and the view shown.
-  let skin = null, name = interfaceText('blocksCharacters.player'), arms = null, made = null, index = 0, sequence = 0;
+  // State: the skin file's bytes (or the player looked up), else one of the game's skins chosen (null: what a new player
+  // wears, the game's default or the app's own), its name, the arms chosen, the character made of them and the view shown.
+  let skin = null, game = null, name = interfaceText('blocksCharacters.player'), arms = null, made = null, index = 0, sequence = 0;
 
+  const content = element('div', 'blocks-skin-body');
   const body = element('div', 'blocks-skin');
   const preview = element('div', 'blocks-skin-preview');
   preview.innerHTML = dialMarkup({id: 'blocks-skin-dial', name: interfaceText('blocksCharacters.previewTurn'), nameKey: 'blocksCharacters.previewTurn', index: 0, steps: 8, size: 'lg'});
@@ -122,6 +119,10 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
   appendLocalized(armsRow, element('span', 'ui-row-label', 'blocksCharacters.arms'), armsGroup);
   appendLocalized(side, armsRow);
   appendLocalized(body, preview, side);
+  // The game's own skins under the rest (Your skin… only): a row of their faces, or, with no game connected, one line and
+  // the Library's way to connect it.
+  const games = element('div', 'blocks-skin-games');
+  appendLocalized(content, body, ...(byName ? [] : [games]));
 
   const actions = [
     {label: interfaceText('common.cancel'), labelKey: 'common.cancel', cancel: true, variant: 'ghost', id: 'blocks-skin-cancel'},
@@ -131,7 +132,7 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
   const dialog = createDialog({
     size: 'sm', id: 'blocks-skin', className: 'blocks-skin-dialog', overlays: ui?.overlays ?? null, icon: glyph => icon(glyph), t: interfaceText,
     title: interfaceText(byName ? 'blocksCharacters.playerNameTitle' : 'blocksCharacters.yourSkinTitle'), titleKey: byName ? 'blocksCharacters.playerNameTitle' : 'blocksCharacters.yourSkinTitle',
-    body, actions, typing: Boolean(byName),
+    body: content, actions, typing: Boolean(byName),
     onSubmit: value => {
       if (value === 'picture') return undefined;
       // A name not looked up yet (Enter or Add character after typing one) is looked up, and the player added once found.
@@ -155,29 +156,60 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
     // A name can be added before it is looked up: Add character looks it up first.
     primary.disabled = byName ? !typedName() && !made : !made;
     for (const item of armButtons) item.setAttribute('aria-pressed', String(item.dataset.skinArms === (arms ?? (made && slim(made.model) ? 'slim' : 'classic'))));
-    if (!byName) localizedText(status, skin ? 'blocksCharacters.skinFile' : 'blocksCharacters.plainSkin', {name});
+    if (byName) return;
+    localizedText(status, skin || made?.source.skin ? 'blocksCharacters.skinFile' : 'blocksCharacters.plainSkin', {name});
+    for (const choice of games.querySelectorAll('[data-skin-game]')) choice.setAttribute('aria-pressed', String(!skin && made?.source.skin === choice.dataset.skinGame));
   };
+  /**
+   * The game's own skins, read again when the game art changes: a button a skin showing its face (the front of its head
+   * and hat, cut from the game's picture by CSS at three pixels a texel), named after its file; the one a new player wears
+   * first. With none, one line says that connecting the game brings them, with the Library's Connect game art….
+   */
+  const faces = [];
+  let choices = [];
+  async function showGameSkins() {
+    const listed = await service.skins().catch(() => []);
+    const urls = await Promise.all(listed.map(item => service.picture({pack: item.pack, picture: item.picture})
+      .then(bytes => URL.createObjectURL(new Blob([bytes], {type: 'image/png'})), () => null)));
+    for (const url of faces.splice(0)) URL.revokeObjectURL(url);
+    faces.push(...urls.filter(Boolean));
+    games.replaceChildren();
+    if (!listed.length) {
+      appendLocalized(games, element('p', 'blocks-fineprint', 'blocksCharacters.connectForSkins'), button('blocks.empty.connect', 'data-skin-connect', 'ghost'));
+      return;
+    }
+    const group = element('div', 'blocks-skin-choices');
+    group.setAttribute('role', 'group');
+    localizedAttribute(group, 'aria-label', 'blocksCharacters.gameSkins');
+    listed.forEach((item, at) => {
+      const choice = element('button', 'blocks-skin-choice');
+      choice.type = 'button'; choice.dataset.skinGame = item.key; choice.title = item.name; choice.setAttribute('aria-label', item.name);
+      const face = element('span', 'blocks-skin-face');
+      if (urls[at]) face.style.backgroundImage = `url(${urls[at]}), url(${urls[at]})`;
+      appendLocalized(choice, face);
+      appendLocalized(group, choice);
+    });
+    appendLocalized(games, element('span', 'ui-row-label', 'blocksCharacters.gameSkins'), group);
+    choices = listed;
+  }
   const pictureKey = () => made && `skin|${made.source.sha256}|${slim(made.model) ? 'slim' : 'classic'}|${index}`;
   function paint(extra = {}) {
     const key = pictureKey(), picture = key && keptPicture(key);
     paintDial(dial, {picture, ...extra});
     if (!key || picture) return;
     const shown = made;
-    void boxPicture(key, () => {
-      const record = editor.boxFigureRecord({model: shown.model, name, facing: viewDegrees(index, 8)});
-      const asset = record.figure.image_assets?.[0];
-      if (asset) Object.assign(asset, {data_url: dataURL(shown.picture.bytes), mime_type: 'image/png'});
-      return poseDocument(record.figure, record.object);
-    }, {size: PREVIEW}).then(bitmap => { if (bitmap && pictureKey() === key) paintDial(dial, {picture: bitmap}); });
+    void boxPicture(key, () => madeDocument(editor, shown, {name, facing: viewDegrees(index, 8)}), {size: PREVIEW}).then(bitmap => { if (bitmap && pictureKey() === key) paintDial(dial, {picture: bitmap}); });
   }
   /** Makes the character of the skin and arms chosen; the newest call wins. */
   async function remake() {
     const ticket = ++sequence;
     dialog.setError('');
     try {
-      const next = await service.playerCharacter(skin ?? 'default', {arms});
+      const next = await service.playerCharacter(skin ?? game ?? 'default', {arms});
       if (ticket !== sequence) return;
       made = next;
+      // Without a file, the player is named after the game's skin it wears (Steve), else "Player".
+      if (!skin) name = next.source.skin ? next.name : interfaceText('blocksCharacters.player');
     } catch (error) {
       if (ticket !== sequence) return;
       made = null;
@@ -219,9 +251,14 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
   dialog.element.addEventListener('click', event => {
     if (event.target.closest('[data-skin-choose]')) void chooseSkinFile().then(useFile).catch(app.fail);
     else if (event.target.closest('[data-skin-look-up]')) void lookUpName();
+    else if (event.target.closest('[data-skin-connect]')) void openConnectDialog().catch(app.fail);
+    const worn = event.target.closest('[data-skin-game]');
+    if (worn) { skin = null; game = choices.find(item => item.key === worn.dataset.skinGame) ?? null; arms = null; void remake(); }
     const choice = event.target.closest('[data-skin-arms]');
     if (choice && made) { arms = choice.dataset.skinArms; void remake(); }
   });
+  // Game art connected (or removed) while the dialog is open: its skins are offered, and a player not chosen yet wears the new default.
+  const stopListening = byName ? () => {} : service.on?.('changed', () => { void showGameSkins().then(() => { if (!skin && !game) void remake(); }); }) ?? (() => {});
   // A skin dropped on the dialog is used; nothing else reaches the page's own drop handling.
   dialog.element.addEventListener('dragover', event => { if ([...(event.dataTransfer?.types ?? [])].includes('Files')) { event.preventDefault(); event.stopPropagation(); } });
   dialog.element.addEventListener('drop', event => {
@@ -231,6 +268,8 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
     void useFile(dropped).catch(app.fail);
   });
 
+  // The row is filled before the dialog shows, so it does not grow under the pointer.
+  if (!byName) await showGameSkins();
   sync();
   const shown = dialog.showModal();
   open = {focus: () => dialog.element.focus(), result: shown.then(value => value ?? 'cancel')};
@@ -238,5 +277,5 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
   if (file) await useFile(file).catch(app.fail);
   else if (!byName) await remake();
   try { return await open.result; }
-  finally { open = null; stopDials(); }
+  finally { open = null; stopDials(); stopListening(); for (const url of faces.splice(0)) URL.revokeObjectURL(url); }
 }
