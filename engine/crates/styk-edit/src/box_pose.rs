@@ -1135,14 +1135,19 @@ impl Editor {
     }
 
     /// `getBoxPose({object})` (the selected figure by default): what the Facing and Turn controls and the parts' handles show of a box
-    /// figure in the frame on show. `{object, figure, facing, roll, steps, ownSteps, figureSteps, view, parts: [{segment, index,
-    /// parent, name, node, turn, tilt, offset, view, seen, base, end}]}`: `roll` the pose's roll as stored (degrees, clockwise as the
+    /// figure in the frame on show. `{object, figure, facing, roll, steps, ownSteps, figureSteps, view, orient, linear, parts: [{segment,
+    /// index, parent, name, node, turn, tilt, offset, view, seen, orient, linear, base, end}]}`: `roll` the pose's roll as stored (degrees, clockwise as the
     /// viewer sees it unmirrored, 0 for none), `steps` the views a turn has in this pose, `ownSteps` the pose's own count (`null`: the
     /// figure's); a part's `offset` `[x, y]` is its offset as stored (texels of the model in the figure's own frame, x to the viewer's
     /// right and y up as the figure stands upright and unmirrored; `[0, 0]` for none), its `view` `{turn, tilt, steps, turnDegrees,
     /// tiltDegrees}` its own turn and tilt in its parent's frame as the evaluation rounds them (`PartGeometry::view`; the figure's own
     /// `view` is its facing), and `seen` `{turnDegrees, upright}` where it is seen from (`PartGeometry::orientation`): the turn about the
     /// upright axis after every part above it, and whether that turn is all of it (no tilt or rest of it or above it turns it too);
+    /// `orient` its orientation, nine numbers row by row (`Orientation::matrix`: a point of the model about its pivot to the view, X
+    /// to the viewer's right, Y up, Z toward the viewer, before the roll) and `linear` four (`Picture::linear`, row by row: the view's
+    /// X and Y to the scene, its swing, the figure's scale, mirror and roll in it), so a point `p` of the part is drawn at `base +
+    /// linear · (orient · (p − pivot)).xy`; the figure's own `orient` and `linear` are its root's (`boxes::root_of`, its facing after
+    /// what a part holding it gives it, and `Picture::root`, unswung), what the parts at its root hang from;
     /// `base` `{x, y}` is where the part starts on the stage, scene units (its pivot as drawn, its offset and everything above it
     /// included: the start of its segment's row, `ObjectGeometry::starts`), the point a person drags to move it (`moveBoxPart`), and
     /// `end` `{x, y}` its handle (its segment's joint, `ObjectGeometry::ends`), the point dragged to swing it; both `null` when the frame
@@ -1186,6 +1191,9 @@ impl Editor {
             out.set("tiltDegrees", Value::Num(view.tilt_degrees()));
             Value::object(out)
         };
+        // A rotation as nine numbers, row by row, and the view's X and Y to the scene as four: what the interface places a point by.
+        let rows = |m: &boxes::Matrix| Value::nums(&[m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]]);
+        let plane = |l: &[[f64; 2]; 2]| Value::nums(&[l[0][0], l[0][1], l[1][0], l[1][1]]);
         let parts: Vec<Value> = boxes
             .order
             .iter()
@@ -1211,6 +1219,8 @@ impl Editor {
                     seen.set("upright", Value::Bool(g.orientation.before.is_none()));
                     Value::object(seen)
                 }));
+                out.set("orient", built.map_or(Value::Null, |g| rows(&g.orientation.matrix)));
+                out.set("linear", built.map_or(Value::Null, |g| plane(&g.picture.linear)));
                 out.set("base", stage(placed.map(|g| &g.starts), index));
                 out.set("end", stage(placed.map(|g| &g.ends), index));
                 Value::object(out)
@@ -1225,6 +1235,12 @@ impl Editor {
         out.set("ownSteps", pose.steps.map_or(Value::Null, |s| Value::Num(s as f64)));
         out.set("figureSteps", Value::Num(boxes.steps as f64));
         out.set("view", view(boxes::View::facing(Some(&pose), steps)));
+        // The figure's root, what its parts hang from: its facing after what it inherits from a part holding it, and its picture.
+        let held = held_orientation(&self.prepared()?.doc, &frame, slot, 0);
+        let root = boxes::root_of(boxes, Some(&pose), held.as_ref());
+        let (scale, mirror) = drawn_as(object);
+        out.set("orient", rows(&root.matrix));
+        out.set("linear", plane(&boxes::Picture::root(&root, [0.0; 2], boxes.unit * scale, mirror).linear));
         out.set("parts", Value::array(parts));
         Ok(Some(Value::object(out)))
     }
