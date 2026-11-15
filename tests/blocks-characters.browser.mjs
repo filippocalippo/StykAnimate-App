@@ -212,6 +212,36 @@ try {
   await page.mouse.click(sidePoint.x, sidePoint.y);
   check('a click again takes the part behind it', (await partName()) === 'Body');
 
+  // ---- A part moved as a whole by its base handle, and put back ----
+  await page.evaluate(uid => { const e = window.styk.editor; e.select(uid, -1); e.setBoxFacing({facing: 0}); }, player);
+  const armPart = () => page.evaluate(uid => window.styk.editor.getBoxPose({object: uid}).parts.find(p => p.name === 'Right arm'), player);
+  let arm = await armPart();
+  const armMiddle = await toPage({x: (arm.base.x + arm.end.x) / 2, y: (arm.base.y + arm.end.y) / 2});
+  await page.mouse.click(armMiddle.x, armMiddle.y);
+  const basePoint = await toPage(arm.base);
+  await page.mouse.move(basePoint.x + 1, basePoint.y + 1);
+  await page.mouse.move(basePoint.x, basePoint.y);
+  check('over the selected arm\'s base the message slot says it moves the arm', /Right arm\s*· drag to move it as a whole/.test(await page.locator('#toast').innerText()));
+  const beforeMove = await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())), scale = await page.evaluate(() => window.styk.state.view.scale);
+  await page.mouse.down();
+  for (let step = 1; step <= 6; step++) { await page.mouse.move(basePoint.x + step * 5, basePoint.y + step * 4); await page.waitForTimeout(20); }
+  await page.mouse.up();
+  const moved = await armPart();
+  check('a drag on the base moves the arm under the pointer, its end with it', Math.abs(moved.base.x - arm.base.x - 30 / scale) < .5 && Math.abs(moved.base.y - arm.base.y - 24 / scale) < .5
+    && Math.abs(moved.end.x - arm.end.x - 30 / scale) < .5 && moved.offset.some(value => value !== 0));
+  check('the part\'s Pose shows its Position, with Put back', await page.locator('#inspector input[data-property="box_offset_x"]').inputValue() !== '0'
+    && await page.locator('#inspector [data-action="box-part-put-back"]').isEnabled());
+  await page.keyboard.press('Control+z');
+  check('one undo takes the whole move back', await page.evaluate(() => JSON.stringify(window.styk.editor.serialize())) === beforeMove);
+  await page.keyboard.press('Control+y');
+  const movedBase = await toPage((await armPart()).base);
+  await page.mouse.click(movedBase.x, movedBase.y, {button: 'right'});
+  check('the stage menu offers to put the part back', await page.getByRole('menuitem', {name: 'Put back in place'}).isVisible());
+  await page.keyboard.press('Escape');
+  await page.mouse.dblclick(movedBase.x, movedBase.y);
+  arm = await armPart();
+  check('a double-click on the base puts the arm back where it hangs', arm.offset[0] === 0 && arm.offset[1] === 0);
+
   // ---- A skin dropped on the stage ----
   const count = (await figures()).length;
   const drop = async () => {
