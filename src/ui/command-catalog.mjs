@@ -315,6 +315,16 @@ group('drawing', [
   ['drawing-swap-colors', english["commands.drawingSwapColors"], 'reset', {labelKey: "commands.drawingSwapColors", ...draw, keywords: ['colours', 'foreground', 'background']}],
   ['drawing-flip-view', english["commands.drawingFlipView"], 'flip', {labelKey: "commands.drawingFlipView", ...draw, toggle: true, keywords: ['mirror canvas']}],
 ]);
+// A block layer in Draw (src/blocks/block-tools.mjs): the rail's tools and the hotbar's slots, with Draw's commands.
+group('drawing', [
+  ['blocks-place', english["blocksWorld.command.place"], 'block', {...draw, labelKey: "blocksWorld.command.place", keywords: ['build', 'world', 'tile']}],
+  ['blocks-break', english["blocksWorld.command.break"], 'block-break', {...draw, labelKey: "blocksWorld.command.break", keywords: ['erase', 'mine']}],
+  ['blocks-fill', english["blocksWorld.command.fill"], 'paint-bucket', {...draw, labelKey: "blocksWorld.command.fill"}],
+  ['blocks-box', english["blocksWorld.command.box"], 'block-box', {...draw, labelKey: "blocksWorld.command.box", keywords: ['rectangle']}],
+  ['blocks-select', english["blocksWorld.command.select"], 'select-cells', {...draw, labelKey: "blocksWorld.command.select", keywords: ['move', 'copy']}],
+  ['blocks-pick', english["blocksWorld.command.pick"], 'eyedropper', {...draw, labelKey: "blocksWorld.command.pick"}],
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [`blocks-slot-${n}`, `Hotbar slot ${n}`, 'block', {...draw, palette: false}]),
+]);
 group('canvas', [
   ...['left', 'right', 'up', 'down'].map(direction => [`handle-${direction}`, `Nudge handle ${direction}`, `arrow-${direction}`, internal]),
   ...['left', 'right', 'up', 'down'].map(direction => [`move-${direction}`, `Move selection ${direction}`, `arrow-${direction}`, internal]),

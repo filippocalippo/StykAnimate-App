@@ -6,7 +6,9 @@
  *                                never smoothed; the packs in use in the location row; the not-official line in the
  *                                foot; with nothing connected, one calm card
  *   Connect game art             the sources as rows with a radio, the tick, the fine print; the progress in the foot
- *   Settings › Blocks            pack rows with a handle, the drop line, the progress row, the fine print */
+ *   Settings › Blocks            pack rows with a handle, the drop line, the progress row, the fine print
+ *   A block layer in Draw        the current block and the hotbar in the stage header, the palette in Properties (one
+ *                                canvas grid with its search and category), the build dialog (src/blocks/block-*.mjs) */
 @layer features {
   /* ---- The Library while Blocks is chosen: its cards instead of the grid, the packs instead of the path ---- */
   .blocks-view, .blocks-origin, .blocks-notice { display: none; }
@@ -135,5 +137,64 @@
   }
   @media (forced-colors: active) {
     .blocks-connect-source:where(:has(input:checked)) { outline: 2px solid Highlight; }
+  }
+
+  /* ---- A block layer in Draw: the stage header's current block and hotbar (block-hotbar.mjs) ---- */
+  .blocks-current { gap: var(--space-1-5); max-inline-size: 180px; }
+  .blocks-current-picture { flex: none; inline-size: 18px; block-size: 18px; image-rendering: pixelated; border-radius: 2px; }
+  .blocks-current-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .blocks-hotbar { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--surface-sunken); }
+  .blocks-slot {
+    display: grid; place-items: center; inline-size: 26px; block-size: 26px; padding: 0; border: 0; border-radius: var(--radius-xs);
+    background: transparent; color: inherit; cursor: pointer;
+  }
+  .blocks-slot > canvas { inline-size: 20px; block-size: 20px; image-rendering: pixelated; pointer-events: none; }
+  .blocks-slot:where(:hover) { background: var(--surface-hover); }
+  .blocks-slot:where([aria-checked=true]) { background: var(--surface); box-shadow: inset 0 0 0 2px var(--accent-line); }
+  .blocks-slot:where([data-empty=true]) > canvas { opacity: 0; }
+  .blocks-slot:where([data-empty=true])::after { content: ''; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--line-3); grid-area: 1 / 1; }
+  .blocks-slot:where([data-drop-target]) { box-shadow: inset 0 0 0 2px var(--accent-line); background: var(--surface-selected); }
+  .blocks-slot:where(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+  /* ---- Properties: the palette, one grid drawn on a canvas (block-palette.mjs) ---- */
+  .blocks-palette-host { display: block; }
+  .blocks-palette { display: flex; flex-direction: column; gap: var(--space-2); }
+  .blocks-palette-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 104px); gap: var(--space-2); }
+  .blocks-palette-search { gap: var(--space-1-5); }
+  .blocks-palette-search > svg { flex: none; inline-size: var(--icon-sm); block-size: var(--icon-sm); color: var(--text-3); }
+  .blocks-palette-search > input::-webkit-search-cancel-button { cursor: pointer; }
+  .blocks-palette-grid {
+    position: relative; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; outline: none;
+    block-size: 148px; border-radius: var(--radius-md); scrollbar-width: thin;
+  }
+  .blocks-palette-grid:where(:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+  .blocks-palette-canvas { position: sticky; inset-block-start: 0; display: block; inline-size: 100%; image-rendering: pixelated; pointer-events: none; }
+  .blocks-palette-spacer { pointer-events: none; }
+  .blocks-palette-hover { position: absolute; inset-block-start: 0; inset-inline-start: 0; border-radius: var(--radius-xs); cursor: pointer; }
+  .blocks-palette-hover[hidden] { display: none; }
+  /* The active option is read by a screen reader and never drawn: the canvas draws it. */
+  .blocks-palette-option { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .blocks-palette-state { padding: var(--space-4) var(--space-1); font: var(--type-small); color: var(--text-3); text-align: center; }
+  .blocks-palette-state[hidden], .blocks-palette-note[hidden] { display: none; }
+  .blocks-palette-note { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0; font: var(--type-small); color: var(--text-3); }
+
+  /* ---- The build dialog (build-dialog.mjs) ---- */
+  .blocks-build { display: flex; flex-direction: column; gap: var(--space-3); }
+  .blocks-build-preview {
+    display: grid; place-items: center; min-block-size: 168px; padding: var(--space-3); border-radius: var(--radius-lg); background: var(--surface-sunken);
+  }
+  .blocks-build-preview > canvas { image-rendering: pixelated; max-inline-size: 100%; }
+  .blocks-build-facts, .blocks-build-missing { margin: 0; font: var(--type-small); color: var(--text-2); text-wrap: pretty; }
+  .blocks-build-missing { color: var(--text-3); }
+  .blocks-build-missing[hidden] { display: none; }
+  .blocks-build-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); min-block-size: var(--control-sm); }
+  .blocks-build-row[hidden] { display: none; }
+  .blocks-build-row > .blocks-build-choice { justify-self: start; }
+  .blocks-build-label { font: var(--type-small); color: var(--text-2); }
+  .blocks-build-depth { inline-size: 100%; }
+  .blocks-build-depth-value { min-inline-size: 3ch; font: var(--type-small); color: var(--text-2); text-align: end; font-variant-numeric: tabular-nums; }
+  :where(:root[data-input=touch]) .blocks-slot { inline-size: 40px; block-size: 40px; }
+  @media (forced-colors: active) {
+    .blocks-slot:where([aria-checked=true]) { outline: 2px solid Highlight; }
   }
 }

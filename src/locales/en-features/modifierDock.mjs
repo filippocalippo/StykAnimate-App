@@ -22,5 +22,8 @@ export default Object.freeze({
   "modifierDock.snap": "Snap",
   "modifierDock.snapAnglesTo15Shift": "Snap angles to 15° (Shift)",
   "modifierDock.modifiers": "Modifiers",
-  "modifierDock.modifiersValue": "Modifiers: {value}"
+  "modifierDock.modifiersValue": "Modifiers: {value}",
+  "modifierDock.pickTheBlockUnderYourFinger": "Tap a block on the stage to paint with it (Alt)",
+  "modifierDock.copy": "Copy",
+  "modifierDock.dragTheSelectionAndLeaveACopy": "Drag the selection and leave a copy where it was (Alt)",
 });

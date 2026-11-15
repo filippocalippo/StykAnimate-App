@@ -37,7 +37,8 @@ export const editorLayerSheetMethods={
   _followSheetSelection(){
     const selection=this._sheetSelection;if(!selection?.contents||!this.report._styk.layerSheet)return;
     if(this.isLayerFocusLocked(selection.id)){this._sheetSelection=null;return;}
-    const objects=this.evaluatedFrame.objects.filter(o=>this.layerForUid(o.unique_id)===selection.id);
+    // A block layer's key holds a carrier, never a figure to select: its row selects the layer alone (docs/BLOCKS.md).
+    const objects=this.getLayer(selection.id)?.blocks?[]:this.evaluatedFrame.objects.filter(o=>this.layerForUid(o.unique_id)===selection.id);
     if(objects.length!==this.selectedUids.size||objects.some(o=>!this.selectedUids.has(o.unique_id)))this.selectedUids=new Set(objects.map(o=>o.unique_id));
     this._selectedUid=objects.find(o=>!o.join)?.unique_id??objects[0]?.unique_id??null;this.selectedJoint=-1;this._branchSelection=null;
   },

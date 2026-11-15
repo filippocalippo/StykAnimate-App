@@ -433,6 +433,11 @@ only inserted poses and definitions, and stays inside the existing paste undo.
 
 ## Drawing layers
 
+A block layer's row reads as a drawing layer's does (its keys hollow over neutral cels, a key wherever its world changes), with
+a block glyph after its name instead of the brush; its keys, copies, blanks and holds are the timeline's own commands, and an
+edit with Auto key on makes a key at the playhead ([BLOCKS.md](BLOCKS.md#block-layers)). Its row selects the layer alone, never
+the carrier its key shows.
+
 Drawing rows have a brush icon, DRAW badge and cel thumbnails in wide exposures.
 They share the same sheet as figure, Scene and Camera rows. On an active drawing
 layer, A inserts a blank at a held cell or a next blank after the exposure at a

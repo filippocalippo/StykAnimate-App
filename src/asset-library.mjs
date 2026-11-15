@@ -154,6 +154,7 @@ export class AssetLibrary {
       }
       this.figures = figures;
       // The list is the rows the table keeps of its figures (src/figure-types.mjs): a figure is fetched when a row needs it.
+      // A block layer's carriers (kind Blocks) show worlds: they are no figures to list or insert.
       this.records = figureRows(figures).map((row, index) => ({
         row,
         get figure() { return figures[index]; },
@@ -163,7 +164,7 @@ export class AssetLibrary {
         segmentCount: row.segments ?? 0,
         search:
           `${nameOf(row)} ${row.id} ${row.kind}`.toLocaleLowerCase(),
-      }));
+      })).filter(record => record.kind !== 'Blocks');
       this.byId = new Map(this.records.map((record) => [record.id, record]));
       for (const [id, preview] of this.previews) {
         if (this.byId.get(id)?.figure !== preview.figure)

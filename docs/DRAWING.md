@@ -11,6 +11,22 @@ drawing selection and selects a visible, unlocked figure layer. If none exists,
 it creates one; discarding the new Build session also removes that layer.
 Drawing cels never become Build figures.
 
+## A block layer
+
+A block layer ([BLOCKS.md](BLOCKS.md#block-layers)) is painted in Draw too. While one is selected the layer kind decides
+what Draw shows: the rail swaps the painting tools for Place, Break, Fill, Box, Select, Pick and Pan (the + stays New
+drawing layer, its corner list adds New block layer), the stage header shows the current block and the hotbar (or Fill's
+mode, or a selection's commands) instead of the brush bar, and Properties shows the block palette or the layer's settings
+instead of the brush. Selecting a drawing layer gives the painting tools back, each workspace remembering the tool last used
+for each kind. Entering Draw keeps a selected block layer; leaving it returns to a figure layer, as from a drawing layer.
+
+`src/drawing-controller.mjs` owns Draw and asks `src/blocks/block-tools.mjs` wherever the layer kind decides: the stage's
+pointer events (after the shared pan, which Space, the middle button and two fingers keep), its overlay, the tool, the
+inspector (`src/inspector-view.mjs`), the stage header's options (descriptors, `src/ui/tool-options.mjs`'s `custom` kind
+for the block chip and the hotbar), the `draw:block*` fields and the Tint picker, and finishing or cancelling a gesture. The
+rail's set comes from `railMode()` (`src/studio-shell.mjs`, `src/shell/rail.mjs`'s `blocks` mode). The canvas Grid draws the
+layer's cells over the whole stage while one is selected (`src/canvas-guides.mjs`).
+
 ## Workflow
 
 - **B / E:** Brush / Eraser. Ink, Brush pen, Pencil, Liner, Nib, Marker,

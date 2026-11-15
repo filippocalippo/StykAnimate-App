@@ -10,6 +10,7 @@ import {appendLocalized, localizedMarkup, localizedAttribute} from '../localizat
  *
  *   Animate  + (the Add menu) · Select and pose · Tweener · Pan
  *   Draw     + (New drawing layer) · Brush · Eraser · Fill · Select pixels · Shapes · Transform · Pan
+ *            with a block layer selected: + · Place · Break · Fill · Box · Select · Pick · Pan (mode 'blocks')
  *   Build    Edit joints · Select figure · Line · Chain · Circle · Polygon · Pan
  *
  * A tool with variants keeps today's small corner tick ([data-rail-menu]:
@@ -33,6 +34,8 @@ import {appendLocalized, localizedMarkup, localizedAttribute} from '../localizat
 export const RAIL_TOOLS = Object.freeze({
   animate: Object.freeze(['add', 'select', 'tweener', 'hand']),
   draw: Object.freeze(['add', 'drawing-brush', 'drawing-eraser', 'drawing-fill', 'drawing-lasso', 'drawing-shape', 'drawing-transform', 'hand']),
+  // Draw with a block layer selected (src/blocks/block-tools.mjs): the layer kind decides, the + stays New drawing layer.
+  blocks: Object.freeze(['add', 'blocks-place', 'blocks-break', 'blocks-fill', 'blocks-box', 'blocks-select', 'blocks-pick', 'hand']),
   rig: Object.freeze(['rig', 'select', 'line', 'chain', 'circle', 'polygon', 'hand']),
 });
 
@@ -40,6 +43,7 @@ export const RAIL_TOOLS = Object.freeze({
 const WORKSPACE_NAMES = Object.freeze({
   animate: {add: "rail.add", select: "rail.selectAndPose"},
   draw: {add: "rail.newDrawingLayer"},
+  blocks: {add: "rail.newDrawingLayer"},
   rig: {rig: "rail.editJoints", select: "rail.selectFigure"},
 });
 
@@ -142,7 +146,7 @@ export function syncRail(rail, {mode = 'animate', tool = null} = {}) {
     }
     if (key === 'add') {
       // Animate's + opens the Add menu; Draw's makes a drawing layer (its corner tick has the menu).
-      const popup = mode === 'draw' ? null : 'menu';
+      const popup = mode === 'draw' || mode === 'blocks' ? null : 'menu';
       if (button.getAttribute('aria-haspopup') !== popup) popup ? button.setAttribute('aria-haspopup', popup) : button.removeAttribute('aria-haspopup');
       continue;
     }

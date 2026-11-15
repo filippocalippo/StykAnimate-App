@@ -113,6 +113,13 @@ group('Drawing', [
   ['drawing-invert-selection','Invert pixel selection',['Mod+Shift+KeyI']],['drawing-fill-selection','Fill pixel selection',['Shift+Backspace']],
   ['drawing-mirror','Toggle mirror painting',['Shift+KeyM']],['drawing-swap-colors','Swap drawing colors',['KeyX']],['drawing-flip-view','Flip view horizontally',['KeyM']],
 ], 'drawing');
+// A block layer in Draw (docs/BLOCKS.md): its tools and the hotbar's nine slots. The scope comes before Draw's, so B, E, G,
+// L, U and the digits are the block tools' while a block layer is selected and the painting tools' otherwise.
+group('Blocks', [
+  ['blocks-place', 'Place blocks', ['KeyB']], ['blocks-break', 'Break blocks', ['KeyE']], ['blocks-fill', 'Fill blocks', ['KeyG']],
+  ['blocks-box', 'Box of blocks', ['KeyU']], ['blocks-select', 'Select blocks', ['KeyL']], ['blocks-pick', 'Pick a block', ['KeyI']],
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [`blocks-slot-${n}`, `Hotbar slot ${n}`, [`Digit${n}`]]),
+], 'blocks');
 group('Library', [['library-open', 'Open / insert library item', ['Enter']], ['library-rename', 'Rename library item', ['F2']]], 'library');
 /** The project tabs' keys work in the desktop app only: a browser keeps Ctrl+W, Ctrl+Tab and Ctrl+Page Up/Down for its own tabs. */
 export const DESKTOP_PROJECT_KEYS = Object.freeze({
@@ -149,7 +156,7 @@ group('Panels & layout', [
 
 export const HOTKEY_COMMANDS = Object.freeze(commands);
 export const HOTKEY_BY_ID = new Map(commands.map(command => [command.id, command]));
-export const HOTKEY_SCOPES = Object.freeze({global: 'Editor', canvas: 'Canvas focused', hover: 'Handle hovered', builder: 'Figure builder', timeline: 'Advanced timeline focused', simple: 'Simple timeline mode', polygon: 'Drawing polygon', library: 'Library focused',drawing:'Drawing workspace'});
+export const HOTKEY_SCOPES = Object.freeze({global: 'Editor', canvas: 'Canvas focused', hover: 'Handle hovered', builder: 'Figure builder', timeline: 'Advanced timeline focused', simple: 'Simple timeline mode', polygon: 'Drawing polygon', library: 'Library focused',drawing:'Drawing workspace',blocks:'Block layer in Draw'});
 export const DEFAULT_HOTKEYS = Object.freeze(Object.fromEntries(commands.map(c => [c.id, c.defaults])));
 const codePattern = /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Arrow(Left|Right|Up|Down)|Space|Enter|Escape|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|CapsLock|Comma|Period|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote|Numpad[0-9]|Numpad(Add|Subtract|Multiply|Divide|Decimal|Enter))$/;
 const modifierOrder = ['Mod', 'Ctrl', 'Meta', 'Alt', 'Shift'];

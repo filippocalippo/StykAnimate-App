@@ -1378,6 +1378,8 @@ mod figure_row_tests {
         assert_eq!(row(r#"{"figure_type_id":4,"segment_count":7,"segments":[],"image_assets":[{}],"_styk":{"drawing":{"celId":"cel-1"}}}"#), r#"{"id":4,"name":null,"cel":"cel-1","kind":"Image","segments":7,"pictures":true}"#);
         assert_eq!(row(r#"{"figure_type_id":5,"text_assets":[{}],"image_assets":[{}],"_styk":{"movieclip":{}}}"#), r#"{"id":5,"name":null,"cel":null,"kind":"Movieclip","segments":null,"pictures":true}"#);
         assert_eq!(row(r#"{"figure_type_id":6,"text_assets":[{}],"segments":[{"segment_type":"image"}]}"#), r#"{"id":6,"name":null,"cel":null,"kind":"Text","segments":1,"pictures":true}"#);
+        // A block layer's carrier: one transparent picture that names its world.
+        assert_eq!(row(r#"{"figure_type_id":7,"segments":[{"segment_type":"image"}],"image_assets":[{}],"_styk":{"blocks":{"version":1,"world":"world-1"}}}"#), r#"{"id":7,"name":null,"cel":null,"kind":"Blocks","segments":1,"pictures":true}"#);
     }
 }
 

@@ -145,7 +145,8 @@ structure commands. Painting cells and drawing them build on these.
   reading the file shares them again, so the chunks keys share stay shared across a save.
 - **The carriers.** A key of a block layer shows one object of a carrier figure: one picture segment with a transparent pixel, and
   `_styk.blocks = {version: 1, world}` naming the world it shows, as a drawing cel's definition names its cel (`blocks::carrier`).
-  Each key has its carrier and its world; worlds a copy made share every chunk with the world they copied.
+  Each key has its carrier and its world; worlds a copy made share every chunk with the world they copied. The read view's row of a
+  carrier's figure type (`styk_edit::figure_row`) has the kind `Blocks`, so the figure library never lists it as a figure.
 
 ### Checked on opening
 
@@ -451,5 +452,5 @@ frame's), and place it through the carrier as the encoder does.
 
 ## Not built yet
 
-The interface (the Draw tools that make these calls); breaking, placing and drops. Each is written into this page by the
-change that builds it.
+Breaking, placing and drops. Each is written into this page by the change that builds it. The interface that makes these
+calls, the Draw tools, is [BLOCKS.md](../BLOCKS.md) "In the interface".
