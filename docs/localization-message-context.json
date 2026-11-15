@@ -3306,14 +3306,14 @@
   },
   "blocksCharacters.build.message": {
     "locations": [
-      "src/blocks/characters.mjs:234"
+      "src/blocks/characters.mjs:232"
     ],
     "context": "titleKey: 'blocksCharacters.build.title', message: interfaceText('blocksCharacters.build.message'), messageKey: 'blocksCharacters.build.message'};"
   },
   "blocksCharacters.build.title": {
     "locations": [
-      "src/blocks/characters.mjs:233",
-      "src/blocks/characters.mjs:234"
+      "src/blocks/characters.mjs:231",
+      "src/blocks/characters.mjs:232"
     ],
     "context": "if (app.workspace() === 'rig' && editor.figure?._styk?.box) return {key: 'box-build', icon: 'lock', title: interfaceText('blocksCharacters.build.title'),"
   },
@@ -3370,7 +3370,7 @@
   },
   "blocksCharacters.degrees": {
     "locations": [
-      "src/blocks/box-turn.mjs:153"
+      "src/blocks/box-turn.mjs:141"
     ],
     "context": "export const degreesText = degrees => interfaceText('blocksCharacters.degrees', {value: {format: 'number', value: Math.abs(signedDegrees(degrees)), options: {ma"
   },
@@ -3401,7 +3401,7 @@
   "blocksCharacters.dropToHold": {
     "locations": [
       "src/blocks/characters.mjs:157",
-      "src/blocks/characters.mjs:231"
+      "src/blocks/characters.mjs:229"
     ],
     "context": "return next ? interfaceText('blocksCharacters.dropToHold', {figure: next.figure, part: next.part}) : null;"
   },
@@ -3650,45 +3650,33 @@
     ],
     "context": "up: {action: 'box-tilt-up', icon: 'step-up', label: interfaceText('blocksCharacters.tiltUp'), labelKey: 'blocksCharacters.tiltUp'}};"
   },
-  "blocksCharacters.turn.dragFigure": {
+  "blocksCharacters.turn.drag": {
     "locations": [
-      "src/blocks/box-turn.mjs:453"
+      "src/blocks/box-turn.mjs:476"
     ],
-    "context": "const dragWords = target => target.part && !target.whole ? 'blocksCharacters.turn.dragPart' : target.tiltPart ? 'blocksCharacters.turn.dragFigure' : 'blocksChar"
-  },
-  "blocksCharacters.turn.dragPart": {
-    "locations": [
-      "src/blocks/box-turn.mjs:453"
-    ],
-    "context": "const dragWords = target => target.part && !target.whole ? 'blocksCharacters.turn.dragPart' : target.tiltPart ? 'blocksCharacters.turn.dragFigure' : 'blocksChar"
-  },
-  "blocksCharacters.turn.dragSideways": {
-    "locations": [
-      "src/blocks/box-turn.mjs:453"
-    ],
-    "context": "const dragWords = target => target.part && !target.whole ? 'blocksCharacters.turn.dragPart' : target.tiltPart ? 'blocksCharacters.turn.dragFigure' : 'blocksChar"
+    "context": "const how = gesture ? '' : ` · ${interfaceText('blocksCharacters.turn.drag')}`;"
   },
   "blocksCharacters.turn.hint": {
     "locations": [
-      "src/blocks/box-turn.mjs:465"
+      "src/blocks/box-turn.mjs:469"
     ],
     "context": "return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};"
   },
   "blocksCharacters.turn.hintTitle": {
     "locations": [
-      "src/blocks/box-turn.mjs:465"
+      "src/blocks/box-turn.mjs:469"
     ],
     "context": "return {key: 'box-turn', icon: 'rotate', title: interfaceText('blocksCharacters.turn.hintTitle'), message: interfaceText('blocksCharacters.turn.hint')};"
   },
   "blocksCharacters.turn.nothingToTilt": {
     "locations": [
-      "src/blocks/box-turn.mjs:421"
+      "src/blocks/box-turn.mjs:423"
     ],
     "context": "if (!target || !stepOptions(target, direction, shift)) { flashNothing(target ? 'blocksCharacters.turn.nothingToTilt' : 'blocksCharacters.turn.selectFirst'); ret"
   },
   "blocksCharacters.turn.selectFirst": {
     "locations": [
-      "src/blocks/box-turn.mjs:421"
+      "src/blocks/box-turn.mjs:423"
     ],
     "context": "if (!target || !stepOptions(target, direction, shift)) { flashNothing(target ? 'blocksCharacters.turn.nothingToTilt' : 'blocksCharacters.turn.selectFirst'); ret"
   },
@@ -3724,7 +3712,7 @@
   },
   "blocksCharacters.viewLine": {
     "locations": [
-      "src/blocks/box-turn.mjs:158"
+      "src/blocks/box-turn.mjs:146"
     ],
     "context": "return interfaceText('blocksCharacters.viewLine', {view: {messageKey: tilt ? tiltWordsKey(degrees) : turnWordsKey(degrees)}, degrees: degreesText(degrees)});"
   },
@@ -23896,7 +23884,7 @@
   },
   "inspectorView.figure": {
     "locations": [
-      "src/blocks/box-turn.mjs:206",
+      "src/blocks/box-turn.mjs:194",
       "src/blocks/characters.mjs:35",
       "src/inspector-view.mjs:136",
       "src/inspector-view.mjs:174",

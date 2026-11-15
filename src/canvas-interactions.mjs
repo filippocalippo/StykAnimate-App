@@ -144,8 +144,11 @@ export function getPivotHandleRadius(g, id, {
 } = {}) {
   return scaledHandleRadius(baseHandleRadius(g, id, {autoSize, minDiameter, maxDiameter}), viewScale, minDiameter, maxDiameter);
 }
-/** The first clamp of `getPivotHandleRadius`, which the view's scale does not change. */
+/** The first clamp of `getPivotHandleRadius`, which the view's scale does not change. A box figure's joints are all the size a
+ * joint has at its fullest (docs/BLOCKS.md, "Box figures"): its segments are its parts as a view draws them, so a hand (a part of
+ * no length) or a bone seen end-on is short on the stage without its joints being any closer together. */
 function baseHandleRadius(g, id, {autoSize, minDiameter, maxDiameter}) {
+  if (g.fig?._styk?.box) return .5 * clamp(maxDiameter, minDiameter, maxDiameter);
   const info = figureInfo(g), entry = incidentMinimum(g,Number(id),info);
   const length = entry?.length ?? Infinity, thickness = entry?.thickness ?? Infinity;
   const diameter = (autoSize ? .7 * length : Math.max(.7 * length, 1.4 * thickness)) * info.scale;

@@ -169,7 +169,7 @@ Disconnect, copying a branch of it) and Combine, which refuse it with a message.
 **Refused.** A Pivot file cannot hold a box figure: the export names the feature, as it does for the others it
 cannot keep (a Pivot figure file refuses only when the figure it saves is one).
 
-**In the interface** (`src/blocks/`: `characters.mjs` wires it, `box-turn.mjs`, `box-turn-cue.mjs`, `box-dial.mjs`, `box-sections.mjs`,
+**In the interface** (`src/blocks/`: `characters.mjs` wires it, `box-turn.mjs`, `box-grab.mjs`, `box-dial.mjs`, `box-sections.mjs`,
 `box-pictures.mjs`, `skin-dialog.mjs`; styles `src/styles/features/blocks-characters.css`).
 
 - *Adding one.* The Library's Characters, Mobs, Items and Interface cards put their figure at the stage's centre (a
@@ -186,21 +186,33 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
   the selected part while it is under the pointer, though another is in front of it, so a drag swings what was chosen; a
   click again on it where parts overlap selects the one behind (the pick lists them, `box_parts_at`), round to the nearest
   after the last, and the message slot says so ("Right arm · click again for the part behind").
-- *Turning on the stage.* Holding the depth key (D) and dragging sideways over a part turns it a view every 24 px (a
-  boundary needs 4 px past it either way, so a pointer resting on one never flickers; a flick under 180 ms turns one view
-  however far it goes), up or down tilts it. The axis is the one the drag has gone further along, from its first 6 px
-  until its first view, and then it holds: a drag that starts a little sideways and goes on up tilts. The part is the one
-  whose faces are under the pointer (the artwork pick; the selected part where parts overlap), whatever the tool and
-  whether joints are shown, on a figure selected or not. Over the body (the figure's trunk: the part at the root that
-  carries others, or its one root part when that carries nothing, `trunkOf`) sideways turns the whole figure and up or
-  down leans the body; over the figure's origin, or over no figure while one box figure is selected, the drag acts on the
-  selection as Q and E do (a whole figure's tilt is its body's lean). Over a joint of a figure with 3D parts, or the artwork
-  of a figure that is not a box figure, D keeps posing 3D parts in depth; a flat figure's joints are passed over. A drag is one history step. While D is held the part a drag would turn is outlined on
-  the stage with Build's highlight of what the pointer is over (the selection blue, dashed, a light tint), or the whole
-  figure's bounds, outlined without the tint, when the drag turns the whole figure; the outline is where the artwork pick finds that part
-  (`box-turn-cue.mjs`), and it goes when D is released. The message slot names it, its view and which way to drag ("Head
-  · front · 0° · drag sideways to turn, up to tilt"; over the body "… up to lean"), and while a turn is under way what
-  turns and its view ("Head · turned right · 45°").
+- *Turning on the stage* (`box-turn.mjs`; the arithmetic in `box-grab.mjs`). Holding the depth key (D), a person takes a part
+  where they like and pulls: the point of the part under the pointer follows the pointer, the part turning and tilting
+  together in whole views in one drag. The point held is the one of the part's own boxes under the press (on its faces toward
+  the viewer, the nearest), in the part's frame; where it lands in another view comes from the pose's `orient` and `linear`
+  without asking the engine ([engine/boxes.md](engine/boxes.md), "What the interface reads"). Each way the part can turn (its
+  turn and its tilt; for the whole figure its facing and its body's lean) moves that point some way on the screen at the
+  press, and a drag along that way turns the part that way, the views following as the point would follow the pointer; the
+  two ways add up. Seen from the front, a drag sideways across a head turns it and a drag up tilts it; a diagonal drag does
+  both; seen from the side, a drag up at the face raises the face and the same drag at the back of the head lowers it, and a
+  drag forward over the top nods it; a limb hanging down twists when its surface is dragged sideways and comes forward when its
+  end is pulled forward. Two ways that move the point alike (within a cosine of 0.8) leave the drag to the one that moves it
+  further, so the head over the top nods rather than turns. A short lever turns more slowly (a press on the axis of a turn
+  turns nothing that way, and no part turns faster than a radian every 16 px), and a view that would turn the held point
+  away from the viewer is never walked into, so a part turns as far as the point can follow (a head grabbed at its face turns
+  to its side, no further). A view changes a fifth of a view past half way, either way, so a pointer resting between two never
+  flickers, at most four views a pointer move; the views come from where the pointer is, so bringing it back brings them back.
+  A flick under 180 ms turns at most one view either way, a short one the view it went toward. The part is the one whose faces
+  are under the pointer (the artwork pick; the selected part where parts overlap), whatever the tool and whether joints are
+  shown, on a figure selected or not. Over the body (the figure's trunk: the part at the root that carries others, or its one
+  root part when that carries nothing, `trunkOf`) the drag turns the whole figure (its facing) and leans the body; over the
+  figure's origin, or over no figure while one box figure is selected, it acts on the selection as Q and E do (a whole
+  figure's tilt is its body's lean), held by a point in front of the middle of its boxes (half their diagonal before it, as if
+  it were a ball that size). Over a joint of a figure with 3D parts, or the artwork of a figure that is not a box figure, D
+  keeps posing 3D parts in depth; a flat figure's joints are passed over. A drag is one history step; Esc puts it back. Nothing
+  is drawn on the stage for turning: the message slot names what a drag would turn and its view ("Head · front · 0° · drag to
+  turn it"; over the body the figure, "Steve · front · 0° · drag to turn it"), and while a turn is under way what turns and its
+  view, with its tilt when it has one ("Head · turned right · 45° · tilted up · 45°").
 - *The view a part is seen in.* Everything that names or sets a part's turn (the dial, the words beside it, the message
   slot) uses the view the part is seen in on the screen, not the turn it stores relative to the part it hangs from
   (`seenView`, src/blocks/box-turn.mjs): the figure's facing plus the turns of every part from the root down to it, in
@@ -228,7 +240,9 @@ cannot keep (a Pivot figure file refuses only when the figure it saves is one).
 - *Moving a part* (src/blocks/part-handles.mjs, the one module that knows the engine's part offsets). The selected part
   shows a second handle where it hangs (an arm's shoulder, a leg's hip, the head's neck), in the orange of a figure's
   origin beside the red end that swings it; only the selected part shows it, drawn over the others, so a small character
-  stays calm. The trunk (the part that hangs from the root with its pivot at the model's origin: the body) has none, and
+  stays calm. Every handle of a box figure (a part's end, this base, the origin) is the size the app's joints have at their
+  fullest at that zoom (`baseHandleRadius`, src/canvas-interactions.mjs): a hand (a part of no length) or a bone seen end-on
+  does not shrink the joints around it, as a short segment of a stick figure does. The trunk (the part that hangs from the root with its pivot at the model's origin: the body) has none, and
   no Position or Put back in place: moving it is moving the figure, which its origin does. This is read from the model,
   not a name: legs that hang from the root beside the trunk keep theirs. A base that would touch another handle of its
   figure (the head's on the body's end) is drawn and found one handle-width along the part's own bone instead (never
