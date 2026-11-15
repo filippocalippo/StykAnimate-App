@@ -330,7 +330,7 @@ of 657 frames over 20 ms), drawing 0.75 ms a step.
 **Checks.** `tests/blocks-library.test.mjs` (the registry, the list's order, Show and Search, the layout and the
 arrow keys, the pack order, the connection's words, hand-off and ways forward), `tests/virtual-window.test.mjs`, and
 `npm run test:blocks-library` (`tests/blocks-library.browser.mjs`): a made-up game file connected through the dialog
-after a failure, browsing, Show, Search, a registered kind, 2,000 entries, and Settings' add, reorder, turn step
+after a failure, a change the store reports while the source reads it (read once that read ends, never left stale), browsing, Show, Search, a registered kind, 2,000 entries, and Settings' add, reorder, turn step
 and remove. Nothing of the game is used.
 
 ## Measured against
@@ -382,7 +382,7 @@ document opens (up to 7 ms here; 9 ms before), which does work once: its profile
 session's first reading of the later keys' worlds is part of it. The targets
 above are restated from these numbers: the 0.3 ms planned for a step was the session's own step, which is now the step through the
 interface with room to spare ([engine/blocks.md](engine/blocks.md#editing) measures inside the session). Without a graphics card a frame covered in blocks costs what one picture covering it
-costs (0.98 to 1.17 times, [engine/rendering.md](engine/rendering.md#blocks)): the planned 1, 5 and 25 ms for 1,000, 20,000 and
+costs (0.8 to 1.5 times in a release build on a quiet machine, [engine/rendering.md](engine/rendering.md#blocks)): the planned 1, 5 and 25 ms for 1,000, 20,000 and
 200,000 visible cells on the processor cannot be held, because they are below what any picture over those pixels costs there;
 what holds is "no more than a picture over the same pixels", and on the stage's processor path (a third of the pixels) a pan
 over the whole world showed its picture within 21 ms.

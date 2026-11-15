@@ -472,19 +472,21 @@ A fragment reads the table, the cell, the block's three rows, the picture table 
 texel: about seven texture reads and a few multiplies; a cell in its mean colour skips the last two. Culled prepared
 frames leave out a chunk outside the artboard by its quad (`cull.rs`). Measured (`cargo test --release -p styk-raster
 --test blocks -- timing --nocapture`, a frame of 1,920 by 1,080 pixels all covered, RTX 4070 SUPER through Vulkan for the
-card, 2026-11-14, the machine 90 to 100% busy with other work, so read the ratios):
+card, 2026-11-15, two runs, the machine 13 to 28% busy; on 2026-11-14, 90 to 100% busy, the processor's rows took 92 to 120 ms
+whole and 30 to 36 ms on four threads):
 
 | Visible cells (pixels a cell) | Processor, whole frame | Processor, bands on 4 threads | Graphics card |
 | --- | ---: | ---: | ---: |
-| 1,008 (45) | 104.1 ms | 34.1 ms | 0.29 ms |
-| 20,034 (10) | 112.6 ms | 35.1 ms | 0.35 ms |
-| 200,256 (3.2) | 119.5 ms | 36.4 ms | 0.28 ms |
-| nothing (the frame alone) | 3.6 ms | 4.0 ms | 0.23 ms |
-| one picture over the frame | 91.8 ms | 30.0 ms | 0.30 ms |
+| 1,008 (45) | 55 to 59 ms | 17 to 18 ms | 0.25 to 0.26 ms |
+| 20,034 (10) | 83 to 91 ms | 27 ms | 0.27 to 0.28 ms |
+| 200,256 (3.2) | 85 to 94 ms | 26 to 28 ms | 0.25 to 0.27 ms |
+| nothing (the frame alone) | 2.4 to 3.3 ms | 1.9 to 2.8 ms | 0.27 to 0.46 ms |
+| one picture over the frame | 64 to 74 ms | 20 to 24 ms | 0.23 to 0.33 ms |
 
-On the card a frame of blocks costs a tenth of a millisecond over the empty frame, within the targets the feature was
-planned with (negligible, 0.5 and 1 ms). On the processor it costs what any primitive covering the frame costs there (1.1
-to 1.3 times one picture over it: the cost is the pixels and their four samples, not the cells), above those targets
+On the card a frame of blocks costs what the empty frame costs, within the targets the feature was planned with
+(negligible, 0.5 and 1 ms). On the processor it costs what any primitive covering the frame costs there (0.8 to 1.5 times one
+picture over it: large cells reuse a run's colour over three pixels a texel and cost less than a picture, small ones cost a
+cell, palette and texel lookup a pixel; the floor is the pixels and their four samples), above those targets
 (about 1 and 5 ms, and at most 25 ms on four workers, at 1,920 by 1,080); the processor stage draws the canvas's device
 pixels, about a third of these at 1,160 by 540. In the test profile (`opt-level` 1) the same rows took 160 to 190 ms
 whole. What is the blocks' own on top of that floor is a cell, palette and texel lookup a pixel; reusing a run's colour
