@@ -183,6 +183,7 @@ try {
   await page.waitForTimeout(100);
   check('over the hand, the message slot says where the item will be held', /Drop to hold in Alex · Right hand/.test(await page.locator('#toast').innerText()));
   check('and the cursor carries its picture', await page.locator('.library-drag-ghost .blocks-picture').count() === 1);
+  check('and the stage does not also say it would be added to the scene', await page.locator('.library-drop-target').evaluate(element => getComputedStyle(element, '::after').content) === 'none');
   await page.mouse.up();
   await page.waitForFunction(() => window.styk.editor.evaluatedFrame.objects.some(o => o.join?.target_handle_id && window.styk.editor.report.figure_types.find(f => f.figure_type_id === o.figure_type_id)?._styk?.box?.item), null, {timeout: 10000});
   check('dropped, the item is inserted and held in that hand', await page.evaluate(({uid, segment}) => {

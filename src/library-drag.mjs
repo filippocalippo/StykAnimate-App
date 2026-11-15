@@ -45,7 +45,7 @@ export function installLibraryDrag(source, target, {getAsset, onStart, position,
     const destination = destinationAt(drag), over = destination?.element;
     drag.ghost.style.transform = `translate3d(${drag.clientX + 14}px, ${drag.clientY + 14}px, 0)`;
     // An asset that can land on something on the stage (a Blocks item on a joint, src/blocks/characters.mjs) says where:
-    // its words take the cursor's hint, and the asset says it in the message slot too. Nothing is drawn on the stage.
+    // its words take the cursor's hint, and the asset says it in the message slot too; the stage's own label steps aside.
     if (drag.asset.over) {
       const said = drag.asset.over(destination?.kind === 'canvas' ? position(drag) : null);
       if (said !== drag.said) { drag.said = said; drag.over = undefined; }
@@ -54,6 +54,7 @@ export function installLibraryDrag(source, target, {getAsset, onStart, position,
       drag.over?.classList.remove('library-folder-drop-target');
       drag.over = over;
       target.classList.toggle('library-drop-target', destination?.kind === 'canvas');
+      target.classList.toggle('library-drop-held', destination?.kind === 'canvas' && Boolean(drag.said));
       if (destination?.kind === 'folder') over.classList.add('library-folder-drop-target');
       doc.documentElement.classList.toggle('library-pointer-over-target', destination?.kind === 'canvas');
       if (drag.said) { drag.hint.textContent = drag.said; }
@@ -73,7 +74,7 @@ export function installLibraryDrag(source, target, {getAsset, onStart, position,
     win.cancelAnimationFrame(frame); frame = 0;
     ended.ghost?.remove(); ended.card.classList.remove('library-dragging');
     ended.over?.classList.remove('library-folder-drop-target');
-    target.classList.remove('library-drop-target');
+    target.classList.remove('library-drop-target', 'library-drop-held');
     doc.documentElement.classList.remove('library-pointer-dragging', 'library-pointer-over-target');
     if (ended.card.hasPointerCapture(ended.pointerId)) ended.card.releasePointerCapture(ended.pointerId);
     if (!drop) ended.asset.leave?.();

@@ -178,6 +178,8 @@
     padding: var(--space-2) var(--space-3-5); border-radius: var(--radius-pill); background: var(--surface-raised);
     color: var(--text-1); box-shadow: var(--elevation-3); font: var(--type-ui-strong); pointer-events: none;
   }
+  /* Over a joint that would hold the item, the message slot and the cursor say where; the stage says nothing else. */
+  .library-drop-target.library-drop-held::after { content: none; }
 
   /* ---- New folder, Move and Remove ---- */
   .library-dialog {

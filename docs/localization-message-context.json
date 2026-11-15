@@ -25380,26 +25380,26 @@
   },
   "libraryDrag.addToScene": {
     "locations": [
-      "src/library-drag.mjs:60"
+      "src/library-drag.mjs:61"
     ],
     "context": "else localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderO"
   },
   "libraryDrag.dropOnAFolder": {
     "locations": [
-      "src/library-drag.mjs:111"
+      "src/library-drag.mjs:112"
     ],
     "context": "const hint = doc.createElement('small'); localizedText(hint, (drag.asset.kind === 'folder' ? \"libraryDrag.dropOnAFolder\" : \"libraryDrag.dropOnAFolderOrCanvas\"),"
   },
   "libraryDrag.dropOnAFolderOrCanvas": {
     "locations": [
-      "src/library-drag.mjs:60",
-      "src/library-drag.mjs:111"
+      "src/library-drag.mjs:61",
+      "src/library-drag.mjs:112"
     ],
     "context": "else localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderO"
   },
   "libraryDrag.moveToName": {
     "locations": [
-      "src/library-drag.mjs:60"
+      "src/library-drag.mjs:61"
     ],
     "context": "else localizedText(drag.hint, (destination?.kind === 'folder' ? 'libraryDrag.moveToName' : (destination ? \"libraryDrag.addToScene\" : \"libraryDrag.dropOnAFolderO"
   },
