@@ -25,6 +25,9 @@ const check = (name, value, seen = '') => { assert.ok(value, `${name} ${seen}`);
 try {
   browser = await chromium.launch({channel: 'chrome', headless: true});
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+  // The browser build fetches the mob shapes from the samples' repository when a game is connected: this test's game is its own
+  // made-up one, so nothing of the real game is fetched and the packs it counts are only the ones it connects.
+  await page.route(/^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//, route => route.abort());
   const errors = []; page.on('pageerror', error => errors.push(error.stack));
   await page.goto(origin);
   await page.waitForFunction(() => window.styk?.ready);
