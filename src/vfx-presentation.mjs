@@ -187,6 +187,10 @@ export const PRESENTATION = Object.freeze({
     params: {style: {control: 'picker'}, ...CLOCK},
     pairs: {position: {params: SCENE_POSITION}},
   },
+  // A block layer's Break and Place (docs/BLOCKS.md "Breaking, placing and drops"): its few values, nothing else. The cells are
+  // the tool's and its timing the clip's own; who collects the drop is a choice of the figures on the frame.
+  blockBreak: {primary: ['pieces', 'drop', 'collector'], sections: [['blend', ['effectStrength']]], titled: false},
+  blockPlace: {primary: ['puff'], sections: [['blend', ['effectStrength']]], titled: false},
 });
 
 /** Names every type's section can take, in the order sections are drawn; `more` holds what this module does not name. */
@@ -253,6 +257,11 @@ export function presentEffect(type, params, {scene = false, group = false, regis
     return d && !d.hidden && (!d.sceneOnly || scene) && shown(d.when, params) && shown(ownParams[param]?.when, params);
   };
   const item = name => {
+    if (name === 'collector') {
+      if (!descriptors.collector) return null;
+      used.add('collector');
+      return params.drop ? {kind: 'collector', name} : null;
+    }
     if (name === 'aim') {
       if (type !== 'beam' || !descriptors.aimX) return null;
       used.add('aimX'); used.add('aimY');
@@ -329,7 +338,8 @@ export const catalogueKey = id => `vfxPanel.catalog.${id}`;
 export function catalogueSections(available, registry = VFX_REGISTRY) {
   const named = new Set(CATALOGUE.flatMap(section => section.types));
   const sections = CATALOGUE.map(section => ({...section, types: section.types.filter(type => registry[type] && available(type))}));
-  const extra = Object.keys(registry).filter(type => !named.has(type) && available(type));
+  // A block layer's Break and Place are made by the block tools, never from the catalogue.
+  const extra = Object.keys(registry).filter(type => !named.has(type) && !registry[type].block && available(type));
   if (extra.length) sections.push({id: 'more', types: extra});
   return sections.filter(section => section.types.length);
 }

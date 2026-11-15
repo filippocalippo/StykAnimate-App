@@ -162,6 +162,26 @@ fn owner_key(target: &Value) -> String {
     }
 }
 
+/// What the limit of simultaneous effects counts a clip under (`vfxClipLimitKey`): its target, and for a block layer's clip the
+/// cell it starts at, since each clip of a block layer draws its own cells.
+fn limit_key(clip: &Value) -> String {
+    let target = clip.get("target").cloned().unwrap_or(Value::Null);
+    if target.get("kind").and_then(Value::as_str) == Some("layer") {
+        let params = clip.get("effects").and_then(|e| e.item(0)).and_then(|e| e.get("params").cloned()).unwrap_or(Value::Null);
+        let at = |key: &str| params.get(key).map_or("0".to_string(), styk_doc::json::to_string);
+        return format!("layer/{}/{},{}", target.get("id").and_then(Value::as_str).unwrap_or(""), at("x"), at("y"));
+    }
+    let uid = target.get("uid").filter(|u| !u.is_null()).map_or(String::new(), styk_doc::json::to_string);
+    format!("{}/{uid}/{}", target.get("kind").and_then(Value::as_str).unwrap_or(""), owner_key(&target))
+}
+
+/// Whether a clip's effects fit its target: a block layer (a layer target) takes only its Break and Place effects, and they go
+/// on no other target.
+fn effects_fit(clip: &Value) -> bool {
+    let layer = clip.path(&["target", "kind"]).and_then(Value::as_str) == Some("layer");
+    list(clip.get("effects")).iter().all(|effect| effect.get("type").and_then(Value::as_str).and_then(Kind::from_name).is_none_or(|kind| kind.is_block() == layer))
+}
+
 /// `validateVfxClips({version: 1, clips}, {immutable: true})`, clips in `known` (already
 /// checked) checked only for what involves other clips.
 pub(crate) fn check_clips(clips: &[Value], known: &[Value]) -> Result<(), EditError> {
@@ -187,9 +207,7 @@ pub(crate) fn check_clips(clips: &[Value], known: &[Value]) -> Result<(), EditEr
         if count > 1_000_000 {
             return Err(invalid("errors.vfxClips.tooManyEffectKeys"));
         }
-        let target = clip.get("target").cloned().unwrap_or(Value::Null);
-        let uid = target.get("uid").filter(|u| !u.is_null()).map_or(String::new(), styk_doc::json::to_string);
-        let key = format!("{}/{uid}/{}", target.get("kind").and_then(Value::as_str).unwrap_or(""), owner_key(&target));
+        let key = limit_key(clip);
         let at = match events.iter().position(|(k, _)| *k == key) {
             Some(at) => at,
             None => {
@@ -233,9 +251,10 @@ fn check_clip(clip: &Value, old: Option<&Value>) -> Result<(), EditError> {
                 && whole(t.get("handleId")).is_some_and(|h| (1.0..=65535.0).contains(&h))
                 && (t.get("figureTypeId").is_none() || whole(t.get("figureTypeId")).is_some_and(|f| f >= 1.0 && f <= 9_007_199_254_740_991.0))
         }
+        (Some(t), Some("layer")) => t.get("id").and_then(Value::as_str).and_then(styk_eval::vfx::parse::layer_number).is_some(),
         _ => false,
     };
-    if !target_ok {
+    if !target_ok || !effects_fit(clip) {
         return Err(invalid("errors.vfxClips.invalidEffectClipTarget"));
     }
     let tick = |key: &str| whole(clip.get(key)).filter(|n| (0.0..=MAX_TICK).contains(n));
@@ -291,7 +310,7 @@ fn check_clip(clip: &Value, old: Option<&Value>) -> Result<(), EditError> {
 /// `sameVfxTarget(a, b)`.
 fn same_target(a: Option<&Value>, b: Option<&Value>) -> bool {
     let field = |t: Option<&Value>, k: &str| t.and_then(|t| t.get(k)).cloned();
-    ["kind", "uid", "handleId", "figureTypeId"].iter().all(|k| object_is(field(a, k).as_ref(), field(b, k).as_ref()))
+    ["kind", "uid", "handleId", "figureTypeId", "id"].iter().all(|k| object_is(field(a, k).as_ref(), field(b, k).as_ref()))
 }
 
 /// `Math.round(x)`: halves go up; NaN stays NaN.
@@ -322,7 +341,7 @@ fn sorted_by_tick(mut keys: Vec<Value>) -> Vec<Value> {
 }
 
 impl Editor {
-    fn vfx_clips(&self) -> Vec<Value> {
+    pub(crate) fn vfx_clips(&self) -> Vec<Value> {
         list(self.report.path(&["_styk", "vfxClips", "clips"]))
     }
 
@@ -405,6 +424,10 @@ impl Editor {
         let mut owner = "scene".to_string();
         let locked = match target.and_then(|t| t.get("kind")).and_then(Value::as_str) {
             Some("scene") => self.track_locked("scene"),
+            Some("layer") => {
+                owner = target.and_then(|t| t.get("id")).and_then(Value::as_str).unwrap_or("").to_string();
+                self.track_locked(&owner)
+            }
             _ => {
                 let uid = target.and_then(|t| t.get("uid")).and_then(Value::as_f64);
                 let layer = match uid {
@@ -423,7 +446,7 @@ impl Editor {
     }
 
     /// `publish(editor, clips, label)`; inside a gizmo edit, a preview with no history.
-    fn publish_vfx(&mut self, clips: Vec<Value>, label: &str) -> Result<bool, EditError> {
+    pub(crate) fn publish_vfx(&mut self, clips: Vec<Value>, label: &str) -> Result<bool, EditError> {
         let old = self.vfx_clips();
         check_clips(&clips, &old)?;
         for clip in old.iter().filter(|c| !clips.iter().any(|n| n.same_node(c))).chain(clips.iter().filter(|c| !old.iter().any(|o| o.same_node(c)))) {
@@ -940,6 +963,14 @@ impl Editor {
             && self.layer_kind(&self.layer_of(uid as u32)) == crate::content::LayerKind::Blocks
         {
             return Err(EditError::Invalid("errors.blocks.blockLayersHaveNoEffectsYet".into()));
+        }
+        // A block layer takes its Break and Place effects (made by `addBlockEffect` with their key), and nothing else takes them.
+        let layer = target.get("kind").and_then(Value::as_str) == Some("layer");
+        if layer && self.layer_kind(target.get("id").and_then(Value::as_str).unwrap_or("")) != crate::content::LayerKind::Blocks {
+            return Err(EditError::Invalid("errors.blocks.chooseABlockLayer".into()));
+        }
+        if Kind::from_name(kind).is_some_and(Kind::is_block) != layer {
+            return Err(EditError::Invalid(if layer { "errors.blocks.blockLayersTakeOnlyTheirEffects" } else { "errors.blocks.chooseABlockLayer" }.into()));
         }
         let mut clip = Obj::new();
         clip.set("id", Value::str(id));

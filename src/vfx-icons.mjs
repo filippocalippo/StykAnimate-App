@@ -22,6 +22,8 @@ const shapes={
  aura:'<circle cx="12" cy="7" r="2.5"/><path d="M12 10v6m-3 4 3-4 3 4M8 12h8"/><path d="M5 20C3 14 5 7 8 4m11 16c2-6 0-13-3-16"/>',
  beam:'<circle cx="5" cy="12" r="2.5"/><path d="M8 10.5h13M8 13.5h13"/><path d="m15 7-2 3m5 4-2 3"/>',
  explosion:'<path d="m12 2 2 5 5-3-2 5 5 1-5 3 3 4-5-1-1 6-2-5-4 3 1-5-6-1 5-3-3-4 5 1Z"/>',
+ blockBreak:'<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="m9 4 2 5-3 3 4 2-1 6M20 11l-4 1"/>',
+ blockPlace:'<rect x="5" y="9" width="12" height="12" rx="1.5"/><path d="M19 2v6m-3-3h6"/>',
  sparks:'<path d="M12 12 5 5m7 7 7-7m-7 7v9m0-9-8 3m8-3 8 3"/>',
  smoke:'<path d="M7 18a4 4 0 1 1 1-7.9A5 5 0 0 1 17.6 9 3.5 3.5 0 1 1 18 16H7Z"/>',
  fire:'<path d="M12 21c-4 0-6-3-6-6 0-4 3-6 4-10 2 2 3 4 3 6 1-1 2-2 2-4 2 2 3 5 3 8 0 3-2 6-6 6Z"/>',

@@ -5,6 +5,7 @@
  *
  *   Place  B   drag to place the current block; right-drag breaks; Shift continues in a straight line; Alt picks
  *   Break  E   drag to break
+ *   (Break and Place have Animated, block-effects.mjs: a click makes a Break or Place effect clip and its key at the playhead)
  *   Fill   G   click: the joined cells of one block (Replace same) or the joined empty cells (Fill air)
  *   Box    U   drag a rectangle of the current block; right-drag a rectangle of air
  *   Select L   drag a rectangle; drag inside it to move it (Copy, or Alt, leaves the blocks where they were)
@@ -31,6 +32,7 @@ import {BlockPalette} from './block-palette.mjs';
 import {newBlockLayer, openBlockLayer} from './block-layers.mjs';
 import {bringInBuild} from './build-dialog.mjs';
 import {blockInspector, blockLayerAction, blockLayerChange, blockLayerValue, tintPicker, toolNameKey} from './block-layer-settings.mjs';
+import {BlockEffects} from './block-effects.mjs';
 
 /** The tools, by the rail's `data-tool` (`blocks-<tool>`); Pan is the rail's shared `hand`. */
 export const BLOCK_TOOLS = Object.freeze(['place', 'break', 'fill', 'box', 'select', 'pick']);
@@ -69,6 +71,7 @@ export class BlockTools {
     this.chip = new CurrentBlock({tools: this});
     this.hotbar = new BlockHotbar({tools: this, slots: HOTBAR_SLOTS});
     this.palette = null;        // made with the inspector (block-palette.mjs), kept after
+    this.effects = new BlockEffects(this);   // Break and Place's Animated option (block-effects.mjs)
     const events = this.events = new AbortController(), signal = events.signal;
     editor.addEventListener('change', event => {
       const kind = event.detail?.kind;
@@ -150,7 +153,7 @@ export class BlockTools {
   /** After a change to the game art: one read of the blocks once the change has settled and no connection is running. */
   reloadSoon(service) {
     clearTimeout(this.reloadTimer);
-    this.reloadTimer = setTimeout(() => { if (service.busy) this.reloadSoon(service); else this.loadSet(); }, 400);
+    this.reloadTimer = setTimeout(() => { if (service.busy) this.reloadSoon(service); else { this.effects.forgetCracks(); this.loadSet(); } }, 400);
   }
   loadSet() {
     const reading = (async () => {
@@ -346,6 +349,16 @@ export class BlockTools {
     if (tool === 'fill') { if (button === 0) this.fill(point); return; }
     if (tool === 'select') return this.downSelect(event, base, capture);
     if (tool !== 'place' && tool !== 'break' && tool !== 'box') return;
+    // Animated: a click makes the effect clip and its key at the playhead; a drag adds a clip for each further cell it crosses.
+    const animated = tool === 'box' ? null : this.effects.animatedFor(tool, button);
+    if (animated) {
+      const block = animated === 'place' ? this.blockArgument() : null;
+      if (animated === 'place' && !block) { this.say('blocksWorld.chooseABlock'); return; }
+      capture();
+      this.gesture = {...base, kind: 'animated', tool: animated, block, tick: this.editor.tick, cells: [this.cellAt(point, grid)]};
+      this.onOverlayRender();
+      return;
+    }
     const erase = tool === 'break' || button === 2 || button === 5;
     const block = erase ? null : this.blockArgument();
     if (!erase && !block) { this.say('blocksWorld.chooseABlock'); return; }
@@ -387,6 +400,13 @@ export class BlockTools {
       return;
     }
     if (event.type === 'pointerrawupdate' && g.kind !== 'stroke') return;
+    if (g.kind === 'animated') {
+      const point = this.point(event), cell = this.cellAt(point);
+      g.last = point; this.hover = cell;
+      if (g.cells.length < 64 && !g.cells.some(c => c.x === cell.x && c.y === cell.y)) g.cells.push(cell);
+      this.onOverlayRender();
+      return;
+    }
     const samples = g.kind === 'stroke' ? (event.getCoalescedEvents?.() ?? []) : [];
     for (const sample of samples.length ? samples : [event]) {
       if (g.kind === 'stroke' && sample.timeStamp <= (g.time ?? -Infinity)) continue;
@@ -454,11 +474,14 @@ export class BlockTools {
           this.editor.commitBlockMove();
           this.selection = {layer: g.layer, ...ordered(g.rect)};
         } else this.editor.cancelBlockMove();
+      } else if (g.kind === 'animated') {
+        this.effects.make(g.tool, {layer: g.layer, cells: g.cells, tick: g.tick, block: g.block})
+          .then(() => { this.onUI(); this.onRender(); this.onOverlayRender(); }, error => this.onError(error));
       } else if (g.kind === 'marquee') {
         this.selection = g.moved ? {layer: g.layer, ...ordered({x0: g.from.x, y0: g.from.y, x1: g.to.x, y1: g.to.y})} : null;
       }
     } catch (error) {
-      try { if (g.kind === 'move') this.editor.cancelBlockMove(); else if (g.kind !== 'marquee') this.editor.cancelBlockPaint(); } catch { /* nothing open */ }
+      try { if (g.kind === 'move') this.editor.cancelBlockMove(); else if (g.kind !== 'marquee' && g.kind !== 'animated') this.editor.cancelBlockPaint(); } catch { /* nothing open */ }
       this.onError(error);
     }
     this.onUI(); this.onRender(); this.onOverlayRender();
@@ -473,7 +496,7 @@ export class BlockTools {
     cancelAnimationFrame(g.frame);
     this.gesture = null;
     try { if (this.overlay.hasPointerCapture?.(g.id)) this.overlay.releasePointerCapture(g.id); } catch { /* released */ }
-    try { if (g.kind === 'move') this.editor.cancelBlockMove(); else if (g.kind !== 'marquee') this.editor.cancelBlockPaint(); } catch { /* the engine already dropped it */ }
+    try { if (g.kind === 'move') this.editor.cancelBlockMove(); else if (g.kind !== 'marquee' && g.kind !== 'animated') this.editor.cancelBlockPaint(); } catch { /* the engine already dropped it */ }
     this.cancelledAt = performance.now();
     this.onRender(); this.onOverlayRender();
     return true;
@@ -597,6 +620,11 @@ export class BlockTools {
       path(selected); ctx.setLineDash([]); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.stroke();
       ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.strokeStyle = '#2878ed'; ctx.stroke();
     }
+    // The cells an Animated click or drag will break or place: each one's outline, as a box in progress is drawn.
+    if (g?.kind === 'animated') {
+      ctx.setLineDash([]); ctx.lineWidth = 1; ctx.strokeStyle = '#0d99ff';
+      for (const cell of g.cells) { path({x0: cell.x, y0: cell.y, x1: cell.x, y1: cell.y}); ctx.stroke(); }
+    }
     // A box in progress: the marquee's outline around the cells it covers.
     if (g?.kind === 'box') {
       const a = this.cellAt(g.corners[0], grid), b = this.cellAt(g.corners[1], grid);
@@ -619,14 +647,19 @@ export class BlockTools {
   // The stage header's options and Properties
 
   /** What the stage header's tool options are built for: they are made again when this changes. */
-  optionsKey() { return `blocks:${this.tool}:${this.tool === 'select' && Boolean(this.selection)}`; }
+  optionsKey() {
+    const animated = this.tool === 'break' || this.tool === 'place' ? `:${this.effects.settings[this.tool].on}` : '';
+    return `blocks:${this.tool}:${this.tool === 'select' && Boolean(this.selection)}${animated}`;
+  }
 
   /** The tool's options (ui/tool-options.mjs descriptors). */
   toolOptions() {
     const tool = this.tool, say = key => interfaceText(key);
     const current = {id: 'blocks-current', kind: 'custom', label: say('blocksWorld.currentBlock'), labelKey: 'blocksWorld.currentBlock', element: this.chip.element};
     const hotbar = {id: 'blocks-hotbar', kind: 'custom', label: say('blocksWorld.hotbar'), labelKey: 'blocksWorld.hotbar', element: this.hotbar.element, fold: 1};
-    if (tool === 'place' || tool === 'box' || tool === 'pick') return [[current, hotbar]];
+    if (tool === 'place') return [[current, hotbar], ...this.effects.options('place')];
+    if (tool === 'break') return this.effects.options('break');
+    if (tool === 'box' || tool === 'pick') return [[current, hotbar]];
     if (tool === 'fill') return [[current, hotbar], {id: 'blocks-fill-mode', kind: 'segmented', label: say('blocksWorld.fillMode'), labelKey: 'blocksWorld.fillMode', value: this.fillMode, fold: 2,
       options: [{value: 'same', label: say('blocksWorld.replaceSame'), labelKey: 'blocksWorld.replaceSame'}, {value: 'air', label: say('blocksWorld.fillAir'), labelKey: 'blocksWorld.fillAir'}]}];
     if (tool === 'select' && this.selection) return [[
@@ -639,6 +672,7 @@ export class BlockTools {
 
   /** A tool option without a command changed (the stage header reports it). */
   toolOptionChange({id, value}) {
+    if (this.effects.change(this.tool, id, value)) { this.onUI(); return true; }
     if (id === 'blocks-fill-mode' && (value === 'same' || value === 'air')) { this.fillMode = value; this.onUI(); return true; }
     if (id === 'blocks-copy') { this.copy = typeof value === 'boolean' ? value : !this.copy; this.onUI(); return true; }
     if (id === 'blocks-flip-x' || id === 'blocks-flip-y' || id === 'blocks-delete') return this.selectionCommand(id.slice(7));

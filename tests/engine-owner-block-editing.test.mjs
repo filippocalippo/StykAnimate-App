@@ -181,3 +181,71 @@ test('the read view never holds a world: an edit\'s patch names the worlds it ch
   editor.redo();
   assert.deepEqual(tableOf(editor.report._styk.blockWorlds).fetched(), [], 'no world was sent to the view');
 });
+
+// Breaking and placing as effects (docs/BLOCKS.md "Breaking, placing and drops"): what the interface reads of the clip and the key
+// the engine makes together, and the tools' Animated option that makes them.
+test('an animated Break is a clip under its layer and the key where the block leaves, one entry that undoes and redoes', async () => {
+  const {appendVfxRows} = await import('../src/vfx-clip-timeline.mjs');
+  const {clipActive, clipTail} = await import('../src/vfx-clip-views.mjs');
+  const {validateVfxClips, vfxTargetLayer} = await import('../src/vfx-clips.mjs');
+  const {BlockEffects, CRACKS_ID, appCracks, cracksRecord} = await import('../src/blocks/block-effects.mjs');
+  const {editor, layer} = blockEditor();
+  editor.beginBlockPaint({tool: 'place', block: 1});
+  editor.updateBlockPaint({points: [at(3, 2)]});
+  editor.commitBlockPaint();
+  editor.seek(1);
+  const cracks = cracksRecord(appCracks(), {kind: 'plain', key: CRACKS_ID});
+  const ids = undoable(editor, () => editor.addBlockEffect({kind: 'break', length: 2, cells: {x0: 3, y0: 2, x1: 3, y1: 2}, cracks}));
+  assert.equal(editor.undoLabel, 'Break blocks');
+  assert.equal(ids.length, 1);
+  // The key where the cracks end, the block gone there and still there before it.
+  const shown = keys(editor, layer);
+  assert.deepEqual(shown.map(key => key.tick), [0, 3, 4]);
+  assert.equal(cell(editor, shown[0].world, 3, 2), 1);
+  assert.equal(cell(editor, shown[1].world, 3, 2), 0);
+  // The clip, as the interface reads it: a layer target, under the layer's row, active on its frames, with no tail.
+  const clip = editor.getVfxClips().find(c => c.id === ids[0]);
+  assert.deepEqual(clip.target, {kind: 'layer', id: layer});
+  assert.deepEqual([clip.start, clip.duration], [1, 2 + 14 + 36]);
+  assert.equal(clip.effects[0].type, 'blockBreak');
+  assert.equal(vfxTargetLayer(editor, clip.target), layer);
+  assert.deepEqual(editor.getVfxClips({kind: 'layer', id: layer}).map(c => c.id), ids);
+  assert.equal(clipActive(editor, clip), true);
+  assert.equal(clipTail(editor, clip), 0, 'everything it draws is inside the clip');
+  validateVfxClips(editor.report._styk.vfxClips);
+  assert.equal(editor.report._styk.blockPalette.at(-1).id, CRACKS_ID, 'the cracks joined the palette');
+  editor._vfxTimelineVisible = true;
+  const rows = appendVfxRows([{id: layer, kind: 'layer'}], editor, {scene: false, uid: null});
+  assert.deepEqual(rows.map(row => row.kind), ['layer', 'vfx'], 'an effect lane under the block layer while it is the active layer');
+  assert.deepEqual(rows[1].clips.map(c => c.id), ids);
+  // The tools' option: a Place with Animated on makes its clip and its key at the playhead.
+  const settings = {};
+  const tools = {editor, settingsValue: key => settings[key], commitSettings: patch => Object.assign(settings, patch)};
+  const effects = new BlockEffects(tools);
+  assert.equal(effects.animatedFor('place', 0), null, 'off by default');
+  assert.ok(effects.change('place', 'blocks-animated', true) && effects.change('place', 'blocks-animated-length', 4));
+  assert.deepEqual(settings.blocksAnimated.place, {on: true, length: 4});
+  assert.equal(effects.animatedFor('place', 0), 'place');
+  assert.equal(effects.animatedFor('place', 2), null, 'a right-drag with Place breaks as before');
+  const made = await effects.make('place', {layer, cells: [{x: 8, y: 8}, {x: 9, y: 8}], tick: 10, block: 2});
+  assert.equal(made.length, 2, 'a clip for each cell');
+  const placed = keys(editor, layer).find(key => key.tick === 14);
+  assert.ok(placed, 'the key where the blocks arrive');
+  assert.deepEqual([cell(editor, placed.world, 8, 8), cell(editor, placed.world, 9, 8)], [2, 2]);
+  editor.undo();
+  assert.equal(editor.getVfxClips().length, 1, 'one undo takes both clips and their key');
+  assert.ok(!keys(editor, layer).some(key => key.tick === 14));
+});
+
+test('the app draws its own cracks: ten square stages, each holding the one before it', async () => {
+  const {appCracks} = await import('../src/blocks/block-effects.mjs');
+  const cracks = appCracks();
+  assert.deepEqual([cracks.width, cracks.height, cracks.frames], [16, 160, 10]);
+  const covered = stage => { let n = 0; for (let i = 0; i < 256; i++) if (cracks.data[(stage * 256 + i) * 4 + 3]) n++; return n; };
+  for (let stage = 1; stage < 10; stage++) {
+    assert.ok(covered(stage) >= covered(stage - 1), `stage ${stage} grows`);
+    for (let i = 0; i < 256; i++) if (cracks.data[((stage - 1) * 256 + i) * 4 + 3]) assert.ok(cracks.data[(stage * 256 + i) * 4 + 3], `stage ${stage} keeps stage ${stage - 1}'s cracks`);
+  }
+  assert.ok(covered(0) > 0 && covered(9) < 128, 'a crack starts thin and never covers the block');
+  assert.deepEqual(appCracks().data, cracks.data, 'the same every time');
+});

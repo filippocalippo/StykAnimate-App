@@ -181,6 +181,71 @@ try {
   check('the key before keeps its world', await blockId(3, 20) === null);
   await page.screenshot({path: `${output}/timeline.png`});
 
+  // Animated Break and Place (docs/BLOCKS.md "Breaking, placing and drops"): with Animated on, a click makes an effect clip under the
+  // block layer at the playhead and the key where the block changes, in one step; the cell is still there on the clip's first frame
+  // and gone (or there) after its last, the timeline and the Effects panel show the clip under the layer, and one undo takes both away.
+  const blockAt = (x, y, tick) => page.evaluate(([x, y, tick]) => {
+    const layer = styk.editor.getLayer(styk.editor.activeLayerId), b = layer.blocks;
+    return styk.editor._shown.blockAt({layer: layer.id, tick, x: b.origin.x + (x + .5) * b.cell, y: b.origin.y + (y + .5) * b.cell})?.id ?? null;
+  }, [x, y, tick]);
+  const effects = () => page.evaluate(id => ({clips: styk.editor.getVfxClips().filter(c => c.target.kind === 'layer' && c.target.id === id).map(c => ({start: c.start, duration: c.duration, type: c.effects[0].type})),
+    keys: styk.editor.report._styk.layerSheet.tracks[id].keys.map(k => k.tick), depth: styk.editor._undo.length, label: styk.editor.undoLabel}), layer.id);
+  const animated = async (tool, on) => {
+    await key(tool === 'break' ? 'KeyE' : 'KeyB');
+    if (await page.evaluate(tool => styk.drawing.blocks.effects.settings[tool].on, tool) !== on) await page.click('.stage-head [data-option="blocks-animated"]');
+    await page.waitForFunction(([tool, on]) => styk.drawing.blocks.effects.settings[tool].on === on, [tool, on]);
+  };
+  await page.evaluate(() => styk.vfx.setVisible(true));
+  await animated('break', true);
+  check('Break has Animated with its length in the stage header', await page.locator('.stage-head [data-option="blocks-animated-length"]').isVisible());
+  await page.evaluate(() => styk.editor.seek(2));
+  const beforeBreak = await effects();
+  await drag([[3, 14]]);
+  await page.waitForFunction(n => styk.editor._undo.length === n + 1, beforeBreak.depth);
+  const broke = await effects(), breakClip = broke.clips.at(-1);
+  check('an animated Break makes one clip under the layer at the playhead', broke.clips.length === beforeBreak.clips.length + 1 && breakClip.type === 'blockBreak' && breakClip.start === 2, JSON.stringify(broke));
+  check('and one key, where its cracks end', broke.keys.length === beforeBreak.keys.length + 1 && broke.keys.includes(14), JSON.stringify(broke.keys));
+  check('in one step', broke.label === 'Break blocks', broke.label);
+  const broken = [await blockAt(3, 14, 2), await blockAt(3, 14, 13), await blockAt(3, 14, 14), await blockAt(3, 14, breakClip.start + breakClip.duration - 1)];
+  check('the cell is still there on the clip\'s first frame and until its key, and gone from the key to its last frame', JSON.stringify(broken) === JSON.stringify(['plain/grass', 'plain/grass', null, null]), JSON.stringify(broken));
+  await page.evaluate(() => styk.editor.seek(8));
+  await page.waitForTimeout(120);
+  check('the timeline shows it in an effect lane under the block layer', await page.evaluate(id => styk.timeline.tracks.some(row => row.kind === 'vfx' && row.layerId === id), layer.id));
+  const panel = await page.evaluate(() => ({clips: document.querySelectorAll('#vfx-panel .vfx-clip').length, name: document.querySelector('#vfx-panel .ui-target-name')?.textContent, layer: styk.editor.getLayer(styk.editor.activeLayerId)?.name}));
+  check('the Effects panel lists it with the layer as its target', panel.clips === 1 && Boolean(panel.layer) && panel.name === panel.layer, JSON.stringify(panel));
+  await page.screenshot({path: `${output}/animated-break.png`});
+  // Its card: its few values first, and who collects the drop chosen from the figures on the frame.
+  await page.click('#vfx-panel .vfx-clip [data-clip-action="select"]');
+  await page.waitForSelector('#vfx-panel select[data-clip-collector]');
+  const card = await page.evaluate(() => [...document.querySelectorAll('#vfx-panel .vfx-detail .ui-field-label, #vfx-panel .vfx-detail [data-clip-collector] option')].map(node => node.textContent.trim()).filter(Boolean));
+  check('the Break card leads with Pieces, Drop and Collected by', ['Pieces', 'Drop', 'Collected by', 'Nobody'].every(word => card.includes(word)), JSON.stringify(card));
+  const figure = await page.evaluate(() => styk.editor.evaluatedFrame.objects.find(o => !styk.editor.isBlockCarrier(o.unique_id))?.unique_id);
+  await page.selectOption('#vfx-panel select[data-clip-collector]', String(figure));
+  await page.waitForTimeout(80);
+  check('choosing who collects the drop is one step on the clip', await page.evaluate(() => styk.editor.getVfxClips().at(-1).effects[0].params.collector) === figure && await undoLabel() !== 'Break blocks');
+  await page.screenshot({path: `${output}/animated-break-card.png`});
+  await page.keyboard.press('Control+KeyZ');
+  await page.waitForTimeout(80);
+  await page.keyboard.press('Control+KeyZ');
+  await page.waitForTimeout(100);
+  const unbroken = await effects();
+  check('one undo takes the clip and its key away', JSON.stringify(unbroken.clips) === JSON.stringify(beforeBreak.clips) && JSON.stringify(unbroken.keys) === JSON.stringify(beforeBreak.keys) && await blockAt(3, 14, 4) === 'plain/grass', JSON.stringify(unbroken));
+  await animated('break', false);
+  await animated('place', true);
+  await page.evaluate(() => styk.editor.seek(6));
+  const beforePlace = await effects();
+  await drag([[3, 13]]);
+  await page.waitForFunction(n => styk.editor._undo.length === n + 1, beforePlace.depth);
+  const placed = await effects(), placeClip = placed.clips.at(-1);
+  check('an animated Place makes one clip and the key where its block arrives', placeClip?.type === 'blockPlace' && placeClip.start === 6 && placed.keys.length === beforePlace.keys.length + 1 && placed.keys.includes(9), JSON.stringify(placed));
+  const current = await page.evaluate(() => styk.drawing.blocks.current?.id), cells = [await blockAt(3, 13, 6), await blockAt(3, 13, placeClip.start + placeClip.duration - 1)];
+  check('the cell is empty on the clip\'s first frame and holds the block on its last', Boolean(current) && cells[0] === null && cells[1] === current, JSON.stringify({cells, current}));
+  await page.keyboard.press('Control+KeyZ');
+  await page.waitForTimeout(100);
+  check('one undo takes the Place and its key away', JSON.stringify((await effects()).keys) === JSON.stringify(beforePlace.keys) && await blockAt(3, 13, 4) === null);
+  await animated('place', false);
+  await page.evaluate(() => { styk.vfx.setVisible(false); styk.editor.seek(0); });
+
   // A made-up build through File › Import: the dialog, Bring in, one step, a new block layer.
   const bytes = sponge(house());
   const depth = await page.evaluate(() => styk.editor._undo.length);

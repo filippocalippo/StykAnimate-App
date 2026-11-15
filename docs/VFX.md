@@ -28,6 +28,12 @@ same grouping plan. Hidden parts are excluded and nested effects remain inside
 their enclosing assembly. Effect handles use the bounds of the complete assembly.
 Connected groups support at most 16 nested scopes to bound compositing depth.
 
+A block layer is a target too: its **Break** and **Place** effects ([BLOCKS.md](BLOCKS.md#breaking-placing-and-drops)),
+made by the block tools in Draw with the key where their blocks change, are clips whose target is the layer
+(`{kind: 'layer', id}`). With a block layer active and no figure selected the panel lists them, each card leading with its
+few values; the catalogue offers no effect for a layer, and a layer takes no other effect. Their lanes lie under the
+layer's row while it is the active layer.
+
 ## Persistent effects and keys
 
 New effects belong to a scene or figure instance (or one of its nodes), independent

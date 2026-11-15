@@ -1061,6 +1061,7 @@ impl Editor {
             "clearBlocks" => self.clear_blocks(&arg(0)).map(Value::Bool),
             "replaceBlocks" => self.replace_blocks(&arg(0)).map(Value::Bool),
             "importBlockWorld" => self.import_block_world(&arg(0)).map(Value::Bool),
+            "addBlockEffect" => self.add_block_effect(&arg(0)),
             "addDrawingFrame" => self.add_drawing_frame(&arg(0), &arg(1)),
             "nextDrawing" => self.next_drawing(&arg(0), &arg(1)).map(Value::Bool),
             "extendDrawing" => self.extend_drawing(&arg(0), &arg(1)).map(Value::Bool),

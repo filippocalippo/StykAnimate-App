@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use styk_blocks::World;
-use styk_draw::{BlockCells, BlockRow, Blocks, BLOCK_CHUNK, BLOCK_LIST_CHUNKS, BLOCK_MEAN_BELOW, F_TINT, K_BLOCKS};
+use styk_draw::{BlockCells, BlockRow, Blocks, BLOCK_CHUNK, BLOCK_LIST_CHUNKS, BLOCK_MEAN_BELOW, F_FACE, F_TINT, K_BLOCKS, K_IMAGE};
 
 use super::{rgba8, DrawList, Out, Prim};
 use crate::assets::Assets;
@@ -46,6 +46,10 @@ pub(super) struct Source<'a> {
     assets: &'a Assets,
     overrides: &'a [(&'a str, &'a World)],
     seconds: f64,
+    /// The frame's tick, and whether its effects are drawn: the Break and Place effects of block layers are drawn in their
+    /// carriers' places ([`crate::vfx::blocks`]) unless the stage draws without effects.
+    tick: f64,
+    effects: bool,
     /// The root document's rows, made the first time a world of it is drawn.
     rows: OnceLock<PaletteRows>,
     /// The rows of movieclip documents whose worlds are drawn, by the document's address.
@@ -54,15 +58,17 @@ pub(super) struct Source<'a> {
 
 impl<'a> Source<'a> {
     /// The block layers of `doc` at `tick`, with `overrides` drawn in place of stored worlds.
-    pub(super) fn new(doc: &'a Document, assets: &'a Assets, overrides: &'a [(&'a str, &'a World)], tick: f64) -> Source<'a> {
+    /// The block layers of `doc` at `tick`, with `overrides` drawn in place of stored worlds; `effects` draws their effects.
+    pub(super) fn new(doc: &'a Document, assets: &'a Assets, overrides: &'a [(&'a str, &'a World)], tick: f64, effects: bool) -> Source<'a> {
         let fps = if doc.fps.is_finite() && doc.fps > 0.0 { doc.fps } else { 24.0 };
-        Source { doc: Some(doc), assets, overrides, seconds: tick / fps, rows: OnceLock::new(), clip_rows: Mutex::new(Vec::new()) }
+        let effects = effects && crate::vfx::blocks::document_has(doc);
+        Source { doc: Some(doc), assets, overrides, seconds: tick / fps, tick, effects, rows: OnceLock::new(), clip_rows: Mutex::new(Vec::new()) }
     }
 
     /// No document: carriers draw as the pictures they hold (a scene encoded without its document, as a test may).
     #[cfg(test)]
     pub(super) fn none(assets: &'a Assets) -> Source<'a> {
-        Source { doc: None, assets, overrides: &[], seconds: 0.0, rows: OnceLock::new(), clip_rows: Mutex::new(Vec::new()) }
+        Source { doc: None, assets, overrides: &[], seconds: 0.0, tick: 0.0, effects: false, rows: OnceLock::new(), clip_rows: Mutex::new(Vec::new()) }
     }
 
     /// The palette rows of `doc` at this source's time.
@@ -121,16 +127,38 @@ fn shade(layer: &BlockLayer) -> [u8; 3] {
     layer.tint.unwrap_or([255; 3]).map(|c| (c as f64 * keep).round() as u8)
 }
 
-/// Draws the world the carrier `it` shows into `out`, in its place; `false` when there is nothing to draw it from (no
-/// document, a world or layer that is not there), and the carrier's own picture is drawn instead.
-pub(super) fn carrier(source: &Source<'_>, out: &mut Out, figure: &Arc<Figure>, it: &Item, tint: Option<[u8; 3]>, drafts: bool) -> bool {
+/// Where the figures of the frame have their origins, by unique id, as the frame is drawn (drags and parallax included): what a
+/// drop flies to.
+pub(super) type Origins<'a> = &'a dyn Fn(u32) -> Option<[f64; 2]>;
+
+/// Draws the world the carrier `it` shows into `out`, in its place, then what the layer's effects draw there (not for an onion
+/// skin, `tint`); `false` when there is nothing to draw it from (no document, a world or layer that is not there), and the
+/// carrier's own picture is drawn instead. `offset` is how far the frame moves the carrier's object (a drag, the layer's
+/// parallax), which `origins` include.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn carrier(source: &Source<'_>, out: &mut Out, figure: &Arc<Figure>, it: &Item, tint: Option<[u8; 3]>, drafts: bool, origins: Origins<'_>, offset: [f64; 2]) -> bool {
     let Some((doc, world, layer)) = source.world(figure, it, drafts) else { return false };
     let count = doc.block_palette.len() as u32;
-    if world.is_empty() || count == 0 {
+    if count == 0 {
         return true;
     }
     // The world's corner and its edges of one chunk, through the carrier's placement: outside movieclips the grid's own numbers.
     let Some(placed) = Placement::of(figure, it) else { return true };
+    chunks(source, out, doc, world, layer, &placed, it, tint, count);
+    if tint.is_none() && source.effects && source.doc.is_some_and(|root| std::ptr::eq(root, doc))
+        && let Some((_, stored, _)) = crate::blocks::carrier_world(doc, figure, it)
+    {
+        effects(source, out, doc, &stored.layer, layer, &placed, it, origins, offset);
+    }
+    true
+}
+
+/// The `K_BLOCKS` records of a carrier's world.
+#[allow(clippy::too_many_arguments)]
+fn chunks(source: &Source<'_>, out: &mut Out, doc: &Document, world: &World, layer: &BlockLayer, placed: &Placement, it: &Item, tint: Option<[u8; 3]>, count: u32) {
+    if world.is_empty() {
+        return;
+    }
     let o = placed.point([layer.origin[0] as f64, layer.origin[1] as f64]);
     let edge = (BLOCK_CHUNK as i32 * layer.cell) as f64;
     let fields = Blocks {
@@ -144,7 +172,7 @@ pub(super) fn carrier(source: &Source<'_>, out: &mut Out, figure: &Arc<Figure>, 
         mean_below: BLOCK_MEAN_BELOW,
     };
     if !fields.o.iter().chain(&fields.u).chain(&fields.v).all(|c| c.is_finite()) {
-        return true;
+        return;
     }
     out.block_refs.push(BlockRef::Palette(source.rows_of(doc)));
     let (color, flags) = match tint {
@@ -161,7 +189,50 @@ pub(super) fn carrier(source: &Source<'_>, out: &mut Out, figure: &Arc<Figure>, 
         let fold = |v: [f64; 4], f: fn(f64, f64) -> f64| v.into_iter().reduce(f).unwrap_or(0.0);
         out.push(record.record(0, color, flags), [fold(xs, f64::min), fold(ys, f64::min), fold(xs, f64::max), fold(ys, f64::max)]);
     }
-    true
+}
+
+/// What the Break and Place effects of the carrier's layer draw at the frame's tick ([`crate::vfx::blocks`]): each sprite one
+/// `K_IMAGE | F_FACE` record of its palette picture through the carrier's placement, its colour the layer's shade times the
+/// block's tint at the sprite's opacity (a face's colour multiplies its picture), never smoothed. A picture with no place in
+/// the atlas draws nothing.
+#[allow(clippy::too_many_arguments)]
+fn effects(source: &Source<'_>, out: &mut Out, doc: &Document, layer_id: &str, layer: &BlockLayer, placed: &Placement, it: &Item, origins: Origins<'_>, offset: [f64; 2]) {
+    // A figure's origin in the layer's own space: the carrier's object is moved by `offset` after it is encoded.
+    let local = |uid: u32| origins(uid).and_then(|p| placed.inverse([p[0] - offset[0], p[1] - offset[1]]));
+    let mut sprites = Vec::new();
+    crate::vfx::blocks::draw(doc, layer_id, source.tick, &local, &mut sprites);
+    if sprites.is_empty() {
+        return;
+    }
+    let shade = shade(layer);
+    let linear = |d: [f64; 2]| [d[0] * placed.x[0] + d[1] * placed.y[0], d[0] * placed.x[1] + d[1] * placed.y[1]];
+    out.prims.reserve(sprites.len());
+    out.paints.reserve(sprites.len());
+    for sprite in &sprites {
+        let (index, tinted) = match sprite.picture {
+            crate::vfx::blocks::Picture::Block(index) => (index, true),
+            crate::vfx::blocks::Picture::Cracks { entry, .. } => (entry, false),
+        };
+        let Some(def) = doc.block_palette.get(index as usize) else { continue };
+        let Some(e) = def.image.and_then(|image| source.assets.image(image)) else { continue };
+        let side = e.w.max(1) as f64;
+        let bottom = e.h as f64;
+        let r = sprite.rect;
+        let row = [(r[0] * side) as f32, (r[1] * side).min(bottom) as f32, (r[2] * side) as f32, (r[3] * side).min(bottom) as f32];
+        let tint = if tinted { def.tint.unwrap_or([255; 3]) } else { [255; 3] };
+        let rgb = [0, 1, 2].map(|c| ((shade[c] as u32 * tint[c] as u32 + 127) / 255) as u8);
+        let (o, u, v) = (placed.point(sprite.o), linear(sprite.u), linear(sprite.v));
+        let xs = [o[0], o[0] + u[0], o[0] + v[0], o[0] + u[0] + v[0]];
+        let ys = [o[1], o[1] + u[1], o[1] + v[1], o[1] + u[1] + v[1]];
+        if !xs.iter().chain(&ys).all(|c| c.is_finite()) {
+            continue;
+        }
+        let bounds = [xs.iter().copied().fold(f64::INFINITY, f64::min), ys.iter().copied().fold(f64::INFINITY, f64::min), xs.iter().copied().fold(f64::NEG_INFINITY, f64::max), ys.iter().copied().fold(f64::NEG_INFINITY, f64::max)];
+        let paint = out.paints.len() as u32;
+        out.paints.push(row);
+        let prim = Prim { kind: K_IMAGE | F_FACE, group: 0, color: rgba8(rgb, it.alpha * sprite.alpha), paint, a: [o[0] as f32, o[1] as f32, u[0] as f32, u[1] as f32], b: [v[0] as f32, v[1] as f32, e.layer as f32, 0.0], c: e.uv() };
+        out.push(prim, bounds);
+    }
 }
 
 /// Where an object's references land in the list being put together: the list's chunks and palette rows, each once, and for
@@ -240,10 +311,18 @@ pub(super) fn changed(list: &DrawList, since: &DrawList, ranges: &mut Vec<(u32, 
     let mut palettes: HashMap<(u32, u32), bool> = HashMap::new();
     let mut added = Vec::new();
     for (index, (p, before)) in list.prims.iter().zip(&since.prims).enumerate() {
-        let Some(b) = p.blocks() else { continue };
         if p != before {
             continue;
         }
+        // A face (a crack's stage over a block, the frame an animated block shows) names its rectangle by a paint row, which can
+        // change under a record whose bytes do not.
+        if p.kind & 255 == K_IMAGE && p.kind & F_FACE != 0 {
+            if list.paints.get(p.paint as usize) != since.paints.get(before.paint as usize) {
+                added.push((index as u32, index as u32 + 1));
+            }
+            continue;
+        }
+        let Some(b) = p.blocks() else { continue };
         let rows = *palettes.entry((b.palette, b.count)).or_insert_with(|| {
             let range = b.palette as usize..(b.palette + b.count * styk_draw::BLOCK_ROWS) as usize;
             list.paints.get(range.clone()) != since.paints.get(range)
