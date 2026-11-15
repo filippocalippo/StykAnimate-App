@@ -475,21 +475,22 @@ function shapes(document, spec) {
 
 /**
  * The twelve parts of a `blocks-characters` figure (the box model's form, docs/engine/boxes.md): a body, a head with a second
- * layer, arms and legs of two parts each, and a hand at the end of each arm (a node). Texels, +Y up, +Z the front; each cube's
+ * layer, arms and legs of two parts each, and a hand at the end of each arm (a node). Texels, +Y up, +Z the front, the origin at
+ * the hips as a game-art reader puts it (docs/BLOCKS.md, "A model made for posing"); each cube's
  * pictures in the box layout at `uv` of a 64 × 64 texture: the head and its second layer along the top, the body and its second
  * layer in the middle, the eight limb parts in two columns.
  */
 const BOX_PARTS = (() => {
   const limb = (id, parent, x, top, uv) => ({id, parent, pivot: [x, top, 0], end: [x, top - 6, 0], cubes: [{origin: [x - 2, top - 6, -2], size: [4, 6, 4], uv}]});
   return [
-    {id: 'body', parent: null, pivot: [0, 12, 0], end: [0, 24, 0], cubes: [{origin: [-4, 12, -2], size: [8, 12, 4], uv: [16, 16]}, {origin: [-4, 12, -2], size: [8, 12, 4], uv: [16, 32], layer: 1}]},
-    {id: 'head', parent: 'body', pivot: [0, 24, 0], end: [0, 32, 0], cubes: [{origin: [-4, 24, -4], size: [8, 8, 8], uv: [0, 0]}, {origin: [-4, 24, -4], size: [8, 8, 8], uv: [32, 0], layer: 1}]},
-    limb('rightArm', 'body', -6, 24, [0, 16]), limb('rightForearm', 'rightArm', -6, 18, [0, 26]),
-    {id: 'rightHand', parent: 'rightForearm', node: true, pivot: [-6, 12, 0], end: [-6, 12, 0], cubes: []},
-    limb('leftArm', 'body', 6, 24, [40, 16]), limb('leftForearm', 'leftArm', 6, 18, [40, 26]),
-    {id: 'leftHand', parent: 'leftForearm', node: true, pivot: [6, 12, 0], end: [6, 12, 0], cubes: []},
-    limb('rightThigh', null, -2, 12, [0, 36]), limb('rightShin', 'rightThigh', -2, 6, [0, 46]),
-    limb('leftThigh', null, 2, 12, [40, 36]), limb('leftShin', 'leftThigh', 2, 6, [40, 46]),
+    {id: 'body', parent: null, pivot: [0, 0, 0], end: [0, 12, 0], cubes: [{origin: [-4, 0, -2], size: [8, 12, 4], uv: [16, 16]}, {origin: [-4, 0, -2], size: [8, 12, 4], uv: [16, 32], layer: 1}]},
+    {id: 'head', parent: 'body', pivot: [0, 12, 0], end: [0, 20, 0], cubes: [{origin: [-4, 12, -4], size: [8, 8, 8], uv: [0, 0]}, {origin: [-4, 12, -4], size: [8, 8, 8], uv: [32, 0], layer: 1}]},
+    limb('rightArm', 'body', -6, 12, [0, 16]), limb('rightForearm', 'rightArm', -6, 6, [0, 26]),
+    {id: 'rightHand', parent: 'rightForearm', node: true, pivot: [-6, 0, 0], end: [-6, 0, 0], cubes: []},
+    limb('leftArm', 'body', 6, 12, [40, 16]), limb('leftForearm', 'leftArm', 6, 6, [40, 26]),
+    {id: 'leftHand', parent: 'leftForearm', node: true, pivot: [6, 0, 0], end: [6, 0, 0], cubes: []},
+    limb('rightThigh', null, -2, 0, [0, 36]), limb('rightShin', 'rightThigh', -2, -6, [0, 46]),
+    limb('leftThigh', null, 2, 0, [40, 36]), limb('leftShin', 'leftThigh', 2, -6, [40, 46]),
   ];
 })();
 
@@ -556,7 +557,7 @@ function boxes(document, spec, next) {
   document.figure_types = Array.from({length: spec.skins}, (_, index) => boxFigure(index + 1, boxSkin(index, next), unit));
   const up = -Math.PI / 2, down = Math.PI / 2, at = new Map(BOX_PARTS.map((part, index) => [part.id, index]));
   const actors = Array.from({length: spec.figures}, (_, index) => ({uid: index + 1, type: index % spec.skins + 1, facing: (index * 7 % 16) * 22.5, turns: index % 4 === 0, head: index % 3 === 0 ? 22.5 : 0,
-    x: (index % columns + .5) * width / columns, y: (Math.floor(index / columns) + .5) * height / rows + 16 * unit, phase: next() * 2 * Math.PI, stride: .35 + next() * .3}));
+    x: (index % columns + .5) * width / columns, y: (Math.floor(index / columns) + .5) * height / rows + 4 * unit, phase: next() * 2 * Math.PI, stride: .35 + next() * .3}));
   document.keyframes.forEach((frame, key) => {
     const time = key / Math.max(1, document.keyframes.length - 1) * 4 * Math.PI;
     frame.objects = actors.map((actor, slot) => {
@@ -594,7 +595,7 @@ export const FEATURES = Object.freeze({
   camera: {version: 1, apply: camera, measure: spec => ({scene: spec.canvas, canvas: spec.shot, cameraKeys: spec.keyframes})},
   text: {version: 1, apply: text, measure: spec => ({labels: spec.figures, glyphsPerFrame: spec.figures * 7})},
   shapes: {version: 1, apply: shapes, measure: spec => ({fillsPerFrame: spec.figures * (Math.ceil(spec.segments / spec.chain) + 1)})},
-  boxes: {version: 1, apply: boxes, measure: spec => ({skins: spec.skins, parts: spec.figures * BOX_PARTS.length, cubes: spec.figures * BOX_PARTS.reduce((total, part) => total + part.cubes.length, 0)})},
+  boxes: {version: 2, apply: boxes, measure: spec => ({skins: spec.skins, parts: spec.figures * BOX_PARTS.length, cubes: spec.figures * BOX_PARTS.reduce((total, part) => total + part.cubes.length, 0)})},
   blocks: {version: 2, apply: blocks, measure: spec => ({worldCells: spec.world[0] * spec.world[1], blockKeys: spec.keys, blocks: BLOCK_KINDS.length})},
 });
 

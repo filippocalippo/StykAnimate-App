@@ -38,8 +38,10 @@ the Pivot export's refusal, and the interface ([BLOCKS.md](../BLOCKS.md#box-figu
 ## The stored form
 
 **Space.** Texels of the texture, right-handed: +Y up, +Z the character's front, +X the character's left (its right
-arm is at negative X). The feet stand on Y = 0, the figure is centred on X = 0 and Z = 0. Every coordinate and size
-is within ±100,000 texels and finite; angles are finite degrees.
+arm is at negative X). The origin is the figure's centre of weight, where it is held, moved, rolled, scaled and turned about,
+and where its trunk turns: the hips of an upright character, the middle of the body of a long animal (a game-art reader puts it
+there, [BLOCKS.md](../BLOCKS.md), "A model made for posing"); the figure is centred on X = 0. The engine reads any origin the
+same way. Every coordinate and size is within ±100,000 texels and finite; angles are finite degrees.
 
 **The figure**, `_styk.box = {version, unit, steps, texture: {w, h}, inherit?, item?, source?}`:
 
@@ -131,15 +133,17 @@ the parts before they are segments.
 ```json
 { "version": 1, "name": "Zombie", "texture": {"w": 64, "h": 64}, "steps": 8,
   "parts": [ { "id": "body", "name": "Body", "parent": null,
-               "pivot": [0, 12, 0], "end": [0, 24, 0], "rest": [0, 0, 0],
-               "cubes": [ { "origin": [-4, 12, -2], "size": [8, 12, 4], "uv": [16, 16] } ] },
+               "pivot": [0, 0, 0], "end": [0, 12, 0], "rest": [0, 0, 0],
+               "cubes": [ { "origin": [-4, 0, -2], "size": [8, 12, 4], "uv": [16, 16] } ] },
              { "id": "rightHand", "name": "Right hand", "parent": "rightArm", "node": true,
-               "pivot": [-6, 12, 0], "end": [-6, 12, 0], "cubes": [] } ] }
+               "pivot": [-6, 0, 0], "end": [-6, 0, 0], "cubes": [] } ] }
 ```
 
 `id` is unique and not empty; `name` is shown (absent: the id); `parent` names a part before it, or is `null` (or
 absent) for one that hangs from the root, so parts come parent before child and cannot form a ring; the model's `inherit`
-(absent false) is the figure's, and so is its `item` mark. Everything else a
+(absent false) is the figure's, and so is its `item` mark; its `facing` (degrees, absent 0; 90 for a long animal) is the view
+a figure made from it is first seen in, which the interface hands to `insertBoxFigure` (the engine does not read it from the
+model). Everything else a
 part holds is exactly what its segment stores in `_stykBox`. `boxes::parse_model` reads it into `Model` (the parts as
 `Part`s, the same type a figure's segments hold) or refuses it with the reason. `boxes::figure_from_model` makes a
 figure's definition of one: part `i` is segment `i + 1`, hanging from its parent's segment, stacked in the model's
@@ -271,7 +275,7 @@ legs) stay together, and a part at rest stays at rest, its rest direction turned
 **Where a part starts.** A part hangs from its parent part (the closest part above its segment) at its pivot: it starts
 where its pivot falls under its parent's orientation and swing, `start = parent.start + parent.linear · (O_parent ·
 (pivot − parent.pivot)).xy`, so a shoulder moves when the body turns, and its depth is `parent.depth + (O_parent · (pivot −
-parent.pivot)).z`. A part that hangs from the root is placed by the **model's origin** (between the feet, on the ground) at
+parent.pivot)).z`. A part that hangs from the root is placed by the **model's origin** (the figure's centre of weight) at
 the object's root, turned by the facing and rolled by the roll. A part with an offset starts that much further, drawn
 through the figure's root picture (`Picture::root`, `Picture::shift`: `k` scene units a texel, mirrored and rolled with the
 figure), `start += root.linear · offset`; a part without one is placed exactly as before, nothing added. What hangs from it is

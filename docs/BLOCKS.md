@@ -62,7 +62,7 @@ are made in its parent's frame, over its rest: a head turns about its body's upr
 angle sweeps around its body. The part is then swung in the picture plane by its joint angle relative to its
 rest direction (the direction its bone is drawn in with no swing).
 A part starts where its pivot falls under its parent's orientation, which is how a shoulder moves when the body
-turns; the parts that hang from the root are placed by the model's origin, between the feet, at the figure's root.
+turns; the parts that hang from the root are placed by the model's origin, its centre of weight, at the figure's root.
 A part's offset moves it from there as a whole, with everything that hangs from it (an arm pulled away from the
 shoulder, a head lifted, a leg dropped, a body shifted over its legs): a move in the picture, scaled, mirrored and
 rolled with the figure, never turned by a view, so its depth, its faces and its rest direction do not change and a part
@@ -94,6 +94,54 @@ joined to, its rest, turn and tilt and all above it and its holder's roll, and t
 sword turns with the arm and stays in the hand of a figure that rolls. Between keys its swing tweens from what its hand
 gave it at each key, so it never sweeps when its holder turned or rolled between them. A held stick figure follows the
 same order; a stick figure holds anything as it always did.
+
+### A model made for posing
+
+A box model is a posing rig, not the game's skeleton. Whatever a reader starts from, the model it hands over obeys
+these rules (the game-art reader's rig pass, `src/game-art/shapes-rig.mjs`; [GAME-ART.md](GAME-ART.md), Shapes). The
+pictures at rest do not depend on them: a rig decides where parts hang and turn, never where a cube rests.
+
+1. **The origin is the centre of weight.** The model's origin `(0, 0, 0)` is where the figure is held, moved, rolled,
+   scaled and turned about, and it is where the trunk turns: the hips of an upright character, the middle of the body of
+   a long animal. The ground is wherever the lowest point at rest is (below the origin). This replaces "the feet stand
+   on Y = 0". The figure stays centred on X = 0.
+2. **One trunk.** Exactly one part with cubes hangs from the root with its pivot at the origin: the trunk (the body).
+   It comes first and is the root part that carries the others. No other part has its pivot at the origin.
+   - **Upright** (the trunk is at least as tall as it is long front to back and legs stand below its lower end: parts
+     that carry the figure, not tentacles or a tail that hang): the trunk's pivot is the middle of its lower face (of the
+     lowest of its boxes the legs stand below: a villager's body under its robe, an iron golem's waist under its chest)
+     and its end the middle of its upper face. The parts that stand below it (legs) hang from the root, so the figure
+     bends at the waist. Everything else hangs from the trunk or from a part that hangs from it. A trunk that would
+     carry nothing, or a leg whose joint would fall on the hips (a bat's feet), makes the figure long instead.
+   - **Long, or nothing standing below** (a pig, a fish, a slime, a ghast): the trunk's pivot is the middle of its box
+     (all its boxes together) and its end the middle of the face its head is on: its front or back when it is clearly
+     longer front to back than it is tall (a quarter longer) and than it is wide, else the face toward its head (the
+     upper face without a head). Every other part, legs included, hangs from the trunk or from a part that hangs from
+     it: swinging the trunk turns the whole animal about its origin.
+3. **No invisible parts.** A part without cubes that is not a node (a hand) does not exist: what hung from it hangs
+   from the closest part above it, its rest carried into them.
+4. **A part hangs from what it is attached to.** The game's own parent is kept when it has cubes; a loose part (the
+   game keeps many beside the body) hangs, nearest the trunk first, from the part its pivot lies in when that pivot is
+   near the part itself (a horn on a head), else from a part it touches (a worm's segment on the next one in), else
+   from the trunk. A loose leg that touches the trunk hangs from the trunk.
+5. **A joint is where the part meets its parent:** at its face nearest the parent's boxes (the deepest inside them
+   when several reach in). A pivot the game put somewhere else (a body turning about a point on the ground, a head
+   turning about the middle of the body) is moved to the middle of that face; the game's pivot, brought onto the part's
+   box, stays when it lies within a quarter of the part's length of that face (a shoulder near the top of an arm). The
+   end is the middle of the far face along the part's long direction from the pivot (any face when the box's sides tie
+   or the pivot is half way along it), on a box of the part, at least one texel from the pivot and never on another
+   part's end.
+6. **A handle only where something is posed.** Decoration that never moves by itself (a nose, a beak, a comb, horns,
+   eyes, a hat's brim) belongs to the part it sits on: its cubes become that part's cubes (a cube's own rotation
+   carries a rest the decoration had). So does a part wholly inside the part it hangs from. What a person poses stays a
+   part: head, jaw, ears, each limb and its segments, wings, tail and its segments, fins, tentacles.
+7. **`facing`** (optional, degrees, a view of the model's steps, absent 0) is the view a figure made from the model is
+   first seen in: 90 for a long animal (seen from its side, facing right, where its bones lie in the picture: its
+   trunk's end on its front or back, or, without a head, its boxes together half as long again front to back as they
+   are tall), absent for an upright one.
+8. **Frames.** A part that carries other parts is stored in the figure's frame, its own rest folded into its boxes, so
+   what hangs from it turns and tilts about the figure's axes (a laid-down body's head turns about the upright, not
+   about the body's length); any other part keeps its rest (a raised arm still holds its item along it).
 
 **Edited.** `insertBoxFigure` makes one from a box model and its picture (the picture handed over as bytes) on the
 active figure layer, as a library figure is inserted. `setBoxFacing`, `setBoxPart`, `stepBoxTurn`, `setBoxSteps` are

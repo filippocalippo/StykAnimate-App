@@ -2,13 +2,14 @@
  * mob"): the snow golem's carved pumpkin and the mooshroom's mushrooms. Their pictures are the blocks' own, so they are
  * added only where a connected game pack has them; without one the mob is drawn as its files have it.
  *
- * The places are the app's own numbers, measured in the model's space (texels, +Y up, +Z the front): where the game
- * puts each block relative to the body or head, at the size it draws it. The pumpkin is a box five eighths of a block
- * a side on the head, its carved face in front: a cube of the head part itself, so the head inside it never draws over
- * it. A mushroom is what the game draws, two flat pictures crossed at right angles, as two boxes without depth in a part
+ * The places are the app's own numbers, measured in the model's space (texels, +Y up, +Z the front) from the boxes of the
+ * part a block sits on, so they hold wherever the rig puts the part's joint: where the game puts each block relative to
+ * the body or head, at the size it draws it. The pumpkin is a box five eighths of a block a side on the head, its carved
+ * face in front: a cube of the head part itself, so the head inside it never draws over it. A mushroom is what the game draws, two flat pictures crossed at right angles, as two boxes without depth in a part
  * of its own that hangs from the body or the head. Pure functions on decoded pictures ({width, height, data}, RGBA). */
 
 import {crop, scaleNearest} from './pictures.mjs';
+import {cornersOf} from './shapes-space.mjs';
 
 /** A block picture's side in texels of the character's texture. */
 const CELL = 16;
@@ -16,9 +17,15 @@ const CELL = 16;
 const CROSS_WIDTH = Math.round(CELL * Math.SQRT2 * 0.9 * 1000) / 1000;
 
 const MUSHROOMS = Object.freeze([
-  // On the back: right of the spine toward the tail, and in the middle; then on the head. [parent, centre, turn]
-  ['body', [3.2, 29.6, -8], 48], ['body', [-2, 29.6, 0.2], 6], ['head', [0, 31.2, 11.2], 78],
+  // On the back: right of the spine toward the tail, and in the middle; then on the head. [parent, centre from the middle of
+  // the top of the parent's boxes, turn]
+  ['body', [3.2, 7.6, -7], 48], ['body', [-2, 7.6, 1.2], 6], ['head', [0, 6.2, -0.3], 78],
 ]);
+/** The bounds of a part's boxes in its own space (second layers left out). */
+function boundsOf(part) {
+  const points = part.cubes.filter(cube => !cube.layer).flatMap(cornersOf);
+  return {lo: [0, 1, 2].map(i => Math.min(...points.map(point => point[i]))), hi: [0, 1, 2].map(i => Math.max(...points.map(point => point[i])))};
+}
 
 /** What a mob in a look wears that the game draws in code: `{pieces, blocks}`, `blocks` the pictures it needs, in
  * order: `{key, top?}`, a catalogue key and whether its top picture is meant. Empty for every other mob and look. */
@@ -49,15 +56,16 @@ export function addMobBlocks(made, {pieces, pictures}) {
     if (piece.kind === 'pumpkin') {
       const head = byId.get('head');
       if (!head) return made;
-      // Five eighths of a block, its centre five and a half texels above the neck, as the game draws it.
-      const size = CELL * 0.625, centre = [head.pivot[0], head.pivot[1] + 5.5, head.pivot[2]];
+      // Five eighths of a block, its centre five texels above the bottom of the head, as the game draws it.
+      const {lo, hi} = boundsOf(head), size = CELL * 0.625, centre = [(lo[0] + hi[0]) / 2, lo[1] + 5, (lo[2] + hi[2]) / 2];
       head.cubes.push({origin: centre.map(n => n - size / 2), size: [size, size, size],
         uv: {front: cell(0), back: cell(1), right: cell(1), left: cell(1), top: cell(2), bottom: cell(2)}});
     } else {
       const parent = byId.get(piece.parent);
-      if (!parent) continue;
-      const [x, y, z] = piece.centre, bottom = [x, y - CELL / 2, z];
-      const plane = turn => ({origin: [x - CROSS_WIDTH / 2, y - CELL / 2, z], size: [CROSS_WIDTH, CELL, 0], rotation: [0, turn, 0], pivot: piece.centre, uv: {front: cell(0), back: mirrored(0)}});
+      if (!parent?.cubes.length) continue;
+      const {lo, hi} = boundsOf(parent), top = [(lo[0] + hi[0]) / 2, hi[1], (lo[2] + hi[2]) / 2];
+      const [x, y, z] = piece.centre.map((n, i) => n + top[i]), bottom = [x, y - CELL / 2, z], centre = [x, y, z];
+      const plane = turn => ({origin: [x - CROSS_WIDTH / 2, y - CELL / 2, z], size: [CROSS_WIDTH, CELL, 0], rotation: [0, turn, 0], pivot: centre, uv: {front: cell(0), back: mirrored(0)}});
       let id = `mushroom${piece.index}`;
       for (let n = 2; byId.has(id); n++) id = `mushroom${piece.index}_${n}`;
       const part = {id, name: `Mushroom ${piece.index}`, parent: parent.id, pivot: bottom, end: [x, y + CELL / 2, z],
