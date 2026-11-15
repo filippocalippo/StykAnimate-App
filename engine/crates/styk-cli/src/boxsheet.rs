@@ -399,9 +399,20 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
     image::save_buffer(out, &pixels, size[0], size[1], image::ColorType::Rgba8).map_err(|e| format!("{out}: {e}"))?;
     let mut summary = format!("{}: {} cells ({} views a turn), {} face records, {}×{} px → {out}", model.name, cells.len(), steps, faces, size[0], size[1]);
     if let (Some(check), Some(path)) = (check, &options.depth_check) {
-        let rows: Vec<String> = cells.iter().zip(&check.cells).map(|(&(facing, _, roll), &(covered, wrong))| format!(r#"{{"facing":{facing},"roll":{roll},"covered":{covered},"wrong":{wrong}}}"#)).collect();
-        let (covered, wrong) = check.cells.iter().fold((0, 0), |(c, w), &(covered, wrong)| (c + covered, w + wrong));
-        std::fs::write(path, format!(r#"{{"name":{:?},"steps":{steps},"covered":{covered},"wrong":{wrong},"cells":[{}]}}"#, model.name, rows.join(","))).map_err(|e| format!("{path}: {e}"))?;
+        let rows: Vec<String> = cells
+            .iter()
+            .zip(&check.cells)
+            .map(|(&(facing, _, roll), judged)| {
+                let found = judged.found;
+                format!(
+                    r#"{{"facing":{facing},"roll":{roll},"covered":{},"wrong":{},"free":{},"ordered":{},"interleaved":{},"crossing":{},"circles":{},"untested":{}}}"#,
+                    judged.covered, judged.wrong, judged.free, found.ordered, found.interleaved, found.crossing, found.circles, found.untested
+                )
+            })
+            .collect();
+        let sum = |of: fn(&Judged) -> usize| check.cells.iter().map(of).sum::<usize>();
+        let (covered, wrong, free) = (sum(|c| c.covered), sum(|c| c.wrong), sum(|c| c.free));
+        std::fs::write(path, format!(r#"{{"name":{:?},"steps":{steps},"covered":{covered},"wrong":{wrong},"free":{free},"cells":[{}]}}"#, model.name, rows.join(","))).map_err(|e| format!("{path}: {e}"))?;
         if let Some(truth) = &options.truth {
             image::save_buffer(truth, &check.truth, size[0], size[1], image::ColorType::Rgba8).map_err(|e| format!("{truth}: {e}"))?;
         }
@@ -410,21 +421,36 @@ fn sheet(model_path: &str, texture_path: &str, out: &str, rest: &[String]) -> Re
     Ok(summary)
 }
 
-/// The order of a sheet's faces judged against a depth test (`--depth-check`): both pictures are made here from the faces the
-/// engine encodes, in the order it encodes them, one sample a pixel at its centre, so they differ only where the order does.
+/// The order of a sheet's faces judged against a depth test (`--depth-check`): the pictures are made here from the faces the engine
+/// encodes, one sample a pixel at its centre, so they differ only where their orders do. Besides the engine's order and the depth
+/// test, a third order puts every face of the figure on its own (`boxes::order_solids`), as if a part could be drawn in pieces:
+/// what is left wrong then is where faces pass through each other, which no order of whole faces can draw.
 struct DepthCheck {
     picture: image::RgbaImage,
     size: [u32; 2],
     side: usize,
     columns: usize,
-    /// By cell: the pixels a face covers, and those a depth test draws otherwise.
-    cells: Vec<(usize, usize)>,
+    cells: Vec<Judged>,
     /// The depth-tested sheet (straight RGBA).
     truth: Vec<u8>,
 }
 
+/// What the check found in one cell.
+#[derive(Clone, Copy, Default)]
+struct Judged {
+    /// Pixels a face covers.
+    covered: usize,
+    /// Pixels a depth test draws otherwise than the engine's order.
+    wrong: usize,
+    /// Pixels a depth test draws otherwise than an order of every face on its own.
+    free: usize,
+    /// How the engine found the order of the parts (`boxes::order_parts`).
+    found: boxes::Ordered,
+}
+
 /// One face record as the check draws it: where its picture's upper-left corner is drawn and its two edges from there (pixels), its
-/// depth there and along each edge, its picture in texels, its layer and its place in the order the engine draws.
+/// depth there and along each edge, its picture in texels, its layer, its place in the order the engine draws, and the face it lies
+/// on (itself for a face of layer 0).
 struct CheckedFace {
     o: [f64; 2],
     u: [f64; 2],
@@ -433,6 +459,7 @@ struct CheckedFace {
     rect: boxes::FaceRect,
     layer: u8,
     order: u32,
+    base: u32,
 }
 
 /// The sheet's background, as the check draws it.
@@ -441,7 +468,7 @@ const BACKGROUND: [u8; 4] = [41, 41, 43, 255];
 impl DepthCheck {
     fn new(picture: image::RgbaImage, size: [u32; 2], side: usize, columns: usize, cells: usize) -> DepthCheck {
         let truth = BACKGROUND.repeat(size[0] as usize * size[1] as usize);
-        DepthCheck { picture, size, side, columns, cells: vec![(0, 0); cells], truth }
+        DepthCheck { picture, size, side, columns, cells: vec![Judged::default(); cells], truth }
     }
 
     /// Judges cell `at`, the box figure in slot `at` of `scene`, drawn through `matrix` (the sheet's view).
@@ -456,6 +483,8 @@ impl DepthCheck {
             let position = figure.position[it.index as usize] as usize;
             let Some(depth) = scene.objects.get(at).and_then(|object| object.boxes.get(position)).map(|placed| placed.depth) else { continue };
             let ink = figure.ink();
+            // The faces of layer 0 of this part so far, by cube and face: what a second layer's face lies on.
+            let mut bases: Vec<(usize, u8, u32)> = Vec::new();
             boxes::part_faces(&picture, part, |cube| ink.map_or(boxes::ALL_FACES, |ink| ink.faces(figure, position, cube)), |cube, quad| {
                 let shape = &part.cubes[cube];
                 let Some(rect) = shape.faces[quad.face as usize] else { return };
@@ -463,6 +492,14 @@ impl DepthCheck {
                 let [ul, ur, _, ll] = quad.face.corners().map(usize::from);
                 let [o, u, v] = [ul, ur, ll].map(|c| to_pixel(picture.place(corners[c])));
                 let order = faces.len() as u32;
+                let under = shape.under.map_or(cube, usize::from);
+                let base = match bases.iter().find(|&&(c, f, _)| c == under && f == quad.face as u8) {
+                    Some(&(_, _, base)) if shape.layer == 1 => base,
+                    _ => {
+                        bases.push((cube, quad.face as u8, order));
+                        order
+                    }
+                };
                 faces.push(CheckedFace {
                     o,
                     u: [u[0] - o[0], u[1] - o[1]],
@@ -471,8 +508,26 @@ impl DepthCheck {
                     rect,
                     layer: shape.layer,
                     order,
+                    base,
                 });
             });
+        }
+        // Every face of layer 0 on its own, in the order of the guess (the depth of its centre, farther first), then ordered.
+        let mut guess: Vec<(f64, u32)> = faces.iter().filter(|face| face.base == face.order).map(|face| (face.z[0] + (face.z[1] + face.z[2]) / 2.0, face.order)).collect();
+        guess.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let solids: Vec<boxes::Solid> = guess
+            .iter()
+            .map(|&(depth, order)| {
+                let face = &faces[order as usize];
+                let centre = [face.o[0] + (face.u[0] + face.v[0]) / 2.0, face.o[1] + (face.u[1] + face.v[1]) / 2.0, depth];
+                boxes::Solid::flat(centre, [face.u[0] / 2.0, face.u[1] / 2.0, face.z[1] / 2.0], [face.v[0] / 2.0, face.v[1] / 2.0, face.z[2] / 2.0])
+            })
+            .collect();
+        let mut free = Vec::new();
+        boxes::order_solids(&solids, &mut free);
+        let mut rank = vec![u32::MAX; faces.len()];
+        for (place, &at) in free.iter().enumerate() {
+            rank[guess[at as usize].1 as usize] = place as u32;
         }
         // Every face's samples: (pixel, depth, layer, order, colour), the transparent ones left out.
         let (column, row) = (at % self.columns, at / self.columns);
@@ -522,7 +577,7 @@ impl DepthCheck {
             }
             out.map(|v| v.round().clamp(0.0, 255.0) as u8)
         };
-        let (mut covered, mut wrong) = (0, 0);
+        let mut judged = Judged::default();
         let mut start = 0;
         let mut sorted: Vec<(f64, u8, u32, [u8; 4])> = Vec::new();
         while start < samples.len() {
@@ -531,15 +586,28 @@ impl DepthCheck {
             let painted = over(&mut samples[start..end].iter().map(|s| s.4));
             sorted.clear();
             sorted.extend(samples[start..end].iter().map(|s| (s.1, s.2, s.3, s.4)));
+            // Every face on its own: by the rank of the face it lies on, a second layer after it.
+            sorted.sort_by_key(|s| (rank[faces[s.2 as usize].base as usize], s.1, s.2));
+            let pieces = over(&mut sorted.iter().map(|s| s.3));
             // Farther first; a second layer over the face under it (they lie at the same depth), then the engine's order.
             sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
             let tested = over(&mut sorted.iter().map(|s| s.3));
-            covered += 1;
-            wrong += usize::from(painted != tested);
+            judged.covered += 1;
+            judged.wrong += usize::from(painted != tested);
+            judged.free += usize::from(pieces != tested);
             self.truth[pixel * 4..pixel * 4 + 3].copy_from_slice(&tested);
             start = end;
         }
-        self.cells[at] = (covered, wrong);
+        // How the engine found the order of the parts: the parts in the order of the guess, as the geometry gives them.
+        if let (Some(object), Some(fig)) = (scene.objects.get(at), scene.items.iter().find(|it| it.slot as usize == at).and_then(|it| scene.figures.get(it.figure as usize)))
+            && let Some(figure) = fig.box_figure.as_deref()
+        {
+            let mut parts: Vec<(f64, u32)> = figure.order.iter().enumerate().filter(|(position, _)| object.boxes.get(*position).is_some()).map(|(position, &index)| (object.boxes[position].centre_depth, index)).collect();
+            parts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let mut order = Vec::new();
+            judged.found = boxes::order_parts(parts.iter().filter_map(|&(_, index)| Some((fig.segments[index as usize].box_part.as_deref()?, &object.boxes[figure.position[index as usize] as usize]))), &mut order);
+        }
+        self.cells[at] = judged;
     }
 }
 
