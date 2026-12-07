@@ -78,6 +78,7 @@ export default Object.freeze({
   "commands.insertCopiedKey": "Insert copied key",
   "commands.removeFrames": "Remove frames",
   "commands.clearKeys": "Remove keyframes",
+  "commands.changeEasing": "Change keyframe easing",
   "commands.toggleLoop": "Loop playback",
   "commands.toggleOnion": "Onion skin",
   "commands.toggleRangeEdit": "Edit together",

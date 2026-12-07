@@ -17,6 +17,17 @@
     align-self: flex-start; flex: none; margin: 6px var(--space-2); max-inline-size: calc(100% - 2 * var(--space-2));
     overflow-x: auto; scrollbar-width: none;
   }
+  /* A Blender-style editor-type selector: a corner "+" at a panel region's top-right.
+   * It is a direct child of the island (never inside the scrolling tab row) and sits
+   * just above the tab track's right end. */
+  .shell-editor-select {
+    position: absolute; inset-block-start: 3px; inset-inline-end: 6px; z-index: 2;
+    inline-size: 22px; block-size: 22px; padding: 0; border: 0; border-radius: var(--radius-md);
+    background: transparent; color: var(--text-2); display: inline-flex; align-items: center; justify-content: center;
+  }
+  .shell-editor-select:hover, .shell-editor-select:focus-visible { background: var(--hover); color: var(--text-1); outline: none; }
+  .shell-editor-select .shell-editor-select-plus { font-size: 15px; line-height: 1; font-weight: 600; }
+  .shell-island:where([data-floating]) .shell-editor-select { inset-block-start: 4px; }
   :where(:root[data-chrome="compact"]) .shell-island > .shell-tabs { margin-block: var(--space-1); }
   .shell-island > .shell-panel {
     flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; display: flex; flex-direction: column;

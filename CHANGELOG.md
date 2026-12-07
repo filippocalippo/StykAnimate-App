@@ -8,6 +8,8 @@ What's new in each version of StykAnimate.
 
 ### Added
 
+- A corner **+** on each panel region opens a menu of every panel, so you can change what a region shows; dragging it moves the region's panel.
+- Press **T** with a keyframe selected in the timeline to open the interpolation/easing menu.
 - A redesigned VFX panel: each effect opens as a card with its most useful controls first and the rest under More settings.
 - New value fields in the VFX panel: drag to scrub, click to type a value, and hold Shift or Alt for fine steps.
 - Angle dials, visual style pickers and a Shuffle button for effects that have a random pattern.

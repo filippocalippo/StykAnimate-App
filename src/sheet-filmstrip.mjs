@@ -539,7 +539,7 @@ export class SheetFilmstrip {
   }
   keydown(event) {
     if (event.target.matches('input,select,textarea')) { event.stopPropagation(); return; }
-    if (this.ownsHotkeys && this.hotkeys.keydown(event, ['simple'])) event.stopPropagation();
+    if (this.ownsHotkeys && this.hotkeys.keydown(event, ['simple', 'timeline'])) event.stopPropagation();
   }
   _menu(event) {
     const locked = this.locked, canPaste = !locked && (this.sharedClipboard || this.editor._sheetClipboard);

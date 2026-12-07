@@ -54,6 +54,10 @@ group('Animation', [
 group('Timeline', [
   ['remove-frames', 'Remove frames', ['Shift+F5']],
   ['clear-keys', 'Remove keyframes', ['Shift+F6']],
+  // Blender's T over a selected keyframe: the interpolation/easing menu. This scope is
+  // more specific than the Tools scope's `add-text` (also T), so it wins while the
+  // timeline is focused and Text stays the shortcut for a canvas figure.
+  ['change-easing', 'Change keyframe easing', ['KeyT']],
   ['timeline-layer-up', 'Select layer above', ['ArrowUp'], {repeat: true, extraShift: true}],
   ['timeline-layer-down', 'Select layer below', ['ArrowDown'], {repeat: true, extraShift: true}],
 ], 'timeline');

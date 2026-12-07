@@ -381,7 +381,7 @@
   },
   "app.editorReadyFileServiceUnavailable": {
     "locations": [
-      "src/app.mjs:6160"
+      "src/app.mjs:6161"
     ],
     "context": "status({messageKey: \"app.editorReadyFileServiceUnavailable\", messageParams: {}}, true);"
   },
@@ -483,8 +483,8 @@
     "locations": [
       "src/app.mjs:3976",
       "src/app.mjs:4793",
-      "src/app.mjs:6040",
-      "src/app.mjs:6055"
+      "src/app.mjs:6041",
+      "src/app.mjs:6056"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo2\"), \"app.finishTheFigureOrReturnToAnimateTo2\", {});"
   },
@@ -687,7 +687,7 @@
   },
   "app.loadingThePivotConverterFirstUseOnly": {
     "locations": [
-      "src/app.mjs:6151"
+      "src/app.mjs:6152"
     ],
     "context": "if (state === \"loading\") status(stage === \"runtime\" ? {messageKey: \"app.loadingThePivotConverterFirstUseOnly\", messageParams: {}} : {messageKey: \"app.startingTh"
   },
@@ -899,7 +899,7 @@
   },
   "app.preparingCanvasAndEffects": {
     "locations": [
-      "src/app.mjs:6117"
+      "src/app.mjs:6118"
     ],
     "context": "status({messageKey: \"app.preparingCanvasAndEffects\", messageParams: {}}, false, true);"
   },
@@ -933,13 +933,13 @@
       "src/app.mjs:1860",
       "src/app.mjs:3284",
       "src/app.mjs:3531",
-      "src/app.mjs:6131"
+      "src/app.mjs:6132"
     ],
     "context": "status({messageKey: \"app.ready\", messageParams: {}});"
   },
   "app.reconnectCanvas": {
     "locations": [
-      "src/app.mjs:6254"
+      "src/app.mjs:6255"
     ],
     "context": "localizedMarkup($(\"renderer-error\"), `<p data-i18n=\"app.theGraphicsDeviceWasResetReconnectingYourCanvas\">${messageHTML(\"app.theGraphicsDeviceWasResetReconnectin"
   },
@@ -1199,7 +1199,7 @@
   },
   "app.startingThePivotConverter": {
     "locations": [
-      "src/app.mjs:6151"
+      "src/app.mjs:6152"
     ],
     "context": "if (state === \"loading\") status(stage === \"runtime\" ? {messageKey: \"app.loadingThePivotConverterFirstUseOnly\", messageParams: {}} : {messageKey: \"app.startingTh"
   },
@@ -1259,13 +1259,13 @@
   },
   "app.theCanvasCouldNotReconnectYourAnimationIs": {
     "locations": [
-      "src/app.mjs:6195"
+      "src/app.mjs:6196"
     ],
     "context": "localizedText($(\"renderer-error\").querySelector('p'), \"app.theCanvasCouldNotReconnectYourAnimationIs\", {});"
   },
   "app.theGraphicsDeviceWasResetReconnectingYourCanvas": {
     "locations": [
-      "src/app.mjs:6254"
+      "src/app.mjs:6255"
     ],
     "context": "localizedMarkup($(\"renderer-error\"), `<p data-i18n=\"app.theGraphicsDeviceWasResetReconnectingYourCanvas\">${messageHTML(\"app.theGraphicsDeviceWasResetReconnectin"
   },
@@ -5871,7 +5871,7 @@
   },
   "commands.cameraCenter": {
     "locations": [
-      "src/hotkey-labels.mjs:220",
+      "src/hotkey-labels.mjs:223",
       "src/ui/command-catalog.mjs:276"
     ],
     "context": "\"key\": \"commands.cameraCenter\""
@@ -5890,7 +5890,7 @@
   },
   "commands.cameraCopy": {
     "locations": [
-      "src/hotkey-labels.mjs:226",
+      "src/hotkey-labels.mjs:229",
       "src/ui/command-catalog.mjs:273"
     ],
     "context": "\"key\": \"commands.cameraCopy\""
@@ -5927,14 +5927,14 @@
   },
   "commands.cameraPaste": {
     "locations": [
-      "src/hotkey-labels.mjs:229",
+      "src/hotkey-labels.mjs:232",
       "src/ui/command-catalog.mjs:274"
     ],
     "context": "\"key\": \"commands.cameraPaste\""
   },
   "commands.cameraReset": {
     "locations": [
-      "src/hotkey-labels.mjs:217",
+      "src/hotkey-labels.mjs:220",
       "src/ui/command-catalog.mjs:275"
     ],
     "context": "\"key\": \"commands.cameraReset\""
@@ -5969,6 +5969,12 @@
       "src/ui/command-catalog.mjs:236"
     ],
     "context": "['chain-finish', english[\"commands.chainFinish\"], 'check', {...internal, labelKey: \"commands.chainFinish\"}],"
+  },
+  "commands.changeEasing": {
+    "locations": [
+      "src/hotkey-labels.mjs:178"
+    ],
+    "context": "\"key\": \"commands.changeEasing\""
   },
   "commands.checkUpdates": {
     "locations": [
@@ -6033,7 +6039,7 @@
   },
   "commands.deleteSegment": {
     "locations": [
-      "src/hotkey-labels.mjs:295",
+      "src/hotkey-labels.mjs:298",
       "src/ui/command-catalog.mjs:243"
     ],
     "context": "\"key\": \"commands.deleteSegment\""
@@ -6071,42 +6077,42 @@
   },
   "commands.drawingApply": {
     "locations": [
-      "src/hotkey-labels.mjs:388",
+      "src/hotkey-labels.mjs:391",
       "src/ui/command-catalog.mjs:309"
     ],
     "context": "\"key\": \"commands.drawingApply\""
   },
   "commands.drawingBrush": {
     "locations": [
-      "src/hotkey-labels.mjs:301",
+      "src/hotkey-labels.mjs:304",
       "src/ui/command-catalog.mjs:299"
     ],
     "context": "\"key\": \"commands.drawingBrush\""
   },
   "commands.drawingDeselect": {
     "locations": [
-      "src/hotkey-labels.mjs:394",
+      "src/hotkey-labels.mjs:397",
       "src/ui/command-catalog.mjs:311"
     ],
     "context": "\"key\": \"commands.drawingDeselect\""
   },
   "commands.drawingEraser": {
     "locations": [
-      "src/hotkey-labels.mjs:304",
+      "src/hotkey-labels.mjs:307",
       "src/ui/command-catalog.mjs:300"
     ],
     "context": "\"key\": \"commands.drawingEraser\""
   },
   "commands.drawingFill": {
     "locations": [
-      "src/hotkey-labels.mjs:307",
+      "src/hotkey-labels.mjs:310",
       "src/ui/command-catalog.mjs:301"
     ],
     "context": "\"key\": \"commands.drawingFill\""
   },
   "commands.drawingFillSelection": {
     "locations": [
-      "src/hotkey-labels.mjs:400",
+      "src/hotkey-labels.mjs:403",
       "src/ui/command-catalog.mjs:313"
     ],
     "context": "\"key\": \"commands.drawingFillSelection\""
@@ -6119,28 +6125,28 @@
   },
   "commands.drawingHarder": {
     "locations": [
-      "src/hotkey-labels.mjs:325",
+      "src/hotkey-labels.mjs:328",
       "src/ui/command-catalog.mjs:307"
     ],
     "context": "\"key\": \"commands.drawingHarder\""
   },
   "commands.drawingInvertSelection": {
     "locations": [
-      "src/hotkey-labels.mjs:397",
+      "src/hotkey-labels.mjs:400",
       "src/ui/command-catalog.mjs:312"
     ],
     "context": "\"key\": \"commands.drawingInvertSelection\""
   },
   "commands.drawingLarger": {
     "locations": [
-      "src/hotkey-labels.mjs:319",
+      "src/hotkey-labels.mjs:322",
       "src/ui/command-catalog.mjs:305"
     ],
     "context": "\"key\": \"commands.drawingLarger\""
   },
   "commands.drawingLasso": {
     "locations": [
-      "src/hotkey-labels.mjs:310",
+      "src/hotkey-labels.mjs:313",
       "src/ui/command-catalog.mjs:302"
     ],
     "context": "\"key\": \"commands.drawingLasso\""
@@ -6153,28 +6159,28 @@
   },
   "commands.drawingSelectAll": {
     "locations": [
-      "src/hotkey-labels.mjs:391",
+      "src/hotkey-labels.mjs:394",
       "src/ui/command-catalog.mjs:310"
     ],
     "context": "\"key\": \"commands.drawingSelectAll\""
   },
   "commands.drawingShape": {
     "locations": [
-      "src/hotkey-labels.mjs:313",
+      "src/hotkey-labels.mjs:316",
       "src/ui/command-catalog.mjs:303"
     ],
     "context": "\"key\": \"commands.drawingShape\""
   },
   "commands.drawingSmaller": {
     "locations": [
-      "src/hotkey-labels.mjs:316",
+      "src/hotkey-labels.mjs:319",
       "src/ui/command-catalog.mjs:304"
     ],
     "context": "\"key\": \"commands.drawingSmaller\""
   },
   "commands.drawingSofter": {
     "locations": [
-      "src/hotkey-labels.mjs:322",
+      "src/hotkey-labels.mjs:325",
       "src/ui/command-catalog.mjs:306"
     ],
     "context": "\"key\": \"commands.drawingSofter\""
@@ -6325,7 +6331,7 @@
   },
   "commands.finishPolygon": {
     "locations": [
-      "src/hotkey-labels.mjs:298",
+      "src/hotkey-labels.mjs:301",
       "src/ui/command-catalog.mjs:234"
     ],
     "context": "\"key\": \"commands.finishPolygon\""
@@ -6339,14 +6345,14 @@
   },
   "commands.focusNextRegion": {
     "locations": [
-      "src/hotkey-labels.mjs:439",
+      "src/hotkey-labels.mjs:442",
       "src/ui/command-catalog.mjs:151"
     ],
     "context": "\"key\": \"commands.focusNextRegion\""
   },
   "commands.focusPreviousRegion": {
     "locations": [
-      "src/hotkey-labels.mjs:442",
+      "src/hotkey-labels.mjs:445",
       "src/ui/command-catalog.mjs:152"
     ],
     "context": "\"key\": \"commands.focusPreviousRegion\""
@@ -6434,14 +6440,14 @@
   },
   "commands.layoutFocus": {
     "locations": [
-      "src/hotkey-labels.mjs:430",
+      "src/hotkey-labels.mjs:433",
       "src/ui/command-catalog.mjs:147"
     ],
     "context": "\"key\": \"commands.layoutFocus\""
   },
   "commands.layoutMenu": {
     "locations": [
-      "src/hotkey-labels.mjs:436",
+      "src/hotkey-labels.mjs:439",
       "src/ui/command-catalog.mjs:150"
     ],
     "context": "\"key\": \"commands.layoutMenu\""
@@ -6460,7 +6466,7 @@
   },
   "commands.libraryRename": {
     "locations": [
-      "src/hotkey-labels.mjs:415",
+      "src/hotkey-labels.mjs:418",
       "src/ui/command-catalog.mjs:322"
     ],
     "context": "\"key\": \"commands.libraryRename\""
@@ -6497,7 +6503,7 @@
   },
   "commands.mirror": {
     "locations": [
-      "src/hotkey-labels.mjs:232",
+      "src/hotkey-labels.mjs:235",
       "src/ui/command-catalog.mjs:195"
     ],
     "context": "\"key\": \"commands.mirror\""
@@ -6528,7 +6534,7 @@
   },
   "commands.mirrorVertical": {
     "locations": [
-      "src/hotkey-labels.mjs:235",
+      "src/hotkey-labels.mjs:238",
       "src/ui/command-catalog.mjs:196"
     ],
     "context": "\"key\": \"commands.mirrorVertical\""
@@ -6607,14 +6613,14 @@
   },
   "commands.nextExposure": {
     "locations": [
-      "src/hotkey-labels.mjs:187",
+      "src/hotkey-labels.mjs:190",
       "src/ui/command-catalog.mjs:178"
     ],
     "context": "\"key\": \"commands.nextExposure\""
   },
   "commands.nextFigure": {
     "locations": [
-      "src/hotkey-labels.mjs:256",
+      "src/hotkey-labels.mjs:259",
       "src/ui/command-catalog.mjs:228"
     ],
     "context": "\"key\": \"commands.nextFigure\""
@@ -6757,14 +6763,14 @@
   },
   "commands.previousExposure": {
     "locations": [
-      "src/hotkey-labels.mjs:184",
+      "src/hotkey-labels.mjs:187",
       "src/ui/command-catalog.mjs:177"
     ],
     "context": "\"key\": \"commands.previousExposure\""
   },
   "commands.previousFigure": {
     "locations": [
-      "src/hotkey-labels.mjs:253",
+      "src/hotkey-labels.mjs:256",
       "src/ui/command-catalog.mjs:227"
     ],
     "context": "\"key\": \"commands.previousFigure\""
@@ -6983,14 +6989,14 @@
   },
   "commands.timelineLayerDown": {
     "locations": [
-      "src/hotkey-labels.mjs:181",
+      "src/hotkey-labels.mjs:184",
       "src/ui/command-catalog.mjs:176"
     ],
     "context": "\"key\": \"commands.timelineLayerDown\""
   },
   "commands.timelineLayerUp": {
     "locations": [
-      "src/hotkey-labels.mjs:178",
+      "src/hotkey-labels.mjs:181",
       "src/ui/command-catalog.mjs:175"
     ],
     "context": "\"key\": \"commands.timelineLayerUp\""
@@ -7151,7 +7157,7 @@
   },
   "commands.zoomIn": {
     "locations": [
-      "src/hotkey-labels.mjs:190",
+      "src/hotkey-labels.mjs:193",
       "src/ui/command-catalog.mjs:117"
     ],
     "context": "\"key\": \"commands.zoomIn\""
@@ -7164,21 +7170,21 @@
   },
   "commands.zoomOut": {
     "locations": [
-      "src/hotkey-labels.mjs:193",
+      "src/hotkey-labels.mjs:196",
       "src/ui/command-catalog.mjs:118"
     ],
     "context": "\"key\": \"commands.zoomOut\""
   },
   "commands.zoomReset": {
     "locations": [
-      "src/hotkey-labels.mjs:196",
+      "src/hotkey-labels.mjs:199",
       "src/ui/command-catalog.mjs:119"
     ],
     "context": "\"key\": \"commands.zoomReset\""
   },
   "commands.zoomSelection": {
     "locations": [
-      "src/hotkey-labels.mjs:199",
+      "src/hotkey-labels.mjs:202",
       "src/ui/command-catalog.mjs:120"
     ],
     "context": "\"key\": \"commands.zoomSelection\""
@@ -9507,6 +9513,15 @@
     ],
     "context": "const visible = known.status ? known : messageError(new Error(''), 'desktop.webHost.errors.resourceUnreadable');"
   },
+  "dockHost.choosePanelForRegion": {
+    "locations": [
+      "src/shell/dock-host.mjs:337",
+      "src/shell/dock-host.mjs:338",
+      "src/shell/dock-host.mjs:375",
+      "src/shell/dock-host.mjs:376"
+    ],
+    "context": "localizedAttribute(button, 'aria-label', 'dockHost.choosePanelForRegion');"
+  },
   "dockHost.dragToMovePanelRightClickForLayout": {
     "locations": [
       "src/shell/dock-host.mjs:304"
@@ -9515,25 +9530,25 @@
   },
   "dockHost.expandTimeline": {
     "locations": [
-      "src/shell/dock-host.mjs:609"
+      "src/shell/dock-host.mjs:688"
     ],
     "context": "localizedAttribute(expandButton, 'aria-label', tall ? 'dockHost.restoreTimelineHeight' : 'dockHost.expandTimeline', {});"
   },
   "dockHost.folded": {
     "locations": [
-      "src/shell/dock-host.mjs:464"
+      "src/shell/dock-host.mjs:542"
     ],
     "context": "localizedAttribute(strip, 'aria-label', 'dockHost.folded', {value: group.tabs.map(title).join(', ')});"
   },
   "dockHost.inspector": {
     "locations": [
-      "src/shell/dock-host.mjs:414"
+      "src/shell/dock-host.mjs:492"
     ],
     "context": "localizedAttribute(element, 'aria-label', 'dockHost.inspector', {});"
   },
   "dockHost.layoutFileUnreadable": {
     "locations": [
-      "src/shell/dock-host.mjs:1256",
+      "src/shell/dock-host.mjs:1335",
       "src/shell/layout-popover.mjs:245",
       "src/shell/layout-popover.mjs:247"
     ],
@@ -9541,14 +9556,14 @@
   },
   "dockHost.layoutFromNewerVersion": {
     "locations": [
-      "src/shell/dock-host.mjs:1256"
+      "src/shell/dock-host.mjs:1335"
     ],
     "context": "if (result?.error) throw messageError(new Error(''), result.error === 'newer' ? 'dockHost.layoutFromNewerVersion' : result.error === 'limit' ? 'dockHost.layoutL"
   },
   "dockHost.layoutLimitReached": {
     "locations": [
-      "src/shell/dock-host.mjs:1236",
-      "src/shell/dock-host.mjs:1256",
+      "src/shell/dock-host.mjs:1315",
+      "src/shell/dock-host.mjs:1335",
       "src/shell/layout-popover.mjs:220",
       "src/shell/layout-popover.mjs:283"
     ],
@@ -9556,57 +9571,57 @@
   },
   "dockHost.nameThePresetFirst": {
     "locations": [
-      "src/shell/dock-host.mjs:1236",
-      "src/shell/dock-host.mjs:1244"
+      "src/shell/dock-host.mjs:1315",
+      "src/shell/dock-host.mjs:1323"
     ],
     "context": "if (result?.error) throw messageError(new Error(''), result.error === 'limit' ? 'dockHost.layoutLimitReached' : 'dockHost.nameThePresetFirst', {count: MAX_SAVED"
   },
   "dockHost.resizeFigureStructure": {
     "locations": [
-      "src/shell/dock-host.mjs:659"
+      "src/shell/dock-host.mjs:738"
     ],
     "context": "const labelKey = resized.length === 1 && resized[0] === 'timeline' ? 'dockHost.resizeTimeline' : resized.includes('structure') ? 'dockHost.resizeFigureStructure"
   },
   "dockHost.resizePanels": {
     "locations": [
-      "src/shell/dock-host.mjs:660",
-      "src/shell/dock-host.mjs:662"
+      "src/shell/dock-host.mjs:739",
+      "src/shell/dock-host.mjs:741"
     ],
     "context": ": resized.includes('properties') ? 'dockHost.resizePropertiesPanel' : 'dockHost.resizePanels';"
   },
   "dockHost.resizePropertiesPanel": {
     "locations": [
-      "src/shell/dock-host.mjs:660"
+      "src/shell/dock-host.mjs:739"
     ],
     "context": ": resized.includes('properties') ? 'dockHost.resizePropertiesPanel' : 'dockHost.resizePanels';"
   },
   "dockHost.resizeTimeline": {
     "locations": [
-      "src/shell/dock-host.mjs:659"
+      "src/shell/dock-host.mjs:738"
     ],
     "context": "const labelKey = resized.length === 1 && resized[0] === 'timeline' ? 'dockHost.resizeTimeline' : resized.includes('structure') ? 'dockHost.resizeFigureStructure"
   },
   "dockHost.restoreTimelineHeight": {
     "locations": [
-      "src/shell/dock-host.mjs:609"
+      "src/shell/dock-host.mjs:688"
     ],
     "context": "localizedAttribute(expandButton, 'aria-label', tall ? 'dockHost.restoreTimelineHeight' : 'dockHost.expandTimeline', {});"
   },
   "dockHost.sizePixels": {
     "locations": [
-      "src/shell/dock-host.mjs:656"
+      "src/shell/dock-host.mjs:735"
     ],
     "context": "localizedAttribute(el, 'aria-valuetext', 'dockHost.sizePixels', {count: divider.now});"
   },
   "dockHost.stage": {
     "locations": [
-      "src/shell/dock-host.mjs:662"
+      "src/shell/dock-host.mjs:741"
     ],
     "context": "localizedAttribute(el, 'aria-label', labelKey, labelKey === 'dockHost.resizePanels' ? {panels: {format: 'list', value: names.length ? names : [{messageKey: 'doc"
   },
   "dockHost.thisPresetNoLongerExists": {
     "locations": [
-      "src/shell/dock-host.mjs:1244"
+      "src/shell/dock-host.mjs:1323"
     ],
     "context": "if (result?.error) throw messageError(new Error(''), result.error === 'name' ? 'dockHost.nameThePresetFirst' : 'dockHost.thisPresetNoLongerExists');"
   },
@@ -11802,14 +11817,14 @@
   },
   "errors.app.selectionChangedReopenTheColorPicker": {
     "locations": [
-      "src/app.mjs:6284",
-      "src/app.mjs:6291"
+      "src/app.mjs:6285",
+      "src/app.mjs:6292"
     ],
     "context": "if(editor.report!==report||editor.tick!==tick||[...editor.selectedUids].join(',')!==uids)throw messageError(new Error(''), \"errors.app.selectionChangedReopenThe"
   },
   "errors.app.selectionChangedReopenThePalette": {
     "locations": [
-      "src/app.mjs:6277"
+      "src/app.mjs:6278"
     ],
     "context": "if(editor.report!==report||editor.selectedUid!==uid||editor.figure!==figure||editor.tick!==tick)throw messageError(new Error(''), \"errors.app.selectionChangedRe"
   },
@@ -20625,100 +20640,100 @@
   },
   "hotkeyCaptions.brushOpacity": {
     "locations": [
-      "src/hotkey-labels.mjs:328",
-      "src/hotkey-labels.mjs:334",
-      "src/hotkey-labels.mjs:340",
-      "src/hotkey-labels.mjs:346",
-      "src/hotkey-labels.mjs:352",
-      "src/hotkey-labels.mjs:358",
-      "src/hotkey-labels.mjs:364",
-      "src/hotkey-labels.mjs:370",
-      "src/hotkey-labels.mjs:376",
-      "src/hotkey-labels.mjs:382"
+      "src/hotkey-labels.mjs:331",
+      "src/hotkey-labels.mjs:337",
+      "src/hotkey-labels.mjs:343",
+      "src/hotkey-labels.mjs:349",
+      "src/hotkey-labels.mjs:355",
+      "src/hotkey-labels.mjs:361",
+      "src/hotkey-labels.mjs:367",
+      "src/hotkey-labels.mjs:373",
+      "src/hotkey-labels.mjs:379",
+      "src/hotkey-labels.mjs:385"
     ],
     "context": "\"key\": \"hotkeyCaptions.brushOpacity\","
   },
   "hotkeyCaptions.category.animation": {
     "locations": [
-      "src/hotkey-labels.mjs:456"
+      "src/hotkey-labels.mjs:459"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.animation\""
   },
   "hotkeyCaptions.category.canvas": {
     "locations": [
-      "src/hotkey-labels.mjs:468"
+      "src/hotkey-labels.mjs:471"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.canvas\""
   },
   "hotkeyCaptions.category.drawing": {
     "locations": [
-      "src/hotkey-labels.mjs:480"
+      "src/hotkey-labels.mjs:483"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.drawing\""
   },
   "hotkeyCaptions.category.figureBuilder": {
     "locations": [
-      "src/hotkey-labels.mjs:474"
+      "src/hotkey-labels.mjs:477"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.figureBuilder\""
   },
   "hotkeyCaptions.category.filmstrip": {
     "locations": [
-      "src/hotkey-labels.mjs:462"
+      "src/hotkey-labels.mjs:465"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.filmstrip\""
   },
   "hotkeyCaptions.category.hoveredHandle": {
     "locations": [
-      "src/hotkey-labels.mjs:471"
+      "src/hotkey-labels.mjs:474"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.hoveredHandle\""
   },
   "hotkeyCaptions.category.library": {
     "locations": [
-      "src/hotkey-labels.mjs:483"
+      "src/hotkey-labels.mjs:486"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.library\""
   },
   "hotkeyCaptions.category.panelsLayout": {
     "locations": [
-      "src/hotkey-labels.mjs:486"
+      "src/hotkey-labels.mjs:489"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.panelsLayout\""
   },
   "hotkeyCaptions.category.polygon": {
     "locations": [
-      "src/hotkey-labels.mjs:477"
+      "src/hotkey-labels.mjs:480"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.polygon\""
   },
   "hotkeyCaptions.category.projectEditing": {
     "locations": [
-      "src/hotkey-labels.mjs:447"
+      "src/hotkey-labels.mjs:450"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.projectEditing\""
   },
   "hotkeyCaptions.category.projects": {
     "locations": [
-      "src/hotkey-labels.mjs:450"
+      "src/hotkey-labels.mjs:453"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.projects\""
   },
   "hotkeyCaptions.category.timeline": {
     "locations": [
-      "src/hotkey-labels.mjs:459"
+      "src/hotkey-labels.mjs:462"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.timeline\""
   },
   "hotkeyCaptions.category.tools": {
     "locations": [
-      "src/hotkey-labels.mjs:453"
+      "src/hotkey-labels.mjs:456"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.tools\""
   },
   "hotkeyCaptions.category.viewCamera": {
     "locations": [
-      "src/hotkey-labels.mjs:465"
+      "src/hotkey-labels.mjs:468"
     ],
     "context": "\"key\": \"hotkeyCaptions.category.viewCamera\""
   },
@@ -20736,25 +20751,25 @@
   },
   "hotkeyCaptions.command.builderCanvasColor": {
     "locations": [
-      "src/hotkey-labels.mjs:283"
+      "src/hotkey-labels.mjs:286"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.builderCanvasColor\""
   },
   "hotkeyCaptions.command.builderHighlight": {
     "locations": [
-      "src/hotkey-labels.mjs:289"
+      "src/hotkey-labels.mjs:292"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.builderHighlight\""
   },
   "hotkeyCaptions.command.builderStaticHandles": {
     "locations": [
-      "src/hotkey-labels.mjs:286"
+      "src/hotkey-labels.mjs:289"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.builderStaticHandles\""
   },
   "hotkeyCaptions.command.cameraAlignView": {
     "locations": [
-      "src/hotkey-labels.mjs:223"
+      "src/hotkey-labels.mjs:226"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.cameraAlignView\""
   },
@@ -20790,19 +20805,19 @@
   },
   "hotkeyCaptions.command.drawingFlipView": {
     "locations": [
-      "src/hotkey-labels.mjs:409"
+      "src/hotkey-labels.mjs:412"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.drawingFlipView\""
   },
   "hotkeyCaptions.command.drawingMirror": {
     "locations": [
-      "src/hotkey-labels.mjs:403"
+      "src/hotkey-labels.mjs:406"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.drawingMirror\""
   },
   "hotkeyCaptions.command.drawingSwapColors": {
     "locations": [
-      "src/hotkey-labels.mjs:406"
+      "src/hotkey-labels.mjs:409"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.drawingSwapColors\""
   },
@@ -20826,25 +20841,25 @@
   },
   "hotkeyCaptions.command.handleDown": {
     "locations": [
-      "src/hotkey-labels.mjs:250"
+      "src/hotkey-labels.mjs:253"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.handleDown\""
   },
   "hotkeyCaptions.command.handleLeft": {
     "locations": [
-      "src/hotkey-labels.mjs:241"
+      "src/hotkey-labels.mjs:244"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.handleLeft\""
   },
   "hotkeyCaptions.command.handleRight": {
     "locations": [
-      "src/hotkey-labels.mjs:244"
+      "src/hotkey-labels.mjs:247"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.handleRight\""
   },
   "hotkeyCaptions.command.handleUp": {
     "locations": [
-      "src/hotkey-labels.mjs:247"
+      "src/hotkey-labels.mjs:250"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.handleUp\""
   },
@@ -20874,49 +20889,49 @@
   },
   "hotkeyCaptions.command.layoutArrange": {
     "locations": [
-      "src/hotkey-labels.mjs:433"
+      "src/hotkey-labels.mjs:436"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.layoutArrange\""
   },
   "hotkeyCaptions.command.libraryOpen": {
     "locations": [
-      "src/hotkey-labels.mjs:412"
+      "src/hotkey-labels.mjs:415"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.libraryOpen\""
   },
   "hotkeyCaptions.command.locateNext": {
     "locations": [
-      "src/hotkey-labels.mjs:274"
+      "src/hotkey-labels.mjs:277"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.locateNext\""
   },
   "hotkeyCaptions.command.locatePrevious": {
     "locations": [
-      "src/hotkey-labels.mjs:271"
+      "src/hotkey-labels.mjs:274"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.locatePrevious\""
   },
   "hotkeyCaptions.command.moveDown": {
     "locations": [
-      "src/hotkey-labels.mjs:268"
+      "src/hotkey-labels.mjs:271"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.moveDown\""
   },
   "hotkeyCaptions.command.moveLeft": {
     "locations": [
-      "src/hotkey-labels.mjs:259"
+      "src/hotkey-labels.mjs:262"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.moveLeft\""
   },
   "hotkeyCaptions.command.moveRight": {
     "locations": [
-      "src/hotkey-labels.mjs:262"
+      "src/hotkey-labels.mjs:265"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.moveRight\""
   },
   "hotkeyCaptions.command.moveUp": {
     "locations": [
-      "src/hotkey-labels.mjs:265"
+      "src/hotkey-labels.mjs:268"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.moveUp\""
   },
@@ -20934,25 +20949,25 @@
   },
   "hotkeyCaptions.command.panelToggleLibrary": {
     "locations": [
-      "src/hotkey-labels.mjs:424"
+      "src/hotkey-labels.mjs:427"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.panelToggleLibrary\""
   },
   "hotkeyCaptions.command.panelToggleProperties": {
     "locations": [
-      "src/hotkey-labels.mjs:418"
+      "src/hotkey-labels.mjs:421"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.panelToggleProperties\""
   },
   "hotkeyCaptions.command.panelToggleTimeline": {
     "locations": [
-      "src/hotkey-labels.mjs:427"
+      "src/hotkey-labels.mjs:430"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.panelToggleTimeline\""
   },
   "hotkeyCaptions.command.panelToggleVfx": {
     "locations": [
-      "src/hotkey-labels.mjs:421"
+      "src/hotkey-labels.mjs:424"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.panelToggleVfx\""
   },
@@ -20988,7 +21003,7 @@
   },
   "hotkeyCaptions.command.segmentValues": {
     "locations": [
-      "src/hotkey-labels.mjs:238"
+      "src/hotkey-labels.mjs:241"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.segmentValues\""
   },
@@ -21000,7 +21015,7 @@
   },
   "hotkeyCaptions.command.splitSegment": {
     "locations": [
-      "src/hotkey-labels.mjs:277"
+      "src/hotkey-labels.mjs:280"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.splitSegment\""
   },
@@ -21012,25 +21027,25 @@
   },
   "hotkeyCaptions.command.toggleBuilderBranch": {
     "locations": [
-      "src/hotkey-labels.mjs:280"
+      "src/hotkey-labels.mjs:283"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.toggleBuilderBranch\""
   },
   "hotkeyCaptions.command.toggleCamera": {
     "locations": [
-      "src/hotkey-labels.mjs:214"
+      "src/hotkey-labels.mjs:217"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.toggleCamera\""
   },
   "hotkeyCaptions.command.toggleGrid": {
     "locations": [
-      "src/hotkey-labels.mjs:208"
+      "src/hotkey-labels.mjs:211"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.toggleGrid\""
   },
   "hotkeyCaptions.command.toggleHandles": {
     "locations": [
-      "src/hotkey-labels.mjs:202"
+      "src/hotkey-labels.mjs:205"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.toggleHandles\""
   },
@@ -21048,7 +21063,7 @@
   },
   "hotkeyCaptions.command.toggleMotionPaths": {
     "locations": [
-      "src/hotkey-labels.mjs:205"
+      "src/hotkey-labels.mjs:208"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.toggleMotionPaths\""
   },
@@ -21066,7 +21081,7 @@
   },
   "hotkeyCaptions.command.toggleUnselectedHandles": {
     "locations": [
-      "src/hotkey-labels.mjs:211"
+      "src/hotkey-labels.mjs:214"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.toggleUnselectedHandles\""
   },
@@ -21102,61 +21117,61 @@
   },
   "hotkeyCaptions.command.unsplitSegment": {
     "locations": [
-      "src/hotkey-labels.mjs:292"
+      "src/hotkey-labels.mjs:295"
     ],
     "context": "\"key\": \"hotkeyCaptions.command.unsplitSegment\""
   },
   "hotkeyCaptions.scope.builder": {
     "locations": [
-      "src/hotkey-labels.mjs:500"
+      "src/hotkey-labels.mjs:503"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.builder\""
   },
   "hotkeyCaptions.scope.canvas": {
     "locations": [
-      "src/hotkey-labels.mjs:494"
+      "src/hotkey-labels.mjs:497"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.canvas\""
   },
   "hotkeyCaptions.scope.drawing": {
     "locations": [
-      "src/hotkey-labels.mjs:515"
+      "src/hotkey-labels.mjs:518"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.drawing\""
   },
   "hotkeyCaptions.scope.global": {
     "locations": [
-      "src/hotkey-labels.mjs:491"
+      "src/hotkey-labels.mjs:494"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.global\""
   },
   "hotkeyCaptions.scope.hover": {
     "locations": [
-      "src/hotkey-labels.mjs:497"
+      "src/hotkey-labels.mjs:500"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.hover\""
   },
   "hotkeyCaptions.scope.library": {
     "locations": [
-      "src/hotkey-labels.mjs:512"
+      "src/hotkey-labels.mjs:515"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.library\""
   },
   "hotkeyCaptions.scope.polygon": {
     "locations": [
-      "src/hotkey-labels.mjs:509"
+      "src/hotkey-labels.mjs:512"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.polygon\""
   },
   "hotkeyCaptions.scope.simple": {
     "locations": [
-      "src/hotkey-labels.mjs:506"
+      "src/hotkey-labels.mjs:509"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.simple\""
   },
   "hotkeyCaptions.scope.timeline": {
     "locations": [
-      "src/hotkey-labels.mjs:503"
+      "src/hotkey-labels.mjs:506"
     ],
     "context": "\"key\": \"hotkeyCaptions.scope.timeline\""
   },
@@ -25540,7 +25555,7 @@
   "rendererStatus.deviceLost": {
     "locations": [
       "src/app.mjs:1716",
-      "src/app.mjs:6233"
+      "src/app.mjs:6234"
     ],
     "context": "if (state.renderer.stats?.backend === \"WebGPU device lost\") localizedText($(\"renderer-label\"), \"rendererStatus.deviceLost\");"
   },

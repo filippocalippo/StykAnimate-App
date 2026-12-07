@@ -25,7 +25,7 @@ import {STAGE, findPanel, movePanel, moveGroup} from './dock-model.mjs';
 
 const SLOP = 4;
 const EDGE = 16;
-const PANEL_HANDLE = '.shell-tabs [role="tab"][data-panel], .shell-strip-button[data-panel]';
+const PANEL_HANDLE = '.shell-tabs [role="tab"][data-panel], .shell-strip-button[data-panel], .shell-editor-select[data-panel]';
 const CONTROLS = 'button, input, select, textarea, a[href], [role="slider"], [role="tab"], [contenteditable], .shell-panel, .shell-float-grip';
 
 /**
@@ -37,7 +37,7 @@ export function groupHeaderAt(event) {
   const target = event.target;
   const island = target?.closest?.('.shell-island[data-group], .shell-strip[data-group], .shell-placed[data-group]');
   if (!island || island.closest('.shell-sheet')) return null;
-  if (target.closest(CONTROLS) && !target.matches('.shell-tabs')) return null;
+  if (target.closest(CONTROLS) && !target.matches('.shell-tabs') && !target.closest('.shell-editor-select')) return null;
   if (island.matches('.shell-strip')) return {element: island, group: island.dataset.group};
   if (island.matches('.shell-placed')) return target.closest('.timeline-toolbar') ? {element: target.closest('.timeline-toolbar'), group: island.dataset.group} : null;
   const top = island.getBoundingClientRect().top;

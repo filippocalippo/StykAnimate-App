@@ -5015,7 +5015,7 @@ function hotkeyScopes(event) {
     scopes.push('canvas');
   }
   if (isBuilderContext(state.tool) || builderMode?.active) scopes.push('builder');
-  if (event.target.closest?.('.layer-timeline')) scopes.push('timeline');
+  if (event.target.closest?.('.layer-timeline,.sheet-filmstrip')) scopes.push('timeline');
   if (state.settings.timelineMode === 'simple') scopes.push('simple');
   return scopes;
 }
@@ -5896,6 +5896,7 @@ async function init() {
     // The band's first measurement waits for the editor to be ready where it can (topbar.mjs).
     ready: editorReady,
     touch: touchMode,
+    openMenu: (items, at, options) => showCommandMenu(items, at, options),
   });
   // A fitted view follows the stage's clearance as it follows its size: a solve can change the clearance without
   // resizing #viewport (the tool rail going from two columns to one), which no resize reports.

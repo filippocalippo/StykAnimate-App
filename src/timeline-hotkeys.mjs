@@ -15,6 +15,9 @@ export function runTimelineHotkey(timeline, id, event = {}) {
   if (id === 'delete') { filmstrip ? timeline.action('delete') : timeline.clearKeys(); return true; }
   if (id === 'add-frame') { filmstrip ? timeline.action('add') : timeline.addFrame(); return true; }
   if (id === 'extend-keyframe') { timeline.extendKeyframe(); return true; }
+  // Blender's T over a selected keyframe opens the interpolation/easing menu. The
+  // timeline's showEasingPopover no-ops when nothing is selected or a layer is locked.
+  if (id === 'change-easing') { timeline.showEasingPopover?.(); return true; }
   if (id === 'previous-keyframe' || id === 'next-keyframe') {
     const direction = id === 'previous-keyframe' ? -1 : 1;
     if (filmstrip) timeline.selectFrame(timeline.selectedIndex + direction, {evaluate});

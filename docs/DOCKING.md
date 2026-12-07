@@ -100,8 +100,12 @@ today's to the pixel.
   playback.
 - **Menus**: a tab's or strip icon's menu (right-click, Shift+F10, Menu key):
   Dock left, Dock right, Dock below, Float or Dock back, Collapse or Expand,
-  Close. View › Panels and the Layout popover list every panel of the
-  workspace; a closed one comes back where it was.
+  Close. A corner **+** on a docked panel region (top-right of its tab row) opens
+  a Blender-style editor-type menu listing every panel of the workspace; choosing
+  one docks it into that region (activated) while the panel it replaced stays a
+  tab. Dragging the + drags the region's active panel (split/dock it). View ›
+  Panels and the Layout popover list every panel of the workspace; a closed one
+  comes back where it was.
 - **Keyboard**: F6 and Ctrl+F6 visit the band, the tool bar, then the groups and
   the stage in the tree's reading order, then the floats; the DOM keeps the
   same order, so Tab agrees. Ctrl+Alt+M steps through every place the panel can
