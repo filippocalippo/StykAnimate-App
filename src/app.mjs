@@ -108,6 +108,7 @@ import { installInspectorBindings } from "./inspector-bindings.mjs";
 import {syncCameraControls, drawCameraMonitor} from './camera-monitor.mjs';
 import { AssetLibrary } from "./asset-library.mjs";
 import { UserLibrary } from './user-library.mjs';
+import {mountDopeSheet} from './dope-sheet.mjs';
 import { LocalLibrary, createBrowserLibraryApi } from './web-library.mjs';
 import { CommunityLibrary, DownloadLedger, localStorageLedgerStorage } from './community-library.mjs';
 import { installLibraryDrag, installLibraryDrop } from './library-drag.mjs';
@@ -368,6 +369,7 @@ const toasts = createToasts({
     : null,
 });
 let drawingController, timelineUI, timelineHost,
+  dopeSheetInstance,
   studioShell,
   builderMode,
   propertyControls, cameraMotionControls,
@@ -5038,9 +5040,13 @@ function cancelKeyboardCommand() {
 /** The commands that step the playhead, which a held key repeats. */
 const FRAME_STEPS = new Set(['previous-frame', 'next-frame', 'previous-keyframe', 'next-keyframe', 'previous-exposure', 'next-exposure']);
 function runKeyboardCommand(id, event, modifiers = {shift: event.shiftKey}) {
-  // Blender's T: the interpolation/easing menu for the selected timeline keyframe,
-  // from anywhere (canvas or timeline). showEasingPopover no-ops without a selection.
-  if (id === 'change-easing') { finishCurrentEdit(); timelineUI?.showEasingPopover?.(); return; }
+  // Blender's T: the interpolation/easing menu for the selected keyframe, from
+  // anywhere. showEasingPopover no-ops without a selection.
+  if (id === 'change-easing') {
+    finishCurrentEdit();
+    if (event.target?.closest?.('#dope-panel')) { dopeSheetInstance?.showEasing(); return; }
+    timelineUI?.showEasingPopover?.(); return;
+  }
   if(id!=='cancel'&&id!=='play-pan'&&(drawingController?.gesture?.kind==='stroke'||drawingController?.loading||drawingController?.selection?.committing||drawingController?.operation))
     return drawingController.afterGesture(()=>runKeyboardCommand(id,event,modifiers));
   if(drawingController?.active){
@@ -6055,6 +6061,10 @@ async function init() {
     community: new CommunityLibrary({downloads: new DownloadLedger(localStorageLedgerStorage())})}), exporter:documentExporter, importer, pause, finishEdit:finishCurrentEdit, setTool, vfxInspector, hotkeys,
     activate: id => shell.showPanel(id, {focus: false}), playheadHeld: () => state.scrubbing});
   shell.define({id: 'library', root: () => $('user-library'), onVisibility: visible => window.styk.library.panelVisible(visible)});
+  // The Dope Sheet panel (Blender-style keyframe overview): a focused panel over
+  // the layer sheet's rows and keys, with the same T-easing shortcut.
+  dopeSheetInstance = mountDopeSheet($('dope-panel'), {editor, onError: fail});
+  shell.define({id: 'dope', root: () => $('dope-panel'), onVisibility: visible => { if (visible) dopeSheetInstance.update(); }});
   const libraryInsert = (asset, point) =>
     builderMode?.active ? toast(interfaceText("app.finishTheFigureOrReturnToAnimateTo2"), "app.finishTheFigureOrReturnToAnimateTo2", {}) : window.styk.library.insert(asset, point);
   installLibraryDrop(viewport, {position: worldPoint, insert: libraryInsert, onError: fail});

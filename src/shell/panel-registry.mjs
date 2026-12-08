@@ -89,6 +89,11 @@ export const PANEL_CATALOG = Object.freeze([
     docks: ['right', 'left'], floatable: true, min: 256, pref: 320, max: 420},
   {id: 'library', title: 'Library', titleKey: 'shell.panel.library', icon: 'library',
     docks: ['right', 'left'], floatable: true, min: 256, pref: 320, max: 460},
+  // The Dope Sheet: a Blender-style keyframe overview. It joins a workspace
+  // folded (defaultDock hidden) so it never reshapes a stored layout; a user
+  // docks it open through View › Panels / the Layout popover / the corner +.
+  {id: 'dope', title: 'Dope Sheet', titleKey: 'shell.panel.dope', icon: 'timeline',
+    docks: ['right', 'left'], floatable: true, min: 256, pref: 320, max: 460, defaultDock: 'hidden'},
   // Structure docks at 232 and narrows to 200 before its side folds to a strip
   // (wherever docking it would leave #viewport under its 360px floor).
   {id: 'structure', title: 'Structure', titleKey: 'shell.panel.structure', icon: 'structure',

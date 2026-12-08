@@ -4,6 +4,10 @@ Implementation: [layer-timeline.mjs](../src/layer-timeline.mjs). Reproduce the b
 with `node tests/timeline.browser.mjs` from the app directory. Current results are
 in [timeline-verification.json](../artifacts/timeline-verification.json).
 
+## Dope Sheet
+
+The **Dope Sheet** panel (`src/dope-sheet.mjs`) is a Blender-style keyframe overview: one row per layer with a diamond at each frame the layer holds a key. Expanding a layer reveals its authored property channels (Scale, Opacity, Color, Z‑index) as their own rows with their keys. Selecting a keyframe and pressing **T** opens the same interpolation/easing menu as the timeline, applied through the layer sheet the engine holds. It is a separate dockable panel (hidden by default; open it from View › Panels, the Layout popover, or a region's corner +).
+
 ## Layer exposure grid
 
 New projects start with Blue and one constant key at frame 1 on Camera, Scene
