@@ -25,7 +25,8 @@ group('Tools', [
   ['tool-select', 'Select tool', ['KeyV']], ['tool-pose', 'Pose tool', ['KeyP']],
   ['tool-line', 'Line tool', ['KeyL']], ['tool-circle', 'Circle tool', ['KeyC']],
   ['tool-hand', 'Pan tool', ['KeyH']], ['tool-rig', 'Edit shared rig'], ['tool-polygon', 'Polygon tool'],
-  ['add-text', 'Create text', ['KeyT']],
+  // Text keeps the Add menu; the bare T key is the easing menu when a keyframe is selected.
+  ['add-text', 'Create text', []],
   ['handle-edit-hold', 'Hold to edit handles', ['KeyR'], {hold: true}],
   ['isolate-hold', 'Hold to isolate joint', ['CapsLock'], {hold: true, extraShift: true}],
   ['depth-hold', 'Hold to pose 3D parts in depth', ['KeyD'], {hold: true, extraShift: true}],
@@ -54,13 +55,15 @@ group('Animation', [
 group('Timeline', [
   ['remove-frames', 'Remove frames', ['Shift+F5']],
   ['clear-keys', 'Remove keyframes', ['Shift+F6']],
-  // Blender's T over a selected keyframe: the interpolation/easing menu. This scope is
-  // more specific than the Tools scope's `add-text` (also T), so it wins while the
-  // timeline is focused and Text stays the shortcut for a canvas figure.
-  ['change-easing', 'Change keyframe easing', ['KeyT']],
   ['timeline-layer-up', 'Select layer above', ['ArrowUp'], {repeat: true, extraShift: true}],
   ['timeline-layer-down', 'Select layer below', ['ArrowDown'], {repeat: true, extraShift: true}],
 ], 'timeline');
+group('Timeline', [
+  // Blender's T over a keyframe: the interpolation/easing menu. Global so it works
+  // from the canvas/stage too when a timeline keyframe is selected; Text is created
+  // from the Add menu (add-text no longer binds the bare T).
+  ['change-easing', 'Change keyframe easing', ['KeyT']],
+]);
 group('Filmstrip', [
   ['previous-exposure', 'Previous exposure', [], {repeat: true, extraShift: true}],
   ['next-exposure', 'Next exposure', [], {repeat: true, extraShift: true}],

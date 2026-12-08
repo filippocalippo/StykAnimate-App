@@ -5038,6 +5038,9 @@ function cancelKeyboardCommand() {
 /** The commands that step the playhead, which a held key repeats. */
 const FRAME_STEPS = new Set(['previous-frame', 'next-frame', 'previous-keyframe', 'next-keyframe', 'previous-exposure', 'next-exposure']);
 function runKeyboardCommand(id, event, modifiers = {shift: event.shiftKey}) {
+  // Blender's T: the interpolation/easing menu for the selected timeline keyframe,
+  // from anywhere (canvas or timeline). showEasingPopover no-ops without a selection.
+  if (id === 'change-easing') { finishCurrentEdit(); timelineUI?.showEasingPopover?.(); return; }
   if(id!=='cancel'&&id!=='play-pan'&&(drawingController?.gesture?.kind==='stroke'||drawingController?.loading||drawingController?.selection?.committing||drawingController?.operation))
     return drawingController.afterGesture(()=>runKeyboardCommand(id,event,modifiers));
   if(drawingController?.active){
