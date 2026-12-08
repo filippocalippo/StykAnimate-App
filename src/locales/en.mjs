@@ -708,6 +708,7 @@ const messages = {
   "app.textAdded": "Text added",
   "app.properties": "Properties",
   "app.library": "Library",
+  "app.dope": "Dope Sheet",
   "app.structure": "Structure",
   "app.timeline": "Timeline",
   "app.allInThisProject": "All in this project…",

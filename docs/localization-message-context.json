@@ -290,6 +290,12 @@
     ],
     "context": "...(joint ? [row('disconnect-segment', 'cut', 'app.disconnectSegment', '', !canDisconnect), row('segment-values', 'sliders', 'app.exactValues', 'I')] : []),"
   },
+  "app.dope": {
+    "locations": [
+      "src/app.mjs:3903"
+    ],
+    "context": "row(\"library\", interfaceText(\"app.library\"), \"library\"), row(\"dope\", interfaceText(\"app.dope\"), \"timeline\"), row(\"structure\", interfaceText(\"app.structure\"), \"s"
+  },
   "app.downloadStartedTheProjectStaysEditedUntilA": {
     "locations": [
       "src/app.mjs:3672"
@@ -677,7 +683,7 @@
     "locations": [
       "src/app.mjs:3903"
     ],
-    "context": "row(\"library\", interfaceText(\"app.library\"), \"library\"), row(\"structure\", interfaceText(\"app.structure\"), \"structure\"), row(\"timeline\", interfaceText(\"app.timel"
+    "context": "row(\"library\", interfaceText(\"app.library\"), \"library\"), row(\"dope\", interfaceText(\"app.dope\"), \"timeline\"), row(\"structure\", interfaceText(\"app.structure\"), \"s"
   },
   "app.line": {
     "locations": [
@@ -1219,7 +1225,7 @@
     "locations": [
       "src/app.mjs:3903"
     ],
-    "context": "row(\"library\", interfaceText(\"app.library\"), \"library\"), row(\"structure\", interfaceText(\"app.structure\"), \"structure\"), row(\"timeline\", interfaceText(\"app.timel"
+    "context": "row(\"library\", interfaceText(\"app.library\"), \"library\"), row(\"dope\", interfaceText(\"app.dope\"), \"timeline\"), row(\"structure\", interfaceText(\"app.structure\"), \"s"
   },
   "app.stykanimate": {
     "locations": [
@@ -1273,7 +1279,7 @@
     "locations": [
       "src/app.mjs:3903"
     ],
-    "context": "row(\"library\", interfaceText(\"app.library\"), \"library\"), row(\"structure\", interfaceText(\"app.structure\"), \"structure\"), row(\"timeline\", interfaceText(\"app.timel"
+    "context": "row(\"library\", interfaceText(\"app.library\"), \"library\"), row(\"dope\", interfaceText(\"app.dope\"), \"timeline\"), row(\"structure\", interfaceText(\"app.structure\"), \"s"
   },
   "app.toAddACircle": {
     "locations": [

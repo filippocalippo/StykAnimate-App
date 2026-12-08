@@ -3900,7 +3900,7 @@ function panelsMenu() {
       run: () => (id === "timeline" ? shell.togglePanel(id) : shown ? shell.workspace.fold(id) : shell.showPanel(id)) };
   };
   return { label: interfaceText("app.panels"), labelKey: "app.panels", icon: "layout", submenu: [row("properties", interfaceText("app.properties"), "inspector"), row("vfx", "VFX", "fx"),
-    row("library", interfaceText("app.library"), "library"), row("structure", interfaceText("app.structure"), "structure"), row("timeline", interfaceText("app.timeline"), "timeline")] };
+    row("library", interfaceText("app.library"), "library"), row("dope", interfaceText("app.dope"), "timeline"), row("structure", interfaceText("app.structure"), "structure"), row("timeline", interfaceText("app.timeline"), "timeline")] };
 }
 installMenuBar(document.querySelector(".app-menubar"), {
   ...menuOptions,
