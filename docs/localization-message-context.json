@@ -19939,7 +19939,7 @@
       "src/export-sheet.mjs:504",
       "src/inspector-view.mjs:283",
       "src/layer-timeline.mjs:777",
-      "src/sheet-filmstrip.mjs:437"
+      "src/sheet-filmstrip.mjs:444"
     ],
     "context": "const frame = {messageKey:hover.tick===editor.tick?'exportSheet.currentFrame':'filmstrip.card',messageParams:{frame:hover.tick+1}};"
   },
@@ -19993,7 +19993,7 @@
   },
   "filmstrip.edited": {
     "locations": [
-      "src/sheet-filmstrip.mjs:466"
+      "src/sheet-filmstrip.mjs:473"
     ],
     "context": "if (dot) localizedAttribute(card._number, 'data-tooltip', \"filmstrip.edited\", {}); else delete card._number.dataset.tooltip;"
   },
@@ -20018,7 +20018,7 @@
   },
   "filmstrip.holdName": {
     "locations": [
-      "src/sheet-filmstrip.mjs:447"
+      "src/sheet-filmstrip.mjs:454"
     ],
     "context": "localizedAttribute(slider, 'aria-label', 'filmstrip.holdName', {frame: index + 1});"
   },
@@ -23025,7 +23025,7 @@
     "locations": [
       "src/layer-timeline.mjs:601"
     ],
-    "context": "applyEasing(selection,easing){return this.editor.movieclipBatch(interfaceText(\"layerTimeline.changeEasing2\"),()=>{for(const {id,start,end} of selection)this.edi"
+    "context": "applyEasing(selection,easing){return this.editor.movieclipBatch(interfaceText(\"layerTimeline.changeEasing2\"),()=>{for(const {id,start,end} of selection){this.ed"
   },
   "layerTimeline.collapse": {
     "locations": [
@@ -27012,43 +27012,43 @@
   },
   "sheetFilmstrip.changeEasing": {
     "locations": [
-      "src/sheet-filmstrip.mjs:548"
+      "src/sheet-filmstrip.mjs:555"
     ],
     "context": "[!locked && {label: interfaceText(\"sheetFilmstrip.changeEasing\"), labelKey: \"sheetFilmstrip.changeEasing\", symbol: 'sliders', action: () => this.showEasingPopov"
   },
   "sheetFilmstrip.copyFrames": {
     "locations": [
-      "src/sheet-filmstrip.mjs:549"
+      "src/sheet-filmstrip.mjs:556"
     ],
     "context": "[!locked && {label: interfaceText(\"sheetFilmstrip.copyFrames\"), labelKey: \"sheetFilmstrip.copyFrames\", shortcut: this.shortcut('copy'), symbol: 'duplicate', act"
   },
   "sheetFilmstrip.cutFrames": {
     "locations": [
-      "src/sheet-filmstrip.mjs:550"
+      "src/sheet-filmstrip.mjs:557"
     ],
     "context": "!locked && {label: interfaceText(\"sheetFilmstrip.cutFrames\"), labelKey: \"sheetFilmstrip.cutFrames\", shortcut: this.shortcut('cut'), symbol: 'cut', action: () =>"
   },
   "sheetFilmstrip.deleteFrames": {
     "locations": [
-      "src/sheet-filmstrip.mjs:552"
+      "src/sheet-filmstrip.mjs:559"
     ],
     "context": "[!locked && {label: interfaceText(\"sheetFilmstrip.deleteFrames\"), labelKey: \"sheetFilmstrip.deleteFrames\", shortcut: this.shortcut('delete'), symbol: 'trash', d"
   },
   "sheetFilmstrip.extendKeyframe": {
     "locations": [
-      "src/sheet-filmstrip.mjs:536"
+      "src/sheet-filmstrip.mjs:543"
     ],
     "context": "return this._run(() => this.editor.movieclipBatch(interfaceText(\"sheetFilmstrip.extendKeyframe\"), () => {"
   },
   "sheetFilmstrip.pasteFrames": {
     "locations": [
-      "src/sheet-filmstrip.mjs:551"
+      "src/sheet-filmstrip.mjs:558"
     ],
     "context": "canPaste && {label: interfaceText(\"sheetFilmstrip.pasteFrames\"), labelKey: \"sheetFilmstrip.pasteFrames\", shortcut: this.shortcut('paste'), symbol: 'clipboard', "
   },
   "sheetFilmstrip.removeSceneFrames": {
     "locations": [
-      "src/sheet-filmstrip.mjs:523"
+      "src/sheet-filmstrip.mjs:530"
     ],
     "context": "return this.editor.movieclipBatch(interfaceText(\"sheetFilmstrip.removeSceneFrames\"), () => {"
   },
@@ -27066,7 +27066,7 @@
   },
   "sheetFilmstrip.unlockLayers": {
     "locations": [
-      "src/sheet-filmstrip.mjs:553"
+      "src/sheet-filmstrip.mjs:560"
     ],
     "context": "locked && {label: interfaceText(\"sheetFilmstrip.unlockLayers\"), labelKey: \"sheetFilmstrip.unlockLayers\", symbol: 'unlock', action: () => { for (const id of this"
   },

@@ -392,6 +392,13 @@ export class SheetFilmstrip {
           if (missing.length) this.editor.sheetInsertKey(missing, tick);
         }
         this.editor.sheetSetEasing(this.ids, start, end - 1, easing);
+        // A single selected frame also adopts the mode for the transition INTO
+        // it (the preceding key owns that segment), matching how playback reads
+        // the motion through the selected key.
+        if (this.selectedFrameIndices.length === 1) for (const id of this.ids) {
+          const prev = this.editor.layerFrameKeys(id).filter(key => key.tick < start).at(-1);
+          if (prev) this.editor.sheetSetEasing([id], prev.tick, prev.tick, easing);
+        }
       }
     });
   }
