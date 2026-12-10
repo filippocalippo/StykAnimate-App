@@ -2170,7 +2170,7 @@ function pickedArtwork(p, geometry) {
     if (isHidden(object.unique_id)) hidden.push(object.unique_id);
     if (isLocked(object.unique_id)) locked.push(object.unique_id);
   }
-  const hit = state.renderer.pickArtwork?.(p, {scale: state.view.scale, hiddenUids: hidden, lockedUids: locked});
+  const hit = state.renderer?.pickArtwork?.(p, {scale: state.view.scale, hiddenUids: hidden, lockedUids: locked});
   const g = hit && geometry.objects.get(hit.slot);
   return g ? {g, uid: hit.uid, joint: -1, id: 0, kind: 'body', point: g.root, action: 'select'} : null;
 }
@@ -2949,11 +2949,11 @@ function endDrag(event, {keepPointer = false} = {}) {
   } else if (drag.kind === "camera") editor.commitCameraDrag();
   else if (!["pan", "maybe-bend", "zoom", "rotate"].includes(drag.kind)) {
     if (drag.kind === "move" && drag.moved) {
-      const delta = drag.ikLive ? drag.delta : drag.translations.get(editor.selectedUid);
-      if (!drag.duplicate && rangeFrames()) {
+      const delta = drag.ikLive ? drag.delta : drag.translations?.get(editor.selectedUid);
+      if (delta && !drag.duplicate && rangeFrames()) {
         editor.cancelDrag();
         moveSelected(delta.x, delta.y, {movePins: drag.movePins});
-      } else if (!drag.ikLive) editor.moveSelection(delta.x, delta.y, { fromStart: true, movePins: drag.movePins });
+      } else if (delta && !drag.ikLive) editor.moveSelection(delta.x, delta.y, { fromStart: true, movePins: drag.movePins });
     }
     editor.commitDrag();
   }
@@ -3261,7 +3261,7 @@ function captureProject() {
     recoveryCurrent: recoveredEpoch === saveMutationEpoch,
   };
 }
-function restoreProject(saved) {
+function restoreProject(saved) { if (!saved) return;
   state.view = saved.view;
   state.hidden = saved.hidden; state.locked = saved.locked;
   state.documentToken = saved.documentToken;

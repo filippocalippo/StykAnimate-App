@@ -139,7 +139,7 @@ export class DrawingController {
     // A floating selection is shown in two parts: the cel without the selected pixels, and the
     // selected pixels through the selection's transform (engine/engine-live-cels.mjs).
     owner.liveSource=entry=>{const s=this.selection;return s&&!s.committing&&drawingMetadata(s.target.figure)?.celId===entry.id?{base:s.remainder,float:{store:s.source,matrix:selectionMatrix(s)}}:null;};
-    owner.strokeWorker.onmessage=data=>this.strokeMessage(data);owner.strokeWorker.onerror=error=>{owner.strokeWorker.dispose();this.cancel();this.onError(error);};
+    owner.strokeWorker.onmessage=data=>this.strokeMessage(data);owner.strokeWorker.onerror=error=>{owner.strokeWorker.dispose();this.cancel({workerDead:true});this.onError(error);};
   }
   /** Decode the cel under the playhead plus its two unique neighbours each way
    * so onion skins and scrubs never wait on the decode queue. Neighbours queue
@@ -181,6 +181,7 @@ export class DrawingController {
     return op.done;
   }
   async copyWorkerTiles(surface,op,predicate=()=>true,{encoded=false}={}){
+    if(!surface?.store)return [];
     const tiles=[];let copied=0;
     for(const tile of surface.store){
       if(!predicate(tile))continue;
@@ -764,7 +765,7 @@ export class DrawingController {
     if(g.kind==='pose')this.editor.commitDrag();
     else if(g.kind==='lasso')return this.run(()=>this.selectShape(g));
   }finally{g.surface.pinned=g.kind==='lasso'&&Boolean(this.operation)||Boolean(this.selection?.surface===g.surface);if(this.selection?.surface===g.surface)this.previewSelection();else{this.owner.present(g.surface);this.owner.discard(g.target.figure);}if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.sync();this.onUI();this.onRender();}}
-  cancel({navigation=true}={}){if(navigation)this.touchNavigation?.cancel();this.operation?.abort.abort();this.previewQueued=false;this.sequence++;const pending=this.loading;this.loading=null;if(pending&&this.overlay.hasPointerCapture(pending.id))this.overlay.releasePointerCapture(pending.id);const g=this.gesture;if(!g){this.fillAbort?.abort();this.onRender();return;}this.gesture=null;if(g.kind==='pan'){Object.assign(this.state.view,g.view);if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onView();this.onRender();return;}if(g.kind==='pick'){this.pickAbort?.abort();if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);return;}if(g.kind==='shape'){g.surface.pinned=false;if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onRender();return;}if(g.kind==='resize'){this.settings.size=g.size;if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onUI();this.onRender();return;}if(g.kind==='stroke'){const s=g.session;s.cancelled=true;if(this.wetSession===s){this.wetSession=null;this.wet?.clear();}cancelAnimationFrame(s.raf);s.raf=null;this.sessions.delete(s.id);s.resolveDone?.();s.owner.hold?.(s,0);s.owner.busy=false;this.owner.strokeWorker.post({kind:'cancel',stroke:s.id});this.restoreStroke(s);}if(g.kind==='pose')this.editor.cancelDrag();if(g.kind==='selection-move')this.cancelSelection();if(g.kind==='selection-scale'||g.kind==='selection-rotate'){const s=this.selection;if(s){s.scale=g.scale;s.angle=g.angle;this.previewSelection();}}g.surface.pinned=false;this.owner.present(g.surface);this.owner.discard(g.target.figure);this.prepareVisible();if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onRender();}
+  cancel({navigation=true,workerDead=false}={}){if(navigation)this.touchNavigation?.cancel();this.operation?.abort.abort();this.previewQueued=false;this.sequence++;if(this.wetFrameRequest){cancelAnimationFrame(this.wetFrameRequest);this.wetFrameRequest=null;}if(this.wetSession||this.wet){this.wetSession=null;this.wet?.clear();}const pending=this.loading;this.loading=null;if(pending&&this.overlay.hasPointerCapture(pending.id))this.overlay.releasePointerCapture(pending.id);const g=this.gesture;this.gesture=null;if(this.sessions?.size){const active=g?.kind==='stroke'?g.session:null;for(const s of [...this.sessions.values()]){if(s===active)continue;s.cancelled=true;if(s.raf){cancelAnimationFrame(s.raf);s.raf=null;}this.sessions.delete(s.id);s.resolveDone?.();s.owner.hold?.(s,0);s.owner.busy=false;if(!workerDead&&s.owner.strokeWorker?.worker)s.owner.strokeWorker.post({kind:'cancel',stroke:s.id});this.restoreStroke(s);if(s.surface){s.surface.pinned=false;if(!s.owner.disposed&&!s.surface.disposed){s.owner.present(s.surface);s.owner.discard(s.target.figure);}}}}if(!g){this.fillAbort?.abort();this.onRender();return;}if(g.kind==='pan'){Object.assign(this.state.view,g.view);if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onView();this.onRender();return;}if(g.kind==='pick'){this.pickAbort?.abort();if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);return;}if(g.kind==='shape'){g.surface.pinned=false;if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onRender();return;}if(g.kind==='resize'){this.settings.size=g.size;if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onUI();this.onRender();return;}if(g.kind==='stroke'){const s=g.session;s.cancelled=true;cancelAnimationFrame(s.raf);s.raf=null;this.sessions.delete(s.id);s.resolveDone?.();s.owner.hold?.(s,0);s.owner.busy=false;if(!workerDead&&this.owner?.strokeWorker?.worker)this.owner.strokeWorker.post({kind:'cancel',stroke:s.id});this.restoreStroke(s);}if(g.kind==='pose')this.editor.cancelDrag();if(g.kind==='selection-move')this.cancelSelection();if(g.kind==='selection-scale'||g.kind==='selection-rotate'){const s=this.selection;if(s){s.scale=g.scale;s.angle=g.angle;this.previewSelection();}}if(g.surface){g.surface.pinned=false;this.owner?.present(g.surface);this.owner?.discard(g.target.figure);}this.prepareVisible();if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onRender();}
   async barrier(options){await this.settle({selection:true});if(this.loading)throw messageError(new Error(''), "errors.drawingController.waitForTheDrawingToFinishLoading", {});await drawingBarrier(this.editor.report,options);}
   /** Fill bounds follow the document, independent of display zoom. */
   fillBounds(target,store){
@@ -775,6 +776,8 @@ export class DrawingController {
   }
   fill(target,surface,point){return this.pixelOperation({messageKey:'drawingController.fillingDrawing'},async op=>{
     const controller=this.fillAbort=op.abort,owner=op.owner,settings={...this.settings},sampleAll=settings.sampleAll;
+    if(!surface?.store||surface.disposed){surface=await owner.surface(target.figure);op.check();}
+    if(!surface?.store)return;
     try{
       const bounds=this.fillBounds(target,surface.store);
       if(!bounds)return;
@@ -802,14 +805,18 @@ export class DrawingController {
     const bounds=g.mask??lassoBounds(g.points);if(!bounds)return;const outline=this.marquee;this.endSelection(true);
     const xs=g.points?.map(p=>p.x),ys=g.points?.map(p=>p.y),cx=xs?(Math.min(...xs)+Math.max(...xs))/2:bounds.x+bounds.width/2,cy=ys?(Math.min(...ys)+Math.max(...ys))/2:bounds.y+bounds.height/2;
     return this.pixelOperation({messageKey:'drawingController.selectingPixels'},async op=>{
-      const owner=op.owner;g.surface.pinned=true;
+      const owner=op.owner;
+      const surface=(!g.surface?.disposed&&g.surface?.store)?g.surface:await owner.surface(g.target.figure);
+      op.check();
+      if(!surface?.store)return;
+      surface.pinned=true;
       try{
-        op.reserve(g.surface);const tiles=await this.copyWorkerTiles(g.surface,op,t=>tileIntersects(t,bounds));
+        op.reserve(surface);const tiles=await this.copyWorkerTiles(surface,op,t=>tileIntersects(t,bounds));
         const result=await owner.worker.request('select',{tiles,points:g.points,mask:g.mask,maxBytes:op.maxBytes},{signal:op.abort.signal,transfer:tiles.map(t=>t.pixels)});
         op.check();op.received(result.tiles);
-        const stores=selectionStores(g.surface.store,result.tiles),s={...stores,cx,cy,target:g.target,surface:g.surface,bounds,points:g.points,mask:g.mask,dx:0,dy:0,scale:1,angle:0,filter:this.settings.filter};
-        s.presenter=selectionPresenter(s,owner);this.selection=s;if(outline)this.marquee=outline;else this.setMarquee(g.target,g.surface,g.mask??{...bounds,points:g.points});owner.hold(op,0);owner.surfaceVersion++;owner.onChange();this.previewSelection();this.onUI();this.onStatus(interfaceText('drawingController.selected'), 'drawingController.selected');
-      }finally{g.surface.pinned=this.selection?.surface===g.surface;if(!g.surface.pinned)owner.discard(g.target.figure);}
+        const stores=selectionStores(surface.store,result.tiles),s={...stores,cx,cy,target:g.target,surface,bounds,points:g.points,mask:g.mask,dx:0,dy:0,scale:1,angle:0,filter:this.settings.filter};
+        s.presenter=selectionPresenter(s,owner);this.selection=s;if(outline)this.marquee=outline;else this.setMarquee(g.target,surface,g.mask??{...bounds,points:g.points});owner.hold(op,0);owner.surfaceVersion++;owner.onChange();this.previewSelection();this.onUI();this.onStatus(interfaceText('drawingController.selected'), 'drawingController.selected');
+      }finally{surface.pinned=this.selection?.surface===surface;if(!surface.pinned)owner.discard(g.target.figure);}
     },{selection:true});
   }
   previewSelection(){const s=this.selection;if(!s||s.committing)return;s.presenter.stamp++;this.onRender();}
@@ -817,7 +824,10 @@ export class DrawingController {
     if(s.committing)return s.committing;
     const commit=async op=>{
       if(this.selection!==s)throw messageError(new DOMException('', 'AbortError'), "errors.drawingController.selectionChanged", {});
-      const owner=op.owner,abort=s.abort=op.abort;op.reserve(s.surface);
+      const owner=op.owner,abort=s.abort=op.abort;
+      if(!s.surface?.store||s.surface.disposed){s.surface=await owner.surface(s.target.figure);op.check();}
+      if(!s.surface?.store){this.endSelection(false);return false;}
+      op.reserve(s.surface);
       const matrix=selectionMatrix(s),selected=new Set(selectionTiles(s.surface.store,s.source,matrix,this.settings.filter,{remove,maxBytes:op.maxBytes}));
       const tiles=await this.copyWorkerTiles(s.surface,op,t=>selected.has(t));
       const source=await this.copyWorkerTiles({store:s.source},op);

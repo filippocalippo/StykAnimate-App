@@ -88,7 +88,12 @@ function jointOrder(fig) {
     if (!children.has(parent)) children.set(parent, []);
     children.get(parent).push(index);
   });
-  for (let q = 0; q < order.length; q++) order.push(...children.get(Number(fig.segments[order[q]].segment_id)) ?? []);
+  const seen = new Set(order);
+  for (let q = 0; q < order.length; q++) {
+    for (const child of children.get(Number(fig.segments[order[q]].segment_id)) ?? []) {
+      if (!seen.has(child)) { seen.add(child); order.push(child); }
+    }
+  }
   jointOrders.set(fig.segments, order);
   return order;
 }
@@ -403,12 +408,19 @@ function buildGroup({slot, obj, fig, root}, w, flags, layout, version) {
   const joints = jointsOf(w, layout, fig, root);
   let at = layout.rowsAt;
   const rows = w[at++];
-  const segments = new Array(rows);
+  const segments = [];
   for (let n = 0; n < rows; n++) {
     const index = w[at], rowFlags = w[at + 11], seg = fig.segments[index];
     const angle = real(w[at + 1]), bend = fin(w[at + 2]), rowLength = real(w[at + 3]), thickness = fin(w[at + 4]), z = fin(w[at + 5]);
     const rgb = [w[at + 6], w[at + 7], w[at + 8]], alpha = fin(w[at + 9]), opacity = fin(w[at + 10]);
     at += 12;
+    if (!seg) {
+      if (rowFlags & START) at += 2;
+      if (rowFlags & END) at += 2;
+      if (rowFlags & POINTS) at += 1 + w[at];
+      if (rowFlags & SPATIAL) at += SPATIAL_WORDS;
+      continue;
+    }
     // A segment starts where its parent ends, unless it says otherwise.
     let segStart;
     if (rowFlags & START) { segStart = {x: fin(w[at]), y: fin(w[at + 1])}; at += 2; } else segStart = joints.get(Number(seg.parent_id)) ?? root;
@@ -436,7 +448,7 @@ function buildGroup({slot, obj, fig, root}, w, flags, layout, version) {
     };
     if (rowFlags & CONNECTOR) { result.handle = joint; result.connector = true; }
     if (rowFlags & SPATIAL) { result.spatialFrame = spatialFrame(w, at); at += SPATIAL_WORDS; }
-    segments[n] = result;
+    segments.push(result);
   }
   const count = w[at++];
   const polys = new Array(count);

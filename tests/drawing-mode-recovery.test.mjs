@@ -62,3 +62,33 @@ test('opening Draw asks the renderer to make room for live cels once, before the
   drawing.enter(); drawing.enter();
   assert.equal(prepared, 1, 'the engine allocates its drawing texture when Draw opens, not on the first stroke');
 });
+
+test('cancelling after a stroke worker dies clears lingering wet ink and in-flight sessions even without an active gesture', () => {
+  const {drawing} = fixture();
+  let wetCleared = 0, posted = 0, resolved = 0;
+  const surface = {store: null, pinned: true};
+  const owner = {
+    disposed: false, busy: true,
+    hold() {}, present() {}, discard() {},
+    strokeWorker: {worker: null, post() { posted++; }},
+  };
+  const session = {
+    id: 1, ended: true, cancelled: false, raf: null, before: new Map(),
+    owner, surface, target: {figure: {}},
+    resolveDone() { resolved++; },
+  };
+  drawing.owner = owner;
+  drawing.gesture = null;
+  drawing.sessions = new Map([[1, session]]);
+  drawing.wetSession = session;
+  drawing.wet = {clear() { wetCleared++; }};
+  drawing.overlay = {hasPointerCapture: () => false, releasePointerCapture() {}};
+  drawing.cancel({workerDead: true});
+  assert.equal(wetCleared, 1, 'wet ink overlay cleared so stroke does not stick to camera');
+  assert.equal(drawing.wetSession, null);
+  assert.equal(drawing.sessions.size, 0);
+  assert.equal(owner.busy, false, 'owner is no longer stuck busy');
+  assert.equal(surface.pinned, false);
+  assert.equal(resolved, 1);
+  assert.equal(posted, 0, 'does not respawn dead worker to send cancel');
+});

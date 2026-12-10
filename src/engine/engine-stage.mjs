@@ -335,12 +335,17 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
    * A revision it has not published yet is waited for (`engine_busy`: drawn when the engine has made progress); one it
    * does not publish at all is a refusal.
    */
-  const notYet = message => {
+  const notYet = (message, {busy = false, revision} = {}) => {
     const error = new Error(message);
-    if (++side.waiting > 120) { side.waiting = 0; throw error; }
+    if (revision !== undefined && side.waitingRevision !== revision) { side.waitingRevision = revision; side.waiting = 0; }
+    if (!busy && ++side.waiting > 120) { side.waiting = 0; throw error; }
     throw Object.assign(error, {code: 'engine_busy'});
   };
-  const holds = revision => { if (!holdsRevision(side.engine, revision)) notYet('the engine does not hold this revision of the document'); };
+  const holds = revision => {
+    const identity = side.engine.handle.try_document_identity();
+    if (identity === undefined) notYet('the engine does not hold this revision of the document', {busy: true, revision});
+    if (identity[2] !== revision) notYet('the engine does not hold this revision of the document', {revision});
+  };
 
   /**
    * A first stroke on a blank exposure draws a cel the document does not hold yet: the frame is drawn from a draft of

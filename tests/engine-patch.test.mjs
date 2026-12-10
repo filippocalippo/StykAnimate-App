@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
 import {applyDocumentPatch} from '../src/engine/engine-patch.mjs';
+import {lazyTable, lazyKeyedTable} from '../src/lazy-table.mjs';
 import {engineBuilt, sessionFromDocument} from './support/engine-node.mjs';
 import {asRecorded, recordedCall} from './support/recorded.mjs';
 
@@ -17,6 +18,30 @@ test('applying a patch keeps unchanged records and the root', () => {
   applyDocumentPatch(root, [{p: ['b'], a: [1, {v: {y: 9}}, 0]}, {p: ['c'], o: [['later', 1], ['keep']]}, {p: ['a', 'x'], x: 1}]);
   assert.equal(JSON.stringify(root), '{"a":{"z":2},"b":[{"y":2},{"y":9},{"y":5}],"c":{"later":1,"keep":true}}');
   assert.equal(root.b[0], second);
+});
+
+test('applying object and array rebuild patches into lazy tables updates the table slot instead of assigning a getter', () => {
+  const figures = [{figure_type_id: 1, name: 'Before', segments: [{segment_id: 1}]}, {figure_type_id: 2, name: 'Keep', segments: []}];
+  const frameSources = {f1: {objects: [{unique_id: 1}], _styk: {frameId: 'f1'}}};
+  const records = {
+    fetch(table, key) { return table === 'figure_types' ? structuredClone(figures[key]) : structuredClone(frameSources[key]); },
+  };
+  const root = {
+    figure_types: lazyTable('figure_types', figures.length, figures.map(f => ({id: f.figure_type_id, name: f.name, cel: null, kind: 'Figure', segments: f.segments.length, pictures: false})), records),
+    _styk: {frameSources: lazyKeyedTable('_styk.frameSources', ['f1'], records)},
+  };
+  // Touch index 0 and key f1 so they are fetched (matches strict session patch).
+  assert.equal(root.figure_types[0].name, 'Before');
+  assert.equal(root._styk.frameSources.f1.objects.length, 1);
+  // Rebuild object inside lazy Table and lazy KeyedTable: previously threw TypeError (getter-only property).
+  applyDocumentPatch(root, [
+    {p: ['figure_types', 0], o: [['figure_type_id'], ['name', 'After'], ['segments']]},
+    {p: ['_styk', 'frameSources', 'f1'], o: [['objects', [{unique_id: 2}]], ['_styk']]},
+  ]);
+  assert.equal(root.figure_types[0].name, 'After');
+  assert.equal(root.figure_types[0].figure_type_id, 1);
+  assert.equal(root.figure_types[1].name, 'Keep');
+  assert.equal(root._styk.frameSources.f1.objects[0].unique_id, 2);
 });
 
 // Every recorded tape whose steps are plain calls: the engine's patches rebuild the

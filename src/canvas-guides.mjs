@@ -158,7 +158,7 @@ export class CanvasGuides {
     const {settings, view:v, report:r, hidden} = this.getState();
     const s = this.valuePreview ? {...settings, ...this.valuePreview} : settings;
     if (this.drag && (hidden || s.canvasGuidesLocked || this.drag.report !== r)) this.finishDrag(false);
-    const inactive = hidden || !(s.canvasGrid || s.canvasGuideVertical || s.canvasGuideHorizontal);
+    const inactive = hidden || !r || !v || !s || !(s.canvasGrid || s.canvasGuideVertical || s.canvasGuideHorizontal);
     if (this.overlay.hidden !== Boolean(inactive)) this.overlay.hidden = Boolean(inactive);
     if (inactive) return;
     const w = this.viewport.clientWidth, h = this.viewport.clientHeight;

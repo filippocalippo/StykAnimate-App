@@ -36,9 +36,9 @@ function standInStage(behaviour = {}) {
 /** Creates a stage over a stand-in engine, whose session has published `published.revision` of the document. */
 async function open(behaviour = {}, options = {}) {
   const stage = standInStage(behaviour);
-  const progress = [], published = {revision: behaviour.published ?? 1};
+  const progress = [], published = {revision: Object.hasOwn(behaviour, 'published') ? behaviour.published : 1};
   const drafts = [], draft = {held: false};
-  const engine = {handle: {frame_ticket_ready: () => true, try_document_identity: () => [1, 1, published.revision],
+  const engine = {handle: {frame_ticket_ready: () => true, try_document_identity: () => published.revision === undefined ? undefined : [1, 1, published.revision],
     draft_held: () => draft.held, set_draft: (token, figures, assignments) => { drafts.push(['set', token, JSON.parse(figures), JSON.parse(assignments)]); draft.held = true; },
     clear_draft: () => drafts.push(['clear'])}, threaded: false, progressSeen: () => 0,
     whenProgress: () => new Promise(resolve => progress.push(resolve)), createStage: async () => stage};
@@ -187,6 +187,15 @@ test('a revision the engine never publishes is refused, once', async () => {
   for (let frames = 0; frames < 200; frames++) assert.equal(renderer.render(request()), false);
   assert.equal(events.errors.length, 1);
   assert.match(events.errors[0].message, /does not hold this revision/);
+  renderer.destroy();
+});
+
+test('a busy engine lock does not exhaust revision retries while publishing', async () => {
+  const {renderer, events, published} = await open({published: undefined});
+  for (let frames = 0; frames < 200; frames++) assert.equal(renderer.render(request()), false);
+  assert.equal(events.errors.length, 0, 'busy lock never triggers a permanent refusal');
+  published.revision = 1;
+  assert.equal(renderer.render(request()), true, 'draws once the publish finishes');
   renderer.destroy();
 });
 
