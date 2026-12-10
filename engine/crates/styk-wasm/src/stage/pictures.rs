@@ -74,7 +74,7 @@ impl Loading {
 
 impl Stage {
     fn max_stage_layers(&self) -> u32 {
-        self.device.limits().max_texture_array_layers.min(MAX_STAGE_LAYERS).max(2)
+        self.gpu.as_ref().map_or(MAX_STAGE_LAYERS, |gpu| gpu.device.limits().max_texture_array_layers).min(MAX_STAGE_LAYERS).max(2)
     }
 
     fn place_index(&mut self, generation: &Generation) -> Arc<PlaceIndex> {
@@ -126,17 +126,18 @@ impl Stage {
         let cel_index = has_evicted.then(|| self.cel_index(generation));
         let Some(residency) = self.residency.as_ref() else { return };
         let layers = residency.layers();
-        if layers > self.renderer.sprite_memory().0 {
-            self.renderer.resize_sprite_layers(layers);
+        let Some(gpu) = self.gpu.as_mut() else { return };
+        if layers > gpu.renderer.sprite_memory().0 {
+            gpu.renderer.resize_sprite_layers(layers);
             self.atlas_serial += 1;
         }
         for (page, layer, evicted) in given {
             if let Some(old) = evicted {
-                self.renderer.map_sprite_page(old, None);
+                gpu.renderer.map_sprite_page(old, None);
                 self.uploaded.forget_page(old);
                 // The pictures of that page draw their soft copies from now on.
                 for picture in styk_engine::images_on(&generation.assets, old) {
-                    self.renderer.set_picture(&generation.assets.atlas[picture], None);
+                    gpu.renderer.set_picture(&generation.assets.atlas[picture], None);
                 }
                 let on_old = |picture: &u32| generation.assets.atlas.get(*picture as usize).is_some_and(|entry| entry.layer == old);
                 self.loading.asked.retain(|picture, _| !on_old(picture));
@@ -159,11 +160,11 @@ impl Stage {
                     self.partial = None;
                 }
             }
-            self.renderer.map_sprite_page(page, Some(layer));
+            gpu.renderer.map_sprite_page(page, Some(layer));
             self.uploaded.forget_page(page);
         }
-        self.renderer.flush_sprite_map();
-        self.renderer.flush_pictures();
+        gpu.renderer.flush_sprite_map();
+        gpu.renderer.flush_pictures();
     }
 
     /// Asks for the pictures `wanted` (indices into the document's images) that are not in the sprite texture or on
@@ -602,8 +603,8 @@ impl Stage {
         }
         self.uploaded.record(assets, image);
         // The picture is in: its frame draws it, not its soft copy, from the next frame on.
-        if let (Some(residency), Some(entry)) = (&self.residency, assets.atlas.get(image.index as usize).filter(|entry| !image.drawing && entry.valid)) {
-            self.renderer.set_picture(entry, residency.layer_of(entry.layer));
+        if let (Some(gpu), Some(residency), Some(entry)) = (self.gpu.as_mut(), &self.residency, assets.atlas.get(image.index as usize).filter(|entry| !image.drawing && entry.valid)) {
+            gpu.renderer.set_picture(entry, residency.layer_of(entry.layer));
         }
         true
     }
@@ -635,17 +636,19 @@ impl Stage {
             let held = self.live_pages;
             self.uploaded.move_pages(before, pages, held);
             let gained = self.residency.as_mut().map(|residency| residency.append_pages(before, pages, held, live_pages)).unwrap_or_default();
-            for k in 0..held {
-                if let Some(layer) = self.residency.as_ref().and_then(|residency| residency.layer_of(pages + k)) {
-                    self.renderer.map_sprite_page(pages + k, Some(layer));
+            if let Some(gpu) = self.gpu.as_mut() {
+                for k in 0..held {
+                    if let Some(layer) = self.residency.as_ref().and_then(|residency| residency.layer_of(pages + k)) {
+                        gpu.renderer.map_sprite_page(pages + k, Some(layer));
+                    }
                 }
-            }
-            for page in before..(pages.min(before + held)) {
-                if self.residency.as_ref().is_some_and(|residency| residency.layer_of(page).is_none()) {
-                    self.renderer.map_sprite_page(page, None);
+                for page in before..(pages.min(before + held)) {
+                    if self.residency.as_ref().is_some_and(|residency| residency.layer_of(page).is_none()) {
+                        gpu.renderer.map_sprite_page(page, None);
+                    }
                 }
+                gpu.renderer.flush_sprite_map();
             }
-            self.renderer.flush_sprite_map();
             self.live_pages = live_pages;
             self.atlas_of = Some(layout);
             self.atlas_serial += 1;
@@ -668,7 +671,9 @@ impl Stage {
         // Another project, or a layout that moved the live pages: the texture is allocated with the stage's bounded working set plus live pages.
         let initial_layers = (self.engine.atlas_pages() + live_pages).min(self.max_stage_layers());
         let residency = Residency::new(pages + live_pages, initial_layers);
-        self.renderer.prepare_sprites_resident(&generation.assets, live_pages, residency.layers());
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.renderer.prepare_sprites_resident(&generation.assets, live_pages, residency.layers());
+        }
         self.residency = Some(residency);
         self.shown_pages.clear();
         self.loading = Loading::default();

@@ -147,9 +147,13 @@ const STAGE_START_MS = 20000, STAGE_RESTARTS = 2;
  * @param {HTMLCanvasElement} canvas the scene canvas
  * @param {{replace(): HTMLCanvasElement, waitMs?: number, restarts?: number, warn?(message: string): void}} options
  */
+let startAttempt = null;
+
 export async function startStage(start, canvas, {replace, waitMs = STAGE_START_MS, restarts = STAGE_RESTARTS, warn = message => console.warn(message)}) {
   for (let attempt = 0; ; attempt++) {
+    startAttempt = {attempt, final: attempt >= restarts};
     const started = start(canvas);
+    startAttempt = null;
     if (attempt >= restarts) return started;
     let timer;
     const stalled = new Promise(resolve => { timer = setTimeout(resolve, waitMs, startStage); });
@@ -196,12 +200,23 @@ async function adapterName(stage, waitMs = ADAPTER_NAME_MS) {
  * @param {() => Promise<object>} [load] how the engine is loaded (a test stands in its own)
  */
 export async function createStage(canvas, options = {}, load = loadEngine) {
+  const attempt = startAttempt;
   let side;
   try { side = await engineSide(load); }
   catch (error) { throw messageError(error, 'errors.engineStage.theDrawingEngineCouldNotStart', {reason: error?.message ?? error}); }
   let stage;
-  try { stage = await side.engine.createStage(canvas); }
-  catch (error) { throw messageError(error, 'errors.engineStage.theDrawingEngineCouldNotStart', {reason: error?.message ?? error}); }
+  try { stage = await side.engine.createStage(canvas, {preferWebGL: Boolean(attempt && attempt.attempt > 0)}); }
+  catch (error) {
+    // When neither WebGPU nor WebGL2 can create a surface on the final attempt (or reconnect), fall back to the
+    // multi-threaded CPU processor stage (`styk-raster` onto a 2D canvas) instead of locking the editor out.
+    const allowCpu = (!attempt || attempt.final) && side.engine.threaded && typeof side.engine.createCpuStage === 'function' && canvas.isConnected !== false;
+    if (allowCpu) {
+      console.warn(`Graphics device unavailable (${error?.message ?? error}); falling back to CPU stage.`);
+      stage = side.engine.createCpuStage(canvas);
+    } else {
+      throw messageError(error, 'errors.engineStage.theDrawingEngineCouldNotStart', {reason: error?.message ?? error});
+    }
+  }
   // A start that was given up on (startStage) finishes late: the page has another canvas and stage by now, which stay the engine's.
   if (canvas.isConnected === false) {
     stage.free?.();
@@ -228,7 +243,8 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
   /** The engine's counters, read from the stage once per frame drawn. */
   let statsAt = -1, gpuStats = null;
   const naming = performance.now();
-  const backend = {name: stage.backend().startsWith('BrowserWebGpu') ? 'WebGPU' : 'WebGL2', adapter: await adapterName(stage, options.adapterNameMs)};
+  const isCpuOnly = stage.backend().startsWith('CPU');
+  const backend = {name: stage.backend().startsWith('BrowserWebGpu') ? 'WebGPU' : isCpuOnly ? 'CPU' : 'WebGL2', adapter: await adapterName(stage, options.adapterNameMs)};
   traceComplete('stage: adapter name', naming, performance.now() - naming, null, 'engine start');
   /** What the device chose for the shading of runs of primitives, and the live parameter's value last applied over it. */
   const shadingChosen = stage.shading_runs?.() === true;
@@ -244,7 +260,7 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
       processorWanted = processorAsked;
       // As the device chose: on where it is a software rasterizer, with threads to draw on (without them the engine's
       // work would run on this thread), and unless the workers could not draw a frame of this stage.
-      processor.set((processorAsked < 0 ? shadingChosen : processorAsked > 0) && side.engine.threaded && !processorFailed);
+      processor.set(isCpuOnly || ((processorAsked < 0 ? shadingChosen : processorAsked > 0) && side.engine.threaded && !processorFailed));
     }
   };
   /** Frames drawn on the engine's workers instead of the device (engine-stage-processor.mjs), and the live parameter's value last applied. */
@@ -252,6 +268,7 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
   const processor = createProcessorStage({stage, engine: side.engine, scene: canvas,
     onPicture: (prepared, at, frame) => options.onPicture?.(prepared, at, frame),
     onFailed: () => {
+      if (isCpuOnly) return;
       processorFailed = true; processorWanted = null;
       console.warn('The stage could not draw a frame on the engine\'s threads (a picture did not fit in memory, or a thread stopped); it draws with the graphics device.');
       invalidate();

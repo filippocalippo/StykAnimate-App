@@ -28,6 +28,12 @@ What's new in each version of StykAnimate.
 - Fixed particles vanishing all at once when the figure they come from disappears.
 - Fixed the file name field in the Export window showing a partly hidden blue outline when the window was opened with the mouse.
 - Fixed large projects with many drawings losing the canvas and failing to reconnect when opened or when switching tabs.
+- Fixed the canvas failing to open on computers where hardware graphics cannot start.
+- Fixed crashes when undoing drawing or figure edits, when selecting pixels in Draw after undoing, when releasing a drag after changing selection, and when dragging effects in the VFX panel.
+- Fixed strokes getting stuck on screen if painting is interrupted.
+- Fixed saving and autosaving failing with a low-memory error on projects that still have room to save.
+- Fixed video, GIF and image-sequence exports failing on the final frame when an effect clip extends past the last frame.
+- Projects saved with duplicate frame identities now open and repair themselves on save.
 
 ### Performance
 

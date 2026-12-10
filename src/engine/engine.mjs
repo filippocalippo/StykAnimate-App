@@ -197,7 +197,9 @@ async function load({workers = tuned('engine.workers', defaultWorkerCount(), WOR
     /** Where the memory is: linear memory, bytes the allocator handed out, and what the engine holds of it. */
     memory: () => JSON.parse(handle.memory()),
     /** The stage over `canvas`: the one the load started ahead of its owner (the `stage` option), else a new one. */
-    createStage: canvas => stages.take(canvas),
+    createStage: (canvas, {preferWebGL = false} = {}) => preferWebGL ? Stage.create_webgl(canvas, handle) : stages.take(canvas),
+    /** A CPU-only stage backed by `styk-raster` on worker threads, used when neither WebGPU nor WebGL2 is available. */
+    createCpuStage: canvas => Stage.create_cpu(canvas?.width || 1, canvas?.height || 1, handle),
     /** An edit session on the document `json` exactly as the editor holds it (D19). */
     editSession: (json, state, revision) => EditSession.from_document(json, state, revision),
     destroy() {

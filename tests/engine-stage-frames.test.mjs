@@ -521,3 +521,26 @@ test('the effect clips a limit drew reduced reach the interface when they change
   assert.deepEqual(heard, [['clip-a'], []], 'and when it clears');
   renderer.destroy();
 });
+
+test('when WebGPU and WebGL2 both fail to start, startStage retries with WebGL2 and falls back to the CPU stage', async () => {
+  const mod = await import(`../src/engine/engine-stage.mjs?instance=${++instance}`);
+  const cpuStage = standInStage({backend: 'CPU · styk-raster'});
+  cpuStage.shading_runs = () => true;
+  cpuStage.set_processor = () => {};
+  const attempts = [];
+  const engine = {
+    handle: {frame_ticket_ready: () => true, try_document_identity: () => [1, 1, 1], draft_held: () => false, set_draft() {}, clear_draft() {}},
+    threaded: true, progressSeen: () => 0, whenProgress: () => new Promise(() => {}),
+    createStage: async (_canvas, opts) => { attempts.push(Boolean(opts?.preferWebGL)); throw new Error('no webgl2'); },
+    createCpuStage: () => cpuStage,
+  };
+  let canvas = {width: 300, height: 150, isConnected: true, style: {}, after() {}};
+  const renderer = await mod.startStage(surface => mod.createStage(surface, {}, async () => engine), canvas, {
+    replace: () => { canvas = {width: 300, height: 150, isConnected: true, style: {}, after() {}}; return canvas; },
+    restarts: 2, warn() {},
+  });
+  assert.deepEqual(attempts, [false, true, true], 'first attempt uses default backend, retries ask for WebGL2');
+  assert.equal(renderer.stats.backend, 'CPU');
+  assert.equal(renderer.stats.adapter, 'styk-raster');
+  renderer.destroy();
+});

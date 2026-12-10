@@ -62,17 +62,25 @@ struct Skin {
     hidden: Vec<u32>,
 }
 
-#[wasm_bindgen]
-pub struct Stage {
-    pub(crate) engine: Engine,
+/// The GPU resources of a stage (absent on a CPU-only fallback stage where neither WebGPU nor WebGL2 is available).
+pub(crate) struct GpuStage {
     pub(crate) instance: wgpu::Instance,
-    /// The device presents through WebGPU (a second canvas can share it), not WebGL2.
-    pub(crate) is_webgpu: bool,
     surface: wgpu::Surface<'static>,
     pub(crate) config: wgpu::SurfaceConfiguration,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) renderer: Renderer,
+}
+
+#[wasm_bindgen]
+pub struct Stage {
+    pub(crate) engine: Engine,
+    /// The device presents through WebGPU (a second canvas can share it), not WebGL2 or CPU.
+    pub(crate) is_webgpu: bool,
+    /// Present for WebGPU / WebGL2 stages; `None` for CPU-only fallback stages (`Stage::create_cpu`).
+    pub(crate) gpu: Option<GpuStage>,
+    /// Stage output size in device pixels.
+    size: [u32; 2],
     backend: String,
     /// The document lineage and page count the sprite atlas is allocated for.
     pub(crate) atlas_of: Option<(u64, u32)>,
@@ -166,6 +174,67 @@ impl Stage {
     pub async fn create(canvas: web_sys::HtmlCanvasElement, engine: &EngineHandle) -> Result<Stage, JsError> {
         let (width, height) = (canvas.width().max(1), canvas.height().max(1));
         let (instance, surface, adapter) = crate::gpu::surface_and_adapter(wgpu::SurfaceTarget::Canvas(canvas)).await.map_err(js_error)?;
+        Stage::from_gpu(width, height, instance, surface, adapter, engine).await
+    }
+
+    /// Creates a WebGL2 surface over `canvas` directly (used on retry when WebGPU fails to start a device).
+    pub async fn create_webgl(canvas: web_sys::HtmlCanvasElement, engine: &EngineHandle) -> Result<Stage, JsError> {
+        let (width, height) = (canvas.width().max(1), canvas.height().max(1));
+        let (instance, surface, adapter) = crate::gpu::webgl_surface_and_adapter(wgpu::SurfaceTarget::Canvas(canvas)).await.map_err(js_error)?;
+        Stage::from_gpu(width, height, instance, surface, adapter, engine).await
+    }
+
+    /// Creates a CPU-only stage backed by `styk-raster` on the engine's worker threads (used when neither WebGPU nor WebGL2 can create a surface).
+    pub fn create_cpu(width: u32, height: u32, engine: &EngineHandle) -> Stage {
+        let (width, height) = (width.max(1), height.max(1));
+        engine.engine.redecode_images();
+        Stage {
+            engine: engine.engine.clone(),
+            is_webgpu: false,
+            gpu: None,
+            size: [width, height],
+            backend: "CPU · styk-raster".into(),
+            atlas_of: None,
+            atlas_serial: 0,
+            live: styk_eval::live::LiveCels::new(FIRST_LEVELS),
+            live_pages: 0,
+            live_shown: 0,
+            uploaded: Uploaded::default(),
+            live_writes: Default::default(),
+            drawing_runs: Default::default(),
+            part_frames: 0,
+            residency: None,
+            loading: Default::default(),
+            shown_pages: Vec::new(),
+            partial: None,
+            soft_frames: 0,
+            sync_ms: 0.0,
+            ready_ms: 0.0,
+            pictures: PICTURES_COMPLETE,
+            upload_bytes: 0,
+            reduced_effects: Vec::new(),
+            reduced_revision: 0,
+            edit: EditScene::default(),
+            picker: Default::default(),
+            pick_prep: None,
+            skins: None,
+            effects: true,
+            rotation: 0.0,
+            flip: false,
+            edits: 0,
+            shown: Shown::Nothing,
+            lost: Arc::new(std::sync::OnceLock::new()),
+            errors: Arc::default(),
+            surface_missed: false,
+            views: Default::default(),
+            processor: Some(styk_engine::stage_raster::StageRaster::new(&engine.engine)),
+            processor_live_base: None,
+            processor_list: (0, 0),
+            canvas_drawing: false,
+        }
+    }
+
+    async fn from_gpu(width: u32, height: u32, instance: wgpu::Instance, surface: wgpu::Surface<'static>, adapter: wgpu::Adapter, engine: &EngineHandle) -> Result<Stage, JsError> {
         let info = adapter.get_info();
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -230,13 +299,9 @@ impl Stage {
         let is_webgpu = info.backend == wgpu::Backend::BrowserWebGpu;
         Ok(Stage {
             engine: engine.engine.clone(),
-            instance,
             is_webgpu,
-            surface,
-            config,
-            device,
-            queue,
-            renderer,
+            gpu: Some(GpuStage { instance, surface, config, device, queue, renderer }),
+            size: [width, height],
             backend: format!("{:?} · {}", info.backend, info.name),
             atlas_of: None,
             atlas_serial: 0,
@@ -283,12 +348,15 @@ impl Stage {
     /// Every frame drawn goes through [`Stage::draw`] as before (its pictures, live cels and orientation included); only the
     /// drawing itself moves (`styk_engine::stage_raster`). Switching it off lets go of its frames and pictures on a worker.
     pub fn set_processor(&mut self, on: bool) {
+        let on = on || self.gpu.is_none();
         if on != self.processor.is_some() {
             self.processor = on.then(|| styk_engine::stage_raster::StageRaster::new(&self.engine));
             // The processor's pictures start empty: the live cels' slots are written to it again with the next frame.
             self.processor_live_base = None;
             // The device keeps no frame to draw a stroke's part over while it draws nothing (its next frame is drawn whole).
-            self.renderer.set_keep_frames(!on && keeps_frames(&self.device));
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.renderer.set_keep_frames(!on && keeps_frames(&gpu.device));
+            }
             self.live_writes.clear();
         }
     }
@@ -347,7 +415,9 @@ impl Stage {
     /// Destroys the graphics device as a driver reset would: the stage then reports it lost
     /// ([`Stage::device_lost`]). For tests of the interface's recovery.
     pub fn lose_device(&self) {
-        self.device.destroy();
+        if let Some(gpu) = &self.gpu {
+            gpu.device.destroy();
+        }
     }
 
     /// Whether the last frame drew nothing because the surface had no texture to give (it was lost
@@ -371,31 +441,37 @@ impl Stage {
     /// Lowers (`false`) or restores (`true`) the multisampling of the stage's edges: the preview's
     /// quality ladder under load.
     pub fn set_multisampled(&mut self, on: bool) {
-        self.renderer.set_multisampled(on);
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.renderer.set_multisampled(on);
+        }
     }
 
     /// Whether runs of primitives draw with the simpler fragment shaders that hold their kinds (`Renderer::set_shading_runs`:
     /// on where the device is a software rasterizer, which then draws a frame several times faster). The pixels are the
     /// same either way; the developer tools switch it to compare (`stage.shadingRuns`).
     pub fn set_shading_runs(&mut self, on: bool) {
-        self.renderer.set_shading_runs(on);
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.renderer.set_shading_runs(on);
+        }
     }
 
     /// Whether this stage's device chose the simpler fragment shaders: it is a software rasterizer.
     pub fn shading_runs(&self) -> bool {
-        self.renderer.shading_runs()
+        self.gpu.as_ref().map_or(true, |gpu| gpu.renderer.shading_runs())
     }
 
     /// The largest texture side the device allows: the surface cannot be larger.
     pub fn max_texture(&self) -> u32 {
-        self.device.limits().max_texture_dimension_2d
+        self.gpu.as_ref().map_or(8192, |gpu| gpu.device.limits().max_texture_dimension_2d)
     }
 
     /// The selected browser presenter uses direct Canvas drawing semantics.
     /// Prepared playback explicitly restores the portable world-grid policy.
     pub fn set_canvas_drawing(&mut self, direct: bool) {
         self.canvas_drawing = direct;
-        self.renderer.set_drawing_grid(if direct { styk_render::DrawingGrid::Destination } else { styk_render::DrawingGrid::World });
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.renderer.set_drawing_grid(if direct { styk_render::DrawingGrid::Destination } else { styk_render::DrawingGrid::World });
+        }
     }
 
     /// The graphics backend and adapter in use, for the status line and reports.
@@ -406,12 +482,15 @@ impl Stage {
     /// Sets the drawing buffer size in device pixels.
     pub fn resize(&mut self, width: u32, height: u32) {
         // A surface larger than the device's textures cannot be configured.
-        let limit = self.device.limits().max_texture_dimension_2d;
+        let limit = self.max_texture();
         let (width, height) = (width.clamp(1, limit), height.clamp(1, limit));
-        if (width, height) != (self.config.width, self.config.height) {
-            self.config.width = width;
-            self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
+        self.size = [width, height];
+        if let Some(gpu) = self.gpu.as_mut() {
+            if (width, height) != (gpu.config.width, gpu.config.height) {
+                gpu.config.width = width;
+                gpu.config.height = height;
+                gpu.surface.configure(&gpu.device, &gpu.config);
+            }
         }
     }
 
@@ -529,7 +608,7 @@ impl Stage {
     /// earlier positions (they used the current pose), or it drew a filtered layer unfiltered
     /// while its effect's shaders compile (WebGL2 compiles one a frame): the interface draws again.
     pub fn refining(&self) -> bool {
-        self.edit.refining() || self.renderer.effects_pending()
+        self.edit.refining() || self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.effects_pending())
     }
 
     /// Whether the last frame drawn lacked pictures that are still to come: 0 when it had
@@ -691,13 +770,13 @@ impl Stage {
         // A list encoded over the one before it: the renderer, holding that one, writes the primitives that changed, and the frame differs
         // from the one drawn last in those primitives (and the live slots written since): it is drawn again in that part where it can be.
         let changes = self.edit.take_changes();
-        let before = match &changes {
-            Some(changes) if self.renderer.holds_list(&changes.since) => Some((changes.since.clone(), changes.prims.clone())),
-            None if self.renderer.holds_list(&list) => Some((list.clone(), Vec::new())),
+        let before = self.gpu.as_ref().and_then(|gpu| match &changes {
+            Some(changes) if gpu.renderer.holds_list(&changes.since) => Some((changes.since.clone(), changes.prims.clone())),
+            None if gpu.renderer.holds_list(&list) => Some((list.clone(), Vec::new())),
             _ => None,
-        };
-        if let Some(changes) = changes {
-            self.renderer.note_changes(&list, &changes.since, changes.prims);
+        });
+        if let (Some(gpu), Some(changes)) = (self.gpu.as_mut(), changes) {
+            gpu.renderer.note_changes(&list, &changes.since, changes.prims);
         }
         let scene_camera = if camera { self.edit.camera() } else { None };
         let drawn = self.draw(&generation, &list, scene_camera, zoom, [pan_x, pan_y], clip_to_artboard, before)?;
@@ -727,13 +806,15 @@ impl Stage {
             return;
         }
         // What this call uploads is in the table the shaders read from the next frame on.
-        let flush = |stage: &mut Stage| stage.renderer.flush_pictures();
+        let flush = |stage: &mut Stage| { if let Some(gpu) = stage.gpu.as_mut() { gpu.renderer.flush_pictures(); } };
         if let Some((image, done)) = self.partial.take() {
             if !self.has_place(&generation.assets, &image) {
                 return;
             }
             let rows = if waiting { image.height } else { (slice / (image.width as usize * 4)).max(1) as u32 };
-            self.renderer.upload_rows(&generation.assets, &image, done, rows);
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.renderer.upload_rows(&generation.assets, &image, done, rows);
+            }
             // The processor was given the picture whole when it was taken (below), or decodes it itself when it was switched on later.
             self.upload_bytes = rows.min(image.height - done) as usize * image.width as usize * 4;
             if done + rows < image.height {
@@ -754,15 +835,20 @@ impl Stage {
             if let Some(processor) = self.processor.as_mut() {
                 processor.add_image(&generation.assets, image.clone());
             }
-            let rows = (slice / (image.width as usize * 4)).max(1) as u32;
-            if waiting || image.height <= rows {
-                self.renderer.upload_rows(&generation.assets, &image, 0, image.height);
+            if let Some(gpu) = self.gpu.as_mut() {
+                let rows = (slice / (image.width as usize * 4)).max(1) as u32;
+                if waiting || image.height <= rows {
+                    gpu.renderer.upload_rows(&generation.assets, &image, 0, image.height);
+                    self.upload_bytes += image.rgba.len();
+                    self.picture_arrived(&generation.assets, &image);
+                } else {
+                    gpu.renderer.upload_rows(&generation.assets, &image, 0, rows);
+                    self.upload_bytes += rows as usize * image.width as usize * 4;
+                    self.partial = Some((image, rows));
+                }
+            } else {
                 self.upload_bytes += image.rgba.len();
                 self.picture_arrived(&generation.assets, &image);
-            } else {
-                self.renderer.upload_rows(&generation.assets, &image, 0, rows);
-                self.upload_bytes += rows as usize * image.width as usize * 4;
-                self.partial = Some((image, rows));
             }
         }
         flush(self);
@@ -772,7 +858,7 @@ impl Stage {
     fn sync_atlas(&mut self, generation: &Arc<Generation>) {
         self.sync_atlas_layout(generation);
         // A revision may have appended pictures to a page that was there: the table of pictures must know them.
-        if self.renderer.sync_pictures(&generation.assets) {
+        if self.gpu.as_mut().is_some_and(|gpu| gpu.renderer.sync_pictures(&generation.assets)) {
             self.atlas_serial += 1;
         }
     }
@@ -781,15 +867,28 @@ impl Stage {
     fn sync_atlas_layout(&mut self, generation: &Arc<Generation>) {
         let layout = (generation.lineage, generation.assets.pages);
         let live_pages = self.live.pages();
+        if self.gpu.is_none() {
+            if self.atlas_of != Some(layout) || live_pages != self.live_pages {
+                self.atlas_of = Some(layout);
+                self.live_pages = live_pages;
+                self.atlas_serial += 1;
+                self.live.rewrite_all();
+                self.flush_live();
+            }
+            return;
+        }
         if styk_engine::on_demand(&generation.assets, self.engine.atlas_pages()) {
             return self.sync_atlas_resident(generation, live_pages);
         }
-        let appended = self.residency.is_none() && self.renderer.holds_pages() && self.atlas_of.is_some_and(|(lineage, before)| lineage == layout.0 && before <= generation.assets.pages) && live_pages >= self.live_pages;
+        let holds_pages = self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.holds_pages());
+        let appended = self.residency.is_none() && holds_pages && self.atlas_of.is_some_and(|(lineage, before)| lineage == layout.0 && before <= generation.assets.pages) && live_pages >= self.live_pages;
         if appended && self.atlas_of != Some(layout) {
             // Pictures are only ever appended: the pages that are in stay in their layers, the live cels' tiles with them. The
             // new pages take free layers, and the live pages (which follow the document's) are moved in the page map only.
             let before = self.atlas_of.map_or(0, |(_, before)| before);
-            self.renderer.extend_sprites(before, self.live_pages, layout.1, live_pages);
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.renderer.extend_sprites(before, self.live_pages, layout.1, live_pages);
+            }
             self.uploaded.move_pages(before, layout.1, self.live_pages);
             self.live_pages = live_pages;
             self.atlas_serial += 1;
@@ -800,7 +899,9 @@ impl Stage {
             self.residency = None;
             // Another project, or more atlas pages than before: the texture is allocated
             // again and every image decoded so far is uploaded again by the engine.
-            self.renderer.prepare_sprites_live(&generation.assets, live_pages);
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.renderer.prepare_sprites_live(&generation.assets, live_pages);
+            }
             self.live_pages = live_pages;
             self.atlas_serial += 1;
             self.uploaded.clear();
@@ -813,10 +914,12 @@ impl Stage {
             self.flush_live();
         } else if live_pages > self.live_pages {
             // More live slots than pages: the texture grows and keeps what it holds.
-            if self.renderer.holds_pages() {
-                self.renderer.extend_sprites(layout.1, self.live_pages, layout.1, live_pages);
-            } else {
-                self.renderer.grow_sprites(&generation.assets, live_pages);
+            if let Some(gpu) = self.gpu.as_mut() {
+                if gpu.renderer.holds_pages() {
+                    gpu.renderer.extend_sprites(layout.1, self.live_pages, layout.1, live_pages);
+                } else {
+                    gpu.renderer.grow_sprites(&generation.assets, live_pages);
+                }
             }
             self.live_pages = live_pages;
             self.atlas_serial += 1;
@@ -872,7 +975,9 @@ impl Stage {
         {
             processor.add_live(base, &runs);
         }
-        self.renderer.upload_live(base, &runs);
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.renderer.upload_live(base, &runs);
+        }
         for run in &runs {
             for cell in 0..run.cells {
                 let (x, y) = (run.x + styk_eval::drawing::BORDER + cell * styk_eval::live::CELL, run.y + styk_eval::drawing::BORDER);
@@ -928,7 +1033,9 @@ impl Stage {
         let m = orientation.map_or(upright, |o| styk_eval::view::compose(o, upright));
         // A list encoded over the one drawn last is laid out as it: its drawing tiles lie where that one's did, but in the ranges it changed.
         self.show_live_levels(generation, list, before.as_ref().map(|(held, ranges)| (held, ranges.as_slice())), m);
-        self.renderer.set_orientation(orientation);
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.renderer.set_orientation(orientation);
+        }
         // The artboard is the scene rectangle under the workspace view alone: the camera moves the scene inside it.
         let (p0, p1) = (pan, [pan[0] + doc.canvas[0] as f64 * zoom, pan[1] + doc.canvas[1] as f64 * zoom]);
         let view = ViewParams {
@@ -947,7 +1054,7 @@ impl Stage {
         if let Some(processor) = self.processor.as_mut() {
             let grid = if self.canvas_drawing { styk_render::DrawingGrid::Destination } else { styk_render::DrawingGrid::World };
             self.processor_list = (list.prims.len(), list.groups.len());
-            processor.request(styk_engine::stage_raster::Request { generation: generation.clone(), list: list.clone(), view, orientation, size: [self.config.width, self.config.height], grid });
+            processor.request(styk_engine::stage_raster::Request { generation: generation.clone(), list: list.clone(), view, orientation, size: self.size, grid });
             self.pictures = self.pictures_after(list);
             self.note_reduced(list);
             self.soft_frames += u64::from(self.loading.placeholders() > 0);
@@ -956,11 +1063,12 @@ impl Stage {
             self.live_writes.clear();
             return Ok(true);
         }
-        let target = match self.surface.get_current_texture() {
+        let Some(gpu) = self.gpu.as_mut() else { return Ok(false) };
+        let target = match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             _ => {
                 // The surface was lost or is being resized: configure it again and draw next frame.
-                self.surface.configure(&self.device, &self.config);
+                gpu.surface.configure(&gpu.device, &gpu.config);
                 self.surface_missed = true;
                 return Ok(false);
             }
@@ -972,12 +1080,12 @@ impl Stage {
             let changed = (!Arc::ptr_eq(held, list)).then_some((held.as_ref(), ranges.as_slice()));
             let tiles = self.drawing_runs.of(list, Some((held, ranges.as_slice())));
             if let Some(part) = self.live_writes.part(list, changed, tiles, m) {
-                self.renderer.redraw_within(part);
+                gpu.renderer.redraw_within(part);
             }
         }
-        self.renderer.set_list(list);
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("styk frame") });
-        self.renderer.render(&mut encoder, &view, [self.config.width, self.config.height]);
+        gpu.renderer.set_list(list);
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("styk frame") });
+        gpu.renderer.render(&mut encoder, &view, self.size);
         {
             let target_view = target.texture.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -993,12 +1101,12 @@ impl Stage {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            self.renderer.present(&mut pass);
+            gpu.renderer.present(&mut pass);
         }
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(target);
+        gpu.queue.submit([encoder.finish()]);
+        gpu.queue.present(target);
         self.live_writes.clear();
-        self.part_frames += u64::from(self.renderer.drew_part());
+        self.part_frames += u64::from(gpu.renderer.drew_part());
         self.pictures = self.pictures_after(list);
         self.note_reduced(list);
         self.soft_frames += u64::from(self.loading.placeholders() > 0);
@@ -1095,8 +1203,8 @@ impl Stage {
     /// glyph masks kept, filled by the last frame and their memory, the picture bytes the last frame
     /// uploaded, the pictures held, whether edges are multisampled and whether effect images are half floats, as JSON.
     pub fn stats(&self) -> String {
-        let s = &self.renderer.stats;
-        let (mut prims, mut groups, mut passes) = (s.prims, s.groups, s.passes);
+        let s = self.gpu.as_ref().map(|gpu| &gpu.renderer.stats);
+        let (mut prims, mut groups, mut passes) = s.map_or((0, 0, 0), |s| (s.prims, s.groups, s.passes));
         // Frames drawn on the engine's workers: what they draw, and what drawing them took.
         let processor = match &self.processor {
             Some(processor) => {
@@ -1106,13 +1214,18 @@ impl Stage {
             }
             None => "null".into(),
         };
-        let (sprite_pages, sprite_bytes) = self.renderer.sprite_memory();
+        let (sprite_pages, sprite_bytes) = self.gpu.as_ref().map_or((0, 0), |gpu| gpu.renderer.sprite_memory());
+        let target_bytes = self.gpu.as_ref().map_or(0, |gpu| gpu.renderer.target_bytes());
+        let multisampled = self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.multisampled());
+        let soft_bytes = self.gpu.as_ref().map_or(0, |gpu| gpu.renderer.soft_memory());
+        let shading_runs = self.shading_runs();
+        let float_effects = self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.float_effects());
         let (resident, loads, evictions) = self.residency_stats();
         format!(
             "{{\"prims\":{},\"groups\":{},\"passes\":{},\"downscaled\":{},\"rounds\":{},\"effectLayers\":{},\"effectPasses\":{},\"effectBytes\":{},\"layerBytes\":{},\"depthBytes\":{},\"materialBytes\":{},\"glyphMasks\":{},\"glyphMasksFilled\":{},\"glyphBytes\":{},\"spritePages\":{},\"spriteBytes\":{},\"targetBytes\":{},\"uploadBytes\":{},\"pictures\":{},\"multisampled\":{},\"layoutPages\":{},\"residentPages\":{},\"pageLoads\":{},\"pageEvictions\":{},\"shownPages\":{},\"softFrames\":{},\"softBytes\":{},\"syncMs\":{:.3},\"readyMs\":{:.3},\"shadingRuns\":{},\"partFrames\":{},\"floatEffects\":{},\"processor\":{}}}",
-            prims, groups, passes, s.downscaled, s.rounds, s.effect_layers, s.effect_passes, s.effect_bytes, s.layer_bytes, s.depth_bytes, s.material_bytes, s.glyph_masks, s.glyph_masks_filled, s.glyph_bytes,
-            sprite_pages, sprite_bytes, self.renderer.target_bytes(), self.upload_bytes, self.uploaded.len(), self.renderer.multisampled(),
-            self.atlas_of.map_or(0, |(_, pages)| pages), resident, loads, evictions, self.shown_pages.len(), self.soft_frames, self.renderer.soft_memory(), self.sync_ms, self.ready_ms, self.renderer.shading_runs(), self.part_frames, self.renderer.float_effects(), processor
+            prims, groups, passes, s.is_some_and(|s| s.downscaled), s.map_or(0, |s| s.rounds), s.map_or(0, |s| s.effect_layers), s.map_or(0, |s| s.effect_passes), s.map_or(0, |s| s.effect_bytes), s.map_or(0, |s| s.layer_bytes), s.map_or(0, |s| s.depth_bytes), s.map_or(0, |s| s.material_bytes), s.map_or(0, |s| s.glyph_masks), s.map_or(0, |s| s.glyph_masks_filled), s.map_or(0, |s| s.glyph_bytes),
+            sprite_pages, sprite_bytes, target_bytes, self.upload_bytes, self.uploaded.len(), multisampled,
+            self.atlas_of.map_or(0, |(_, pages)| pages), resident, loads, evictions, self.shown_pages.len(), self.soft_frames, soft_bytes, self.sync_ms, self.ready_ms, shading_runs, self.part_frames, float_effects, processor
         )
     }
 }
