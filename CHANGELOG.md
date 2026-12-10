@@ -6,6 +6,10 @@ What's new in each version of StykAnimate.
 
 ## [Unreleased]
 
+## [1.3.1]
+
+A redesigned VFX panel and a steadier canvas
+
 ### Added
 
 - A redesigned VFX panel: each effect opens as a card with its most useful controls first and the rest under More settings.
@@ -24,16 +28,17 @@ What's new in each version of StykAnimate.
 
 ### Fixed
 
+- Fixed the canvas staying blank after a graphics reset or failing to open on computers where hardware graphics cannot start.
+- Fixed large projects with many drawings losing the canvas when opened or switching tabs, or showing squares from other drawings in the wrong places.
+- Fixed the canvas freezing, missing painted tiles, or showing blurry pictures on computers without a dedicated graphics card.
+- Fixed saving and autosaving failing with a low-memory error on projects that still have room to save.
+- Fixed creating a movieclip from drawing layers sometimes saving a project that could not be reopened.
+- Fixed video, GIF and image-sequence exports failing on the final frame when an effect clip extends past the last frame.
+- Fixed crashes when undoing edits, selecting pixels in Draw after undoing, releasing a drag after changing selection, or dragging effects in the VFX panel.
+- Fixed strokes getting stuck on screen if painting is interrupted.
 - Fixed the app freezing for a couple of seconds the first time an effect appeared on some computers.
 - Fixed particles vanishing all at once when the figure they come from disappears.
-- Fixed the file name field in the Export window showing a partly hidden blue outline when the window was opened with the mouse.
-- Fixed large projects with many drawings losing the canvas and failing to reconnect when opened or when switching tabs.
-- Fixed the canvas failing to open on computers where hardware graphics cannot start.
-- Fixed crashes when undoing drawing or figure edits, when selecting pixels in Draw after undoing, when releasing a drag after changing selection, and when dragging effects in the VFX panel.
-- Fixed strokes getting stuck on screen if painting is interrupted.
-- Fixed saving and autosaving failing with a low-memory error on projects that still have room to save.
-- Fixed video, GIF and image-sequence exports failing on the final frame when an effect clip extends past the last frame.
-- Fixed creating a movieclip from drawing layers sometimes saving duplicate frame identities that prevented the project from reopening.
+- Fixed the file name field in the Export window showing a partly hidden blue outline when opened with the mouse.
 
 ### Performance
 
@@ -43,16 +48,6 @@ What's new in each version of StykAnimate.
 ### Removed
 
 - A few near-duplicate effect styles and the Retro, Energy and Poison presets. Projects that already use them open and play as before.
-
-## [1.3.1]
-
-A steadier canvas
-
-### Fixed
-
-- The canvas comes back by itself after the graphics driver resets, instead of staying blank until you restart StykAnimate.
-- Drawings in large projects no longer show squares of other drawings in the wrong places.
-- On computers without a usable graphics card, the canvas no longer freezes, painted squares no longer go missing, and pictures in large projects stay sharp.
 
 ## [1.3.0]
 
