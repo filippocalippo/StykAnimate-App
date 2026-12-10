@@ -270,3 +270,34 @@ fn a_live_cel_that_grows_is_written_over_the_list_before_it_in_its_block_alone()
     // After the block grows, the list before last is laid out as before: the next two lists are encoded whole.
     assert!(written as usize + 2 * grew + 1 >= tiles.len(), "and was written over the list before last: {written} of {}", tiles.len());
 }
+
+#[test]
+fn duplicate_inline_drawing_cels_share_one_tile_set_and_atlas_placement() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/drawlist/drawing-cel.json")).expect("fixture");
+    let mut tree = styk_doc::json::parse(text.as_bytes()).expect("json");
+    let figures = tree.make_obj().unwrap().get_mut("figure_types").unwrap().make_arr().unwrap();
+    let mut duplicate = figures[0].clone();
+    {
+        let obj = duplicate.make_obj().unwrap();
+        obj.set("figure_type_id", styk_doc::Value::Num(99.0));
+        if let Some(styk) = obj.get_mut("_styk").and_then(styk_doc::Value::make_obj)
+            && let Some(drawing) = styk.get_mut("drawing").and_then(styk_doc::Value::make_obj)
+        {
+            drawing.set("celId", styk_doc::Value::str("cel-duplicate-copy"));
+        }
+        let asset = &mut obj.get_mut("image_assets").unwrap().make_arr().unwrap()[0];
+        let copied_payload = asset.get("styk_tiles").and_then(styk_doc::Value::as_str).unwrap().to_string();
+        // Distinct string allocation with identical bytes (as inline < 64 KiB cels produce on load).
+        asset.make_obj().unwrap().set("styk_tiles", styk_doc::Value::str(&copied_payload));
+    }
+    figures.push(duplicate);
+
+    let mut loader = styk_eval::load::Loader::new();
+    let doc = loader.document(&tree, "duplicate-cels").expect("load");
+    let first = doc.figures[0].images[0].tiles.as_ref().expect("first cel");
+    let second = doc.figures[1].images[0].tiles.as_ref().expect("second cel");
+    assert_eq!(first.key(), second.key(), "identical inline styk_tiles payloads share one TileSet identity");
+
+    let assets = Assets::build(&doc);
+    assert_eq!(assets.cels.len(), 1, "identical drawing cels take one atlas placement instead of duplicating slots");
+}

@@ -295,10 +295,10 @@ pictures arrive. Not done.
 - **Typed views** (`styk_eval::load::Loader`) are held by a weak reference to the record they were made from
   (`Source`), so they live exactly as long as something holds the record (the document, its history), whoever
   else caches views of it; `release_unused` runs after every conversion, the session's included.
-- **Images** are in the loader's table once, however many copies of their payload a record has: a payload
+- **Images and drawing cels** are in the loader's tables once, however many copies of their payload a record has: a payload
   whose address is unknown is hashed (length and a 64-bit hash, then compared byte for byte) and found
-  among the images before it is added. Three undo and redo cycles of tdd2 now stay at 330 and 427 MiB
-  live (before: +100 MiB each cycle, 1,136 MiB after three).
+  among the images or live drawing tile sets before it is added. Three undo and redo cycles of tdd2 now stay at 330 and 427 MiB
+  live (before: +100 MiB each cycle, 1,136 MiB after three), and repeated inline or copied drawing cels share one atlas placement.
 - **The frame before the last** (`BuildMemory::rest`, `EncodeMemory::rest`): while frames follow each other (a drag, a run of seeks) the
   session keeps the scene before the one on show and the stage keeps the draw list before the one drawn, to write the next frame over them
   in place; both are let go of once the frame stays on show for 60 ms (when the stage prepares a pick), so a frame at rest holds one scene
@@ -428,11 +428,11 @@ document opens), and:
   has it soft until its pixels are in.
 - **A layout of more than 1,024 pages** (`MAX_PAGES`, 64 GiB of pictures) has no row for the pages beyond: their pictures are not
   loaded (counted as lost), the table has no entry for them and the shader draws nothing for them (never another page's picture).
-- Drawing cels' pages (decoded with the document) and the live drawing slots keep their layers for good. That holds for a page a cel is
-  placed on later too (`Residency::drawing_pins`, asked after every change of the layout, looked through once per assets): the packer puts
-  pictures and cel slots on the same pages, so a new cel's slots can go into the strip an earlier page left beside a large picture or onto
-  the last page's shelf without the layout gaining a page. A cel's tiles are decoded once and nothing asks for them again, so such a page
-  left without a layer, or given back, dropped them and drew what its layer held for another page.
+- Live drawing slots keep their layers for good; published drawing cels share the stage's bounded working set with ordinary
+  pictures and are paged in and out on demand (`CelIndex`, `Engine::decode_cels`, `PictureTable::tick_assets`), as resident
+  GPU exports already do. A document with many drawing cels never pins every drawing page into one sprite texture array
+  (which would otherwise exceed D3D12's 2 GiB single-resource limit and lose the graphics device on open or tab switch), and
+  working-set growth stays within `MAX_STAGE_LAYERS` (24 layers, 1.5 GiB) and the device's `max_texture_array_layers`.
 
 Measured on 2026-10-31 on tdd2 with release builds (one run each, an off-screen app run beside other agents' builds: directional;
 a jump is a seek to a far tick until the app paints it, a drag ends at the last tick, `soft` is the number of frames drawn with

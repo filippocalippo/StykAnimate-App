@@ -32,7 +32,7 @@ pub(crate) fn take_cleared(cleared: &mut Vec<(u32, u64)>, first: bool, bytes: us
     let count = if first { room.max(1) } else { room }.min(cleared.len());
     cleared.split_off(cleared.len() - count)
 }
-pub use residency::{drawing_pages, has_place, images_on, on_demand, pictures_of, Acquired, PlaceIndex, Residency, ATLAS_PAGES};
+pub use residency::{drawing_pages, has_place, images_on, on_demand, pictures_of, Acquired, CelIndex, PlaceIndex, Residency, ATLAS_PAGES};
 
 /// Which places of a sprite atlas hold their pixels: what a renderer that takes decoded
 /// images a slice at a time ([`Engine::take_images`]) has uploaded, so it can tell
@@ -247,9 +247,10 @@ impl Uploaded {
         }
     }
 
-    /// The pictures of the atlas page `layer` were taken away.
+    /// The pictures and drawing tiles of the atlas page `layer` were taken away.
     pub fn forget_page(&mut self, layer: u32) {
         self.places.retain(|place| (place >> 32) as u32 != layer);
+        self.refilling.retain(|place| (place >> 32) as u32 != layer);
     }
 
     /// Whether the picture laid out at `entry` is in the atlas.
@@ -292,8 +293,12 @@ pub(crate) fn picture_of_image(generation: &Generation, atlas_pages: u32, index:
     if residency::on_demand(&generation.assets, atlas_pages) { Picture::Soft(index) } else { Picture::Image(index) }
 }
 
-fn pictures_to_decode(generation: &Generation) -> usize {
-    generation.prepared.doc.images.len() + generation.assets.cels.len()
+fn pictures_to_decode(generation: &Generation, atlas_pages: u32) -> usize {
+    if residency::on_demand(&generation.assets, atlas_pages) {
+        generation.prepared.doc.images.len()
+    } else {
+        generation.prepared.doc.images.len() + generation.assets.cels.len()
+    }
 }
 
 /// Whether `picture` is a drawing cel that the engine's document does not place as `generation` did: it was replaced, and its slots
@@ -542,10 +547,25 @@ impl Engine {
         self.request_picture_jobs(generation, indices.iter().copied().map(Picture::Image), urgent);
     }
 
-    /// Refill evicted drawing cels through the same bounded picture queue and
-    /// decoder as initial publication. Callers coalesce requests by placement.
-    pub fn decode_cels(&self, generation: &Arc<Generation>, cels: &[usize]) {
-        self.request_picture_jobs(generation, cels.iter().copied().map(Picture::Cel), true);
+    /// Decodes drawing cels of `generation`'s document on demand (for a document whose pages are kept by
+    /// [`Residency`]). `urgent` ones go ahead of the queue, prefetch ones behind it.
+    pub fn decode_cels(&self, generation: &Arc<Generation>, cels: &[usize], urgent: bool) {
+        self.request_picture_jobs(generation, cels.iter().copied().map(Picture::Cel), urgent);
+    }
+
+    /// Moves the decodes of drawing cels `cels` that are queued already ahead of the rest of the queue.
+    pub fn promote_cels(&self, generation: &Arc<Generation>, cels: &[usize]) {
+        if cels.is_empty() { return }
+        let mut state = self.inner.state.lock();
+        if self.inner.stopping.load(std::sync::atomic::Ordering::SeqCst) || state.images.lineage != generation.lineage { return }
+        let wanted = |task: &crate::OrdinaryTask| matches!(task, crate::OrdinaryTask::Decode(queued, Picture::Cel(cel) | Picture::CelChanged(cel)) if queued.lineage == generation.lineage && cels.contains(cel));
+        if !state.tasks.iter().any(wanted) { return }
+        let (mut front, mut rest) = (crate::TaskQueue::new(), crate::TaskQueue::new());
+        while let Some(task) = state.tasks.pop_front() {
+            if wanted(&task) { front.push_back(task) } else { rest.push_back(task) }
+        }
+        front.append(&mut rest);
+        state.tasks = front;
     }
 
     fn request_picture_jobs(&self, generation: &Arc<Generation>, pictures: impl Iterator<Item=Picture>, urgent: bool) {
@@ -594,7 +614,7 @@ impl Engine {
             let mut state = self.inner.state.lock();
             if self.inner.stopping.load(std::sync::atomic::Ordering::SeqCst) || state.images.redecode_pending { return }
             let Some(generation) = state.current.as_ref() else { return };
-            let mut fresh = Store::for_publication(generation.lineage, pictures_to_decode(&generation));
+            let mut fresh = Store::for_publication(generation.lineage, pictures_to_decode(&generation, self.atlas_pages()));
             fresh.epoch = state.images.epoch.wrapping_add(1);
             fresh.redecode_pending = true;
             *job.front_mut().expect("prebuilt placeholder") = crate::OrdinaryTask::Redecode(DecodeScope { lineage: fresh.lineage, epoch: fresh.epoch });
@@ -616,13 +636,16 @@ impl Engine {
                 (generation, state.images.epoch)
             };
             let mut tasks = crate::TaskQueue::new();
+            let on_demand = residency::on_demand(&generation.assets, self.atlas_pages());
             for index in 0..generation.prepared.doc.images.len() {
                 tasks.push_back(crate::OrdinaryTask::Decode(generation.clone(), picture_of_image(&generation, self.atlas_pages(), index)));
             }
-            for &cel in generation.assets.cels.keys() {
-                tasks.push_back(crate::OrdinaryTask::Decode(generation.clone(), Picture::Cel(cel)));
+            if !on_demand {
+                for &cel in generation.assets.cels.keys() {
+                    tasks.push_back(crate::OrdinaryTask::Decode(generation.clone(), Picture::Cel(cel)));
+                }
             }
-            let mut fresh = Store::for_publication(generation.lineage, pictures_to_decode(&generation));
+            let mut fresh = Store::for_publication(generation.lineage, pictures_to_decode(&generation, self.atlas_pages()));
             fresh.epoch = epoch.wrapping_add(1);
             let retired = {
                 let mut state = self.inner.state.lock();

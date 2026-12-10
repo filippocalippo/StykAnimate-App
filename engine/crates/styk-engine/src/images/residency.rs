@@ -8,10 +8,12 @@
 //! tick draws, [`crate::Engine::picture_row`]) needs them. The texture is bigger than that only when one frame shows
 //! more pages.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use styk_draw::{DrawList, F_DRAWING, K_BG_IMAGE, K_IMAGE};
 use styk_eval::assets::{Assets, DecodedImage};
+
+use super::Uploaded;
 
 /// Pages of the layout a document may have before its pictures are kept by [`Residency`] instead of all at once: the
 /// layers of the sprite texture (the default of [`crate::Engine::atlas_pages`]), 64 MiB each. Measured on tdd2
@@ -38,8 +40,94 @@ impl PlaceIndex {
     }
 }
 
+/// The drawing cels of a document's layout: which cel each tile slot belongs to, which pages each cel's tiles lie on,
+/// and which cels have tiles on each page. Shared by the stage and resident GPU exports so both page drawing cels in
+/// and out on demand within a bounded GPU texture.
+#[derive(Default)]
+pub struct CelIndex {
+    /// The slot of each tile (`Assets::drawing`) by its atlas place.
+    slots: HashMap<u64, u32>,
+    /// The cel key each slot belongs to (`usize::MAX`: none).
+    owner: Vec<usize>,
+    /// The pages of each cel, ascending.
+    pages: HashMap<usize, Vec<u32>>,
+    /// The cels with tiles on each page.
+    on_page: HashMap<u32, Vec<usize>>,
+    /// The slots of each cel's tiles, every display level.
+    slots_of: HashMap<usize, Vec<u32>>,
+}
+
+impl CelIndex {
+    pub fn new(assets: &Assets) -> CelIndex {
+        let mut index = CelIndex { slots: HashMap::new(), owner: vec![usize::MAX; assets.drawing.len()], pages: HashMap::new(), on_page: HashMap::new(), slots_of: HashMap::new() };
+        for (slot, entry) in assets.drawing.iter().enumerate().filter(|(_, entry)| entry.valid) {
+            index.slots.insert(super::place(entry.layer, entry.x, entry.y), slot as u32);
+        }
+        for (&cel, (_, tile_slots)) in &assets.cels {
+            let mut pages: Vec<u32> = Vec::new();
+            let mut slots: Vec<u32> = Vec::new();
+            for &slot in tile_slots.iter().flatten() {
+                if let Some(owner) = index.owner.get_mut(slot as usize) {
+                    *owner = cel;
+                }
+                slots.push(slot);
+                if let Some(entry) = assets.drawing.get(slot as usize).filter(|entry| entry.valid) {
+                    pages.push(entry.layer);
+                }
+            }
+            pages.sort_unstable();
+            pages.dedup();
+            for &page in &pages {
+                index.on_page.entry(page).or_default().push(cel);
+            }
+            index.pages.insert(cel, pages);
+            index.slots_of.insert(cel, slots);
+        }
+        index
+    }
+
+    /// The drawing cels whose published tiles `list` draws, ascending (live cel tiles sit past `assets.pages` and are not in `slots`).
+    pub fn of(&self, list: &DrawList) -> Vec<usize> {
+        let mut cels: Vec<usize> = Vec::new();
+        let mut last = usize::MAX;
+        for prim in &list.prims {
+            if prim.kind & 255 != K_IMAGE || prim.kind & F_DRAWING == 0 {
+                continue;
+            }
+            let Some(&slot) = self.slots.get(&super::record_place(prim.b[2], prim.c[0], prim.c[1])) else { continue };
+            let cel = self.owner[slot as usize];
+            if cel != usize::MAX && cel != last && !cels.contains(&cel) {
+                cels.push(cel);
+            }
+            last = cel;
+        }
+        cels.sort_unstable();
+        cels
+    }
+
+    /// The layout pages that hold tiles of `cel`, ascending.
+    pub fn pages_of(&self, cel: usize) -> &[u32] {
+        self.pages.get(&cel).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The drawing cels that have at least one tile on `page`.
+    pub fn on_page(&self, page: u32) -> &[usize] {
+        self.on_page.get(&page).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The atlas slots of `cel`, across every display level.
+    pub fn slots_of(&self, cel: usize) -> &[u32] {
+        self.slots_of.get(&cel).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Whether every valid tile slot of `cel` is currently uploaded in `uploaded`.
+    pub fn all_uploaded(&self, assets: &Assets, uploaded: &Uploaded, cel: usize) -> bool {
+        self.slots_of(cel).iter().all(|&slot| assets.drawing.get(slot as usize).is_none_or(|entry| !entry.valid || uploaded.has(entry)))
+    }
+}
+
 /// The pictures (indices into the document's images) `list` draws, in ascending order: its images and backgrounds, not
-/// the drawing cels' tiles (their pages stay resident).
+/// the drawing cels' tiles (those are tracked by [`CelIndex`]).
 pub fn pictures_of(list: &DrawList, index: &PlaceIndex) -> Vec<u32> {
     let mut pictures: Vec<u32> = Vec::new();
     let mut last = u32::MAX;
@@ -65,14 +153,15 @@ pub fn images_on(assets: &Assets, page: u32) -> Vec<usize> {
     assets.atlas.iter().enumerate().filter(|(_, entry)| entry.valid && entry.layer == page).map(|(index, _)| index).collect()
 }
 
-/// Whether the pixels of `image` have a place to go: a soft copy always has one, a drawing cel's tile lies on a page that
-/// never leaves, and a picture of the document needs its page to have a layer. Rows of a picture whose page has none
-/// are not written: they would be missing from it when the page is given a layer again.
+/// Whether the pixels of `image` have a place to go: a soft copy always has one, and a picture or drawing cel tile
+/// needs its page to have a layer. Rows or tiles whose page has none are not written: they would be missing or land
+/// in another page when the page is given a layer again.
 pub fn has_place(residency: &Residency, assets: &Assets, image: &DecodedImage) -> bool {
-    if image.soft || image.drawing {
+    if image.soft {
         return true;
     }
-    assets.atlas.get(image.index as usize).filter(|entry| entry.valid).is_some_and(|entry| residency.layer_of(entry.layer).is_some())
+    let entry = if image.drawing { assets.drawing.get(image.index as usize) } else { assets.atlas.get(image.index as usize) };
+    entry.filter(|entry| entry.valid).is_some_and(|entry| residency.layer_of(entry.layer).is_some())
 }
 
 /// The pages that hold drawing cel tiles: they are decoded with the document and never leave.
@@ -535,20 +624,52 @@ mod tests {
     }
 
     #[test]
+    fn cel_index_finds_published_cels_and_ignores_live_tiles() {
+        use styk_eval::assets::AtlasEntry;
+        let cel = std::sync::Arc::new(styk_eval::doc::DrawingTiles::new([0.0; 2], 1.0, None, Vec::new(), vec![vec![(0, 0), (1, 0)]]));
+        let mut assets = Assets::default();
+        assets.pages = 3;
+        assets.drawing.push(AtlasEntry { layer: 1, x: 2, y: 2, w: 64, h: 64, source_w: 64, source_h: 64, valid: true });
+        assets.drawing.push(AtlasEntry { layer: 2, x: 70, y: 2, w: 64, h: 64, source_w: 64, source_h: 64, valid: true });
+        assets.cels.insert(cel.key(), (cel.clone(), vec![vec![0, 1]]));
+
+        let index = CelIndex::new(&assets);
+        assert_eq!(index.pages_of(cel.key()), &[1, 2]);
+        assert_eq!(index.on_page(1), &[cel.key()]);
+        assert_eq!(index.on_page(2), &[cel.key()]);
+        let live_entry = AtlasEntry { layer: 3, x: 2, y: 2, w: 64, h: 64, source_w: 64, source_h: 64, valid: true };
+        let tile_prim = |entry: AtlasEntry| styk_draw::Prim { kind: K_IMAGE | F_DRAWING, group: 0, color: 0, paint: 0, a: [0.0; 4], b: [0.0, 0.0, entry.layer as f32, 0.0], c: entry.uv() };
+        let list = DrawList { prims: vec![tile_prim(assets.drawing[0]), tile_prim(live_entry)], ..Default::default() };
+        assert_eq!(index.of(&list), vec![cel.key()]);
+
+        let mut uploaded = Uploaded::default();
+        assert!(!index.all_uploaded(&assets, &uploaded, cel.key()));
+        uploaded.mark(1, 2, 2);
+        assert!(!index.all_uploaded(&assets, &uploaded, cel.key()));
+        uploaded.mark(2, 70, 2);
+        assert!(index.all_uploaded(&assets, &uploaded, cel.key()));
+        uploaded.forget_page(1);
+        assert!(!index.all_uploaded(&assets, &uploaded, cel.key()));
+    }
+
+    #[test]
     fn pixels_of_a_picture_whose_page_has_no_layer_have_no_place() {
         use styk_eval::assets::AtlasEntry;
         let mut assets = Assets::default();
         assets.atlas.push(AtlasEntry { layer: 1, x: 1, y: 1, w: 8, h: 8, source_w: 8, source_h: 8, valid: true });
+        assets.drawing.push(AtlasEntry { layer: 1, x: 2, y: 2, w: 64, h: 64, source_w: 64, source_h: 64, valid: true });
         let image = |soft: bool, drawing: bool| DecodedImage { index: 0, drawing, soft, width: 10, height: 10, rgba: Vec::new(), placement: 0 };
         let mut residency = Residency::new(4, 1);
         assert!(!has_place(&residency, &assets, &image(false, false)), "its page has no layer yet");
         assert!(has_place(&residency, &assets, &image(true, false)), "a soft copy always has a place");
-        assert!(has_place(&residency, &assets, &image(false, true)), "a drawing tile's page never leaves");
+        assert!(!has_place(&residency, &assets, &image(false, true)), "a drawing tile needs its page to have a layer");
         given(residency.acquire(1, &[], false));
         assert!(has_place(&residency, &assets, &image(false, false)));
-        // Another page takes the only layer: the picture has none again.
+        assert!(has_place(&residency, &assets, &image(false, true)));
+        // Another page takes the only layer: neither the picture nor the drawing tile has one again.
         given(residency.acquire(2, &[], false));
         assert!(!has_place(&residency, &assets, &image(false, false)));
+        assert!(!has_place(&residency, &assets, &image(false, true)));
     }
 
     #[test]

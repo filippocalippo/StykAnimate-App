@@ -388,8 +388,8 @@ fn a_frame_that_draws_the_slots_a_replaced_cel_gave_waits_until_the_new_tiles_ar
         DrawList { prims: vec![Prim { kind: K_IMAGE, group: 0, color: 0, paint: 0, a: [0.0; 4], b: [0.0, 0.0, entry.layer as f32, 0.0], c: entry.uv() }], ..Default::default() }
     };
     assert!(!uploaded.lacks(&sampling(&assets, &cel(&first))) && !uploaded.refilling_in(&sampling(&assets, &cel(&first))), "the cel placed first is in");
-    // The same file read again: the next cel, in the slots of the one before.
-    let next = loader.document(&styk_doc::json::parse(&std::fs::read(&path).unwrap()).unwrap(), "p").unwrap();
+    // A distinct cel payload (loaded with its own loader so it has a fresh TileSet identity) takes the slots of the one before.
+    let next = styk_eval::load::Loader::new().document(&styk_doc::json::parse(&std::fs::read(&path).unwrap()).unwrap(), "p").unwrap();
     let replaced = assets.extended(&next);
     uploaded.observe(&replaced);
     let list = sampling(&replaced, &cel(&next));
@@ -472,10 +472,27 @@ fn the_places_of_a_refused_cel_become_tiles_only_as_the_renderer_takes_them() {
     engine.activate(&opened.typed, &opened.tree, 1).unwrap();
     // The first publication is decoded and not taken, so the atlas holds nothing the next may share: it is written whole.
     while engine.step() {}
-    // The same cel made anew: its slots are the ones of the cel before, and its decode is refused.
+    // A changed cel (first two tiles' PNGs swapped): its slots are the ones of the cel before, and its decode is refused.
     let mut next = opened.tree.clone();
     let asset = &mut next.make_obj().unwrap().get_mut("figure_types").unwrap().make_arr().unwrap()[0].make_obj().unwrap().get_mut("image_assets").unwrap().make_arr().unwrap()[0];
-    let payload = asset.get("styk_tiles").and_then(styk_doc::Value::as_str).expect("the cel's tiles").to_string();
+    let blob = asset.get("styk_tiles").and_then(styk_doc::Value::payload_bytes).expect("the cel's tiles");
+    let mut parsed = styk_eval::drawing::parse_tiles(&blob).expect("tiles");
+    let swap = parsed[0].2.clone();
+    parsed[0].2 = parsed[1].2.clone();
+    parsed[1].2 = swap;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0x5459_5453u32.to_be_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&64u32.to_le_bytes());
+    bytes.extend_from_slice(&(parsed.len() as u32).to_le_bytes());
+    for (x, y, png) in &parsed {
+        bytes.extend_from_slice(&(*x as u32).to_le_bytes());
+        bytes.extend_from_slice(&(*y as u32).to_le_bytes());
+        bytes.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(png);
+    }
+    use base64::Engine as _;
+    let payload = format!("data:application/x-styk-tiles;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
     asset.make_obj().unwrap().set("styk_tiles", styk_doc::Value::str(&payload));
     engine.publish_tree(opened.lineage(), next, 2).unwrap().expect("the document is the engine's");
     assert!(engine.take_images(usize::MAX).is_empty(), "what the first publication decoded is for the cel the second replaced: dropped");
@@ -495,6 +512,42 @@ fn the_places_of_a_refused_cel_become_tiles_only_as_the_renderer_takes_them() {
     let rest = engine.take_images(usize::MAX);
     assert_eq!(1 + 3 + rest.len(), tiles);
     assert_eq!(engine.images_backlog(), (0, 0));
+}
+
+#[test]
+fn on_demand_publication_defers_drawing_cels_and_decodes_them_when_asked() {
+    use base64::Engine as _;
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../styk-eval/tests/fixtures/drawlist/drawing-cel.json");
+    let mut tree = styk_doc::json::parse(&std::fs::read(file).unwrap()).unwrap();
+    // A 4,094² PNG fills page 0 so the drawing cel packs onto page 1 (2 pages > atlas_pages(1)).
+    let mut png = Vec::new();
+    let img = image::RgbaImage::new(4094, 4094);
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
+    let bg = styk_doc::json::parse(format!(r#"{{"background_id":1,"kind":1,"width":4094,"height":4094,"data_url":"{url}"}}"#).as_bytes()).unwrap();
+    tree.make_obj().unwrap().set("backgrounds", styk_doc::Value::Arr(Arc::new(vec![bg])));
+    let json = styk_doc::json::to_string(&tree);
+
+    let engine = Engine::new(clock, Budgets::for_device(None));
+    engine.set_atlas_pages(1);
+    engine.open(json.as_bytes(), "json", "on-demand cel").unwrap();
+    let generation = engine.generation().unwrap();
+    assert!(on_demand(&generation.assets, engine.atlas_pages()), "2-page document uses on-demand residency when atlas_pages=1");
+    // Only the 1 image's soft copy is queued on open; the drawing cel is deferred until requested.
+    assert_eq!(engine.images_pending(), 1, "only soft picture copy queued; drawing cel deferred");
+    while engine.step() {}
+    let initial = engine.take_images(usize::MAX);
+    assert!(initial.iter().all(|image| image.soft && !image.drawing), "no cel tiles decoded until requested");
+    assert_eq!(engine.images_pending(), 0);
+
+    let cel = *generation.assets.cels.keys().next().expect("one cel");
+    engine.decode_cels(&generation, &[cel], true);
+    assert!(engine.images_pending() > 0, "requested cel is queued");
+    while engine.step() {}
+    let decoded = engine.take_images(usize::MAX);
+    let expected: usize = generation.assets.cels[&cel].1.iter().map(Vec::len).sum();
+    assert_eq!(decoded.iter().filter(|image| image.drawing).count(), expected, "all tile levels of the requested cel decode on demand");
+    assert_eq!(engine.images_pending(), 0);
 }
 
 #[test]

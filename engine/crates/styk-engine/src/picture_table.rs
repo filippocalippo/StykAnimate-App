@@ -8,16 +8,23 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::images::{pictures_of, PlaceIndex};
+use crate::images::{pictures_of, CelIndex, PlaceIndex};
 use crate::{Engine, Generation};
 
 /// Ticks a background task fills.
 const CHUNK: u32 = 4;
 
+/// What a single tick draws, for prefetching resident pictures and drawing cels ahead of playback and scrubbing.
+#[derive(Clone)]
+pub struct TickAssets {
+    pub pictures: Arc<[u32]>,
+    pub cels: Arc<[usize]>,
+}
+
 #[derive(Default)]
 pub(crate) struct PictureTable {
     generation: u64,
-    rows: Vec<Option<Arc<[u32]>>>,
+    rows: Vec<Option<TickAssets>>,
     done: u32,
 }
 
@@ -44,21 +51,22 @@ impl Engine {
         let generation = generation.clone();
         self.spawn_idle(move |engine| {
             let index = Arc::new(PlaceIndex::new(&generation.assets));
+            let cels = Arc::new(CelIndex::new(&generation.assets));
             for start in (0..ticks).step_by(CHUNK as usize) {
-                let (generation, index) = (generation.clone(), index.clone());
-                engine.spawn_idle(move |engine| engine.fill_picture_rows(&generation, &index, start, (start + CHUNK).min(ticks)));
+                let (generation, index, cels) = (generation.clone(), index.clone(), cels.clone());
+                engine.spawn_idle(move |engine| engine.fill_picture_rows(&generation, &index, &cels, start, (start + CHUNK).min(ticks)));
             }
         });
     }
 
-    fn fill_picture_rows(&self, generation: &Generation, index: &PlaceIndex, start: u32, end: u32) {
+    fn fill_picture_rows(&self, generation: &Generation, index: &PlaceIndex, cels: &CelIndex, start: u32, end: u32) {
         for tick in start..end {
             if self.inner.stopping.load(std::sync::atomic::Ordering::SeqCst) || lock(&self.inner.picture_table).generation != generation.id {
                 return;
             }
-            // The frames the stage draws are culled to the artboard: a picture off it is not one a layer is wanted for.
+            // The frames the stage draws are culled to the artboard: a picture or cel off it is not one a layer is wanted for.
             let frame = crate::frames::produce(generation, tick as f64, &[], false, true, self.inner.clock.clone());
-            let row: Arc<[u32]> = pictures_of(&frame.list, index).into();
+            let row = TickAssets { pictures: pictures_of(&frame.list, index).into(), cels: cels.of(&frame.list).into() };
             let mut table = lock(&self.inner.picture_table);
             if table.generation == generation.id {
                 table.rows[tick as usize] = Some(row);
@@ -67,14 +75,19 @@ impl Engine {
         }
     }
 
-    /// The pictures (indices into the document's images) tick `tick` of generation `generation` draws, once the table has
-    /// that row. `None` while it has not, or when another generation's table is the one held; never waits.
-    pub fn picture_row(&self, generation: u64, tick: u32) -> Option<Arc<[u32]>> {
+    /// The pictures and drawing cels tick `tick` of generation `generation` draws, once the table has that row.
+    pub fn tick_assets(&self, generation: u64, tick: u32) -> Option<TickAssets> {
         let table = self.inner.picture_table.try_lock().ok()?;
         if table.generation != generation {
             return None;
         }
         table.rows.get(tick as usize)?.clone()
+    }
+
+    /// The pictures (indices into the document's images) tick `tick` of generation `generation` draws, once the table has
+    /// that row. `None` while it has not, or when another generation's table is the one held; never waits.
+    pub fn picture_row(&self, generation: u64, tick: u32) -> Option<Arc<[u32]>> {
+        self.tick_assets(generation, tick).map(|row| row.pictures)
     }
 
     /// Ticks of `generation`'s table that are made, and its size.

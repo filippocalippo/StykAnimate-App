@@ -39,7 +39,12 @@ impl Prepared {
         let previous = current.as_ref().filter(|previous| previous.lineage == generation.lineage);
         let count = if preload_stage { generation.prepared.doc.images.len() } else { 0 };
         let known = previous.as_ref().map_or(0, |previous| previous.prepared.doc.images.len().min(count));
-        let cels: Vec<usize> = generation.assets.cels.keys().copied().filter(|cel| preload_stage && !previous.as_ref().is_some_and(|old| old.assets.cels.contains_key(cel))).collect();
+        let on_demand = images::on_demand(&generation.assets, atlas_pages);
+        let cels: Vec<usize> = if preload_stage && !on_demand {
+            generation.assets.cels.keys().copied().filter(|cel| !previous.as_ref().is_some_and(|old| old.assets.cels.contains_key(cel))).collect()
+        } else {
+            Vec::new()
+        };
         let mut tasks = TaskQueue::new();
         // A document whose pictures the stage keeps a few pages at a time decodes their soft copies, and the pictures
         // themselves when a frame needs them.

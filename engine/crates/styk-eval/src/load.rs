@@ -49,6 +49,9 @@ pub struct Loader {
     /// The tiles of a drawing cel by the address of the payload they were read from (a figure record that changed only in
     /// its bounds or revision names the same payload): read once, shared by every view of them.
     tile_sets: HashMap<usize, (Payload, Arc<TileSet>)>,
+    /// The drawing cel tile sets with the same payload length and hash, so duplicate inline or copied cels share one
+    /// parsed tile set and one GPU atlas placement instead of duplicating their tiles.
+    tile_sets_by_content: HashMap<(usize, u64), Vec<Weak<TileSet>>>,
     /// The images with the same length and hash, to find an image whose payload was made anew.
     images_by_content: HashMap<(usize, u64), Vec<u32>>,
     /// Typed views by the address of the record they were built from. The source
@@ -248,6 +251,7 @@ impl Loader {
             notes: Vec::new(),
             image_of: HashMap::new(),
             tile_sets: HashMap::new(),
+            tile_sets_by_content: HashMap::new(),
             images_by_content: HashMap::new(),
             figures: HashMap::new(),
             keyframes: HashMap::new(),
@@ -588,6 +592,10 @@ impl Loader {
         self.tracks.retain(|_, (source, _)| source.held());
         self.image_of.retain(|_, (payload, _)| payload.held());
         self.tile_sets.retain(|_, (payload, _)| payload.held());
+        self.tile_sets_by_content.retain(|_, list| {
+            list.retain(|entry| entry.strong_count() > 0);
+            !list.is_empty()
+        });
         let live: std::collections::HashSet<usize> = self.figures.values().map(|(_, figure)| Arc::as_ptr(figure) as usize).collect();
         self.styled.retain(|(base, _), _| live.contains(base));
     }
@@ -786,9 +794,24 @@ impl Loader {
             let set = match self.tile_sets.get(&identity) {
                 Some((_, set)) => set.clone(),
                 None => {
-                    let tiles = crate::drawing::parse_tiles(&field.payload_bytes()?)?;
-                    let levels = crate::drawing::level_tiles(&tiles);
-                    let set = Arc::new(TileSet { tiles, levels, identity: Arc::new(()), decoded_bounds: Arc::default(), tile_ink: Arc::default() });
+                    let bytes = field.payload_bytes()?;
+                    let content = (bytes.len(), content_hash(&bytes));
+                    let tiles = crate::drawing::parse_tiles(&bytes)?;
+                    let existing = self.tile_sets_by_content.get(&content).and_then(|known| {
+                        known.iter().filter_map(Weak::upgrade).find(|set| {
+                            set.tiles.len() == tiles.len()
+                                && set.tiles.iter().zip(&tiles).all(|((ax, ay, ab), (bx, by, bb))| ax == bx && ay == by && **ab == **bb)
+                        })
+                    });
+                    let set = match existing {
+                        Some(set) => set,
+                        None => {
+                            let levels = crate::drawing::level_tiles(&tiles);
+                            let set = Arc::new(TileSet { tiles, levels, identity: Arc::new(()), decoded_bounds: Arc::default(), tile_ink: Arc::default() });
+                            self.tile_sets_by_content.entry(content).or_default().push(Arc::downgrade(&set));
+                            set
+                        }
+                    };
                     self.tile_sets.insert(identity, (payload, set.clone()));
                     set
                 }
