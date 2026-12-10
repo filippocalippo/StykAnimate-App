@@ -49,8 +49,9 @@ pub struct Loader {
     /// The tiles of a drawing cel by the address of the payload they were read from (a figure record that changed only in
     /// its bounds or revision names the same payload): read once, shared by every view of them.
     tile_sets: HashMap<usize, (Payload, Arc<TileSet>)>,
-    /// The drawing cel tile sets with the same payload length and hash, so duplicate inline or copied cels share one
-    /// parsed tile set and one GPU atlas placement instead of duplicating their tiles.
+    /// Within one [`Loader::document`] load, drawing cel tile sets by payload length and hash so duplicate inline cels
+    /// in the same document share one parsed tile set and one GPU atlas placement; cleared after each load so a newly
+    /// parsed document still gets distinct cel identities.
     tile_sets_by_content: HashMap<(usize, u64), Vec<Weak<TileSet>>>,
     /// The images with the same length and hash, to find an image whose payload was made anew.
     images_by_content: HashMap<(usize, u64), Vec<u32>>,
@@ -313,7 +314,10 @@ impl Loader {
     /// refusal are those of converting them in order.
     pub fn document_with(&mut self, d: &Value, name: &str, fan: &dyn Fanout) -> Result<Document, Error> {
         self.converted = Converted::default();
-        let mut document = self.nested_document(d, name, fan)?;
+        self.tile_sets_by_content.clear();
+        let result = self.nested_document(d, name, fan);
+        self.tile_sets_by_content.clear();
+        let mut document = result?;
         document.images = self.images.clone();
         // Each distinct note once, and a bounded number of them however many revisions are read.
         let mut notes: Vec<String> = Vec::new();
