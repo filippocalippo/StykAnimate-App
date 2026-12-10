@@ -33,7 +33,7 @@ What's new in each version of StykAnimate.
 - Fixed strokes getting stuck on screen if painting is interrupted.
 - Fixed saving and autosaving failing with a low-memory error on projects that still have room to save.
 - Fixed video, GIF and image-sequence exports failing on the final frame when an effect clip extends past the last frame.
-- Projects saved with duplicate frame identities now open and repair themselves on save.
+- Fixed creating a movieclip from drawing layers sometimes saving duplicate frame identities that prevented the project from reopening.
 
 ### Performance
 

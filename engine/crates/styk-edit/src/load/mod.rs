@@ -408,18 +408,7 @@ fn prepare(report: &mut Value, fan: &dyn Fanout, mend: bool) -> Result<Prepared,
         legacy::normalize(report)?;
     }
     frames::intern_pose_sequences(report)?;
-    let mut next_frame_identity = match frames::validate_frame_identity(report) {
-        Ok(next) => next,
-        Err(refusal) if mend && matches!(&refusal, EditError::Invalid(key) if key == "errors.editorFrames.frameSourceIdentitiesMustBeValidAndUnique") => {
-            let mended = frames::repair_frame_identities(report);
-            if mended == 0 {
-                return Err(refusal);
-            }
-            repaired += mended;
-            frames::validate_frame_identity(report)?
-        }
-        Err(refusal) => return Err(refusal),
-    };
+    let mut next_frame_identity = frames::validate_frame_identity(report)?;
     if empty {
         if !missing(path(Some(report), &["_styk", "simpleFrameDraft"])) {
             return fail("errors.editorLoad.anEmptyNativeAnimationCannotContainASaved");
