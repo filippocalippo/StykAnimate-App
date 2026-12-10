@@ -191,6 +191,87 @@ pub(super) fn validate_frame_identity(report: &Value) -> Result<f64, EditError> 
     Ok(next)
 }
 
+/// Mends duplicate or mismatched `_styk.frameId` values across `keyframes` and `_styk.frameSources`
+/// when opening a damaged project under `mend`: aligns `frameSources[key]._styk.frameId` to its
+/// valid map key, drops redundant `frameSources` entries colliding with a keyframe id, and assigns
+/// fresh unused `frame-<n>` ids to colliding keyframes. Returns how many entries were mended.
+pub(super) fn repair_frame_identities(report: &mut Value) -> usize {
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut next: u64 = 1;
+    let mut note_id = |id: &str| {
+        used.insert(id.to_string());
+        if let Some(digits) = id.strip_prefix("frame-").filter(|d| positive_canonical(d)) {
+            if let Ok(n) = digits.parse::<u64>() {
+                next = next.max(n.saturating_add(1));
+            }
+        }
+    };
+    for frame in items(report.get("keyframes")) {
+        if let Some(id) = text(path(Some(&frame), &["_styk", "frameId"])).filter(|id| valid_id(id)) {
+            note_id(id);
+        }
+    }
+    for (key, frame) in entries(path(Some(report), &["_styk", "frameSources"])) {
+        if valid_id(&key) {
+            note_id(&key);
+        }
+        if let Some(id) = text(path(Some(frame), &["_styk", "frameId"])).filter(|id| valid_id(id)) {
+            note_id(id);
+        }
+    }
+    let mut fresh = || -> String {
+        loop {
+            let candidate = format!("frame-{next}");
+            next = next.saturating_add(1);
+            if used.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    };
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut mended = 0usize;
+    if let Some(keyframes) = report.make_obj().and_then(|root| root.get_mut("keyframes")).and_then(Value::make_arr) {
+        for frame in keyframes.iter_mut() {
+            let existing = text(path(Some(frame), &["_styk", "frameId"])).map(str::to_string);
+            let Some(id) = existing else { continue };
+            if valid_id(&id) && seen.insert(id) {
+                continue;
+            }
+            let replacement = fresh();
+            seen.insert(replacement.clone());
+            if let Some(frame_obj) = frame.make_obj() {
+                let mut styk = frame_obj.get("_styk").and_then(Value::as_obj).cloned().unwrap_or_default();
+                styk.set("frameId", Value::str(&replacement));
+                frame_obj.set("_styk", Value::object(styk));
+                mended += 1;
+            }
+        }
+    }
+    if let Some(sources) = super::child_mut(report, &[super::Step::Key("_styk"), super::Step::Key("frameSources")]).and_then(Value::make_obj) {
+        let keys: Vec<String> = sources.keys().map(|k| k.to_string()).collect();
+        for key in keys {
+            if !valid_id(&key) || seen.contains(&key) {
+                sources.remove(&key);
+                mended += 1;
+                continue;
+            }
+            seen.insert(key.clone());
+            if let Some(frame) = sources.get_mut(&key) {
+                let current = text(path(Some(frame), &["_styk", "frameId"]));
+                if current != Some(key.as_str()) {
+                    if let Some(frame_obj) = frame.make_obj() {
+                        let mut styk = frame_obj.get("_styk").and_then(Value::as_obj).cloned().unwrap_or_default();
+                        styk.set("frameId", Value::str(&key));
+                        frame_obj.set("_styk", Value::object(styk));
+                        mended += 1;
+                    }
+                }
+            }
+        }
+    }
+    mended
+}
+
 /// `validateSimpleFrameDraft(report, {validateFrame: false})`: the working frame of the simple timeline.
 pub(super) fn validate_simple_frame_draft(report: &Value) -> Result<(), EditError> {
     let state = path(Some(report), &["_styk", "simpleFrameDraft"]);
@@ -225,4 +306,31 @@ pub(super) fn validate_simple_frame_draft(report: &Value) -> Result<(), EditErro
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod frame_identity_repair_tests {
+    use super::*;
+    use styk_doc::json::parse;
+
+    #[test]
+    fn repairs_duplicate_and_mismatched_frame_identities() {
+        let mut doc = parse(br#"{
+            "keyframes": [
+                {"_styk": {"frameId": "frame-1"}, "objects": []},
+                {"_styk": {"frameId": "frame-1"}, "objects": []}
+            ],
+            "_styk": {
+                "frameSources": {
+                    "frame-1": {"_styk": {"frameId": "frame-1"}, "objects": []},
+                    "frame-2": {"_styk": {"frameId": "wrong-id"}, "objects": []}
+                }
+            }
+        }"#).unwrap();
+        assert!(validate_frame_identity(&doc).is_err());
+        let mended = repair_frame_identities(&mut doc);
+        assert_eq!(mended, 3, "duplicate keyframe id, colliding frameSource, and mismatched frameSource id all repaired");
+        let next = validate_frame_identity(&doc).expect("repaired document validates cleanly");
+        assert!(next >= 4.0);
+    }
 }

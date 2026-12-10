@@ -89,6 +89,23 @@ impl Cache {
     pub(crate) fn work(&self, generation: Option<Arc<Generation>>) -> Work {
         Work { generation, storage: self.storage.clone() }
     }
+
+    /// Drains cached prepared frames immediately so memory is reclaimed before a save refuses.
+    /// Returns the storage handle to clear outside the engine `State` lock.
+    pub(super) fn shed_storage(&mut self) -> Arc<Mutex<Storage>> {
+        self.summary.cached = 0;
+        self.summary.cached_bytes = 0;
+        self.storage.clone()
+    }
+}
+
+pub(super) fn drain_storage(storage: &Mutex<Storage>) {
+    let drained = {
+        let mut guard = storage.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.bytes = 0;
+        std::mem::take(&mut guard.entries)
+    };
+    drop(drained);
 }
 
 pub(crate) struct Work {

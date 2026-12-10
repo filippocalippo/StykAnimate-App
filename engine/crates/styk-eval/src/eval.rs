@@ -766,7 +766,10 @@ impl Prepared {
             ticks: Vec::new(),
         };
         let mut rows = native_timeline(&doc);
-        let clip_end = doc.camera_motion.iter().map(|c| c.start + c.duration).fold(0.0, f64::max) as u32;
+        let vfx_end = doc.vfx_clips.as_ref().map_or(0.0, |clips| {
+            clips.clips.iter().filter_map(|c| c.duration.map(|d| c.start + d)).fold(0.0, f64::max)
+        });
+        let clip_end = doc.camera_motion.iter().map(|c| c.start + c.duration).fold(vfx_end, f64::max).ceil().max(0.0) as u32;
         let channels = doc.animation.as_ref().map(|animation| crate::channels::Compiled::new(&doc, animation));
         let mut tracks = HashMap::new();
         let mut imported = HashMap::new();
@@ -1882,5 +1885,13 @@ mod patch_cache_tests {
             let (replaced, made, distinct) = cold.patch_tracks();
             assert!(made <= replaced && distinct <= made, "{replaced} replaced, {made} asked, {distinct} different");
         }
+    }
+
+    #[test]
+    fn timed_vfx_clip_extending_past_sheet_duration_extends_total_ticks() {
+        let tree = styk_doc::json::parse(br#"{"version":5,"canvas_width":640,"canvas_height":360,"fps":24,"figure_types":[],"keyframes":[{"duration_raw":1,"objects":[]}],"_styk":{"layers":{"version":1,"order":["layer-1"],"byId":{"layer-1":{"id":"layer-1","name":"Layer 1","visible":true,"locked":false}},"assignments":{}},"layerSheet":{"version":1,"duration":10,"nextId":2,"tracks":{"scene":{"end":10,"keys":[]},"camera":{"end":10,"keys":[]},"layer-1":{"end":10,"keys":[]}}},"vfxClips":{"version":1,"clips":[{"id":"clip-1","name":"Blur","target":{"kind":"scene"},"start":8,"duration":4,"offset":0,"enabled":true,"includeAttached":false,"strength":1,"fadeIn":0,"fadeOut":0,"effects":[{"version":1,"id":"fx-1","type":"blur","enabled":true,"params":{"radius":4}}],"keys":{}}]}}}"#).unwrap();
+        let doc = crate::from_value(&tree, "").unwrap();
+        let prepared = Prepared::new(Arc::new(doc));
+        assert_eq!(prepared.total_ticks, 12, "timed VFX clip end (8 + 4 = 12) extends total_ticks past sheet.duration (10)");
     }
 }

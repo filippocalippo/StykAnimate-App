@@ -528,3 +528,33 @@ fn the_scene_check_starts_on_a_worker_only_where_the_interface_lends_one_aside()
         }
     }
 }
+
+#[test]
+fn save_sheds_caches_before_refusing_on_tight_memory() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use styk_formats::files::Host;
+    struct SheddingHost {
+        sheds: AtomicUsize,
+        held: std::sync::Mutex<Option<styk_alloc::Reservation>>,
+    }
+    impl Host for SheddingHost {
+        fn cancelled(&self) -> bool { false }
+        fn shed_caches(&self) {
+            self.sheds.fetch_add(1, Ordering::SeqCst);
+            *self.held.lock().unwrap() = None;
+        }
+    }
+    let tree = tree("engine/tests/edit/startup.document.json");
+    // Reserve enough so the ~64 MiB save initially exceeds headroom, then release it in shed_caches().
+    let held = styk_alloc::reserve(70 << 20).expect("unbounded reserve succeeds");
+    let baseline = styk_alloc::live_bytes() + styk_alloc::reserved_bytes();
+    // Ceiling is 15/16 of limit; choose limit so ceiling is ~30 MiB above `baseline` (too small for
+    // ~64 MiB while `held` is live, plenty once `shed_caches()` drops the 70 MiB reservation).
+    let limit = ((baseline + (30 << 20)) * 16) / 15;
+    styk_alloc::with_limit(limit, || {
+        let host = SheddingHost { sheds: AtomicUsize::new(0), held: std::sync::Mutex::new(Some(held)) };
+        let written = save_project(std::slice::from_ref(&tree), &[], ProjectRequest { name: None, original_first: false, reservation: None }, &host);
+        assert!(written.is_ok(), "save succeeds after shedding caches: {written:?}");
+        assert_eq!(host.sheds.load(Ordering::SeqCst), 1, "shed_caches called once before retrying");
+    });
+}
