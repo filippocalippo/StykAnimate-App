@@ -174,6 +174,9 @@ const commands = {
   "clear-keys": {
     "key": "commands.clearKeys"
   },
+  "change-easing": {
+    "key": "commands.changeEasing"
+  },
   "timeline-layer-up": {
     "key": "commands.timelineLayerUp"
   },

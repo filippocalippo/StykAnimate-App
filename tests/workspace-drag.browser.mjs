@@ -141,6 +141,17 @@ try {
   await page.mouse.dblclick(float.x + float.width - 20, float.y + 18); await settle();
   assert.equal(await placement('vfx'), 'strip/left', 'a double press on a float\'s header docks it back where it came from');
   assert.deepEqual(errors, []);
+  // A Blender-style corner "+" sits on a docked panel region: it opens the panel
+  // (editor-type) menu and choosing a panel docks it into that region.
+  assert.ok(await page.locator('.shell-island[data-side="right"] .shell-editor-select').isVisible(), 'the corner "+" sits on a docked panel region');
+  await page.locator('.shell-island[data-side="right"] .shell-editor-select').click(); await settle();
+  assert.ok(await page.locator('#menu:visible [role="menuitemcheckbox"]').count() >= 4, 'the + opens the panel/editor-type menu');
+  const beforePanels = await page.evaluate(() => document.querySelector('.shell-island[data-side="right"]').dataset.panels);
+  await page.locator('#menu:visible [role="menuitemcheckbox"]', {hasText: 'VFX'}).click(); await settle();
+  const afterPanels = await page.evaluate(() => document.querySelector('.shell-island[data-side="right"]').dataset.panels);
+  assert.ok(afterPanels.includes('vfx') && !beforePanels.includes('vfx'), 'choosing VFX docks it into the region');
+  await page.keyboard.press('Escape'); await settle();
+  assert.deepEqual(errors, []);
   console.log('PASS the tools move between sides; panels float, move, dock right with an exact preview, split, resize, merge, dock at an edge, collapse, open as a flyout and dock back; F6 follows the arrangement; Escape cancels; the arrangement persists');
 
   await page.evaluate(() => styk.workspace.reset()); await settle();

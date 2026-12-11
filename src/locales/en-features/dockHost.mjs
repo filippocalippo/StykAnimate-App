@@ -17,5 +17,6 @@ export default Object.freeze({
   "dockHost.layoutLimitReached": "{count} layouts saved. Delete one first.",
   "dockHost.layoutFromNewerVersion": "This layout comes from a newer version of StykAnimate.",
   "dockHost.layoutFileUnreadable": "This file is not a StykAnimate layout.",
-  "dockHost.stage": "Stage"
+  "dockHost.stage": "Stage",
+  "dockHost.choosePanelForRegion": "Choose panel for this region"
 });

@@ -54,9 +54,11 @@ neighboring motion. These baked regions preserve display samples, not the
 original continuous curve between display ticks.
 
 `keyframe-easing-popover.mjs` anchors the nonmodal, light-dismiss editor above the
-selected key in both timeline implementations. Presets commit on selection; Bezier
-uses an explicit Apply action for its editable curve. Escape and outside clicks
-dismiss uncommitted changes. `keyframe-easing-view.mjs` contains only controls and
+selected key in both timeline implementations. **T** with a keyframe selected in
+the timeline opens it (a Blender-style shortcut for the interpolation/easing
+menu); the same menu is a frame-bar and context-menu item. Presets commit on
+selection; Bezier uses an explicit Apply action for its editable curve. Escape and
+outside clicks dismiss uncommitted changes. `keyframe-easing-view.mjs` contains only controls and
 curve rendering, using the shared evaluator for its preview.
 The simple filmstrip also exposes Keyframe easing in its context menu. Stored
 frame edits preserve an unfinished Add draft.

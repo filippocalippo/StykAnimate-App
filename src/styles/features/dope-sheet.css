@@ -1,0 +1,25 @@
+/* Dope Sheet panel (src/dope-sheet.mjs, docs/TIMELINE.md): a Blender-style
+ * keyframe overview. Layer rows and, expanded, per-property channel rows carry
+ * a keyframe diamond at each frame that holds a key. */
+@layer features {
+  .dope-rows { display: flex; flex-direction: column; overflow: auto; min-block-size: 0; flex: 1 1 auto; }
+  .dope-row {
+    display: flex; align-items: center; min-inline-size: 0; block-size: 24px;
+    padding-inline: var(--space-2); border-block-end: 1px solid var(--line-1);
+  }
+  .dope-row.dope-layer { font: var(--type-small-strong); color: var(--text-1); }
+  .dope-row.dope-property { padding-inline-start: var(--space-5); color: var(--text-2); }
+  .dope-row.dope-none { color: var(--text-3); font: var(--type-small); }
+  .dope-label { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; min-inline-size: 0; }
+  .dope-caret { border: 0; background: none; color: var(--text-2); padding: 0; cursor: pointer; display: inline-flex; }
+  .dope-caret:hover, .dope-caret:focus-visible { color: var(--text-1); outline: none; }
+  .dope-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dope-indent { inline-size: var(--space-3); flex: none; }
+  .dope-markers { display: flex; gap: 1px; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; }
+  .dope-key {
+    inline-size: 14px; block-size: 14px; flex: none; margin-block: auto; padding: 0; border: 0;
+    border-radius: 2px; background: transparent; cursor: default;
+  }
+  .dope-key[data-key] { background: var(--accent-strong, var(--accent)); }
+  .dope-key[data-key][data-selected] { background: var(--accent); box-shadow: inset 0 0 0 1px var(--on-accent); }
+}

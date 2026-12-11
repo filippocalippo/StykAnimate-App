@@ -392,6 +392,13 @@ export class SheetFilmstrip {
           if (missing.length) this.editor.sheetInsertKey(missing, tick);
         }
         this.editor.sheetSetEasing(this.ids, start, end - 1, easing);
+        // A single selected frame also adopts the mode for the transition INTO
+        // it (the preceding key owns that segment), matching how playback reads
+        // the motion through the selected key.
+        if (this.selectedFrameIndices.length === 1) for (const id of this.ids) {
+          const prev = this.editor.layerFrameKeys(id).filter(key => key.tick < start).at(-1);
+          if (prev) this.editor.sheetSetEasing([id], prev.tick, prev.tick, easing);
+        }
       }
     });
   }
@@ -539,7 +546,7 @@ export class SheetFilmstrip {
   }
   keydown(event) {
     if (event.target.matches('input,select,textarea')) { event.stopPropagation(); return; }
-    if (this.ownsHotkeys && this.hotkeys.keydown(event, ['simple'])) event.stopPropagation();
+    if (this.ownsHotkeys && this.hotkeys.keydown(event, ['simple', 'timeline'])) event.stopPropagation();
   }
   _menu(event) {
     const locked = this.locked, canPaste = !locked && (this.sharedClipboard || this.editor._sheetClipboard);

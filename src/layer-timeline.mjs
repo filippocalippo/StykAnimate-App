@@ -598,7 +598,7 @@ export class Timeline{
   }
   captureEasingSelection(){return this.ids.map(id=>({id,start:this.start,end:this.end}));}
   easingSettings(selection){return selection.flatMap(({id,start,end})=>{const track=this.editor.report._styk.layerSheet.tracks[id],first=sheetKeyAt(track,start).key;return (track?.keys??[]).filter(key=>key===first||key.tick>=start&&key.tick<=end).map(keyEasing);});}
-  applyEasing(selection,easing){return this.editor.movieclipBatch(interfaceText("layerTimeline.changeEasing2"),()=>{for(const {id,start,end} of selection)this.editor.sheetSetEasing([id],start,end,easing);});}
+  applyEasing(selection,easing){return this.editor.movieclipBatch(interfaceText("layerTimeline.changeEasing2"),()=>{for(const {id,start,end} of selection){this.editor.sheetSetEasing([id],start,end,easing);const track=this.editor.report._styk.layerSheet.tracks[id];const first=sheetKeyAt(track,start).key;const keys=(track?.keys??[]).filter(key=>key===first||key.tick>=start&&key.tick<=end);if(keys.length===1){const prev=sheetKeyAt(track,start-1).key;if(prev)this.editor.sheetSetEasing([id],prev.tick,prev.tick,easing);}}});}
   showEasingPopover(event){if(!this.ids.length||this.ids.some(id=>this.editor.getLayer(id)?.locked))return;const rect=this.scroll.getBoundingClientRect();this.easingAnchor={x:event?.clientX??rect.left+Math.min(this.width-16,Math.max(16,(this.start+.5)*this.pxPerTick-this._offsetX())),y:event?.clientY??rect.top+32};return showKeyframeEasingPopover.call(this);}
   /** The selected exposure's end grip under the pointer: up to a 24px target, reaching further into the exposure than
    * past it, so the next key's cell stays easy to click (a press there that does not move still selects that cell).

@@ -903,7 +903,7 @@ try {
     assert.deepEqual(await cards(), ['animate*', 'timing', 'focus', 'review'], 'Reset');
     // Every panel of the workspace is listed with whether it is open: closing and opening one from here.
     assert.deepEqual(await page.locator('#layout-popover .shell-layout-panel').evaluateAll(list => list.map(row => [row.textContent, row.getAttribute('aria-checked')])),
-      [['Properties', 'true'], ['VFX', 'true'], ['Library', 'true'], ['Timeline', 'true']]);
+      [['Properties', 'true'], ['VFX', 'true'], ['Library', 'true'], ['Dope Sheet', 'false'], ['Timeline', 'true']]);
     await page.click('#layout-popover .shell-layout-panel[data-panel="vfx"]');
     await settle();
     assert.equal((await panelsOf()).vfx, 'hidden/none');

@@ -116,6 +116,13 @@ try {
   await page.keyboard.press('b');check('Remapped frame navigation works in the selected timeline',await page.evaluate(()=>styk.editor.tick===6));
   await page.keyboard.press('ArrowLeft');check('Old frame navigation binding stays inactive',await page.evaluate(()=>styk.editor.tick===6));
   await page.evaluate(()=>styk.settingsUI.commit({hotkeys:undefined}));
+  // T over a selected keyframe opens the interpolation/easing menu (Blender-style).
+  await grid().focus(); await page.keyboard.press('Escape');
+  await page.evaluate(()=>styk.timeline._selectCell({tick:0,row:styk.timeline.tracks.findIndex(t=>t.id==='layer-1')}));
+  await grid().focus(); await page.keyboard.press('t'); await settle();
+  check('T over a selected keyframe opens the easing menu',await page.evaluate(()=>document.querySelector('.styk-easing-popover:popover-open')));
+  await page.keyboard.press('Escape'); await settle();
+  check('Escape closes the easing menu',!(await page.evaluate(()=>document.querySelector('.styk-easing-popover:popover-open'))));
   await page.evaluate(()=>{styk.settingsUI.commit({timelineMode:'advanced'});styk.timeline.setZoom(36);for(let i=0;i<18;i++)styk.editor.createLayer(`Scroll ${i}`);styk.timeline.scroll.scrollLeft=0;styk.timeline.scroll.scrollTop=0;});await settle();
   const geometry=await page.evaluate(()=>{const t=styk.timeline,r=t.scroll.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,clientWidth:t.scroll.clientWidth,clientHeight:t.scroll.clientHeight,scrollWidth:t.scroll.scrollWidth,scrollHeight:t.scroll.scrollHeight,canvasWidth:parseFloat(t.canvas.style.width),canvasHeight:parseFloat(t.canvas.style.height)};});
   check('Both scrollbar gutters are visible and outside canvas',geometry.width-geometry.clientWidth>=12&&geometry.height-geometry.clientHeight>=12&&geometry.canvasWidth===geometry.clientWidth&&geometry.canvasHeight===geometry.clientHeight);

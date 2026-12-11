@@ -64,7 +64,7 @@ function browserStorage(win) {
  * (see createDockHost), whose `workspace` is `window.styk.workspace`.
  */
 export async function installShell({document: doc = globalThis.document, window: win = globalThis.window, desktop,
-  legacy, platform, onError, onBeforeChange, timelineRows, ready = null, catalog = PANEL_CATALOG, touch = null} = {}) {
+  legacy, platform, onError, onBeforeChange, timelineRows, ready = null, catalog = PANEL_CATALOG, touch = null, openMenu = null} = {}) {
   const registry = createPanelRegistry({catalog});
   const backend = desktop?.getWorkspacePreferences && desktop?.setWorkspacePreferences
     ? desktopDockBackend(desktop) : storageDockBackend(browserStorage(win));
@@ -74,7 +74,7 @@ export async function installShell({document: doc = globalThis.document, window:
     onError?.(error);
   }});
   await store.load();
-  return createDockHost({document: doc, window: win, registry, store, platform, onBeforeChange, timelineRows, ready, touch});
+  return createDockHost({document: doc, window: win, registry, store, platform, onBeforeChange, timelineRows, ready, touch, openMenu});
 }
 
 /**
@@ -91,7 +91,7 @@ export function paintedMetrics(timelineRows, metrics = SHELL_METRICS) {
 }
 
 export function createDockHost({document: doc = globalThis.document, window: win = globalThis.window, registry, store,
-  platform, onBeforeChange, timelineRows, ready = null, touch = null} = {}) {
+  platform, onBeforeChange, timelineRows, ready = null, touch = null, openMenu = null} = {}) {
   const metrics = paintedMetrics(timelineRows);
   const root = doc.documentElement;
   const app = doc.getElementById('app');
@@ -320,6 +320,71 @@ export function createDockHost({document: doc = globalThis.document, window: win
    * panel roots (`roots` false: tabs only; `tabs` false: roots only, as in the
    * flyout of a header, whose tabs stay in the header).
    */
+  const editorSelects = new Map();
+  /** A Blender-style editor-type selector: a button at the end of a group's tab
+   * row that opens a menu of every panel; choosing one docks it into this group
+   * (activated). Panels stay singletons (each appears once), so a region can be
+   * set to any panel and the one it showed stays a tab. */
+  function editorSelectOf(groupId) {
+    let button = editorSelects.get(groupId);
+    if (!button) {
+      button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'shell-editor-select';
+      button.setAttribute('aria-haspopup', 'menu');
+      button.dataset.editorFor = groupId;
+      localizedMarkup(button, `<span class="shell-editor-select-plus" aria-hidden="true">+</span>`);
+      localizedAttribute(button, 'aria-label', 'dockHost.choosePanelForRegion');
+      localizedAttribute(button, 'title', 'dockHost.choosePanelForRegion');
+      let lastClick = 0;
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        // A double press on the corner collapses the group (the header gesture);
+        // the second click of that pair must not also open the panel menu.
+        const now = event.timeStamp;
+        const double = now - lastClick < DOUBLE_PRESS_MS;
+        lastClick = now;
+        if (double) return;
+        showEditorMenu(groupId, button, event);
+      }, {signal});
+      editorSelects.set(groupId, button);
+    }
+    return button;
+  }
+
+  /** The active panel of a group, resolved against the current solution. */
+  function activeOf(groupId) {
+    const group = solution?.groups.find(item => item.id === groupId);
+    const float = solution?.floats.find(item => item.group === groupId);
+    return float?.active ?? group?.active ?? null;
+  }
+
+  function showEditorMenu(groupId, invoker, event) {
+    if (!openMenu) return;
+    const current = activeOf(groupId);
+    const items = [];
+    for (const panel of registry.list({mode: mode()})) {
+      items.push({
+        label: title(panel.id), labelKey: panel.titleKey, icon: panel.icon ?? 'panel-right',
+        checked: current === panel.id,
+        run: () => dockInto(groupId, panel.id),
+      });
+    }
+    const rect = invoker.getBoundingClientRect();
+    openMenu(items, {left: rect.left, bottom: rect.bottom, invoker}, {
+      label: interfaceText('dockHost.choosePanelForRegion'),
+      labelKey: 'dockHost.choosePanelForRegion',
+    });
+  }
+
+  /** Docks `id` into `groupId` as an activated tab (reusing the existing move). */
+  function dockInto(groupId, id) {
+    const group = findGroup(layoutNow(), groupId);
+    if (!group) return;
+    onBeforeChange?.();
+    edit(layout => movePanel(layout, id, {kind: 'tab', group: groupId, index: group.tabs.length}, options()));
+  }
+
   function fill(island, ids, active, {roots = true, tabs: withTabs = true} = {}) {
     const tablist = island.querySelector(':scope > .shell-tabs');
     const tabs = withTabs ? ids.map(tabOf) : [];
@@ -333,6 +398,19 @@ export function createDockHost({document: doc = globalThis.document, window: win
       setHidden(tab, false);
       setAttr(tab, 'aria-selected', String(selected));
       setAttr(tab, 'tabindex', selected ? '0' : '-1');
+    }
+    // The editor-type selector is a corner handle of the group's island (a docked
+    // group or a float, not a folded header, a strip or the timeline's own island).
+    // It sits over the tab row's right corner (never inside the scrolling tabs),
+    // opens the panel-picker menu on click, and drags the region's active panel to
+    // split/move it (a Blender-style corner "+"), carrying its id for dock-tabs.
+    if (roots && withTabs && island.dataset.group) {
+      const button = editorSelectOf(island.dataset.group);
+      setAttr(button, 'data-panel', active ?? '');
+      if (button.parentElement !== island) island.append(button);
+      setHidden(button, false);
+    } else {
+      for (const [groupId, button] of editorSelects) if (groupId === island.dataset.group) setHidden(button, true);
     }
     if (roots) order(island, ids.map(rootOf).filter(Boolean), 1);
     setAttr(island, 'data-panels', ids.join(' '));
@@ -542,6 +620,7 @@ export function createDockHost({document: doc = globalThis.document, window: win
     arrangeDom(s, layout);
     for (const [id, island] of islands) if (!live.has(island) && island.parentElement !== parking) { island.hidden = true; parking.append(island); if (!findGroup(layout, id)) islands.delete(id); }
     for (const [id, strip] of strips) if (!live.has(strip)) { strip.remove(); if (!findGroup(layout, id)) strips.delete(id); }
+    for (const [groupId, button] of editorSelects) if (!findGroup(layout, groupId)) { button.remove(); editorSelects.delete(groupId); }
     applyBody(s);
   }
 

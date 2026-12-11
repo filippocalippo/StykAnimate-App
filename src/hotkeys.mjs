@@ -25,7 +25,8 @@ group('Tools', [
   ['tool-select', 'Select tool', ['KeyV']], ['tool-pose', 'Pose tool', ['KeyP']],
   ['tool-line', 'Line tool', ['KeyL']], ['tool-circle', 'Circle tool', ['KeyC']],
   ['tool-hand', 'Pan tool', ['KeyH']], ['tool-rig', 'Edit shared rig'], ['tool-polygon', 'Polygon tool'],
-  ['add-text', 'Create text', ['KeyT']],
+  // Text keeps the Add menu; the bare T key is the easing menu when a keyframe is selected.
+  ['add-text', 'Create text', []],
   ['handle-edit-hold', 'Hold to edit handles', ['KeyR'], {hold: true}],
   ['isolate-hold', 'Hold to isolate joint', ['CapsLock'], {hold: true, extraShift: true}],
   ['depth-hold', 'Hold to pose 3D parts in depth', ['KeyD'], {hold: true, extraShift: true}],
@@ -57,6 +58,12 @@ group('Timeline', [
   ['timeline-layer-up', 'Select layer above', ['ArrowUp'], {repeat: true, extraShift: true}],
   ['timeline-layer-down', 'Select layer below', ['ArrowDown'], {repeat: true, extraShift: true}],
 ], 'timeline');
+group('Timeline', [
+  // Blender's T over a keyframe: the interpolation/easing menu. Global so it works
+  // from the canvas/stage too when a timeline keyframe is selected; Text is created
+  // from the Add menu (add-text no longer binds the bare T).
+  ['change-easing', 'Change keyframe easing', ['KeyT']],
+]);
 group('Filmstrip', [
   ['previous-exposure', 'Previous exposure', [], {repeat: true, extraShift: true}],
   ['next-exposure', 'Next exposure', [], {repeat: true, extraShift: true}],

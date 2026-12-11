@@ -10,5 +10,6 @@ export default Object.freeze({
   "shell.panel.vfx": "VFX",
   "shell.panel.library": "Library",
   "shell.panel.structure": "Structure",
-  "shell.panel.timeline": "Timeline"
+  "shell.panel.timeline": "Timeline",
+  "shell.panel.dope": "Dope Sheet"
 });
