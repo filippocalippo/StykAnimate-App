@@ -77,6 +77,7 @@ function spatialFrame(w, at) {
  * The groups list the joints in this order, as the editor's own geometry did, so a pick that breaks a tie between
  * coincident joints by their order picks the same one. */
 const jointOrders = new WeakMap();
+const jointIdCache = new WeakMap();
 function jointOrder(fig) {
   let order = jointOrders.get(fig.segments);
   if (order) return order;
@@ -96,6 +97,15 @@ function jointOrder(fig) {
   }
   jointOrders.set(fig.segments, order);
   return order;
+}
+function jointIdsFor(fig) {
+  let ids = jointIdCache.get(fig.segments);
+  if (ids) return ids;
+  const order = jointOrder(fig);
+  ids = new Array(order.length);
+  for (let k = 0; k < order.length; k++) ids[k] = Number(fig.segments[order[k]].segment_id);
+  jointIdCache.set(fig.segments, ids);
+  return ids;
 }
 
 /** The `flags` of a group, of a segment row and of a polygon (styk_eval::geometry::interface). */
@@ -239,13 +249,18 @@ function boundPackets(groups, current) {
 /** A group's joints by id: the root, then each segment's end, in the order they are worked out. */
 function jointsOf(w, {endsAt, endsLength, rawsAt, rawsLength}, fig, root) {
   const joints = new Map([[0, root]]);
-  for (const i of jointOrder(fig)) {
+  const order = jointOrder(fig), ids = jointIdsFor(fig), hasRaws = rawsLength > 0;
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k];
     if (2 * i >= endsLength) continue;
     const x = fin(w[endsAt + 2 * i]);
     if (x === null) continue;
-    const joint = {x, y: fin(w[endsAt + 2 * i + 1])}, rawPoint = rawAt(w, rawsAt, rawsLength, i);
-    if (rawPoint) joint.rawPoint = rawPoint;
-    joints.set(Number(fig.segments[i].segment_id), joint);
+    const joint = {x, y: fin(w[endsAt + 2 * i + 1])};
+    if (hasRaws) {
+      const rawPoint = rawAt(w, rawsAt, rawsLength, i);
+      if (rawPoint) joint.rawPoint = rawPoint;
+    }
+    joints.set(ids[k], joint);
   }
   return joints;
 }
@@ -267,8 +282,8 @@ class EngineGroup {
     this.#rows = words[layout.rowsAt]; this.#next = layout.rowsAt + 1;
     unbuilt.set(this, words);
   }
-  /** Builds the light groups of `groups` not built yet with one request of the session for each read they came from, as a read of all
-   * of them (`drawables` of the geometry) would ask for each. */
+  /** Upgrades the light groups of `groups` not built yet with one request of the session for each read they came from,
+   * without eagerly constructing full JS segment/poly graphs when the caller only reads `joints`. */
   static wholeAll(groups) {
     const bySource = new Map();
     for (const group of groups) {
@@ -279,21 +294,50 @@ class EngineGroup {
     }
     for (const [source, list] of bySource) {
       const wholes = source?.whole(list.map(group => group.slot)) ?? new Map();
-      for (const group of list) group.#build(wholes.get(group.slot) ?? null);
+      for (const group of list) group.#adoptWhole(wholes.get(group.slot) ?? null);
     }
+  }
+  /** Replaces a light group's words with its full packet slice so subsequent reads (`joints`, `segments`, …) need no session call. */
+  #adoptWhole(found) {
+    if (!this.#words || !this.#layout.light) return;
+    if (!found) {
+      this.#build(null);
+      return;
+    }
+    const {flags, layout} = layoutOf(found.words, found.start, found.length);
+    this.#words = found.words;
+    this.#flags = flags;
+    this.#layout = layout;
+    this.#rows = found.words[layout.rowsAt];
+    this.#rowStarts = null;
+    this.#scanned = 0;
+    this.#next = layout.rowsAt + 1;
+    unbuilt.set(this, found.words);
+  }
+  /** Builds `joints` alone when a caller reads `group.joints` before `segments`/`polys`/`drawables`. */
+  #ensureJoints() {
+    if (Object.hasOwn(this, 'joints')) return this.joints;
+    if (this.#layout.light) {
+      this.#adoptWhole(this.#source?.whole([this.slot]).get(this.slot) ?? null);
+      if (Object.hasOwn(this, 'joints')) return this.joints;
+    }
+    const joints = jointsOf(this.#words, this.#layout, this.fig, this.root);
+    Object.defineProperty(this, 'joints', {value: joints, writable: true, enumerable: true, configurable: true});
+    return joints;
   }
   /** Builds the group: from its words, or for a light one from its whole group (`whole`, else asked for now: `GroupSource`). */
   #build(whole) {
     const words = this.#words;
     if (!words) return;
+    const existingJoints = Object.hasOwn(this, 'joints') ? this.joints : null;
     let built;
     if (this.#layout.light) {
       const found = whole !== undefined ? whole : this.#source?.whole([this.slot]).get(this.slot) ?? null;
       if (found) {
         const {flags, layout} = layoutOf(found.words, found.start, found.length);
-        built = buildGroup(this, found.words, flags, layout, this.#version);
-      } else built = {joints: new Map([[0, this.root]]), segments: [], polys: []};
-    } else built = buildGroup(this, words, this.#flags, this.#layout, this.#version);
+        built = buildGroup(this, found.words, flags, layout, this.#version, existingJoints);
+      } else built = {joints: existingJoints ?? new Map([[0, this.root]]), segments: [], polys: []};
+    } else built = buildGroup(this, words, this.#flags, this.#layout, this.#version, existingJoints);
     unbuilt.delete(this);
     this.#words = null; this.#rowStarts = null;
     for (const name of BUILT) if (name in built) Object.defineProperty(this, name, {value: built[name], writable: true, enumerable: true, configurable: true});
@@ -302,7 +346,7 @@ class EngineGroup {
   /** What a read of `name` answers: the group built, its own value (none for solved values it does not have). */
   #read(name) { this.#build(); return Object.hasOwn(this, name) ? this[name] : undefined; }
   #write(name, value) { this.#build(); Object.defineProperty(this, name, {value, writable: true, enumerable: true, configurable: true}); }
-  get joints() { return this.#read('joints'); }
+  get joints() { return this.#ensureJoints(); }
   set joints(value) { this.#write('joints', value); }
   get segments() { return this.#read('segments'); }
   set segments(value) { this.#write('segments', value); }
@@ -403,9 +447,9 @@ class GroupSource {
 
 /** What `EngineGroup` builds of a group on first read, and what a small packet builds at once: `{slot, obj, fig, root}` with its
  * joints, segments, faces and solved values, as one object (the group built at once is it). */
-function buildGroup({slot, obj, fig, root}, w, flags, layout, version) {
+function buildGroup({slot, obj, fig, root}, w, flags, layout, version, existingJoints = null) {
   const {startRawsAt, startRawsLength} = layout;
-  const joints = jointsOf(w, layout, fig, root);
+  const joints = existingJoints ?? jointsOf(w, layout, fig, root);
   let at = layout.rowsAt;
   const rows = w[at++];
   const segments = [];
@@ -512,9 +556,9 @@ export function createShown(owner) {
       if (!object || typeof object !== 'object') continue;
       for (const key in object) {
         if (object[key] !== PACKED) continue;
-        // Copied number by number: `Array.from` of a view of the words took ten times as long (a dense frame has thousands of these).
-        const length = words[at++], numbers = [];
-        for (let end = at + length; at < end; at++) numbers.push(words[at]);
+        // Copied number by number into a pre-sized array: `Array.from` of a view took ten times as long.
+        const length = words[at++], numbers = new Array(length);
+        for (let k = 0; k < length; k++) numbers[k] = words[at++];
         object[key] = numbers;
       }
     }

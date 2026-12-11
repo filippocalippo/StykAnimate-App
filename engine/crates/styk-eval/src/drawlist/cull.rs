@@ -85,6 +85,19 @@ fn meets(b: [f64; 4], rect: [f64; 4]) -> bool {
     b[2] >= rect[0] && b[3] >= rect[1] && b[0] <= rect[2] && b[1] <= rect[3]
 }
 
+/// The world-space culling rectangles `(seen_through_camera, plain_canvas)` for `doc` and `camera`.
+pub(crate) fn cull_rects(doc: &Document, camera: Option<&Camera>) -> Option<([f64; 4], [f64; 4])> {
+    let (canvas, margin) = (doc.canvas, margin(doc.canvas));
+    let through = crate::view::camera_matrix(doc, camera, 1.0, [0.0, 0.0]);
+    Some((world_rect(&through, canvas, margin)?, world_rect(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0], canvas, margin)?))
+}
+
+/// Whether `p` is kept by [`cull_outside`] against precomputed `(seen, plain)` rectangles.
+#[inline]
+pub(crate) fn prim_kept(p: &Prim, seen: [f64; 4], plain: [f64; 4]) -> bool {
+    bounds(p).is_none_or(|b| meets(b, seen) || meets(b, plain))
+}
+
 /// Drops from `list` the primitives that lie outside the artboard of `doc` both through `camera` and without it, and returns how many.
 /// Nothing is dropped from a list with effects (they read beyond what they draw on) or whose primitive reach is not known (see [`bounds`]):
 /// those are kept. Groups, glyphs, paints and points are untouched; the passes follow the primitives that stay.
@@ -92,14 +105,19 @@ pub fn cull_outside(list: &mut DrawList, doc: &Document, camera: Option<&Camera>
     if list.layers.iter().any(|layer| layer.effects.is_some()) || list.materials != 0 {
         return 0;
     }
-    let (canvas, margin) = (doc.canvas, margin(doc.canvas));
-    // The world seen through the camera, and without it: a primitive stays if it reaches either.
-    let through = crate::view::camera_matrix(doc, camera, 1.0, [0.0, 0.0]);
-    let (Some(seen), Some(plain)) = (world_rect(&through, canvas, margin), world_rect(&[1.0, 0.0, 0.0, 1.0, 0.0, 0.0], canvas, margin)) else { return 0 };
-    let keep: Vec<bool> = list.prims.iter().map(|p| bounds(p).is_none_or(|b| meets(b, seen) || meets(b, plain))).collect();
-    let dropped = keep.iter().filter(|keep| !**keep).count();
-    if dropped == 0 {
+    let Some((seen, plain)) = cull_rects(doc, camera) else { return 0 };
+    // Fast scan without allocation: when nothing lies outside the artboard (the common case), return immediately.
+    let Some(first_drop) = list.prims.iter().position(|p| !prim_kept(p, seen, plain)) else {
         return 0;
+    };
+    let mut keep = vec![true; list.prims.len()];
+    keep[first_drop] = false;
+    let mut dropped = 1usize;
+    for (flag, p) in keep[first_drop + 1..].iter_mut().zip(&list.prims[first_drop + 1..]) {
+        if !prim_kept(p, seen, plain) {
+            *flag = false;
+            dropped += 1;
+        }
     }
     // Where each pass starts among the primitives that stay.
     let mut before = Vec::with_capacity(list.prims.len() + 1);

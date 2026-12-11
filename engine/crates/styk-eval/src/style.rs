@@ -191,5 +191,6 @@ pub(crate) fn resolve_cancellable(figure: &Figure, style: &ObjectStyle, cancelle
             poly.alpha = 1.0 - alpha_byte(op) / 255.0;
         }
     }
+    out.plan.refresh_segment_flags(&out.segments);
     (!cancelled()).then_some(out)
 }

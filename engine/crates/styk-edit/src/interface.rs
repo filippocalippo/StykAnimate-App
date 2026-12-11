@@ -349,6 +349,10 @@ impl Editor {
 fn pack_object_numbers(record: Value, out: &mut Vec<f64>) -> Value {
     let Some(frame) = record.as_obj() else { return record };
     let Some(objects) = frame.get("objects").and_then(Value::elements) else { return record };
+    let estimate: usize = objects.iter().take(4).filter_map(|o| o.as_obj()?.get("angles").and_then(Value::array_len)).max().unwrap_or(0);
+    if estimate >= 4 {
+        out.reserve(objects.len().saturating_mul(estimate + 1));
+    }
     let marker = Value::str("\u{0}");
     let mut packed = Vec::with_capacity(objects.len());
     for object in objects {

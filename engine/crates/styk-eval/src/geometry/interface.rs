@@ -202,6 +202,82 @@ pub fn pack_groups_with(scene: &Scene, slots: &[usize], bounds: &[Option<[f64; 4
         let length_at = out.len();
         out.push(0.0);
         let (Some(object), Some(fig)) = (scene.objects.get(slot).filter(|object| object.resolved), scene.figure_for(slot)) else { continue };
+        let start = out.len();
+        let solved = object.solution.as_ref();
+        let rect = bounds.get(slot).copied().flatten();
+        // Fast path for a spanned plain figure with no polygons/meshes whose measured items are already
+        // in segment index order (zero intermediate Vec<&Item> copy or sort).
+        if spanned
+            && fig.movieclip.is_none()
+            && fig.polyfills.is_empty()
+            && fig.mesh.is_none()
+            && fig.plan.order_is_identity
+        {
+            let measured = scene.measured_of(slot).unwrap_or(&[]);
+            if measured.len() == fig.segments.len()
+                && measured.iter().enumerate().all(|(i, it)| it.index as usize == i && !matches!(it.kind, ItemKind::Poly | ItemKind::Mesh))
+            {
+                let mut flags = 0;
+                if scene.items_of(slot).is_some_and(|its| !its.is_empty()) {
+                    flags |= DRAWN;
+                }
+                if rect.is_some() {
+                    flags |= BOUNDS;
+                }
+                if light(slot) {
+                    out.push((flags | LIGHT) as f64);
+                    out.extend_from_slice(&object.root);
+                    count(out, measured.len());
+                    for item in measured {
+                        out.extend_from_slice(&[item.index as f64, item.length, item.z]);
+                    }
+                    if let Some(rect) = rect {
+                        out.extend_from_slice(&rect);
+                    }
+                    out[length_at] = (out.len() - start) as f64;
+                    continue;
+                }
+                if let Some(solution) = solved {
+                    flags |= SOLVED;
+                    if solution.lengths.is_some() {
+                        flags |= SOLVED_LENGTHS;
+                    }
+                }
+                out.push(flags as f64);
+                out.extend_from_slice(&object.root);
+                count(out, object.ends.len() * 2);
+                for end in &object.ends {
+                    out.extend_from_slice(end);
+                }
+                let spatial = object.spatial.as_ref();
+                match spatial.filter(|spatial| spatial.depths.iter().any(|depth| depth.raw.is_some())) {
+                    Some(spatial) => raws(out, spatial.depths.iter().map(|depth| depth.raw)),
+                    None => count(out, 0),
+                }
+                match spatial.filter(|spatial| spatial.start_raws.iter().any(Option::is_some)) {
+                    Some(spatial) => raws(out, spatial.start_raws.iter().copied()),
+                    None => count(out, 0),
+                }
+                count(out, measured.len());
+                for item in measured {
+                    segment(out, scene, slot, fig, item);
+                }
+                count(out, 0); // no polygons
+                if let Some(solution) = solved {
+                    count(out, solution.angles.len());
+                    out.extend_from_slice(&solution.angles);
+                    if let Some(lengths) = &solution.lengths {
+                        count(out, lengths.len());
+                        out.extend_from_slice(lengths);
+                    }
+                }
+                if let Some(rect) = rect {
+                    out.extend_from_slice(&rect);
+                }
+                out[length_at] = (out.len() - start) as f64;
+                continue;
+            }
+        }
         items.clear();
         // The objects that have artwork to draw (the others keep their handles only).
         let drawn = if spanned {
@@ -211,19 +287,18 @@ pub fn pack_groups_with(scene: &Scene, slots: &[usize], bounds: &[Option<[f64; 4
             items.extend(by_slot.get(&(slot as u32)).map(Vec::as_slice).unwrap_or(&[]));
             drawn_items.contains(&(slot as u32))
         };
-        let start = out.len();
-        let solved = object.solution.as_ref();
         let mut flags = 0;
         if drawn {
             flags |= DRAWN;
         }
-        let rect = bounds.get(slot).copied().flatten();
         if rect.is_some() {
             flags |= BOUNDS;
         }
         shapes.clear();
         shapes.extend(items.iter().copied().filter(|item| !matches!(item.kind, ItemKind::Poly | ItemKind::Mesh)));
-        shapes.sort_by_key(|item| item.index);
+        if !shapes.windows(2).all(|w| w[0].index <= w[1].index) {
+            shapes.sort_by_key(|item| item.index);
+        }
         if light(slot) && fig.movieclip.is_none() {
             // The rows' index, length and depth, as the full rows hold them.
             out.push((flags | LIGHT) as f64);

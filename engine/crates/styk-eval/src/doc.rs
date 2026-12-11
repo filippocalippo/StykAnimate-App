@@ -265,6 +265,37 @@ pub struct FigurePlan {
     /// A joint carries depth (a spatial bone or skin point, or a weighted joint
     /// with a depth): geometry keeps what surfaces and meshes read from it.
     pub spatial: bool,
+    /// Precomputed fast-path flags over the figure's segments (refreshed when a style overlay modifies segments).
+    pub has_sticknodes: bool,
+    pub all_visible: bool,
+    pub z_sorted: bool,
+    pub order_is_identity: bool,
+    /// True when every segment is a plain, straight, solid-color, visible 2D line/circle in identity topological and painter order,
+    /// with no rig, spatial data, paints, secondary gradients, or Stick Nodes shapes.
+    pub direct_segments: bool,
+}
+
+impl FigurePlan {
+    /// Recomputes the segment-derived fast-path flags after segment metadata (visibility, z, paint, secondary) changes.
+    pub fn refresh_segment_flags(&mut self, segments: &[Segment]) {
+        self.has_sticknodes = segments.iter().any(|s| s.sticknodes_shape.is_some());
+        self.all_visible = segments.iter().all(|s| s.visible);
+        self.z_sorted = segments.windows(2).all(|w| w[0].z.total_cmp(&w[1].z) != std::cmp::Ordering::Greater);
+        self.order_is_identity = self.order.len() == segments.len()
+            && self.order.iter().enumerate().all(|(i, &o)| o as usize == i);
+        self.direct_segments = self.rig.is_none()
+            && !self.spatial
+            && self.order_is_identity
+            && self.z_sorted
+            && self.all_visible
+            && !self.has_sticknodes
+            && segments.iter().all(|s| {
+                s.paint.is_none()
+                    && s.secondary.is_none()
+                    && s.bend.abs() < 1e-7
+                    && matches!(s.prim, Prim::Line | Prim::SquareLine | Prim::Circle | Prim::CircleFill | Prim::CircleClear)
+            });
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -313,6 +344,14 @@ impl Figure {
     }
     pub fn text(&self, index: u32) -> Option<&TextAsset> {
         self.texts.iter().find(|a| a.index == index)
+    }
+    /// Whether this figure can be encoded straight into a draw list without building a full `Scene`.
+    pub fn is_direct_drawable(&self) -> bool {
+        self.plan.direct_segments
+            && self.polyfills.is_empty()
+            && self.outline.is_none()
+            && self.movieclip.is_none()
+            && self.mesh.is_none()
     }
 }
 
@@ -783,5 +822,21 @@ pub fn plan_figure(segments: &[Segment], polyfills: &[Polyfill]) -> FigurePlan {
         .collect();
     let rig = crate::rig::plan(segments, &index_of).map(Arc::new);
     let spatial = segments.iter().any(|s| s.rig.as_ref().is_some_and(|r| r.spatial.is_some() || r.weighted.as_ref().is_some_and(|w| w.depth.is_some())));
-    FigurePlan { parent, order, index_of, child_start, children, polygons, rig, spatial }
+    let mut plan = FigurePlan {
+        parent,
+        order,
+        index_of,
+        child_start,
+        children,
+        polygons,
+        rig,
+        spatial,
+        has_sticknodes: false,
+        all_visible: false,
+        z_sorted: false,
+        order_is_identity: false,
+        direct_segments: false,
+    };
+    plan.refresh_segment_flags(segments);
+    plan
 }

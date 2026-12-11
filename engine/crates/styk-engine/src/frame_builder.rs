@@ -127,6 +127,31 @@ impl FrameBuilder {
         }
         let prepared = &generation.prepared;
         let doc = &prepared.doc;
+        // Direct evaluation-to-drawlist fast path for plain 2D playback/seek frames: skips allocating
+        // intermediate Frame/Scene/ObjectOut buffers and runs culling inline.
+        if !reuse
+            && options.onions.is_empty()
+            && options.translations.is_empty()
+            && (!options.effects || generation.anchors.is_none())
+            && let Some(direct) = styk_eval::drawlist::try_encode_prepared_direct(
+                prepared,
+                &generation.assets,
+                tick,
+                &options.hidden_uids,
+                options.background,
+                options.effects,
+                options.clip_to_canvas,
+            )
+        {
+            return Some(FrameData {
+                generation: generation.id,
+                tick,
+                list: Arc::new(direct.list),
+                camera: direct.camera,
+                background: direct.background,
+                ms: (clock() - started) as f32,
+            });
+        }
         let frame = prepared.evaluate(tick);
         if cancelled() {
             return None;

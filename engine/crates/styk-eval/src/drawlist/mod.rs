@@ -10,10 +10,12 @@
 //! one nesting depth into an atlas in a single pass, then composites each with
 //! a `COMPOSITE` record at its place in the parent's painter order.
 
+mod direct;
 mod generators;
 mod retained;
 mod cull;
 pub use cull::{cull_outside, prim_bounds};
+pub use direct::{DirectEncoded, try_encode_prepared_direct};
 pub use retained::{RetainedBytesError, retained_bytes_checked};
 pub(crate) use retained::AllocationObservation;
 
@@ -793,16 +795,27 @@ pub fn plain_solid_background(doc: &Document, scene: &Scene) -> bool {
 
 /// The background layers (`drawBackground`), as view-filling primitives.
 fn background(doc: &Document, assets: &Assets, scene: &Scene, editor_color: Option<u32>, out: &mut Out) {
+    background_from(doc, assets, scene.background, scene.background_color, editor_color, out);
+}
+
+fn background_from(
+    doc: &Document,
+    assets: &Assets,
+    bg: (u32, u32, f64),
+    bg_color: Option<u32>,
+    editor_color: Option<u32>,
+    out: &mut Out,
+) {
     // `sceneBackgroundColor`: a hidden Scene layer is transparent; a colour key replaces the fill.
     // The editor's own canvas colour comes before both.
     let scene_hidden = doc.layers.as_ref().is_some_and(|l| !l.scene_visible);
-    let key = editor_color.or(if scene_hidden { Some(0) } else { scene.background_color });
+    let key = editor_color.or(if scene_hidden { Some(0) } else { bg_color });
     if let Some(argb) = key {
         let everywhere = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY];
         out.push(prim(K_FILL_VIEW, argb8(argb), NO_PAINT, [0.0; 4], [0.0; 4], [0.0; 4]), everywhere);
         return;
     }
-    let (a, b, mix) = scene.background;
+    let (a, b, mix) = bg;
     let (w, h) = (doc.canvas[0] as f64, doc.canvas[1] as f64);
     let mut layer = |id: u32, alpha: f64| {
         let bg = doc.backgrounds.iter().find(|x| x.id == id);
@@ -1152,10 +1165,56 @@ pub fn app_bounds_of_cancellable(scene: &Scene, images: &impl crate::vfx::layers
             if !scene.objects[slot].resolved {
                 continue;
             }
+            let measured = scene.measured_of(slot).unwrap_or(&[]);
             let mut acc = EMPTY;
-            for it in scene.measured_of(slot).unwrap_or(&[]) {
-                let Some(extent) = item_extent(scene, images, it) else { continue };
-                extent.include(&mut acc, if fx { item_padding(scene, it) } else { 0.0 });
+            let fast = !fx && scene.figure_for(slot).is_some_and(|f| f.plan.direct_segments && f.outline.is_none() && f.polyfills.is_empty() && f.mesh.is_none());
+            if fast {
+                for it in measured {
+                    match it.kind {
+                        ItemKind::Line | ItemKind::SquareLine => {
+                            if it.thickness == 0.0 {
+                                continue;
+                            }
+                            let pad = it.thickness.max(0.0) * 0.5 + 3.0;
+                            let (sx, sy, ex, ey) = (it.start[0], it.start[1], it.end[0], it.end[1]);
+                            let mut b = EMPTY;
+                            if sx.is_finite() && sy.is_finite() {
+                                b = [sx, sy, sx, sy];
+                            }
+                            if ex.is_finite() && ey.is_finite() {
+                                b = [b[0].min(ex), b[1].min(ey), b[2].max(ex), b[3].max(ey)];
+                            }
+                            if b[0].is_finite() {
+                                acc[0] = acc[0].min(b[0] - pad);
+                                acc[1] = acc[1].min(b[1] - pad);
+                                acc[2] = acc[2].max(b[2] + pad);
+                                acc[3] = acc[3].max(b[3] + pad);
+                            }
+                        }
+                        ItemKind::Circle | ItemKind::CircleFill | ItemKind::CircleClear => {
+                            let radius = it.length.abs() * 0.5;
+                            let cx = (it.start[0] + it.end[0]) * 0.5;
+                            let cy = (it.start[1] + it.end[1]) * 0.5;
+                            if radius.is_finite() && cx.is_finite() && cy.is_finite() {
+                                let reach = radius + (it.thickness.max(0.0) * 0.5 + 3.0);
+                                acc[0] = acc[0].min(cx - reach);
+                                acc[1] = acc[1].min(cy - reach);
+                                acc[2] = acc[2].max(cx + reach);
+                                acc[3] = acc[3].max(cy + reach);
+                            }
+                        }
+                        _ => {
+                            if let Some(extent) = item_extent(scene, images, it) {
+                                extent.include(&mut acc, 0.0);
+                            }
+                        }
+                    }
+                }
+            } else {
+                for it in measured {
+                    let Some(extent) = item_extent(scene, images, it) else { continue };
+                    extent.include(&mut acc, if fx { item_padding(scene, it) } else { 0.0 });
+                }
             }
             let [x, y, width, height] = rounded(acc);
             bounds[slot] = Some([x, y, x + width, y + height]);
@@ -2091,8 +2150,23 @@ impl Piece {
     /// Appends the piece's primitives, in group `group`, to `to`.
     fn extend(&self, group: u32, to: &mut Vec<Prim>) {
         match self {
-            Piece::Own(prims) => to.extend(prims.iter().map(|p| Prim { group, ..*p })),
-            Piece::Part { object, out, range, bases } => to.extend(object_part(object, *out).prims[range.0 as usize..range.1 as usize].iter().map(|p| Prim { group, ..placed(p, *bases) })),
+            Piece::Own(prims) => {
+                if group == 0 {
+                    to.extend_from_slice(prims);
+                } else {
+                    to.extend(prims.iter().map(|p| Prim { group, ..*p }));
+                }
+            }
+            Piece::Part { object, out, range, bases } => {
+                let src = &object_part(object, *out).prims[range.0 as usize..range.1 as usize];
+                if group == 0 && *bases == (0, 0, 0) {
+                    to.extend_from_slice(src);
+                } else if *bases == (0, 0, 0) {
+                    to.extend(src.iter().map(|p| Prim { group, ..*p }));
+                } else {
+                    to.extend(src.iter().map(|p| Prim { group, ..placed(p, *bases) }));
+                }
+            }
         }
     }
 
@@ -2100,13 +2174,26 @@ impl Piece {
     fn write(&self, group: u32, to: &mut [Prim]) {
         match self {
             Piece::Own(prims) => {
-                for (to, p) in to.iter_mut().zip(prims) {
-                    *to = Prim { group, ..*p };
+                if group == 0 {
+                    to.copy_from_slice(prims);
+                } else {
+                    for (to, p) in to.iter_mut().zip(prims) {
+                        *to = Prim { group, ..*p };
+                    }
                 }
             }
             Piece::Part { object, out, range, bases } => {
-                for (to, p) in to.iter_mut().zip(&object_part(object, *out).prims[range.0 as usize..range.1 as usize]) {
-                    *to = Prim { group, ..placed(p, *bases) };
+                let src = &object_part(object, *out).prims[range.0 as usize..range.1 as usize];
+                if group == 0 && *bases == (0, 0, 0) {
+                    to.copy_from_slice(src);
+                } else if *bases == (0, 0, 0) {
+                    for (to, p) in to.iter_mut().zip(src) {
+                        *to = Prim { group, ..*p };
+                    }
+                } else {
+                    for (to, p) in to.iter_mut().zip(src) {
+                        *to = Prim { group, ..placed(p, *bases) };
+                    }
                 }
             }
         }

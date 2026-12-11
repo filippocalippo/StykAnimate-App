@@ -278,3 +278,29 @@ test('a group lists its joints in the order they are worked out: roots first, th
   const group = editor.geometry.objects.values().next().value;
   assert.deepEqual([...group.joints.keys()], [0, 1, 7, 9, 2, 3, 5, 8, 10, 4, 6]);
 });
+
+test('reading joints on a lazy group builds joints alone and shares them if segments are read later', {skip: !engineBuilt}, async () => {
+  const {shownLimits} = await import('../src/engine/engine-shown.mjs');
+  const prev = shownLimits.eagerSegments;
+  shownLimits.eagerSegments = 0;
+  try {
+    const {editor, owner} = await poses();
+    try {
+      editor.seek(11);
+      const geometry = editor.geometry;
+      const groups = [...geometry.objects.values()].filter(Boolean);
+      geometry.build(groups);
+      for (const group of groups) {
+        const joints = group.joints;
+        assert.ok(joints instanceof Map && joints.get(0) === group.root);
+        assert.equal(Object.hasOwn(group, 'segments'), false, 'reading joints does not eagerly materialize segments');
+        const segments = group.segments;
+        assert.equal(group.joints, joints, 'building segments later reuses the same joints map');
+        assert.ok(segments.length > 0);
+        for (const shape of segments) {
+          assert.equal(shape.end, joints.get(Number(shape.seg.segment_id)), 'segment end keeps joint object identity');
+        }
+      }
+    } finally { owner.release(); }
+  } finally { shownLimits.eagerSegments = prev; }
+});
