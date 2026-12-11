@@ -452,6 +452,7 @@ impl Session {
             "geometry" => self.editor.interface_geometry(&args),
             "previewGeometry" => self.editor.interface_preview_geometry(&args),
             "geometryGroups" => self.editor.interface_geometry_groups(&args),
+            "geometryJoints" => self.editor.interface_geometry_joints(&args),
             "frameNumbers" => Ok(self.editor.take_frame_numbers()),
             "handlesPacket" => self.editor.interface_handles_packet(&args),
             "pickHandle" => self.editor.interface_pick_handle(&args),

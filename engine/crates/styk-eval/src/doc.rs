@@ -293,7 +293,6 @@ impl FigurePlan {
             && !self.spatial
             && self.order.len() == n
             && self.z_sorted
-            && self.all_visible
             && !self.has_sticknodes
             && segments.iter().all(|s| {
                 s.paint.is_none()

@@ -134,9 +134,11 @@ function geometryRecord({objects, orderedObjects, token, previousToken, changedS
       }
       return undefined;
     },
-    /** Builds the groups of `groups` that are not built yet with one request of the session for all of them, as a reader that is about to
-     * read them all would otherwise make one for each (the joints of thousands of selected figures). */
-    build(groups) { EngineGroup.wholeAll(groups); },
+    /** Builds the groups of `groups` that are not built yet with one compact joints request of the session for all of them,
+     * as a reader that is about to read them all would otherwise make one for each (the joints of thousands of selected figures). */
+    build(groups) { EngineGroup.jointsAll(groups); },
+    /** Handle hit test in Rust (`styk_eval::picking::pick_handle`) against `shown_scene` without hydrating JS geometry. */
+    pickHandle: source ? (point, opts) => source.pickHandle(point, opts, objects) : null,
     /** Segment-body hit test in Rust against the session's `raw_segments` without hydrating JS `EngineGroup.segments`. */
     pickSegment: source ? (point, opts) => source.pickSegment(point, opts) : null,
     /** Marquee intersection in Rust (`origin_intersects_marquee` / `bounds_intersects_marquee`) returning matching UIDs. */
@@ -279,15 +281,29 @@ function jointsOf(w, {endsAt, endsLength, rawsAt, rawsLength}, fig, root) {
 class EngineGroup {
   #words; #flags; #layout; #version; #rows; #source;
   // Where each row starts, found as far as a read needed: rows have no fixed length (a light group's are three words each).
-  #rowStarts = null; #scanned = 0; #next; #lengths = null;
+  #rowStarts = null; #scanned = 0; #next; #lengths = null; #jointsSlice = null;
   constructor(slot, obj, fig, root, words, flags, layout, version, source = null) {
     this.slot = slot; this.obj = obj; this.fig = fig; this.root = root;
     this.#words = words; this.#flags = flags; this.#layout = layout; this.#version = version; this.#source = source;
     this.#rows = words[layout.rowsAt]; this.#next = layout.rowsAt + 1;
     unbuilt.set(this, words);
   }
-  /** Upgrades the light groups of `groups` not built yet with one request of the session for each read they came from,
-   * without eagerly constructing full JS segment/poly graphs when the caller only reads `joints`. */
+  /** Fetches only joint endpoints for light groups in one compact `geometryJoints` batch (~7× smaller than full `geometryGroups`). */
+  static jointsAll(groups) {
+    const bySource = new Map();
+    for (const group of groups) {
+      if (!(group instanceof EngineGroup) || !group.#words || !group.#layout.light || group.#jointsSlice || Object.hasOwn(group, 'joints')) continue;
+      let list = bySource.get(group.#source);
+      if (!list) bySource.set(group.#source, list = []);
+      list.push(group);
+    }
+    for (const [source, list] of bySource) {
+      const joints = source?.joints(list.map(group => group.slot));
+      if (!joints) { EngineGroup.wholeAll(list); continue; }
+      for (const group of list) group.#adoptJoints(joints.get(group.slot) ?? null);
+    }
+  }
+  /** Upgrades the light groups of `groups` not built yet with one full `geometryGroups` request for each read they came from. */
   static wholeAll(groups) {
     const bySource = new Map();
     for (const group of groups) {
@@ -301,9 +317,19 @@ class EngineGroup {
       for (const group of list) group.#adoptWhole(wholes.get(group.slot) ?? null);
     }
   }
+  /** Attaches a compact `geometryJoints` slice to a light group without replacing its light segment-length rows. */
+  #adoptJoints(found) {
+    if (!this.#words || !this.#layout.light || Object.hasOwn(this, 'joints')) return;
+    if (!found) {
+      Object.defineProperty(this, 'joints', {value: new Map([[0, this.root]]), writable: true, enumerable: true, configurable: true});
+      return;
+    }
+    this.#jointsSlice = found;
+  }
   /** Replaces a light group's words with its full packet slice so subsequent reads (`joints`, `segments`, …) need no session call. */
   #adoptWhole(found) {
     if (!this.#words || !this.#layout.light) return;
+    this.#jointsSlice = null;
     if (!found) {
       this.#build(null);
       return;
@@ -321,11 +347,24 @@ class EngineGroup {
   /** Builds `joints` alone when a caller reads `group.joints` before `segments`/`polys`/`drawables`. */
   #ensureJoints() {
     if (Object.hasOwn(this, 'joints')) return this.joints;
-    if (this.#layout.light) {
-      this.#adoptWhole(this.#source?.whole([this.slot]).get(this.slot) ?? null);
-      if (Object.hasOwn(this, 'joints')) return this.joints;
+    let joints;
+    if (this.#jointsSlice) {
+      const slice = this.#jointsSlice;
+      this.#jointsSlice = null;
+      joints = jointsOf(slice.words, slice, this.fig, this.root);
+    } else if (this.#layout.light) {
+      const found = this.#source?.joints([this.slot]);
+      if (found) {
+        const slice = found.get(this.slot);
+        joints = slice ? jointsOf(slice.words, slice, this.fig, this.root) : new Map([[0, this.root]]);
+      } else {
+        this.#adoptWhole(this.#source?.whole([this.slot]).get(this.slot) ?? null);
+        if (Object.hasOwn(this, 'joints')) return this.joints;
+        joints = jointsOf(this.#words, this.#layout, this.fig, this.root);
+      }
+    } else {
+      joints = jointsOf(this.#words, this.#layout, this.fig, this.root);
     }
-    const joints = jointsOf(this.#words, this.#layout, this.fig, this.root);
     Object.defineProperty(this, 'joints', {value: joints, writable: true, enumerable: true, configurable: true});
     return joints;
   }
@@ -343,7 +382,7 @@ class EngineGroup {
       } else built = {joints: existingJoints ?? new Map([[0, this.root]]), segments: [], polys: []};
     } else built = buildGroup(this, words, this.#flags, this.#layout, this.#version, existingJoints);
     unbuilt.delete(this);
-    this.#words = null; this.#rowStarts = null;
+    this.#words = null; this.#rowStarts = null; this.#jointsSlice = null;
     for (const name of BUILT) if (name in built) Object.defineProperty(this, name, {value: built[name], writable: true, enumerable: true, configurable: true});
     defineDrawables(this, this.polys, this.segments);
   }
@@ -441,11 +480,80 @@ class EngineGroup {
 class GroupSource {
   #owner; #motion;
   constructor(owner, motion) { this.#owner = owner; this.#motion = motion; }
+  /** Compact joint-only slices for `slots` (`geometryJoints` packet): `{words, endsAt, endsLength, rawsAt, rawsLength}`. */
+  joints(slots) {
+    const words = this.#owner.packet('geometryJoints', {slots, motion: this.#motion});
+    if (!words) return null;
+    const found = new Map();
+    for (let at = 0; at + 1 < words.length; at += 2 + words[at + 1]) {
+      const length = words[at + 1];
+      if (length <= 0) continue;
+      const start = at + 2, endsLength = words[start], endsAt = start + 1;
+      const rawsLenAt = endsAt + endsLength, rawsLength = words[rawsLenAt], rawsAt = rawsLenAt + 1;
+      found.set(words[at], {words, endsAt, endsLength, rawsAt, rawsLength});
+    }
+    return found;
+  }
   /** The whole groups of `slots` by slot, `{words, start, length}` each (none for a slot the session does not answer). */
   whole(slots) {
     const found = new Map(), words = this.#owner.packet('geometryGroups', {slots, motion: this.#motion});
     for (let at = 0; words && at + 1 < words.length; at += 2 + words[at + 1]) if (words[at + 1] > 0) found.set(words[at], {words, start: at + 2, length: words[at + 1]});
     return found;
+  }
+  /** Handle hit test in Rust (`styk_eval::picking::pick_handle`); returns a handle hit descriptor, `null` on miss, or `undefined` if unavailable. */
+  pickHandle(point, opts = {}, objects = null) {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+    const words = this.#owner.packet('pickHandle', {
+      point: [point.x, point.y],
+      motion: this.#motion,
+      selectedUid: opts.selectedUid ?? undefined,
+      selectedUids: opts.selectedUids ? [...opts.selectedUids] : undefined,
+      selectedJoint: opts.selectedJoint ?? -1,
+      selectedHandleIds: opts.selectedHandleIds ? [...opts.selectedHandleIds] : undefined,
+      selectedBranch: Boolean(opts.selectedBranch),
+      builder: Boolean(opts.builder),
+      hiddenUids: opts.hiddenUids ? [...opts.hiddenUids] : undefined,
+      lockedUids: opts.lockedUids ? [...opts.lockedUids] : undefined,
+      showUnselected: opts.showUnselected ?? true,
+      showStatic: Boolean(opts.showStatic),
+      attaching: Boolean(opts.attaching),
+      allowStaticManipulation: Boolean(opts.allowStaticManipulation),
+      selectStatic: Boolean(opts.selectStatic),
+      joinTargetUids: opts.joinTargetUids ? [...opts.joinTargetUids] : undefined,
+      spatialMode: opts.spatialMode ?? 'pose',
+      showDetailed: Boolean(opts.showDetailed),
+      viewScale: opts.viewScale ?? 1,
+      autoSize: opts.autoSize ?? true,
+      minDiameter: opts.minDiameter ?? 4,
+      maxDiameter: opts.maxDiameter ?? 10,
+      nearest: Boolean(opts.nearest),
+      preferredUid: opts.preferredUid ?? undefined,
+      minRadius: opts.minRadius ?? 0,
+      radius: opts.radius ?? undefined,
+      projection: Array.isArray(opts.projection) && opts.projection.length === 6 ? opts.projection : undefined,
+    });
+    if (!words) return undefined;
+    if (words.length < 11) return null;
+    const slot = words[0], flags = words[6] | 0, rgb = words[7] | 0, actionBits = (flags >>> 6) & 3;
+    const hex = '#' + ((rgb >>> 0) & 0xffffff).toString(16).padStart(6, '0');
+    return {
+      g: objects?.get(slot) ?? null,
+      uid: words[1],
+      joint: words[2],
+      id: words[3],
+      kind: (flags & 1) ? 'segment' : 'origin',
+      point: {x: words[4], y: words[5]},
+      selected: Boolean(flags & 2),
+      joined: Boolean(flags & 4),
+      static: Boolean(flags & 8),
+      ik: Boolean(flags & 16),
+      connector: Boolean(flags & 32),
+      action: actionBits === 0 ? 'move' : actionBits === 1 ? 'pose' : 'select',
+      color: hex,
+      radius: words[8],
+      screenRadius: words[9],
+      distanceSquared: words[10],
+    };
   }
   /** Segment-body hit test in Rust against `shown_scene` `raw_segments`; returns `{handleIndex, distanceSquared}` or `null`, or `undefined` if unavailable. */
   pickSegment(point, {handles, uid, scale = 1, padding = 8} = {}) {

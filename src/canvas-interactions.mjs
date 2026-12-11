@@ -41,7 +41,9 @@ function topologyInfo(g) {
     const z=Number(shape.z??shape.seg?.z_order??index+1);if(z<previous)ordered=false;previous=z;
   }
   if(!ordered)allOrdered.sort((a,b)=>Number(g.segments[a].z??g.segments[a].seg?.z_order??a+1)-Number(g.segments[b].z??g.segments[b].seg?.z_order??b+1));
-  info={definition,count:g.segments.length,incoming,outgoing,allOrdered,
+  const hasSpatial = Boolean(g.fig?._stykSpatial || definition?.some(s => s?._stykSpatial));
+  const hasRig = Boolean(g.fig?._stykRig || definition?.some(s => s?._stykRig));
+  info={definition,count:g.segments.length,incoming,outgoing,allOrdered,hasSpatial,hasRig,
     dynamicOrdered:allOrdered.filter(index=>!g.segments[index].static)};
   topologyMetadata.set(key,info);return info;
 }
@@ -50,15 +52,17 @@ function topologyInfo(g) {
  * segments (`segmentIndex`, `segmentZ`, engine-shown.mjs). */
 function lazyTopologyInfo(g,key,definition){
   const incoming=new Map(),outgoing=new Map(),allOrdered=[],zs=new Map(),count=g.segmentCount;
-  let previous=-Infinity,ordered=true;
+  let previous=-Infinity,ordered=true,hasSpatial=Boolean(g.fig?._stykSpatial),hasRig=Boolean(g.fig?._stykRig);
   for(let n=0;n<count;n++){
     const index=g.segmentIndex(n),seg=g.fig.segments[index],id=Number(seg?.segment_id??index+1),parent=Number(seg?.parent_id??0);
+    if(seg?._stykSpatial)hasSpatial=true;
+    if(seg?._stykRig)hasRig=true;
     incoming.set(id,index);let children=outgoing.get(parent);
     if(!children)outgoing.set(parent,children=[]);children.push(index);allOrdered.push(index);
     const z=g.segmentZ(n);zs.set(index,z);if(z<previous)ordered=false;previous=z;
   }
   if(!ordered)allOrdered.sort((a,b)=>zs.get(a)-zs.get(b));
-  const info={definition,count,incoming,outgoing,allOrdered,dynamicOrdered:allOrdered.filter(index=>!isStatic(g.fig.segments[index]))};
+  const info={definition,count,incoming,outgoing,allOrdered,hasSpatial,hasRig,dynamicOrdered:allOrdered.filter(index=>!isStatic(g.fig.segments[index]))};
   topologyMetadata.set(key,info);return info;
 }
 
@@ -313,10 +317,12 @@ export function getPivotHandles(geometry, {
       continue;
     }
     const rotateSpatial = !builder && selected && (spatialMode === 'rotate' || spatialMode === 'figure');
+    const topology = figureInfo(g).topology;
+    const needsSegments = !g.segmentLength || Object.hasOwn(g, 'segments') || (rotateSpatial && topology.hasSpatial) || topology.hasRig;
     const add = (point, joint, id, kind, isStatic = false, joined = false) => {
-      const spatial = rotateSpatial && Boolean(g.segments[joint]?.spatialFrame);
+      const spatial = needsSegments && rotateSpatial && Boolean(g.segments[joint]?.spatialFrame);
       if(spatial)point=g.segments[joint].start;
-      const connector=joint>=0&&Boolean(g.segments[joint]?.connector);
+      const connector=needsSegments&&joint>=0&&Boolean(g.segments[joint]?.connector);
       // A slider's stored length is a fraction, not a physical segment length.
       const baseRadius = connector || pinned !== undefined ? undefined : baseHandleRadius(g, id, options);
       const screenRadius = connector ? (options.maxDiameter??10)/2 : pinned ?? scaledHandleRadius(baseRadius, viewScale, minDiameter, maxDiameter);
@@ -329,24 +335,43 @@ export function getPivotHandles(geometry, {
           : pivotHandleColor({ selected, nodeSelected: Boolean(builderSelection?.has(joint)), origin: kind === 'origin', joined, static: isStatic }),
         radius: screenRadius / scale, screenRadius, baseRadius });
     };
-    // Every joint of this figure is read below: its group is built first, and its topology read from the segments built.
-    void g.segments;
-    const topology=figureInfo(g).topology;
-    const selectedStatic = uid===selectedUid && selectedJoint>=0 && Boolean(g.segments[selectedJoint]);
-    const builderSelection=selectedStatic?new Set(selectedHandleIds?.size ? g.segments.flatMap((segment,index)=>selectedHandleIds.has(segmentId(segment))?[index]:[]) : [selectedJoint]):null;
+    const defSegs = g.fig?.segments;
+    const segCount = segmentCount(g);
+    const segIdAt = idx => needsSegments ? segmentId(g.segments[idx]) : Number(defSegs?.[idx]?.segment_id ?? idx + 1);
+    const selectedStatic = uid===selectedUid && selectedJoint>=0 && selectedJoint < segCount && (needsSegments ? Boolean(g.segments[selectedJoint]) : Boolean(defSegs?.[selectedJoint]));
+    let builderSelection = null;
+    if (selectedStatic) {
+      if (selectedHandleIds?.size) {
+        builderSelection = new Set();
+        for (let idx = 0; idx < segCount; idx++) if (selectedHandleIds.has(segIdAt(idx))) builderSelection.add(idx);
+      } else builderSelection = new Set([selectedJoint]);
+    }
     if(selectedStatic&&selectedBranch){
       const queue=[selectedJoint];
-      for(let i=0;i<queue.length;i++)for(const child of topology.outgoing.get(segmentId(g.segments[queue[i]]))||[])
+      for(let i=0;i<queue.length;i++)for(const child of topology.outgoing.get(segIdAt(queue[i]))||[])
         if(!builderSelection.has(child)){builderSelection.add(child);queue.push(child);}
     }
     if (!g.obj.join) add(g.root, -1, 0, 'origin');
+    const jointsMap = needsSegments ? null : g.joints;
     for (const index of showStatic||selectStatic||attaching||selectedStatic||g.obj._stykIK?topology.allOrdered:topology.dynamicOrdered) {
-      const segment=g.segments[index];
-      if(segment.static&&!showStatic&&!selectStatic&&!attaching&&!builderSelection?.has(index)&&!g.obj._stykIK?.[segmentId(segment)]?.enabled)continue;
-      const id = segmentId(segment), joined = Boolean(joinedVertices?.has(id));
-      if (rigControlIsDetail(segment.seg) && !showDetailed && !builder && !attaching &&
-          !joined && !(uid === selectedUid && index === selectedJoint)) continue;
-      if (allEndpoints || joined || (selectStatic && segment.static)) add(segment.handle ?? segment.end, segment.index, id, 'segment', Boolean(segment.static), joined);
+      if (needsSegments) {
+        const segment=g.segments[index];
+        if(segment.static&&!showStatic&&!selectStatic&&!attaching&&!builderSelection?.has(index)&&!g.obj._stykIK?.[segmentId(segment)]?.enabled)continue;
+        const id = segmentId(segment), joined = Boolean(joinedVertices?.has(id));
+        if (rigControlIsDetail(segment.seg) && !showDetailed && !builder && !attaching &&
+            !joined && !(uid === selectedUid && index === selectedJoint)) continue;
+        if (allEndpoints || joined || (selectStatic && segment.static)) add(segment.handle ?? segment.end, segment.index, id, 'segment', Boolean(segment.static), joined);
+      } else {
+        const seg = defSegs[index], segIsStatic = isStatic(seg), id = Number(seg?.segment_id ?? index + 1);
+        if(segIsStatic&&!showStatic&&!selectStatic&&!attaching&&!builderSelection?.has(index)&&!g.obj._stykIK?.[id]?.enabled)continue;
+        const joined = Boolean(joinedVertices?.has(id));
+        if (rigControlIsDetail(seg) && !showDetailed && !builder && !attaching &&
+            !joined && !(uid === selectedUid && index === selectedJoint)) continue;
+        if (allEndpoints || joined || (selectStatic && segIsStatic)) {
+          const point = jointsMap.get(id);
+          if (point) add(point, index, id, 'segment', segIsStatic, joined);
+        }
+      }
     }
     const ownHandles=result.slice(first);groups.push({uid,offset:first,handles:ownHandles});
     descriptorCache?.objects.set(g,{key:objectKey,handles:ownHandles});
@@ -387,6 +412,11 @@ function nearbyHandles(handles,point,options){
  */
 export function pickCanvasHandle(geometry, point, options = {}) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  if (typeof geometry?.pickHandle === 'function' && !options.handles && !options.originsOnlyUids?.size
+      && (!options.project || (Array.isArray(options.projection) && options.projection.length === 6))) {
+    const hit = geometry.pickHandle(point, options);
+    if (hit !== undefined) return hit;
+  }
   const handles = options.handles || getPivotHandles(geometry, options);
   const projectedPoint = options.project ? options.project(point) : point;
   const candidates=nearbyHandles(handles,point,options);

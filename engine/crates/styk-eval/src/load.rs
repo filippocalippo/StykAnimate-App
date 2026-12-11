@@ -195,9 +195,16 @@ pub fn easing(v: Option<&Value>) -> Option<Easing> {
     Some(Easing { mode, bezier })
 }
 
-/// The numbers of an array value, shared.
+/// The numbers of an array value, shared (single allocation, no intermediate `Vec`).
 fn numbers_of(v: Option<&Value>) -> Option<Arc<[f64]>> {
-    Some(v?.numbers()?.into())
+    match v? {
+        Value::Nums(n) => Some(match &**n {
+            styk_doc::Nums::F64(s) => Arc::from(&**s),
+            styk_doc::Nums::F32(s) => s.iter().map(|&x| x as f64).collect(),
+        }),
+        Value::Arr(a) => a.iter().map(Value::as_f64).collect::<Option<Arc<[f64]>>>(),
+        _ => None,
+    }
 }
 
 pub fn paint(v: Option<&Value>) -> Option<Arc<Paint>> {
@@ -875,25 +882,102 @@ impl Loader {
         Self::object_reusing_ik(notes, o, None)
     }
 
-    fn object_reusing_ik(notes: &mut Vec<String>, o: &Value, previous: Option<(&Value, &Object)>) -> Option<Object> {
-        let uid = int(o, "unique_id")? as u32;
-        let figure = int(o, "figure_type_id")? as u32;
+    fn object_reusing_ik<'a>(notes: &mut Vec<String>, o: &'a Value, previous: Option<(&Value, &Object)>) -> Option<Object> {
+        let obj = o.as_obj()?;
+        let mut uid_f: Option<f64> = None;
+        let mut fig_f: Option<f64> = None;
+        let mut root_x_f: Option<f64> = None;
+        let mut root_y_f: Option<f64> = None;
+        let mut scale_f: Option<f64> = None;
+        let mut color_f: Option<f64> = None;
+        let mut field28: Option<f64> = None;
+        let mut transparency_fallback: Option<f64> = None;
+        let mut image_text_flags = false;
+        let mut angles_val: Option<&Value> = None;
+        let mut len_flag = false;
+        let mut lengths_val: Option<&Value> = None;
+        let mut bend_flag = false;
+        let mut bends_val: Option<&Value> = None;
+        let mut join_val: Option<&Value> = None;
+        let mut movieclip_val: Option<&Value> = None;
+        let mut z_index_f: Option<f64> = None;
+        let mut style_val: Option<&Value> = None;
+        let mut styk_val: Option<&Value> = None;
+        let mut sticknodes_shapes_val: Option<&Value> = None;
+        let mut ik_val: Option<&Value> = None;
+        let mut vfx_val: Option<&Value> = None;
+        let mut vfx_scope = false;
+        let mut vfx_connected_val: Option<&Value> = None;
+        let mut spatial_val: Option<&Value> = None;
+        let mut sticknodes_sprite_val: Option<&Value> = None;
+        let mut origin_val: Option<&Value> = None;
+        let mut color_transition_val: Option<&Value> = None;
+        let mut visit = |key: &str, val: &'a Value| match key {
+            "unique_id" => uid_f = val.as_f64(),
+            "figure_type_id" => fig_f = val.as_f64(),
+            "root_x" => root_x_f = val.as_f64(),
+            "root_y" => root_y_f = val.as_f64(),
+            "scale" => scale_f = val.as_f64(),
+            "color_override_raw" => color_f = val.as_f64(),
+            "field28" => field28 = val.as_f64(),
+            "transparency" => transparency_fallback = val.as_f64(),
+            "image_text_flags" => image_text_flags = val.truthy(),
+            "angles" => angles_val = Some(val),
+            "len_flag" => len_flag = val.truthy(),
+            "lengths" => lengths_val = Some(val),
+            "bend_flag" => bend_flag = val.truthy(),
+            "bends" => bends_val = Some(val),
+            "join" => join_val = Some(val),
+            "_stykMovieclip" => movieclip_val = Some(val),
+            "_stykZIndex" => z_index_f = val.as_f64(),
+            "_stykStyle" => style_val = Some(val),
+            "_styk" => styk_val = Some(val),
+            "_sticknodesShapes" => sticknodes_shapes_val = Some(val),
+            "_stykIK" => ik_val = Some(val),
+            "_stykVfx" => vfx_val = Some(val),
+            "_stykVfxScope" => vfx_scope = val.as_f64() == Some(1.0),
+            "_vfxConnectedEffects" => vfx_connected_val = Some(val),
+            "_stykSpatial" => spatial_val = Some(val),
+            "_sticknodesSprite" => sticknodes_sprite_val = Some(val),
+            "_stykAnimationOrigin" => origin_val = Some(val),
+            "color_transition" => color_transition_val = Some(val),
+            _ => {}
+        };
+        // Match `styk_doc::Obj::get`: both narrow scan and probed wide shapes resolve the first
+        // occurrence of a duplicate key, so iterating in reverse lets earlier keys win.
+        let keys = obj.shape().keys();
+        let vals = obj.values();
+        for i in (0..keys.len()).rev() {
+            visit(&keys[i], &vals[i]);
+        }
+        let root = [root_x_f.unwrap_or(0.0), root_y_f.unwrap_or(0.0)];
+        let scale = scale_f.unwrap_or(1.0);
+        let color = color_f.unwrap_or(0.0) as i64 as u32;
+        let z_index = z_index_f.unwrap_or(0.0);
+        let uid = uid_f? as i64 as u32;
+        let figure = fig_f? as i64 as u32;
         if let Some(object) = previous.and_then(|(raw, typed)| {
-            let current = o.as_obj()?;
             // The bound precedes iteration; sharing a Shape also proves exact
             // field presence/order. Unknown fields participate in the guard.
-            if current.len() > POSE_FIELD_REUSE_LIMIT || typed.uid != uid || typed.figure != figure {
+            if obj.len() > POSE_FIELD_REUSE_LIMIT || typed.uid != uid || typed.figure != figure {
                 return None;
             }
             let old = raw.as_obj()?;
-            if !Arc::ptr_eq(current.shape(), old.shape()) { return None; }
+            if !Arc::ptr_eq(obj.shape(), old.shape()) { return None; }
             // Rich conversion and overlay resolution keep their existing owner.
-            if ["_stykStyle", "_sticknodesSprite", "_sticknodesShapes", "_stykMovieclip",
-                "_stykSpatial", "_stykAnimationOrigin", "color_transition"].iter().any(|key| current.contains(key))
-                || typed.style.is_some() || typed.sticknodes_sprite.is_some() || typed.figure_override.is_some()
+            if style_val.is_some()
+                || sticknodes_sprite_val.is_some()
+                || sticknodes_shapes_val.is_some()
+                || movieclip_val.is_some()
+                || spatial_val.is_some()
+                || origin_val.is_some()
+                || color_transition_val.is_some()
+                || typed.style.is_some()
+                || typed.sticknodes_sprite.is_some()
+                || typed.figure_override.is_some()
             { return None; }
             let mut changed = [false; 4];
-            for ((key, value), old) in current.iter().zip(old.values()) {
+            for ((key, value), old) in obj.iter().zip(old.values()) {
                 match &**key {
                     "angles" => changed[0] |= !value.same_node(old),
                     "root_x" => changed[1] |= !value.same_node(old),
@@ -903,13 +987,13 @@ impl Loader {
                     _ => return None,
                 }
             }
-            match o.get("_stykVfx").filter(|value| value.truthy()) {
+            match vfx_val.filter(|value| value.truthy()) {
                 None if typed.vfx.is_none() => {},
                 Some(value) if value.as_obj().is_some_and(|owner| owner.len() <= POSE_FIELD_REUSE_LIMIT)
                     && typed.vfx.as_ref().is_some_and(|stacks| warning_free_vfx(value, stacks)) => {},
                 _ => return None,
             }
-            match o.get("_vfxConnectedEffects") {
+            match vfx_connected_val {
                 None if typed.vfx_connected.is_none() => {},
                 Some(value) if typed.vfx_connected.as_ref().is_some_and(|stack| warning_free_stack(value, stack.len())) => {},
                 _ => return None,
@@ -925,65 +1009,71 @@ impl Loader {
             object.figure_override = None;
             Some(object)
         }) { return Some(object); }
-        let lengths = if truthy(o.get("len_flag")) { numbers_of(o.get("lengths")) } else { None };
-        let bends = if truthy(o.get("bend_flag")) { numbers_of(o.get("bends")) } else { None };
-        let join = o.get("join").filter(|j| j.is_object()).and_then(|j| {
+        let lengths = if len_flag { numbers_of(lengths_val) } else { None };
+        let bends = if bend_flag { numbers_of(bends_val) } else { None };
+        let join = join_val.filter(|j| j.is_object()).and_then(|j| {
             Some(Join { slot: int(j, "target_object_slot")? as u32, handle: int(j, "target_handle_id").unwrap_or(0) as u32 })
         });
         // `validateSticknodesObject` refuses a sprite without a finite ratio and pivot; it is left out here.
-        let sticknodes_sprite = o.get("_sticknodesSprite").filter(|s| s.is_object()).and_then(|s| {
+        let sticknodes_sprite = sticknodes_sprite_val.filter(|s| s.is_object()).and_then(|s| {
             let sprite = crate::sticknodes::Sprite { ratio: num(s, "ratio")?, pivot: [num(s, "pivotX")?, num(s, "pivotY")?] };
             if !sprite.ratio.is_finite() || !sprite.pivot.iter().all(|p| p.is_finite()) {
                 return None;
             }
             Some(Arc::new(sprite))
         });
-        if o.get("_sticknodesSprite").is_some() && sticknodes_sprite.is_none() {
+        if sticknodes_sprite_val.is_some() && sticknodes_sprite.is_none() {
             notes.push(format!("object {uid}: a Stick Nodes sprite without a finite ratio and pivot is drawn unstretched"));
         }
-        let movieclip = o.get("_stykMovieclip").filter(|v| v.is_object()).map(playback);
+        let movieclip = movieclip_val.filter(|v| v.is_object()).map(playback);
         Some(Object {
             uid,
             figure,
-            root: [num(o, "root_x").unwrap_or(0.0), num(o, "root_y").unwrap_or(0.0)],
-            scale: num(o, "scale").unwrap_or(1.0),
-            color: num(o, "color_override_raw").unwrap_or(0.0) as i64 as u32,
-            transparency: num(o, "field28").or_else(|| num(o, "transparency")).unwrap_or(0.0),
-            image_text_flags: truthy(o.get("image_text_flags")),
-            angles: numbers_of(o.get("angles")).unwrap_or_else(|| Arc::from(Vec::new())),
+            root,
+            scale,
+            color,
+            transparency: field28.or(transparency_fallback).unwrap_or(0.0),
+            image_text_flags,
+            angles: numbers_of(angles_val).unwrap_or_else(|| Arc::from(Vec::new())),
             lengths,
             bends,
             join,
             movieclip,
             clip_time: None,
-            z_index: num(o, "_stykZIndex").unwrap_or(0.0),
-            style: crate::style::parse(o.get("_stykStyle"), o.get("_styk").and_then(|s| s.get("colorMode"))),
-            sticknodes_shapes: match o.get("_sticknodesShapes") {
+            z_index,
+            style: style_val.and_then(|s| crate::style::parse(Some(s), styk_val.and_then(|st| st.get("colorMode")))),
+            sticknodes_shapes: match sticknodes_shapes_val {
                 Some(Value::Obj(map)) => Some(Arc::new(
                     map.iter().filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, crate::sticknodes::parse(v)?))).collect(),
                 )),
                 _ => None,
             },
             figure_override: None,
-            ik: previous.filter(|(raw, typed)| typed.uid == uid && typed.figure == figure
-                && o.get("_stykIK").filter(|table| table.is_object())
-                    .is_some_and(|table| raw.get("_stykIK").is_some_and(|old| table.same_node(old))))
-                .and_then(|(_, typed)| typed.ik.clone())
-                .or_else(|| crate::ik::parse::table(o.get("_stykIK")).map(Arc::new)),
-            vfx: previous.and_then(|(raw, typed)| {
-                if typed.uid != uid || typed.figure != figure { return None; }
-                let value = o.get("_stykVfx").filter(|value| value.truthy())?;
-                if !raw.get("_stykVfx").is_some_and(|old| value.same_node(old)) { return None; }
-                let stacks = typed.vfx.as_ref()?;
-                if !warning_free_vfx(value, stacks) { return None; }
-                Some(stacks.clone())
-            }).or_else(|| crate::vfx::parse::stacks(o.get("_stykVfx"), &mut *notes)),
-            vfx_scope: o.get("_stykVfxScope").and_then(Value::as_f64) == Some(1.0),
-            vfx_connected: o.get("_vfxConnectedEffects").map(|v| Arc::from(crate::vfx::parse::stack(v, &mut *notes))),
-            spatial: o.get("_stykSpatial").and_then(crate::spatial::parse_pose).map(Arc::new),
+            ik: ik_val.and_then(|table| {
+                previous.filter(|(raw, typed)| typed.uid == uid && typed.figure == figure
+                    && table.is_object()
+                    && raw.get("_stykIK").is_some_and(|old| table.same_node(old)))
+                    .and_then(|(_, typed)| typed.ik.clone())
+                    .or_else(|| crate::ik::parse::table(Some(table)).map(Arc::new))
+            }),
+            vfx: vfx_val.and_then(|value| {
+                if !value.truthy() {
+                    return None;
+                }
+                previous.and_then(|(raw, typed)| {
+                    if typed.uid != uid || typed.figure != figure { return None; }
+                    if !raw.get("_stykVfx").is_some_and(|old| value.same_node(old)) { return None; }
+                    let stacks = typed.vfx.as_ref()?;
+                    if !warning_free_vfx(value, stacks) { return None; }
+                    Some(stacks.clone())
+                }).or_else(|| crate::vfx::parse::stacks(Some(value), &mut *notes))
+            }),
+            vfx_scope,
+            vfx_connected: vfx_connected_val.map(|v| Arc::from(crate::vfx::parse::stack(v, &mut *notes))),
+            spatial: spatial_val.and_then(crate::spatial::parse_pose).map(Arc::new),
             sticknodes_sprite,
-            origin: o.get("_stykAnimationOrigin").and_then(crate::origin::parse_pose).map(Arc::new),
-            color_transition: o.get("color_transition").filter(|c| c.is_object()).map(|c| {
+            origin: origin_val.and_then(crate::origin::parse_pose).map(Arc::new),
+            color_transition: color_transition_val.filter(|c| c.is_object()).map(|c| {
                 Arc::new(ColorTransition { from: js_uint32(num(c, "from")), to: js_uint32(num(c, "to")), t: num(c, "t").unwrap_or(f64::NAN) })
             }),
         })

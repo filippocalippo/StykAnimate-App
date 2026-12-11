@@ -305,15 +305,16 @@ test('reading joints on a lazy group builds joints alone and shares them if segm
   } finally { shownLimits.eagerSegments = prev; }
 });
 
-test('Rust segment picking and marquee queries work end-to-end without hydrating JS segment arrays', {skip: !engineBuilt}, async () => {
+test('Rust handle picking, segment picking, marquee queries, and lazy getPivotHandles never hydrate JS segment arrays', {skip: !engineBuilt}, async () => {
   const {shownLimits} = await import('../src/engine/engine-shown.mjs');
-  const {pickCanvasSegment} = await import('../src/canvas-interactions.mjs');
+  const {getPivotHandles, pickCanvasHandle, pickCanvasSegment} = await import('../src/canvas-interactions.mjs');
   const prev = shownLimits.eagerSegments;
   shownLimits.eagerSegments = 0;
   try {
     const {editor, owner} = await ownedEditor(options, createDemo());
     try {
       const geometry = editor.geometry;
+      assert.equal(typeof geometry.pickHandle, 'function');
       assert.equal(typeof geometry.pickSegment, 'function');
       assert.equal(typeof geometry.pickMarquee, 'function');
       const group = geometry.objects.values().next().value;
@@ -321,7 +322,12 @@ test('Rust segment picking and marquee queries work end-to-end without hydrating
       const tip = group.joints.get(1);
       const mid = {x: (root.x + tip.x) * 0.5, y: (root.y + tip.y) * 0.5};
       assert.equal(Object.hasOwn(group, 'segments'), false, 'group segments are still lazy before picking');
-      const handles = [{g: group, uid: group.obj.unique_id, joint: 0, id: 1, action: 'pose'}];
+      const handleHit = pickCanvasHandle(geometry, root, {showUnselected: true, viewScale: 1, minRadius: 8});
+      assert.ok(handleHit && handleHit.uid === group.obj.unique_id && handleHit.kind === 'origin', 'pickCanvasHandle hits origin via Rust');
+      assert.equal(Object.hasOwn(group, 'segments'), false, 'Rust pickHandle does not hydrate JS segment arrays');
+      const handles = getPivotHandles(geometry, {showUnselected: true, viewScale: 1});
+      assert.ok(handles.length > 1, 'getPivotHandles returns origin and segment handles');
+      assert.equal(Object.hasOwn(group, 'segments'), false, 'getPivotHandles uses compact joints without hydrating JS segment arrays');
       const hit = pickCanvasSegment(geometry, mid, {handles, scale: 1, padding: 8});
       assert.ok(hit && hit.uid === group.obj.unique_id && hit.joint === 0, 'pickCanvasSegment hits the figure segment via Rust');
       assert.equal(Object.hasOwn(group, 'segments'), false, 'Rust pickSegment does not hydrate JS segment arrays');

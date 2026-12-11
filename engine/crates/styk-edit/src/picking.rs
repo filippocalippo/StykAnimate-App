@@ -334,7 +334,13 @@ impl Editor {
                 }
             }
         } else {
-            let bounds = styk_eval::drawlist::app_bounds_of(&shown.scene, shown.prepared.doc.as_ref(), &candidate_slots);
+            let owned_bounds;
+            let bounds: &[Option<[f64; 4]>] = if let Some(cached) = shown.bounds_cache.get() {
+                cached
+            } else {
+                owned_bounds = styk_eval::drawlist::app_bounds_of(&shown.scene, shown.prepared.doc.as_ref(), &candidate_slots);
+                &owned_bounds
+            };
             for &slot in &candidate_slots {
                 let box_rect = bounds.get(slot).copied().flatten().map(|[l, t, r, b]| Rect {
                     left: l,

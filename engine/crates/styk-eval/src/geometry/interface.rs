@@ -179,6 +179,37 @@ pub fn pack_groups(scene: &Scene, slots: &[usize], bounds: &[Option<[f64; 4]>], 
     pack_groups_with(scene, slots, bounds, &|_| false, out);
 }
 
+/// Estimated word count for [`pack_joints`]: `slot, length, ends_count, 2 * ends, raws_count (+ 3 * depths if spatial)`.
+pub fn packed_joints_size(scene: &Scene, slots: &[usize]) -> usize {
+    slots.iter().map(|&slot| {
+        let ends = scene.objects.get(slot).map_or(0, |object| object.ends.len());
+        4 + 2 * ends
+    }).sum()
+}
+
+/// Packs only the joint endpoints (and 3D raw depths when present) of `slots` as `slot, length,
+/// ends_count, x0, y0, ..., raws_count, ...`: ~7× smaller than full [`pack_groups`] when the
+/// interface only needs `group.joints` (for handles, picking, or multi-figure move updates).
+pub fn pack_joints(scene: &Scene, slots: &[usize], out: &mut Vec<f64>) {
+    for &slot in slots {
+        out.push(slot as f64);
+        let length_at = out.len();
+        out.push(0.0);
+        let Some(object) = scene.objects.get(slot).filter(|object| object.resolved) else { continue };
+        let start = out.len();
+        count(out, object.ends.len() * 2);
+        for end in &object.ends {
+            out.extend_from_slice(end);
+        }
+        let spatial = object.spatial.as_ref();
+        match spatial.filter(|spatial| spatial.depths.iter().any(|depth| depth.raw.is_some())) {
+            Some(spatial) => raws(out, spatial.depths.iter().map(|depth| depth.raw)),
+            None => count(out, 0),
+        }
+        out[length_at] = (out.len() - start) as f64;
+    }
+}
+
 /// [`pack_groups`], writing a [`LIGHT`] group for each slot `light` names that is a figure (a movieclip instance is its handle, a
 /// group of one row, and is written whole).
 pub fn pack_groups_with(scene: &Scene, slots: &[usize], bounds: &[Option<[f64; 4]>], light: &dyn Fn(usize) -> bool, out: &mut Vec<f64>) {
@@ -214,9 +245,13 @@ pub fn pack_groups_with(scene: &Scene, slots: &[usize], bounds: &[Option<[f64; 4
             && fig.plan.z_sorted
         {
             let measured = scene.measured_of(slot).unwrap_or(&[]);
-            if measured.len() == fig.segments.len()
-                && measured.iter().enumerate().all(|(i, it)| it.index as usize == i && !matches!(it.kind, ItemKind::Poly | ItemKind::Mesh))
-            {
+            let plain_in_order = (fig.plan.direct_segments
+                && fig.plan.all_visible
+                && (scene.spans[slot].flags & super::SPAN_MEASURED_ITEMS != 0)
+                && measured.len() == fig.segments.len())
+                || (measured.len() == fig.segments.len()
+                    && measured.iter().enumerate().all(|(i, it)| it.index as usize == i && !matches!(it.kind, ItemKind::Poly | ItemKind::Mesh)));
+            if plain_in_order {
                 let mut flags = 0;
                 if scene.items_of(slot).is_some_and(|its| !its.is_empty()) {
                     flags |= DRAWN;

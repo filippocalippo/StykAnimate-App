@@ -15,11 +15,11 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | `styk-drawing` | 37 | 182 KiB | 9 | 7 | 9 | 0 | 12 | 32 % | 21 % | 3 % |
 | `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
 | `styk-engine` | 24 | 28 KiB | 6 | 0 | 0 | 0 | 18 | 63 % | 0 % | 63 % |
-| `styk-eval` | 80 | 326 KiB | 10 | 32 | 2 | 2 | 34 | 32 % | 56 % | 17 % |
+| `styk-eval` | 80 | 327 KiB | 10 | 32 | 2 | 2 | 34 | 31 % | 56 % | 17 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
-| `styk-formats` | 54 | 689 KiB | 20 | 6 | 1 | 22 | 5 | 70 % | 6 % | 7 % |
+| `styk-formats` | 54 | 690 KiB | 20 | 6 | 1 | 22 | 5 | 70 % | 6 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 357 | 2001 KiB | 82 | 60 | 13 | 28 | 174 | 54 % | 17 % | 27 % |
+| **Total** | 357 | 2004 KiB | 82 | 60 | 13 | 28 | 174 | 54 % | 17 % | 27 % |
 
 ## Engine modules
 
@@ -228,7 +228,7 @@ Engine logic: ported to Rust.
 | `src/builder-construction.mjs` | `styk-eval::picking` | partial | Rust: native gesture-local ConstructionIndex, segment picking and exact snap priority/latch; app query preparation, actual-shown order and overlay still JS |
 | `src/builder-fill.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/camera-overlay.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
-| `src/canvas-interactions.mjs` | `styk-eval::picking` | partial | Rust: handle/body/closest-joint picking, origin and measured-bounds marquee predicates (styk_eval::picking), wired into EditSession query_packet (handlesPacket, pickHandle, pickSegment, pickMarquee) and used by canvas segment picking and marquee selection without JS geometry hydration; overlay handle descriptors still JS |
+| `src/canvas-interactions.mjs` | `styk-eval::picking` | partial | Rust: handle/body/closest-joint picking, origin and measured-bounds marquee predicates (styk_eval::picking), wired into EditSession query_packet (handlesPacket, pickHandle, pickSegment, pickMarquee) and delegated from pickCanvasHandle, pickCanvasSegment and marquee selection; getPivotHandles uses compact geometryJoints without JS segment hydration on plain figures; custom projection & overlay descriptors remain JS |
 | `src/polygon-preview.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/ik-evaluation.mjs` | `styk-eval::rig` | removed | Deleted: not needed (memoization; the engine caches whole frames) (2751 bytes) |
 | `src/ik-joined.mjs` | `styk-eval::rig` | removed | Deleted: joined-assembly solving is ik::joined (styk-eval) (8321 bytes) |

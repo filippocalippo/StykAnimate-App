@@ -374,8 +374,9 @@ fn encode_direct_object(
     prims: &mut Vec<Prim>,
 ) -> bool {
     let n = fig.segments.len();
-    let segs = &fig.segments;
-    let parents = &fig.plan.parent;
+    let segs = &fig.segments[..n];
+    let parents = &fig.plan.parent[..n];
+    let all_visible = fig.plan.all_visible;
     let black_override = version < 5 && !fig.segment_colors;
 
     let (root, scale, color, angles_slice): ([f64; 2], f64, u32, &[f64]) = match next {
@@ -389,22 +390,23 @@ fn encode_direct_object(
             let color = color_tween(o.color, next.color, t);
             tween_angles.clear();
             tween_angles.resize(n, 0.0);
-            let oa = &*o.angles;
-            let nb = &*next.angles;
+            let oa = &o.angles[..n];
+            let nb = &next.angles[..n];
+            let ta = &mut tween_angles[..n];
             if fig.plan.index_is_topological {
                 for i in 0..n {
                     let parent = parents[i];
                     if parent == u32::MAX {
                         let a = oa[i];
                         let b = nb[i];
-                        tween_angles[i] = a + shortest(b - a) * t;
+                        ta[i] = a + shortest(b - a) * t;
                     } else {
                         let p = parent as usize;
                         let pbend = segs[p].bend;
                         let a = oa[i] - (oa[p] + pbend);
                         let b = nb[i] - (nb[p] + pbend);
                         let rel = a + shortest(b - a) * t;
-                        tween_angles[i] = tween_angles[p] + pbend + rel;
+                        ta[i] = ta[p] + pbend + rel;
                     }
                 }
             } else {
@@ -414,14 +416,14 @@ fn encode_direct_object(
                     if parent == u32::MAX {
                         let a = oa[i];
                         let b = nb[i];
-                        tween_angles[i] = a + shortest(b - a) * t;
+                        ta[i] = a + shortest(b - a) * t;
                     } else {
                         let p = parent as usize;
                         let pbend = segs[p].bend;
                         let a = oa[i] - (oa[p] + pbend);
                         let b = nb[i] - (nb[p] + pbend);
                         let rel = a + shortest(b - a) * t;
-                        tween_angles[i] = tween_angles[p] + pbend + rel;
+                        ta[i] = ta[p] + pbend + rel;
                     }
                 }
             }
@@ -451,15 +453,15 @@ fn encode_direct_object(
         }
     };
 
-    // When `0..n` is not topological (a segment appears before its parent in the figure), resolve
-    // endpoints in `fig.plan.order` first so every `start = ends[parent]` is ready before emitting in `0..n` (painter) order.
+    let ends = &mut ends[..n];
+    let angles = &angles_slice[..n];
     let precomputed_ends = !fig.plan.index_is_topological;
     if precomputed_ends {
         for &i_u32 in &fig.plan.order {
             let i = i_u32 as usize;
             let parent = parents[i];
             let start = if parent == u32::MAX { root } else { ends[parent as usize] };
-            let angle = angles_slice[i];
+            let angle = angles[i];
             let length = posed_length_at(i) * scale;
             if !angle.is_finite() || !length.is_finite() {
                 return false;
@@ -477,7 +479,7 @@ fn encode_direct_object(
         let end = if precomputed_ends {
             ends[i]
         } else {
-            let angle = angles_slice[i];
+            let angle = angles[i];
             if !angle.is_finite() || !length.is_finite() {
                 return false;
             }
@@ -486,6 +488,9 @@ fn encode_direct_object(
             ends[i] = e;
             e
         };
+        if !all_visible && !seg.visible {
+            continue;
+        }
 
         let thickness = seg.thickness * abs_scale;
         let rgb = if black_override {

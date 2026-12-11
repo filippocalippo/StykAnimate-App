@@ -63,9 +63,11 @@ impl Editor {
             other => return Err(EditError::Invalid(format!("the interface has no frame '{other}'"))),
         };
         let mut numbers = Vec::new();
-        let record = pack_object_numbers(self.with_effect_time(record), &mut numbers);
+        let record = self.with_effect_time(record);
+        let mut out = Vec::with_capacity(4096);
+        write_packed_frame_json(&record, &mut numbers, &mut out);
         *self.frame_numbers.borrow_mut() = numbers;
-        Ok(styk_doc::json::to_string(&record))
+        Ok(String::from_utf8(out).unwrap_or_default())
     }
 
     /// The numbers the last [`Editor::interface_frame_packed`] left out of its text, as words: for each object of the frame in order, for each
@@ -287,8 +289,15 @@ impl Editor {
         let mut packet = geometry_packet(cache.token, full, count, slots.len(), warnings, &[]);
         if !slots.is_empty() {
             packet.reserve(styk_eval::geometry::packed_size_with(&shown.scene, &slots, &light));
-            let bounds = styk_eval::drawlist::app_bounds_of(&shown.scene, shown.prepared.doc.as_ref(), &slots);
-            styk_eval::geometry::pack_groups_with(&shown.scene, &slots, &bounds, &light, &mut packet);
+            if full {
+                let bounds = shown.bounds_cache.get_or_init(|| styk_eval::drawlist::app_bounds(&shown.scene, shown.prepared.doc.as_ref()));
+                styk_eval::geometry::pack_groups_with(&shown.scene, &slots, bounds, &light, &mut packet);
+            } else if let Some(bounds) = shown.bounds_cache.get() {
+                styk_eval::geometry::pack_groups_with(&shown.scene, &slots, bounds, &light, &mut packet);
+            } else {
+                let bounds = styk_eval::drawlist::app_bounds_of(&shown.scene, shown.prepared.doc.as_ref(), &slots);
+                styk_eval::geometry::pack_groups_with(&shown.scene, &slots, &bounds, &light, &mut packet);
+            }
         }
         Ok(packet)
     }
@@ -302,9 +311,25 @@ impl Editor {
         let count = shown.frame.objects.len();
         let slots: Vec<usize> = args.get("slots").and_then(Value::elements).map(|slots| slots.iter().filter_map(|slot| slot.as_f64()).map(|slot| slot as usize).filter(|&slot| slot < count).collect()).unwrap_or_default();
         let mut groups = Vec::with_capacity(styk_eval::geometry::packed_size(&shown.scene, &slots));
-        let bounds = styk_eval::drawlist::app_bounds_of(&shown.scene, shown.prepared.doc.as_ref(), &slots);
-        styk_eval::geometry::pack_groups(&shown.scene, &slots, &bounds, &mut groups);
+        if let Some(bounds) = shown.bounds_cache.get() {
+            styk_eval::geometry::pack_groups(&shown.scene, &slots, bounds, &mut groups);
+        } else {
+            let bounds = styk_eval::drawlist::app_bounds_of(&shown.scene, shown.prepared.doc.as_ref(), &slots);
+            styk_eval::geometry::pack_groups(&shown.scene, &slots, &bounds, &mut groups);
+        }
         Ok(groups)
+    }
+
+    /// Joint endpoints (and 3D raw depths when present) of `slots` (`args` `{slots, motion}`) of the
+    /// interface's latest geometry read: ~7× smaller than `geometryGroups` when callers only need `group.joints`.
+    pub(crate) fn interface_geometry_joints(&self, args: &Value) -> Result<Vec<f64>, EditError> {
+        let motion = args.get("motion").is_some_and(Value::truthy);
+        let Some(shown) = self.shown.borrow()[usize::from(motion)].read.clone() else { return Ok(Vec::new()) };
+        let count = shown.frame.objects.len();
+        let slots: Vec<usize> = args.get("slots").and_then(Value::elements).map(|slots| slots.iter().filter_map(|slot| slot.as_f64()).map(|slot| slot as usize).filter(|&slot| slot < count).collect()).unwrap_or_default();
+        let mut out = Vec::with_capacity(styk_eval::geometry::packed_joints_size(&shown.scene, &slots));
+        styk_eval::geometry::pack_joints(&shown.scene, &slots, &mut out);
+        Ok(out)
     }
 
     /// The geometry of a frame that is not the document's: `frame` (the frame on show with a drawing cel the document does not hold yet
@@ -344,38 +369,78 @@ impl Editor {
     }
 }
 
-/// `record` (a frame) with each array of finite numbers at the top of its objects (at least four of them) replaced by the string `"\u0000"`,
-/// its length and numbers appended to `out` ([`Editor::interface_frame_packed`]).
-fn pack_object_numbers(record: Value, out: &mut Vec<f64>) -> Value {
-    let Some(frame) = record.as_obj() else { return record };
-    let Some(objects) = frame.get("objects").and_then(Value::elements) else { return record };
-    let estimate: usize = objects.iter().take(4).filter_map(|o| o.as_obj()?.get("angles").and_then(Value::array_len)).max().unwrap_or(0);
-    if estimate >= 4 {
-        out.reserve(objects.len().saturating_mul(estimate + 1));
-    }
-    let marker = Value::str("\u{0}");
-    let mut packed = Vec::with_capacity(objects.len());
-    for object in objects {
-        let Some(fields) = object.as_obj() else {
-            packed.push(object);
-            continue;
-        };
-        let mut copy: Option<styk_doc::Obj> = None;
-        for (key, value) in fields.iter() {
-            let Value::Nums(numbers) = value else { continue };
-            if numbers.len() < 4 || !numbers.iter().all(f64::is_finite) {
-                continue;
-            }
-            out.push(numbers.len() as f64);
-            // As the text gives it: a negative zero is written `0`.
-            out.extend(numbers.iter().map(|value| if value == 0.0 { 0.0 } else { value }));
-            copy.get_or_insert_with(|| fields.clone()).set(key, marker.clone());
+/// Writes `record` (a frame) directly to JSON bytes in a single pass without cloning objects,
+/// replacing each top-level finite numeric array (at least four elements) on its `objects` with
+/// `"\u0000"` and appending its length and numbers to `numbers` ([`Editor::interface_frame_packed`]).
+fn write_packed_frame_json(record: &Value, numbers: &mut Vec<f64>, out: &mut Vec<u8>) {
+    let Some(frame) = record.as_obj() else {
+        styk_doc::json::write(record, out);
+        return;
+    };
+    if let Some(objects) = frame.get("objects").and_then(Value::elements) {
+        let estimate: usize = objects.iter().take(4).filter_map(|o| o.as_obj()?.get("angles").and_then(Value::array_len)).max().unwrap_or(0);
+        if estimate >= 4 {
+            numbers.reserve(objects.len().saturating_mul(estimate + 1));
         }
-        packed.push(copy.map_or(object, Value::object));
+        out.reserve(objects.len().saturating_mul(256));
     }
-    let mut frame = frame.clone();
-    frame.set("objects", Value::array(packed));
-    Value::object(frame)
+    out.push(b'{');
+    for (i, (key, value)) in frame.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        styk_doc::json::write_string(key, out);
+        out.push(b':');
+        if &**key == "objects"
+            && let Some(objects) = value.elements()
+        {
+            out.push(b'[');
+            for (j, object) in objects.iter().enumerate() {
+                if j > 0 {
+                    out.push(b',');
+                }
+                let Some(fields) = object.as_obj() else {
+                    styk_doc::json::write(&object, out);
+                    continue;
+                };
+                out.push(b'{');
+                for (k, (fkey, fval)) in fields.iter().enumerate() {
+                    if k > 0 {
+                        out.push(b',');
+                    }
+                    styk_doc::json::write_string(fkey, out);
+                    out.push(b':');
+                    if let Value::Nums(nums) = fval
+                        && nums.len() >= 4
+                    {
+                        let all_finite = match &**nums {
+                            styk_doc::Nums::F32(s) => s.iter().all(|v| v.is_finite()),
+                            styk_doc::Nums::F64(s) => s.iter().all(|v| v.is_finite()),
+                        };
+                        if all_finite {
+                            numbers.push(nums.len() as f64);
+                            match &**nums {
+                                styk_doc::Nums::F32(s) => {
+                                    numbers.extend(s.iter().map(|&v| if v == 0.0 { 0.0 } else { v as f64 }));
+                                }
+                                styk_doc::Nums::F64(s) => {
+                                    numbers.extend(s.iter().map(|&v| if v == 0.0 { 0.0 } else { v }));
+                                }
+                            }
+                            out.extend_from_slice(br#""\u0000""#);
+                            continue;
+                        }
+                    }
+                    styk_doc::json::write(fval, out);
+                }
+                out.push(b'}');
+            }
+            out.push(b']');
+        } else {
+            styk_doc::json::write(value, out);
+        }
+    }
+    out.push(b'}');
 }
 
 /// A geometry read as the interface takes it: words, `token, full (0 or 1), count (of objects), groups (how many follow), warnings` (how
