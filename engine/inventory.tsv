@@ -124,7 +124,7 @@ src/canvas-guides.mjs	ui	-	stays
 src/canvas-handle-overlay.mjs	ui	-	stays	
 src/canvas-handle-sprites.mjs	ui	-	stays	
 src/canvas-handles.mjs	ui	-	stays	
-src/canvas-interactions.mjs	engine	styk-eval::picking	partial	Rust: handle/body/closest-joint picking, origin and explicit measured-bounds marquee predicates; borrowed painter order matches 201792 queries; bounds/resource readiness and app query/gesture stream still JS
+src/canvas-interactions.mjs	engine	styk-eval::picking	partial	Rust: handle/body/closest-joint picking, origin and measured-bounds marquee predicates (styk_eval::picking), wired into EditSession query_packet (handlesPacket, pickHandle, pickSegment, pickMarquee) and used by canvas segment picking and marquee selection without JS geometry hydration; overlay handle descriptors still JS
 src/canvas-pinch.mjs	ui	-	stays	
 src/canvas-pose-input.mjs	ui	-	stays	
 src/canvas-raster-refinement.mjs	engine	styk-render	removed	deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame
@@ -629,7 +629,7 @@ src/web-library.mjs	platform	-	stays	file, storage and network services
 src/web-offline.mjs	platform	-	stays	file, storage and network services
 src/web-support.js	ui	-	stays	
 src/yield-task.mjs	platform	-	stays	gives the browser its turn between slices of work (scheduler.yield, else a message)
-src/zlib-sync.mjs	engine	styk-formats::container	partial	Rust: inflate of drawing tiles (PNG decoder); deflate still JS
+src/zlib-sync.mjs	engine	styk-drawing	ported	Rust: styk_drawing::zlib deflate and inflate exported via styk-drawing-wasm and delegated automatically when loaded; pure-JS fallback kept only for pre-WASM isolated unit tests
 src/lazy-payload.mjs	ui	-	stays	the editor view's picture fields: a getter that asks the engine for the text on first read (styk_doc::payload names it), and the copies that keep it unread
 src/devtools/boundary.mjs	ui	-	stays	developer tools, developer launch only (docs/DEVTOOLS.md)
 src/devtools/capture.mjs	ui	-	stays	developer tools, developer launch only (docs/DEVTOOLS.md)

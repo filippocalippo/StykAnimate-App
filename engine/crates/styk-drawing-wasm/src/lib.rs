@@ -24,7 +24,7 @@ use styk_drawing::mask::{flood_dense, DenseFlood, Flooded, Mask, MaskData};
 use styk_drawing::stroke::{SeedTile, StrokeEngine};
 use styk_drawing::tiles::{alpha_bounds, pixels_from, tile_changes, tiles_in_rect, Alpha, Before, Pixels, Rect, Side, TileChange, TileStore, TILE, TILE_BYTES};
 use styk_drawing::transform::{transform_selected_pixels, transform_tiles, Filter as Sampling};
-use styk_drawing::{clipboard, history, png, prepare};
+use styk_drawing::{clipboard, history, png, prepare, zlib};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -819,4 +819,40 @@ impl BrushPath {
     pub fn dist(&self) -> f64 {
         self.stroke.path.dist
     }
+}
+
+// ------------------------------------------------------------------ PNG & zlib codecs
+
+/// `encodeRGBAPNG(pixels, width, height)` in Rust.
+#[wasm_bindgen(js_name = encodeRgbaPng)]
+pub fn encode_rgba_png(pixels: &[u8], width: u32, height: u32) -> JsResult<Vec<u8>> {
+    let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+    if width == 0 || height == 0 || pixels.len() != expected {
+        return Err(key("errors.drawingPng.drawingsRequireABoundedNonInterlaced8Bit"));
+    }
+    Ok(png::encode_rgba_png(pixels, width as usize, height as usize))
+}
+
+/// `decodeDrawingPNGBytes(bytes, {width, height})` in Rust: returns an `Output` whose
+/// `takeBytes()` is RGBA pixels and `number(0)` / `number(1)` are width and height.
+#[wasm_bindgen(js_name = decodeDrawingPng)]
+pub fn decode_drawing_png(bytes: &[u8], expected_width: Option<u32>, expected_height: Option<u32>) -> JsResult<Output> {
+    let expected = match (expected_width, expected_height) {
+        (Some(w), Some(h)) => Some((w as usize, h as usize)),
+        _ => None,
+    };
+    let image = png::decode_png(bytes, expected).map_err(error)?;
+    Ok(Output { bytes: image.pixels, numbers: vec![image.width as f64, image.height as f64], ..Output::default() })
+}
+
+/// `deflateZlib(input)` in Rust (byte-identical RFC 1950/1951 output to `zlib-sync.mjs`).
+#[wasm_bindgen(js_name = deflateZlib)]
+pub fn deflate_zlib(input: &[u8]) -> Vec<u8> {
+    zlib::deflate(input)
+}
+
+/// `inflateZlib(data, {expected, limit})` in Rust.
+#[wasm_bindgen(js_name = inflateZlib)]
+pub fn inflate_zlib(data: &[u8], expected: Option<usize>, limit: usize) -> JsResult<Vec<u8>> {
+    zlib::inflate(data, expected, limit).map_err(error)
 }

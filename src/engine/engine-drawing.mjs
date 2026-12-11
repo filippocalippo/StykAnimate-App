@@ -276,3 +276,30 @@ export const historyCodec = {
   encode(tiles) { try { return encodeHistoryChunk(tiles); } finally { releaseDrawingEngineMemory(); } },
   decode(bytes) { try { return decodeHistoryChunk(bytes); } finally { releaseDrawingEngineMemory(); } },
 };
+
+// ---------------------------------------------------------------- PNG & zlib codecs
+
+/** Synchronous RGBA PNG encoding in Rust when the drawing engine WASM module is loaded, else `null`. */
+export function rustEncodeRgbaPng(pixels, width, height) {
+  if (!glue?.encodeRgbaPng) return null;
+  return engineCall(g => g.encodeRgbaPng(bytesOf(pixels), width, height));
+}
+/** Synchronous drawing PNG decoding in Rust when the drawing engine WASM module is loaded, else `null`. */
+export function rustDecodeDrawingPng(bytes, {width, height} = {}) {
+  if (!glue?.decodeDrawingPng) return null;
+  const out = engineCall(g => g.decodeDrawingPng(bytesOf(bytes), width, height));
+  try {
+    const w = out.number(0), h = out.number(1), raw = out.takeBytes();
+    return {width: w, height: h, pixels: new Uint8ClampedArray(raw.buffer, raw.byteOffset, raw.byteLength)};
+  } finally { out.free(); }
+}
+/** Synchronous zlib deflate in Rust when the drawing engine WASM module is loaded, else `null`. */
+export function rustDeflateZlib(input) {
+  if (!glue?.deflateZlib) return null;
+  return engineCall(g => g.deflateZlib(bytesOf(input)));
+}
+/** Synchronous zlib inflate in Rust when the drawing engine WASM module is loaded, else `null`. */
+export function rustInflateZlib(data, {expected, limit = 64 * 1024 * 1024} = {}) {
+  if (!glue?.inflateZlib) return null;
+  return engineCall(g => g.inflateZlib(bytesOf(data), expected, limit));
+}

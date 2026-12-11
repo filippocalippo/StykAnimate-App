@@ -7,13 +7,13 @@
   },
   "app.addedToAnimate": {
     "locations": [
-      "src/app.mjs:3794"
+      "src/app.mjs:3802"
     ],
     "context": "toast(interfaceText(\"app.addedToAnimate\", {name: figure.name}), \"app.addedToAnimate\", {name: figure.name});"
   },
   "app.addOrUnlockAnotherFigureToJoinTo": {
     "locations": [
-      "src/app.mjs:3848"
+      "src/app.mjs:3856"
     ],
     "context": "if (!targets.size) {toast(interfaceText(\"app.addOrUnlockAnotherFigureToJoinTo\"), \"app.addOrUnlockAnotherFigureToJoinTo\", {}); return;}"
   },
@@ -45,19 +45,19 @@
   },
   "app.appearanceCopied": {
     "locations": [
-      "src/app.mjs:4047"
+      "src/app.mjs:4055"
     ],
     "context": "if (state.builderAppearance) notify(interfaceText(\"app.appearanceCopied\"), \"app.appearanceCopied\", {});"
   },
   "app.appearancePasted": {
     "locations": [
-      "src/app.mjs:4051"
+      "src/app.mjs:4059"
     ],
     "context": "if (pasteBuilderAppearance(editor, state.builderAppearance, {branch:usesBuilderBranch(event)})) notify(interfaceText(\"app.appearancePasted\"), \"app.appearancePas"
   },
   "app.applyingLayerChanges": {
     "locations": [
-      "src/app.mjs:5299"
+      "src/app.mjs:5307"
     ],
     "context": "localizedText($(\"layer-progress-label\"), (latest.phase === \"staging\" ? \"app.applyingLayerChanges\" : \"app.preservingAnimation\"), (latest.phase === \"staging\" ? {}"
   },
@@ -69,19 +69,19 @@
   },
   "app.autoKeyOff": {
     "locations": [
-      "src/app.mjs:4266"
+      "src/app.mjs:4274"
     ],
     "context": "status(state.settings.autoKey ? {messageKey: \"app.autoKeyOnEditsAddKeyframesAtThe\", messageParams: {}} : {messageKey: \"app.autoKeyOff\", messageParams: {}});"
   },
   "app.autoKeyOnEditsAddKeyframesAtThe": {
     "locations": [
-      "src/app.mjs:4266"
+      "src/app.mjs:4274"
     ],
     "context": "status(state.settings.autoKey ? {messageKey: \"app.autoKeyOnEditsAddKeyframesAtThe\", messageParams: {}} : {messageKey: \"app.autoKeyOff\", messageParams: {}});"
   },
   "app.autoKeyWorksInTheAdvancedTimeline": {
     "locations": [
-      "src/app.mjs:4264"
+      "src/app.mjs:4272"
     ],
     "context": "if (state.settings.timelineMode === \"simple\") return toast(interfaceText(\"app.autoKeyWorksInTheAdvancedTimeline\"), \"app.autoKeyWorksInTheAdvancedTimeline\", {});"
   },
@@ -93,7 +93,7 @@
   },
   "app.branchSelectedCopyOrEditTheCompleteBranch": {
     "locations": [
-      "src/app.mjs:3034"
+      "src/app.mjs:3042"
     ],
     "context": "notify(interfaceText(\"app.branchSelectedCopyOrEditTheCompleteBranch\"), \"app.branchSelectedCopyOrEditTheCompleteBranch\", {});"
   },
@@ -111,19 +111,19 @@
   },
   "app.cancel": {
     "locations": [
-      "src/app.mjs:5318"
+      "src/app.mjs:5326"
     ],
     "context": "`<p id=\"layer-progress-label\" data-i18n=\"app.preservingAnimation\">${messageHTML(\"app.preservingAnimation\", {})}</p><progress id=\"layer-progress\" style=\"width:10"
   },
   "app.cancelChain": {
     "locations": [
-      "src/app.mjs:3761"
+      "src/app.mjs:3769"
     ],
     "context": "if(construction?.active) {showCommandMenu([messageTuple([\"chain-finish\",\"check\",interfaceText(\"app.finishChain\"),\"Enter\"], {2: {key: \"app.finishChain\", params: "
   },
   "app.cancelJoining": {
     "locations": [
-      "src/app.mjs:3821"
+      "src/app.mjs:3829"
     ],
     "context": "state.figureJoin ? interfaceText(\"app.cancelJoining\") : action?.kind === 'unjoin' ? interfaceText(\"app.unjoinFigure\") : interfaceText(\"app.joinFigure\"),"
   },
@@ -154,7 +154,7 @@
   },
   "app.chooseAnAttachmentJointEscToCancel": {
     "locations": [
-      "src/app.mjs:3427"
+      "src/app.mjs:3435"
     ],
     "context": "localizedText($(\"viewport-hint\"), \"app.chooseAnAttachmentJointEscToCancel\", {});"
   },
@@ -173,7 +173,7 @@
   },
   "app.chooseAParentJointForTheCopyEsc": {
     "locations": [
-      "src/app.mjs:3379"
+      "src/app.mjs:3387"
     ],
     "context": "localizedText($(\"viewport-hint\"), \"app.chooseAParentJointForTheCopyEsc\", {});"
   },
@@ -245,20 +245,20 @@
   },
   "app.closeAProjectToOpenAnother": {
     "locations": [
-      "src/app.mjs:3319"
+      "src/app.mjs:3327"
     ],
     "context": "if (reason === \"limit\") notify(interfaceText(\"app.closeAProjectToOpenAnother\", {count: projects.tabs.limit}), \"app.closeAProjectToOpenAnother\", {count: projects"
   },
   "app.connectedFiguresSelected": {
     "locations": [
-      "src/app.mjs:3031"
+      "src/app.mjs:3039"
     ],
     "context": "status({messageKey: \"app.connectedFiguresSelected\", messageParams: {size: editor.selectedUids.size}});"
   },
   "app.connectorAddedDragItsMiddleJointToSlide": {
     "locations": [
       "src/app.mjs:2406",
-      "src/app.mjs:3800"
+      "src/app.mjs:3808"
     ],
     "context": "state.rigAnchorPick=null;syncModeMessage();toast(pending.key==='driver'?interfaceText(\"app.stretchDriverConnected\"):pending.key?interfaceText(\"app.connectorAnch"
   },
@@ -270,13 +270,13 @@
   },
   "app.copyAnAppearanceFirst": {
     "locations": [
-      "src/app.mjs:4853"
+      "src/app.mjs:4861"
     ],
     "context": "appearance: () => Boolean(state.builderAppearance) || interfaceText(\"app.copyAnAppearanceFirst\"),"
   },
   "app.decodingPivotFile": {
     "locations": [
-      "src/app.mjs:3572"
+      "src/app.mjs:3580"
     ],
     "context": "status({messageKey: \"app.decodingPivotFile\", messageParams: {}}, false, true);"
   },
@@ -294,7 +294,7 @@
   },
   "app.downloadStartedTheProjectStaysEditedUntilA": {
     "locations": [
-      "src/app.mjs:3676"
+      "src/app.mjs:3684"
     ],
     "context": "} else status(downloaded ? {messageKey: \"app.downloadStartedTheProjectStaysEditedUntilA\", messageParams: {}} : {messageKey: \"app.saveCancelled\", messageParams: "
   },
@@ -383,7 +383,7 @@
   },
   "app.editorReadyFileServiceUnavailable": {
     "locations": [
-      "src/app.mjs:5725"
+      "src/app.mjs:5733"
     ],
     "context": "status({messageKey: \"app.editorReadyFileServiceUnavailable\", messageParams: {}}, true);"
   },
@@ -414,7 +414,7 @@
   },
   "app.esc": {
     "locations": [
-      "src/app.mjs:3761"
+      "src/app.mjs:3769"
     ],
     "context": "if(construction?.active) {showCommandMenu([messageTuple([\"chain-finish\",\"check\",interfaceText(\"app.finishChain\"),\"Enter\"], {2: {key: \"app.finishChain\", params: "
   },
@@ -432,8 +432,8 @@
   },
   "app.figure": {
     "locations": [
-      "src/app.mjs:3126",
-      "src/app.mjs:3775"
+      "src/app.mjs:3134",
+      "src/app.mjs:3783"
     ],
     "context": "const importedName = result.filename || name || {messageKey: \"app.figure\"};"
   },
@@ -445,7 +445,7 @@
   },
   "app.figureUnjoined": {
     "locations": [
-      "src/app.mjs:3843"
+      "src/app.mjs:3851"
     ],
     "context": "status({messageKey: \"app.figureUnjoined\", messageParams: {}});"
   },
@@ -457,7 +457,7 @@
   },
   "app.finishChain": {
     "locations": [
-      "src/app.mjs:3761"
+      "src/app.mjs:3769"
     ],
     "context": "if(construction?.active) {showCommandMenu([messageTuple([\"chain-finish\",\"check\",interfaceText(\"app.finishChain\"),\"Enter\"], {2: {key: \"app.finishChain\", params: "
   },
@@ -470,8 +470,8 @@
   "app.finishOrCancelThePolygonFirst": {
     "locations": [
       "src/app.mjs:1992",
-      "src/app.mjs:4457",
-      "src/app.mjs:4881"
+      "src/app.mjs:4465",
+      "src/app.mjs:4889"
     ],
     "context": "localizedAttribute(input, \"title\", \"app.finishOrCancelThePolygonFirst\", {});"
   },
@@ -484,46 +484,46 @@
   "app.finishTheFigureOrReturnToAnimateTo2": {
     "locations": [
       "src/app-menus.mjs:289",
-      "src/app.mjs:4490",
-      "src/app.mjs:5605",
-      "src/app.mjs:5620"
+      "src/app.mjs:4498",
+      "src/app.mjs:5613",
+      "src/app.mjs:5628"
     ],
     "context": "if (getBuilderMode()?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo2\"), \"app.finishTheFigureOrReturnToAnimateTo2\", {});"
   },
   "app.finishTheFigureOrReturnToAnimateTo3": {
     "locations": [
       "src/app-menus.mjs:304",
-      "src/app.mjs:4497"
+      "src/app.mjs:4505"
     ],
     "context": "run: () => { if (getBuilderMode()?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo3\"), \"app.finishTheFigureOrReturnToAnimateTo3\", {})"
   },
   "app.finishTheFigureOrReturnToAnimateTo4": {
     "locations": [
-      "src/app.mjs:3805"
+      "src/app.mjs:3813"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo4\"), \"app.finishTheFigureOrReturnToAnimateTo4\", {});"
   },
   "app.finishTheFigureOrReturnToAnimateTo5": {
     "locations": [
-      "src/app.mjs:3858"
+      "src/app.mjs:3866"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo5\"), \"app.finishTheFigureOrReturnToAnimateTo5\", {});"
   },
   "app.finishTheFigureOrReturnToAnimateTo6": {
     "locations": [
-      "src/app.mjs:3887"
+      "src/app.mjs:3895"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo6\"), \"app.finishTheFigureOrReturnToAnimateTo6\", {});"
   },
   "app.finishTheFigureOrReturnToAnimateTo7": {
     "locations": [
-      "src/app.mjs:3989"
+      "src/app.mjs:3997"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo7\"), \"app.finishTheFigureOrReturnToAnimateTo7\", {});"
   },
   "app.finishTheFigureOrReturnToAnimateTo8": {
     "locations": [
-      "src/app.mjs:3994"
+      "src/app.mjs:4002"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.finishTheFigureOrReturnToAnimateTo8\"), \"app.finishTheFigureOrReturnToAnimateTo8\", {});"
   },
@@ -599,13 +599,13 @@
   },
   "app.imported": {
     "locations": [
-      "src/app.mjs:3127"
+      "src/app.mjs:3135"
     ],
     "context": "notify(interfaceText(\"app.imported\", {value: importedName}), \"app.imported\", {value: importedName});"
   },
   "app.imported2": {
     "locations": [
-      "src/app.mjs:3466"
+      "src/app.mjs:3474"
     ],
     "context": "notify(interfaceText(\"app.imported2\", {name: file.name}), \"app.imported2\", {name: file.name});"
   },
@@ -617,19 +617,19 @@
   },
   "app.importing": {
     "locations": [
-      "src/app.mjs:3499"
+      "src/app.mjs:3507"
     ],
     "context": "status({messageKey: \"app.importing\", messageParams: {}}, false, true);"
   },
   "app.importing2": {
     "locations": [
-      "src/app.mjs:3476"
+      "src/app.mjs:3484"
     ],
     "context": "const onProgress=p=>{if(isCurrent())status(`${p.phase || interfaceText(\"app.importing2\")}…`,false,true);};"
   },
   "app.importingImage": {
     "locations": [
-      "src/app.mjs:3451"
+      "src/app.mjs:3459"
     ],
     "context": "status({messageKey: \"app.importingImage\", messageParams: {}}, false, true);"
   },
@@ -653,7 +653,7 @@
   },
   "app.joinFigure": {
     "locations": [
-      "src/app.mjs:3821"
+      "src/app.mjs:3829"
     ],
     "context": "state.figureJoin ? interfaceText(\"app.cancelJoining\") : action?.kind === 'unjoin' ? interfaceText(\"app.unjoinFigure\") : interfaceText(\"app.joinFigure\"),"
   },
@@ -671,7 +671,7 @@
   },
   "app.layerChangeCancelled": {
     "locations": [
-      "src/app.mjs:5336"
+      "src/app.mjs:5344"
     ],
     "context": "status({messageKey: \"app.layerChangeCancelled\", messageParams: {}});"
   },
@@ -689,7 +689,7 @@
   },
   "app.loadingThePivotConverterFirstUseOnly": {
     "locations": [
-      "src/app.mjs:5716"
+      "src/app.mjs:5724"
     ],
     "context": "if (state === \"loading\") status(stage === \"runtime\" ? {messageKey: \"app.loadingThePivotConverterFirstUseOnly\", messageParams: {}} : {messageKey: \"app.startingTh"
   },
@@ -713,20 +713,20 @@
   },
   "app.moreFigureActions2": {
     "locations": [
-      "src/app.mjs:3880",
+      "src/app.mjs:3888",
       "src/canvas-context-menu.mjs:68"
     ],
     "context": "\"selection-more\": () => showCommandMenu(selectionMoreItems({ join: joinMenuItem() }), appMenus.lastMenuAnchor || viewport, { label: interfaceText(\"app.moreFigur"
   },
   "app.motionPathsOff": {
     "locations": [
-      "src/app.mjs:4258"
+      "src/app.mjs:4266"
     ],
     "context": "status(state.motionPaths ? {messageKey: \"app.motionPathsOn\", messageParams: {}} : {messageKey: \"app.motionPathsOff\", messageParams: {}});"
   },
   "app.motionPathsOn": {
     "locations": [
-      "src/app.mjs:4258"
+      "src/app.mjs:4266"
     ],
     "context": "status(state.motionPaths ? {messageKey: \"app.motionPathsOn\", messageParams: {}} : {messageKey: \"app.motionPathsOff\", messageParams: {}});"
   },
@@ -786,7 +786,7 @@
   },
   "app.nudgeCamera": {
     "locations": [
-      "src/app.mjs:4612"
+      "src/app.mjs:4620"
     ],
     "context": "editor.beginCameraDrag({ indices: rangeFrames(), label: interfaceText(\"app.nudgeCamera\"), labelKey: \"app.nudgeCamera\" });"
   },
@@ -799,25 +799,25 @@
   },
   "app.opened": {
     "locations": [
-      "src/app.mjs:3157"
+      "src/app.mjs:3165"
     ],
     "context": "{messageKey: \"app.opened\", messageParams: {value: result.filename || name || editor.name, value2: ms !== undefined ? result.timings?.cache_hit ? {messageKey:'ap"
   },
   "app.openedAfterMendingTheProject": {
     "locations": [
-      "src/app.mjs:3150"
+      "src/app.mjs:3158"
     ],
     "context": "notify(interfaceText(\"app.openedAfterMendingTheProject\", {count: result.repairs}), \"app.openedAfterMendingTheProject\", {count: result.repairs});"
   },
   "app.openedTimingCached": {
     "locations": [
-      "src/app.mjs:3157"
+      "src/app.mjs:3165"
     ],
     "context": "{messageKey: \"app.opened\", messageParams: {value: result.filename || name || editor.name, value2: ms !== undefined ? result.timings?.cache_hit ? {messageKey:'ap"
   },
   "app.openingFile": {
     "locations": [
-      "src/app.mjs:3533"
+      "src/app.mjs:3541"
     ],
     "context": "status({messageKey: \"app.openingFile\", messageParams: {}}, false, true);"
   },
@@ -901,14 +901,14 @@
   },
   "app.preparingCanvasAndEffects": {
     "locations": [
-      "src/app.mjs:5682"
+      "src/app.mjs:5690"
     ],
     "context": "status({messageKey: \"app.preparingCanvasAndEffects\", messageParams: {}}, false, true);"
   },
   "app.preservingAnimation": {
     "locations": [
-      "src/app.mjs:5299",
-      "src/app.mjs:5318"
+      "src/app.mjs:5307",
+      "src/app.mjs:5326"
     ],
     "context": "localizedText($(\"layer-progress-label\"), (latest.phase === \"staging\" ? \"app.applyingLayerChanges\" : \"app.preservingAnimation\"), (latest.phase === \"staging\" ? {}"
   },
@@ -920,7 +920,7 @@
   },
   "app.projectSaved": {
     "locations": [
-      "src/app.mjs:3675"
+      "src/app.mjs:3683"
     ],
     "context": "else { status({messageKey: \"app.projectSaved\", messageParams: {}}); scheduleProjectPicture(0, 1); }"
   },
@@ -933,15 +933,15 @@
   "app.ready": {
     "locations": [
       "src/app.mjs:1863",
-      "src/app.mjs:3290",
-      "src/app.mjs:3537",
-      "src/app.mjs:5696"
+      "src/app.mjs:3298",
+      "src/app.mjs:3545",
+      "src/app.mjs:5704"
     ],
     "context": "status({messageKey: \"app.ready\", messageParams: {}});"
   },
   "app.reconnectCanvas": {
     "locations": [
-      "src/app.mjs:5828"
+      "src/app.mjs:5836"
     ],
     "context": "localizedMarkup($(\"renderer-error\"), `<p data-i18n=\"app.theGraphicsDeviceWasResetReconnectingYourCanvas\">${messageHTML(\"app.theGraphicsDeviceWasResetReconnectin"
   },
@@ -955,7 +955,7 @@
     "locations": [
       "src/app-recovery.mjs:87",
       "src/app.mjs:221",
-      "src/app.mjs:3639"
+      "src/app.mjs:3647"
     ],
     "context": "if (!state.recoveryFailed) status({messageKey: \"app.recoveryCopyCouldNotBeWritten\", messageParams: {message: error.message}}, true);"
   },
@@ -1028,17 +1028,17 @@
   },
   "app.saveCancelled": {
     "locations": [
-      "src/app.mjs:3601",
-      "src/app.mjs:3647",
-      "src/app.mjs:3676"
+      "src/app.mjs:3609",
+      "src/app.mjs:3655",
+      "src/app.mjs:3684"
     ],
     "context": "if (!desktop && !sink) { status({messageKey: \"app.saveCancelled\", messageParams: {}}); return false; }"
   },
   "app.saveCancelledTheProjectChanged": {
     "locations": [
-      "src/app.mjs:3602",
-      "src/app.mjs:3604",
-      "src/app.mjs:3609"
+      "src/app.mjs:3610",
+      "src/app.mjs:3612",
+      "src/app.mjs:3617"
     ],
     "context": "if (targetReport !== editor.report || targetToken !== state.documentToken) { status({messageKey: \"app.saveCancelledTheProjectChanged\", messageParams: {}}); retu"
   },
@@ -1051,13 +1051,13 @@
   },
   "app.savedACopyNewerChangesAreStillUnsaved": {
     "locations": [
-      "src/app.mjs:3674"
+      "src/app.mjs:3682"
     ],
     "context": "if (editor.dirty) notify(interfaceText(\"app.savedACopyNewerChangesAreStillUnsaved\"), \"app.savedACopyNewerChangesAreStillUnsaved\", {});"
   },
   "app.savedAfterMendingTheProject": {
     "locations": [
-      "src/app.mjs:3673"
+      "src/app.mjs:3681"
     ],
     "context": "if (checked?.repairs) notify(interfaceText(\"app.savedAfterMendingTheProject\", {count: checked.repairs}), \"app.savedAfterMendingTheProject\", {count: checked.repa"
   },
@@ -1069,7 +1069,7 @@
   },
   "app.saveFailed": {
     "locations": [
-      "src/app.mjs:3652"
+      "src/app.mjs:3660"
     ],
     "context": "status({messageKey: \"app.saveFailed\", messageParams: {}});"
   },
@@ -1081,7 +1081,7 @@
   },
   "app.savingProject": {
     "locations": [
-      "src/app.mjs:3615"
+      "src/app.mjs:3623"
     ],
     "context": "status({messageKey: \"app.savingProject\", messageParams: {}}, false, true);"
   },
@@ -1117,7 +1117,7 @@
   },
   "app.segmentDisconnected": {
     "locations": [
-      "src/app.mjs:3833"
+      "src/app.mjs:3841"
     ],
     "context": "status({messageKey: \"app.segmentDisconnected\", messageParams: {}});"
   },
@@ -1135,7 +1135,7 @@
   },
   "app.selectAJointFirst": {
     "locations": [
-      "src/app.mjs:3798"
+      "src/app.mjs:3806"
     ],
     "context": "const s=editor.figure?.segments[editor.selectedJoint];if(!editor.figure||(!s&&key))return toast(interfaceText(\"app.selectAJointFirst\"), \"app.selectAJointFirst\","
   },
@@ -1147,7 +1147,7 @@
   },
   "app.selectASegmentOrBranchToDelete": {
     "locations": [
-      "src/app.mjs:4087"
+      "src/app.mjs:4095"
     ],
     "context": "if (builderMode?.active) return toast(interfaceText(\"app.selectASegmentOrBranchToDelete\"), \"app.selectASegmentOrBranchToDelete\", {});"
   },
@@ -1165,7 +1165,7 @@
   },
   "app.selectTheFiguresTheCameraShouldFollow": {
     "locations": [
-      "src/app.mjs:3859"
+      "src/app.mjs:3867"
     ],
     "context": "if (!selection().size) return toast(interfaceText(\"app.selectTheFiguresTheCameraShouldFollow\"), \"app.selectTheFiguresTheCameraShouldFollow\", {});"
   },
@@ -1201,7 +1201,7 @@
   },
   "app.startingThePivotConverter": {
     "locations": [
-      "src/app.mjs:5716"
+      "src/app.mjs:5724"
     ],
     "context": "if (state === \"loading\") status(stage === \"runtime\" ? {messageKey: \"app.loadingThePivotConverterFirstUseOnly\", messageParams: {}} : {messageKey: \"app.startingTh"
   },
@@ -1249,25 +1249,25 @@
   },
   "app.theCameraFollowsTheSelectedFigures": {
     "locations": [
-      "src/app.mjs:3865"
+      "src/app.mjs:3873"
     ],
     "context": "status(selection().size > 1 ? {messageKey: \"app.theCameraFollowsTheSelectedFigures\", messageParams: {}} : {messageKey: \"app.theCameraFollowsThisFigure\", message"
   },
   "app.theCameraFollowsThisFigure": {
     "locations": [
-      "src/app.mjs:3865"
+      "src/app.mjs:3873"
     ],
     "context": "status(selection().size > 1 ? {messageKey: \"app.theCameraFollowsTheSelectedFigures\", messageParams: {}} : {messageKey: \"app.theCameraFollowsThisFigure\", message"
   },
   "app.theCanvasCouldNotReconnectYourAnimationIs": {
     "locations": [
-      "src/app.mjs:5760"
+      "src/app.mjs:5768"
     ],
     "context": "localizedText($(\"renderer-error\").querySelector('p'), \"app.theCanvasCouldNotReconnectYourAnimationIs\", {});"
   },
   "app.theGraphicsDeviceWasResetReconnectingYourCanvas": {
     "locations": [
-      "src/app.mjs:5828"
+      "src/app.mjs:5836"
     ],
     "context": "localizedMarkup($(\"renderer-error\"), `<p data-i18n=\"app.theGraphicsDeviceWasResetReconnectingYourCanvas\">${messageHTML(\"app.theGraphicsDeviceWasResetReconnectin"
   },
@@ -1327,7 +1327,7 @@
   },
   "app.unjoinFigure": {
     "locations": [
-      "src/app.mjs:3821"
+      "src/app.mjs:3829"
     ],
     "context": "state.figureJoin ? interfaceText(\"app.cancelJoining\") : action?.kind === 'unjoin' ? interfaceText(\"app.unjoinFigure\") : interfaceText(\"app.joinFigure\"),"
   },
@@ -1353,7 +1353,7 @@
   },
   "app.waitForTheSaveOrTheOpeningFileToFinish": {
     "locations": [
-      "src/app.mjs:3320"
+      "src/app.mjs:3328"
     ],
     "context": "else notify(interfaceText(\"app.waitForTheSaveOrTheOpeningFileToFinish\"), \"app.waitForTheSaveOrTheOpeningFileToFinish\", {});"
   },
@@ -7197,7 +7197,7 @@
       "src/app-dialogs.mjs:99",
       "src/app-dialogs.mjs:148",
       "src/app-dialogs.mjs:327",
-      "src/app.mjs:5318",
+      "src/app.mjs:5326",
       "src/builder-surface-ui.mjs:23",
       "src/color-picker.mjs:155",
       "src/color-picker.mjs:157",
@@ -7457,7 +7457,7 @@
   "counts.figures": {
     "locations": [
       "src/app.mjs:1915",
-      "src/app.mjs:3775",
+      "src/app.mjs:3783",
       "src/asset-library.mjs:216",
       "src/studio-shell.mjs:145",
       "src/vfx-inspector.mjs:144"
@@ -11769,7 +11769,7 @@
   },
   "errors.app.chooseAVisibleDestinationLayerBeforeAddingAn": {
     "locations": [
-      "src/app.mjs:3786"
+      "src/app.mjs:3794"
     ],
     "context": "if(layer?.visible===false)throw messageError(new Error(''), \"errors.app.chooseAVisibleDestinationLayerBeforeAddingAn\", {});"
   },
@@ -11788,7 +11788,7 @@
   },
   "errors.app.saveCancelled": {
     "locations": [
-      "src/app.mjs:3640"
+      "src/app.mjs:3648"
     ],
     "context": "if (signal.aborted) throw messageError(new DOMException('', \"AbortError\"), \"errors.app.saveCancelled\", {});"
   },
@@ -11800,7 +11800,7 @@
   },
   "errors.app.selectFiguresInOneConnectedGroup": {
     "locations": [
-      "src/app.mjs:4004"
+      "src/app.mjs:4012"
     ],
     "context": "throw messageError(new Error(''), \"errors.app.selectFiguresInOneConnectedGroup\", {});"
   },
@@ -11856,7 +11856,7 @@
   },
   "errors.app.unlockTheDestinationLayerBeforeAddingAnAsset": {
     "locations": [
-      "src/app.mjs:3785"
+      "src/app.mjs:3793"
     ],
     "context": "if(layer?.locked)throw messageError(new Error(''), \"errors.app.unlockTheDestinationLayerBeforeAddingAnAsset\", {});"
   },
@@ -13153,7 +13153,7 @@
   },
   "errors.drawingPng.corruptPixelData": {
     "locations": [
-      "src/drawing-png.mjs:57"
+      "src/drawing-png.mjs:64"
     ],
     "context": "try{scan=inflateZlib(joined,{expected});}catch(error){throw messageError(new Error(''), /expands/.test(error.message)?'errors.drawingPng.drawingPngExpandsBeyond"
   },
@@ -13165,57 +13165,57 @@
   },
   "errors.drawingPng.drawingPngChecksumMismatch": {
     "locations": [
-      "src/drawing-png.mjs:49"
+      "src/drawing-png.mjs:56"
     ],
     "context": "if(crc32(bytes.subarray(pos+4,pos+8+length))!==view.getUint32(pos+8+length))throw messageError(new Error(''), \"errors.drawingPng.drawingPngChecksumMismatch\", {}"
   },
   "errors.drawingPng.drawingPngDimensionsDoNotMatchItsTile": {
     "locations": [
-      "src/drawing-png.mjs:50"
+      "src/drawing-png.mjs:57"
     ],
     "context": "if(type==='IHDR'){width=view.getUint32(pos+8);height=view.getUint32(pos+12);channels=data[9]===6?4:data[9]===2?3:0;if(!width||!height||width>8192||height>8192||"
   },
   "errors.drawingPng.drawingPngExpandsBeyondItsDeclaredDimensions": {
     "locations": [
-      "src/drawing-png.mjs:57",
-      "src/drawing-png.mjs:64"
+      "src/drawing-png.mjs:64",
+      "src/drawing-png.mjs:71"
     ],
     "context": "try{scan=inflateZlib(joined,{expected});}catch(error){throw messageError(new Error(''), /expands/.test(error.message)?'errors.drawingPng.drawingPngExpandsBeyond"
   },
   "errors.drawingPng.drawingPngHasIncompletePixelData": {
     "locations": [
-      "src/drawing-png.mjs:57",
-      "src/drawing-png.mjs:66"
+      "src/drawing-png.mjs:64",
+      "src/drawing-png.mjs:73"
     ],
     "context": "try{scan=inflateZlib(joined,{expected});}catch(error){throw messageError(new Error(''), /expands/.test(error.message)?'errors.drawingPng.drawingPngExpandsBeyond"
   },
   "errors.drawingPng.drawingPngIsMissingPixelData": {
     "locations": [
-      "src/drawing-png.mjs:53"
+      "src/drawing-png.mjs:60"
     ],
     "context": "if(!channels||!parts.length)throw messageError(new Error(''), \"errors.drawingPng.drawingPngIsMissingPixelData\", {});"
   },
   "errors.drawingPng.drawingsRequireABoundedNonInterlaced8Bit": {
     "locations": [
-      "src/drawing-png.mjs:50"
+      "src/drawing-png.mjs:57"
     ],
     "context": "if(type==='IHDR'){width=view.getUint32(pos+8);height=view.getUint32(pos+12);channels=data[9]===6?4:data[9]===2?3:0;if(!width||!height||width>8192||height>8192||"
   },
   "errors.drawingPng.invalidDrawingPngFilter": {
     "locations": [
-      "src/drawing-png.mjs:71"
+      "src/drawing-png.mjs:78"
     ],
     "context": "const start=y*(stride+1)+1,filter=scan[start-1];if(filter>4)throw messageError(new Error(''), \"errors.drawingPng.invalidDrawingPngFilter\", {});"
   },
   "errors.drawingPng.invalidDrawingPngSignature": {
     "locations": [
-      "src/drawing-png.mjs:46"
+      "src/drawing-png.mjs:53"
     ],
     "context": "const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),signature=[137,80,78,71,13,10,26,10];if(!signature.every((n,i)=>bytes[i]===n))throw mess"
   },
   "errors.drawingPng.truncatedDrawingPng": {
     "locations": [
-      "src/drawing-png.mjs:48"
+      "src/drawing-png.mjs:55"
     ],
     "context": "for(let pos=8;pos+12<=bytes.length;){const length=view.getUint32(pos),end=pos+12+length;if(end>bytes.length)throw messageError(new Error(''), \"errors.drawingPng"
   },
@@ -13573,7 +13573,7 @@
   },
   "errors.editorDisconnect.unlockTheFigureBeforeDisconnectingASegment": {
     "locations": [
-      "src/app.mjs:3830"
+      "src/app.mjs:3838"
     ],
     "context": "if (isLocked(editor.selectedUid)) throw messageError(new Error(''), \"errors.editorDisconnect.unlockTheFigureBeforeDisconnectingASegment\", {});"
   },
@@ -18323,99 +18323,99 @@
   },
   "errors.zlibSync.deflateDistanceExceedsOutput": {
     "locations": [
-      "src/zlib-sync.mjs:182"
+      "src/zlib-sync.mjs:187"
     ],
     "context": "const distance=DIST_BASE[d]+bits(DIST_EXTRA[d]);if(distance>len)throw messageError(new Error(''), \"errors.zlibSync.deflateDistanceExceedsOutput\", {});"
   },
   "errors.zlibSync.deflateStreamExpandsBeyondItsBound": {
     "locations": [
-      "src/zlib-sync.mjs:142"
+      "src/zlib-sync.mjs:147"
     ],
     "context": "const ensure=n=>{if(len+n<=out.length)return;if(expected!==undefined||len+n>limit)throw messageError(new Error(''), \"errors.zlibSync.deflateStreamExpandsBeyondI"
   },
   "errors.zlibSync.deflateStreamSizeMismatch": {
     "locations": [
-      "src/zlib-sync.mjs:191"
+      "src/zlib-sync.mjs:196"
     ],
     "context": "if(expected!==undefined&&len!==expected)throw messageError(new Error(''), \"errors.zlibSync.deflateStreamSizeMismatch\", {});"
   },
   "errors.zlibSync.invalidDeflateBlockType": {
     "locations": [
-      "src/zlib-sync.mjs:175"
+      "src/zlib-sync.mjs:180"
     ],
     "context": "}else throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateBlockType\", {});"
   },
   "errors.zlibSync.invalidDeflateCode": {
     "locations": [
-      "src/zlib-sync.mjs:152"
+      "src/zlib-sync.mjs:157"
     ],
     "context": "throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateCode\", {});"
   },
   "errors.zlibSync.invalidDeflateCodeLengths": {
     "locations": [
-      "src/zlib-sync.mjs:173"
+      "src/zlib-sync.mjs:178"
     ],
     "context": "if(lengths.length>hlit+hdist)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateCodeLengths\", {});"
   },
   "errors.zlibSync.invalidDeflateDistance": {
     "locations": [
-      "src/zlib-sync.mjs:181"
+      "src/zlib-sync.mjs:186"
     ],
     "context": "const length=LENGTH_BASE[s]+bits(LENGTH_EXTRA[s]),d=decode(dist);if(d>=30)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateDistance\", {});"
   },
   "errors.zlibSync.invalidDeflateHuffmanTable": {
     "locations": [
-      "src/zlib-sync.mjs:125"
+      "src/zlib-sync.mjs:128"
     ],
     "context": "let left=1;for(let l=1;l<16;l++){left<<=1;left-=counts[l];if(left<0)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateHuffmanTable\", {});}"
   },
   "errors.zlibSync.invalidDeflateLength": {
     "locations": [
-      "src/zlib-sync.mjs:180"
+      "src/zlib-sync.mjs:185"
     ],
     "context": "const s=sym-257;if(s>=29)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateLength\", {});"
   },
   "errors.zlibSync.invalidDeflateRepeat": {
     "locations": [
-      "src/zlib-sync.mjs:170"
+      "src/zlib-sync.mjs:175"
     ],
     "context": "else if(sym===16){if(!lengths.length)throw messageError(new Error(''), \"errors.zlibSync.invalidDeflateRepeat\", {});const r=3+bits(2),v=lengths.at(-1);for(let i="
   },
   "errors.zlibSync.invalidStoredBlockLength": {
     "locations": [
-      "src/zlib-sync.mjs:158"
+      "src/zlib-sync.mjs:163"
     ],
     "context": "const n=data[pos]|(data[pos+1]<<8),nn=data[pos+2]|(data[pos+3]<<8);pos+=4;if((n^0xffff)!==nn)throw messageError(new Error(''), \"errors.zlibSync.invalidStoredBlo"
   },
   "errors.zlibSync.invalidZlibHeader": {
     "locations": [
-      "src/zlib-sync.mjs:138"
+      "src/zlib-sync.mjs:143"
     ],
     "context": "if(data.length<6||(data[0]&15)!==8||((data[0]<<8)|data[1])%31||data[1]&32)throw messageError(new Error(''), \"errors.zlibSync.invalidZlibHeader\", {});"
   },
   "errors.zlibSync.missingZlibChecksum": {
     "locations": [
-      "src/zlib-sync.mjs:187"
+      "src/zlib-sync.mjs:192"
     ],
     "context": "if(pos+4>data.length)throw messageError(new Error(''), \"errors.zlibSync.missingZlibChecksum\", {});"
   },
   "errors.zlibSync.truncatedDeflateStream": {
     "locations": [
-      "src/zlib-sync.mjs:140",
-      "src/zlib-sync.mjs:149"
+      "src/zlib-sync.mjs:145",
+      "src/zlib-sync.mjs:154"
     ],
     "context": "const need=n=>{while(bitCount<n){if(pos>=data.length)throw messageError(new Error(''), \"errors.zlibSync.truncatedDeflateStream\", {});bitBuf|=data[pos++]<<bitCou"
   },
   "errors.zlibSync.truncatedStoredBlock": {
     "locations": [
-      "src/zlib-sync.mjs:157",
-      "src/zlib-sync.mjs:159"
+      "src/zlib-sync.mjs:162",
+      "src/zlib-sync.mjs:164"
     ],
     "context": "pos-=bitCount>>3;bitBuf=0;bitCount=0;if(pos+4>data.length)throw messageError(new Error(''), \"errors.zlibSync.truncatedStoredBlock\", {});"
   },
   "errors.zlibSync.zlibChecksumMismatch": {
     "locations": [
-      "src/zlib-sync.mjs:190"
+      "src/zlib-sync.mjs:195"
     ],
     "context": "if(adler32(result)!==sum)throw messageError(new Error(''), \"errors.zlibSync.zlibChecksumMismatch\", {});"
   },
@@ -24850,7 +24850,7 @@
   },
   "overlays.palette.figureIn": {
     "locations": [
-      "src/app.mjs:4913"
+      "src/app.mjs:4921"
     ],
     "context": "const metaKey = type.kind === \"Movieclip\" ? \"overlays.palette.movieclipIn\" : \"overlays.palette.figureIn\";"
   },
@@ -24875,13 +24875,13 @@
   },
   "overlays.palette.layer": {
     "locations": [
-      "src/app.mjs:4902"
+      "src/app.mjs:4910"
     ],
     "context": "if (match) rows.push({ id: `layer:${layer.id}`, label: layer.name, icon: \"layers\", meta: kitText(kitT, \"overlays.palette.layer\"), metaKey: \"overlays.palette.lay"
   },
   "overlays.palette.movieclipIn": {
     "locations": [
-      "src/app.mjs:4913"
+      "src/app.mjs:4921"
     ],
     "context": "const metaKey = type.kind === \"Movieclip\" ? \"overlays.palette.movieclipIn\" : \"overlays.palette.figureIn\";"
   },
@@ -24901,7 +24901,7 @@
   },
   "overlays.palette.project": {
     "locations": [
-      "src/app.mjs:4896"
+      "src/app.mjs:4904"
     ],
     "context": "get label() { return kitText(kitT, \"overlays.palette.project\"); },"
   },
@@ -24913,13 +24913,13 @@
   },
   "overlays.palette.settingIn": {
     "locations": [
-      "src/app.mjs:4932"
+      "src/app.mjs:4940"
     ],
     "context": ".map(({ entry, match }) => ({ id: entry.setting, label: entry.label, icon: \"settings\", meta: kitText(kitT, \"overlays.palette.settingIn\", { tab: entry.tabLabel }"
   },
   "overlays.palette.settings": {
     "locations": [
-      "src/app.mjs:4926"
+      "src/app.mjs:4934"
     ],
     "context": "get label() { return kitText(kitT, \"overlays.palette.settings\"); },"
   },
@@ -25110,7 +25110,7 @@
   "projectTabs.openProjects": {
     "locations": [
       "src/app-menus.mjs:230",
-      "src/app.mjs:4378",
+      "src/app.mjs:4386",
       "src/shell/project-switcher.mjs:59",
       "src/shell/project-switcher.mjs:64"
     ],
@@ -25539,7 +25539,7 @@
   "rendererStatus.deviceLost": {
     "locations": [
       "src/app.mjs:1719",
-      "src/app.mjs:5807"
+      "src/app.mjs:5815"
     ],
     "context": "if (backend === \"WebGPU device lost\") localizedText($(\"renderer-label\"), \"rendererStatus.deviceLost\");"
   },

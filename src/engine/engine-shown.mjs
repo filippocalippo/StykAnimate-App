@@ -118,7 +118,7 @@ const CULLED_POLY = 1, DEPTH_POLY = 2;
  * context holding every variable any of them captures, so a getter made inside `geometry()` kept `previous` alive, and with it
  * the geometry before that, and so on: every geometry the interface had read stayed in memory (about 1.5 MiB a tick on a dense scene).
  */
-function geometryRecord({objects, orderedObjects, token, previousToken, changedSlots, warnings}) {
+function geometryRecord({objects, orderedObjects, token, previousToken, changedSlots, warnings, source = null}) {
   let flat;
   return {objects, orderedObjects, token, previousToken, changedSlots,
     get drawables() { if (!flat) { EngineGroup.wholeAll(orderedObjects); flat = orderedObjects.flatMap(group => group.drawables); } return flat; }, warnings,
@@ -136,7 +136,11 @@ function geometryRecord({objects, orderedObjects, token, previousToken, changedS
     },
     /** Builds the groups of `groups` that are not built yet with one request of the session for all of them, as a reader that is about to
      * read them all would otherwise make one for each (the joints of thousands of selected figures). */
-    build(groups) { EngineGroup.wholeAll(groups); }};
+    build(groups) { EngineGroup.wholeAll(groups); },
+    /** Segment-body hit test in Rust against the session's `raw_segments` without hydrating JS `EngineGroup.segments`. */
+    pickSegment: source ? (point, opts) => source.pickSegment(point, opts) : null,
+    /** Marquee intersection in Rust (`origin_intersects_marquee` / `bounds_intersects_marquee`) returning matching UIDs. */
+    pickMarquee: source ? (rect, opts) => source.pickMarquee(rect, opts) : null};
 }
 
 /** Gives `group` its `drawables` (what paints, in painter order: the faces, then the visible segments, Stick Nodes shapes expanded). Outside
@@ -443,6 +447,36 @@ class GroupSource {
     for (let at = 0; words && at + 1 < words.length; at += 2 + words[at + 1]) if (words[at + 1] > 0) found.set(words[at], {words, start: at + 2, length: words[at + 1]});
     return found;
   }
+  /** Segment-body hit test in Rust against `shown_scene` `raw_segments`; returns `{handleIndex, distanceSquared}` or `null`, or `undefined` if unavailable. */
+  pickSegment(point, {handles, uid, scale = 1, padding = 8} = {}) {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+    const candidates = [];
+    for (let i = 0; i < handles.length; i++) {
+      const h = handles[i];
+      if (!h || (uid !== undefined && h.uid !== uid) || h.action !== 'pose' || h.joint < 0) continue;
+      const slot = h.g?.slot ?? h.g?.obj?.object_slot;
+      if (slot === undefined) return undefined;
+      candidates.push(i, slot, h.uid, h.joint, h.id);
+    }
+    if (!candidates.length) return null;
+    const words = this.#owner.packet('pickSegment', {point: [point.x, point.y], uid, scale, padding, motion: this.#motion, candidates});
+    if (!words) return undefined;
+    if (words.length < 6) return null;
+    return {handleIndex: words[0], distanceSquared: words[5]};
+  }
+  /** Marquee selection in Rust (`origins` or `bounds` mode); returns an array of matching UIDs, or `undefined` if unavailable. */
+  pickMarquee(rect, {mode = 'bounds', projection, hiddenUids, lockedUids} = {}) {
+    if (!rect || !Array.isArray(projection) || projection.length !== 6) return undefined;
+    const words = this.#owner.packet('pickMarquee', {
+      mode, rect: [rect.left, rect.top, rect.right, rect.bottom], projection, motion: this.#motion,
+      hiddenUids: hiddenUids ? [...hiddenUids] : undefined,
+      lockedUids: lockedUids ? [...lockedUids] : undefined,
+    });
+    if (!words) return undefined;
+    const out = new Array(words.length);
+    for (let i = 0; i < words.length; i++) out[i] = words[i];
+    return out;
+  }
 }
 
 /** What `EngineGroup` builds of a group on first read, and what a small packet builds at once: `{slot, obj, fig, root}` with its
@@ -613,8 +647,9 @@ export function createShown(owner) {
       const previous = held[+motion];
       const report = owner.report(), defs = definitions(report);
       // A dense frame's figures that show their origin alone come light: their root, bounds and rows' lengths and depths.
+      const source = new GroupSource(owner, motion);
       const words = packet('geometry', {since: previous?.read ?? null, motion, lightAbove: shownLimits.eagerSegments}, motion);
-      const answer = groupsOf(words, frame, report, defs, new GroupSource(owner, motion));
+      const answer = groupsOf(words, frame, report, defs, source);
       if (!answer) return null;
       const groups = answer.full || !previous ? new Map() : new Map(previous.geometry.objects);
       const changed = new Set();
@@ -630,7 +665,7 @@ export function createShown(owner) {
         return previous.geometry;
       }
       const geometry = geometryRecord({objects: groups, orderedObjects, token: {}, previousToken: previous?.geometry.token,
-        changedSlots: answer.full || !previous ? null : changed, warnings: answer.warnings});
+        changedSlots: answer.full || !previous ? null : changed, warnings: answer.warnings, source});
       held[+motion] = {read: answer.token, geometry};
       return geometry;
     },

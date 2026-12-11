@@ -2937,13 +2937,21 @@ function endDrag(event, {keepPointer = false} = {}) {
       bottom = Math.max(a.y, b.y);
     const uids = new Set(), rect = {left, right, top, bottom};
     const options = {mode: drag.selectionMode, project: screenPoint, boundsOf};
-    if (Math.hypot(right - left, bottom - top) > 3)
-      for (const g of editor.geometry.objects.values()) {
-        if (!g || isHidden(g.obj.unique_id) || isLocked(g.obj.unique_id))
-          continue;
-        if (figureIntersectsMarquee(g, rect, options))
-          uids.add(g.obj.unique_id);
+    if (Math.hypot(right - left, bottom - top) > 3) {
+      const geometry = editor.geometry;
+      const hiddenUids = [], lockedUids = [];
+      for (const g of geometry.objects.values()) {
+        if (!g) continue;
+        if (isHidden(g.obj.unique_id)) hiddenUids.push(g.obj.unique_id);
+        else if (isLocked(g.obj.unique_id)) lockedUids.push(g.obj.unique_id);
       }
+      const rustHit = geometry.pickMarquee?.(rect, {mode: drag.selectionMode, projection: affineProjection(screenPoint), hiddenUids, lockedUids});
+      if (rustHit) for (const id of rustHit) uids.add(id);
+      else for (const g of geometry.objects.values()) {
+        if (!g || isHidden(g.obj.unique_id) || isLocked(g.obj.unique_id)) continue;
+        if (figureIntersectsMarquee(g, rect, options)) uids.add(g.obj.unique_id);
+      }
+    }
     editor.selectMarquee([...uids], { mode: drag.mode, initial: drag.initial });
   } else if (drag.kind === "motion-path") {
     if (drag.moved) editor.commitMotionPathEdit();

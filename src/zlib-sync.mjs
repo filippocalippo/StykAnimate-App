@@ -1,4 +1,5 @@
 import {messageError} from './localized-error.mjs';
+import {rustDeflateZlib,rustInflateZlib} from './engine/engine-drawing.mjs';
 /** Small synchronous zlib (RFC 1950/1951) for drawing tiles. Per-tile
  * CompressionStream/DecompressionStream calls cost about a millisecond of
  * stream overhead each; tiles are 16 KB, so a synchronous codec is an order
@@ -62,6 +63,8 @@ function canonical(lengths){
 /** zlib-wrapped deflate: greedy LZ77 (32 KiB window) and one dynamic-Huffman
  * block with length-limited codes, so output is compact and fast to make. */
 export function deflateZlib(input){
+  const rust=rustDeflateZlib(input);
+  if(rust)return rust;
   const n=input.length,litLen=new Uint16Array(n+1),dists=new Uint16Array(n+1),litFreq=new Uint32Array(286),distFreq=new Uint32Array(30);let tokens=0;
   const HASH=1<<15,MASK=HASH-1,head=new Int32Array(HASH).fill(-1),prev=new Int32Array(Math.max(1,n));
   // Longest match at i within the window, from the hash chain (chain-limited).
@@ -135,6 +138,8 @@ const FIXED_LIT=huffman(Array.from({length:288},(_,v)=>v<144?8:v<256?9:v<280?7:8
 /** Inflate a zlib stream. `expected`, when given, must match the output size
  * exactly; `limit` bounds allocation for untrusted input. */
 export function inflateZlib(data,{expected,limit=64*1024*1024}={}){
+  const rust=rustInflateZlib(data,{expected,limit});
+  if(rust)return rust;
   if(data.length<6||(data[0]&15)!==8||((data[0]<<8)|data[1])%31||data[1]&32)throw messageError(new Error(''), "errors.zlibSync.invalidZlibHeader", {});
   let pos=2,bitBuf=0,bitCount=0,out=new Uint8Array(expected??Math.min(limit,Math.max(1024,data.length*4))),len=0;
   const need=n=>{while(bitCount<n){if(pos>=data.length)throw messageError(new Error(''), "errors.zlibSync.truncatedDeflateStream", {});bitBuf|=data[pos++]<<bitCount;bitCount+=8;}};

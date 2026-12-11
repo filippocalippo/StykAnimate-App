@@ -453,6 +453,10 @@ impl Session {
             "previewGeometry" => self.editor.interface_preview_geometry(&args),
             "geometryGroups" => self.editor.interface_geometry_groups(&args),
             "frameNumbers" => Ok(self.editor.take_frame_numbers()),
+            "handlesPacket" => self.editor.interface_handles_packet(&args),
+            "pickHandle" => self.editor.interface_pick_handle(&args),
+            "pickSegment" => self.editor.interface_pick_segment(&args),
+            "pickMarquee" => self.editor.interface_pick_marquee(&args),
             other => Err(EditError::Invalid(format!("the session answers no packet '{other}'"))),
         };
         packet.map_err(|error| match error {

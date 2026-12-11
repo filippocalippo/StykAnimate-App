@@ -10,6 +10,7 @@ export function drawingPNGBytes(url){
 export function drawingPNGDataURL(bytes){return 'data:image/png;base64,'+bytesToBase64(bytes);}
 export async function encodeDrawingPNG(pixels,width,height){return drawingPNGDataURL(width*height*4<=SYNC_BYTES?encodeRGBAPNG(pixels,width,height):await encodePNGPortable({width,height,channels:4},pixels));}
 import {deflateZlib,inflateZlib} from './zlib-sync.mjs';
+import {rustEncodeRgbaPng,rustDecodeDrawingPng} from './engine/engine-drawing.mjs';
 // Small images (every 64×64 tile) inflate/deflate synchronously: stream setup
 // costs more than the work. Larger ones keep the native streams off-thread.
 const SYNC_BYTES=1024*1024;
@@ -34,6 +35,8 @@ const breaks=scan=>{let n=0;for(let i=4;i<scan.length;i++)if(scan[i]!==scan[i-4]
  * unfiltered and soft gradients with row filters; the scan LZ77 can reuse
  * more of is deflated (within a few percent of trying both). */
 export function encodeRGBAPNG(pixels,width,height){
+  const rust=rustEncodeRgbaPng(pixels,width,height);
+  if(rust)return rust;
   const plain=scanlines(pixels,width,height,0),adaptive=scanlines(pixels,width,height,'adaptive'),data=deflateZlib(breaks(adaptive)<breaks(plain)?adaptive:plain);
   const header=new Uint8Array(13),view=new DataView(header.buffer);view.setUint32(0,width);view.setUint32(4,height);header[8]=8;header[9]=6;
   const parts=[new Uint8Array([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',data),chunk('IEND',new Uint8Array())];
@@ -43,6 +46,10 @@ export function decodeDrawingPNG(url){return decodeDrawingPNGBytes(drawingPNGByt
 /** Decode our portable PNG without premultiplication, including filter modes
  * emitted by other conforming RGBA/RGB encoders. All allocations are bounded. */
 export async function decodeDrawingPNGBytes(bytes,{width:expectedWidth,height:expectedHeight}={}){
+  if(bytes.length<=SYNC_BYTES){
+    const rust=rustDecodeDrawingPng(bytes,{width:expectedWidth,height:expectedHeight});
+    if(rust)return rust;
+  }
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),signature=[137,80,78,71,13,10,26,10];if(!signature.every((n,i)=>bytes[i]===n))throw messageError(new Error(''), "errors.drawingPng.invalidDrawingPngSignature", {});
   let width,height,channels;const parts=[];
   for(let pos=8;pos+12<=bytes.length;){const length=view.getUint32(pos),end=pos+12+length;if(end>bytes.length)throw messageError(new Error(''), "errors.drawingPng.truncatedDrawingPng", {});const type=String.fromCharCode(...bytes.subarray(pos+4,pos+8)),data=bytes.subarray(pos+8,pos+8+length);

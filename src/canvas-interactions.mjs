@@ -415,6 +415,10 @@ export function pickCanvasHandle(geometry, point, options = {}) {
  */
 export function pickCanvasSegment(geometry, point, {handles = getPivotHandles(geometry), uid, scale = 1, padding = 8} = {}) {
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  if (typeof geometry?.pickSegment === 'function') {
+    const hit = geometry.pickSegment(point, {handles, uid, scale, padding});
+    if (hit !== undefined) return hit ? {...handles[hit.handleIndex], kind: 'segment-body', distanceSquared: hit.distanceSquared} : null;
+  }
   const pad = padding / Math.max(.01, Math.abs(scale));
   for (let i = handles.length - 1; i >= 0; i--) {
     const handle = handles[i];

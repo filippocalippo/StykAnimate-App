@@ -58,6 +58,7 @@ mod movieclip_bake;
 mod movieclip_commands;
 mod movieclip_native;
 mod onion_skins;
+mod picking;
 mod pose;
 mod pose_choice;
 mod pose_value;

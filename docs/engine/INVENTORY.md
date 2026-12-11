@@ -12,14 +12,14 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | Rust owner | Modules | Source at start | js | partial | ported | verified | removed | Covered by Rust | Partly covered | Deleted |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `styk-doc` | 2 | 20 KiB | 1 | 1 | 0 | 0 | 0 | 0 % | 14 % | 0 % |
-| `styk-drawing` | 36 | 168 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
+| `styk-drawing` | 37 | 182 KiB | 9 | 7 | 9 | 0 | 12 | 32 % | 21 % | 3 % |
 | `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
 | `styk-engine` | 24 | 28 KiB | 6 | 0 | 0 | 0 | 18 | 63 % | 0 % | 63 % |
-| `styk-eval` | 80 | 325 KiB | 10 | 32 | 2 | 2 | 34 | 32 % | 55 % | 17 % |
+| `styk-eval` | 80 | 326 KiB | 10 | 32 | 2 | 2 | 34 | 32 % | 56 % | 17 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
-| `styk-formats` | 55 | 710 KiB | 20 | 7 | 1 | 22 | 5 | 69 % | 8 % | 7 % |
+| `styk-formats` | 54 | 689 KiB | 20 | 6 | 1 | 22 | 5 | 70 % | 6 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 357 | 2009 KiB | 82 | 61 | 12 | 28 | 174 | 54 % | 18 % | 27 % |
+| **Total** | 357 | 2001 KiB | 82 | 60 | 13 | 28 | 174 | 54 % | 17 % | 27 % |
 
 ## Engine modules
 
@@ -65,6 +65,7 @@ Engine logic: ported to Rust.
 | `src/drawing-worker-operations.mjs` | `styk-drawing` | removed | deleted: the pixel worker runs styk-drawing (src/engine/engine-drawing-worker.mjs) |
 | `src/drawing-worker-preview.mjs` | `styk-drawing` | removed | deleted: the preview is a pixel-worker operation of styk-drawing (src/engine/engine-drawing-worker.mjs) |
 | `src/drawing-worker.mjs` | `styk-drawing` | partial | Rust: the pixel worker hands its operations to styk-drawing; the worker shell is JS |
+| `src/zlib-sync.mjs` | `styk-drawing` | ported | Rust: styk_drawing::zlib deflate and inflate exported via styk-drawing-wasm and delegated automatically when loaded; pure-JS fallback kept only for pre-WASM isolated unit tests |
 | `src/animation-history.mjs` | `styk-edit` | removed | Deleted with the editor command bodies: the session weighs its history entries (styk-edit) |
 | `src/builder-appearance.mjs` | `styk-edit` | partial | Rust: pasting runs updateBuilderSegmentStyle (styk-edit/src/builder.rs); copying reads the figure on show (a view) |
 | `src/builder-session.mjs` | `styk-edit` | js |  |
@@ -227,7 +228,7 @@ Engine logic: ported to Rust.
 | `src/builder-construction.mjs` | `styk-eval::picking` | partial | Rust: native gesture-local ConstructionIndex, segment picking and exact snap priority/latch; app query preparation, actual-shown order and overlay still JS |
 | `src/builder-fill.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/camera-overlay.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
-| `src/canvas-interactions.mjs` | `styk-eval::picking` | partial | Rust: handle/body/closest-joint picking, origin and explicit measured-bounds marquee predicates; borrowed painter order matches 201792 queries; bounds/resource readiness and app query/gesture stream still JS |
+| `src/canvas-interactions.mjs` | `styk-eval::picking` | partial | Rust: handle/body/closest-joint picking, origin and measured-bounds marquee predicates (styk_eval::picking), wired into EditSession query_packet (handlesPacket, pickHandle, pickSegment, pickMarquee) and used by canvas segment picking and marquee selection without JS geometry hydration; overlay handle descriptors still JS |
 | `src/polygon-preview.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/ik-evaluation.mjs` | `styk-eval::rig` | removed | Deleted: not needed (memoization; the engine caches whole frames) (2751 bytes) |
 | `src/ik-joined.mjs` | `styk-eval::rig` | removed | Deleted: joined-assembly solving is ik::joined (styk-eval) (8321 bytes) |
@@ -284,7 +285,6 @@ Engine logic: ported to Rust.
 | `src/native-container.mjs` | `styk-formats::container` | removed | read and wrote the containers in JavaScript; the workers open and save through styk-formats::files in the codec module (src/native-file-codec.mjs), and the lifting the mirror and saves need is src/document-lift.mjs (46226 bytes) |
 | `src/pose-sequences.mjs` | `styk-formats::container` | removed | Deleted with src/editor-load.mjs, its only caller: the engine interns pose sequences as it opens a document (styk-edit load) |
 | `src/source-record.mjs` | `styk-formats::container` | removed | Deleted: a Pivot project carries its original in its document (1440 bytes) |
-| `src/zlib-sync.mjs` | `styk-formats::container` | partial | Rust: inflate of drawing tiles (PNG decoder); deflate still JS |
 | `backend/fast_decode.py` | `styk-formats::piv` | verified | the app runs styk-piv (styk-piv piv/frames.rs); kept only as the development test oracle (not shipped) |
 | `backend/import_wire.py` | `styk-formats::piv` | verified | the app runs styk-piv (wire.rs, STYKPIV1); kept only as the development test oracle (not shipped) |
 | `backend/native_scan.py` | `styk-formats::piv` | verified | the app runs styk-piv (styk-piv piv/frames.rs scan mode); kept only as the development test oracle (not shipped) |
