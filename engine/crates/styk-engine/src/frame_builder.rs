@@ -156,6 +156,30 @@ impl FrameBuilder {
         if cancelled() {
             return None;
         }
+        if !reuse
+            && options.onions.is_empty()
+            && options.translations.is_empty()
+            && (!options.effects || generation.anchors.is_none())
+            && (!options.camera || frame.parallax.is_none())
+            && let Some(list) = styk_eval::drawlist::try_encode_frame_direct(
+                doc,
+                &generation.assets,
+                &frame,
+                &options.hidden_uids,
+                options.background,
+                options.effects,
+                options.clip_to_canvas,
+            )
+        {
+            return Some(FrameData {
+                generation: generation.id,
+                tick,
+                list: Arc::new(list),
+                camera: frame.camera,
+                background: (frame.background, frame.background_b, frame.background_mix),
+                ms: (clock() - started) as f32,
+            });
+        }
         if reuse {
             match &self.scene {
                 Some(previous) => {

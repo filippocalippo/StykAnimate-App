@@ -9,7 +9,7 @@
  * its background work here between frames.
  */
 import init, {EditSession, EngineHandle, Stage, api_version} from './pkg/styk_engine.js';
-import {declaredMemoryPages} from './engine-memory.mjs';
+import {declaredMemoryPages, declaredMemoryPagesFromStream} from './engine-memory.mjs';
 import {traceBegin, traceComplete, traceEnd, tracing, tuned} from '../trace.mjs';
 import {capturePanics, enginePanicked} from './engine-panic.mjs';
 
@@ -250,10 +250,20 @@ async function compile(source) {
     return {module: await WebAssembly.compile(bytes), pages: declaredMemoryPages(bytes)};
   }
   const response = await fetch(source, {credentials: 'same-origin'});
-  // A second reader of the same download: the import section says how large the memory starts.
-  const bytes = response.clone().arrayBuffer();
-  let module;
-  try { module = await WebAssembly.compileStreaming(response); }
-  catch { module = await WebAssembly.compile(await bytes); }
-  return {module, pages: declaredMemoryPages(await bytes)};
+  // Read only the tiny leading import section from a cloned stream (cancelled immediately once
+  // found) instead of buffering a full multi-megabyte duplicate ArrayBuffer on startup.
+  if (response.body && typeof WebAssembly.compileStreaming === 'function') {
+    const pagesPromise = declaredMemoryPagesFromStream(response.clone().body);
+    pagesPromise.catch(() => {});
+    try {
+      const [module, pages] = await Promise.all([WebAssembly.compileStreaming(response), pagesPromise]);
+      return {module, pages};
+    } catch {
+      const fallback = await fetch(source, {credentials: 'same-origin'});
+      const buf = await fallback.arrayBuffer();
+      return {module: await WebAssembly.compile(buf), pages: declaredMemoryPages(buf)};
+    }
+  }
+  const buf = await response.arrayBuffer();
+  return {module: await WebAssembly.compile(buf), pages: declaredMemoryPages(buf)};
 }

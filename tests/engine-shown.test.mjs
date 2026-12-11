@@ -304,3 +304,35 @@ test('reading joints on a lazy group builds joints alone and shares them if segm
     } finally { owner.release(); }
   } finally { shownLimits.eagerSegments = prev; }
 });
+
+test('Rust segment picking and marquee queries work end-to-end without hydrating JS segment arrays', {skip: !engineBuilt}, async () => {
+  const {shownLimits} = await import('../src/engine/engine-shown.mjs');
+  const {pickCanvasSegment} = await import('../src/canvas-interactions.mjs');
+  const prev = shownLimits.eagerSegments;
+  shownLimits.eagerSegments = 0;
+  try {
+    const {editor, owner} = await ownedEditor(options, createDemo());
+    try {
+      const geometry = editor.geometry;
+      assert.equal(typeof geometry.pickSegment, 'function');
+      assert.equal(typeof geometry.pickMarquee, 'function');
+      const group = geometry.objects.values().next().value;
+      const root = group.root;
+      const tip = group.joints.get(1);
+      const mid = {x: (root.x + tip.x) * 0.5, y: (root.y + tip.y) * 0.5};
+      assert.equal(Object.hasOwn(group, 'segments'), false, 'group segments are still lazy before picking');
+      const handles = [{g: group, uid: group.obj.unique_id, joint: 0, id: 1, action: 'pose'}];
+      const hit = pickCanvasSegment(geometry, mid, {handles, scale: 1, padding: 8});
+      assert.ok(hit && hit.uid === group.obj.unique_id && hit.joint === 0, 'pickCanvasSegment hits the figure segment via Rust');
+      assert.equal(Object.hasOwn(group, 'segments'), false, 'Rust pickSegment does not hydrate JS segment arrays');
+      const boxed = geometry.pickMarquee(
+        {left: Math.min(root.x, tip.x) - 50, top: Math.min(root.y, tip.y) - 50, right: Math.max(root.x, tip.x) + 50, bottom: Math.max(root.y, tip.y) + 50},
+        {mode: 'bounds', projection: [1, 0, 0, 1, 0, 0]},
+      );
+      assert.ok(boxed.includes(group.obj.unique_id), 'pickMarquee finds the figure inside the marquee box');
+      const missed = geometry.pickMarquee({left: -9000, top: -9000, right: -8900, bottom: -8900}, {mode: 'bounds', projection: [1, 0, 0, 1, 0, 0]});
+      assert.deepEqual(missed, [], 'pickMarquee returns empty outside all figures');
+      assert.equal(Object.hasOwn(group, 'segments'), false, 'Rust pickMarquee does not hydrate JS segment arrays');
+    } finally { owner.release(); }
+  } finally { shownLimits.eagerSegments = prev; }
+});

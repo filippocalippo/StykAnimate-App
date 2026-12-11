@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {declaredMemoryPages} from '../src/engine/engine-memory.mjs';
+import {declaredMemoryPages, declaredMemoryPagesFromStream} from '../src/engine/engine-memory.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HEADER = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
@@ -28,6 +28,26 @@ test('a memory of more than 127 pages and a module without one', () => {
   const large = Uint8Array.from([...HEADER, ...section(2, [1, ...name('env'), ...name('memory'), 2, 0, 0xac, 0x02])]);
   assert.equal(declaredMemoryPages(large), 300);
   assert.throws(() => declaredMemoryPages(Uint8Array.from([...HEADER, ...section(1, [1, 0x60, 0, 0])])), /does not import its memory/);
+});
+
+test('streaming memory header reads only leading chunks and cancels the remainder', async () => {
+  const head = Uint8Array.from([...HEADER,
+    ...section(1, [1, 0x60, 0, 0]),
+    ...section(2, [1, ...name('env'), ...name('memory'), 2, 3, 26, 0x80, 0x80, 0x02])]);
+  let pulls = 0, cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      pulls++;
+      if (pulls === 1) controller.enqueue(head.subarray(0, 12));
+      else if (pulls === 2) controller.enqueue(head.subarray(12));
+      else controller.enqueue(new Uint8Array(65536));
+    },
+    cancel() { cancelled = true; },
+  });
+  const pages = await declaredMemoryPagesFromStream(stream);
+  assert.equal(pages, 26);
+  assert.equal(pulls, 2, 'stops pulling as soon as the import section completes');
+  assert.equal(cancelled, true, 'cancels the cloned stream instead of buffering the full binary');
 });
 
 test('the built engine module declares what its generated loader would create', {skip: !existsSync(path.join(root, 'src/engine/pkg/styk_engine_bg.wasm'))}, () => {

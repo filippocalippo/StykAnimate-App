@@ -10,8 +10,8 @@
 //! `drawlist::encode_composed` → `cull_outside`.
 
 use crate::assets::Assets;
-use crate::doc::{Camera, Figure, Object, Prim as SegPrim};
-use crate::eval::{DirectNative, Prepared, color_tween, shortest, tween_background};
+use crate::doc::{Camera, Document, Figure, Object, Prim as SegPrim};
+use crate::eval::{DirectNative, Frame, Prepared, color_tween, shortest, tween_background};
 use crate::geometry::object_rgb;
 use styk_draw::{
     DrawList, F_RING_FILL, Group, K_BOX, K_CAPSULE, K_DISC, K_RING, NO_LAYER, NO_PAINT, Pass, Prim,
@@ -227,6 +227,139 @@ pub fn try_encode_prepared_direct(
     Some(DirectEncoded { list, camera, background })
 }
 
+/// Attempts to encode an already-evaluated [`Frame`] directly into a [`DrawList`] without building
+/// a [`crate::geometry::Scene`]. Handles multi-layer sheets, authored pose tracks, auto-easing,
+/// follow cameras, camera motion, property channels, and `z_index`-sorted scenes as long as every
+/// drawn figure is a plain straight 2D skeleton without effects, movieclips, rigs, joins, or
+/// translucency.
+pub fn try_encode_frame_direct(
+    doc: &Document,
+    assets: &Assets,
+    frame: &Frame,
+    hidden_uids: &[u32],
+    background_override: Option<u32>,
+    effects: bool,
+    clip_to_canvas: bool,
+) -> Option<DrawList> {
+    if effects && frame.vfx.is_some() {
+        return None;
+    }
+    let hidden_layers = doc.layers.as_deref().filter(|l| !l.hidden.is_empty());
+
+    let count = frame.objects.len();
+    let mut placed = vec![false; count];
+    let mut prim_estimate = 1usize;
+    let mut max_segs = 0usize;
+    for &slot_u32 in &frame.draw_order {
+        let slot = slot_u32 as usize;
+        if slot >= count || placed[slot] {
+            continue;
+        }
+        placed[slot] = true;
+        let o = &frame.objects[slot];
+        if o.transparency != 0.0
+            || o.join.is_some()
+            || o.ik.is_some()
+            || o.spatial.is_some()
+            || o.color_transition.is_some()
+            || o.vfx.is_some()
+            || o.vfx_connected.is_some()
+            || o.bends.is_some()
+            || o.figure_override.is_some()
+            || o.sticknodes_shapes.is_some()
+            || o.sticknodes_sprite.is_some()
+            || !o.root[0].is_finite()
+            || !o.root[1].is_finite()
+            || !o.scale.is_finite()
+        {
+            return None;
+        }
+        let Some(fig) = doc.figure(o.figure) else { continue };
+        if !fig.is_direct_drawable() {
+            return None;
+        }
+        let n = fig.segments.len();
+        if o.angles.len() != n {
+            return None;
+        }
+        prim_estimate += n;
+        if n > max_segs {
+            max_segs = n;
+        }
+    }
+
+    let background = (frame.background, frame.background_b, frame.background_mix);
+    let mut root = Out::with_room(2);
+    background_from(doc, assets, background, frame.background_color, background_override, &mut root);
+    let background_prims = root.prims.len() as u32;
+    let mut group_bounds = root.bounds;
+    let mut prims = Vec::with_capacity(prim_estimate + root.prims.len());
+    prims.extend_from_slice(&root.prims);
+
+    let cull_rects = if clip_to_canvas {
+        cull::cull_rects(doc, frame.camera.as_ref())
+    } else {
+        None
+    };
+
+    let mut ends: Vec<[f64; 2]> = Vec::with_capacity(max_segs);
+    let mut tween_angles: Vec<f64> = Vec::new();
+    placed.fill(false);
+
+    for &slot_u32 in &frame.draw_order {
+        let slot = slot_u32 as usize;
+        if slot >= count || placed[slot] {
+            continue;
+        }
+        placed[slot] = true;
+        let o = &frame.objects[slot];
+        if (!hidden_uids.is_empty() && hidden_uids.contains(&o.uid))
+            || hidden_layers.is_some_and(|l| {
+                let layer = l.layer_of(o.uid);
+                l.hidden.iter().any(|h| h == layer)
+            })
+        {
+            continue;
+        }
+        let Some(fig) = doc.figure(o.figure) else { continue };
+        if !encode_direct_object(
+            doc.version,
+            fig,
+            o,
+            None,
+            0.0,
+            cull_rects,
+            &mut ends,
+            &mut tween_angles,
+            &mut group_bounds,
+            &mut prims,
+        ) {
+            return None;
+        }
+    }
+
+    let total = prims.len() as u32;
+    Some(DrawList {
+        composited_export: false,
+        prims,
+        paints: root.paints,
+        points: root.points,
+        groups: vec![Group {
+            parent: 0,
+            depth: 0,
+            opacity: 1.0,
+            bounds: group_bounds,
+            layer: NO_LAYER,
+        }],
+        passes: vec![Pass { depth: 0, start: 0, end: total }],
+        background_prims,
+        layers: Vec::new(),
+        materials: 0,
+        reduced_effects: Vec::new(),
+        glyphs: root.glyphs,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn encode_direct_object(
     version: u32,
@@ -258,20 +391,38 @@ fn encode_direct_object(
             tween_angles.resize(n, 0.0);
             let oa = &*o.angles;
             let nb = &*next.angles;
-            // `fig.plan.order_is_identity` guarantees 0..n is topological order (parent < i).
-            for i in 0..n {
-                let parent = parents[i];
-                if parent == u32::MAX {
-                    let a = oa[i];
-                    let b = nb[i];
-                    tween_angles[i] = a + shortest(b - a) * t;
-                } else {
-                    let p = parent as usize;
-                    let pbend = segs[p].bend;
-                    let a = oa[i] - (oa[p] + pbend);
-                    let b = nb[i] - (nb[p] + pbend);
-                    let rel = a + shortest(b - a) * t;
-                    tween_angles[i] = tween_angles[p] + pbend + rel;
+            if fig.plan.index_is_topological {
+                for i in 0..n {
+                    let parent = parents[i];
+                    if parent == u32::MAX {
+                        let a = oa[i];
+                        let b = nb[i];
+                        tween_angles[i] = a + shortest(b - a) * t;
+                    } else {
+                        let p = parent as usize;
+                        let pbend = segs[p].bend;
+                        let a = oa[i] - (oa[p] + pbend);
+                        let b = nb[i] - (nb[p] + pbend);
+                        let rel = a + shortest(b - a) * t;
+                        tween_angles[i] = tween_angles[p] + pbend + rel;
+                    }
+                }
+            } else {
+                for &i_u32 in &fig.plan.order {
+                    let i = i_u32 as usize;
+                    let parent = parents[i];
+                    if parent == u32::MAX {
+                        let a = oa[i];
+                        let b = nb[i];
+                        tween_angles[i] = a + shortest(b - a) * t;
+                    } else {
+                        let p = parent as usize;
+                        let pbend = segs[p].bend;
+                        let a = oa[i] - (oa[p] + pbend);
+                        let b = nb[i] - (nb[p] + pbend);
+                        let rel = a + shortest(b - a) * t;
+                        tween_angles[i] = tween_angles[p] + pbend + rel;
+                    }
                 }
             }
             (root, scale, color, tween_angles.as_slice())
@@ -287,12 +438,9 @@ fn encode_direct_object(
     ends.clear();
     ends.resize(n, [0.0, 0.0]);
 
-    for i in 0..n {
+    let posed_length_at = |i: usize| -> f64 {
         let seg = &segs[i];
-        let parent = parents[i];
-        let start = if parent == u32::MAX { root } else { ends[parent as usize] };
-        let angle = angles_slice[i];
-        let posed_length = if !has_lens {
+        if !has_lens {
             seg.length
         } else if let Some(next_obj) = next {
             let a = o_lens.map_or(seg.length, |l| l.get(i).copied().unwrap_or(f64::NAN));
@@ -300,14 +448,44 @@ fn encode_direct_object(
             a + (b - a) * t
         } else {
             o_lens.map_or(seg.length, |l| l.get(i).copied().unwrap_or(seg.length))
-        };
-        let length = posed_length * scale;
-        if !angle.is_finite() || !length.is_finite() {
-            return false;
         }
-        let (sin, cos) = angle.sin_cos();
-        let end = [fround(start[0] + length * cos), fround(start[1] + length * sin)];
-        ends[i] = end;
+    };
+
+    // When `0..n` is not topological (a segment appears before its parent in the figure), resolve
+    // endpoints in `fig.plan.order` first so every `start = ends[parent]` is ready before emitting in `0..n` (painter) order.
+    let precomputed_ends = !fig.plan.index_is_topological;
+    if precomputed_ends {
+        for &i_u32 in &fig.plan.order {
+            let i = i_u32 as usize;
+            let parent = parents[i];
+            let start = if parent == u32::MAX { root } else { ends[parent as usize] };
+            let angle = angles_slice[i];
+            let length = posed_length_at(i) * scale;
+            if !angle.is_finite() || !length.is_finite() {
+                return false;
+            }
+            let (sin, cos) = angle.sin_cos();
+            ends[i] = [fround(start[0] + length * cos), fround(start[1] + length * sin)];
+        }
+    }
+
+    for i in 0..n {
+        let seg = &segs[i];
+        let parent = parents[i];
+        let start = if parent == u32::MAX { root } else { ends[parent as usize] };
+        let length = posed_length_at(i) * scale;
+        let end = if precomputed_ends {
+            ends[i]
+        } else {
+            let angle = angles_slice[i];
+            if !angle.is_finite() || !length.is_finite() {
+                return false;
+            }
+            let (sin, cos) = angle.sin_cos();
+            let e = [fround(start[0] + length * cos), fround(start[1] + length * sin)];
+            ends[i] = e;
+            e
+        };
 
         let thickness = seg.thickness * abs_scale;
         let rgb = if black_override {
@@ -481,6 +659,144 @@ mod tests {
                     assert_eq!(format!("{:?}", direct.list), format!("{:?}", general), "list@{tick} clip={clip} hidden={hidden_uids:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn direct_encoding_handles_multi_limb_and_non_topological_segment_order() {
+        // Multi-limb figure (BFS order != 0..n) + a second figure where a child appears before its parent.
+        let text = r#"{
+            "version": 5, "canvas_width": 640, "canvas_height": 480, "fps": 24,
+            "auto_easing": false, "backgrounds": [],
+            "figure_types": [
+                {
+                    "figure_type_id": 1, "name": "MultiLimb",
+                    "segments": [
+                        {"segment_id": 1, "parent_id": 0, "length": 30, "angle_rad": 0, "thickness": 5, "bend_rad": 0, "primitive_code": 0, "color_rgb": [200, 50, 50], "visible": true, "z_order": 1},
+                        {"segment_id": 2, "parent_id": 1, "length": 25, "angle_rad": 0, "thickness": 4, "bend_rad": 0, "primitive_code": 0, "color_rgb": [200, 50, 50], "visible": true, "z_order": 2},
+                        {"segment_id": 3, "parent_id": 0, "length": 28, "angle_rad": 0, "thickness": 5, "bend_rad": 0, "primitive_code": 0, "color_rgb": [50, 120, 200], "visible": true, "z_order": 3},
+                        {"segment_id": 4, "parent_id": 3, "length": 20, "angle_rad": 0, "thickness": 4, "bend_rad": 0, "primitive_code": 1, "color_rgb": [50, 120, 200], "visible": true, "z_order": 4}
+                    ],
+                    "polyfills": [], "image_assets": [], "text_assets": []
+                },
+                {
+                    "figure_type_id": 2, "name": "ReversedOrder",
+                    "segments": [
+                        {"segment_id": 2, "parent_id": 1, "length": 22, "angle_rad": 0, "thickness": 4, "bend_rad": 0, "primitive_code": 0, "color_rgb": [40, 180, 90], "visible": true, "z_order": 1},
+                        {"segment_id": 1, "parent_id": 0, "length": 30, "angle_rad": 0, "thickness": 5, "bend_rad": 0, "primitive_code": 0, "color_rgb": [40, 180, 90], "visible": true, "z_order": 2}
+                    ],
+                    "polyfills": [], "image_assets": [], "text_assets": []
+                }
+            ],
+            "keyframes": [
+                {
+                    "duration_raw": 4, "background_id": 0, "background_id_b": 0, "background_mix": 0,
+                    "camera": {"is_default": true, "x": 0, "y": 0, "scale": 1, "angle_rad": 0},
+                    "objects": [
+                        {"object_slot": 0, "unique_id": 1, "figure_type_id": 1, "root_x": 200, "root_y": 240, "scale": 1, "color_override_raw": 0, "field28": 0, "angles": [0.2, 0.7, -0.5, -1.1], "len_flag": 0, "lengths": [], "bend_flag": 0, "bends": [], "join": null},
+                        {"object_slot": 1, "unique_id": 2, "figure_type_id": 2, "root_x": 380, "root_y": 220, "scale": 1, "color_override_raw": 0, "field28": 0, "angles": [0.9, -0.3], "len_flag": 0, "lengths": [], "bend_flag": 0, "bends": [], "join": null}
+                    ],
+                    "object_draw_order": [0, 1]
+                },
+                {
+                    "duration_raw": 1, "background_id": 0, "background_id_b": 0, "background_mix": 0,
+                    "camera": {"is_default": true, "x": 0, "y": 0, "scale": 1, "angle_rad": 0},
+                    "objects": [
+                        {"object_slot": 0, "unique_id": 1, "figure_type_id": 1, "root_x": 260, "root_y": 210, "scale": 1, "color_override_raw": 0, "field28": 0, "angles": [0.8, -0.2, 0.4, 0.9], "len_flag": 0, "lengths": [], "bend_flag": 0, "bends": [], "join": null},
+                        {"object_slot": 1, "unique_id": 2, "figure_type_id": 2, "root_x": 420, "root_y": 250, "scale": 1, "color_override_raw": 0, "field28": 0, "angles": [-0.4, 0.6], "len_flag": 0, "lengths": [], "bend_flag": 0, "bends": [], "join": null}
+                    ],
+                    "object_draw_order": [0, 1]
+                }
+            ]
+        }"#;
+        let value = json::parse(text.as_bytes()).unwrap();
+        let doc = crate::load::Loader::default().document(&value, "").unwrap();
+        assert!(!doc.figure(1).unwrap().plan.order_is_identity);
+        assert!(doc.figure(1).unwrap().plan.index_is_topological);
+        assert!(!doc.figure(2).unwrap().plan.index_is_topological);
+        assert!(doc.figure(1).unwrap().is_direct_drawable());
+        assert!(doc.figure(2).unwrap().is_direct_drawable());
+        let assets = Assets::build(&doc);
+        let prepared = crate::prepare(doc);
+        for &tick in &[0.0, 1.0, 2.0, 3.0, 4.0] {
+            let direct = try_encode_prepared_direct(&prepared, &assets, tick, &[], None, true, true)
+                .expect("multi-limb and non-topological plain figures use direct path");
+            let frame = prepared.evaluate(tick);
+            let scene = build(&prepared.doc, &frame);
+            let mut general = encode_composed(&prepared.doc, &assets, &scene, &Overrides::default(), &[], None);
+            cull_outside(&mut general, &prepared.doc, scene.camera.as_ref());
+            assert_eq!(format!("{:?}", direct.list), format!("{:?}", general), "multi-limb@{tick}");
+        }
+    }
+
+    #[test]
+    fn direct_encoding_handles_layer_sheet_and_frame_fallback() {
+        // Document with a single-layer exposure sheet referencing imported native SourceTicks
+        // (matching how Editor opens every project when `layerTimeline: true`).
+        let text = r#"{
+            "version": 5, "canvas_width": 640, "canvas_height": 480, "fps": 24,
+            "auto_easing": false, "backgrounds": [],
+            "figure_types": [{
+                "figure_type_id": 1, "name": "Limb",
+                "segments": [
+                    {"segment_id": 1, "parent_id": 0, "length": 30, "angle_rad": 0, "thickness": 5, "bend_rad": 0, "primitive_code": 0, "color_rgb": [200, 50, 50], "visible": true, "z_order": 1},
+                    {"segment_id": 2, "parent_id": 1, "length": 25, "angle_rad": 0, "thickness": 4, "bend_rad": 0, "primitive_code": 1, "color_rgb": [50, 120, 200], "visible": true, "z_order": 2}
+                ],
+                "polyfills": [], "image_assets": [], "text_assets": []
+            }],
+            "keyframes": [
+                {
+                    "duration_raw": 4, "background_id": 0, "background_id_b": 0, "background_mix": 0,
+                    "camera": {"is_default": true, "x": 0, "y": 0, "scale": 1, "angle_rad": 0},
+                    "objects": [
+                        {"object_slot": 0, "unique_id": 1, "figure_type_id": 1, "root_x": 180, "root_y": 240, "scale": 1, "color_override_raw": 0, "field28": 0, "angles": [0.1, 0.5], "len_flag": 0, "lengths": [], "bend_flag": 0, "bends": [], "join": null}
+                    ],
+                    "object_draw_order": [0]
+                },
+                {
+                    "duration_raw": 1, "background_id": 0, "background_id_b": 0, "background_mix": 0,
+                    "camera": {"is_default": true, "x": 0, "y": 0, "scale": 1, "angle_rad": 0},
+                    "objects": [
+                        {"object_slot": 0, "unique_id": 1, "figure_type_id": 1, "root_x": 340, "root_y": 190, "scale": 1.2, "color_override_raw": 0, "field28": 0, "angles": [0.9, -0.4], "len_flag": 0, "lengths": [], "bend_flag": 0, "bends": [], "join": null}
+                    ],
+                    "object_draw_order": [0]
+                }
+            ],
+            "_styk": {
+                "layers": {
+                    "order": ["layer-1"],
+                    "defaultLayerId": "layer-1",
+                    "byId": {"layer-1": {"id": "layer-1", "name": "Layer 1", "visible": true}},
+                    "assignments": {"1": "layer-1"}
+                },
+                "layerSheet": {
+                    "duration": 5,
+                    "tracks": {
+                        "scene": {"end": 5, "keys": [{"tick": 0, "sourceTick": 0}, {"tick": 4, "sourceTick": 4}]},
+                        "camera": {"end": 5, "keys": [{"tick": 0, "sourceTick": 0}, {"tick": 4, "sourceTick": 4}]},
+                        "layer-1": {"end": 5, "keys": [{"tick": 0, "sourceTick": 0}, {"tick": 4, "sourceTick": 4}]}
+                    }
+                }
+            }
+        }"#;
+        let value = json::parse(text.as_bytes()).unwrap();
+        let doc = crate::load::Loader::default().document(&value, "").unwrap();
+        assert!(doc.sheet.is_some());
+        let assets = Assets::build(&doc);
+        let prepared = crate::prepare(doc);
+        for &tick in &[0.0, 1.0, 2.0, 3.0, 4.0] {
+            let direct = try_encode_prepared_direct(&prepared, &assets, tick, &[], None, true, true)
+                .expect("single-layer SourceTick sheet uses prepared direct fast path");
+            let frame = prepared.evaluate(tick);
+            let frame_direct = try_encode_frame_direct(&prepared.doc, &assets, &frame, &[], None, true, true)
+                .expect("evaluated frame uses frame direct fast path");
+            let scene = build(&prepared.doc, &frame);
+            let mut general = encode_composed(&prepared.doc, &assets, &scene, &Overrides::default(), &[], None);
+            cull_outside(&mut general, &prepared.doc, scene.camera.as_ref());
+            assert_eq!(direct.camera, scene.camera, "sheet camera@{tick}");
+            assert_eq!(direct.background, scene.background, "sheet bg@{tick}");
+            assert_eq!(format!("{:?}", direct.list), format!("{:?}", general), "sheet prepared-direct@{tick}");
+            assert_eq!(format!("{:?}", frame_direct), format!("{:?}", general), "sheet frame-direct@{tick}");
         }
     }
 }

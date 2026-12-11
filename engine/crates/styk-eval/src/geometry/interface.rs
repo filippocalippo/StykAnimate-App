@@ -211,7 +211,7 @@ pub fn pack_groups_with(scene: &Scene, slots: &[usize], bounds: &[Option<[f64; 4
             && fig.movieclip.is_none()
             && fig.polyfills.is_empty()
             && fig.mesh.is_none()
-            && fig.plan.order_is_identity
+            && fig.plan.z_sorted
         {
             let measured = scene.measured_of(slot).unwrap_or(&[]);
             if measured.len() == fig.segments.len()

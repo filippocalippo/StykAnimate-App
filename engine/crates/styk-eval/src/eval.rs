@@ -118,6 +118,8 @@ pub struct Prepared {
     channels: Option<crate::channels::Compiled>,
     /// Retained crop baseline prepared once; source arithmetic has one typed owner.
     pub(crate) source: Option<Arc<Prepared>>,
+    /// True when `doc.layers` has a single layer that owns every figure (`order.len() == 1`).
+    single_layer: bool,
 }
 
 /// `shortest(a)`: the angle in (-π, π], with V8's rounding (tweened angles are stored
@@ -910,7 +912,12 @@ impl Prepared {
         let follow = crate::follow::Follow::new(&doc);
         let source = doc.movieclip_source.as_ref().map(|source| Arc::new(Prepared::new(source.document.clone())));
         let has_vfx = has_vfx || source.as_ref().is_some_and(|source| source.has_vfx);
-        let mut prepared = Prepared { doc, native, rows, total_ticks, has_vfx, tracks, imported, patches, patch_index, patch_seqs: Default::default(), presence: HashMap::new(), follow, channels, source };
+        let single_layer = doc.layers.as_deref().is_some_and(|l| {
+            l.order.len() == 1
+                && l.default_layer == l.order[0]
+                && l.assignments.values().all(|v| v == &l.order[0])
+        });
+        let mut prepared = Prepared { doc, native, rows, total_ticks, has_vfx, tracks, imported, patches, patch_index, patch_seqs: Default::default(), presence: HashMap::new(), follow, channels, source, single_layer };
         prepared.presence = prepared.presence_index();
         prepared
     }
@@ -1144,13 +1151,67 @@ impl Prepared {
         frame.origins = origins;
     }
 
-    /// Resolves `tick` on a plain native timeline to either a single keyframe or a simple linear/eased interval
-    /// suitable for direct evaluation-to-drawlist encoding (no layer sheet, channels, follow camera, origins,
-    /// camera motion, parallax, movieclips, or retained source).
+    /// Resolves a single sheet track to a shared native `SourceTick(time)` when it has no
+    /// active movieclip patches and sits on an imported native span (matching `sample_base_checked`).
+    fn sheet_track_source_tick(track: &SheetTrack, id: &str, tick: f64) -> Option<f64> {
+        if tick >= track.end as f64 && !FIXED.contains(&id) {
+            return None;
+        }
+        if tick < track.end as f64 {
+            let at = track.keys.partition_point(|k| k.tick as f64 <= tick);
+            if let Some(key) = at.checked_sub(1).map(|i| &track.keys[i])
+                && !key.movieclip_patches.is_empty()
+            {
+                return None;
+            }
+        }
+        let mut prev: Option<&SheetKey> = None;
+        let mut next: Option<&SheetKey> = None;
+        for k in &track.keys {
+            if k.patch_only {
+                continue;
+            }
+            if (k.tick as f64) <= tick {
+                prev = Some(k);
+            } else {
+                next = Some(k);
+                break;
+            }
+        }
+        let key = prev?;
+        if matches!(key.value, SheetValue::Frame(None)) {
+            return None;
+        }
+        if let Some(n) = next
+            && matches!(n.value, SheetValue::Frame(None))
+        {
+            return match key.value {
+                SheetValue::SourceTick(t) => Some(t),
+                _ => None,
+            };
+        }
+        if let SheetValue::SourceTick(source) = key.value
+            && next.is_none_or(|n| matches!(n.value, SheetValue::SourceTick(_)))
+        {
+            let (fraction, target) = match next {
+                Some(n) => {
+                    let SheetValue::SourceTick(ns) = n.value else { unreachable!() };
+                    (((tick - key.tick as f64) / (n.tick as f64 - key.tick as f64)).clamp(0.0, 1.0), ns)
+                }
+                None => (0.0, source),
+            };
+            return Some(source + fraction * (target - source));
+        }
+        None
+    }
+
+    /// Resolves `tick` on a plain native timeline (or single-layer imported `SourceTick` sheet) to
+    /// either a single keyframe or a simple linear/eased interval suitable for direct
+    /// evaluation-to-drawlist encoding (no channels, follow camera, origins, camera motion,
+    /// parallax, movieclips, or retained source).
     pub(crate) fn direct_native_at(&self, tick: f64) -> Option<DirectNative<'_>> {
         let doc = &self.doc;
-        if doc.sheet.is_some()
-            || self.channels.is_some()
+        if self.channels.is_some()
             || self.follow.is_some()
             || doc.origins
             || !doc.camera_motion.is_empty()
@@ -1160,7 +1221,21 @@ impl Prepared {
         {
             return None;
         }
-        let (index, raw_t) = row_at(&self.rows, tick);
+        let (index, raw_t) = if let Some(sheet) = &doc.sheet {
+            if !self.single_layer {
+                return None;
+            }
+            let layer_id = doc.layers.as_deref()?.order.first()?.as_str();
+            let scene_time = Self::sheet_track_source_tick(sheet.tracks.get("scene")?, "scene", tick)?;
+            let camera_time = Self::sheet_track_source_tick(sheet.tracks.get("camera")?, "camera", tick)?;
+            let layer_time = Self::sheet_track_source_tick(sheet.tracks.get(layer_id)?, layer_id, tick)?;
+            if camera_time.to_bits() != scene_time.to_bits() || layer_time.to_bits() != scene_time.to_bits() {
+                return None;
+            }
+            row_at_fraction(&self.rows, scene_time)
+        } else {
+            row_at(&self.rows, tick)
+        };
         let keys = &self.native.keys;
         let a = keys.get(index)?;
         let Some(b) = keys.get(index + 1) else {

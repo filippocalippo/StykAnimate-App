@@ -15,7 +15,7 @@ mod generators;
 mod retained;
 mod cull;
 pub use cull::{cull_outside, prim_bounds};
-pub use direct::{DirectEncoded, try_encode_prepared_direct};
+pub use direct::{DirectEncoded, try_encode_frame_direct, try_encode_prepared_direct};
 pub use retained::{RetainedBytesError, retained_bytes_checked};
 pub(crate) use retained::AllocationObservation;
 

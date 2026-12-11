@@ -270,22 +270,28 @@ pub struct FigurePlan {
     pub all_visible: bool,
     pub z_sorted: bool,
     pub order_is_identity: bool,
-    /// True when every segment is a plain, straight, solid-color, visible 2D line/circle in identity topological and painter order,
-    /// with no rig, spatial data, paints, secondary gradients, or Stick Nodes shapes.
+    /// True when every segment is reachable (`order.len() == segments.len()`) and `0..n` is already a
+    /// valid topological order (`parent[i] == u32::MAX || parent[i] < i`), as in standard multi-limb figures.
+    pub index_is_topological: bool,
+    /// True when every segment is a plain, straight, solid-color, visible 2D line/circle in painter (`z`) order
+    /// with all segments reachable, no rig, spatial data, paints, secondary gradients, or Stick Nodes shapes.
     pub direct_segments: bool,
 }
 
 impl FigurePlan {
     /// Recomputes the segment-derived fast-path flags after segment metadata (visibility, z, paint, secondary) changes.
     pub fn refresh_segment_flags(&mut self, segments: &[Segment]) {
+        let n = segments.len();
         self.has_sticknodes = segments.iter().any(|s| s.sticknodes_shape.is_some());
         self.all_visible = segments.iter().all(|s| s.visible);
         self.z_sorted = segments.windows(2).all(|w| w[0].z.total_cmp(&w[1].z) != std::cmp::Ordering::Greater);
-        self.order_is_identity = self.order.len() == segments.len()
+        self.order_is_identity = self.order.len() == n
             && self.order.iter().enumerate().all(|(i, &o)| o as usize == i);
+        self.index_is_topological = self.order.len() == n
+            && self.parent.iter().enumerate().all(|(i, &p)| p == u32::MAX || (p as usize) < i);
         self.direct_segments = self.rig.is_none()
             && !self.spatial
-            && self.order_is_identity
+            && self.order.len() == n
             && self.z_sorted
             && self.all_visible
             && !self.has_sticknodes
@@ -835,6 +841,7 @@ pub fn plan_figure(segments: &[Segment], polyfills: &[Polyfill]) -> FigurePlan {
         all_visible: false,
         z_sorted: false,
         order_is_identity: false,
+        index_is_topological: false,
         direct_segments: false,
     };
     plan.refresh_segment_flags(segments);
