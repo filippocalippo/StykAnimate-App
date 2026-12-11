@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { renameWithRetry } = require('./rename-retry.cjs');
+const { removeFile, serialQueue } = require('./fs-utils.cjs');
 
 const MAX_RECOVERY_BYTES = 256 * 1024 * 1024;
 // One copy per open project. Copies a crashed session left behind are offered at the next start; the oldest of
@@ -22,7 +23,7 @@ async function atomicWrite(destination, data) {
     finally { await handle.close(); }
     await renameWithRetry(temporary, destination);
   } finally {
-    await fs.unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+    await removeFile(temporary);
   }
 }
 
@@ -37,7 +38,7 @@ class RecoveryStore {
     this.metadata = path.join(directory, 'recovery.json');
     this.maxBytes = maxBytes;
     this.maxSlots = maxSlots;
-    this.pending = Promise.resolve();
+    this.enqueue = serialQueue();
   }
 
   /** The files of a slot. Slot names never come from a path: only the issued form is accepted. */
@@ -68,22 +69,22 @@ class RecoveryStore {
     return [null, ...entries.map(name => /^recovery-(.+)\.styk$/.exec(name)?.[1]).filter(slot => slot && SLOT.test(slot))];
   }
 
-  /** Every readable copy as {slot, name, savedAt, size}, newest first. A copy that cannot be read is left out, never deleted. */
-  list() {
-    return this.enqueue(async () => {
-      const records = [];
-      for (const slot of await this._slots()) {
-        try { const record = await this._describe(slot); if (record) records.push({ slot, ...record }); }
-        catch { /* An unreadable copy stays on disk for the person to inspect. */ }
-      }
-      return records.sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
-    });
+  async _list() {
+    const records = [];
+    for (const slot of await this._slots()) {
+      try { const record = await this._describe(slot); if (record) records.push({ slot, ...record }); }
+      catch { /* An unreadable copy stays on disk for the person to inspect. */ }
+    }
+    return records.sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
   }
 
+  /** Every readable copy as {slot, name, savedAt, size}, newest first. A copy that cannot be read is left out, never deleted. */
+  list() { return this.enqueue(() => this._list()); }
+
   /** Removes the oldest copies no open project owns once the store holds more than its limit. */
-  async prune(owned = new Set()) {
-    const records = await this.list();
+  prune(owned = new Set()) {
     return this.enqueue(async () => {
+      const records = await this._list();
       const named = records.filter(record => record.slot !== null), spare = named.filter(record => !owned.has(record.slot));
       const room = Math.max(0, this.maxSlots - (named.length - spare.length));
       for (const record of spare.slice(room)) await this._remove(record.slot);
@@ -93,13 +94,8 @@ class RecoveryStore {
 
   async _remove(slot) {
     const { file, metadata } = this.paths(slot);
-    for (const filename of [file, metadata]) await fs.unlink(filename).catch((error) => { if (error.code !== 'ENOENT') throw error; });
-  }
-
-  enqueue(operation) {
-    const result = this.pending.then(operation);
-    this.pending = result.catch(() => {});
-    return result;
+    await removeFile(file);
+    await removeFile(metadata);
   }
 
   save(options) {

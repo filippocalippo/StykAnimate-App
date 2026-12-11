@@ -32,6 +32,7 @@ const KEEP_CLEAN = 4;
 const RETRY_MS = 5000;
 
 const IDENTITY = [1, 0, 0, 1, 0, 0];
+const EMPTY_U8 = new Uint8Array(0), EMPTY_I32 = new Int32Array(0);
 const sameMatrix = (a, b) => a.every((value, index) => value === b[index]);
 
 /** One set of tiles held by the engine: what was sent, and what waits to be. */
@@ -66,9 +67,14 @@ class Layer {
   }
 
   /** Sends tiles from the queue while `budget()` allows; true while some wait. */
-  send(stage, id, budget) {
+  send(stage, id, budget, scratch) {
     while (this.queue.size && budget()) {
-      const packed = new Uint8Array(Math.min(this.queue.size, CALL_TILES) * RECORD), view = new DataView(packed.buffer), removed = [], taken = [];
+      const batch = Math.min(this.queue.size, CALL_TILES), needed = batch * RECORD;
+      if (!scratch.bytes || scratch.bytes.byteLength < needed) {
+        scratch.bytes = new Uint8Array(needed);
+        scratch.view = new DataView(scratch.bytes.buffer);
+      }
+      const packed = scratch.bytes, view = scratch.view, removed = [], taken = [];
       let count = 0;
       for (const [key, tile] of this.queue) {
         if (taken.length >= CALL_TILES) break;
@@ -79,7 +85,7 @@ class Layer {
         packed.set(tile.pixels, count * RECORD + 8);
         count++;
       }
-      stage.live_cel_tiles(id, this.float, packed.subarray(0, count * RECORD), new Int32Array(removed));
+      stage.live_cel_tiles(id, this.float, packed.subarray(0, count * RECORD), removed.length ? new Int32Array(removed) : EMPTY_I32);
       for (const key of taken) {
         const tile = this.queue.get(key);
         this.queue.delete(key);
@@ -120,6 +126,7 @@ export class LiveCels {
     this.refused = new Map();
     /** Entries whose pixels the last frame carried, with the stamp it carried. */
     this.carried = [];
+    this.scratch = {bytes: null, view: null};
     this.stats = {tiles: 0, dropped: 0, full: 0, errors: 0, lastMs: 0};
   }
 
@@ -132,6 +139,8 @@ export class LiveCels {
     this.cels.clear();
     this.refused.clear();
     this.carried = [];
+    this.scratch.bytes = null;
+    this.scratch.view = null;
   }
 
   drop(cel) {
@@ -150,6 +159,10 @@ export class LiveCels {
     this.carried = [];
     if (resources !== this.resources) { this.reset(); this.resources = resources; }
     if (!resources) return;
+    if (this.cels.size === 0 && !resources.watching && !resources.stats?.unpublished) {
+      this.stats.lastMs = 0;
+      return;
+    }
     const started = performance.now(), budget = () => performance.now() - started < SLICE_MS, now = started;
     let more = false;
     const seen = new Set();
@@ -177,12 +190,12 @@ export class LiveCels {
   follow(cel, resources, budget) {
     const entry = cel.entry, source = resources.liveSource?.(entry) ?? null, floating = source?.float ?? null;
     let more = false;
-    if (!cel.created) { this.stage.live_cel_tiles(cel.id, false, new Uint8Array(0), new Int32Array(0)); cel.created = true; }
+    if (!cel.created) { this.stage.live_cel_tiles(cel.id, false, EMPTY_U8, EMPTY_I32); cel.created = true; }
     if (floating) {
       // The selection's pixels arrive before the cel loses them: its copy shows over the cel
       // (at first through the identity) and the cel's copy goes after, so none flickers.
       cel.float.collect(floating.store);
-      more = cel.float.send(this.stage, cel.id, budget);
+      more = cel.float.send(this.stage, cel.id, budget, this.scratch);
       if (!more) {
         if (!sameMatrix(cel.matrix, floating.matrix)) { this.stage.live_cel_matrix(cel.id, floating.matrix); cel.matrix = [...floating.matrix]; }
         if (cel.shown && !cel.floatShown) { this.stage.live_cel_show(cel.id, true, true); cel.floatShown = true; }
@@ -190,7 +203,7 @@ export class LiveCels {
     }
     if (!floating || cel.floatShown) {
       cel.base.collect(source?.base ?? entry.store);
-      more = cel.base.send(this.stage, cel.id, budget) || more;
+      more = cel.base.send(this.stage, cel.id, budget, this.scratch) || more;
     }
     if (!floating && cel.float.store) {
       // The selection ended: the cel holds its pixels again, and the copy goes.
@@ -202,9 +215,10 @@ export class LiveCels {
       } else more = true;
     }
     if (!cel.shown && !more) {
-      this.stage.live_cel_show(cel.id, true, cel.floatShown);
+      const showFloat = Boolean(floating) || cel.floatShown;
+      this.stage.live_cel_show(cel.id, true, showFloat);
       cel.shown = true;
-      if (floating && !cel.floatShown) { this.stage.live_cel_show(cel.id, true, true); cel.floatShown = true; }
+      if (floating) cel.floatShown = true;
     }
     if (cel.shown && !more) this.carried.push({entry, stamp: entry.stamp});
     return more;

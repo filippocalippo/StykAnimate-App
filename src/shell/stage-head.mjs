@@ -188,13 +188,13 @@ export function createStageHead({root, toasts = () => null, toolOptions = {}, op
       localizedAttribute(chip, 'data-tooltip', 'stageHead.backgroundColourLabel', {label: state.background.label});
     }
     // A toggle shows its state by looking pressed (and says it through aria-pressed); its tooltip is its name.
-    toggle(interfaceText("stageHead.handlesButton"), state.handles);
-    toggle(interfaceText("stageHead.pathsButton"), state.motionPaths);
+    toggle('#handles-button', state.handles);
+    toggle('#paths-button', state.motionPaths);
     toggle('#canvas-guides-button', state.grid);
-    toggle(interfaceText("stageHead.vfxPreview"), state.vfx);
-    toggle(interfaceText("stageHead.dataActionBuilderStaticHandles"), state.staticHandles);
-    toggle(interfaceText("stageHead.dataActionBuilderHighlight"), state.highlight);
-    toggle(interfaceText("stageHead.dataActionToggleIsolate"), state.isolate);
+    toggle('#vfx-preview', state.vfx);
+    toggle('[data-action="builder-static-handles"]', state.staticHandles);
+    toggle('[data-action="builder-highlight"]', state.highlight);
+    toggle('[data-action="toggle-isolate"]', state.isolate);
     focus.refresh();
   }
   function toggle(selector, pressed) {

@@ -273,7 +273,7 @@ impl<'a> Sampler<'a> {
             has_prev: index > 0,
             has_next2: index + 2 < keys.len(),
             ticks: [ticks(index.checked_sub(1)), ticks(Some(index)), ticks(Some(index + 1))],
-            can_extend_right: index + 1 < keys.len() - 1,
+            can_extend_right: index + 1 < keys.len().saturating_sub(1),
         }
     }
 
@@ -826,10 +826,23 @@ impl Prepared {
         self.doc.figures.iter().any(|f| f.movieclip.is_some())
     }
 
+    fn has_presence_clips(&self) -> bool {
+        if !self.has_clips() {
+            return false;
+        }
+        let has_in_frame = |frame: &Keyframe| {
+            !frame.continuations.is_empty() || frame.objects.iter().any(|o| o.movieclip.as_ref().is_some_and(|p| p.presence))
+        };
+        if self.doc.keyframes.iter().any(|f| has_in_frame(f)) || self.doc.frame_sources.values().any(|f| has_in_frame(f)) {
+            return true;
+        }
+        self.doc.animation.as_ref().is_some_and(|a| !a.channels.is_empty())
+    }
+
     /// `presenceIndex`: membership is sampled once per interval between keys.
     fn presence_index(&self) -> HashMap<u32, Vec<(f64, f64, f64, f64)>> {
         let mut out: HashMap<u32, Vec<(f64, f64, f64, f64)>> = HashMap::new();
-        if !self.has_clips() {
+        if !self.has_presence_clips() {
             return out;
         }
         let mut times: Vec<f64> = vec![0.0];
@@ -855,20 +868,23 @@ impl Prepared {
         times.sort_by(f64::total_cmp);
         times.dedup();
         let mut elapsed: HashMap<u32, f64> = HashMap::new();
+        let mut members: HashMap<u32, Arc<MovieclipPlayback>> = HashMap::new();
         for w in times.windows(2) {
             let (start, end) = (w[0], w[1]);
             if end <= start {
                 continue;
             }
             let frame = self.evaluate_raw(start, false);
-            let mut members: Vec<(u32, Arc<MovieclipPlayback>)> = frame.continuations.clone();
+            members.clear();
+            for (uid, settings) in &frame.continuations {
+                members.insert(*uid, settings.clone());
+            }
             for o in &frame.objects {
                 if let Some(p) = o.movieclip.as_ref().filter(|p| p.presence) {
-                    members.retain(|(uid, _)| *uid != o.uid);
-                    members.push((o.uid, p.clone()));
+                    members.insert(o.uid, p.clone());
                 }
             }
-            for (uid, settings) in members {
+            for (&uid, settings) in &members {
                 let rate = if settings.mode == MovieclipMode::Single { 0.0 } else { settings.speed };
                 let spans = out.entry(uid).or_default();
                 let e = elapsed.entry(uid).or_insert(0.0);
@@ -1020,7 +1036,7 @@ impl Prepared {
             objects.push(o);
             origins.push(frame.origins.get(i).cloned().flatten());
         }
-        frame.draw_order = frame.draw_order.iter().filter(|&&s| keep[s as usize]).map(|&s| remap[s as usize]).collect();
+        frame.draw_order = frame.draw_order.iter().filter(|&&s| keep.get(s as usize).copied().unwrap_or(false)).map(|&s| remap[s as usize]).collect();
         frame.objects = objects;
         frame.origins = origins;
     }
@@ -1096,8 +1112,15 @@ impl Prepared {
     }
 
     fn retained_effect_source(&self) -> Option<&Document> {
-        let source = self.source.as_ref()?;
-        if source.doc.vfx_clips.is_some() { Some(&source.doc) } else { source.retained_effect_source() }
+        let mut cur = self.source.as_deref();
+        for _ in 0..32 {
+            let source = cur?;
+            if source.doc.vfx_clips.is_some() {
+                return Some(&source.doc);
+            }
+            cur = source.source.as_deref();
+        }
+        None
     }
 
     /// `cameraTravelAt`: where the camera is at `tick`, the authored `camera` moved by the
@@ -1775,24 +1798,32 @@ pub fn apply_layer_order(doc: &Document, frame: &mut Frame) {
     let has_depth = frame.objects.iter().any(|o| o.z_index != 0.0);
     let Some(layers) = &doc.layers else {
         if has_depth {
-            frame.draw_order.sort_by(|&a, &b| frame.objects[a as usize].z_index.total_cmp(&frame.objects[b as usize].z_index));
+            frame.draw_order.sort_by(|&a, &b| {
+                let za = frame.objects.get(a as usize).map_or(0.0, |o| o.z_index);
+                let zb = frame.objects.get(b as usize).map_or(0.0, |o| o.z_index);
+                za.total_cmp(&zb)
+            });
         }
         return;
     };
     if layers.order.len() < 2 && !has_depth {
         return;
     }
-    let mut groups: Vec<Vec<u32>> = vec![Vec::new(); layers.order.len().max(1)];
-    let index: HashMap<&str, usize> = layers.order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+    let group_count = layers.order.len().max(1);
+    let mut groups: Vec<Vec<u32>> = vec![Vec::new(); group_count];
     for &slot in &frame.draw_order {
-        let uid = frame.objects[slot as usize].uid;
-        let g = index.get(layers.layer_of(uid)).copied().unwrap_or(0);
-        groups[g].push(slot);
+        let Some(obj) = frame.objects.get(slot as usize) else { continue };
+        let g = layers.order_index(obj.uid);
+        groups[g.min(group_count - 1)].push(slot);
     }
     let mut next = Vec::with_capacity(frame.draw_order.len());
     for mut group in groups {
         if has_depth {
-            group.sort_by(|&a, &b| frame.objects[a as usize].z_index.total_cmp(&frame.objects[b as usize].z_index));
+            group.sort_by(|&a, &b| {
+                let za = frame.objects.get(a as usize).map_or(0.0, |o| o.z_index);
+                let zb = frame.objects.get(b as usize).map_or(0.0, |o| o.z_index);
+                za.total_cmp(&zb)
+            });
         }
         next.extend(group);
     }

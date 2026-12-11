@@ -1338,6 +1338,17 @@ fn raw_has_vfx(d: &Value) -> bool {
     if styk.and_then(|s| s.path(&["vfxClips", "clips"])).and_then(Value::array_len).is_some_and(|n| n > 0) {
         return true;
     }
+    raw_has_vfx_bounded(d, 0)
+}
+
+fn raw_has_vfx_bounded(d: &Value, depth: usize) -> bool {
+    if depth >= 32 {
+        return false;
+    }
+    let styk = d.get("_styk");
+    if styk.and_then(|s| s.get("vfxClips")).and_then(Value::as_arr).is_some_and(|c| !c.is_empty()) {
+        return true;
+    }
     let channels = [styk.and_then(|s| s.get("animation")), styk.and_then(|s| s.path(&["layerSheet", "legacyAnimation"]))];
     if channels.into_iter().flatten().filter_map(|a| a.get("channels")?.as_arr()).flatten().any(|c| c.get("property").and_then(Value::as_str).is_some_and(crate::vfx::parse::is_vfx_property)) {
         return true;
@@ -1351,8 +1362,8 @@ fn raw_has_vfx(d: &Value) -> bool {
     {
         return true;
     }
-    styk.and_then(|s| s.path(&["movieclipSource", "document"])).is_some_and(raw_has_vfx)
-        || d.get("figure_types").and_then(Value::as_arr).is_some_and(|f| f.iter().any(|f| f.path(&["_styk", "movieclip", "document"]).is_some_and(raw_has_vfx)))
+    styk.and_then(|s| s.path(&["movieclipSource", "document"])).is_some_and(|doc| raw_has_vfx_bounded(doc, depth + 1))
+        || d.get("figure_types").and_then(Value::as_arr).is_some_and(|f| f.iter().any(|f| f.path(&["_styk", "movieclip", "document"]).is_some_and(|doc| raw_has_vfx_bounded(doc, depth + 1))))
 }
 
 impl Loader {

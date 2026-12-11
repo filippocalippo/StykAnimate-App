@@ -186,6 +186,7 @@ export class Editor extends EventTarget {
     const initial=initialLoadState(report,prepared.timeline,{initialFrameIndex,initialTick}),index=initial.frameIndex;
     const started = performance.now();
     // The open document stays open beside the loaded one (editor-sessions.mjs): its owner receives it whole.
+    const replaced = (!onDetach && !preserveDrawingResources) ? [this.report, ...(this._movieclipScopes ?? []).map(scope => scope.parent.report)].filter(Boolean) : [];
     if(onDetach)this.handOverDocument(onDetach);
     if(!preserveDrawingResources){drawingResourcesFor(this.report)?.dispose();for(const scope of this._movieclipScopes??[])drawingResourcesFor(scope.parent.report)?.dispose();}
     this._vfxClipEdit=null;this._selectedVfxClip=null;this._selectedVfxKey=null;
@@ -205,7 +206,7 @@ export class Editor extends EventTarget {
     this._invalidate({timing: true}); invalidateFrameIndex(report);
     this.tick=initial.tick;this._timeline=initial.timeline;this._timelineAnimation=initial.animation;this._timelineEndTick=animationEndTick({_styk:{animation:initial.animation}});
     const published = performance.now();
-    this._emit('document', {structural: true, timing: true, prepared: true});
+    this._emit('document', {structural: true, timing: true, prepared: true, replaced});
     this.lastLoadTimings = {...prepared.timings, publishMs:published-started, listenersMs:performance.now()-published, commitMs:performance.now()-started};
     return this;
   }

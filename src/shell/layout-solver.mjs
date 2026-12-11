@@ -44,16 +44,10 @@
 import {PANEL_CATALOG, panelInMode} from './panel-registry.mjs';
 import {normalizeLayout, normalizeMode, solvableArrangement} from './layout-schema.mjs';
 
+import {deepFreeze} from './dock-utils.mjs';
+
 export const WIDTH_TIERS = Object.freeze(['wide', 'regular', 'narrow', 'compact', 'minimal']);
 export const HEIGHT_TIERS = Object.freeze(['tall', 'short', 'low']);
-
-function deepFreeze(value) {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Object.values(value)) deepFreeze(item);
-  }
-  return value;
-}
 
 /**
  * A window at or below each value takes that tier (visual-system §11).

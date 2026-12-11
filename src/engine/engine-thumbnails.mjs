@@ -110,7 +110,8 @@ export class EngineThumbnails {
   async _cpu({revision, tick, width, height}, canvas, signal) {
     const previews = await this._cpuReady();
     if (!previews) return 'refused';
-    const engine = this.stage().engineSide.engine;
+    const engine = this.stage()?.engineSide?.engine;
+    if (!engine) return 'stale';
     let answer;
     try {
       answer = await previews.request(() => {
@@ -171,8 +172,10 @@ export class EngineThumbnails {
       if (editor.revision !== revision || editor.report !== report) return false;
       if (reason) return this._refuse(reason);
       const started = performance.now(), request = {revision, tick, width: canvas.width, height: canvas.height};
-      const stageless = () => this.stage().engineSide?.thumbnails === false;
-      let result = stageless() ? 'refused' : await this.stage().renderThumbnail(request, canvas, {signal: controller.signal});
+      const stageless = () => this.stage()?.engineSide?.thumbnails === false;
+      const stage = this.stage();
+      if (!stage) return false;
+      let result = stageless() ? 'refused' : await stage.renderThumbnail(request, canvas, {signal: controller.signal});
       // The stage cannot draw thumbnails on this device: the preview worker draws them on the CPU.
       if (result === 'refused' && stageless()) result = await this._cpu(request, canvas, controller.signal);
       if (result === 'stale') { this.engineStats.stale++; return false; }

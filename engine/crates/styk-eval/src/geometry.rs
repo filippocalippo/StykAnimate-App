@@ -1324,6 +1324,9 @@ fn build_clip_mesh(frame: &Frame, slot: usize, figure_slot: u32, fig: &Figure, c
         None => NO_TRANSITION,
     };
     // `Math.floor(local)` clamped to the forms the clip has.
+    if meshes.is_empty() {
+        return Some(built);
+    }
     let form = (local.floor().max(0.0) as usize).min(meshes.len() - 1);
     let mesh = &meshes[form];
     let pose = crate::spatial::ClipPose {
@@ -1427,8 +1430,14 @@ fn rotated_drawing(clip: &Movieclip, obj: &Object, parent: &JoinedParent<'_>) ->
     let sign = if parent.object.image_text_flags { -1.0 } else { 1.0 };
     let (mut turn, mut pitch) = (0.0, 0.0);
     let mut current = Some(index);
+    let mut steps = 0usize;
+    let max_steps = parent.figure.segments.len();
     while let Some(k) = current {
-        let Some(crate::rig::Spatial::Bone { parent: up, turn: turn_id, pitch: pitch_id, .. }) = parent.figure.segments[k].rig.as_ref().and_then(|r| r.spatial.as_ref()) else { break };
+        if steps >= max_steps {
+            break;
+        }
+        steps += 1;
+        let Some(crate::rig::Spatial::Bone { parent: up, turn: turn_id, pitch: pitch_id, .. }) = parent.figure.segments.get(k).and_then(|s| s.rig.as_ref()).and_then(|r| r.spatial.as_ref()) else { break };
         if spatial.frames.get(k).copied().flatten().is_none() {
             break;
         }
@@ -1517,15 +1526,19 @@ fn build_clip(frame: &Frame, slot: usize, fig: &Figure, clip: &Movieclip, root: 
     // The clip's items keep their indices into its own transitions.
     built.transitions = source.transitions.clone();
     // Chain 0..n of the source shift by one owner and gain this clip as outermost.
-    let hidden = clip.document.layers.as_ref().map(|l| l.hidden.clone()).unwrap_or_default();
+    let hidden_slots: Option<Vec<bool>> = clip.document.layers.as_ref().filter(|l| !l.hidden.is_empty()).map(|layers| {
+        source.objects.iter().map(|child| {
+            let layer = layers.layer_of(child.uid);
+            layers.hidden.iter().any(|h| h == layer)
+        }).collect()
+    });
+    built.items.reserve(source.items.len());
+    built.points.reserve(source.points.len());
+    built.depths.reserve(source.depths.len());
     let mut chain_ids: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
     for it in &source.items {
         if cancelled() { return None; }
-        let child = &source.objects[it.slot as usize];
-        if !hidden.is_empty()
-            && let Some(layers) = &clip.document.layers
-            && hidden.iter().any(|h| h == layers.layer_of(child.uid))
-        {
+        if hidden_slots.as_ref().is_some_and(|h| h.get(it.slot as usize).copied().unwrap_or(false)) {
             continue;
         }
         let chain = *chain_ids.entry((it.slot, it.chain)).or_insert_with(|| {
@@ -1622,7 +1635,7 @@ fn object_export_vfx(frame: &Frame, figures: &[Arc<Figure>], fig_of: &[u32], slo
         // Editor-composed frames already carry sampled clips in their typed
         // pose scopes; no timeline sampling is needed here.
         let object = &frame.objects[slot];
-        let container = figures[fig_of[slot] as usize].movieclip.is_some();
+        let container = fig_of.get(slot).and_then(|&fi| figures.get(fi as usize)).is_some_and(|f| f.movieclip.is_some());
         object.vfx.as_ref().is_some_and(|pose| {
             if container { crate::vfx::active(pose.figure()).next().is_some() }
             else { pose.entries.iter().any(|(_, stack)| crate::vfx::active(stack).next().is_some()) }
@@ -1925,13 +1938,13 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             || figure.polyfills.iter().any(|polygon| polygon.surface.is_some())
             || figure.segments.iter().any(|segment| crate::sticknodes::shape_for(segment, object).is_some())
     });
-    let (level, order) = {
+    let (level, order) = if frame.objects.iter().any(|o| o.join.is_some()) {
         let mut level = vec![u32::MAX; count];
         let mut order: Vec<Vec<usize>> = Vec::new();
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut current: Vec<usize> = Vec::new();
         for (i, o) in frame.objects.iter().enumerate() {
-        if cancelled() { return None; }
+            if cancelled() { return None; }
             match o.join {
                 Some(j) if (j.slot as usize) < count => children[j.slot as usize].push(i),
                 _ => current.push(i),
@@ -1952,6 +1965,8 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             }
         }
         (level, order)
+    } else {
+        (vec![0u32; count], if count == 0 { Vec::new() } else { vec![(0..count).collect()] })
     };
     // IK across joined figures solves once per assembly, before its objects build (`solveJoinedIK`).
     let joined_ik = crate::ik::joined::solve(frame, &|slot| fig_of.get(slot).filter(|&&s| s != u32::MAX).map(|&s| &scene.figures[s as usize]));
@@ -1986,7 +2001,7 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
     // Builds object `i` over the objects of the levels before its own (`built`), in the buffers of `spare` where it has one.
     let make_with = |i: usize, built: &[Option<Arc<Built>>], figures: &[Arc<Figure>], spare: Option<Built>| -> Option<(usize, Arc<Built>, Option<Kept>)> {
         if cancelled() { return None; }
-        let fig = &figures[*fig_of.get(i)? as usize];
+        let fig = figures.get(*fig_of.get(i)? as usize)?;
         let root = resolve_root(i, built).unwrap_or(frame.objects[i].root);
         if let Some(clip) = &fig.movieclip {
             // An attached mesh, or drawings a bone turns, read the bone the instance is
@@ -2075,7 +2090,7 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             if cancelled() { return None; }
             let slot = slot as usize;
             // As the levels would: an object is built once, if a level holds it (not one in a cycle of joins).
-            if level[slot] != 0 || std::mem::replace(&mut placed[slot], true) {
+            if level.get(slot).copied() != Some(0) || std::mem::replace(&mut placed[slot], true) {
                 continue;
             }
             let mut spare = scratch.take();
@@ -2120,7 +2135,7 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
         scene.points.reserve(total_points);
         for &slot in &frame.draw_order {
             if cancelled() { return None; }
-            let Some(b) = built[slot as usize].take() else { continue };
+            let Some(b) = built.get_mut(slot as usize).and_then(Option::take) else { continue };
             let export_vfx = object_export_vfx(frame, &scene.figures, &fig_of, slot as usize);
             // A build the memory also holds is read in place, and only the parts the scene owns are copied; one that nothing else holds gives
             // the scene its geometry.

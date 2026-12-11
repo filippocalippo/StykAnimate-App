@@ -309,6 +309,9 @@ impl DrawingStroke {
         let rotate = ellipse || tip_atlas.is_some();
         let lut = if hard { None } else { Some(self.soft_lut()) };
         let scale = lut.as_ref().map_or(0.0, |l| (l.len() - 1) as f64 / r2);
+        if !(left.is_finite() && right.is_finite() && top.is_finite() && bottom.is_finite()) || right <= left || bottom <= top {
+            return Ok(());
+        }
         let mask = self.mask.take();
         let result = (|| -> Result<()> {
             let mut ty = (top / TILE as f64).floor() as i64;
@@ -367,7 +370,10 @@ impl DrawingStroke {
                                 None => {
                                     if d2 <= inner { 1.0 } else { clamp01(radius - d2.sqrt()) }
                                 }
-                                Some(lut) => lut[to_i32(d2 * scale) as usize] as f64,
+                                Some(lut) => {
+                                    let idx = to_i32(d2 * scale).clamp(0, (lut.len() - 1) as i32) as usize;
+                                    lut[idx] as f64
+                                }
                             }) * flow;
                             if let (Some(bytes), Some(base)) = (tip_atlas, tip) {
                                 e *= sample_tip(bytes, base, dx * inv_r, ddy * inv_r);
@@ -457,16 +463,8 @@ impl DrawingStroke {
             }
         }
         for i in order {
-            match scratch.iter().find(|(k, _)| *k == i) {
-                Some((_, cov)) => {
-                    let cov = cov.clone();
-                    self.composite_tile(i, &cov[..], 0, 0, TILE - 1, TILE - 1);
-                }
-                None => {
-                    let cov = self.tiles[i].coverage.clone();
-                    self.composite_tile(i, &cov[..], 0, 0, TILE - 1, TILE - 1);
-                }
-            }
+            let cov_override = scratch.iter().find(|(k, _)| *k == i).map(|(_, cov)| &cov[..]);
+            Self::composite_tile_data(self.mode, self.lock, self.brush.color, &mut self.tiles[i], cov_override, 0, 0, TILE - 1, TILE - 1);
             self.dirty.add(i);
         }
         self.tail_tiles.clear();
@@ -488,6 +486,9 @@ impl DrawingStroke {
         let hard = self.brush.hardness >= 0.999;
         let lut = if hard { None } else { Some(self.soft_lut()) };
         let scale = lut.as_ref().map_or(0.0, |l| (l.len() - 1) as f64 / r2);
+        if !(shape.left.is_finite() && shape.right.is_finite() && shape.top.is_finite() && shape.bottom.is_finite()) || shape.right <= shape.left || shape.bottom <= shape.top {
+            return Ok(());
+        }
         let mask = self.mask.take();
         let result = self.smudge_with(shape, strength, ellipse, inv, r2, hard, lut, scale, &mask);
         self.mask = mask;
@@ -636,20 +637,16 @@ impl DrawingStroke {
         self.uncomposited.present.clear();
         for i in items {
             let Some(d) = self.tiles[i].pending.take() else { continue };
-            let cov = std::mem::replace(&mut self.tiles[i].coverage, Box::new([0f32; AREA]));
-            self.composite_tile(i, &cov[..], d.0, d.1, d.2, d.3);
-            self.tiles[i].coverage = cov;
+            Self::composite_tile_data(self.mode, self.lock, self.brush.color, &mut self.tiles[i], None, d.0, d.1, d.2, d.3);
         }
     }
 
-    /// The colour of a tile span from `cov`: final coverage, the pixels the stroke first
-    /// saw and the blend mode.
-    fn composite_tile(&mut self, i: usize, cov: &[f32], x0: i64, y0: i64, x1: i64, y1: i64) {
-        let mode = self.mode;
-        let lock = self.lock;
+    /// The colour of a tile span from `cov_override` (or the tile's own final coverage):
+    /// the pixels the stroke first saw and the blend mode.
+    fn composite_tile_data(mode: Mode, lock: bool, color: [f64; 3], tile: &mut StrokeTile, cov_override: Option<&[f32]>, x0: i64, y0: i64, x1: i64, y1: i64) {
         let separable = matches!(mode, Mode::Multiply | Mode::Screen | Mode::Overlay | Mode::Color);
-        let [sr, sg, sb] = self.brush.color;
-        let tile = &mut self.tiles[i];
+        let [sr, sg, sb] = color;
+        let cov: &[f32] = cov_override.unwrap_or(&tile.coverage[..]);
         let src: &[u8] = match &tile.before {
             Some(p) => &p[..],
             None => &ZERO[..],

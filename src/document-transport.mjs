@@ -44,7 +44,7 @@ export function* documentChunks(report, options = 1000) {
   if (!Number.isInteger(maxBytes) || maxBytes < 1024) throw messageError(new Error(''), "errors.documentTransport.documentTransportByteBudgetMustBeAtLeast", {});
   if (!report || typeof report !== 'object' || Array.isArray(report)) throw messageError(new Error(''), "errors.documentTransport.documentTransportRequiresADocumentRecord", {});
   yield { header: {} };
-  const stack = [{ value: report, path: [], keys: Object.keys(report), index: 0 }];
+  const stack = [{ value: report, path: [], pathBytes: 64, keys: Object.keys(report), index: 0 }];
   const poseSequences = new WeakMap();
   const figures = new WeakMap();
   const atomicLimit = Math.floor(maxBytes * .7), stringLength = Math.floor(maxBytes * .3);
@@ -57,7 +57,7 @@ export function* documentChunks(report, options = 1000) {
     if (frame.index >= countOf(frame.value, frame.keys)) { stack.pop(); continue; }
     const key = frame.keys ? frame.keys[frame.index++] : frame.index++;
     const value = frame.value[key]; const path = [...frame.path, key];
-    const pathBytes = path.reduce((sum, part) => sum + (typeof part === 'string' ? part.length * 2 + 16 : 16), 64);
+    const pathBytes = frame.pathBytes + (typeof key === 'string' ? key.length * 2 + 16 : 16);
     // Preserve identity already present in the document, never merge merely
     // similar figures. Movie-clip libraries often reuse the same definitions.
     const figureEntry=sharedFigures&&path.at(-2)==='figure_types'&&value&&typeof value==='object'&&Object.hasOwn(value,'figure_type_id')&&Array.isArray(value.segments);
@@ -115,7 +115,7 @@ export function* documentChunks(report, options = 1000) {
         yield { operations, estimatedBytes: bytes }; operations = []; bytes = 64; started = performance.now();
       }
       operations.push({ path, value: Array.isArray(value) ? [] : {} }); bytes += pathBytes + 32;
-      stack.push({ value, path, keys: keysOf(value), index: 0 });
+      stack.push({ value, path, pathBytes, keys: keysOf(value), index: 0 });
     }
   }
   if (operations.length) yield { operations, estimatedBytes: bytes };

@@ -36,6 +36,7 @@ const getReleaseHistory = require('./release-history.cjs').createReleaseHistory(
 let buildChannel = {};
 try { buildChannel = require('./build-channel.json'); } catch { /* A source checkout and older packages have none. */ }
 const { RELEASES_URL, DONATE_URL } = require('./release-links.cjs');
+const { toArrayBuffer } = require('./fs-utils.cjs');
 
 // On Wayland the window cannot show WebGPU content, and Chromium picks its display
 // backend before this file runs, so start again under XWayland (gpu-switches.cjs).
@@ -351,9 +352,10 @@ function registerIpc() {
   handle('styk:stats-session', withStats((summary, facts) => stats.recordSession(summary, facts)));
   handle('styk:stats-report', withStats(report => stats.recordReport(report)));
   handle('styk:stats-preview', withStats(() => stats.preview()));
+  const SERVICE_ROUTES = Object.freeze({ home: '/', download: '/download/', privacy: '/privacy/' });
   handle('styk:service-page', (event, page) => {
     trusted(event);
-    const route = { home: '/', download: '/download/', privacy: '/privacy/' }[page];
+    const route = typeof page === 'string' && Object.hasOwn(SERVICE_ROUTES, page) ? SERVICE_ROUTES[page] : null;
     if (!route) throw messageError(new Error(''), 'desktop.main.errors.unknownStykAnimatePage', {});
     const site = statsEndpoint(!app.isPackaged ? process.env.STYK_SITE_URL || serviceConfig.siteUrl : serviceConfig.siteUrl, !app.isPackaged);
     if (!site) throw messageError(new Error(''), 'desktop.main.errors.thePublicWebsiteIsNotConfiguredYetContactAleRipresoGmailCom', {});
@@ -372,7 +374,7 @@ function registerIpc() {
   handle('styk:public-library-preview', (event, id) => { trusted(event); return publicLibrary.preview(id); });
   handle('styk:public-library-read', async (event, id) => {
     trusted(event); const {name, bytes} = await publicLibrary.asset(id);
-    return {name, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)};
+    return {name, bytes: toArrayBuffer(bytes)};
   });
   handle('styk:public-library-save', async (event, options) => {
     trusted(event);
@@ -475,14 +477,14 @@ function registerIpc() {
     });
   });
   const preferences = new WorkspacePreferences(app.getPath('userData'));
-  const editorSettings = new WorkspacePreferences(app.getPath('userData'), { filename: 'editor-settings.json' });
+  const editorSettings = sharedEditorSettings ?? new WorkspacePreferences(app.getPath('userData'), { filename: 'editor-settings.json' });
   // The person's effect presets (src/vfx-user-presets.mjs): their own file, so they never crowd the 16 KB settings.
   const vfxPresets = new WorkspacePreferences(app.getPath('userData'), { filename: 'vfx-presets.json', maxBytes: 1024 * 1024 });
   const fonts = new FontService();
   handle('styk:fonts-list', event => { trusted(event); return fonts.listFonts(); });
   handle('styk:fonts-read', async (event, id) => {
     trusted(event); const bytes = await fonts.readFont(id);
-    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    return toArrayBuffer(bytes);
   });
   handle('styk:workspace-preferences-get', (event) => { trusted(event); return preferences.get(); });
   handle('styk:workspace-preferences-set', (event, value) => { trusted(event); return preferences.set(value); });
@@ -774,7 +776,7 @@ async function createWindow(storageCleared = Promise.resolve()) {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
       webSecurity: true, allowRunningInsecureContent: false,
       backgroundThrottling: !backgroundWindow, spellcheck: false,
-      additionalArguments: [...(view ? [`--styk-startup-view=${view}`] : []), ...(developerTools ? [developerTools.preloadArgument] : [])],
+      additionalArguments: [`--styk-memory-bytes=${os.totalmem()}`, ...(view ? [`--styk-startup-view=${view}`] : []), ...(developerTools ? [developerTools.preloadArgument] : [])],
     },
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -820,9 +822,16 @@ async function createWindow(storageCleared = Promise.resolve()) {
       console.error('Could not reopen the editor:', error.message);
     } finally { crashDialogPending = false; }
   }
+  const cancelRendererJobs = () => {
+    projectFiles.clear();
+    void fileStreams?.dispose?.().catch(() => {});
+    void videoExports?.dispose?.().catch(() => {});
+    void vfwExports?.dispose?.().catch(() => {});
+    void audioImports?.dispose?.().catch(() => {});
+  };
   window.webContents.on('render-process-gone', (_event, details) => {
     if (details.reason === 'clean-exit' || quitting) return;
-    rendererFailed = true; pushes.reset();
+    rendererFailed = true; pushes.reset(); cancelRendererJobs();
     stats?.windowGone(details.reason);
     // One bounded, local diagnostic survives even when statistics are off.
     // It contains no document contents or user identifiers.
@@ -833,20 +842,26 @@ async function createWindow(storageCleared = Promise.resolve()) {
   });
   window.on('unresponsive', () => stats?.unresponsive());
   for (const event of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'focus', 'blur']) {
-    window.on(event, () => window.webContents.send('styk:window-state', windowState()));
+    window.on(event, () => { if (editorWindow && !editorWindow.isDestroyed()) editorWindow.webContents.send('styk:window-state', windowState()); });
   }
+  let closePromptPending = false;
   window.on('close', async (event) => {
     if (!quitting && rendererFailed) { event.preventDefault(); void offerRendererRecovery(); return; }
     if (!quitting && documentState.dirty) {
       event.preventDefault();
-      const prompt = unsavedPrompt();
-      const answer = await dialog.showMessageBox(window, {
-        type: 'question', title: t('desktop.main.unsavedAnimation'), message: prompt.message,
-        detail: t(prompt.several ? 'desktop.main.theseProjectsHaveChangesThatHaveNotBeenSaved' : 'desktop.main.yourAnimationHasChangesThatHaveNotBeenSaved'),
-        buttons: prompt.buttons, defaultId: 0, cancelId: 1,
-      });
-      if (answer.response === 0) sendAction('save-and-close');
-      else if (answer.response === 2) { documentState.dirty = false; window.close(); }
+      if (closePromptPending || editorWindow.isDestroyed()) return;
+      closePromptPending = true;
+      try {
+        const prompt = unsavedPrompt();
+        const answer = await dialog.showMessageBox(editorWindow, {
+          type: 'question', title: t('desktop.main.unsavedAnimation'), message: prompt.message,
+          detail: t(prompt.several ? 'desktop.main.theseProjectsHaveChangesThatHaveNotBeenSaved' : 'desktop.main.yourAnimationHasChangesThatHaveNotBeenSaved'),
+          buttons: prompt.buttons, defaultId: 0, cancelId: 1,
+        });
+        if (editorWindow.isDestroyed()) return;
+        if (answer.response === 0) sendAction('save-and-close');
+        else if (answer.response === 2) { documentState.dirty = false; editorWindow.close(); }
+      } finally { closePromptPending = false; }
     }
   });
   window.on('closed', () => { window = null; });
@@ -854,7 +869,7 @@ async function createWindow(storageCleared = Promise.resolve()) {
   window.webContents.on('did-start-loading', () => { pushes.reset(); });
   // A page that loads again opens its own documents; the previous page's cannot be written any more.
   window.webContents.on('did-start-navigation', (event, _url, inPlace, mainFrame) => {
-    if ((event.isMainFrame ?? mainFrame) && !(event.isSameDocument ?? inPlace)) projectFiles.clear();
+    if ((event.isMainFrame ?? mainFrame) && !(event.isSameDocument ?? inPlace)) cancelRendererJobs();
   });
   window.webContents.on('did-finish-load', () => { rendererFailed = false; });
   await storageCleared;
@@ -863,8 +878,10 @@ async function createWindow(storageCleared = Promise.resolve()) {
   await flushPendingOpens();
 }
 
+let sharedEditorSettings = null;
 async function start() {
-  const saved = await new WorkspacePreferences(app.getPath('userData'), {filename: 'editor-settings.json'}).get();
+  sharedEditorSettings = new WorkspacePreferences(app.getPath('userData'), {filename: 'editor-settings.json'});
+  const saved = await sharedEditorSettings.get();
   useLocale(saved.locale);
   const availability = updateAvailabilityDetails({ packaged: app.isPackaged, platform: process.platform,
     appImage: process.env.APPIMAGE,
@@ -913,14 +930,27 @@ async function start() {
   app.on('activate', () => { if (!window) createWindow(); });
 }
 
+let servicesDisposed = false;
 app.on('before-quit', (event) => {
   if (window && documentState.dirty && !quitting) { event.preventDefault(); window.close(); }
   else {
     quitting = true;
-    if (stats && !statsClosed) { event.preventDefault(); statsClosed = true; void stats.close().catch(() => {}).finally(() => app.quit()); }
+    if (!servicesDisposed) {
+      event.preventDefault();
+      servicesDisposed = true;
+      const tasks = [
+        stats && !statsClosed ? ((statsClosed = true), stats.close().catch(() => {})) : null,
+        library?.dispose?.().catch(() => {}),
+        fileStreams?.dispose?.().catch(() => {}),
+        videoExports?.dispose?.().catch(() => {}),
+        vfwExports?.dispose?.().catch(() => {}),
+        audioImports?.dispose?.().catch(() => {}),
+      ].filter(Boolean);
+      const bounded = Promise.race([Promise.allSettled(tasks), new Promise(resolve => setTimeout(resolve, 2000).unref?.())]);
+      void bounded.finally(() => app.quit());
+    }
   }
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('will-quit', () => updates?.dispose());
 app.on('will-quit', () => developerTools?.close());
-app.on('will-quit', () => { library?.dispose().catch(() => {}); fileStreams?.dispose().catch(() => {}); videoExports?.dispose().catch(() => {}); vfwExports?.dispose().catch(() => {}); audioImports?.dispose().catch(() => {}); });

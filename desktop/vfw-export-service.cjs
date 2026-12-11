@@ -8,6 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {spawn} = require('node:child_process');
 const {randomUUID} = require('node:crypto');
+const { fromBinary, moveFile } = require('./fs-utils.cjs');
 
 const CHUNK = 256 * 1024, MAX_FRAME = 64 * 1024 * 1024, MAX_OUTPUT = 256 * 1024 * 1024, MAX_STATE = 1024 * 1024;
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); promise.catch(() => {}); return {promise, resolve, reject}; };
@@ -169,9 +170,25 @@ class VfwExportService {
   }
   async writeFrameChunk(token, bytes) {
     const job = this._job(token), frame = job.frame;
-    if (!frame || !(bytes instanceof ArrayBuffer || ArrayBuffer.isView(bytes)) || bytes.byteLength < 1 || bytes.byteLength > CHUNK || bytes.byteLength > frame.remaining) throw messageError(new Error(''), 'desktop.vfwExportService.errors.invalidWindowsVideoFrameChunk', {});
-    const data = bytes instanceof ArrayBuffer ? Buffer.from(bytes) : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength); frame.remaining -= data.length;
-    await new Promise((resolve, reject) => job.child.stdin.write(data, error => error ? reject(error) : resolve())); this._job(token);
+    const data = fromBinary(bytes);
+    if (!frame || !data || data.length < 1 || data.length > CHUNK || data.length > frame.remaining) throw messageError(new Error(''), 'desktop.vfwExportService.errors.invalidWindowsVideoFrameChunk', {});
+    frame.remaining -= data.length;
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        job.child.removeListener('close', onClose);
+        error ? reject(error) : resolve();
+      };
+      const timer = setTimeout(() => done(messageError(new Error(''), 'desktop.vfwExportService.errors.windowsCodecExportTimedOut', {})), 60000);
+      timer.unref?.();
+      const onClose = () => done(job.error || messageError(new Error(''), 'desktop.vfwExportService.errors.stoppedEarly', {code: job.child.exitCode ?? -1}));
+      job.child.once('close', onClose);
+      job.child.stdin.write(data, done);
+    });
+    this._job(token);
     return {remaining: frame.remaining};
   }
   async endFrame(token) {
@@ -184,13 +201,23 @@ class VfwExportService {
     const job = this._job(token); if (job.frame || job.written !== job.totalFrames) throw messageError(new Error(''), 'desktop.vfwExportService.errors.completeEveryWindowsVideoFrameBeforeFinishing', {});
     await job.completion.promise; const stat = await fs.stat(job.outputPath);
     if (stat.size < 256 || stat.size > MAX_OUTPUT) throw messageError(new Error(''), 'desktop.vfwExportService.errors.theWindowsCodecProducedAnEmptyOrOversizedAVIFile', {});
-    job.size = stat.size; job.file ??= await fs.open(job.outputPath, 'r'); clearTimeout(job.timer);
+    job.size = stat.size; job.file ??= await fs.open(job.outputPath, 'r');
+    clearTimeout(job.timer);
+    job.timer = setTimeout(() => { void this.cancel(token); }, 5 * 60 * 1000);
+    job.timer.unref?.();
     return {token, size: stat.size, frames: job.written, width: job.width, height: job.height, codecId: job.codecId, mimeType: 'video/x-msvideo', extension: 'avi'};
   }
   async read(token) {
     const job = this._job(token); if (!job.file) throw messageError(new Error(''), 'desktop.vfwExportService.errors.finishTheWindowsVideoBeforeReadingIt', {});
     const data = Buffer.alloc(Math.min(CHUNK, job.size - job.read)), result = await job.file.read(data, 0, data.length, job.read); job.read += result.bytesRead;
-    return {bytes: new Uint8Array(data.buffer, data.byteOffset, result.bytesRead), done: job.read >= job.size, read: job.read, total: job.size};
+    const done = job.read >= job.size;
+    const reply = {bytes: new Uint8Array(data.buffer, data.byteOffset, result.bytesRead), done, read: job.read, total: job.size};
+    if (done) {
+      this.jobs.delete(token); clearTimeout(job.timer);
+      await job.file.close().catch(() => {}); job.file = null;
+      await fs.rm(job.directory, {recursive: true, force: true}).catch(() => {});
+    }
+    return reply;
   }
   /** Move the encoded AVI to a native-approved destination without piping its
    * bytes through the renderer. */
@@ -201,17 +228,8 @@ class VfwExportService {
     await job.file.close(); job.file = null;
     const size = job.size;
     // On failure reopen the temp output so chunked readback remains possible.
-    const reopen = async (error) => { job.file = await fs.open(job.outputPath, 'r').catch(() => null); throw error; };
-    try { await fs.rename(job.outputPath, destination); }
-    catch (error) {
-      if (error.code !== 'EXDEV') await reopen(error);
-      else {
-        const staged = path.join(path.dirname(destination), `.${path.basename(destination)}.${randomUUID()}.tmp`);
-        try { await fs.copyFile(job.outputPath, staged); await fs.rename(staged, destination); }
-        catch (failure) { await reopen(failure); }
-        finally { await fs.unlink(staged).catch((failure) => { if (failure.code !== 'ENOENT') throw failure; }); }
-      }
-    }
+    try { await moveFile(job.outputPath, destination); }
+    catch (error) { job.file = await fs.open(job.outputPath, 'r').catch(() => null); throw error; }
     this.jobs.delete(token); clearTimeout(job.timer);
     await fs.rm(job.directory, {recursive: true, force: true});
     return {saved: true, path: destination, size};

@@ -1,11 +1,15 @@
-const { messageError } = require('./localization.cjs');
 "use strict";
+const { messageError } = require('./localization.cjs');
 
 const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { createHash } = require("node:crypto");
+const { inside } = require('./fs-utils.cjs');
+
+const UTF16BE_DECODER = new TextDecoder("utf-16be", { fatal: true });
+const MACINTOSH_DECODER = new TextDecoder("macintosh", { fatal: true });
 
 // Metadata and TTC repacking follow the OpenType name/table-directory specs:
 // https://learn.microsoft.com/en-us/typography/opentype/spec/name
@@ -60,16 +64,6 @@ function systemFontDirectories({
     path.posix.join(home, ".local/share/fonts"),
     path.posix.join(home, ".fonts"),
   ];
-}
-
-function inside(file, root) {
-  const relative = path.relative(root, file);
-  return (
-    relative === "" ||
-    (!path.isAbsolute(relative) &&
-      relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`))
-  );
 }
 
 async function readRange(
@@ -187,9 +181,9 @@ function nameMetadata(buffer, fallback) {
     try {
       const bytes = buffer.subarray(offset, offset + length);
       if (platform === 0 || (platform === 3 && [0, 1, 10].includes(encoding)))
-        text = new TextDecoder("utf-16be", { fatal: true }).decode(bytes);
+        text = UTF16BE_DECODER.decode(bytes);
       else if (platform === 1 && encoding === 0)
-        text = new TextDecoder("macintosh", { fatal: true }).decode(bytes);
+        text = MACINTOSH_DECODER.decode(bytes);
       else continue;
     } catch {
       continue;
@@ -218,7 +212,12 @@ async function checksum(buffer) {
   let sum = 0;
   for (let start = 0; start < buffer.length; start += 256 * 1024) {
     const end = Math.min(buffer.length, start + 256 * 1024);
-    for (let offset = start; offset < end; offset += 4) {
+    const aligned = end & ~3;
+    let offset = start;
+    for (; offset < aligned; offset += 4) {
+      sum = (sum + buffer.readUInt32BE(offset)) >>> 0;
+    }
+    if (offset < end) {
       let value = 0;
       for (let byte = 0; byte < 4; byte++)
         value = (value << 8) | (buffer[offset + byte] || 0);
@@ -368,7 +367,7 @@ class FontService {
       }
       if (
         visited.has(real) ||
-        !this.roots.some((allowed) => inside(real, allowed))
+        !this.roots.some((allowed) => inside(allowed, real))
       )
         continue;
       visited.add(real);
@@ -380,6 +379,7 @@ class FontService {
         continue;
       }
       contents.sort((a, b) => a.name.localeCompare(b.name, "en"));
+      const pending = [];
       for (const item of contents) {
         if (this.entries.size >= this.maxFonts || files.size >= 20000) break;
         const full = path.join(real, item.name);
@@ -387,7 +387,7 @@ class FontService {
           stat;
         try {
           if (item.isSymbolicLink()) actual = await fs.realpath(full);
-          if (!this.roots.some((allowed) => inside(actual, allowed))) continue;
+          if (!this.roots.some((allowed) => inside(allowed, actual))) continue;
           if (item.isDirectory() || item.isSymbolicLink())
             stat = await fs.stat(actual);
           if (
@@ -402,14 +402,23 @@ class FontService {
             files.has(actual)
           )
             continue;
-          stat ||= await fs.stat(actual);
-          if (!stat.isFile()) continue;
+          if (stat && !stat.isFile()) continue;
           files.add(actual);
           this.stats.candidates++;
-          await this._inspect(actual, item.name);
+          pending.push({ actual, name: item.name });
         } catch {
           this.stats.skipped++;
         }
+      }
+      if (pending.length) {
+        let next = 0;
+        const workers = Math.min(8, pending.length);
+        await Promise.all(Array.from({ length: workers }, async () => {
+          while (next < pending.length && this.entries.size < this.maxFonts) {
+            const { actual, name } = pending[next++];
+            try { await this._inspect(actual, name); } catch { this.stats.skipped++; }
+          }
+        }));
       }
       await yieldTask();
     }
@@ -553,7 +562,7 @@ class FontService {
     const real = await fs.realpath(entry.filename);
     if (
       real !== entry.filename ||
-      !this.roots.some((root) => inside(real, root))
+      !this.roots.some((root) => inside(root, real))
     )
       throw messageError(new Error(''), 'desktop.fontService.errors.theInstalledFontLocationChanged', {});
     const handle = await fs.open(

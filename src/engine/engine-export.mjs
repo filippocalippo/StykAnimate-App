@@ -54,8 +54,11 @@ export function prewarmExportRenderer({stage} = {}) {
   if (warm || !engine?.threaded || typeof Worker !== 'function') return;
   engine.grow?.();
   const worker = new Worker(new URL('./engine-export-worker.mjs', import.meta.url), {type: 'module', name: WORKER_NAME});
-  const entry = warm = {worker, timer: setTimeout(() => { if (warm === entry) { warm = null; release(worker); } }, WARM_MS)};
-  worker.addEventListener('message', ({data}) => { if (data?.warmed === false && warm === entry) { warm = null; clearTimeout(entry.timer); release(worker); } });
+  const dropWarm = () => { if (warm === entry) { warm = null; clearTimeout(entry.timer); release(worker); } };
+  const entry = warm = {worker, timer: setTimeout(dropWarm, WARM_MS)};
+  worker.addEventListener('message', ({data}) => { if (data?.warmed === false) dropWarm(); });
+  worker.addEventListener('error', event => { event.preventDefault(); dropWarm(); });
+  worker.addEventListener('messageerror', dropWarm);
   worker.postMessage({operation: 'warm', ...engine.join, guard: workerGuard(worker)});
 }
 
@@ -179,7 +182,7 @@ export class EngineExportFrames {
     this.canvas.width = this.canvas.height = 1;
   }
 
-  _request(operation, payload = {}) {
+  _request(operation, payload = {}, onPosted = null) {
     this._check();
     if (this.pending) return Promise.reject(messageError(new Error(''), 'errors.exportFrameRenderer.exportRendererRequestsMustRunSequentially', {}));
     return new Promise((resolve, reject) => {
@@ -190,6 +193,7 @@ export class EngineExportFrames {
       this.pending = {id, resolve, reject, timer};
       try {
         this.worker.postMessage({id, operation, ...payload, ...(operation === 'start' ? {guard: workerGuard(this.worker)} : {})});
+        onPosted?.();
       } catch (error) {
         this._fail(error);
       }
@@ -236,8 +240,12 @@ export class EngineExportFrames {
       const documented = performance.now();
       this._spawn();
       let started;
-      try { started = await this._request('start', this._start(this.tileSize)); }
-      catch (error) {
+      const startPayload = this._start(this.tileSize);
+      let posted = false;
+      try {
+        started = await this._request('start', startPayload, () => { posted = true; });
+      } catch (error) {
+        if (!posted && startPayload.address) this.engine.stage.engineSide.engine.handle.forget_address?.(startPayload.address);
         // The engine moved on, or its worker could not start the export.
         if (error?.code === 'engine_unavailable') throw Object.assign(unavailable(error.message), {cause: error.message});
         throw error;

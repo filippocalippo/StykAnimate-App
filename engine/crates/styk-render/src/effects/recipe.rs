@@ -584,7 +584,7 @@ impl Recorder<'_> {
         let mut at = self.pass(op::SEED, seeds, [In::NONE, In::same(image), In::NONE, In::NONE], n);
         // A seed travels at most 2k − 1 pixels over steps k, k/2, …, 1; one step of 1 first makes the flood's choices better
         // (1 + JFA).
-        let reach = (reach + FLOOD_MARGIN).max(1.0);
+        let reach = if reach.is_finite() { (reach + FLOOD_MARGIN).clamp(1.0, 16384.0) } else { 16384.0 };
         let first = ((reach + 1.0) / 2.0).ceil().max(1.0) as u64;
         let first = first.next_power_of_two();
         let mut steps = vec![1u64];

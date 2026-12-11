@@ -635,6 +635,11 @@ impl Layers {
     pub fn layer_of(&self, uid: u32) -> &str {
         self.assignments.get(&uid).map(String::as_str).unwrap_or(&self.default_layer)
     }
+
+    pub fn order_index(&self, uid: u32) -> usize {
+        let layer = self.layer_of(uid);
+        self.order.iter().position(|id| id == layer).unwrap_or(0)
+    }
 }
 
 /// An immutable crop baseline; local keys map their output intervals into this source.

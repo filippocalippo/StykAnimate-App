@@ -667,3 +667,8 @@ src/shell/dock-store.mjs	ui	-	stays
 src/shell/dock-workspaces.mjs	ui	-	stays	
 src/lazy-table.mjs	ui	-	stays	the read view's tables, whose records the interface fetches from the engine's session when it reads them
 src/figure-types.mjs	ui	-	stays	what the interface asks of a document's figure types, through the read view
+desktop/fs-utils.cjs	platform	-	stays	shared filesystem, binary transfer and serialization queue utilities for desktop services
+src/shell/dock-utils.mjs	ui	-	stays	shared pure layout/JSON/mode/name utilities for shell layout modules
+src/app-menus.mjs	ui	-	stays	application dialogs and menubar/context/rail/zoom/project menus wired from app.mjs
+src/app-recovery.mjs	ui	-	stays	autosave recovery scheduling and crash-recovery restore flow wired from app.mjs
+src/app-color-pickers.mjs	ui	-	stays	project palette binding and canvas/inspector color pickers wired from app.mjs

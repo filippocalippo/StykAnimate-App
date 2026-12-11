@@ -22,7 +22,6 @@
 //! the CPU's pictures), replaced when another file is drawn (library files hold few
 //! pictures, if any).
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use styk_engine::edit::{EditOptions, EditScene};
@@ -122,7 +121,7 @@ impl Previews {
         let alpha_mode = if info.backend == wgpu::Backend::BrowserWebGpu || capabilities.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
             wgpu::CompositeAlphaMode::PreMultiplied
         } else {
-            capabilities.alpha_modes[0]
+            capabilities.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto)
         };
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -283,6 +282,9 @@ impl Previews {
     /// Frame thumbnails show the open document of the engine at `address` (from
     /// `EngineHandle::address`, consumed).
     pub fn adopt_engine(&mut self, address: usize) {
+        if address == 0 {
+            return;
+        }
         // SAFETY: `address` was produced by `EngineHandle::address` in this memory and is used once.
         self.engine = Some(unsafe { *Box::from_raw(address as *mut Engine) });
     }
@@ -290,6 +292,9 @@ impl Previews {
     /// Consumes an engine `address` no thumbnail will use (a request dropped while the
     /// worker is released).
     pub fn forget_engine(address: usize) {
+        if address == 0 {
+            return;
+        }
         // SAFETY: as in `adopt_engine`.
         drop(unsafe { Box::from_raw(address as *mut Engine) });
     }
@@ -297,12 +302,18 @@ impl Previews {
     /// Consumes the stage's shared-memory monitor snapshot. It holds shared pointers,
     /// never a JSON copy of the document or a pose prepared on the interface thread.
     pub fn monitor_begin(&mut self, address: usize) {
+        if address == 0 {
+            return;
+        }
         // SAFETY: the stage made this address in this memory; this request consumes it once.
         self.monitor = Some(unsafe { *Box::from_raw(address as *mut MonitorRequest) });
     }
 
     /// Releases a snapshot which did not reach a running request (worker release).
     pub fn forget_monitor(address: usize) {
+        if address == 0 {
+            return;
+        }
         // SAFETY: as in monitor_begin; a dropped message's address is consumed once.
         drop(unsafe { Box::from_raw(address as *mut MonitorRequest) });
     }

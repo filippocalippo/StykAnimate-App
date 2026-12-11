@@ -213,21 +213,37 @@ impl<'a> Ctx<'a> {
         }
         let secondary = if self.tint.is_some() { None } else { seg.secondary };
         if let Some(paint) = &seg.paint {
-            let mut stops: Vec<(f32, [f32; 4])> =
-                paint.stops.iter().map(|s| (s.offset as f32, stop_color(self.object_color(s.rgb, it), s.opacity))).collect();
-            stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-            stops[0].1 = stop_color(self.object_color(seg.rgb, it), seg.alpha);
-            if let Some((rgb, a)) = secondary
-                && stops.len() > 1
-            {
-                let last = stops.len() - 1;
-                stops[last].1 = stop_color(self.object_color(rgb, it), 1.0 - a as f64 / 255.0);
+            if paint.stops.is_empty() {
+                return (solid, NO_PAINT);
             }
-            if stops.len() == 1 || paint.kind == PaintKind::Solid {
-                let c = stops[0].1;
-                return (rgba8([(c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8, (c[2] * 255.0).round() as u8], c[3] as f64), NO_PAINT);
+            let make_stop = |s: &crate::doc::PaintStop| (s.offset as f32, stop_color(self.object_color(s.rgb, it), s.opacity));
+            let finish = |stops: &mut [(f32, [f32; 4])], out: &mut Out| -> (u32, u32) {
+                if !stops.windows(2).all(|w| w[0].0.total_cmp(&w[1].0) != std::cmp::Ordering::Greater) {
+                    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+                }
+                stops[0].1 = stop_color(self.object_color(seg.rgb, it), seg.alpha);
+                if let Some((rgb, a)) = secondary
+                    && stops.len() > 1
+                {
+                    let last = stops.len() - 1;
+                    stops[last].1 = stop_color(self.object_color(rgb, it), 1.0 - a as f64 / 255.0);
+                }
+                if stops.len() == 1 || paint.kind == PaintKind::Solid {
+                    let c = stops[0].1;
+                    return (rgba8([(c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8, (c[2] * 255.0).round() as u8], c[3] as f64), NO_PAINT);
+                }
+                (solid, paint_record(out, paint, stops, it.start, it.end))
+            };
+            if paint.stops.len() <= 8 {
+                let mut buf = [(0.0f32, [0.0f32; 4]); 8];
+                let n = paint.stops.len();
+                for (i, s) in paint.stops.iter().enumerate() {
+                    buf[i] = make_stop(s);
+                }
+                return finish(&mut buf[..n], out);
             }
-            return (solid, paint_record(out, paint, &stops, it.start, it.end));
+            let mut stops: Vec<(f32, [f32; 4])> = paint.stops.iter().map(make_stop).collect();
+            return finish(&mut stops, out);
         }
         if let Some((rgb, a)) = secondary {
             let mut end = it.end;
@@ -574,17 +590,10 @@ impl<'a> Ctx<'a> {
         if t.width == 0.0 || t.placements.is_empty() {
             return;
         }
-        let mirror = seg.mirror != it.image_text_flags;
-        let start = if seg.reverse { it.end } else { it.start };
-        let theta = it.angle + if seg.reverse { PI } else { 0.0 } - if mirror { PI } else { 0.0 };
+        let place = Self::text_place(it, seg, t);
         let xs = (it.end[0] - it.start[0]).hypot(it.end[1] - it.start[1]) / t.width;
-        let sx = if mirror { -xs } else { xs };
+        let sx = if seg.mirror != it.image_text_flags { -xs } else { xs };
         let sy = it.scale;
-        let (sin, cos) = theta.sin_cos();
-        let place = |x: f64, y: f64| -> [f64; 2] {
-            let (lx, ly) = (sx * x, sy * y);
-            [start[0] + cos * lx - sin * ly, start[1] + sin * lx + cos * ly]
-        };
         let (color, paint) = if let Some(tint) = self.tint {
             (rgba8(tint, it.alpha), NO_PAINT)
         } else if it.color >> 24 != 255 && seg.secondary.is_some() {
@@ -683,6 +692,22 @@ fn convex(p: &[[f64; 2]]) -> bool {
         return false;
     }
     let mut sign = 0.0;
+    if n <= 4 {
+        // Three or four strict turns < PI can never wind twice (>= 4*PI), so consistent turn sign suffices with no atan2.
+        for i in 0..n {
+            let (a, b, c) = (p[i], p[(i + 1) % n], p[(i + 2) % n]);
+            let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+            if cross.abs() < 1e-12 {
+                continue;
+            }
+            if sign == 0.0 {
+                sign = cross.signum();
+            } else if cross.signum() != sign {
+                return false;
+            }
+        }
+        return sign != 0.0;
+    }
     let mut turn = 0.0;
     for i in 0..n {
         let (a, b, c) = (p[i], p[(i + 1) % n], p[(i + 2) % n]);
@@ -696,7 +721,7 @@ fn convex(p: &[[f64; 2]]) -> bool {
         } else if cross.signum() != sign {
             return false;
         }
-        turn += (ux * vy - uy * vx).atan2(ux * vx + uy * vy);
+        turn += cross.atan2(ux * vx + uy * vy);
     }
     sign != 0.0 && (turn.abs() - 2.0 * PI).abs() < 1e-3
 }
@@ -813,6 +838,9 @@ fn background(doc: &Document, assets: &Assets, scene: &Scene, editor_color: Opti
                 }
             }
             Some(BackgroundKind::Paint(p)) => {
+                if p.stops.is_empty() {
+                    return;
+                }
                 let stops: Vec<(f32, [f32; 4])> = p.stops.iter().map(|s| (s.offset as f32, stop_color(s.rgb, s.opacity * alpha))).collect();
                 if stops.len() == 1 || p.kind == PaintKind::Solid {
                     let c = stops[0].1;
@@ -890,19 +918,21 @@ impl Out {
         // The table also holds drawing-parent and generator rows, which are
         // atlas/parameter data rather than world geometry. Follow actual paint
         // references and translate each shared gradient only once.
-        let mut translated = HashSet::new();
-        for p in &self.prims {
-            if p.paint == NO_PAINT || p.kind & F_DRAWING != 0 || matches!(p.kind & 255, K_PARTICLE | K_BEAM) || !translated.insert(p.paint) {
-                continue;
-            }
-            let at = p.paint as usize;
-            let kind = self.paints[at][0];
-            let g = &mut self.paints[at + 1];
-            g[0] += dx;
-            g[1] += dy;
-            if kind == P_LINEAR {
-                g[2] += dx;
-                g[3] += dy;
+        if !self.paints.is_empty() {
+            let mut translated = HashSet::new();
+            for p in &self.prims {
+                if p.paint == NO_PAINT || p.kind & F_DRAWING != 0 || matches!(p.kind & 255, K_PARTICLE | K_BEAM) || !translated.insert(p.paint) {
+                    continue;
+                }
+                let at = p.paint as usize;
+                let kind = self.paints[at][0];
+                let g = &mut self.paints[at + 1];
+                g[0] += dx;
+                g[1] += dy;
+                if kind == P_LINEAR {
+                    g[2] += dx;
+                    g[3] += dy;
+                }
             }
         }
         if self.bounds[0] <= self.bounds[2] {
@@ -1039,10 +1069,20 @@ pub fn artwork_bounds(assets: &Assets, scene: &Scene) -> Option<[f64; 4]> {
 pub fn objects_artwork_bounds(scene: &Scene, images: &impl crate::vfx::layers::ImageSizes, slots: &[u32]) -> Option<[f64; 4]> {
     let mut acc = EMPTY;
     let mut any = false;
-    for it in scene.items.iter().filter(|it| slots.contains(&it.slot)) {
-        let Some(extent) = item_extent(scene, images, it) else { continue };
-        extent.include(&mut acc, 0.0);
-        any = true;
+    if scene.spanned() {
+        for &slot in slots {
+            for it in scene.items_of(slot as usize).unwrap_or(&[]) {
+                let Some(extent) = item_extent(scene, images, it) else { continue };
+                extent.include(&mut acc, 0.0);
+                any = true;
+            }
+        }
+    } else {
+        for it in scene.items.iter().filter(|it| slots.contains(&it.slot)) {
+            let Some(extent) = item_extent(scene, images, it) else { continue };
+            extent.include(&mut acc, 0.0);
+            any = true;
+        }
     }
     any.then(|| rounded(acc))
 }
@@ -1348,23 +1388,32 @@ fn encode_scene_span(assets: &Assets, live: Option<LiveView<'_>>, scene: &Scene,
     };
     let mut objects: Vec<Option<Arc<ObjectOut>>> = vec![None; runs.len()];
     let mut missing: Vec<usize> = Vec::new();
+    let mut stamps: Vec<Option<(u32, u64, usize)>> = Vec::with_capacity(runs.len());
+    let mut stamped_count = 0usize;
     for (k, run) in runs.iter().enumerate() {
-        match stamp(run).and_then(|(slot, build, items)| memory.objects.get(&slot).filter(|(kept, count, _)| *kept == build && *count == items)) {
+        let st = stamp(run);
+        if st.is_some() {
+            stamped_count += 1;
+        }
+        stamps.push(st);
+        match st.and_then(|(slot, build, items)| memory.objects.get(&slot).filter(|(kept, count, _)| *kept == build && *count == items)) {
             Some((_, _, out)) => objects[k] = Some(out.clone()),
             None => missing.push(k),
         }
     }
     let encoded = crate::par::map(&missing, 16, |&k| encode_run(&runs[k]));
-    let mut kept: std::collections::HashMap<u32, (u64, usize, Arc<ObjectOut>)> = std::collections::HashMap::with_capacity(runs.len());
     for (&k, out) in missing.iter().zip(encoded) {
         objects[k] = out.map(Arc::new);
     }
-    for (k, run) in runs.iter().enumerate() {
-        if let (Some((slot, build, items)), Some(out)) = (stamp(run), &objects[k]) {
-            kept.insert(slot, (build, items, out.clone()));
+    if !(missing.is_empty() && stamped_count == memory.objects.len()) {
+        let mut kept: std::collections::HashMap<u32, (u64, usize, Arc<ObjectOut>)> = std::collections::HashMap::with_capacity(stamped_count);
+        for (k, st) in stamps.into_iter().enumerate() {
+            if let (Some((slot, build, items)), Some(out)) = (st, &objects[k]) {
+                kept.insert(slot, (build, items, out.clone()));
+            }
         }
+        memory.objects = kept;
     }
-    memory.objects = kept;
     Encoded { runs, objects, of_slot, fx }
 }
 

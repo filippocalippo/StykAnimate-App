@@ -481,7 +481,9 @@ pub fn sample_paint(paints: &[[f32; 4]], offset: u32, w: [f32; 2]) -> [f32; 4] {
         ((w[0] - g[0]).hypot(w[1] - g[1]) - g[2]) / (g[3] - g[2]).max(1e-12)
     }
     .clamp(0.0, 1.0);
-    let base = offset + 3;
+    let base = offset.saturating_add(3);
+    let max_stops = (paints.len().saturating_sub(base as usize) / 2) as u32;
+    let count = count.min(max_stops);
     let (mut prev_offset, mut prev) = (row(base)[0], row(base + 1));
     if t <= prev_offset {
         return prev;

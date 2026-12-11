@@ -341,6 +341,7 @@ fn ik_follower_indices(segments: &[Value], polygons: &[Value], layout: &Layout, 
     }
     let mut candidates = Vec::new();
     let mut owners: HashMap<u64, usize> = HashMap::new();
+    let mut visited: HashSet<usize> = direct.iter().copied().collect();
     let mut queue: Vec<(usize, Option<usize>)> = direct.iter().map(|&i| (i, None)).collect();
     let mut q = 0;
     while q < queue.len() {
@@ -358,7 +359,9 @@ fn ik_follower_indices(segments: &[Value], polygons: &[Value], layout: &Layout, 
         }
         if let Some(sid) = handle(s.get("segment_id")) {
             for &child in layout.children.get(&key_of(sid)).map(Vec::as_slice).unwrap_or(&[]) {
-                queue.push((child, branch));
+                if visited.insert(child) {
+                    queue.push((child, branch));
+                }
             }
         }
         q += 1;
@@ -421,20 +424,21 @@ pub(crate) fn validate_definition(figure: &Value) -> Result<Vec<Value>, EditErro
     }
     let parent_of: HashMap<u64, f64> = parents.iter().map(|(id, p)| (key_of(*id), *p)).collect();
     let mut done: HashSet<u64> = HashSet::from([0]);
+    let mut chain_set: HashSet<u64> = HashSet::new();
     for (id, _) in &parents {
         if done.contains(&key_of(*id)) {
             continue;
         }
-        let mut chain = Vec::new();
+        chain_set.clear();
         let mut p = *id;
         while !done.contains(&key_of(p)) {
-            if !parent_of.contains_key(&key_of(p)) || chain.contains(&key_of(p)) {
+            let pk = key_of(p);
+            if !parent_of.contains_key(&pk) || !chain_set.insert(pk) {
                 return Err(invalid("errors.model.figureHasAMissingParentOrACycle"));
             }
-            chain.push(key_of(p));
-            p = parent_of[&key_of(p)];
+            p = parent_of[&pk];
         }
-        done.extend(chain);
+        done.extend(chain_set.iter().copied());
     }
     if segments.iter().any(|s| s.get("_stykRig").is_some_and(Value::truthy)) {
         crate::rig_behavior::validate_rig(&segments)?;

@@ -14,12 +14,12 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | `styk-doc` | 2 | 20 KiB | 1 | 1 | 0 | 0 | 0 | 0 % | 14 % | 0 % |
 | `styk-drawing` | 36 | 168 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 23 % | 4 % |
 | `styk-edit` | 93 | 601 KiB | 22 | 11 | 1 | 4 | 55 | 67 % | 9 % | 63 % |
-| `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 80 | 314 KiB | 10 | 32 | 2 | 2 | 34 | 30 % | 56 % | 18 % |
+| `styk-engine` | 24 | 28 KiB | 6 | 0 | 0 | 0 | 18 | 63 % | 0 % | 63 % |
+| `styk-eval` | 80 | 325 KiB | 10 | 32 | 2 | 2 | 34 | 32 % | 55 % | 17 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
-| `styk-formats` | 55 | 711 KiB | 20 | 7 | 1 | 22 | 5 | 68 % | 8 % | 7 % |
+| `styk-formats` | 55 | 710 KiB | 20 | 7 | 1 | 22 | 5 | 69 % | 8 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 357 | 2002 KiB | 82 | 61 | 12 | 28 | 174 | 53 % | 18 % | 27 % |
+| **Total** | 357 | 2009 KiB | 82 | 61 | 12 | 28 | 174 | 54 % | 18 % | 27 % |
 
 ## Engine modules
 
@@ -396,6 +396,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `desktop/devtools.cjs` |  | stays | Electron shell and services: the developer launch's half of the developer tools, never packaged |
 | `desktop/file-streams.cjs` |  | stays | Electron shell and services |
 | `desktop/font-service.cjs` |  | stays | Electron shell and services |
+| `desktop/fs-utils.cjs` |  | stays | shared filesystem, binary transfer and serialization queue utilities for desktop services |
 | `desktop/gpu-switches.cjs` |  | stays | Electron shell and services |
 | `desktop/library-store.cjs` |  | stays | Electron shell and services |
 | `desktop/localization.cjs` |  | stays | Electron shell and services |
@@ -453,7 +454,10 @@ Interface: stays in JS.
 
 | Module | Rust owner | Status | Notes |
 | --- | --- | --- | --- |
+| `src/app-color-pickers.mjs` |  | stays | project palette binding and canvas/inspector color pickers wired from app.mjs |
 | `src/app-dialogs.mjs` |  | stays |  |
+| `src/app-menus.mjs` |  | stays | application dialogs and menubar/context/rail/zoom/project menus wired from app.mjs |
+| `src/app-recovery.mjs` |  | stays | autosave recovery scheduling and crash-recovery restore flow wired from app.mjs |
 | `src/app.mjs` |  | stays |  |
 | `src/application-menu.mjs` |  | stays |  |
 | `src/asset-library.mjs` |  | stays |  |
@@ -578,6 +582,7 @@ Interface: stays in JS.
 | `src/shell/dock-solve.mjs` |  | stays |  |
 | `src/shell/dock-store.mjs` |  | stays |  |
 | `src/shell/dock-tabs.mjs` |  | stays |  |
+| `src/shell/dock-utils.mjs` |  | stays | shared pure layout/JSON/mode/name utilities for shell layout modules |
 | `src/shell/dock-workspaces.mjs` |  | stays |  |
 | `src/shell/layout-popover.mjs` |  | stays |  |
 | `src/shell/layout-schema.mjs` |  | stays |  |
@@ -646,21 +651,26 @@ Interface: stays in JS.
 | `src/ui/ui-strings.mjs` |  | stays |  |
 | `src/ui/ui-toast.mjs` |  | stays |  |
 | `src/ui/ui-tooltip.mjs` |  | stays |  |
+| `src/ui/value-scale.mjs` |  | stays | Where a value field's value sits along its travel (linear, log, pow): the fill, the scrub and the coarse keys |
 | `src/user-action-error.mjs` |  | stays |  |
 | `src/user-library.mjs` |  | stays |  |
 | `src/validation-labels.mjs` |  | stays |  |
 | `src/vfw-export-controls.mjs` |  | stays | export dialog and request |
+| `src/vfx-catalog-peek.mjs` |  | stays | The effects catalogue's preview card: a still and one line on what an effect or a preset does |
 | `src/vfx-clip-controls.mjs` |  | stays |  |
 | `src/vfx-clip-inspector.mjs` |  | stays |  |
 | `src/vfx-clip-timeline.mjs` |  | stays |  |
 | `src/vfx-clip-views.mjs` |  | stays | The effects timeline's clip tails and playing state, read from the session (vfxClips) |
+| `src/vfx-effect-view.mjs` |  | stays | One open effect in the VFX panel: its values and titled sections through the shared value control |
 | `src/vfx-gizmos.mjs` |  | stays |  |
 | `src/vfx-icons.mjs` |  | stays |  |
 | `src/vfx-inspector.mjs` |  | stays |  |
 | `src/vfx-key-channel-menu.mjs` |  | stays |  |
 | `src/vfx-localization.mjs` |  | stays |  |
+| `src/vfx-presentation.mjs` |  | stays | How the VFX panel presents each effect: the values that define it, its sections, controls, scales, words, the catalogue groups |
 | `src/vfx-preset-preview.mjs` |  | stays |  |
 | `src/vfx-preset-ui.mjs` |  | stays |  |
+| `src/vfx-style-picker.mjs` |  | stays | The VFX panel's visual picker of a look or a style: rendered stills of each option |
 | `src/web-support.js` |  | stays |  |
 
 ## Application services

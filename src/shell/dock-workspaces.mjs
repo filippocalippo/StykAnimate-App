@@ -32,20 +32,15 @@ export const MAX_TOMBSTONES = 16;
 export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SAVED_ID = /^u[a-z0-9]{1,15}$/;
 const PRESET_REF = /^(?:user:u[a-z0-9]{1,15}|[a-z][a-z0-9-]{0,39})$/;
+import {isObject, safeKey, deepFreeze, normalizeMode, cleanLayoutName} from './dock-utils.mjs';
+export {normalizeMode, cleanLayoutName};
 const STATE_KEYS = new Set(['version', 'workspaces', 'saved', 'tombstones']);
 const ENTRY_KEYS = new Set(['stamp', 'preset', 'layout', 'focus']);
 const SAVED_KEYS = new Set(['id', 'name', 'mode', 'stamp', 'layout']);
 
-const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const safeKey = key => key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
 const stampOf = value => (typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(value))) : 0);
 const extras = (source, known) => Object.fromEntries(Object.entries(source).filter(([key]) => !known.has(key) && safeKey(key))
   .map(([key, value]) => [key, cloneJSON(value, 1)]).filter(([, value]) => value !== undefined));
-
-export function normalizeMode(mode) {
-  if (mode === 'build') return 'rig';
-  return MODES.includes(mode) ? mode : 'animate';
-}
 
 // ---------------------------------------------------------------------------
 // Built-in presets
@@ -108,14 +103,6 @@ export function presetLayout(presetId, mode, {catalog = PANEL_CATALOG, state = n
   return builtInLayout(presetId, mode, catalog);
 }
 
-function deepFreeze(value) {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Object.values(value)) deepFreeze(item);
-  }
-  return value;
-}
-
 // ---------------------------------------------------------------------------
 // Flat storage of a layout
 
@@ -157,24 +144,6 @@ export function unflattenLayout(stored) {
 
 // ---------------------------------------------------------------------------
 // The state
-
-const graphemes = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : null;
-const splitGraphemes = text => (graphemes ? [...graphemes.segment(text)].map(part => part.segment) : [...text]);
-
-/** A layout name: one line, at most 48 characters, never cut inside a character; invisible format characters removed. */
-export function cleanLayoutName(value) {
-  if (typeof value !== 'string') return '';
-  const line = value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\p{Cs}/gu, '').replace(/[​‎‏‪-‮⁦-⁩﻿]/gu, '');
-  const text = line.replace(/\s+/g, ' ').trim();
-  if (!/[^\p{Cf}\p{M}\p{Z}\s]/u.test(text)) return '';
-  let kept = '', length = 0;
-  for (const part of splitGraphemes(text)) {
-    length += [...part].length;
-    if (length > MAX_LAYOUT_NAME) break;
-    kept += part;
-  }
-  return kept.trim();
-}
 
 function readEntry(raw, mode, catalog, saved) {
   const source = isObject(raw) ? raw : {};

@@ -36,7 +36,7 @@ export const FILE_LIMIT_BYTES = 16 * 1024;
 export const BUDGET_BYTES = 15 * 1024;
 const V2_KEYS = ['layoutVersion', 'shared', 'modes', 'saved', 'tombstones', 'studioVersion', 'right', 'timeline', 'left', 'floating'];
 
-const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+import {isObject} from './dock-utils.mjs';
 
 /**
  * Fits the preferences object under the budget: the v2 layout keys go first,

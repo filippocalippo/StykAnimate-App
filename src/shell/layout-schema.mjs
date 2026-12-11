@@ -87,44 +87,16 @@ const SAVED_KEYS = new Set(['id', 'name', 'mode', 'stamp', 'arrangement']);
 const RECORD_KEYS = new Set(['id', 'dock', 'side', 'order', 'group', 'active', 'rect']);
 const MIRROR_KEYS = new Set(['studioVersion', 'right', 'timeline']);
 
-const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const safeKey = key => key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
-const int = (value, min, max) => typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : null;
+import {isObject, safeKey, clampInt as int, deepFreeze, cloneJSON as cloneJSONBounded, normalizeMode, normalizeRect, cleanLayoutName} from './dock-utils.mjs';
+export {normalizeMode, cleanLayoutName};
+export const cloneJSON = (value, depth = 0) => cloneJSONBounded(value, depth, 12);
+
 const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const stampOf = value => int(value, 0, Number.MAX_SAFE_INTEGER) ?? 0;
 const sideIndex = side => {
   const index = DOCK_SIDES.indexOf(side);
   return index < 0 ? DOCK_SIDES.length : index;
 };
-
-function deepFreeze(value) {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Object.values(value)) deepFreeze(item);
-  }
-  return value;
-}
-
-/**
- * A deep copy holding only JSON values (finite numbers, strings, booleans,
- * null, arrays and plain objects), at most 12 levels deep; the preferences
- * IPC rejects anything else. Returns undefined for a value that cannot be kept.
- */
-export function cloneJSON(value, depth = 0) {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (typeof value !== 'object' || depth >= 12) return undefined;
-  if (Array.isArray(value)) return value.map(item => cloneJSON(item, depth + 1)).filter(item => item !== undefined);
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) return undefined;
-  const copy = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (!safeKey(key)) continue;
-    const kept = cloneJSON(item, depth + 1);
-    if (kept !== undefined) copy[key] = kept;
-  }
-  return copy;
-}
 
 function unknownKeys(source, known, depth = 1) {
   const kept = {};
@@ -139,12 +111,6 @@ function unknownKeys(source, known, depth = 1) {
 const encoder = new TextEncoder();
 /** UTF-8 size of the JSON text, as the preferences file measures it. */
 export const layoutBytes = value => encoder.encode(JSON.stringify(value)).length;
-
-/** 'build' is Build's user-facing name; the workspace id is 'rig'. Anything else is Animate. */
-export function normalizeMode(mode) {
-  if (mode === 'build') return 'rig';
-  return MODES.includes(mode) ? mode : 'animate';
-}
 
 /** Operations on one workspace refuse to guess it: a Build arrangement read as Animate would lose Structure. */
 function requireMode(mode) {
@@ -240,13 +206,6 @@ export const defaultArrangement = (mode, options) => presetArrangement(DEFAULT_P
 
 // ---------------------------------------------------------------------------
 // Arrangements
-
-function normalizeRect(rect) {
-  if (!isObject(rect)) return null;
-  const x = int(rect.x, -MAX_EXTENT, MAX_EXTENT), y = int(rect.y, -MAX_EXTENT, MAX_EXTENT);
-  const w = int(rect.w ?? rect.width, 1, MAX_EXTENT), h = int(rect.h ?? rect.height, 1, MAX_EXTENT);
-  return x === null || y === null || w === null || h === null ? null : {x, y, w, h};
-}
 
 /**
  * A dock name this version does not know (a newer 2.x dock type): the record
@@ -427,28 +386,6 @@ function normalizeModeEntry(input, mode, catalog) {
 const graphemes = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : null;
 const splitGraphemes = text => (graphemes ? [...graphemes.segment(text)].map(part => part.segment) : [...text]);
 const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
-
-/**
- * A layout name: one line of text, at most 48 code points, never cut inside
- * a character (an emoji sequence or a letter with its marks). Invisible
- * format characters (bidi overrides, zero-width spaces) are removed, except
- * the joiners inside an emoji or between letters (ZWJ, ZWNJ); a name with
- * nothing visible is empty.
- */
-export function cleanLayoutName(value) {
-  if (typeof value !== 'string') return '';
-  const line = value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').replace(/\p{Cs}/gu, '');
-  const parts = splitGraphemes(line).map(part => (EMOJI.test(part) ? part : part.replace(/[^\P{Cf}\u200C\u200D]/gu, '')));
-  const text = parts.join('').replace(/\s+/g, ' ').trim();
-  if (!/[^\p{Cf}\p{M}\p{Z}\s]/u.test(text)) return '';
-  let kept = '', length = 0;
-  for (const part of splitGraphemes(text)) {
-    length += [...part].length;
-    if (length > MAX_LAYOUT_NAME) break;
-    kept += part;
-  }
-  return kept.trim();
-}
 
 function normalizeShared(input, catalog) {
   const source = isObject(input) ? input : {};

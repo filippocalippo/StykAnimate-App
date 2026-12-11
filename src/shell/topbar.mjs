@@ -168,10 +168,12 @@ export function watchBand(band, {window: win = globalThis.window, document: doc 
     if (!quiet) onChange(current);
   };
   /** Measures the band now; the folded pass too when `folded` or the window needs it. `quiet`: before the first commit. */
-  const measure = ({folded = false, quiet = false} = {}) => {
+  const measure = ({folded = false, quiet = false, checkSignature = false} = {}) => {
     frame = 0;
     if (stopped || !band.isConnected) return;
-    printed = signature(band);
+    const nextPrint = signature(band);
+    if (checkSignature && nextPrint === printed) return;
+    printed = nextPrint;
     measuredWith = loadedFaces();
     const next = measureBand(band, {folded: false});
     if (folded || needsFolded(win.innerWidth, next)) next.minimal = measureBand(band, {docked: false}).minimal;
@@ -180,8 +182,10 @@ export function watchBand(band, {window: win = globalThis.window, document: doc 
   };
   // While the first measurement waits (startup), changes wait for it too.
   let deferred = false;
-  const schedule = () => { if (!frame && !stopped && !deferred) frame = win.requestAnimationFrame(() => measure()); };
-  const observer = new win.MutationObserver(() => { if (!deferred && signature(band) !== printed) schedule(); });
+  const schedule = (checkSignature = false) => {
+    if (!frame && !stopped && !deferred) frame = win.requestAnimationFrame(() => measure({checkSignature}));
+  };
+  const observer = new win.MutationObserver(() => { if (!deferred && !frame) schedule(true); });
   observer.observe(band, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'class', 'data-band-reserve']});
   const fonts = doc.fonts;
   // Fonts that load after the band was measured refit it (a deferred first measurement waits for them instead). Not a

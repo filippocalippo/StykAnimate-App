@@ -248,6 +248,7 @@ const LOST_WORKER_GRACE_MS = 3000;
 async function finish(engine, job, signal, graceMs = LOST_WORKER_GRACE_MS) {
   const stop = () => engine.handle.cancel_open(job);
   signal?.addEventListener('abort', stop, {once: true});
+  if (signal?.aborted) stop();
   const lostBefore = engine.handle.workers_lost();
   let lostAt = null;
   try {
@@ -281,6 +282,7 @@ function memoryRefusal(engine, size) {
  * (an AbortError when `signal` aborted it). The bytes are copied into the engine; the caller keeps its own.
  */
 export function openBytes(bytes, filename, {engine, layerTimeline, signal, lostGraceMs} = {}) {
+  if (signal?.aborted) return Promise.reject(Object.assign(new DOMException('The operation was aborted.', 'AbortError'), {code: 'aborted'}));
   engine = engineOf(engine);
   engine.grow();
   const refusal = memoryRefusal(engine, bytes.byteLength);
@@ -296,6 +298,7 @@ const SMALL_JSON_BYTES = 256 * 1024;
 
 /** Opens a document given as JSON text or as an object, on the engine's workers. */
 export function openJson(document, name, {engine, layerTimeline, signal} = {}) {
+  if (signal?.aborted) return Promise.reject(Object.assign(new DOMException('The operation was aborted.', 'AbortError'), {code: 'aborted'}));
   engine = engineOf(engine);
   const text = jsonBytes(document), refusal = memoryRefusal(engine, text.byteLength);
   if (text.byteLength >= SMALL_JSON_BYTES) engine.grow();

@@ -128,14 +128,39 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
   /** How many `movieclipBatch` operations the owner is running: the session records them as one entry. */
   let batches = 0;
 
-  const view = () => ({tick: editor.tick, frameIndex: editor.frameIndex, selectedUid: editor.selectedUid ?? null, selectedUids: [...(editor.selectedUids ?? [])], layerFocusLock: editor.layerFocusLock(), // the layers Focus and lock leaves free: the session locks the rest for the call
-    selectedJoint: editor.selectedJoint ?? -1, activeLayerId: editor.activeLayerId, autoKey: Boolean(editor.autoKey), audioRipple: Boolean(editor.audioRipple),
-    // How many movieclips the document is inside of: the movieclips it makes nest that much deeper in the project (the limit is the project's).
-    outerDepth: editor._movieclipScopes?.length ?? 0,
-    sheetSelection: editor._sheetSelection ? {id: editor._sheetSelection.id, contents: Boolean(editor._sheetSelection.contents)} : null,
-    ...selectionMetadata(editor._selectionState()),
+  const view = ({includeLazy = true} = {}) => {
+    const out = {tick: editor.tick, frameIndex: editor.frameIndex, selectedUid: editor.selectedUid ?? null, selectedUids: [...(editor.selectedUids ?? [])], layerFocusLock: editor.layerFocusLock(), // the layers Focus and lock leaves free: the session locks the rest for the call
+      selectedJoint: editor.selectedJoint ?? -1, activeLayerId: editor.activeLayerId, autoKey: Boolean(editor.autoKey), audioRipple: Boolean(editor.audioRipple),
+      // How many movieclips the document is inside of: the movieclips it makes nest that much deeper in the project (the limit is the project's).
+      outerDepth: editor._movieclipScopes?.length ?? 0,
+      sheetSelection: editor._sheetSelection ? {id: editor._sheetSelection.id, contents: Boolean(editor._sheetSelection.contents)} : null,
+      ...selectionMetadata(editor._selectionState())};
     // The records of its tables the read view holds: the session sends a change inside any other whole, and the layer counts it moved.
-    lazy: fetchedRecords(editor.report)});
+    if (includeLazy) out.lazy = fetchedRecords(editor.report);
+    return out;
+  };
+  const sameUids = (next, current) => {
+    if (next.length !== current.size) return false;
+    let index = 0;
+    for (const uid of current) if (next[index++] !== uid) return false;
+    return true;
+  };
+  const sameFlat = (a, b) => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    for (const k of keys) if (a[k] !== b[k]) return false;
+    return true;
+  };
+  const sameMetadata = (a, b) => {
+    if (!sameFlat(a.branch, b.branch) || !sameFlat(a.polygonSelection, b.polygonSelection)) return false;
+    const sa = a.segmentIds, sb = b.segmentIds;
+    if (sa === sb) return true;
+    if (!sa || !sb || sa.length !== sb.length) return false;
+    for (let i = 0; i < sa.length; i++) if (sa[i] !== sb[i]) return false;
+    return true;
+  };
 
   // --- what the interface reads of the frame on show ----------------------------------
   /** How many answers are being applied: the session is the editor's source of truth meanwhile, so a read does not tell it
@@ -257,8 +282,8 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
       editor._nextUid = state.nextUid; editor._nextFrameIdentity = state.nextFrameIdentity; editor._layerRevision = state.layerRevision;
       const metadata = selectionMetadata(state);
       if (state.selectedUid !== (editor.selectedUid ?? null) || state.selectedJoint !== (editor.selectedJoint ?? -1)
-          || JSON.stringify(state.selectedUids) !== JSON.stringify([...editor.selectedUids])
-          || JSON.stringify(metadata) !== JSON.stringify(selectionMetadata(editor._selectionState()))) {
+          || !sameUids(state.selectedUids, editor.selectedUids)
+          || !sameMetadata(metadata, selectionMetadata(editor._selectionState()))) {
         // The session's selection is the editor's, exactly: assigned, not validated again.
         editor.selectedUids = new Set(state.selectedUids); editor._selectedUid = state.selectedUid; editor.selectedJoint = state.selectedJoint;
         editor._branchSelection = metadata.branch ? {...metadata.branch} : null;
@@ -643,10 +668,9 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
     const encoded = payload.encoded ? {encoded: true} : {};
     const viewText = more => JSON.stringify({...view(), patch: true, changesOnly: true, draws: pool(more), drawPool: true, ...pastes, ...encoded});
     const run = more => clipSession ? sessionCall(live, name, payload.text, viewText(more), clipSession) : sessionCall(live, name, payload.text, viewText(more));
-    let text = run();
+    let answer = JSON.parse(run());
     // A call that makes more identities than the pool holds (rippling the audio cuts many clips) changed nothing: it asks again with enough.
-    if (text.includes('"unported"') && JSON.parse(text).reason?.startsWith('a call that draws more than the pool')) text = run(MANY_DRAWS);
-    const answer = JSON.parse(text);
+    if (answer.status === 'unported' && answer.reason?.startsWith('a call that draws more than the pool')) answer = JSON.parse(run(MANY_DRAWS));
     // Draws the call did not take come first next time, so identities follow one sequence.
     spare = [];
     for (const pair of Array.isArray(answer.drawsLeft) ? answer.drawsLeft : []) if (spare.filter(([kind]) => kind === pair[0]).length < 4) spare.push(pair);
@@ -789,7 +813,7 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
     layer[name] = function read(...args) {
       if (!reading()) throw refuse(name, 'no engine session runs this document');
       let text;
-      try { text = session.query(name, JSON.stringify(args), adopting ? 'null' : JSON.stringify(view())); }
+      try { text = session.query(name, JSON.stringify(args), adopting ? 'null' : JSON.stringify(view({includeLazy: false}))); }
       catch (error) { throw queryFailure(error); }
       return JSON.parse(text).v;
     };
@@ -879,8 +903,12 @@ export function installEngineOwner(editor, {start = openingSession, verify = fal
       this._emit('edit', {label: 'Project metadata'});
     }});
   // A session exists from the moment a document opens (or comes back from a tab, or a movieclip is left). A movieclip's own
-  // document gets one as it loads.
-  editor.addEventListener('change', event => { if (event.detail?.kind === 'document') ensure(); });
+  // document gets one as it loads. Documents replaced in place (without detach) release their WASM sessions immediately.
+  editor.addEventListener('change', event => {
+    if (event.detail?.kind !== 'document') return;
+    for (const closed of event.detail.replaced ?? []) if (closed !== editor.report) forget(closed);
+    ensure();
+  });
   report.depths = () => depths;
   /** Whether the session holds the open document (starting it if it can). */
   report.ready = () => Boolean(ensure());

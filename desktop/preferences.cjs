@@ -5,6 +5,7 @@ const { messageError } = require('./localization.cjs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { atomicWrite } = require('./recovery.cjs');
+const { serialQueue } = require('./fs-utils.cjs');
 
 function validateJSON(value, depth = 0) {
   if (depth > 16) throw messageError(new Error(''), 'desktop.preferences.errors.workspacePreferencesAreTooDeeplyNested', {});
@@ -26,7 +27,7 @@ class WorkspacePreferences {
     this.directory = directory;
     this.file = path.join(directory, filename);
     this.maxBytes = maxBytes;
-    this.pending = Promise.resolve();
+    this.enqueue = serialQueue();
   }
 
   serialize(value) {
@@ -41,27 +42,26 @@ class WorkspacePreferences {
     let encoded;
     try { encoded = this.serialize(value); }
     catch (error) { return Promise.reject(error); }
-    const result = this.pending.then(async () => {
+    return this.enqueue(async () => {
       await fs.mkdir(this.directory, { recursive: true });
       await atomicWrite(this.file, encoded);
       return { saved: true };
     });
-    this.pending = result.catch(() => {});
-    return result;
   }
 
-  async get() {
-    await this.pending;
-    try {
-      const stat = await fs.stat(this.file);
-      if (!stat.isFile() || stat.size > this.maxBytes) return {};
-      const value = JSON.parse(await fs.readFile(this.file, 'utf8'));
-      this.serialize(value);
-      return value;
-    } catch (error) {
-      if (error.code === 'ENOENT' || error instanceof SyntaxError || !error.code) return {};
-      throw error;
-    }
+  get() {
+    return this.enqueue(async () => {
+      try {
+        const stat = await fs.stat(this.file);
+        if (!stat.isFile() || stat.size > this.maxBytes) return {};
+        const value = JSON.parse(await fs.readFile(this.file, 'utf8'));
+        this.serialize(value);
+        return value;
+      } catch (error) {
+        if (error.code === 'ENOENT' || error instanceof SyntaxError || !error.code) return {};
+        throw error;
+      }
+    });
   }
 }
 

@@ -364,7 +364,10 @@ export class SheetFilmstrip {
     this.header?.setAddFrame({disabled: locked});
     this.pasteButton.disabled = locked || (!this.sharedClipboard && !this.editor._sheetClipboard);
     // Easing: today's six modes; a legacy Hold key reads as Constant.
-    const easing = this.easingSettings(), same = easing.every(value => JSON.stringify(value) === JSON.stringify(easing[0]));
+    const easing = this.easingSettings(), firstEasing = easing[0];
+    const same = easing.every(v => v === firstEasing || (v?.interpolation === firstEasing?.interpolation
+      && v?.power === firstEasing?.power && v?.strength === firstEasing?.strength
+      && v?.p1x === firstEasing?.p1x && v?.p1y === firstEasing?.p1y && v?.p2x === firstEasing?.p2x && v?.p2y === firstEasing?.p2y));
     const mode = same ? (easing[0]?.interpolation === 'hold' ? 'constant' : easing[0]?.interpolation ?? 'constant') : '';
     this.mixedOption.hidden = Boolean(mode);
     if (document.activeElement !== this.easingSelect && this.easingSelect.value !== mode) this.easingSelect.value = mode;
@@ -401,17 +404,18 @@ export class SheetFilmstrip {
     if (this.disposed) return;
     const width = `${this.times.length * this.cardWidth}px`;
     if (this.spacer.style.width !== width) this.spacer.style.width = width;
-    if (!this.strip.clientWidth) return;
+    const stripWidth = this.strip.clientWidth;
+    if (!stripWidth) return;
     // A hidden mount cannot scroll yet. Reveal once layout exists, then leave
     // deliberate scrolling alone until the playhead is explicitly moved.
-    if (this.revealPending && this.strip.clientWidth) {
+    if (this.revealPending) {
       this.revealPending = false;
       this.ensureVisible(this.selectedIndex);
     }
     // Audio retains this time mapping and scroll range, but needs no thumbnails.
     if (this.audio?.open) return;
     const first = Math.max(0, Math.floor(this.strip.scrollLeft / this.cardWidth) - 1);
-    const last = Math.min(this.times.length, first + Math.ceil(this.strip.clientWidth / this.cardWidth) + 3);
+    const last = Math.min(this.times.length, first + Math.ceil(stripWidth / this.cardWidth) + 3);
     const active = this.selectedIndex, locked = this.locked;
     const say = (key, params) => this.say(key, params);
     this._renderFrameBar(active, locked);
@@ -490,17 +494,18 @@ export class SheetFilmstrip {
         const tick = this.times[item.index], rows = this.editor.timeline, index = Math.max(0, rows.findLastIndex(row => row.start <= tick));
         this.activeThumbnail=item.index;const abort=this.inflight=new AbortController();
         const scratch=document.createElement('canvas');scratch.width=item.card._canvas.width;scratch.height=item.card._canvas.height;
+        let cachedScratch = false;
         try {
           const done=await this.renderThumbnail?.(index,scratch,{tick,storedFrames:false,signal:abort.signal});
           if(done!==false&&!abort.signal.aborted&&item.generation===this.generation&&!this.disposed){
             // A thumbnail drawn from soft copies of pictures not in yet shows meanwhile, is neither cached nor counted as done, and is drawn again.
             const soft=done==='soft';
-            if(!soft){this.bitmapCache.set(item.index,scratch);while(this.bitmapCache.size>32){const key=this.bitmapCache.keys().next().value,old=this.bitmapCache.get(key);this.bitmapCache.delete(key);old.width=old.height=0;}}
+            if(!soft){cachedScratch=true;this.bitmapCache.set(item.index,scratch);while(this.bitmapCache.size>32){const key=this.bitmapCache.keys().next().value,old=this.bitmapCache.get(key);this.bitmapCache.delete(key);old.width=old.height=0;}}
             if(this.cards.get(item.index)===item.card){item.card._canvas.getContext('2d').drawImage(scratch,0,0);if(!soft)this.previews.set(item.index,this.generation);}
             if(soft){this.thumbnailStats.soft++;this.retryDelay=Math.min(this.retryDelay??120,250);this._retryThumbnails();}else{this.thumbnailStats.renders++;this.retryDelay=120;}
           }else if(!this.paused&&!this.disposed){this.thumbnailStats.retries++;this._retryThumbnails();}
         }catch(error){if(error.name!=='AbortError')this.onError?.(error);this._retryThumbnails();}
-        finally{this.activeThumbnail=null;if(this.inflight===abort)this.inflight=null;}
+        finally{if(!cachedScratch){scratch.width=scratch.height=0;}this.activeThumbnail=null;if(this.inflight===abort)this.inflight=null;}
         // Worker replies yield to the browser; avoid an extra timer per frame.
       }
     } finally { this.busy = false; }

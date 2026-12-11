@@ -676,45 +676,32 @@ fn call_values(editor: &mut Editor, method: &str, args: &Value, view: &Value, wo
     let draft = editor.authored.as_ref().map(|edit| edit.frame.clone());
     let composed_on = editor.authored.as_ref().map(|edit| edit.source.clone());
     let gesture_before = editor.drag.as_ref().map(|drag| drag.serial);
-    let project_requested = view.get("projectFieldsPublication") == Some(&Value::Bool(true))
-        && matches!(method, "setFPS" | "setCanvasSize" | "updateProject")
-        && editor.sheet() && editor.drag.is_none() && draft.is_none()
+    let quiet_sheet = editor.sheet() && editor.drag.is_none() && draft.is_none()
         && editor.property_edit.is_none() && editor.vfx_edit.is_none()
         && editor.native_token.is_none() && editor.batch.is_none()
         && before.path(&["_styk", "simpleFrameDraft"]).is_none()
         && before.path(&["_styk", "movieclipSource"]).is_none();
-    let topology_requested = view.get("topologyPublication") == Some(&Value::Bool(true))
-        && matches!(method, "splitBuilderSegments" | "splitSegment" | "splitSegmentBranch")
-        && editor.sheet() && editor.drag.is_none() && draft.is_none()
-        && editor.property_edit.is_none() && editor.vfx_edit.is_none()
-        && editor.native_token.is_none() && editor.batch.is_none()
-        && before.path(&["_styk", "simpleFrameDraft"]).is_none()
-        && before.path(&["_styk", "movieclipSource"]).is_none();
-    let unique_requested = view.get("movieclipUniquePublication") == Some(&Value::Bool(true))
-        && method == "makeMovieclipUnique" && editor.sheet()
-        && editor.drag.is_none() && draft.is_none()
-        && editor.property_edit.is_none() && editor.vfx_edit.is_none()
-        && editor.native_token.is_none() && editor.batch.is_none()
-        && before.path(&["_styk", "simpleFrameDraft"]).is_none()
-        && before.path(&["_styk", "movieclipSource"]).is_none();
-    let layer_requested = view.get("layerPublication") == Some(&Value::Bool(true))
+    let no_origin_figures = || !before.get("figure_types").and_then(Value::elements).is_some_and(|figures| figures.iter().any(|figure| figure.path(&["_styk", "animationOrigin"]).is_some()));
+    let project_requested = quiet_sheet
+        && view.get("projectFieldsPublication") == Some(&Value::Bool(true))
+        && matches!(method, "setFPS" | "setCanvasSize" | "updateProject");
+    let topology_requested = quiet_sheet
+        && view.get("topologyPublication") == Some(&Value::Bool(true))
+        && matches!(method, "splitBuilderSegments" | "splitSegment" | "splitSegmentBranch");
+    let unique_requested = quiet_sheet
+        && view.get("movieclipUniquePublication") == Some(&Value::Bool(true))
+        && method == "makeMovieclipUnique";
+    let layer_requested = quiet_sheet
+        && view.get("layerPublication") == Some(&Value::Bool(true))
         && matches!(method, "createLayerFolder" | "renameLayerFolder" | "moveLayersToFolder" | "arrangeLayers" | "deleteLayerFolder"
             | "renameLayer" | "setLayerColor" | "setLayerVisible" | "setLayerLocked" | "reorderLayers" | "moveLayerTo" | "createLayer" | "setLayerParallax")
         && !(method == "createLayer" && args.elements().and_then(|args| args.get(1)).is_some_and(|options| options.get("drawing").is_some_and(Value::truthy)))
-        && editor.sheet() && editor.drag.is_none() && draft.is_none()
-        && editor.property_edit.is_none() && editor.vfx_edit.is_none()
-        && editor.native_token.is_none() && editor.batch.is_none()
-        && before.path(&["_styk", "simpleFrameDraft"]).is_none()
-        && before.path(&["_styk", "movieclipSource"]).is_none()
-        && !before.get("figure_types").and_then(Value::elements).is_some_and(|figures| figures.iter().any(|figure| figure.path(&["_styk", "animationOrigin"]).is_some()));
+        && no_origin_figures();
     let mut layer_publication = None;
-    let rename_requested = view.get("movieclipRenamePublication") == Some(&Value::Bool(true))
-        && method == "renameMovieclip" && editor.sheet()
-        && editor.drag.is_none() && draft.is_none() && editor.property_edit.is_none()
-        && editor.vfx_edit.is_none() && editor.native_token.is_none() && editor.batch.is_none()
-        && before.path(&["_styk", "simpleFrameDraft"]).is_none()
-        && before.path(&["_styk", "movieclipSource"]).is_none()
-        && !before.get("figure_types").and_then(Value::elements).is_some_and(|figures| figures.iter().any(|figure| figure.path(&["_styk", "animationOrigin"]).is_some()));
+    let rename_requested = quiet_sheet
+        && view.get("movieclipRenamePublication") == Some(&Value::Bool(true))
+        && method == "renameMovieclip"
+        && no_origin_figures();
     let mut answer = Vec::with_capacity(8);
     // Owned calls request only changed COW records. The default remains complete for
     // shadow comparison and existing native session consumers.

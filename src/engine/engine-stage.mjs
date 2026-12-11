@@ -225,7 +225,8 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
   // The engine keeps the document; a stage on a new device starts from empty poses.
   Object.assign(side, perStage(), {stage, live: new LiveCels(stage), failed: null, failure: null});
   /** The stage's pixels per CSS pixel (the last `resize`), and a frame the stage has drawn. */
-  let deviceRatio = 1, engineShown = false, destroyed = false, lost = '', retrying = false, redrawQueued = false, preparedError = null, pickTimer = 0;
+  let deviceRatio = 1, engineShown = false, destroyed = false, lost = '', retrying = false, cameraWaiting = false, redrawQueued = false, preparedError = null, pickTimer = 0;
+  const EMPTY_U32 = new Uint32Array(0), EMPTY_F64 = new Float64Array(0);
   /** A pick of the frame drawn is prepared once no other frame follows it for a moment. */
   const preparePickSoon = () => {
     if (typeof stage.prepare_pick !== 'function') return;
@@ -412,20 +413,30 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
     else stage.clear_onions();
     const sendMs = performance.now() - started;
     // The slots of the figures not drawn and of the ones dragged. A frame the session draws is not copied for this: the engine says whose the slots are.
-    const uids = source ? stage.edit_uids() : (request.frame.objects ?? []).map(object => object.unique_id);
-    const hidden = [], translations = [];
-    uids.forEach((uid, slot) => {
-      if (request.hiddenUids?.has(uid)) hidden.push(slot);
-      const move = request.dragTranslations?.get?.(uid);
-      if (move && (move.x || move.y)) translations.push(slot, move.x, move.y);
-    });
+    let hiddenArr = EMPTY_U32, transArr = EMPTY_F64;
+    const hasHidden = (request.hiddenUids?.size ?? 0) > 0;
+    const hasDrag = (request.dragTranslations?.size ?? 0) > 0;
+    if (hasHidden || hasDrag) {
+      const uids = source ? stage.edit_uids() : (request.frame.objects ?? []).map(object => object.unique_id);
+      const hidden = [], translations = [];
+      for (let slot = 0; slot < uids.length; slot++) {
+        const uid = uids[slot];
+        if (hasHidden && request.hiddenUids.has(uid)) hidden.push(slot);
+        if (hasDrag) {
+          const move = request.dragTranslations.get(uid);
+          if (move && (move.x || move.y)) translations.push(slot, move.x, move.y);
+        }
+      }
+      if (hidden.length) hiddenArr = new Uint32Array(hidden);
+      if (translations.length) transArr = new Float64Array(translations);
+    }
     const view = request.view ?? {};
     stage.set_effects(request.vfxEnabled !== false);
     // The editor's frame is drawn on the destination pixel grid, as a canvas paints it.
     stage.set_canvas_drawing(true);
     orient(view);
     const drawn = stage.render_edit((view.scale ?? 1) * deviceRatio, (view.x ?? 0) * deviceRatio, (view.y ?? 0) * deviceRatio, request.cameraEnabled !== false,
-      request.clipToCanvas !== false, new Uint32Array(hidden), new Float64Array(translations),
+      request.clipToCanvas !== false, hiddenArr, transArr,
       Number.isFinite(request.editorBackgroundColor) ? request.editorBackgroundColor >>> 0 : -1);
     if (drawn) { side.live.presented(); reportReduced(); }
     // The person went to this tick: a document whose pictures are kept a few pages at a time loads those around it.
@@ -441,7 +452,10 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
     const pendingCamera = stage.camera_pending?.() === true;
     side.stats.cameraPending = pendingCamera;
     // The pose is shown through a follow camera whose path a worker is still warming: drawn again when it is done.
-    if (pendingCamera) side.engine.whenProgress(seen).then(() => { if (!destroyed) invalidate(); });
+    if (pendingCamera && !cameraWaiting) {
+      cameraWaiting = true;
+      side.engine.whenProgress(seen).then(() => { cameraWaiting = false; if (!destroyed) invalidate(); });
+    }
     // A frame not drawn because pictures of its pages are still being loaded (the picture on show stays) is drawn once they are in.
     if (drawn || pendingCamera || stage.pictures_pending?.()) awaitPictures(seen);
     // A surface that was being resized takes the frame on the next animation frame.
@@ -464,6 +478,8 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
     /** Frames are drawn on the engine's workers and shown when they are done: `options.onPicture(prepared, at, {tick, revision})` says when, not the draw that asked. */
     get presentsLater() { return processor.on; },
     get dpr() { return deviceRatio; },
+    /** Lightweight backend name without parsing full GPU stats JSON. */
+    get backend() { return lost ? 'WebGPU device lost' : backend.name; },
     /** Counters of the last frames, as the status label, the statistics' scene size and the performance report read them. */
     get stats() {
       if (destroyed) return {backend: backend.name, adapter: backend.adapter, warnings: []};

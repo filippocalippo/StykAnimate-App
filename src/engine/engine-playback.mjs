@@ -35,7 +35,7 @@ export function createStagePlayback({stage, maxTickets}) {
   const packets = new Map();
   const configured = Number(maxTickets);
   const ticketLimit = Number.isFinite(configured) ? Math.max(1, Math.min(MAX_ENGINE_TICKETS, Math.floor(configured))) : MAX_ENGINE_TICKETS;
-  let requested = [], packetGeneration = null;
+  let requested = [], requestedRank = new Map(), packetGeneration = null;
   // Latest admission requests only. Busy never certifies the old native view.
   let pendingHidden = null, pendingEffects = null, pendingRequest = null;
   let controlOrder = 0, controlLifetime = 0, retryScheduled = false;
@@ -80,16 +80,16 @@ export function createStagePlayback({stage, maxTickets}) {
   const stats = {};
   /** The last preparation statistics the engine answered with: it answers zeros while a worker holds its state. */
   let lastFrames = null;
-  const dropPackets = () => { packets.clear(); requested = []; packetGeneration = null; };
+  const dropPackets = () => { packets.clear(); requested = []; requestedRank.clear(); packetGeneration = null; };
   const prunePackets = handle => {
     const generation = handle.generation();
     if (packetGeneration !== generation) { packets.clear(); packetGeneration = generation; }
     for (const [tick, packet] of packets) {
-      const ticket = engineTicket(packet.key);
+      const ticket = packet.ticket;
       if (!ticket || !handle.frame_ticket_ready(ticket.generation, ticket.epoch, ticket.tick)) packets.delete(tick);
     }
   };
-  const rank = tick => { const at = requested.indexOf(tick); return at < 0 ? ticketLimit : at; };
+  const rank = tick => requestedRank.get(tick) ?? ticketLimit;
   const retainPacket = (tick, packet) => {
     if (packets.size >= ticketLimit) {
       let victim, farthest = -1;
@@ -121,12 +121,8 @@ export function createStagePlayback({stage, maxTickets}) {
   /** Whether the engine holds the editor's revision: its session publishes every change as it makes it. */
   const held = () => side() !== null && holdsRevision(side().engine, revision);
   const ready = () => !controlsPending() && held();
-  const packetFor = tick => {
-    flushControls();
-    if (!side() || !sample(tick) || !ready()) return null;
+  const packetAt = (handle, tick) => {
     tick = tick === 0 ? 0 : tick;
-    const handle = side().engine.handle;
-    prunePackets(handle);
     let packet = packets.get(tick);
     if (!packet) {
       const meta = handle.frame_meta(tick);
@@ -134,7 +130,7 @@ export function createStagePlayback({stage, maxTickets}) {
       const frame = JSON.parse(meta), key = `${ENGINE_KEY}${frame.generation}:${frame.epoch}:${tick}`;
       const ticket = engineTicket(key);
       if (!ticket || frame.tick !== tick || !handle.frame_ticket_ready(ticket.generation, ticket.epoch, ticket.tick)) return null;
-      packet = {tick, key, engine: true, cameraEnabled: true, frame: {...frame, engine: true},
+      packet = {tick, key, ticket, engine: true, cameraEnabled: true, frame: {...frame, engine: true},
         byteLength: 0, compileMs: 0, hiddenKey: hiddenKey ?? '', softwareFrames: true, previewQuality: {reduced: false}, compatibility: [], groups: []};
       retainPacket(tick, packet);
     } else {
@@ -142,6 +138,13 @@ export function createStagePlayback({stage, maxTickets}) {
       packets.delete(tick); packets.set(tick, packet);
     }
     return packet;
+  };
+  const packetFor = tick => {
+    flushControls();
+    if (!side() || !sample(tick) || !ready()) return null;
+    const handle = side().engine.handle;
+    prunePackets(handle);
+    return packetAt(handle, tick);
   };
 
   const playback = {
@@ -196,9 +199,15 @@ export function createStagePlayback({stage, maxTickets}) {
       const engine = side().engine;
       if (!idle) engine.grow?.();
       requested = [];
+      requestedRank.clear();
       for (let index = 0; index < Math.min(ticks.length, ticketLimit); index++) {
-        const tick = ticks[index];
-        if (sample(tick) && !requested.includes(tick)) requested.push(tick === 0 ? 0 : tick);
+        const raw = ticks[index];
+        if (!sample(raw)) continue;
+        const tick = raw === 0 ? 0 : raw;
+        if (!requestedRank.has(tick)) {
+          requestedRank.set(tick, requested.length);
+          requested.push(tick);
+        }
       }
       prunePackets(engine.handle);
       pendingRequest = {playhead: sample(playhead) ? playhead : ticks[0], samples: new Float64Array(ticks), order: ++controlOrder};
@@ -207,11 +216,14 @@ export function createStagePlayback({stage, maxTickets}) {
     get(tick) { return packetFor(tick); },
     has(tick) { return packetFor(tick) !== null; },
     bufferedAhead(tick, count, end) {
-      if (!side()) return false;
-      const total = side().engine.handle.total_ticks(), last = Math.min(tick + count, end ?? total, total);
+      flushControls();
+      if (!side() || !sample(tick) || !ready()) return false;
+      const handle = side().engine.handle;
+      const total = handle.total_ticks(), last = Math.min(tick + count, end ?? total, total);
       if (total === 0) return false; // No document or a busy scalar header is cold.
-      for (let next = tick; next < last; next++) if (packetFor(next) === null) return false;
-      return packetFor(tick) !== null;
+      prunePackets(handle);
+      for (let next = tick; next < last; next++) if (packetAt(handle, next) === null) return false;
+      return packetAt(handle, tick) !== null;
     },
     setVfxEnabled(enabled) {
       // The engine's prepared frames are kept with or without effects, as the editor's preview shows them.

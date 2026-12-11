@@ -112,8 +112,8 @@ export class Timeline{
       this._syncLayerSelection(d);
       if(d.kind==='seek'&&!this.gesture&&!this.selecting){if(!this.touchRange)this.start=this.end=Math.floor(editor.tick);this._seekFollow=true;this._centerSoon();}this.update(this._changeNeedsPaint(d));});
     this._on(this.layerView,'change',()=>{this._cancelGesture();this.anchor=this.hover=null;this._reindex();this.scroll.scrollTop=0;this.update();});
-    this._on(window,'styk-theme-change',()=>this.resize());onFontsReady(()=>this.update(),{signal:this.events.signal});
-    this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(this.root);this._reindex();this.resize();
+    this._on(window,'styk-theme-change',()=>{this._refreshThemeColors();this.update();});onFontsReady(()=>this.update(),{signal:this.events.signal});
+    this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(this.root);this._reindex();this._refreshThemeColors();this.resize();
     mountTimelineNavigation(this);this._mountLayerDrag();this.header?.setZoom(this.pxPerTick);
     if(this._touch()){this._mountTouchActions();requestAnimationFrame(()=>{this.revealSelectedLayer();this.centerTick();});}
     this.audio=new AudioTimeline(container,editor,{...options,host:this,engine:options.audioEngine,mode:'advanced'});
@@ -208,10 +208,7 @@ export class Timeline{
     if(glide.at===glide.target){this._glide=null;return;}
     glide.frame=requestAnimationFrame(next=>this._glideStep(next));
   }
-  resize(){
-    this.audio?.update();
-    this._extent();const ratio=window.devicePixelRatio||1,width=Math.round(this.width*ratio),height=Math.round(this.height*ratio);
-    setCanvasSize(this.canvas,width,height);setStyle(this.canvas,'width',`${this.width}px`);setStyle(this.canvas,'height',`${this.height}px`);
+  _refreshThemeColors(){
     const css=getComputedStyle(this.root),token=name=>css.getPropertyValue(name).trim(),color=name=>token(`--sheet-${name}`);
     this.colors=Object.fromEntries(['surface','hover','line','ink','muted','accent','selected','span','tween','camera-accent','camera-tint','scene-accent','scene-tint',
       'key-outline','cel','cel-line','draw-line','fx','layer','row-alt','lane','end','tick','cell','cell-tween','cell-blank','cell-divider','cell-selected',...MOTION_COLORS].map(name=>[name,color(name)]));
@@ -220,6 +217,12 @@ export class Timeline{
     this.colors.cell||=this.colors.hover;this.colors['cell-tween']||=this.colors.tween;this.colors['cell-blank']||=this.colors['cel-line'];this.colors['cell-divider']||=this.colors.surface;this.colors['cell-selected']||=this.colors['accent-soft'];
     this.colors.layer||=this.colors.ink;this.colors['row-alt']||=this.colors.hover;this.colors.lane||=this.colors.line;this.colors.end||=this.colors.muted;this.colors.tick||=this.colors.line;
     this.font=token('--font-ui')||css.fontFamily;
+  }
+  resize(){
+    this.audio?.update();
+    this._extent();const ratio=window.devicePixelRatio||1,width=Math.round(this.width*ratio),height=Math.round(this.height*ratio);
+    setCanvasSize(this.canvas,width,height);setStyle(this.canvas,'width',`${this.width}px`);setStyle(this.canvas,'height',`${this.height}px`);
+    if(!this.colors)this._refreshThemeColors();
     this.update();
   }
   /** Zooms to `value` px per frame. `anchor` (px from the grid's left) keeps the frame under it in place, as the wheel does
@@ -573,7 +576,7 @@ export class Timeline{
   /** Brings row `id` into view and opens its name for typing once it is painted (a new layer, a new folder). */
   renameRow(id){this.revealRow(id);this.pendingRename=id;this.update();}
   /** The cell under a pointer: its frame and row (-1 on the ruler; pinned rows do not scroll). */
-  _hit(event){const rect=this.scroll.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top,layout=this.layout;
+  _hit(event,rect=this.scroll.getBoundingClientRect()){const x=event.clientX-rect.left,y=event.clientY-rect.top,layout=this.layout;
     const row=y<layout.header?-1:layout.pinned&&y<layout.contentTop?layout.at(y-layout.header):layout.at(y-layout.header+this._offsetY());
     return {tick:clamp(Math.floor((x+this._offsetX())/this.pxPerTick),0,9999999),row,x,y};}
   _contains(hit){return hit.row>=0&&this.selectedLayers.has(this.tracks[hit.row]?.id)&&hit.tick>=this.start&&hit.tick<=this.end;}
@@ -625,7 +628,7 @@ export class Timeline{
   _pointerDown(event){
     const bounds=this.scroll.getBoundingClientRect();
     if(event.clientX>=bounds.left+this.scroll.clientWidth||event.clientY>=bounds.top+this.scroll.clientHeight)return;
-    if(event.button!==0)return;this.onSeek?.();const hit=this._hit(event);if(hit.row>=this.tracks.length)return;
+    if(event.button!==0)return;this.onSeek?.();const hit=this._hit(event,bounds);if(hit.row>=this.tracks.length)return;
     try{this.scroll.setPointerCapture(event.pointerId);}catch{/* a replayed tap's finger has already lifted (touch/timeline-touch.mjs) */}this.scroll.focus({preventScroll:true});
     if(hit.row<0){this.gesture={kind:'scrub',pointer:event.pointerId};this.onScrubStart?.();this.pendingScrub=hit.tick;this.update(false);event.preventDefault();return;}
     this.audio?.clearSelection();
@@ -647,7 +650,7 @@ export class Timeline{
     if(!this.gesture&&(event.clientX>=bounds.left+this.scroll.clientWidth||event.clientY>=bounds.top+this.scroll.clientHeight)){
       if(this.hover){this.hover=null;this._syncMotionTip(null);this.update();}return;
     }
-    const hit=this._hit(event),g=this.gesture;
+    const hit=this._hit(event,bounds),g=this.gesture;
     if(!g){
       const resize=this._resizeHit(hit),motion=this._motionCursor(hit);this.scroll.style.cursor=hit.row<0?'ew-resize':resize?'ew-resize':motion??'default';this._syncMotionTip(hit);
       if(this.hover?.tick!==hit.tick||this.hover?.row!==hit.row||Boolean(resize)!==this.hoverResize){this.hover=hit;this.hoverResize=Boolean(resize);this.update();}return;
@@ -789,7 +792,7 @@ export class Timeline{
        locked&&{disabled:this.ids.some(id=>editor.isLayerFocusLocked(id)),label:interfaceText("layerTimeline.unlockLayers"), labelKey: "layerTimeline.unlockLayers",symbol:'unlock',action:()=>{for(const id of this.ids)editor.setLayerLocked(id,false);}}],
     ]);
   }
-  destroy(){this.layerFilterPopover?.destroy();if(this.ownsLayerView)this.layerView.destroy();this.editor.clearLayerFocus();this.disposed=true;this._unmountTouchActions();cancelAnimationFrame(this._centerFrame??0);this.audio?.destroy();this._cancelGesture();this.events.abort();this.menuEvents?.abort();this.observer.disconnect();if(this.raf)cancelAnimationFrame(this.raf);this.menu?.remove();this.easingPopover?.hidePopover();this.headerTools.classList.remove('audio-selection');this.onionRange.destroy();this.root.remove();}
+  destroy(){this.layerFilterPopover?.destroy();if(this.ownsLayerView)this.layerView.destroy();this.editor.clearLayerFocus();this.disposed=true;this._unmountTouchActions();cancelAnimationFrame(this._centerFrame??0);this.audio?.destroy();this._cancelGesture();this.events.abort();this.menuEvents?.abort();this.observer.disconnect();if(this.raf)cancelAnimationFrame(this.raf);this.menu?.remove();this.easingPopover?.hidePopover();this.headerTools.classList.remove('audio-selection');this.onionRange?.destroy();this.root.remove();}
 }
 
 Object.assign(Timeline.prototype,cameraMotionTimelineMethods,timelineOrganizationMethods,timelineTouchMethods);

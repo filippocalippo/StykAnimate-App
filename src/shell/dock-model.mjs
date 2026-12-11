@@ -37,6 +37,8 @@ import {PANEL_CATALOG, panelInMode} from './panel-registry.mjs';
 export const DOCK_VERSION = 3;
 export const STAGE = 'stage';
 export const AXES = Object.freeze(['row', 'column']);
+import {isObject, safeKey, clampInt as int, cloneJSON, normalizeRect} from './dock-utils.mjs';
+export {cloneJSON};
 export const SIDES = Object.freeze(['left', 'right', 'top', 'bottom']);
 export const MAX_FLOATS = 8;
 const MAX_DEPTH = 24;
@@ -45,29 +47,9 @@ const MAX_EXTENT = 8192;
 const ID = /^[a-z][a-z0-9-]{0,39}$/;
 const GROUP_ID = /^[gf][a-z0-9]{1,15}$/;
 
-const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const safeKey = key => key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
-const int = (value, min, max) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : null);
 const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
 export const axisOf = side => (side === 'left' || side === 'right' ? 'row' : 'column');
 const before = side => side === 'left' || side === 'top';
-
-/** JSON values only, bounded in depth; anything else is dropped. */
-export function cloneJSON(value, depth = 0) {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
-  if (typeof value !== 'object' || depth >= 40) return undefined;
-  if (Array.isArray(value)) return value.map(item => cloneJSON(item, depth + 1)).filter(item => item !== undefined);
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) return undefined;
-  const copy = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (!safeKey(key)) continue;
-    const kept = cloneJSON(item, depth + 1);
-    if (kept !== undefined) copy[key] = kept;
-  }
-  return copy;
-}
 
 function extras(source, known) {
   const kept = {};
@@ -166,13 +148,6 @@ export const makeGroup = (layout, tabs, extra = {}) => ({type: 'group', id: next
 
 // ---------------------------------------------------------------------------
 // Repair: the invariants
-
-function normalizeRect(rect) {
-  if (!isObject(rect)) return null;
-  const x = int(rect.x, -MAX_EXTENT, MAX_EXTENT), y = int(rect.y, -MAX_EXTENT, MAX_EXTENT);
-  const w = int(rect.w ?? rect.width, 1, MAX_EXTENT), h = int(rect.h ?? rect.height, 1, MAX_EXTENT);
-  return x === null || y === null || w === null || h === null ? null : {x, y, w, h};
-}
 
 function sizeFields(raw, node) {
   const size = int(raw.size, 1, MAX_EXTENT);

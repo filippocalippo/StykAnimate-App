@@ -214,22 +214,35 @@ export function installDockTabs({host, document: doc = globalThis.document, wind
   ghost.hidden = true;
   ghost.setAttribute('aria-hidden', 'true');
 
-  const appBox = () => app.getBoundingClientRect();
+  const appBox = () => drag?.appBox ?? app.getBoundingClientRect();
   const toApp = (x, y) => { const box = appBox(); return {x: x - box.left, y: y - box.top}; };
 
   /** The tab insertion index in a group's island at x (client), and the bar's x inside the island. */
   function insertion(groupId, x) {
-    const island = workspaceElement.querySelector(`.shell-island[data-group="${groupId}"]`);
-    const tabs = [...(island?.querySelectorAll(':scope > .shell-tabs > [role="tab"]:not([hidden])') ?? [])];
-    if (!tabs.length) return {index: undefined, at: null};
-    const box = island.getBoundingClientRect();
-    let index = tabs.length, at = tabs.at(-1).getBoundingClientRect().right - box.left + 2;
-    for (let i = 0; i < tabs.length; i++) {
-      const rect = tabs[i].getBoundingClientRect();
-      if (x < rect.left + rect.width / 2) { index = i; at = rect.left - box.left - 2; break; }
+    let cached = drag?.tabCache?.get(groupId);
+    if (!cached) {
+      const island = workspaceElement.querySelector(`.shell-island[data-group="${groupId}"]`);
+      const tabs = [...(island?.querySelectorAll(':scope > .shell-tabs > [role="tab"]:not([hidden])') ?? [])];
+      if (!tabs.length) {
+        cached = {empty: true};
+      } else {
+        const box = island.getBoundingClientRect();
+        const rects = tabs.map(tab => {
+          const rect = tab.getBoundingClientRect();
+          return {panel: tab.dataset.panel, left: rect.left, right: rect.right, mid: rect.left + rect.width / 2};
+        });
+        cached = {empty: false, boxLeft: box.left, rects};
+      }
+      drag?.tabCache?.set(groupId, cached);
+    }
+    if (cached.empty) return {index: undefined, at: null};
+    const {boxLeft, rects} = cached;
+    let index = rects.length, at = rects.at(-1).right - boxLeft + 2;
+    for (let i = 0; i < rects.length; i++) {
+      if (x < rects[i].mid) { index = i; at = rects[i].left - boxLeft - 2; break; }
     }
     // A tab dropped back on its own group moves past itself.
-    const own = drag.source.panel ? tabs.findIndex(tab => tab.dataset.panel === drag.source.panel) : -1;
+    const own = drag.source.panel ? rects.findIndex(tab => tab.panel === drag.source.panel) : -1;
     if (own >= 0 && index > own) index -= 1;
     return {index, at};
   }
@@ -258,16 +271,17 @@ export function installDockTabs({host, document: doc = globalThis.document, wind
     for (const float of [...s.floats].reverse()) {
       if (!inside(float.rect, x, y)) continue;
       if (float.group === own || float.group === alone) return {kind: 'float'};
-      return {kind: 'tab', group: float.group, index: y <= float.rect.y + 40 ? insertion(float.group, cx).index : undefined, bar: y <= float.rect.y + 40};
+      const inHead = y <= float.rect.y + 40;
+      const ins = inHead ? insertion(float.group, cx) : {index: undefined, at: null};
+      return {kind: 'tab', group: float.group, index: ins.index, at: ins.at, bar: inHead};
     }
     for (const group of s.groups) {
       if (!inside(group.rect, x, y)) continue;
       const self = group.id === own || group.id === alone;
       if (group.state !== 'docked') return self ? {kind: 'float'} : {kind: 'tab', group: group.id};
-      const head = group.timeline ? 40 : 40;
-      if (y <= group.rect.y + head && !self) {
-        const {index} = group.timeline ? {index: undefined} : insertion(group.id, cx);
-        return {kind: 'tab', group: group.id, index, bar: !group.timeline};
+      if (y <= group.rect.y + 40 && !self) {
+        const ins = group.timeline ? {index: undefined, at: null} : insertion(group.id, cx);
+        return {kind: 'tab', group: group.id, index: ins.index, at: ins.at, bar: !group.timeline};
       }
       const fx = (x - group.rect.x) / group.rect.width, fy = (y - group.rect.y) / group.rect.height;
       const edges = [['left', fx], ['right', 1 - fx], ['top', fy], ['bottom', 1 - fy]].sort((a, b) => a[1] - b[1]);
@@ -319,7 +333,7 @@ export function installDockTabs({host, document: doc = globalThis.document, wind
     zone.dataset.target = target.kind;
     zone.dataset.kind = target.kind;
     if (target.kind === 'tab' && target.bar && target.index !== undefined) {
-      const {at} = insertion(target.group, cx);
+      const at = target.at !== undefined ? target.at : insertion(target.group, cx).at;
       if (at !== null) zone.style.setProperty('--insert-at', `${Math.round(at)}px`);
     } else zone.style.removeProperty('--insert-at');
     zone.toggleAttribute('data-bar', Boolean(target.bar));
@@ -345,6 +359,7 @@ export function installDockTabs({host, document: doc = globalThis.document, wind
     const {handle, source, pointerId} = press;
     const islandBox = (handle.closest('.shell-island, .shell-strip, .shell-placed') ?? handle).getBoundingClientRect();
     drag = {handle, source, pointerId, target: null, shift: event.shiftKey, cache: new Map(),
+      appBox: app.getBoundingClientRect(), tabCache: new Map(),
       grabX: Math.max(16, press.x - islandBox.left), grabY: Math.max(12, press.y - islandBox.top), floatIsland: null};
     press = null;
     try { handle.setPointerCapture(pointerId); } catch { /* the pointer is gone */ }
@@ -450,12 +465,17 @@ export function installDockTabs({host, document: doc = globalThis.document, wind
   }, {signal});
   const endResize = commit => {
     if (!resize) return;
-    const {float, size} = resize;
+    const {island, float, size} = resize;
     resize = null;
     if (commit && size) {
       const origin = host.origin;
       workspace.placeFloat(float.id, {x: float.rect.x, y: float.rect.y - origin.y, w: size.width, h: size.height});
-    } else host.commit();
+    } else {
+      // Restore inline size directly: dock-host's write cache still holds the pre-drag values.
+      island.style.width = `${Math.round(float.rect.width)}px`;
+      island.style.height = `${Math.round(float.rect.height)}px`;
+      host.commit();
+    }
   };
   win.addEventListener('pointerup', event => {
     if (resize?.pointerId === event.pointerId) endResize(true);

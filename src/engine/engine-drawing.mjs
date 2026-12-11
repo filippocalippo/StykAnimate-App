@@ -34,7 +34,7 @@ async function load() {
 /** Loads the module once per thread. Resolves to its bindings; rejects when it cannot load
  * (an unbuilt checkout: `npm run engine:build`), and every later call with it. */
 export function loadDrawingEngine() {
-  return loading ??= load().then(bindings => (glue = bindings));
+  return loading ??= load().then(bindings => (glue = bindings), error => { loading = null; throw error; });
 }
 
 /** Bytes of linear memory the module holds in this thread (it grows, it never shrinks). */
@@ -206,6 +206,13 @@ export class RustBrushStroke {
     this.path.free();
     unpackDabs(values, this.paint);
   }
+  /** Releases the Rust BrushPath without finalizing dabs (for cancelled strokes). */
+  dispose() {
+    if (this.closed) return;
+    this.closed = true;
+    this.final = {tailVersion: 0, hasTail: false};
+    try { this.path.free(); } catch { /* module reset */ }
+  }
 }
 
 /** A brush stroke on the engine, which this thread has loaded (`loadDrawingEngine`). */
@@ -225,8 +232,10 @@ export function paintStroke(store, settings, samples) {
   if (!glue) return null;
   const raw = {workingBytes: 64 << 20, ...settings}, brush = normalizeBrush(raw), dabs = [];
   const path = new RustBrushStroke(brush, shape => dabs.push(shape), {seed: brush.seed});
-  for (const sample of samples) path.sample(sample);
-  path.finish();
+  try {
+    for (const sample of samples) path.sample(sample);
+    path.finish();
+  } finally { path.dispose(); }
   const seeds = new Map();
   for (const dab of dabs) {
     for (let ty = Math.floor(dab.top / TILE); ty * TILE < dab.bottom; ty++) {

@@ -319,9 +319,11 @@ export async function engineLibraryAnimation(file, {extension = libraryExtension
   const previews = await enginePreviews();
   if (!previews?.usable) return null;
   const session = ++sessions;
+  let openedSession = false;
   try {
     const bytes = await file.arrayBuffer();
     const opened = await previews.request({operation: 'library-open', session, bytes, extension}, {signal, transfer: [bytes]});
+    openedSession = true;
     const begun = await previews.request({operation: 'library-begin', session}, {signal});
     if (begun.refused) { previews.request({operation: 'library-close', session}).catch(() => {}); return null; }
     return {
@@ -333,6 +335,7 @@ export async function engineLibraryAnimation(file, {extension = libraryExtension
       close() { previews.request({operation: 'library-close', session}).catch(() => {}); },
     };
   } catch (error) {
+    if (openedSession) previews.request({operation: 'library-close', session}).catch(() => {});
     if (error?.name === 'AbortError') throw error;
     return null;
   }

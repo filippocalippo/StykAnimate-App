@@ -217,8 +217,14 @@ impl Plan {
     fn state(&self, check: &mut impl FnMut() -> Result<(), EditError>) -> Result<Value, EditError> {
         check()?;
         let mut tracks = self.before.get("tracks").and_then(Value::as_obj).cloned().unwrap_or_default();
-        for id in &self.removed_tracks { check()?; tracks.remove(id); }
-        for (id, track) in &self.tracks { check()?; tracks.set(id, Value::object(track.clone())); }
+        if !self.removed_tracks.is_empty() {
+            check()?;
+            tracks.remove_all(self.removed_tracks.iter().map(String::as_str));
+        }
+        if !self.tracks.is_empty() {
+            check()?;
+            tracks.set_all(self.tracks.iter().map(|(id, track)| (id.as_str(), Value::object(track.clone()))));
+        }
         let mut state = self.before.as_obj().cloned().unwrap_or_default();
         state.set("tracks", Value::object(tracks));
         state.set("nextId", Value::Num(self.next_id));
@@ -234,7 +240,7 @@ impl Plan {
         styk.set("layerSheet", self.state(&mut || Ok(()))?);
         styk.set("layers", self.layers.clone());
         let mut sources = styk.get("frameSources").and_then(Value::as_obj).cloned().unwrap_or_default();
-        for (id, source) in &self.sources { sources.set(id, source.clone()); }
+        sources.set_all(self.sources.iter().map(|(id, source)| (id.as_str(), source.clone())));
         styk.set("frameSources", Value::object(sources));
         root.set("_styk", Value::object(styk));
         Ok(Value::object(root))
