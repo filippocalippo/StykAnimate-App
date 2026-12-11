@@ -12518,7 +12518,7 @@
   },
   "errors.codecRequest.theCodecAcceptsTextOrBinaryRequestBodies": {
     "locations": [
-      "src/codec-request.mjs:42"
+      "src/codec-request.mjs:55"
     ],
     "context": "throw messageError(new TypeError(''), \"errors.codecRequest.theCodecAcceptsTextOrBinaryRequestBodies\", {});"
   },
@@ -12530,8 +12530,8 @@
   },
   "errors.codecRequest.theCodecRequestWasCancelled": {
     "locations": [
-      "src/codec-request.mjs:46",
-      "src/codec-request.mjs:60"
+      "src/codec-request.mjs:59",
+      "src/codec-request.mjs:76"
     ],
     "context": "if (signal?.aborted) return Promise.reject(signal.reason ?? messageError(new DOMException('', 'AbortError'), \"errors.codecRequest.theCodecRequestWasCancelled\", "
   },
@@ -12691,14 +12691,14 @@
     "locations": [
       "src/document-export-worker.mjs:25",
       "src/document-export-worker.mjs:36",
-      "src/document-export-worker.mjs:86",
+      "src/document-export-worker.mjs:87",
       "src/document-export.mjs:233"
     ],
     "context": "if (!config.engine || !message.project) throw messageError(new Error(''), \"errors.documentExportWorker.theDocumentSnapshotWasNotInitialized\", {});"
   },
   "errors.documentExportWorker.unknownDocumentExportOperation": {
     "locations": [
-      "src/document-export-worker.mjs:140"
+      "src/document-export-worker.mjs:142"
     ],
     "context": "} else throw messageError(new Error(''), \"errors.documentExportWorker.unknownDocumentExportOperation\", {});"
   },

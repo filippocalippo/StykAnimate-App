@@ -16,21 +16,34 @@ const conversations = new WeakMap();
 
 export function codecRequest(config, path, init = {}) {
   if (!config?.codecPort) return Promise.reject(Object.assign(messageError(new TypeError(''), "errors.codecRequest.theCodecIsNotConnected", {}), {name: 'TypeError'}));
-  return requestOverPort(config.codecPort, path, init);
+  return requestOverPort(config.codecPort, path, init, config.codecFailPort ?? null);
 }
 
-function conversation(port) {
+function conversation(port, failPort = null) {
   let state = conversations.get(port);
-  if (state) return state;
-  state = {sequence: 0, pending: new Map()};
-  port.addEventListener('message', event => {
-    const message = event.data, request = state.pending.get(message?.id);
-    if (!request) return;
-    state.pending.delete(message.id);
-    request.settle(message);
-  });
-  port.start();
-  conversations.set(port, state);
+  if (!state) {
+    state = {sequence: 0, pending: new Map(), failed: null, failPort: null};
+    port.addEventListener('message', event => {
+      const message = event.data, request = state.pending.get(message?.id);
+      if (!request) return;
+      state.pending.delete(message.id);
+      request.settle(message);
+    });
+    port.start();
+    conversations.set(port, state);
+  }
+  if (failPort && state.failPort !== failPort) {
+    state.failPort = failPort;
+    failPort.addEventListener('message', event => {
+      const message = event.data?.error ? event.data : {error: 'The Pivot converter stopped unexpectedly.'};
+      state.failed = message;
+      const pending = [...state.pending.values()];
+      state.pending.clear();
+      for (const request of pending) request.settle(message);
+      try { failPort.close(); } catch { /* ignore */ }
+    }, {once: true});
+    failPort.start();
+  }
   return state;
 }
 
@@ -42,12 +55,15 @@ function encodeBody(body) {
   throw messageError(new TypeError(''), "errors.codecRequest.theCodecAcceptsTextOrBinaryRequestBodies", {});
 }
 
-function requestOverPort(port, path, {method = 'GET', headers = {}, body, signal} = {}) {
+function requestOverPort(port, path, {method = 'GET', headers = {}, body, signal} = {}, failPort = null) {
   if (signal?.aborted) return Promise.reject(signal.reason ?? messageError(new DOMException('', 'AbortError'), "errors.codecRequest.theCodecRequestWasCancelled", {}));
   let encoded;
   try { encoded = encodeBody(body); } catch (error) { return Promise.reject(error); }
   const {bytes, transfer} = encoded;
-  const state = conversation(port);
+  const state = conversation(port, failPort);
+  if (state.failed) {
+    return Promise.reject(Object.assign(restoreMessageError(new Error(state.failed.error), state.failed), {name: 'TypeError'}));
+  }
   const id = ++state.sequence;
   return new Promise((resolve, reject) => {
     let onAbort;

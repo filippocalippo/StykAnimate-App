@@ -78,6 +78,7 @@ self.addEventListener('message', async event => {
   try {
     if (message.operation === 'start') {
       config?.codecPort?.close();
+      config?.codecFailPort?.close();
       config = message.options;
       guard ??= config.guard ?? null;
       timings = {};
@@ -136,6 +137,7 @@ self.addEventListener('message', async event => {
       timings.output_bytes = blob.size;
       reply(message.id, {blob, timings});
       config.codecPort?.close();
+      config.codecFailPort?.close();
       config = null;
     } else throw messageError(new Error(''), "errors.documentExportWorker.unknownDocumentExportOperation", {});
   } catch (error) {

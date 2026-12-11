@@ -25,7 +25,8 @@ test('the worker is created lazily and one port per job is connected to it', () 
   const link = host.link('a');
   assert.equal(workers.length, 1);
   assert.ok(link.fields.codecPort instanceof MessagePort);
-  assert.deepEqual(link.transfer, [link.fields.codecPort]);
+  assert.ok(link.fields.codecFailPort instanceof MessagePort);
+  assert.deepEqual(link.transfer, [link.fields.codecPort, link.fields.codecFailPort]);
   assert.deepEqual(workers[0].posted[0].message, {type: 'configure', limits: 'desktop'}, 'the worker learns its limits first');
   const connect = workers[0].posted[1];
   assert.equal(connect.message.type, 'connect');
@@ -116,6 +117,20 @@ test('status reaches subscribers and a crashed worker is replaced on the next jo
   stop();
   host.register('b'); host.link('b');
   assert.equal(workers.length, 2);
+});
+
+test('a crashed worker immediately rejects pending codec requests over transferred ports', async () => {
+  const {codecRequest} = await import('../src/codec-request.mjs');
+  const {host, workers} = fixture();
+  host.register('a');
+  const link = host.link('a');
+  const pending = codecRequest(link.fields, '/api/import?filename=crash.piv', {method: 'POST', body: 'PIV'});
+  workers[0].fail('codec worker crashed');
+  await assert.rejects(pending, {name: 'TypeError', message: 'codec worker crashed'});
+  // Subsequent requests on the dead port also fail immediately without waiting.
+  await assert.rejects(codecRequest(link.fields, '/api/import?filename=after.piv'), {name: 'TypeError', message: 'codec worker crashed'});
+  link.fields.codecPort.close();
+  link.fields.codecFailPort.close();
 });
 
 test('messages from a replaced worker are ignored', () => {

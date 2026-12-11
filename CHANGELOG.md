@@ -11,10 +11,11 @@ What's new in each version of StykAnimate.
 - Fixed a startup error that could prevent the app from opening.
 - Fixed picking a colour in Draw failing to update the brush colour reliably.
 - Fixed effects inside nested movieclips sometimes being skipped during playback.
+- Fixed Pivot imports and exports hanging if the converter stops unexpectedly instead of showing an error right away.
 
 ### Performance
 
-- Faster playback, scrubbing, posing and saving on large scenes with many figures, using significantly less memory.
+- Faster opening, playback, scrubbing, posing and saving on large scenes with many figures, using significantly less memory.
 - Faster hovering, clicking and box-selecting figures on crowded canvases.
 - Faster startup and a smaller download.
 
