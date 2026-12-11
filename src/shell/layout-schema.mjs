@@ -383,10 +383,6 @@ function normalizeModeEntry(input, mode, catalog) {
 // ---------------------------------------------------------------------------
 // The layout
 
-const graphemes = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : null;
-const splitGraphemes = text => (graphemes ? [...graphemes.segment(text)].map(part => part.segment) : [...text]);
-const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
-
 function normalizeShared(input, catalog) {
   const source = isObject(input) ? input : {};
   const sizes = {};

@@ -619,6 +619,9 @@ pub struct Layers {
     pub scene_visible: bool,
     /// The layers with parallax on (`byId[id].parallax.enabled`), in `order`.
     pub parallax: Vec<(String, LayerParallax)>,
+    /// Precomputed layer-order index per figure UID (matches `order.iter().position(...)`).
+    pub uid_order: HashMap<u32, usize>,
+    pub default_order: usize,
 }
 
 /// `byId[id].parallax` of a layer whose parallax is on (src/layer-parallax.mjs).
@@ -637,8 +640,7 @@ impl Layers {
     }
 
     pub fn order_index(&self, uid: u32) -> usize {
-        let layer = self.layer_of(uid);
-        self.order.iter().position(|id| id == layer).unwrap_or(0)
+        self.uid_order.get(&uid).copied().unwrap_or(self.default_order)
     }
 }
 

@@ -48,7 +48,7 @@ export function normalizeRect(rect, maxExtent = MAX_LAYOUT_EXTENT) {
 
 const graphemes = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : null;
 const splitGraphemes = text => (graphemes ? [...graphemes.segment(text)].map(part => part.segment) : [...text]);
-const EMOJI = /\p{Extended_Pictographic}/u;
+const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
 
 /** A layout name: one line, at most `maxLen` code points, never cut inside a grapheme cluster. */
 export function cleanLayoutName(value, maxLen = MAX_LAYOUT_NAME) {

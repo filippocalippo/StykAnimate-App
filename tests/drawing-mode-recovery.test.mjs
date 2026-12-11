@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DrawingController} from '../src/drawing-controller.mjs';
+import {normalizePaint} from '../src/paint.mjs';
+import {LiveCels} from '../src/engine/engine-live-cels.mjs';
 import {ownedEditorWithDrawings} from './support/owned-editor.mjs';
 import {emptyDocument, createFrame, createObject} from '../src/demo.mjs';
 
@@ -91,4 +93,26 @@ test('cancelling after a stroke worker dies clears lingering wet ink and in-flig
   assert.equal(surface.pinned, false);
   assert.equal(resolved, 1);
   assert.equal(posted, 0, 'does not respawn dead worker to send cancel');
+});
+
+test('drawing colorPicker supplies valid RGB arrays and falls back on malformed hex', () => {
+  const dc = Object.assign(Object.create(DrawingController.prototype), {settings: {color: '#12ab34', color2: 'not-a-color'}});
+  const primary = dc.colorPicker({dataset: {drawSetting: 'color'}});
+  assert.deepEqual(primary.paint.stops[0].color, [0x12, 0xab, 0x34]);
+  assert.deepEqual(normalizePaint(primary.paint).stops[0].color, [0x12, 0xab, 0x34]);
+  const fallback = dc.colorPicker({dataset: {drawSetting: 'color2'}});
+  assert.deepEqual(fallback.paint.stops[0].color, [37, 37, 37]);
+  assert.deepEqual(normalizePaint(fallback.paint).stops[0].color, [37, 37, 37]);
+});
+
+test('LiveCels.sync never touches the expensive DrawingResources.stats getter when idle', () => {
+  let statsReads = 0;
+  const resources = {
+    watching: null,
+    entries: new Map(),
+    get stats() { statsReads++; return {unpublished: 0}; },
+  };
+  const live = new LiveCels({});
+  live.sync(resources);
+  assert.equal(statsReads, 0);
 });

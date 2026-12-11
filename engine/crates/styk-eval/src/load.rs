@@ -1246,14 +1246,23 @@ fn layers(l: &Value) -> Layers {
     // `parallaxResolver`: the layers of `order` whose parallax is on. The editor refuses a
     // file whose parallax is malformed (`validateParallax`); such a layer is left still here.
     let parallax = order_parallax(l, &order);
+    let default_layer = l.get("defaultLayerId").and_then(Value::as_str).unwrap_or("layer-1").to_string();
+    let mut order_map: HashMap<&str, usize> = HashMap::with_capacity(order.len());
+    for (index, id) in order.iter().enumerate() {
+        order_map.entry(id.as_str()).or_insert(index);
+    }
+    let default_order = order_map.get(default_layer.as_str()).copied().unwrap_or(0);
+    let uid_order = assignments.iter().map(|(&uid, layer)| (uid, order_map.get(layer.as_str()).copied().unwrap_or(0))).collect();
     Layers {
         order,
         assignments,
-        default_layer: l.get("defaultLayerId").and_then(Value::as_str).unwrap_or("layer-1").to_string(),
+        default_layer,
         hidden,
         camera_visible: fixed_visible("camera"),
         scene_visible: fixed_visible("scene"),
         parallax,
+        uid_order,
+        default_order,
     }
 }
 
@@ -1334,10 +1343,6 @@ fn text_asset(a: &Value) -> Option<TextAsset> {
 
 /// `documentHasVfx` over a document tree the engine does not convert.
 fn raw_has_vfx(d: &Value) -> bool {
-    let styk = d.get("_styk");
-    if styk.and_then(|s| s.path(&["vfxClips", "clips"])).and_then(Value::array_len).is_some_and(|n| n > 0) {
-        return true;
-    }
     raw_has_vfx_bounded(d, 0)
 }
 
@@ -1346,6 +1351,9 @@ fn raw_has_vfx_bounded(d: &Value, depth: usize) -> bool {
         return false;
     }
     let styk = d.get("_styk");
+    if styk.and_then(|s| s.path(&["vfxClips", "clips"])).and_then(Value::array_len).is_some_and(|n| n > 0) {
+        return true;
+    }
     if styk.and_then(|s| s.get("vfxClips")).and_then(Value::as_arr).is_some_and(|c| !c.is_empty()) {
         return true;
     }
@@ -1518,5 +1526,28 @@ fn round_half_even(v: f64) -> f64 {
         floor + 1.0
     } else {
         floor + (floor % 2.0).abs()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_has_vfx_detects_object_clips_in_nested_movieclips() {
+        let doc = styk_doc::json::parse(br#"{
+            "figure_types": [{
+                "_styk": {
+                    "movieclip": {
+                        "document": {
+                            "_styk": {
+                                "vfxClips": { "clips": [{ "id": "c1" }] }
+                            }
+                        }
+                    }
+                }
+            }]
+        }"#).expect("valid json");
+        assert!(raw_has_vfx(&doc));
     }
 }

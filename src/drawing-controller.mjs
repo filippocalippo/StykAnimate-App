@@ -29,7 +29,7 @@ import {nextFigureTypeId, hasDrawingFigures} from './figure-types.mjs';
 import {withRecords} from './lazy-table.mjs';
 import {parseColor, hexColor} from './paint.mjs';
 
-const rgbOf = value => parseColor(value, [37, 37, 37]);
+const rgbOf = value => { try { return parseColor(value).color; } catch { return [37, 37, 37]; } };
 
 const pointerSample=e=>({clientX:e.clientX,clientY:e.clientY,pressure:e.pressure,pointerType:e.pointerType,timeStamp:e.timeStamp,button:e.button,buttons:e.buttons,shiftKey:e.shiftKey,altKey:e.altKey,ctrlKey:e.ctrlKey,metaKey:e.metaKey,tiltX:e.tiltX,tiltY:e.tiltY});
 const yieldToInput=()=>globalThis.scheduler?.yield?globalThis.scheduler.yield():new Promise(resolve=>setTimeout(resolve,0));

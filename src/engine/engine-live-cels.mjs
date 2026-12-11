@@ -159,7 +159,7 @@ export class LiveCels {
     this.carried = [];
     if (resources !== this.resources) { this.reset(); this.resources = resources; }
     if (!resources) return;
-    if (this.cels.size === 0 && !resources.watching && !resources.stats?.unpublished) {
+    if (this.cels.size === 0 && !resources.watching && resources.entries.size === 0) {
       this.stats.lastMs = 0;
       return;
     }
