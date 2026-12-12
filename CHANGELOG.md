@@ -11,6 +11,7 @@ What's new in each version of StykAnimate.
 - Fixed a startup error that could prevent the app from opening.
 - Fixed picking a colour in Draw failing to update the brush colour reliably.
 - Fixed effects inside nested movieclips sometimes being skipped during playback.
+- Fixed jagged edges in some exported frames with timeline filters.
 - Fixed Pivot imports and exports hanging after cancellation or an unexpected converter shutdown.
 - Fixed some projects with custom data showing incorrect joint positions.
 

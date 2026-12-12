@@ -357,6 +357,9 @@ selection is the editor's to tell with a call, and the frame does not depend on 
   `styk-edit/src/interface_tests.rs`). A group not yet built keeps the packet it came in; past two packets kept by the groups on show, the groups of
   the older ones copy their own words out. The groups carry no drawables for a 3D mesh or a movieclip's contents: the
   stage draws them in the engine, and a click on artwork asks the engine which figure the stage's frame paints at the point ([rendering.md](rendering.md#picking-artwork)).
+- **Smooth edges on export.** A timeline filter can require whole-frame smoothing even when it paints no visible effect.
+  With effects enabled, `try_encode_frame_direct` leaves frames marked by `Frame::export_vfx` to the scene encoder.
+  It checks which affected objects are visible before choosing how to export the frame (`styk-export/tests/policy.rs`).
 - **One scene for every reader.** The typed frame of the record on show and the scene built from it are one `ShownScene`
   (`styk-edit/src/shown.rs`), kept for as long as the record, the playhead and the document's views are what it was made
   from. The interface's geometry, the commands that read where a joint is (`Editor::shape`) and the stage (`Stage::edit_session`)

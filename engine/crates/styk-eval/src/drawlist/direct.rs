@@ -241,7 +241,9 @@ pub fn try_encode_frame_direct(
     effects: bool,
     clip_to_canvas: bool,
 ) -> Option<DrawList> {
-    if effects && frame.vfx.is_some() {
+    // A timeline filter can require composited export even when it produces no
+    // visible stack. Let the scene encoder check which affected items are shown.
+    if effects && (frame.vfx.is_some() || frame.export_vfx.contains(&true)) {
         return None;
     }
     let hidden_layers = doc.layers.as_deref().filter(|l| !l.hidden.is_empty());
