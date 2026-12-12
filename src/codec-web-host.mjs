@@ -70,10 +70,10 @@ export class BrowserCodecHost {
     return {fields: {codecPort: port1, codecFailPort: fail.port1}, transfer: [port1, fail.port1]};
   }
 
-  #closeFailPorts(job, error = null) {
+  #closeFailPorts(job, failure = null) {
     if (!job?.failPorts?.length) return;
     for (const port of job.failPorts) {
-      try { if (error) port.postMessage({error}); } catch { /* port already closed */ }
+      try { if (failure) port.postMessage(failure); } catch { /* port already closed */ }
       try { port.close(); } catch { /* ignore */ }
     }
     job.failPorts.length = 0;
@@ -103,7 +103,8 @@ export class BrowserCodecHost {
   cancel(jobId) {
     const job = this.#jobs.get(jobId);
     if (!job) return;
-    this.#closeFailPorts(job);
+    // The running worker might be terminated below, with no chance to reply.
+    this.#closeFailPorts(job, {cancelled: true});
     this.#jobs.delete(jobId);
     this.#stopWhenIdle();
     // Seen by the codec at once, even while it is busy with this job's request.
@@ -120,7 +121,7 @@ export class BrowserCodecHost {
   }
 
   dispose() {
-    for (const job of this.#jobs.values()) this.#closeFailPorts(job, 'The Pivot converter stopped unexpectedly.');
+    for (const job of this.#jobs.values()) this.#closeFailPorts(job, {error: 'The Pivot converter stopped unexpectedly.'});
     this.#jobs.clear(); clearTimeout(this.#idle); this.#idle = null; this.#stop('disposed'); this.#listeners.clear();
   }
 
@@ -139,7 +140,7 @@ export class BrowserCodecHost {
       event?.preventDefault?.();
       const message = event?.message || 'The Pivot converter stopped unexpectedly.';
       for (const job of this.#jobs.values()) {
-        if (job.worker === worker) this.#closeFailPorts(job, message);
+        if (job.worker === worker) this.#closeFailPorts(job, {error: message});
       }
       this.#emit({state: 'failed', message});
       this.#stop('failed');

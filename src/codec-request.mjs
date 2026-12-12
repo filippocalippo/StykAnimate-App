@@ -35,7 +35,7 @@ function conversation(port, failPort = null) {
   if (failPort && state.failPort !== failPort) {
     state.failPort = failPort;
     failPort.addEventListener('message', event => {
-      const message = event.data?.error ? event.data : {error: 'The Pivot converter stopped unexpectedly.'};
+      const message = event.data?.error || event.data?.cancelled ? event.data : {error: 'The Pivot converter stopped unexpectedly.'};
       state.failed = message;
       const pending = [...state.pending.values()];
       state.pending.clear();
@@ -55,25 +55,28 @@ function encodeBody(body) {
   throw messageError(new TypeError(''), "errors.codecRequest.theCodecAcceptsTextOrBinaryRequestBodies", {});
 }
 
+function requestFailure(message) {
+  if (message.cancelled) return messageError(new DOMException('', 'AbortError'), "errors.codecRequest.theCodecRequestWasCancelled", {});
+  return Object.assign(restoreMessageError(new Error(message.error), message), {name: 'TypeError'});
+}
+
 function requestOverPort(port, path, {method = 'GET', headers = {}, body, signal} = {}, failPort = null) {
-  if (signal?.aborted) return Promise.reject(signal.reason ?? messageError(new DOMException('', 'AbortError'), "errors.codecRequest.theCodecRequestWasCancelled", {}));
+  if (signal?.aborted) return Promise.reject(signal.reason ?? requestFailure({cancelled: true}));
+  const state = conversation(port, failPort);
+  if (state.failed) return Promise.reject(requestFailure(state.failed));
   let encoded;
   try { encoded = encodeBody(body); } catch (error) { return Promise.reject(error); }
   const {bytes, transfer} = encoded;
-  const state = conversation(port, failPort);
-  if (state.failed) {
-    return Promise.reject(Object.assign(restoreMessageError(new Error(state.failed.error), state.failed), {name: 'TypeError'}));
-  }
   const id = ++state.sequence;
   return new Promise((resolve, reject) => {
     let onAbort;
     const settle = message => {
       signal?.removeEventListener('abort', onAbort);
-      if (message.error) { reject(Object.assign(restoreMessageError(new Error(message.error), message), {name: 'TypeError'})); return; }
+      if (message.error || message.cancelled) { reject(requestFailure(message)); return; }
       const status = message.status;
       resolve(new Response(NO_BODY.has(status) ? null : message.body, {status, headers: message.headers}));
     };
-    onAbort = () => { state.pending.delete(id); reject(signal.reason ?? messageError(new DOMException('', 'AbortError'), "errors.codecRequest.theCodecRequestWasCancelled", {})); };
+    onAbort = () => { state.pending.delete(id); reject(signal.reason ?? requestFailure({cancelled: true})); };
     signal?.addEventListener('abort', onAbort, {once: true});
     state.pending.set(id, {settle});
     try {

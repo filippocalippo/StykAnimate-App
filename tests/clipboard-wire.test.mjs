@@ -88,16 +88,18 @@ test('malformed, truncated, over-budget and trailing input never produces a root
 });
 
 test('decoder cooperatively cancels, rejects stale work and closes on scheduler failure', async () => {
-  const buffers = []; for await (const b of clipboardWireChunks({values:Array.from({length:10000},(_,i)=>i)})) buffers.push(b);
+  // An array of three nulls, END and FINISH. A time-sliced encoder can yield the
+  // header alone under load, before the decoder has three chances to cancel.
+  const input = packet(6, ...n32(3), 0, 0, 0, 8, 16);
   const controller = new AbortController(); let yields = 0;
   const decoder = createClipboardWireDecoder({timeBudgetMs:0,signal:controller.signal,yieldControl:async()=>{if (++yields === 3) controller.abort();}});
-  await assert.rejects(decoder.push(buffers[0]), {name:'AbortError'}); assert.throws(()=>decoder.finish(), {name:'AbortError'});
+  await assert.rejects(decoder.push(input), {name:'AbortError'}); assert.throws(()=>decoder.finish(), {name:'AbortError'});
   assert.equal(yields,3);
-  await assert.rejects(createClipboardWireDecoder({checkCurrent:()=>false}).push(buffers[0]), {name:'AbortError'});
+  await assert.rejects(createClipboardWireDecoder({checkCurrent:()=>false}).push(input), {name:'AbortError'});
   const failed = createClipboardWireDecoder({timeBudgetMs:0,yieldControl:async()=>{throw new Error('scheduler failed');}});
-  await assert.rejects(failed.push(buffers[0]), /scheduler failed/); assert.throws(()=>failed.finish(), {name:'AbortError'});
+  await assert.rejects(failed.push(input), /scheduler failed/); assert.throws(()=>failed.finish(), {name:'AbortError'});
   const active = createClipboardWireDecoder({timeBudgetMs:0,yieldControl:()=>new Promise(()=>{})});
-  const pending = active.push(buffers[0]); await assert.rejects(active.push(buffers[0]), /concurrent/); active.dispose();
+  const pending = active.push(input); await assert.rejects(active.push(input), /concurrent/); active.dispose();
   // A never-resolving injected scheduler owns no event-loop handle.
   void pending;
 });

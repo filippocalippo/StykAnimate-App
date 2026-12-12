@@ -133,6 +133,21 @@ test('a crashed worker immediately rejects pending codec requests over transferr
   link.fields.codecFailPort.close();
 });
 
+test('cancelling a running codec job settles every transferred request without a worker reply', {timeout: 5000}, async t => {
+  const {codecRequest} = await import('../src/codec-request.mjs');
+  const {host, workers} = fixture({sharedCancel: false});
+  const job = codecJob({host});
+  const link = job.link();
+  const fields = structuredClone(link.fields, {transfer: link.transfer});
+  t.after(() => { fields.codecPort.close(); fields.codecFailPort.close(); host.dispose(); });
+  const responses = Promise.all(['/first', '/second'].map(path =>
+    assert.rejects(codecRequest(fields, path), {name: 'AbortError'})));
+  workers[0].say({type: 'busy', jobId: job.id});
+  await job.cancel();
+  assert.equal(workers[0].terminated, true);
+  await responses;
+});
+
 test('messages from a replaced worker are ignored', () => {
   const {host, workers} = fixture();
   host.register('a'); host.link('a');

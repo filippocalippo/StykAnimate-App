@@ -12530,10 +12530,9 @@
   },
   "errors.codecRequest.theCodecRequestWasCancelled": {
     "locations": [
-      "src/codec-request.mjs:59",
-      "src/codec-request.mjs:76"
+      "src/codec-request.mjs:59"
     ],
-    "context": "if (signal?.aborted) return Promise.reject(signal.reason ?? messageError(new DOMException('', 'AbortError'), \"errors.codecRequest.theCodecRequestWasCancelled\", "
+    "context": "if (message.cancelled) return messageError(new DOMException('', 'AbortError'), \"errors.codecRequest.theCodecRequestWasCancelled\", {});"
   },
   "errors.codecWebHost.theCodecJobWasCancelled": {
     "locations": [
@@ -12647,7 +12646,7 @@
   },
   "errors.documentExportWorker.busy": {
     "locations": [
-      "src/document-export-worker.mjs:75"
+      "src/document-export-worker.mjs:82"
     ],
     "context": "if (running) { self.postMessage({id: message.id, ok: false, error: {message: 'The document export worker is busy.', messageKey:'errors.documentExportWorker.busy"
   },
@@ -12689,16 +12688,16 @@
   },
   "errors.documentExportWorker.theDocumentSnapshotWasNotInitialized": {
     "locations": [
-      "src/document-export-worker.mjs:25",
-      "src/document-export-worker.mjs:36",
-      "src/document-export-worker.mjs:87",
+      "src/document-export-worker.mjs:31",
+      "src/document-export-worker.mjs:42",
+      "src/document-export-worker.mjs:93",
       "src/document-export.mjs:233"
     ],
     "context": "if (!config.engine || !message.project) throw messageError(new Error(''), \"errors.documentExportWorker.theDocumentSnapshotWasNotInitialized\", {});"
   },
   "errors.documentExportWorker.unknownDocumentExportOperation": {
     "locations": [
-      "src/document-export-worker.mjs:142"
+      "src/document-export-worker.mjs:146"
     ],
     "context": "} else throw messageError(new Error(''), \"errors.documentExportWorker.unknownDocumentExportOperation\", {});"
   },

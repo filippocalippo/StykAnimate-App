@@ -20,7 +20,13 @@ const segmentId = segment => Number(segment.seg?.segment_id ?? segment.id ?? seg
  */
 export function invalidatePivotHandleTopology(figure) {
   topologyEpoch++;
-  if(figure)topologyMetadata.delete(figure);else topologyMetadata=new WeakMap();
+  if (figure) {
+    topologyMetadata.delete(figure);
+    definitionHandleCounts.delete(figure.segments);
+  } else {
+    topologyMetadata = new WeakMap();
+    definitionHandleCounts = new WeakMap();
+  }
   figureMetadata=new WeakMap();
 }
 
@@ -202,7 +208,7 @@ export const DENSE_HANDLE_BUDGET = 12000;
 /** Once in force the rule holds until the frame has fewer joints than this share of the budget, so a scene near the
  * budget does not switch it on and off from one frame to the next. */
 export const DENSE_HANDLE_RELEASE = .75;
-const definitionHandleCounts = new WeakMap();
+let definitionHandleCounts = new WeakMap();
 /** The joints a figure of `figure`'s definition shows with all of them shown: its moving joints, from the definition alone. */
 export function definitionHandleCount(figure) {
   const segments = figure?.segments;
@@ -279,13 +285,22 @@ export function getPivotHandles(geometry, {
   // A selected figure shows all its joints unless the selection is too large for them all (`selectedOriginsOnly`).
   const isSelected = uid => uid === selectedUid || Boolean(selectedUids?.has(uid));
   const whole = uid => isSelected(uid) && !originsOnlyUids?.has(uid);
+  // A click that missed the visible handles also checks hidden static endpoints. The density
+  // count already tells us which definitions have any. Keep other origin-only groups light.
+  const checkStatic = g => selectStatic && (!g.segmentLength || !g.fig?.segments ||
+    definitionHandleCount(g.fig) < g.fig.segments.length);
+  const rotating = !builder && (spatialMode === 'rotate' || spatialMode === 'figure');
+  const needsShapes = g => {
+    const topology = figureInfo(g).topology;
+    return topology.hasRig || (rotating && isSelected(g.obj.unique_id) && topology.hasSpatial);
+  };
   // The figures whose every joint is read below are built at once, with one request of the engine for all of them (a selection of
   // thousands on a dense frame asked for each figure alone).
   geometry.build?.(objects.filter(g => {
     const uid = g?.obj.unique_id;
     if (!g || hiddenUids?.has(uid) || lockedUids?.has(uid) || (attaching && joinTargetUids && !joinTargetUids.has(uid))) return false;
-    return whole(uid) || showUnselected || Boolean(g.obj.join) || attaching || selectStatic || Boolean(targets.get(g.slot ?? g.obj.object_slot)?.size);
-  }));
+    return whole(uid) || showUnselected || Boolean(g.obj.join) || attaching || checkStatic(g) || Boolean(targets.get(g.slot ?? g.obj.object_slot)?.size);
+  }), needsShapes);
   const settingsKey = [topologyEpoch,spatialMode,showUnselected,showStatic,showDetailed,attaching,allowStaticManipulation,selectStatic,viewScale,autoSize,minDiameter,maxDiameter,builder,selectedJoint,selectedBranch,[...(selectedHandleIds??[])].join(',')].join('|');
   if(descriptorCache && descriptorCache.key!==settingsKey){descriptorCache.key=settingsKey;descriptorCache.objects=new WeakMap();}
   for (const g of objects) {
@@ -302,7 +317,7 @@ export function getPivotHandles(geometry, {
     const first=result.length;
     // A figure showing its origin only reads none of its segments (in a dense frame, most of them): its descriptor is the one
     // `add` below makes for an origin of a figure not selected, made without the closure and, at a pinned size, the topology.
-    if (!allEndpoints && !joinedVertices?.size && !selectStatic) {
+    if (!allEndpoints && !joinedVertices?.size && !checkStatic(g)) {
       const ownHandles = [];
       if (!g.obj.join) {
         const baseRadius = pinned !== undefined ? undefined : baseHandleRadius(g, 0, options), screenRadius = pinned ?? scaledHandleRadius(baseRadius, viewScale, minDiameter, maxDiameter);
@@ -316,9 +331,9 @@ export function getPivotHandles(geometry, {
       descriptorCache?.objects.set(g, {key: objectKey, handles: ownHandles});
       continue;
     }
-    const rotateSpatial = !builder && selected && (spatialMode === 'rotate' || spatialMode === 'figure');
+    const rotateSpatial = rotating && selected;
     const topology = figureInfo(g).topology;
-    const needsSegments = !g.segmentLength || Object.hasOwn(g, 'segments') || (rotateSpatial && topology.hasSpatial) || topology.hasRig;
+    const needsSegments = !g.segmentLength || Object.hasOwn(g, 'segments') || needsShapes(g);
     const add = (point, joint, id, kind, isStatic = false, joined = false) => {
       const spatial = needsSegments && rotateSpatial && Boolean(g.segments[joint]?.spatialFrame);
       if(spatial)point=g.segments[joint].start;
@@ -353,25 +368,19 @@ export function getPivotHandles(geometry, {
     }
     if (!g.obj.join) add(g.root, -1, 0, 'origin');
     const jointsMap = needsSegments ? null : g.joints;
-    for (const index of showStatic||selectStatic||attaching||selectedStatic||g.obj._stykIK?topology.allOrdered:topology.dynamicOrdered) {
-      if (needsSegments) {
-        const segment=g.segments[index];
-        if(segment.static&&!showStatic&&!selectStatic&&!attaching&&!builderSelection?.has(index)&&!g.obj._stykIK?.[segmentId(segment)]?.enabled)continue;
-        const id = segmentId(segment), joined = Boolean(joinedVertices?.has(id));
-        if (rigControlIsDetail(segment.seg) && !showDetailed && !builder && !attaching &&
-            !joined && !(uid === selectedUid && index === selectedJoint)) continue;
-        if (allEndpoints || joined || (selectStatic && segment.static)) add(segment.handle ?? segment.end, segment.index, id, 'segment', Boolean(segment.static), joined);
-      } else {
-        const seg = defSegs[index], segIsStatic = isStatic(seg), id = Number(seg?.segment_id ?? index + 1);
-        if(segIsStatic&&!showStatic&&!selectStatic&&!attaching&&!builderSelection?.has(index)&&!g.obj._stykIK?.[id]?.enabled)continue;
-        const joined = Boolean(joinedVertices?.has(id));
-        if (rigControlIsDetail(seg) && !showDetailed && !builder && !attaching &&
-            !joined && !(uid === selectedUid && index === selectedJoint)) continue;
-        if (allEndpoints || joined || (selectStatic && segIsStatic)) {
-          const point = jointsMap.get(id);
-          if (point) add(point, index, id, 'segment', segIsStatic, joined);
-        }
-      }
+    const includeStatic = showStatic || selectStatic || attaching;
+    const order = includeStatic || selectedStatic || g.obj._stykIK ? topology.allOrdered : topology.dynamicOrdered;
+    for (const index of order) {
+      const segment = needsSegments ? g.segments[index] : null;
+      const seg = segment ? segment.seg : defSegs[index];
+      const id = segIdAt(index), fixed = segment ? Boolean(segment.static) : isStatic(seg);
+      if (fixed && !includeStatic && !builderSelection?.has(index) && !g.obj._stykIK?.[id]?.enabled) continue;
+      const joined = Boolean(joinedVertices?.has(id));
+      if (!allEndpoints && !joined && !(selectStatic && fixed)) continue;
+      if (rigControlIsDetail(seg) && !showDetailed && !builder && !attaching &&
+          !joined && !(uid === selectedUid && index === selectedJoint)) continue;
+      const point = segment ? segment.handle ?? segment.end : jointsMap.get(id);
+      if (point) add(point, index, id, 'segment', fixed, joined);
     }
     const ownHandles=result.slice(first);groups.push({uid,offset:first,handles:ownHandles});
     descriptorCache?.objects.set(g,{key:objectKey,handles:ownHandles});

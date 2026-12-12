@@ -8,6 +8,7 @@ import {isStatic} from '../src/pivot/read-view.mjs';
 import {engineBindings, engineBuilt} from './support/engine-node.mjs';
 import {ownedEditor} from './support/owned-editor.mjs';
 import {shownLimits} from '../src/engine/engine-shown.mjs';
+import {rigExampleDocument} from '../src/rig-examples.mjs';
 
 const EAGER_SEGMENTS = shownLimits.eagerSegments;
 
@@ -69,7 +70,10 @@ test('a group of the engine\'s geometry is built on first read, the same whichev
       assert.deepEqual(zs, group.segments.map(shape => shape.z));
       // One built through its segments, the other through its joints: the same group.
       assert.deepEqual(lengths, group.segments.map(shape => shape.length));
-      assert.ok(other.joints.get(0) === other.root && built(other));
+      assert.equal(other.joints.get(0), other.root);
+      assert.ok(!built(other), 'reading joints alone leaves the segments lazy');
+      assert.deepEqual(other.joints, group.joints);
+      void other.segments;
       sameGroup(group, other, `slot ${slot}`);
       assert.equal(group.segmentLength(3), group.segments[3].length, 'a built group answers its posed lengths from its segments');
     }
@@ -202,6 +206,28 @@ test('selected figures beyond the budget show their origin as selected, picking 
   } finally { owner.release(); shownLimits.eagerSegments = EAGER_SEGMENTS; }
 });
 
+test('checking for hidden static handles skips joint reads on figures with only moving limbs', {skip: !engineBuilt}, async () => {
+  const report = crowd(6);
+  const fixed = structuredClone(report.figure_types[0]);
+  fixed.figure_type_id = 99;
+  fixed.segments[0].aux_code = 1;
+  report.figure_types.push(fixed);
+  for (const frame of report.keyframes) frame.objects[2].figure_type_id = 99;
+  const {editor, owner} = await ownedEditor({demo: false}, report);
+  shownLimits.eagerSegments = 0;
+  try {
+    const geometry = freshRead(editor);
+    const handles = getPivotHandles(geometry, {showUnselected: false, selectStatic: true});
+    const endpoints = handles.filter(handle => handle.kind === 'segment');
+    assert.deepEqual(endpoints.map(h => [h.uid, h.joint, h.action]), [[3, 0, 'select']]);
+    assert.equal(pickCanvasHandle(geometry, endpoints[0].point, {handles}).uid, 3);
+    for (const group of geometry.objects.values()) {
+      assert.equal(Object.hasOwn(group, 'joints'), group.obj.unique_id === 3);
+      assert.ok(!built(group));
+    }
+  } finally { owner.release(); shownLimits.eagerSegments = EAGER_SEGMENTS; }
+});
+
 test('the joints of many selected figures shown light are built with one request of the session, as each would be built alone', {skip: !engineBuilt}, async () => {
   // Small documents, read as a dense frame is: built on first read.
   shownLimits.eagerSegments = 0;
@@ -216,18 +242,48 @@ test('the joints of many selected figures shown light are built with one request
     const geometry = editor.geometry, frame = editor.evaluatedFrame;
     asked.length = 0;
     const handles = getPivotHandles(geometry, {frame, selectedUid: 5, selectedUids: selected, showUnselected: false, viewScale: 1});
-    assert.deepEqual(asked, ['geometryGroups'], 'one request for the selected figures');
+    assert.deepEqual(asked, ['geometryJoints'], 'one compact request for the selected figures');
     for (const uid of [1, 2, 3, 4, 5, 6])
       assert.equal(handles.filter(handle => handle.uid === uid).length, selected.has(uid) ? 1 + definitionHandleCount(walker) : 1, `figure ${uid}: its joints`);
-    for (const group of geometry.objects.values()) assert.equal(built(group), selected.has(group.obj.unique_id), `figure ${group.obj.unique_id} is built only when selected`);
+    for (const group of geometry.objects.values()) {
+      assert.equal(Object.hasOwn(group, 'joints'), selected.has(group.obj.unique_id));
+      assert.ok(!built(group), 'even the selected figures leave segments lazy');
+    }
+    getPivotHandles(geometry, {frame, selectedUid: 5, selectedUids: selected, showUnselected: false, selectStatic: true});
+    assert.deepEqual(asked, ['geometryJoints'], 'a miss needs no more coordinates when no figure has static endpoints');
     // The same groups as built one by one, each with a request of its own.
     const alone = freshRead(editor);
-    for (const [slot, group] of geometry.objects) if (selected.has(group.obj.unique_id)) { void alone.objects.get(slot).segments; sameGroup(group, alone.objects.get(slot), `slot ${slot}`); }
+    for (const [slot, group] of geometry.objects) if (selected.has(group.obj.unique_id)) {
+      void alone.objects.get(slot).segments;
+      assert.deepEqual(group.joints, alone.objects.get(slot).joints);
+      void group.segments;
+      sameGroup(group, alone.objects.get(slot), `slot ${slot}`);
+    }
     // Built groups ask nothing more.
     asked.length = 0;
     getPivotHandles(geometry, {frame, selectedUid: 5, selectedUids: selected, showUnselected: false, viewScale: 1});
     assert.deepEqual(asked, []);
   } finally { EditSession.prototype.query_packet = original; owner.release(); shownLimits.eagerSegments = EAGER_SEGMENTS; }
+});
+
+test('a crowd of rigged figures reads the sliders in one batch without fetching their joints twice', {skip: !engineBuilt}, async () => {
+  const report = rigExampleDocument('sliding-carriage');
+  const first = report.keyframes[0].objects[0];
+  report.keyframes = [createFrame(Array.from({length: 6}, (_, i) =>
+    ({...first, unique_id: i + 1, object_slot: i, root_x: first.root_x + i * 120})), 4)];
+  const {editor, owner} = await ownedEditor({demo: false}, report);
+  const session = owner.session(), query = session.query_packet.bind(session), asked = [];
+  session.query_packet = (kind, ...args) => { asked.push(kind); return query(kind, ...args); };
+  shownLimits.eagerSegments = 0;
+  try {
+    const geometry = freshRead(editor);
+    asked.length = 0;
+    const handles = getPivotHandles(geometry, {showUnselected: true});
+    const sliders = handles.filter(handle => handle.connector);
+    assert.equal(sliders.length, 6);
+    for (const handle of sliders) assert.equal(handle.point, handle.g.joints.get(handle.id));
+    assert.deepEqual(asked, ['geometryGroups']);
+  } finally { owner.release(); shownLimits.eagerSegments = EAGER_SEGMENTS; }
 });
 
 test('a zoom resizes the descriptors to what they would be built as at the new scale', {skip: !engineBuilt}, async () => {

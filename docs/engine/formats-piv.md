@@ -32,8 +32,10 @@ Every build runs it the same way: in a worker of the editor page.
   service would have.
 - `src/codec-web-worker.mjs` hosts it behind the request queue `src/codec-web-shell.mjs` (one
   request at a time, `busy`/`idle` to the page); `src/codec-web-host.mjs` creates the worker,
-  tells it its limits and connects one `MessagePort` per job; `src/codec-request.mjs` turns a
-  request over that port into a standard `Response`.
+  tells it its limits and connects a request port for each job. A second port connects the
+  host directly to the requester so a crash rejects outstanding requests even after the
+  request port has been transferred. Cancellation uses that same path to report an
+  `AbortError` even if the worker has to stop. The next job can start a fresh worker.
 - **Cancellation.** On a cross-origin isolated page (every host sends COOP/COEP) each job has
   an `Int32Array` over a `SharedArrayBuffer`: cancelling sets it, the codec sees it at its next
   checkpoint and answers `499 cancelled`, and the worker keeps its cache; requests

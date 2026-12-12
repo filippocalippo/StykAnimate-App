@@ -134,9 +134,8 @@ function geometryRecord({objects, orderedObjects, token, previousToken, changedS
       }
       return undefined;
     },
-    /** Builds the groups of `groups` that are not built yet with one compact joints request of the session for all of them,
-     * as a reader that is about to read them all would otherwise make one for each (the joints of thousands of selected figures). */
-    build(groups) { EngineGroup.jointsAll(groups); },
+    /** Batch the coordinates that handles read. Sliders and rotating 3D joints need the full shape. */
+    build(groups, needsShapes) { EngineGroup.prepare(groups, needsShapes); },
     /** Handle hit test in Rust (`styk_eval::picking::pick_handle`) against `shown_scene` without hydrating JS geometry. */
     pickHandle: source ? (point, opts) => source.pickHandle(point, opts, objects) : null,
     /** Segment-body hit test in Rust against the session's `raw_segments` without hydrating JS `EngineGroup.segments`. */
@@ -288,35 +287,33 @@ class EngineGroup {
     this.#rows = words[layout.rowsAt]; this.#next = layout.rowsAt + 1;
     unbuilt.set(this, words);
   }
-  /** Fetches only joint endpoints for light groups in one compact `geometryJoints` batch (~7× smaller than full `geometryGroups`). */
-  static jointsAll(groups) {
-    const bySource = new Map();
-    for (const group of groups) {
-      if (!(group instanceof EngineGroup) || !group.#words || !group.#layout.light || group.#jointsSlice || Object.hasOwn(group, 'joints')) continue;
-      let list = bySource.get(group.#source);
-      if (!list) bySource.set(group.#source, list = []);
-      list.push(group);
-    }
-    for (const [source, list] of bySource) {
-      const joints = source?.joints(list.map(group => group.slot));
-      if (!joints) { EngineGroup.wholeAll(list); continue; }
-      for (const group of list) group.#adoptJoints(joints.get(group.slot) ?? null);
-    }
-  }
-  /** Upgrades the light groups of `groups` not built yet with one full `geometryGroups` request for each read they came from. */
-  static wholeAll(groups) {
+  /** Group by source and by the smallest packet the reader needs. A full packet already has the joints. */
+  static prepare(groups, needsShapes = () => false) {
     const bySource = new Map();
     for (const group of groups) {
       if (!(group instanceof EngineGroup) || !group.#words || !group.#layout.light) continue;
-      let list = bySource.get(group.#source);
-      if (!list) bySource.set(group.#source, list = []);
-      list.push(group);
+      const whole = needsShapes(group);
+      if (!whole && (group.#jointsSlice || Object.hasOwn(group, 'joints'))) continue;
+      let batch = bySource.get(group.#source);
+      if (!batch) bySource.set(group.#source, batch = {whole: [], joints: []});
+      (whole ? batch.whole : batch.joints).push(group);
     }
-    for (const [source, list] of bySource) {
-      const wholes = source?.whole(list.map(group => group.slot)) ?? new Map();
-      for (const group of list) group.#adoptWhole(wholes.get(group.slot) ?? null);
+    for (const [source, {joints, whole}] of bySource) {
+      if (joints.length) {
+        const slices = source?.joints(joints.map(group => group.slot));
+        if (slices) {
+          for (const group of joints) group.#adoptJoints(slices.get(group.slot) ?? null);
+        } else {
+          for (const group of joints) whole.push(group);
+        }
+      }
+      if (whole.length) {
+        const slices = source?.whole(whole.map(group => group.slot));
+        for (const group of whole) group.#adoptWhole(slices?.get(group.slot) ?? null);
+      }
     }
   }
+  static wholeAll(groups) { EngineGroup.prepare(groups, () => true); }
   /** Attaches a compact `geometryJoints` slice to a light group without replacing its light segment-length rows. */
   #adoptJoints(found) {
     if (!this.#words || !this.#layout.light || Object.hasOwn(this, 'joints')) return;
@@ -698,6 +695,9 @@ export function createShown(owner) {
       if (!object || typeof object !== 'object') continue;
       for (const key in object) {
         if (object[key] !== PACKED) continue;
+        // An unknown field can itself contain a literal NUL. More markers than arrays
+        // makes their positions ambiguous. Discard this partial read and ask for plain JSON.
+        if (at >= words.length) return required(kind);
         // Copied number by number into a pre-sized array: `Array.from` of a view took ten times as long.
         const length = words[at++], numbers = new Array(length);
         for (let k = 0; k < length; k++) numbers[k] = words[at++];
