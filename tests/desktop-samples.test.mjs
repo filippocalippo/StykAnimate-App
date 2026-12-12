@@ -23,13 +23,19 @@ async function workspace(t) {
   await file('artifacts/run.piv'); await file('nested/.dotfile.piv'); await file('.piv');
   await file('data.json', '{}'); await file('empty.piv', '');
   await writeFile(path.join(outside, 'escape.piv'), 'outside');
-  await symlink(path.join(outside, 'escape.piv'), path.join(root, 'linked-out.piv'));
+  let hasFileSymlink = true;
+  try {
+    await symlink(path.join(outside, 'escape.piv'), path.join(root, 'linked-out.piv'));
+  } catch (error) {
+    if (process.platform === 'win32' && error?.code === 'EPERM') hasFileSymlink = false;
+    else throw error;
+  }
   await symlink(outside, path.join(root, 'linked-folder'), process.platform === 'win32' ? 'junction' : 'dir');
-  return root;
+  return Object.assign(new String(root), {hasFileSymlink});
 }
 
 test('the list holds the .piv and .stk files outside excluded and hidden folders, by kind then case-folded name', async t => {
-  const root = await workspace(t);
+  const ws = await workspace(t), root = String(ws);
   const {ok, samples: list} = await samples.listSamples(root);
   assert.equal(ok, true);
   // Equal case-folded names keep the walk's order: a folder's files before its subfolders'.
@@ -47,7 +53,7 @@ test('a packaged app lists nothing and opens nothing; from source the list is th
 });
 
 test('a sample is read as the file it names, and refused with the codec service\'s own answers', async t => {
-  const root = await workspace(t);
+  const ws = await workspace(t), root = String(ws);
   const read = await samples.readSample(root, 'Pivot Animator v5/Figures/sheep.stk');
   assert.equal(read.ok, true); assert.equal(read.name, 'sheep.stk'); assert.equal(Buffer.from(read.bytes).toString(), 'x');
   assert.equal((await samples.readSample(root, 'a/./../a.stk')).code, 'path_forbidden');
@@ -61,7 +67,7 @@ test('a sample is read as the file it names, and refused with the codec service\
     'C:/x.piv': [403, 'path_forbidden', 'The path must stay inside the project directory.'],
     '.hidden/secret.piv': [403, 'path_forbidden', 'The path must stay inside the project directory.'],
     'NODE_MODULES/pkg/x.piv': [403, 'path_forbidden', 'The path must stay inside the project directory.'],
-    'linked-out.piv': [403, 'path_forbidden', 'The path must stay inside the project directory.'],
+    ...(ws.hasFileSymlink ? {'linked-out.piv': [403, 'path_forbidden', 'The path must stay inside the project directory.']} : {}),
     'linked-folder/escape.piv': [403, 'path_forbidden', 'The path must stay inside the project directory.'],
     'nested/notes.txt': [415, 'unsupported_file', 'Choose a .styk project, .stykmov movieclip, .stkz figure, .piv, or .stk file.'],
     'data.json': [415, 'unsupported_sample', 'Use file import to open a native JSON project.'],
@@ -77,8 +83,8 @@ test('a sample is read as the file it names, and refused with the codec service\
 test('the list and the refusals are the Python codec service\'s (development oracle)', {timeout: 120000}, async t => {
   const python = resolvePython();
   if (!python) return t.skip('Python 3.11+ is not installed (only the development oracle needs it)');
-  const root = await workspace(t);
-  const paths = ['', '../escape.piv', '.hidden/secret.piv', 'NODE_MODULES/pkg/x.piv', 'linked-out.piv', 'nested/notes.txt', 'data.json',
+  const ws = await workspace(t), root = String(ws);
+  const paths = ['', '../escape.piv', '.hidden/secret.piv', 'NODE_MODULES/pkg/x.piv', ...(ws.hasFileSymlink ? ['linked-out.piv'] : []), 'nested/notes.txt', 'data.json',
     'missing.piv', 'a/./../a.stk', 'C:/x.piv', 'nested', 'Pivot Animator v5/Figures/sheep.stk', 'empty.piv'];
   const script = `
 import json, sys

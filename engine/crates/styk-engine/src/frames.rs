@@ -268,6 +268,15 @@ pub struct GenerationHeader {
 pub use cache::Admission as FrameAdmission;
 
 impl Engine {
+    /// Drops evictable playback frame caches immediately to reclaim WASM memory (e.g. before a save).
+    pub fn shed_caches(&self) {
+        let storage = {
+            let mut state = self.inner.state.lock();
+            state.frames.shed_storage()
+        };
+        cache::drain_storage(&storage);
+    }
+
     pub fn request(&self, playhead: u32, ticks: &[u32]) {
         self.request_keys(Sample::from(playhead), ticks.iter().copied().map(Sample::from).collect(), false);
     }

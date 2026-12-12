@@ -6,7 +6,7 @@ import {messageError} from './localized-error.mjs';
  * else falls back to an in-memory Blob that callers save through saveBlob.
  */
 const text = new TextEncoder();
-const DEFAULT_CHUNK = 256 * 1024;
+const DEFAULT_CHUNK = 4 * 1024 * 1024;
 
 const checkAbort = (signal) => {
   if (signal?.aborted) throw signal.reason || messageError(new DOMException('', "AbortError"), "errors.exportSink.theExportWasCancelled", {});

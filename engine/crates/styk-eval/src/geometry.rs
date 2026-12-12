@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 mod cache;
 pub mod interface;
-pub use interface::{pack_groups, pack_groups_with, packed_size, packed_size_with};
+pub use interface::{pack_groups, pack_groups_with, pack_joints, packed_joints_size, packed_size, packed_size_with};
 pub(crate) use cache::{Resolved, arc_allocation};
 pub use cache::{ClipSceneCache, RetainedScene, SceneBudget};
 
@@ -888,15 +888,19 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
     // The drawables: the segments' items once they are known to be all of them, else made room for below.
     let mut items: Vec<Item> = Vec::new();
     let mut points: Vec<[f64; 2]> = refill(std::mem::take(&mut spare.points), 0, [0.0; 2]);
-    // Segment item index per segment (for polygon edges).
-    let mut seg_item = if render_output { vec![u32::MAX; n] } else { Vec::new() };
+    // Segment item index per segment (for polygon edges and out-of-order plans).
     let plan = &fig.plan;
+    let need_seg_item = render_output && (!fig.polyfills.is_empty() || !plan.order_is_identity);
+    let mut seg_item = if need_seg_item { vec![u32::MAX; n] } else { Vec::new() };
     let black_override = version < 5 && !fig.segment_colors;
     let mut segment_items: Vec<Item> = if render_output { refill_with_room(std::mem::take(&mut spare.items), n) } else { Vec::new() };
     let (transition, transitions) = match (&obj.color_transition, render_output) {
         (Some(c), true) => (0, vec![**c]),
         _ => (NO_TRANSITION, Vec::new()),
     };
+    let abs_scale = scale.abs();
+    let has_sn = plan.has_sticknodes || obj.sticknodes_shapes.is_some();
+    let has_color_override = obj.color >> 24 != 0 || obj.color_transition.is_some();
     // Rigged figures evaluate in dependency order with their rig context.
     let rig_plan = plan.rig.clone();
     let mut rig_states: Vec<Option<crate::rig::State>> = if rig_plan.is_some() { vec![None; n] } else { Vec::new() };
@@ -927,8 +931,8 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
     };
     // Parts a pinned limb slid up into what they hang from (positions in the figure's order): drawn behind it below.
     let mut slid_in: Vec<usize> = Vec::new();
-    for &i in order {
-        if cancelled() { return Built::new(ObjectGeometry::default()); }
+    for (step, &i) in order.iter().enumerate() {
+        if (step & 1023) == 1023 && cancelled() { return Built::new(ObjectGeometry::default()); }
         let i = i as usize;
         let seg = &fig.segments[i];
         let parent = plan.parent[i];
@@ -1017,7 +1021,8 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         } else if let Some((h, true)) = rig_handle {
             end = [fround(h[0]), fround(h[1])];
         } else if bend.abs() < 1e-7 && start[0].is_finite() && start[1].is_finite() && angle.is_finite() && length.is_finite() {
-            end = [fround(start[0] + length * angle.cos()), fround(start[1] + length * angle.sin())];
+            let (sin, cos) = angle.sin_cos();
+            end = [fround(start[0] + length * cos), fround(start[1] + length * sin)];
         } else {
             arc_points(start, angle, length, bend, &mut points);
             let last = points.last().copied().unwrap_or(start);
@@ -1037,14 +1042,17 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         if measure == Measure::Shapes {
             angles[i] = angle;
         }
+        let thickness = seg.thickness * abs_scale * width;
         if !render_output {
-            raw_segments[i] = RawSegment { drawing_end: end, points: (p0, p1), thickness: seg.thickness * scale.abs() * width };
+            raw_segments[i] = RawSegment { drawing_end: end, points: (p0, p1), thickness };
             continue;
         }
         let rgb = if black_override {
             if (obj.color as i32) < 0 { [0, 0, 0] } else { [(obj.color & 255) as u8, (obj.color >> 8 & 255) as u8, (obj.color >> 16 & 255) as u8] }
-        } else {
+        } else if has_color_override {
             object_rgb(seg.rgb, obj.color, obj.color_transition.as_deref())
+        } else {
+            seg.rgb
         };
         let kind = match seg.prim {
             Prim::Line => ItemKind::Line,
@@ -1055,7 +1063,9 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             Prim::Image => ItemKind::Image,
             Prim::Text => ItemKind::Text,
         };
-        seg_item[i] = segment_items.len() as u32;
+        if need_seg_item {
+            seg_item[i] = segment_items.len() as u32;
+        }
         segment_items.push(Item {
             slot: slot as u32,
             kind,
@@ -1066,7 +1076,7 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             angle,
             bend,
             length,
-            thickness: seg.thickness * scale.abs() * width,
+            thickness,
             rgb,
             alpha: seg.alpha,
             opacity,
@@ -1090,7 +1100,8 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             item.faces = (OWN_GEOMETRY, 0);
         }
         // A curved Stick Nodes segment draws along its sagitta curve.
-        if let Some(shape) = crate::sticknodes::shape_for(seg, obj)
+        if has_sn
+            && let Some(shape) = crate::sticknodes::shape_for(seg, obj)
             && shape.sagitta != 0.0
             && bend.abs() < 1e-7
         {
@@ -1100,9 +1111,10 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             item.points = (q0, points.len() as u32);
             item.bend = 1e-6;
             item.flags |= ITEM_POLYLINE;
+            raw_segments[i] = RawSegment { drawing_end: item.end, points: item.points, thickness: item.thickness };
+        } else {
+            raw_segments[i] = RawSegment { drawing_end: end, points: (p0, p1), thickness };
         }
-        let item = segment_items.last().unwrap();
-        raw_segments[i] = RawSegment { drawing_end: item.end, points: item.points, thickness: item.thickness };
     }
     // A limb slid up into the body by inverse kinematics disappears into it (`crate::ik::boxes::behind_what_they_slid_into`).
     if let Some(figure) = box_figure.filter(|_| !slid_in.is_empty()) {
@@ -1355,13 +1367,18 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         }
     }
     // Where each segment's item was made: every segment once, in the figure's order, is the common case (a figure without joins out of order).
-    let made = seg_item.iter().filter(|&&at| at != u32::MAX).count();
-    let in_order = made == segment_items.len() && seg_item.iter().enumerate().all(|(i, &at)| at == i as u32);
+    let (made, in_order) = if need_seg_item {
+        let made = seg_item.iter().filter(|&&at| at != u32::MAX).count();
+        let in_order = made == segment_items.len() && seg_item.iter().enumerate().all(|(i, &at)| at == i as u32);
+        (made, in_order)
+    } else {
+        (segment_items.len(), true)
+    };
     // An object of segments alone, every one made once and drawn as it was made, built in the order of its plan (not a rig's): its
     // drawables are its segments' items in the figure's order, and its measured primitives the same items in the order they were made
     // (before ordering by depth: they are the drawables, made in another order, while that moves none: `Scene::measured_items`).
     let plain = made == n && segment_items.len() == n && rig_plan.is_none() && items.is_empty() && measured.is_empty()
-        && fig.segments.iter().all(|seg| seg.visible && crate::sticknodes::shape_for(seg, obj).is_none());
+        && plan.all_visible && !has_sn;
     let by_depth = |a: &Item, b: &Item| a.z.total_cmp(&b.z);
     let mut measured_is_items = false;
     if plain {
@@ -1375,10 +1392,15 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             }
         }
         items = segment_items;
+        // A box's posed depth, unlike a stick's static segment order, can change with the view.
+        let already_sorted = (box_figure.is_none() && plan.z_sorted) || in_painter_order(&items, by_depth);
         match measure {
-            Measure::Shapes if in_painter_order(&items, by_depth) => measured_is_items = true,
+            Measure::Shapes if already_sorted => measured_is_items = true,
             Measure::Shapes | Measure::Bounds => measured.extend(order.iter().map(|&i| items[i as usize])),
             Measure::Off | Measure::Follow => {}
+        }
+        if !already_sorted {
+            sort_items(&mut items, by_depth);
         }
     } else {
         if measure == Measure::Bounds {
@@ -1403,16 +1425,17 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             if !seg.visible {
                 continue;
             }
-            match crate::sticknodes::shape_for(seg, obj) {
-                Some(shape) => {
-                    let own: Vec<[f64; 2]> = points[it.points.0 as usize..it.points.1 as usize].to_vec();
-                    crate::sticknodes::expand(&it, shape, &own, &mut points, &mut items);
-                }
-                None => items.push(it),
+            if has_sn
+                && let Some(shape) = crate::sticknodes::shape_for(seg, obj)
+            {
+                let own: Vec<[f64; 2]> = points[it.points.0 as usize..it.points.1 as usize].to_vec();
+                crate::sticknodes::expand(&it, shape, &own, &mut points, &mut items);
+            } else {
+                items.push(it);
             }
         }
+        sort_items(&mut items, by_depth);
     }
-    sort_items(&mut items, by_depth);
     let _ = doc;
     let spatial = has_spatial.then(|| Arc::new(ObjectSpatial { frames, depths, figure_angle, mirror: obj.image_text_flags, camera, authored, start_raws }));
     let rig = rig_plan.is_some().then(|| {
@@ -1495,6 +1518,9 @@ fn build_clip_mesh(frame: &Frame, slot: usize, figure_slot: u32, fig: &Figure, c
         None => NO_TRANSITION,
     };
     // `Math.floor(local)` clamped to the forms the clip has.
+    if meshes.is_empty() {
+        return Some(built);
+    }
     let form = (local.floor().max(0.0) as usize).min(meshes.len() - 1);
     let mesh = &meshes[form];
     let pose = crate::spatial::ClipPose {
@@ -1598,8 +1624,14 @@ fn rotated_drawing(clip: &Movieclip, obj: &Object, parent: &JoinedParent<'_>) ->
     let sign = if parent.object.image_text_flags { -1.0 } else { 1.0 };
     let (mut turn, mut pitch) = (0.0, 0.0);
     let mut current = Some(index);
+    let mut steps = 0usize;
+    let max_steps = parent.figure.segments.len();
     while let Some(k) = current {
-        let Some(crate::rig::Spatial::Bone { parent: up, turn: turn_id, pitch: pitch_id, .. }) = parent.figure.segments[k].rig.as_ref().and_then(|r| r.spatial.as_ref()) else { break };
+        if steps >= max_steps {
+            break;
+        }
+        steps += 1;
+        let Some(crate::rig::Spatial::Bone { parent: up, turn: turn_id, pitch: pitch_id, .. }) = parent.figure.segments.get(k).and_then(|s| s.rig.as_ref()).and_then(|r| r.spatial.as_ref()) else { break };
         if spatial.frames.get(k).copied().flatten().is_none() {
             break;
         }
@@ -1688,15 +1720,19 @@ fn build_clip(frame: &Frame, slot: usize, fig: &Figure, clip: &Movieclip, root: 
     // The clip's items keep their indices into its own transitions.
     built.transitions = source.transitions.clone();
     // Chain 0..n of the source shift by one owner and gain this clip as outermost.
-    let hidden = clip.document.layers.as_ref().map(|l| l.hidden.clone()).unwrap_or_default();
+    let hidden_slots: Option<Vec<bool>> = clip.document.layers.as_ref().filter(|l| !l.hidden.is_empty()).map(|layers| {
+        source.objects.iter().map(|child| {
+            let layer = layers.layer_of(child.uid);
+            layers.hidden.iter().any(|h| h == layer)
+        }).collect()
+    });
+    built.items.reserve(source.items.len());
+    built.points.reserve(source.points.len());
+    built.depths.reserve(source.depths.len());
     let mut chain_ids: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
     for it in &source.items {
         if cancelled() { return None; }
-        let child = &source.objects[it.slot as usize];
-        if !hidden.is_empty()
-            && let Some(layers) = &clip.document.layers
-            && hidden.iter().any(|h| h == layers.layer_of(child.uid))
-        {
+        if hidden_slots.as_ref().is_some_and(|h| h.get(it.slot as usize).copied().unwrap_or(false)) {
             continue;
         }
         let chain = *chain_ids.entry((it.slot, it.chain)).or_insert_with(|| {
@@ -1802,7 +1838,7 @@ fn object_export_vfx(frame: &Frame, figures: &[Arc<Figure>], fig_of: &[u32], slo
         // Editor-composed frames already carry sampled clips in their typed
         // pose scopes; no timeline sampling is needed here.
         let object = &frame.objects[slot];
-        let container = figures[fig_of[slot] as usize].movieclip.is_some();
+        let container = fig_of.get(slot).and_then(|&fi| figures.get(fi as usize)).is_some_and(|f| f.movieclip.is_some());
         object.vfx.as_ref().is_some_and(|pose| {
             if container { crate::vfx::active(pose.figure()).next().is_some() }
             else { pose.entries.iter().any(|(_, stack)| crate::vfx::active(stack).next().is_some()) }
@@ -2105,13 +2141,13 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             || figure.polyfills.iter().any(|polygon| polygon.surface.is_some())
             || figure.segments.iter().any(|segment| crate::sticknodes::shape_for(segment, object).is_some())
     });
-    let (level, order) = {
+    let (level, order) = if frame.objects.iter().any(|o| o.join.is_some()) {
         let mut level = vec![u32::MAX; count];
         let mut order: Vec<Vec<usize>> = Vec::new();
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut current: Vec<usize> = Vec::new();
         for (i, o) in frame.objects.iter().enumerate() {
-        if cancelled() { return None; }
+            if cancelled() { return None; }
             match o.join {
                 Some(j) if (j.slot as usize) < count => children[j.slot as usize].push(i),
                 _ => current.push(i),
@@ -2132,6 +2168,8 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             }
         }
         (level, order)
+    } else {
+        (vec![0u32; count], if count == 0 { Vec::new() } else { vec![(0..count).collect()] })
     };
     // IK across joined figures solves once per assembly, before its objects build (`solveJoinedIK`).
     let joined_ik = crate::ik::joined::solve(frame, &|slot| fig_of.get(slot).filter(|&&s| s != u32::MAX).map(|&s| &scene.figures[s as usize]));
@@ -2166,7 +2204,7 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
     // Builds object `i` over the objects of the levels before its own (`built`), in the buffers of `spare` where it has one.
     let make_with = |i: usize, built: &[Option<Arc<Built>>], figures: &[Arc<Figure>], spare: Option<Built>| -> Option<(usize, Arc<Built>, Option<Kept>)> {
         if cancelled() { return None; }
-        let fig = &figures[*fig_of.get(i)? as usize];
+        let fig = figures.get(*fig_of.get(i)? as usize)?;
         let root = resolve_root(i, built).unwrap_or(frame.objects[i].root);
         if let Some(clip) = &fig.movieclip {
             // An attached mesh, or drawings a bone turns, read the bone the instance is
@@ -2263,7 +2301,7 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
             if cancelled() { return None; }
             let slot = slot as usize;
             // As the levels would: an object is built once, if a level holds it (not one in a cycle of joins).
-            if level[slot] != 0 || std::mem::replace(&mut placed[slot], true) {
+            if level.get(slot).copied() != Some(0) || std::mem::replace(&mut placed[slot], true) {
                 continue;
             }
             let mut spare = scratch.take();
@@ -2308,7 +2346,7 @@ fn build_core_spared(doc: &Document, frame: &Frame, needed: Option<&[bool]>, mea
         scene.points.reserve(total_points);
         for &slot in &frame.draw_order {
             if cancelled() { return None; }
-            let Some(b) = built[slot as usize].take() else { continue };
+            let Some(b) = built.get_mut(slot as usize).and_then(Option::take) else { continue };
             let export_vfx = object_export_vfx(frame, &scene.figures, &fig_of, slot as usize);
             // A build the memory also holds is read in place, and only the parts the scene owns are copied; one that nothing else holds gives
             // the scene its geometry.
@@ -2341,22 +2379,27 @@ fn splice_object(scene: &mut Scene, figure_slot: &mut std::collections::HashMap<
     let starts = (scene.items.len() as u32, scene.measured.len() as u32, scene.points.len() as u32);
     let base = scene.points.len() as u32;
     scene.points.extend_from_slice(&b.points);
-    for raw in &mut geometry.raw_segments {
-        raw.points = (raw.points.0 + base, raw.points.1 + base);
+    if base != 0 {
+        for raw in &mut geometry.raw_segments {
+            raw.points = (raw.points.0 + base, raw.points.1 + base);
+        }
     }
     // Movieclip content brings its own figures, owners and chains.
-    let figure_map: Vec<u32> = b
-        .figures
-        .iter()
-        .map(|f| {
-            let key = Arc::as_ptr(f) as usize;
-            let len = scene.figures.len() as u32;
-            *figure_slot.entry(key).or_insert_with(|| {
-                scene.figures.push(f.clone());
-                len
+    let figure_map: Vec<u32> = if b.figures.is_empty() {
+        Vec::new()
+    } else {
+        b.figures
+            .iter()
+            .map(|f| {
+                let key = Arc::as_ptr(f) as usize;
+                let len = scene.figures.len() as u32;
+                *figure_slot.entry(key).or_insert_with(|| {
+                    scene.figures.push(f.clone());
+                    len
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
     let owner_base = scene.owners.len() as u32;
     scene.owners.extend_from_slice(&b.owners);
     scene.owner_scales.extend_from_slice(&b.owner_scales);
@@ -2379,41 +2422,52 @@ fn splice_object(scene: &mut Scene, figure_slot: &mut std::collections::HashMap<
     let first = scene.measured.len();
     if !shared {
         scene.measured.extend_from_slice(b.measured());
-    }
-    for it in &mut scene.measured[first..] {
-        it.points = (it.points.0 + base, it.points.1 + base);
-        it.depth = (it.depth.0 + depth_base, it.depth.1 + depth_base);
-        if it.mesh != NO_MESH {
-            it.mesh += mesh_base;
-        }
-        if it.flags & ITEM_BOX != 0 && it.faces.0 != OWN_GEOMETRY {
-            it.faces.0 += orient_base;
+        if base != 0 || depth_base != 0 || mesh_base != 0 || orient_base != 0 {
+            for it in &mut scene.measured[first..] {
+                it.points = (it.points.0 + base, it.points.1 + base);
+                it.depth = (it.depth.0 + depth_base, it.depth.1 + depth_base);
+                if it.mesh != NO_MESH {
+                    it.mesh += mesh_base;
+                }
+                if it.flags & ITEM_BOX != 0 && it.faces.0 != OWN_GEOMETRY {
+                    it.faces.0 += orient_base;
+                }
+            }
         }
     }
     let first = scene.items.len();
     scene.items.extend_from_slice(&b.items);
-    for it in &mut scene.items[first..] {
-        it.export_vfx |= export_vfx;
-        it.points = (it.points.0 + base, it.points.1 + base);
-        it.depth = (it.depth.0 + depth_base, it.depth.1 + depth_base);
-        if it.mesh != NO_MESH {
-            it.mesh += mesh_base;
-        }
-        if it.flags & ITEM_BOX != 0 && it.faces.0 != OWN_GEOMETRY {
-            it.faces.0 += orient_base;
-        }
-        if !figure_map.is_empty() {
-            it.figure = figure_map[it.figure as usize];
-        }
-        if it.chain != NO_CHAIN {
-            it.chain += chain_base;
-        }
-        if it.transition != NO_TRANSITION {
-            it.transition += transition_base;
+    if export_vfx || base != 0 || depth_base != 0 || orient_base != 0 || mesh_base != 0 || !figure_map.is_empty() || chain_base != 0 || transition_base != 0 {
+        for it in &mut scene.items[first..] {
+            it.export_vfx |= export_vfx;
+            it.points = (it.points.0 + base, it.points.1 + base);
+            it.depth = (it.depth.0 + depth_base, it.depth.1 + depth_base);
+            if it.mesh != NO_MESH {
+                it.mesh += mesh_base;
+            }
+            if it.flags & ITEM_BOX != 0 && it.faces.0 != OWN_GEOMETRY {
+                it.faces.0 += orient_base;
+            }
+            if !figure_map.is_empty() {
+                it.figure = figure_map[it.figure as usize];
+            }
+            if it.chain != NO_CHAIN {
+                it.chain += chain_base;
+            }
+            if it.transition != NO_TRANSITION {
+                it.transition += transition_base;
+            }
         }
     }
     scene.objects[slot] = geometry;
-    let flags = SlotSpan::flags_of(&scene.figures, &scene.items[starts.0 as usize..]) | if shared { SPAN_MEASURED_ITEMS } else { 0 };
+    let fast_plain_flags = b.figures.is_empty() && b.meshes.is_empty() && b.depths.is_empty()
+        && scene.items.get(starts.0 as usize).and_then(|it| scene.figures.get(it.figure as usize)).is_some_and(|fig| fig.plan.direct_segments && fig.polyfills.is_empty() && fig.mesh.is_none());
+    let base_flags = if fast_plain_flags {
+        if export_vfx && !b.items.is_empty() { SPAN_EXPORT_VFX } else { 0 }
+    } else {
+        SlotSpan::flags_of(&scene.figures, &scene.items[starts.0 as usize..])
+    };
+    let flags = base_flags | if shared { SPAN_MEASURED_ITEMS } else { 0 };
     if let Some(span) = scene.spans.get_mut(slot) {
         *span = SlotSpan { items: (starts.0, scene.items.len() as u32), measured: (starts.1, scene.measured.len() as u32), points: (starts.2, scene.points.len() as u32), flags };
     }

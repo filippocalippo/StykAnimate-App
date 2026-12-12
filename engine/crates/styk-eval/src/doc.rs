@@ -268,6 +268,42 @@ pub struct FigurePlan {
     /// A joint carries depth (a spatial bone or skin point, or a weighted joint
     /// with a depth): geometry keeps what surfaces and meshes read from it.
     pub spatial: bool,
+    /// Precomputed fast-path flags over the figure's segments (refreshed when a style overlay modifies segments).
+    pub has_sticknodes: bool,
+    pub all_visible: bool,
+    pub z_sorted: bool,
+    pub order_is_identity: bool,
+    /// True when every segment is reachable (`order.len() == segments.len()`) and `0..n` is already a
+    /// valid topological order (`parent[i] == u32::MAX || parent[i] < i`), as in standard multi-limb figures.
+    pub index_is_topological: bool,
+    /// True when every segment is a plain, straight, solid-color, visible 2D line/circle in painter (`z`) order
+    /// with all segments reachable, no rig, spatial data, paints, secondary gradients, or Stick Nodes shapes.
+    pub direct_segments: bool,
+}
+
+impl FigurePlan {
+    /// Recomputes the segment-derived fast-path flags after segment metadata (visibility, z, paint, secondary) changes.
+    pub fn refresh_segment_flags(&mut self, segments: &[Segment]) {
+        let n = segments.len();
+        self.has_sticknodes = segments.iter().any(|s| s.sticknodes_shape.is_some());
+        self.all_visible = segments.iter().all(|s| s.visible);
+        self.z_sorted = segments.windows(2).all(|w| w[0].z.total_cmp(&w[1].z) != std::cmp::Ordering::Greater);
+        self.order_is_identity = self.order.len() == n
+            && self.order.iter().enumerate().all(|(i, &o)| o as usize == i);
+        self.index_is_topological = self.order.len() == n
+            && self.parent.iter().enumerate().all(|(i, &p)| p == u32::MAX || (p as usize) < i);
+        self.direct_segments = self.rig.is_none()
+            && !self.spatial
+            && self.order.len() == n
+            && self.z_sorted
+            && !self.has_sticknodes
+            && segments.iter().all(|s| {
+                s.paint.is_none()
+                    && s.secondary.is_none()
+                    && s.bend.abs() < 1e-7
+                    && matches!(s.prim, Prim::Line | Prim::SquareLine | Prim::Circle | Prim::CircleFill | Prim::CircleClear)
+            });
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -322,6 +358,16 @@ impl Figure {
     }
     pub fn text(&self, index: u32) -> Option<&TextAsset> {
         self.texts.iter().find(|a| a.index == index)
+    }
+    /// Whether this figure can be encoded straight into a draw list without building a full `Scene`.
+    pub fn is_direct_drawable(&self) -> bool {
+        self.plan.direct_segments
+            && self.polyfills.is_empty()
+            && self.outline.is_none()
+            && self.movieclip.is_none()
+            && self.mesh.is_none()
+            && self.box_figure.is_none()
+            && self.block_world.is_none()
     }
 }
 
@@ -633,6 +679,9 @@ pub struct Layers {
     pub parallax: Vec<(String, LayerParallax)>,
     /// The block layers (`byId[id].blocks`) and their settings, in `order` ([`crate::blocks`]).
     pub blocks: Vec<(String, crate::blocks::BlockLayer)>,
+    /// Precomputed layer-order index per figure UID (matches `order.iter().position(...)`).
+    pub uid_order: HashMap<u32, usize>,
+    pub default_order: usize,
 }
 
 /// `byId[id].parallax` of a layer whose parallax is on (src/layer-parallax.mjs).
@@ -653,6 +702,10 @@ impl Layers {
     /// The settings of the block layer `id`, or `None` when it is not one.
     pub fn block_layer(&self, id: &str) -> Option<&crate::blocks::BlockLayer> {
         self.blocks.iter().find(|(layer, _)| layer == id).map(|(_, settings)| settings)
+    }
+
+    pub fn order_index(&self, uid: u32) -> usize {
+        self.uid_order.get(&uid).copied().unwrap_or(self.default_order)
     }
 }
 
@@ -800,5 +853,22 @@ pub fn plan_figure(segments: &[Segment], polyfills: &[Polyfill]) -> FigurePlan {
         .collect();
     let rig = crate::rig::plan(segments, &index_of).map(Arc::new);
     let spatial = segments.iter().any(|s| s.rig.as_ref().is_some_and(|r| r.spatial.is_some() || r.weighted.as_ref().is_some_and(|w| w.depth.is_some())));
-    FigurePlan { parent, order, index_of, child_start, children, polygons, rig, spatial }
+    let mut plan = FigurePlan {
+        parent,
+        order,
+        index_of,
+        child_start,
+        children,
+        polygons,
+        rig,
+        spatial,
+        has_sticknodes: false,
+        all_visible: false,
+        z_sorted: false,
+        order_is_identity: false,
+        index_is_topological: false,
+        direct_segments: false,
+    };
+    plan.refresh_segment_flags(segments);
+    plan
 }

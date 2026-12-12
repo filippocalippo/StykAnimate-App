@@ -611,11 +611,10 @@ else, and so must it in a child process the test starts.
 
 The frame on show, its geometry and the timeline come from the engine's session
 (`EditSession.query`, [evaluation.md](evaluation.md#the-interfaces-frame)), and the stage draws
-the session's frame itself (`Stage::edit_session`). Handle positions, picking, snapping and
-motion paths still read those groups in JavaScript (`canvas-interactions.mjs`, the pickers);
-the engine's own queries for them (`styk_eval::picking`) are not wired in yet. When they are, the
-JavaScript evaluation, geometry, IK, rig, movieclip and effect-model modules have no callers and
-are deleted.
+the session's frame itself (`Stage::edit_session`). Segment and marquee picks use the
+session's geometry. Handle picks reuse the descriptors shown on the canvas, including
+its density and visibility rules. Without descriptors, compatible queries can ask
+`styk_eval::picking` directly.
 
 ## Phase 3: the engine owns the document
 

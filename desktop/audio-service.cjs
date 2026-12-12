@@ -1,9 +1,11 @@
+'use strict';
 const { messageError } = require('./localization.cjs');
 /** Local, bounded audio decoding. Renderer receives tokens, never filesystem paths. */
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {spawn} = require('node:child_process');
+const { fromBinary, toArrayBuffer } = require('./fs-utils.cjs');
 const MAX_CHUNK = 256 * 1024, MAX_INPUT = 32 * 1024 * 1024, MAX_OUTPUT = 48000 * 2 * 2 * 3600 + 4096;
 class AudioService {
   constructor({encoderPath, tempRoot, timeoutMs = 120000}) {
@@ -37,7 +39,7 @@ class AudioService {
   }
   write(token, value) {
     return this.use(token, 'writing', async job => {
-      const bytes = value instanceof ArrayBuffer ? Buffer.from(value) : ArrayBuffer.isView(value) ? Buffer.from(value.buffer, value.byteOffset, value.byteLength) : null;
+      const bytes = fromBinary(value);
       if (!bytes?.length || bytes.length > MAX_CHUNK || job.written + bytes.length > job.size) throw messageError(new Error(''), 'desktop.audioService.errors.invalidAudioInputChunk', {});
       let offset = 0; while (offset < bytes.length) { const {bytesWritten} = await job.handle.write(bytes, offset, bytes.length - offset); if (!bytesWritten) throw messageError(new Error(''), 'desktop.audioService.errors.audioFileWriteStopped', {}); offset += bytesWritten; }
       job.written += bytes.length; return {written: job.written};
@@ -55,7 +57,7 @@ class AudioService {
       job.closed = new Promise(resolve => child.once('close', resolve));
       try {
         await new Promise((resolve, reject) => {
-          timer = setTimeout(() => { child.kill(); reject(messageError(new Error(''), 'desktop.audioService.errors.audioDecodingTimedOut', {})); }, this.timeoutMs);
+          timer = setTimeout(() => { child.kill('SIGKILL'); reject(messageError(new Error(''), 'desktop.audioService.errors.audioDecodingTimedOut', {})); }, this.timeoutMs);
           child.once('error', () => reject(messageError(new Error(''), 'desktop.audioService.errors.theLocalAudioDecoderIsUnavailableRebuildTheBundledVideoEncoder', {})));
           child.once('close', code => code === 0 ? resolve() : reject(messageError(new Error(''), 'desktop.audioService.errors.thisRecordingCouldNotBeDecodedStderr', {stderr: stderr})));
         });
@@ -73,19 +75,24 @@ class AudioService {
       while (offset < bytes.length) { const {bytesRead} = await job.handle.read(bytes, offset, bytes.length - offset, job.position + offset); if (!bytesRead) throw messageError(new Error(''), 'desktop.audioService.errors.decodedAudioIsIncomplete', {}); offset += bytesRead; }
       job.position += bytes.length; const done = job.position === job.outputSize;
       if (done) await this.release(job);
-      return {bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), done};
+      return {bytes: toArrayBuffer(bytes), done};
     });
   }
   async release(job) {
-    this.jobs.delete(job.token); clearTimeout(job.timer); await job.handle?.close().catch(() => {}); job.handle = null;
-    // Every path is a fixed child of a directory created by this service.
-    await fs.unlink(job.input).catch(() => {}); await fs.unlink(job.output).catch(() => {}); await fs.rmdir(job.directory).catch(() => {});
+    clearTimeout(job.timer);
+    try {
+      await job.handle?.close().catch(() => {}); job.handle = null;
+      // Every path is a fixed child of a directory created by this service.
+      await fs.rm(job.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }).catch(() => {});
+    } finally {
+      this.jobs.delete(job.token);
+    }
   }
   async cancel(token) {
     const job = this.jobs.get(token); if (!job) return {cancelled: false};
     if (job.cancellation) return job.cancellation;
     job.cancelled = true;
-    job.cancellation = (async () => { job.child?.kill(); if (job.closed) await job.closed; if (job.busy) await job.idle; await this.release(job); return {cancelled: true}; })();
+    job.cancellation = (async () => { job.child?.kill('SIGKILL'); if (job.closed) await job.closed; if (job.busy) await job.idle; await this.release(job); return {cancelled: true}; })();
     return job.cancellation;
   }
   async dispose() { await Promise.all([...this.jobs.keys()].map(token => this.cancel(token))); }

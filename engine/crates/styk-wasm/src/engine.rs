@@ -141,7 +141,7 @@ impl EngineHandle {
         let frame = self.engine.frame_now(tick)?;
         // `blocks`: the chunk records of block layers, `chunks` the chunks they name (each once).
         let blocks = frame.list.prims.iter().filter(|p| p.kind & 255 == styk_draw::K_BLOCKS).count();
-        Some(format!("{{\"prims\":{},\"groups\":{},\"passes\":{},\"blocks\":{},\"chunks\":{},\"ms\":{:.3}}}", frame.list.prims.len(), frame.list.groups.len() - 1, frame.list.passes.len(), blocks, frame.list.blocks.len(), frame.ms))
+        Some(format!("{{\"prims\":{},\"groups\":{},\"passes\":{},\"blocks\":{},\"chunks\":{},\"ms\":{:.3}}}", frame.list.prims.len(), frame.list.groups.len().saturating_sub(1), frame.list.passes.len(), blocks, frame.list.blocks.len(), frame.ms))
     }
 
     /// A per-object description of an evaluated tick, for comparing engine builds.
@@ -258,6 +258,9 @@ impl EngineHandle {
 /// `address` comes from [`EngineHandle::address`] and is consumed.
 #[wasm_bindgen]
 pub fn worker_run(address: usize) {
+    if address == 0 {
+        return;
+    }
     // SAFETY: `address` was produced by `EngineHandle::address` in this memory and is used once.
     let engine = unsafe { Box::from_raw(address as *mut Engine) };
     engine.work();

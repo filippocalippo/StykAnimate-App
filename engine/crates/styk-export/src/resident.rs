@@ -16,10 +16,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use styk_draw::{DrawList, F_DRAWING, K_IMAGE};
+use styk_draw::DrawList;
 use styk_engine::export::ExportFrames;
-use styk_engine::{images_on, pictures_of, Acquired, Generation, PlaceIndex, Residency};
-use styk_eval::assets::{Assets, PAGE};
+use styk_engine::{images_on, pictures_of, Acquired, CelIndex, Generation, PlaceIndex, Residency};
+use styk_eval::assets::Assets;
 
 use crate::gpu::GpuExport;
 
@@ -36,82 +36,11 @@ pub fn wanted(assets: &Assets) -> bool {
     styk_engine::on_demand(assets, styk_engine::ATLAS_PAGES)
 }
 
-/// An atlas place by its page and corner, as a draw-list record names it.
-fn place(layer: u32, x: u32, y: u32) -> u64 {
-    (layer as u64) << 32 | (y as u64) << 16 | x as u64
-}
-
-/// The drawing cels of the document: which cel each tile slot belongs to and which pages a cel's tiles are on.
-struct Cels {
-    /// The slot of each tile (`Assets::drawing`) by its place.
-    slots: HashMap<u64, u32>,
-    /// The cel each slot belongs to (`usize::MAX`: none).
-    owner: Vec<usize>,
-    /// The pages of each cel, ascending.
-    pages: HashMap<usize, Vec<u32>>,
-    /// The cels with tiles on each page.
-    on_page: HashMap<u32, Vec<usize>>,
-    /// The slots of each cel's tiles, every level.
-    slots_of: HashMap<usize, Vec<u32>>,
-}
-
-impl Cels {
-    fn new(assets: &Assets) -> Cels {
-        let mut cels = Cels { slots: HashMap::new(), owner: vec![usize::MAX; assets.drawing.len()], pages: HashMap::new(), on_page: HashMap::new(), slots_of: HashMap::new() };
-        for (index, entry) in assets.drawing.iter().enumerate().filter(|(_, entry)| entry.valid) {
-            cels.slots.insert(place(entry.layer, entry.x, entry.y), index as u32);
-        }
-        for (&cel, (_, tile_slots)) in &assets.cels {
-            let mut pages: Vec<u32> = Vec::new();
-            let mut slots: Vec<u32> = Vec::new();
-            // Every drawn tile has a slot of its own ([`Assets::cel_slots`]).
-            for &slot in tile_slots.iter().flatten() {
-                if let Some(owner) = cels.owner.get_mut(slot as usize) {
-                    *owner = cel;
-                }
-                slots.push(slot);
-                if let Some(entry) = assets.drawing.get(slot as usize).filter(|entry| entry.valid) {
-                    pages.push(entry.layer);
-                }
-            }
-            pages.sort_unstable();
-            pages.dedup();
-            for &page in &pages {
-                cels.on_page.entry(page).or_default().push(cel);
-            }
-            cels.pages.insert(cel, pages);
-            cels.slots_of.insert(cel, slots);
-        }
-        cels
-    }
-
-    /// The cels whose tiles `list` draws, ascending.
-    fn of(&self, list: &DrawList) -> Vec<usize> {
-        let page = PAGE as f32;
-        let mut cels: Vec<usize> = Vec::new();
-        let mut last = usize::MAX;
-        for prim in &list.prims {
-            if prim.kind & 255 != K_IMAGE || prim.kind & F_DRAWING == 0 {
-                continue;
-            }
-            let at = place(prim.b[2] as u32, (prim.c[0] * page).round() as u32, (prim.c[1] * page).round() as u32);
-            let Some(&slot) = self.slots.get(&at) else { continue };
-            let cel = self.owner[slot as usize];
-            if cel != usize::MAX && cel != last && !cels.contains(&cel) {
-                cels.push(cel);
-            }
-            last = cel;
-        }
-        cels.sort_unstable();
-        cels
-    }
-}
-
 /// Which pages of the layout are in the sprite texture of an export, and which pictures and cels in them.
 pub struct Resident {
     residency: Residency,
     index: PlaceIndex,
-    cels: Cels,
+    cels: CelIndex,
     /// Pictures (indices into the document's images) whose pixels are in the texture and in the picture table.
     uploaded: HashSet<u32>,
     /// Pictures asked of the engine and not in yet.
@@ -146,7 +75,7 @@ impl Resident {
         Resident {
             residency: Residency::new(assets.pages, layers),
             index: PlaceIndex::new(assets),
-            cels: Cels::new(assets),
+            cels: CelIndex::new(assets),
             uploaded: HashSet::new(),
             asked: HashSet::new(),
             lost: HashSet::new(),
@@ -179,7 +108,7 @@ impl Resident {
                     self.uploaded.remove(&(picture as u32));
                     self.asked.remove(&(picture as u32));
                 }
-                for cel in self.cels.on_page.get(&old).into_iter().flatten() {
+                for cel in self.cels.on_page(old) {
                     self.cels_in.remove(cel);
                     self.cels_asked.remove(cel);
                 }
@@ -237,7 +166,7 @@ impl Resident {
     /// Writes transparent texels over the places of the tiles of `cel`, whose pages hold what their layers held before. Returns
     /// whether it wrote any.
     fn clear_cel(&mut self, gpu: &mut GpuExport, assets: &Assets, cel: usize) -> bool {
-        let slots = self.cels.slots_of.get(&cel).map(Vec::as_slice).unwrap_or_default();
+        let slots = self.cels.slots_of(cel);
         let side = styk_eval::drawing::TILE + 2 * styk_eval::drawing::BORDER;
         let mut blank = styk_eval::assets::DecodedImage { index: 0, drawing: true, soft: false, width: side, height: side, rgba: vec![0; side as usize * side as usize * 4], placement: 0 };
         for &slot in slots {
@@ -280,7 +209,7 @@ impl Resident {
             if !complete {
                 break;
             }
-            let pages = self.cels.pages.get(&cel).cloned().unwrap_or_default();
+            let pages = self.cels.pages_of(cel).to_vec();
             for &page in &pages {
                 if !keep.contains(&page) {
                     keep.push(page);
@@ -319,7 +248,7 @@ impl Resident {
     /// The pages of the pictures and cels a frame draws.
     fn pages_of(&self, assets: &Assets, wanted: &[u32], cels: &[usize]) -> Vec<u32> {
         let mut pages: Vec<u32> = wanted.iter().filter_map(|&picture| assets.atlas.get(picture as usize).filter(|entry| entry.valid).map(|entry| entry.layer)).collect();
-        pages.extend(cels.iter().flat_map(|cel| self.cels.pages.get(cel).into_iter().flatten().copied()));
+        pages.extend(cels.iter().flat_map(|&cel| self.cels.pages_of(cel).iter().copied()));
         pages.sort_unstable();
         pages.dedup();
         pages

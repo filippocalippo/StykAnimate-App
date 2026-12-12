@@ -147,9 +147,13 @@ const STAGE_START_MS = 20000, STAGE_RESTARTS = 2;
  * @param {HTMLCanvasElement} canvas the scene canvas
  * @param {{replace(): HTMLCanvasElement, waitMs?: number, restarts?: number, warn?(message: string): void}} options
  */
+let startAttempt = null;
+
 export async function startStage(start, canvas, {replace, waitMs = STAGE_START_MS, restarts = STAGE_RESTARTS, warn = message => console.warn(message)}) {
   for (let attempt = 0; ; attempt++) {
+    startAttempt = {attempt, final: attempt >= restarts};
     const started = start(canvas);
+    startAttempt = null;
     if (attempt >= restarts) return started;
     let timer;
     const stalled = new Promise(resolve => { timer = setTimeout(resolve, waitMs, startStage); });
@@ -196,12 +200,23 @@ async function adapterName(stage, waitMs = ADAPTER_NAME_MS) {
  * @param {() => Promise<object>} [load] how the engine is loaded (a test stands in its own)
  */
 export async function createStage(canvas, options = {}, load = loadEngine) {
+  const attempt = startAttempt;
   let side;
   try { side = await engineSide(load); }
   catch (error) { throw messageError(error, 'errors.engineStage.theDrawingEngineCouldNotStart', {reason: error?.message ?? error}); }
   let stage;
-  try { stage = await side.engine.createStage(canvas); }
-  catch (error) { throw messageError(error, 'errors.engineStage.theDrawingEngineCouldNotStart', {reason: error?.message ?? error}); }
+  try { stage = await side.engine.createStage(canvas, {preferWebGL: Boolean(attempt && attempt.attempt > 0)}); }
+  catch (error) {
+    // When neither WebGPU nor WebGL2 can create a surface on the final attempt (or reconnect), fall back to the
+    // multi-threaded CPU processor stage (`styk-raster` onto a 2D canvas) instead of locking the editor out.
+    const allowCpu = (!attempt || attempt.final) && side.engine.threaded && typeof side.engine.createCpuStage === 'function' && canvas.isConnected !== false;
+    if (allowCpu) {
+      console.warn(`Graphics device unavailable (${error?.message ?? error}); falling back to CPU stage.`);
+      stage = side.engine.createCpuStage(canvas);
+    } else {
+      throw messageError(error, 'errors.engineStage.theDrawingEngineCouldNotStart', {reason: error?.message ?? error});
+    }
+  }
   // A start that was given up on (startStage) finishes late: the page has another canvas and stage by now, which stay the engine's.
   if (canvas.isConnected === false) {
     stage.free?.();
@@ -210,7 +225,8 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
   // The engine keeps the document; a stage on a new device starts from empty poses.
   Object.assign(side, perStage(), {stage, live: new LiveCels(stage), failed: null, failure: null});
   /** The stage's pixels per CSS pixel (the last `resize`), and a frame the stage has drawn. */
-  let deviceRatio = 1, engineShown = false, destroyed = false, lost = '', retrying = false, redrawQueued = false, preparedError = null, pickTimer = 0;
+  let deviceRatio = 1, engineShown = false, destroyed = false, lost = '', retrying = false, cameraWaiting = false, redrawQueued = false, preparedError = null, pickTimer = 0;
+  const EMPTY_U32 = new Uint32Array(0), EMPTY_F64 = new Float64Array(0);
   /** A pick of the frame drawn is prepared once no other frame follows it for a moment. */
   const preparePickSoon = () => {
     if (typeof stage.prepare_pick !== 'function') return;
@@ -228,7 +244,8 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
   /** The engine's counters, read from the stage once per frame drawn. */
   let statsAt = -1, gpuStats = null;
   const naming = performance.now();
-  const backend = {name: stage.backend().startsWith('BrowserWebGpu') ? 'WebGPU' : 'WebGL2', adapter: await adapterName(stage, options.adapterNameMs)};
+  const isCpuOnly = stage.backend().startsWith('CPU');
+  const backend = {name: stage.backend().startsWith('BrowserWebGpu') ? 'WebGPU' : isCpuOnly ? 'CPU' : 'WebGL2', adapter: await adapterName(stage, options.adapterNameMs)};
   traceComplete('stage: adapter name', naming, performance.now() - naming, null, 'engine start');
   /** What the device chose for the shading of runs of primitives, and the live parameter's value last applied over it. */
   const shadingChosen = stage.shading_runs?.() === true;
@@ -244,7 +261,7 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
       processorWanted = processorAsked;
       // As the device chose: on where it is a software rasterizer, with threads to draw on (without them the engine's
       // work would run on this thread), and unless the workers could not draw a frame of this stage.
-      processor.set((processorAsked < 0 ? shadingChosen : processorAsked > 0) && side.engine.threaded && !processorFailed);
+      processor.set(isCpuOnly || ((processorAsked < 0 ? shadingChosen : processorAsked > 0) && side.engine.threaded && !processorFailed));
     }
   };
   /** Frames drawn on the engine's workers instead of the device (engine-stage-processor.mjs), and the live parameter's value last applied. */
@@ -252,6 +269,7 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
   const processor = createProcessorStage({stage, engine: side.engine, scene: canvas,
     onPicture: (prepared, at, frame) => options.onPicture?.(prepared, at, frame),
     onFailed: () => {
+      if (isCpuOnly) return;
       processorFailed = true; processorWanted = null;
       console.warn('The stage could not draw a frame on the engine\'s threads (a picture did not fit in memory, or a thread stopped); it draws with the graphics device.');
       invalidate();
@@ -335,12 +353,17 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
    * A revision it has not published yet is waited for (`engine_busy`: drawn when the engine has made progress); one it
    * does not publish at all is a refusal.
    */
-  const notYet = message => {
+  const notYet = (message, {busy = false, revision} = {}) => {
     const error = new Error(message);
-    if (++side.waiting > 120) { side.waiting = 0; throw error; }
+    if (revision !== undefined && side.waitingRevision !== revision) { side.waitingRevision = revision; side.waiting = 0; }
+    if (!busy && ++side.waiting > 120) { side.waiting = 0; throw error; }
     throw Object.assign(error, {code: 'engine_busy'});
   };
-  const holds = revision => { if (!holdsRevision(side.engine, revision)) notYet('the engine does not hold this revision of the document'); };
+  const holds = revision => {
+    const identity = side.engine.handle.try_document_identity();
+    if (identity === undefined) notYet('the engine does not hold this revision of the document', {busy: true, revision});
+    if (identity[2] !== revision) notYet('the engine does not hold this revision of the document', {revision});
+  };
 
   /**
    * A first stroke on a blank exposure draws a cel the document does not hold yet: the frame is drawn from a draft of
@@ -390,20 +413,30 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
     else stage.clear_onions();
     const sendMs = performance.now() - started;
     // The slots of the figures not drawn and of the ones dragged. A frame the session draws is not copied for this: the engine says whose the slots are.
-    const uids = source ? stage.edit_uids() : (request.frame.objects ?? []).map(object => object.unique_id);
-    const hidden = [], translations = [];
-    uids.forEach((uid, slot) => {
-      if (request.hiddenUids?.has(uid)) hidden.push(slot);
-      const move = request.dragTranslations?.get?.(uid);
-      if (move && (move.x || move.y)) translations.push(slot, move.x, move.y);
-    });
+    let hiddenArr = EMPTY_U32, transArr = EMPTY_F64;
+    const hasHidden = (request.hiddenUids?.size ?? 0) > 0;
+    const hasDrag = (request.dragTranslations?.size ?? 0) > 0;
+    if (hasHidden || hasDrag) {
+      const uids = source ? stage.edit_uids() : (request.frame.objects ?? []).map(object => object.unique_id);
+      const hidden = [], translations = [];
+      for (let slot = 0; slot < uids.length; slot++) {
+        const uid = uids[slot];
+        if (hasHidden && request.hiddenUids.has(uid)) hidden.push(slot);
+        if (hasDrag) {
+          const move = request.dragTranslations.get(uid);
+          if (move && (move.x || move.y)) translations.push(slot, move.x, move.y);
+        }
+      }
+      if (hidden.length) hiddenArr = new Uint32Array(hidden);
+      if (translations.length) transArr = new Float64Array(translations);
+    }
     const view = request.view ?? {};
     stage.set_effects(request.vfxEnabled !== false);
     // The editor's frame is drawn on the destination pixel grid, as a canvas paints it.
     stage.set_canvas_drawing(true);
     orient(view);
     const drawn = stage.render_edit((view.scale ?? 1) * deviceRatio, (view.x ?? 0) * deviceRatio, (view.y ?? 0) * deviceRatio, request.cameraEnabled !== false,
-      request.clipToCanvas !== false, new Uint32Array(hidden), new Float64Array(translations),
+      request.clipToCanvas !== false, hiddenArr, transArr,
       Number.isFinite(request.editorBackgroundColor) ? request.editorBackgroundColor >>> 0 : -1);
     if (drawn) { side.live.presented(); reportReduced(); }
     // The person went to this tick: a document whose pictures are kept a few pages at a time loads those around it.
@@ -419,7 +452,10 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
     const pendingCamera = stage.camera_pending?.() === true;
     side.stats.cameraPending = pendingCamera;
     // The pose is shown through a follow camera whose path a worker is still warming: drawn again when it is done.
-    if (pendingCamera) side.engine.whenProgress(seen).then(() => { if (!destroyed) invalidate(); });
+    if (pendingCamera && !cameraWaiting) {
+      cameraWaiting = true;
+      side.engine.whenProgress(seen).then(() => { cameraWaiting = false; if (!destroyed) invalidate(); });
+    }
     // A frame not drawn because pictures of its pages are still being loaded (the picture on show stays) is drawn once they are in.
     if (drawn || pendingCamera || stage.pictures_pending?.()) awaitPictures(seen);
     // A surface that was being resized takes the frame on the next animation frame.
@@ -442,6 +478,8 @@ export async function createStage(canvas, options = {}, load = loadEngine) {
     /** Frames are drawn on the engine's workers and shown when they are done: `options.onPicture(prepared, at, {tick, revision})` says when, not the draw that asked. */
     get presentsLater() { return processor.on; },
     get dpr() { return deviceRatio; },
+    /** Lightweight backend name without parsing full GPU stats JSON. */
+    get backend() { return lost ? 'WebGPU device lost' : backend.name; },
     /** Counters of the last frames, as the status label, the statistics' scene size and the performance report read them. */
     get stats() {
       if (destroyed) return {backend: backend.name, adapter: backend.adapter, warnings: []};

@@ -360,13 +360,11 @@ impl Obj {
     }
 }
 
-/// Builds an object as a sequence of `object[key] = value` assignments would.
+/// Builds an object as a sequence of `object[key] = value` assignments would, in a single pass.
 impl FromIterator<(Arc<str>, Value)> for Obj {
     fn from_iter<T: IntoIterator<Item = (Arc<str>, Value)>>(iter: T) -> Self {
         let mut object = Obj::new();
-        for (key, value) in iter {
-            object.set(&key, value);
-        }
+        object.set_all(iter);
         object
     }
 }
@@ -420,16 +418,26 @@ impl Value {
     }
 
     fn unshared_arrays(&self) -> Option<Value> {
+        let unshare_slice = |items: &[Value]| -> Option<Vec<Value>> {
+            let mut out: Option<Vec<Value>> = None;
+            for (i, item) in items.iter().enumerate() {
+                if let Some(copy) = item.unshared_arrays() {
+                    let vec = out.get_or_insert_with(|| {
+                        let mut v = Vec::with_capacity(items.len());
+                        v.extend_from_slice(&items[..i]);
+                        v
+                    });
+                    vec.push(copy);
+                } else if let Some(vec) = out.as_mut() {
+                    vec.push(item.clone());
+                }
+            }
+            out
+        };
         match self {
             Value::Nums(numbers) => Some(Value::Nums(Arc::new((**numbers).clone()))),
-            Value::Arr(items) => {
-                let copies: Vec<Option<Value>> = items.iter().map(Value::unshared_arrays).collect();
-                copies.iter().any(Option::is_some).then(|| Value::Arr(Arc::new(items.iter().zip(copies).map(|(item, copy)| copy.unwrap_or_else(|| item.clone())).collect())))
-            }
-            Value::Obj(object) => {
-                let copies: Vec<Option<Value>> = object.values().iter().map(Value::unshared_arrays).collect();
-                copies.iter().any(Option::is_some).then(|| Value::Obj(Arc::new(Obj::from_shape(object.shape().clone(), object.values().iter().zip(copies).map(|(item, copy)| copy.unwrap_or_else(|| item.clone())).collect()))))
-            }
+            Value::Arr(items) => unshare_slice(items).map(|v| Value::Arr(Arc::new(v))),
+            Value::Obj(object) => unshare_slice(object.values()).map(|v| Value::Obj(Arc::new(Obj::from_shape(object.shape().clone(), v)))),
             _ => None,
         }
     }
@@ -611,7 +619,8 @@ impl Value {
             && !a.is_empty()
             && a.iter().all(|v| matches!(v, Value::Num(_)))
         {
-            *self = Value::array(a.to_vec());
+            let numbers: Vec<f64> = a.iter().map(|v| if let Value::Num(n) = v { *n } else { unreachable!() }).collect();
+            *self = Value::Nums(Arc::new(Nums::new(&numbers)));
         }
     }
 
@@ -641,7 +650,15 @@ impl Value {
             (Value::Blob(a), Value::Blob(b)) => Arc::ptr_eq(a, b) || a == b,
             (Value::Nums(a), Value::Nums(b)) => Arc::ptr_eq(a, b) || (a.len() == b.len() && (0..a.len()).all(|i| a.get(i).map(f64::to_bits) == b.get(i).map(f64::to_bits))),
             (Value::Arr(a), Value::Arr(b)) => Arc::ptr_eq(a, b) || (a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.same_data(y))),
-            (Value::Obj(a), Value::Obj(b)) => Arc::ptr_eq(a, b) || (a.len() == b.len() && a.iter().zip(b.iter()).all(|((ka, va), (kb, vb))| ka == kb && va.same_data(vb))),
+            (Value::Obj(a), Value::Obj(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.len() == b.len()
+                        && if Arc::ptr_eq(a.shape(), b.shape()) {
+                            a.values().iter().zip(b.values().iter()).all(|(va, vb)| va.same_data(vb))
+                        } else {
+                            a.iter().zip(b.iter()).all(|((ka, va), (kb, vb))| ka == kb && va.same_data(vb))
+                        })
+            }
             _ => false,
         }
     }
@@ -710,7 +727,12 @@ impl PartialEq for Value {
             }
             (Value::Obj(a), Value::Obj(b)) => {
                 Arc::ptr_eq(a, b)
-                    || (a.len() == b.len() && a.iter().zip(b.iter()).all(|((ka, va), (kb, vb))| ka == kb && va == vb))
+                    || (a.len() == b.len()
+                        && if Arc::ptr_eq(a.shape(), b.shape()) {
+                            a.values() == b.values()
+                        } else {
+                            a.iter().zip(b.iter()).all(|((ka, va), (kb, vb))| ka == kb && va == vb)
+                        })
             }
             _ => false,
         }

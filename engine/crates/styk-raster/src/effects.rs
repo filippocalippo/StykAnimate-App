@@ -37,6 +37,9 @@ impl Tiles {
     fn of(size: [usize; 2], seeds: &[Seed]) -> Tiles {
         let (columns, rows) = (size[0].div_ceil(TILE), size[1].div_ceil(TILE));
         let mut any = vec![false; columns * rows];
+        if size[0] == 0 || size[1] == 0 {
+            return Tiles { columns, rows, any };
+        }
         for (i, seed) in seeds.iter().enumerate() {
             if seed[0].is_finite() {
                 any[(i / size[0] / TILE) * columns + (i % size[0]) / TILE] = true;
@@ -187,14 +190,14 @@ pub(crate) fn run(run: &Run, records: &[Uniform], input: Vec<Px>, size: [usize; 
     out
 }
 
-/// The brush of a pass at a full-size target's texel position (`brush` in `common.wgsl`).
-fn brush(u: &Uniform, at: [f32; 2]) -> C {
+/// The brush of a pass at a full-size target's texel position (`brush` in `common.wgsl`),
+/// with precomputed `(cos, sin)` of `u.paint_angle`.
+fn brush_rotated(u: &Uniform, at: [f32; 2], cs: f32, sn: f32) -> C {
     if u.paint_type == 0 {
         return u.stops[0];
     }
     let g = [u.origin[0] + at[0], u.origin[1] + at[1]];
     let mut pos = [g[0] / u.output_size[0] - 0.5, g[1] / u.output_size[1] - 0.5];
-    let (cs, sn) = (u.paint_angle.cos(), u.paint_angle.sin());
     // mat2x2f(cs, -sn, sn, cs) * pos: columns (cs, -sn) and (sn, cs).
     pos = [cs * pos[0] + sn * pos[1], -sn * pos[0] + cs * pos[1]];
     let mut t = pos[0] + 0.5;
@@ -220,9 +223,20 @@ fn brush(u: &Uniform, at: [f32; 2]) -> C {
     a
 }
 
+fn brush(u: &Uniform, at: [f32; 2]) -> C {
+    if u.paint_type == 0 {
+        return u.stops[0];
+    }
+    let (sn, cs) = u.paint_angle.sin_cos();
+    brush_rotated(u, at, cs, sn)
+}
+
 /// A read along one axis through the cubic B-spline (`splineAxis` in `common.wgsl`): the texels and weights of its two bilinear
 /// samples at texel position `u`, each clamped to an image of `n` texels.
 fn spline_taps(u: f32, n: usize) -> [(usize, f32); 4] {
+    if n == 0 {
+        return [(0, 0.0); 4];
+    }
     let t = u - 0.5;
     let i = t.floor();
     let f = t - i;
@@ -245,6 +259,9 @@ fn spline_taps(u: f32, n: usize) -> [(usize, f32); 4] {
 
 /// Linear taps of the bilinear read along one axis at texel position `u` (clamped to `n` texels).
 fn linear_taps(u: f32, n: usize) -> [(usize, f32); 4] {
+    if n == 0 {
+        return [(0, 0.0); 4];
+    }
     let x = u.clamp(0.5, (n as f32 - 0.5).max(0.5)) - 0.5;
     let i = x as usize;
     let f = x - i as f32;
@@ -336,10 +353,11 @@ fn fill(size: [usize; 2], mut f: impl FnMut(usize, usize) -> C) -> Img {
     Img { size, pixels: Pixels::Color(data) }
 }
 
-/// The brush of a pass at a texel position: its colour once for a solid brush.
+/// The brush of a pass at a texel position: its colour once for a solid brush, or precomputed angle trig.
 fn brushes(u: &Uniform) -> impl Fn([f32; 2]) -> C + '_ {
     let solid = (u.paint_type == 0).then_some(u.stops[0]);
-    move |at| solid.unwrap_or_else(|| brush(u, at))
+    let (sn, cs) = if solid.is_none() { u.paint_angle.sin_cos() } else { (0.0, 1.0) };
+    move |at| solid.unwrap_or_else(|| brush_rotated(u, at, cs, sn))
 }
 
 /// One pass of `u.operation` into a new image of `size`.
@@ -381,6 +399,9 @@ fn pass(u: &Uniform, inputs: [Option<&Img>; 4], size: [usize; 2]) -> Img {
             // pixel of a column (or row) reads the same texels of its row (or column): their weights are summed once.
             let ([sw, sh], d) = (src.size, src.color());
             let n = if along_x { sw } else { sh };
+            if sw == 0 || sh == 0 {
+                return Img { size, pixels: Pixels::Color(vec![[0.0; 4]; size[0] * size[1]]) };
+            }
             let line = |c: f32| {
                 let mut taps: Vec<(usize, f32)> = Vec::with_capacity(2 * samples.len());
                 for &(o, weight) in &samples {
@@ -432,28 +453,28 @@ fn pass(u: &Uniform, inputs: [Option<&Img>; 4], size: [usize; 2]) -> Img {
         op::LINE => {
             let (src, base) = (input(0), inputs[1].filter(|_| p[3] > 0.0).map(|b| Read::bilinear(b, u.maps[1], size)));
             let count = p[1] as usize;
+            let mode = p[0] as i32;
             let first = -(p[1] - 1.0) * 0.5 * p[2];
-            let turns: Vec<[f32; 3]> = (0..count)
+            let turns: Vec<[f32; 4]> = (0..count)
                 .map(|i| {
                     let t = first + i as f32 * p[2];
-                    [t, t.cos(), t.sin()]
+                    let (s, c) = t.sin_cos();
+                    [t, c, s, if mode == 2 { t.exp() } else { 0.0 }]
                 })
                 .collect();
+            let inv_count = 1.0 / p[1];
             fill(size, |x, y| {
                 let g = [u.origin[0] + x as f32 + 0.5 - q[0], u.origin[1] + y as f32 + 0.5 - q[1]];
                 let mut sum = [0.0; 4];
-                for &[t, c, s] in &turns {
-                    let at = match p[0] as i32 {
-                        2 => {
-                            let e = t.exp();
-                            [g[0] * e, g[1] * e]
-                        }
+                for &[t, c, s, e] in &turns {
+                    let at = match mode {
+                        2 => [g[0] * e, g[1] * e],
                         3 => [c * g[0] - s * g[1], s * g[0] + c * g[1]],
                         _ => [g[0] + q[2] * t, g[1] + q[3] * t],
                     };
                     sum = add(sum, src.sample([at[0] + q[0] - u.origin[0], at[1] + q[1] - u.origin[1]]), 1.0);
                 }
-                let sum = scale(sum, 1.0 / p[1]);
+                let sum = scale(sum, inv_count);
                 match &base {
                     Some(base) => strengthen(sum, base.at(x, y)),
                     None => sum,
@@ -493,6 +514,9 @@ fn pass(u: &Uniform, inputs: [Option<&Img>; 4], size: [usize; 2]) -> Img {
         }
         op::SHOW => {
             let (cells, base) = (input(0), Read::bilinear(input(1), u.maps[1], size));
+            if cells.size[0] == 0 || cells.size[1] == 0 {
+                return fill(size, |x, y| base.at(x, y));
+            }
             fill(size, |x, y| {
                 let g = [u.origin[0] + x as f32 + 0.5, u.origin[1] + y as f32 + 0.5];
                 let cell = [((g[0] - p[2]) / p[0]).floor() - q[0], ((g[1] - p[3]) / p[1]).floor() - q[1]];
@@ -541,10 +565,12 @@ fn light(u: &Uniform, inputs: [Option<&Img>; 4], size: [usize; 2]) -> Img {
             let f = front.at(x, y);
             let b0 = base.at(x, y);
             let m = reader.at(x, y);
-            let b = brush(at);
             let (glow, reach) = match &colours {
                 Some(r) => (straight(r.at(x, y)).map(|v| v.clamp(0.0, 1.0)), 1.0),
-                None => ([b[0], b[1], b[2]], b[3]),
+                None => {
+                    let b = brush(at);
+                    ([b[0], b[1], b[2]], b[3])
+                }
             };
             let mut pixel = f;
             if modes & 1 != 0 {

@@ -46,6 +46,12 @@ pub struct Row {
     pub count: u32,
 }
 
+/// A plain native timeline sample resolved for direct draw-list encoding.
+pub(crate) enum DirectNative<'a> {
+    Key(&'a Keyframe),
+    Linear { a: &'a Keyframe, b: &'a Keyframe, t: f64, duration: u32 },
+}
+
 /// An evaluated scene at one tick.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
@@ -114,6 +120,8 @@ pub struct Prepared {
     channels: Option<crate::channels::Compiled>,
     /// Retained crop baseline prepared once; source arithmetic has one typed owner.
     pub(crate) source: Option<Arc<Prepared>>,
+    /// True when `doc.layers` has a single layer that owns every figure (`order.len() == 1`).
+    single_layer: bool,
 }
 
 /// `shortest(a)`: the angle in (-π, π], with V8's rounding (tweened angles are stored
@@ -275,7 +283,7 @@ impl<'a> Sampler<'a> {
             has_prev: index > 0,
             has_next2: index + 2 < keys.len(),
             ticks: [ticks(index.checked_sub(1)), ticks(Some(index)), ticks(Some(index + 1))],
-            can_extend_right: index + 1 < keys.len() - 1,
+            can_extend_right: index + 1 < keys.len().saturating_sub(1),
         }
     }
 
@@ -419,7 +427,7 @@ pub(crate) fn color_tween(a: u32, b: u32, t: f64) -> u32 {
 }
 
 /// `tweenBackground` in src/pivot/background.mjs.
-fn tween_background(start: &Keyframe, end: &Keyframe, duration: u32, t: f64) -> (u32, u32, f64) {
+pub(crate) fn tween_background(start: &Keyframe, end: &Keyframe, duration: u32, t: f64) -> (u32, u32, f64) {
     let (mut a, mut b, mut m) = (start.background, start.background_b, start.background_mix);
     let (c, d, n) = (end.background, end.background_b, end.background_mix);
     if a == c && b == d && m == n {
@@ -597,6 +605,10 @@ fn tween_interval(doc: &Document, seq: &Seq, index: usize, t: f64, exact: bool, 
             objects.push(o.clone());
             continue;
         };
+        if !exact && !sampler.auto && !sampler.legacy && object_unchanged_linear(fig, o, next) {
+            objects.push(o.clone());
+            continue;
+        }
         let recs: [Option<&Object>; 4] = frames.map(|f| f.and_then(|f| f.object_near(o.uid, slot)).filter(|x| x.figure == o.figure).map(|x| &**x));
         objects.push(Arc::new(tween_object(doc, &sampler, &frames, fig, o, next, &recs, auto, cancelled)));
     }
@@ -703,23 +715,46 @@ fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4
         o.transparency + ((next.transparency - o.transparency) * t).trunc()
     };
     let n = fig.segments.len();
+    let linear = !s.auto && !s.legacy;
     // Each array is collected straight into the shared slice the object keeps (one allocation, not a vector and its copy).
     if o.lengths.is_some() || next.lengths.is_some() || s.legacy {
-        let lengths: Arc<[f64]> = (0..n)
-            .map(|i| {
-                let base = fig.segments[i].length;
-                s.value(used.map(|r| r.map(|x| x.lengths.as_ref().map_or(base, |l| l.get(i).copied().unwrap_or(f64::NAN)))), false)
-            })
-            .collect();
+        let lengths: Arc<[f64]> = if linear {
+            (0..n)
+                .map(|i| {
+                    let base = fig.segments[i].length;
+                    let a = o.lengths.as_ref().map_or(base, |l| l.get(i).copied().unwrap_or(f64::NAN));
+                    let b = next.lengths.as_ref().map_or(base, |l| l.get(i).copied().unwrap_or(f64::NAN));
+                    a + (b - a) * t
+                })
+                .collect()
+        } else {
+            (0..n)
+                .map(|i| {
+                    let base = fig.segments[i].length;
+                    s.value(used.map(|r| r.map(|x| x.lengths.as_ref().map_or(base, |l| l.get(i).copied().unwrap_or(f64::NAN)))), false)
+                })
+                .collect()
+        };
         out.lengths = Some(lengths);
     }
     if o.bends.is_some() || next.bends.is_some() || s.legacy {
-        let bends: Arc<[f64]> = (0..n)
-            .map(|i| {
-                let base = fig.segments[i].bend;
-                s.value(used.map(|r| r.map(|x| x.bends.as_ref().map_or(base, |l| l.get(i).copied().unwrap_or(f64::NAN)))), false)
-            })
-            .collect();
+        let bends: Arc<[f64]> = if linear {
+            (0..n)
+                .map(|i| {
+                    let base = fig.segments[i].bend;
+                    let a = o.bends.as_ref().map_or(base, |l| l.get(i).copied().unwrap_or(f64::NAN));
+                    let b = next.bends.as_ref().map_or(base, |l| l.get(i).copied().unwrap_or(f64::NAN));
+                    a + (b - a) * t
+                })
+                .collect()
+        } else {
+            (0..n)
+                .map(|i| {
+                    let base = fig.segments[i].bend;
+                    s.value(used.map(|r| r.map(|x| x.bends.as_ref().map_or(base, |l| l.get(i).copied().unwrap_or(f64::NAN)))), false)
+                })
+                .collect()
+        };
         out.bends = Some(bends);
     }
     // A figure with an animation origin tweens the angles of its original tree (`animationOriginLayout`
@@ -740,6 +775,32 @@ fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4
         return finish_colors(s, o, next, &used, auto, out);
     }
     let plan = &fig.plan;
+    if linear && fig.box_figure.is_none() && o.bends.is_none() && next.bends.is_none() && o.angles.len() == n && next.angles.len() == n {
+        let mut buf = if plan.order.len() == n { vec![0.0; n] } else { o.angles.to_vec() };
+        let oa = &*o.angles;
+        let nb = &*next.angles;
+        let segs = &fig.segments;
+        let parents = &plan.parent;
+        for (step, &i) in plan.order.iter().enumerate() {
+            if (step & 1023) == 1023 && cancelled() { return out; }
+            let i = i as usize;
+            let parent = parents[i];
+            if parent == u32::MAX {
+                let a = oa[i];
+                let b = nb[i];
+                buf[i] = a + shortest(b - a) * t;
+            } else {
+                let p = parent as usize;
+                let pbend = segs[p].bend;
+                let a = oa[i] - (oa[p] + pbend);
+                let b = nb[i] - (nb[p] + pbend);
+                let relative = a + shortest(b - a) * t;
+                buf[i] = buf[p] + pbend + relative;
+            }
+        }
+        out.angles = buf.into();
+        return finish_colors(s, o, next, &used, auto, out);
+    }
     let mut angles: Arc<[f64]> = (0..n).map(|i| o.angles.get(i).copied().unwrap_or(fig.segments[i].angle)).collect();
     let tweened = Arc::get_mut(&mut angles).expect("a slice made here has no other owner");
     // A box figure tweens its parts' swings: each key's angles less the angles its parts have at rest in that key's views, so that a
@@ -787,8 +848,8 @@ fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4
             None => angle,
         }
     };
-    for &i in &plan.order {
-        if cancelled() { return out; }
+    for (step, &i) in plan.order.iter().enumerate() {
+        if (step & 1023) == 1023 && cancelled() { return out; }
         let i = i as usize;
         let parent = plan.parent[i];
         let relative_of = |x: &Object, rests: Option<&[f64]>| -> f64 {
@@ -804,14 +865,20 @@ fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4
             }
             value
         };
-        let values = [0, 1, 2, 3].map(|k| used[k].map(|x| relative_of(x, key_rests[k].as_deref())));
-        let far = |k: usize| {
-            let frame = &s.seq.keys.get(k)?.frame;
-            let x = frame.object(o.uid).filter(|x| x.figure == o.figure)?;
-            let held = if inherits { held_in(doc, frame, x, &|_| None, 0) } else { None };
-            Some(relative_of(x, rest(x, held.as_ref()).as_deref()))
+        let relative = if linear {
+            let a = relative_of(o, key_rests[1].as_deref());
+            let b = relative_of(next, key_rests[2].as_deref());
+            a + shortest(b - a) * t
+        } else {
+            let values = [0, 1, 2, 3].map(|k| used[k].map(|x| relative_of(x, key_rests[k].as_deref())));
+            let far = |k: usize| {
+                let frame = &s.seq.keys.get(k)?.frame;
+                let x = frame.object(o.uid).filter(|x| x.figure == o.figure)?;
+                let held = if inherits { held_in(doc, frame, x, &|_| None, 0) } else { None };
+                Some(relative_of(x, rest(x, held.as_ref()).as_deref()))
+            };
+            s.angle(values, &far)
         };
-        let relative = s.angle(values, &far);
         tweened[i] = if parent == u32::MAX {
             relative
         } else {
@@ -886,6 +953,45 @@ fn held_in(doc: &Document, frame: &Keyframe, object: &Object, roll_of: &dyn Fn(&
     Some(found?.orientation)
 }
 
+/// Whether `o` and `next` have identical finite pose channels so linear/eased tweening yields `o` bit-for-bit,
+/// letting the caller reuse `Arc::clone(o)` and preserve `Arc::ptr_eq` identity for downstream geometry/drawlist caches.
+fn object_unchanged_linear(fig: &Figure, o: &Object, next: &Object) -> bool {
+    if o.ik.is_some() || next.ik.is_some()
+        || o.vfx.is_some() || next.vfx.is_some()
+        || o.spatial.is_some() || next.spatial.is_some()
+        || fig.origin.is_some()
+        || fig.box_figure.is_some() // held views, offsets and roll can change independently of joint angles
+    {
+        return false;
+    }
+    let n = fig.segments.len();
+    if o.angles.len() != n || next.angles.len() != n {
+        return false;
+    }
+    if o.root[0].to_bits() != next.root[0].to_bits()
+        || o.root[1].to_bits() != next.root[1].to_bits()
+        || !o.root[0].is_finite() || !o.root[1].is_finite()
+        || o.scale.to_bits() != next.scale.to_bits() || !o.scale.is_finite()
+        || o.transparency.to_bits() != next.transparency.to_bits() || !o.transparency.is_finite()
+        || o.color != next.color
+    {
+        return false;
+    }
+    let same_opt_slice = |a: &Option<Arc<[f64]>>, b: &Option<Arc<[f64]>>| match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.len() == n && y.len() == n && (Arc::ptr_eq(x, y)
+                || x.iter().zip(y.iter()).all(|(u, v)| u.to_bits() == v.to_bits() && u.is_finite()))
+        }
+        _ => false,
+    };
+    if !same_opt_slice(&o.lengths, &next.lengths) || !same_opt_slice(&o.bends, &next.bends) {
+        return false;
+    }
+    Arc::ptr_eq(&o.angles, &next.angles)
+        || o.angles.iter().zip(next.angles.iter()).all(|(u, v)| u.to_bits() == v.to_bits() && u.is_finite())
+}
+
 /// The colour override of a tween, the last channel `tween_object` writes.
 fn finish_colors(s: &Sampler, o: &Object, next: &Object, recs: &[Option<&Object>; 4], auto: bool, mut out: Object) -> Object {
     let t = s.t;
@@ -925,7 +1031,10 @@ impl Prepared {
             ticks: Vec::new(),
         };
         let mut rows = native_timeline(&doc);
-        let clip_end = doc.camera_motion.iter().map(|c| c.start + c.duration).fold(0.0, f64::max) as u32;
+        let vfx_end = doc.vfx_clips.as_ref().map_or(0.0, |clips| {
+            clips.clips.iter().filter_map(|c| c.duration.map(|d| c.start + d)).fold(0.0, f64::max)
+        });
+        let clip_end = doc.camera_motion.iter().map(|c| c.start + c.duration).fold(vfx_end, f64::max).ceil().max(0.0) as u32;
         let channels = doc.animation.as_ref().map(|animation| crate::channels::Compiled::new(&doc, animation));
         let mut tracks = HashMap::new();
         let mut imported = HashMap::new();
@@ -964,7 +1073,12 @@ impl Prepared {
         let source = doc.movieclip_source.as_ref().map(|source| Arc::new(Prepared::new(source.document.clone())));
         let has_vfx = has_vfx || source.as_ref().is_some_and(|source| source.has_vfx);
         let holds = doc.figures.iter().any(|figure| figure.box_figure.is_some());
-        let mut prepared = Prepared { doc, native, rows, total_ticks, has_vfx, holds, tracks, imported, patches, patch_index, patch_seqs: Default::default(), presence: HashMap::new(), follow, channels, source };
+        let single_layer = doc.layers.as_deref().is_some_and(|l| {
+            l.order.len() == 1
+                && l.default_layer == l.order[0]
+                && l.assignments.values().all(|v| v == &l.order[0])
+        });
+        let mut prepared = Prepared { doc, native, rows, total_ticks, has_vfx, holds, tracks, imported, patches, patch_index, patch_seqs: Default::default(), presence: HashMap::new(), follow, channels, source, single_layer };
         prepared.presence = prepared.presence_index();
         prepared
     }
@@ -983,10 +1097,23 @@ impl Prepared {
         self.doc.figures.iter().any(|f| f.movieclip.is_some())
     }
 
+    fn has_presence_clips(&self) -> bool {
+        if !self.has_clips() {
+            return false;
+        }
+        let has_in_frame = |frame: &Keyframe| {
+            !frame.continuations.is_empty() || frame.objects.iter().any(|o| o.movieclip.as_ref().is_some_and(|p| p.presence))
+        };
+        if self.doc.keyframes.iter().any(|f| has_in_frame(f)) || self.doc.frame_sources.values().any(|f| has_in_frame(f)) {
+            return true;
+        }
+        self.doc.animation.as_ref().is_some_and(|a| !a.channels.is_empty())
+    }
+
     /// `presenceIndex`: membership is sampled once per interval between keys.
     fn presence_index(&self) -> HashMap<u32, Vec<(f64, f64, f64, f64)>> {
         let mut out: HashMap<u32, Vec<(f64, f64, f64, f64)>> = HashMap::new();
-        if !self.has_clips() {
+        if !self.has_presence_clips() {
             return out;
         }
         let mut times: Vec<f64> = vec![0.0];
@@ -1012,20 +1139,23 @@ impl Prepared {
         times.sort_by(f64::total_cmp);
         times.dedup();
         let mut elapsed: HashMap<u32, f64> = HashMap::new();
+        let mut members: HashMap<u32, Arc<MovieclipPlayback>> = HashMap::new();
         for w in times.windows(2) {
             let (start, end) = (w[0], w[1]);
             if end <= start {
                 continue;
             }
             let frame = self.evaluate_raw(start, false);
-            let mut members: Vec<(u32, Arc<MovieclipPlayback>)> = frame.continuations.clone();
+            members.clear();
+            for (uid, settings) in &frame.continuations {
+                members.insert(*uid, settings.clone());
+            }
             for o in &frame.objects {
                 if let Some(p) = o.movieclip.as_ref().filter(|p| p.presence) {
-                    members.retain(|(uid, _)| *uid != o.uid);
-                    members.push((o.uid, p.clone()));
+                    members.insert(o.uid, p.clone());
                 }
             }
-            for (uid, settings) in members {
+            for (&uid, settings) in &members {
                 let rate = if settings.mode == MovieclipMode::Single { 0.0 } else { settings.speed };
                 let spans = out.entry(uid).or_default();
                 let e = elapsed.entry(uid).or_insert(0.0);
@@ -1177,9 +1307,120 @@ impl Prepared {
             objects.push(o);
             origins.push(frame.origins.get(i).cloned().flatten());
         }
-        frame.draw_order = frame.draw_order.iter().filter(|&&s| keep[s as usize]).map(|&s| remap[s as usize]).collect();
+        frame.draw_order = frame.draw_order.iter().filter(|&&s| keep.get(s as usize).copied().unwrap_or(false)).map(|&s| remap[s as usize]).collect();
         frame.objects = objects;
         frame.origins = origins;
+    }
+
+    /// Resolves a single sheet track to a shared native `SourceTick(time)` when it has no
+    /// active movieclip patches and sits on an imported native span (matching `sample_base_checked`).
+    fn sheet_track_source_tick(track: &SheetTrack, id: &str, tick: f64) -> Option<f64> {
+        if tick >= track.end as f64 && !FIXED.contains(&id) {
+            return None;
+        }
+        if tick < track.end as f64 {
+            let at = track.keys.partition_point(|k| k.tick as f64 <= tick);
+            if let Some(key) = at.checked_sub(1).map(|i| &track.keys[i])
+                && !key.movieclip_patches.is_empty()
+            {
+                return None;
+            }
+        }
+        let mut prev: Option<&SheetKey> = None;
+        let mut next: Option<&SheetKey> = None;
+        for k in &track.keys {
+            if k.patch_only {
+                continue;
+            }
+            if (k.tick as f64) <= tick {
+                prev = Some(k);
+            } else {
+                next = Some(k);
+                break;
+            }
+        }
+        let key = prev?;
+        if matches!(key.value, SheetValue::Frame(None)) {
+            return None;
+        }
+        if let Some(n) = next
+            && matches!(n.value, SheetValue::Frame(None))
+        {
+            return match key.value {
+                SheetValue::SourceTick(t) => Some(t),
+                _ => None,
+            };
+        }
+        if let SheetValue::SourceTick(source) = key.value
+            && next.is_none_or(|n| matches!(n.value, SheetValue::SourceTick(_)))
+        {
+            let (fraction, target) = match next {
+                Some(n) => {
+                    let SheetValue::SourceTick(ns) = n.value else { unreachable!() };
+                    (((tick - key.tick as f64) / (n.tick as f64 - key.tick as f64)).clamp(0.0, 1.0), ns)
+                }
+                None => (0.0, source),
+            };
+            return Some(source + fraction * (target - source));
+        }
+        None
+    }
+
+    /// Resolves `tick` on a plain native timeline (or single-layer imported `SourceTick` sheet) to
+    /// either a single keyframe or a simple linear/eased interval suitable for direct
+    /// evaluation-to-drawlist encoding (no channels, follow camera, origins, camera motion,
+    /// parallax, movieclips, or retained source).
+    pub(crate) fn direct_native_at(&self, tick: f64) -> Option<DirectNative<'_>> {
+        let doc = &self.doc;
+        if self.channels.is_some()
+            || self.follow.is_some()
+            || doc.origins
+            || !doc.camera_motion.is_empty()
+            || doc.layers.as_deref().is_some_and(|l| !l.parallax.is_empty())
+            || self.source.is_some()
+            || self.has_clips()
+        {
+            return None;
+        }
+        let (index, raw_t) = if let Some(sheet) = &doc.sheet {
+            if !self.single_layer {
+                return None;
+            }
+            let layer_id = doc.layers.as_deref()?.order.first()?.as_str();
+            let scene_time = Self::sheet_track_source_tick(sheet.tracks.get("scene")?, "scene", tick)?;
+            let camera_time = Self::sheet_track_source_tick(sheet.tracks.get("camera")?, "camera", tick)?;
+            let layer_time = Self::sheet_track_source_tick(sheet.tracks.get(layer_id)?, layer_id, tick)?;
+            if camera_time.to_bits() != scene_time.to_bits() || layer_time.to_bits() != scene_time.to_bits() {
+                return None;
+            }
+            row_at_fraction(&self.rows, scene_time)
+        } else {
+            row_at(&self.rows, tick)
+        };
+        let keys = &self.native.keys;
+        let a = keys.get(index)?;
+        let Some(b) = keys.get(index + 1) else {
+            return Some(DirectNative::Key(&a.frame));
+        };
+        if raw_t <= 0.0 || (self.native.version < 5 && a.easing.is_none()) {
+            return Some(DirectNative::Key(&a.frame));
+        }
+        if raw_t >= 1.0 {
+            return Some(DirectNative::Key(&b.frame));
+        }
+        let auto = a.easing.map(|e| e.mode) == Some(EasingMode::Auto);
+        let legacy = self.native.auto_easing && a.easing.is_none();
+        if auto || legacy {
+            return None;
+        }
+        let t = eased_progress(a.easing.as_ref(), raw_t);
+        if t <= 0.0 {
+            return Some(DirectNative::Key(&a.frame));
+        }
+        if t >= 1.0 {
+            return Some(DirectNative::Key(&b.frame));
+        }
+        Some(DirectNative::Linear { a: &a.frame, b: &b.frame, t, duration: a.duration })
     }
 
     /// The editor's frame at an integer (or fractional) tick.
@@ -1256,8 +1497,15 @@ impl Prepared {
     }
 
     fn retained_effect_source(&self) -> Option<&Document> {
-        let source = self.source.as_ref()?;
-        if source.doc.vfx_clips.is_some() { Some(&source.doc) } else { source.retained_effect_source() }
+        let mut cur = self.source.as_deref();
+        for _ in 0..32 {
+            let source = cur?;
+            if source.doc.vfx_clips.is_some() {
+                return Some(&source.doc);
+            }
+            cur = source.source.as_deref();
+        }
+        None
     }
 
     /// `cameraTravelAt`: where the camera is at `tick`, the authored `camera` moved by the
@@ -1941,24 +2189,32 @@ pub fn apply_layer_order(doc: &Document, frame: &mut Frame) {
     let has_depth = frame.objects.iter().any(|o| o.z_index != 0.0);
     let Some(layers) = &doc.layers else {
         if has_depth {
-            frame.draw_order.sort_by(|&a, &b| frame.objects[a as usize].z_index.total_cmp(&frame.objects[b as usize].z_index));
+            frame.draw_order.sort_by(|&a, &b| {
+                let za = frame.objects.get(a as usize).map_or(0.0, |o| o.z_index);
+                let zb = frame.objects.get(b as usize).map_or(0.0, |o| o.z_index);
+                za.total_cmp(&zb)
+            });
         }
         return;
     };
     if layers.order.len() < 2 && !has_depth {
         return;
     }
-    let mut groups: Vec<Vec<u32>> = vec![Vec::new(); layers.order.len().max(1)];
-    let index: HashMap<&str, usize> = layers.order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+    let group_count = layers.order.len().max(1);
+    let mut groups: Vec<Vec<u32>> = vec![Vec::new(); group_count];
     for &slot in &frame.draw_order {
-        let uid = frame.objects[slot as usize].uid;
-        let g = index.get(layers.layer_of(uid)).copied().unwrap_or(0);
-        groups[g].push(slot);
+        let Some(obj) = frame.objects.get(slot as usize) else { continue };
+        let g = layers.order_index(obj.uid);
+        groups[g.min(group_count - 1)].push(slot);
     }
     let mut next = Vec::with_capacity(frame.draw_order.len());
     for mut group in groups {
         if has_depth {
-            group.sort_by(|&a, &b| frame.objects[a as usize].z_index.total_cmp(&frame.objects[b as usize].z_index));
+            group.sort_by(|&a, &b| {
+                let za = frame.objects.get(a as usize).map_or(0.0, |o| o.z_index);
+                let zb = frame.objects.get(b as usize).map_or(0.0, |o| o.z_index);
+                za.total_cmp(&zb)
+            });
         }
         next.extend(group);
     }
@@ -2175,5 +2431,13 @@ mod patch_cache_tests {
             let (replaced, made, distinct) = cold.patch_tracks();
             assert!(made <= replaced && distinct <= made, "{replaced} replaced, {made} asked, {distinct} different");
         }
+    }
+
+    #[test]
+    fn timed_vfx_clip_extending_past_sheet_duration_extends_total_ticks() {
+        let tree = styk_doc::json::parse(br#"{"version":5,"canvas_width":640,"canvas_height":360,"fps":24,"figure_types":[],"keyframes":[{"duration_raw":1,"objects":[]}],"_styk":{"layers":{"version":1,"order":["layer-1"],"byId":{"layer-1":{"id":"layer-1","name":"Layer 1","visible":true,"locked":false}},"assignments":{}},"layerSheet":{"version":1,"duration":10,"nextId":2,"tracks":{"scene":{"end":10,"keys":[]},"camera":{"end":10,"keys":[]},"layer-1":{"end":10,"keys":[]}}},"vfxClips":{"version":1,"clips":[{"id":"clip-1","name":"Blur","target":{"kind":"scene"},"start":8,"duration":4,"offset":0,"enabled":true,"includeAttached":false,"strength":1,"fadeIn":0,"fadeOut":0,"effects":[{"version":1,"id":"fx-1","type":"blur","enabled":true,"params":{"radius":4}}],"keys":{}}]}}}"#).unwrap();
+        let doc = crate::from_value(&tree, "").unwrap();
+        let prepared = Prepared::new(Arc::new(doc));
+        assert_eq!(prepared.total_ticks, 12, "timed VFX clip end (8 + 4 = 12) extends total_ticks past sheet.duration (10)");
     }
 }

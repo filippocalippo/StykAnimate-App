@@ -519,9 +519,11 @@ impl<'a> Records<'a> {
         let typed = evaluate_native_exact_only(&self.prepared.doc, seq, index, t, only, self.cancelled);
         self.check()?;
         let before = &key.frame.objects;
-        let next: HashMap<u64, Value> = items(b.get("objects")).into_iter().filter_map(|o| Some((uid(&o)?.to_bits(), o))).collect();
-        let mut objects = Vec::new();
-        for (slot, o) in items(a.get("objects")).into_iter().enumerate() {
+        let b_objs = items(b.get("objects"));
+        let mut next_map: Option<HashMap<u64, Value>> = None;
+        let a_objs = items(a.get("objects"));
+        let mut objects = Vec::with_capacity(a_objs.len());
+        for (slot, o) in a_objs.into_iter().enumerate() {
             self.check()?;
             let pair = typed.objects.get(slot).zip(before.get(slot));
             let origin = pair.is_some_and(|(_, source)| self.prepared.doc.figure(source.figure).is_some_and(|figure| figure.origin.is_some()));
@@ -536,7 +538,18 @@ impl<'a> Records<'a> {
                 }
                 record
             };
-            let other = uid(&o).and_then(|id| next.get(&id.to_bits())).filter(|other| other.get("figure_type_id") == o.get("figure_type_id"));
+            let other = uid(&o).and_then(|id| {
+                let bits = id.to_bits();
+                if let Some(candidate) = b_objs.get(slot)
+                    && uid(candidate).is_some_and(|cid| cid.to_bits() == bits)
+                {
+                    return Some(candidate);
+                }
+                let map = next_map.get_or_insert_with(|| {
+                    b_objs.iter().filter_map(|item| Some((uid(item)?.to_bits(), item.clone()))).collect()
+                });
+                map.get(&bits)
+            }).filter(|other| other.get("figure_type_id") == o.get("figure_type_id"));
             let Some(other) = other else {
                 objects.push(corrected(o));
                 continue;

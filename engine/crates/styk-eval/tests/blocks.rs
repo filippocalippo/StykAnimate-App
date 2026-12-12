@@ -56,6 +56,7 @@ fn a_block_layer_its_palette_its_worlds_and_its_carriers_read_into_typed_views()
     assert_eq!(b.get(Cell::new(-64, 128)), 0, "world 2 lacks world 1's second chunk");
     assert_eq!(&*doc.block_worlds["world-2"].layer, BLOCK_LAYER);
     assert_eq!(doc.figure(CARRIER_A).unwrap().block_world.as_deref(), Some("world-1"));
+    assert!(!doc.figure(CARRIER_A).unwrap().is_direct_drawable(), "the plain fast path would skip the block layer");
     assert_eq!(doc.figure(CARRIER_B).unwrap().block_world.as_deref(), Some("world-2"));
     assert_eq!(doc.figure(1).unwrap().block_world, None);
 }

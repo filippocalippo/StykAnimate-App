@@ -329,7 +329,8 @@ selection is the editor's to tell with a call, and the frame does not depend on 
   `Editor::interface_frame_packed`): each array of finite numbers at the top of an object (a pose's angles, lengths and bends, most of a
   dense frame's text: 2.9 MB for 2,000 figures of 100 segments) is the string `"\u0000"` in the text, and its numbers follow as words in the
   `frameNumbers` packet (per object, per such key in key order, a length and the numbers; a negative zero as the zero the text would
-  write); the reader puts each array back where the text leaves it out, so the frame is the frame the whole text gives
+  write). If an extension field contains a literal NUL, the markers outnumber the arrays. The reader discards the
+  ambiguous result and asks for that frame as plain JSON. Both paths give the same frame
   (`tests/engine-shown-packed-frame.test.mjs`).
 - `motion` is the pose a motion-path edit shows at the playhead while it changes it
   (`Editor::motion_display_frame_worker`), `null` outside the ticks it changes.
@@ -350,15 +351,20 @@ selection is the editor's to tell with a call, and the frame does not depend on 
   are never built; what the handles need of one comes without building it (`segmentCount`, `segmentLengths()`, `segmentIndex(n)`,
   `segmentZ(n)`). So above the same limit (the read asks with `lightAbove`) the session sends a figure that is not joined to another
   *light* (`interface::LIGHT`): its flags, root and bounds and, a row each, the index, length and depth of its segments as the full
-  rows hold them, about a fifth of the words; a group built from it asks the session for the rest (`geometryGroups`, one call for
-  every group a read of the geometry's `drawables` builds, and one for all the groups whose joints the handles read, `geometry.build(groups)`:
-  a selection of thousands on a dense frame) and is the group the full read would have sent. The session answers from
+  rows hold them, about a fifth of the words. Handles batch the joint coordinates they need with `geometryJoints`.
+  A click checking hidden static handles skips origin-only figures whose definitions have no static joints.
+  Rigged figures and rotating 3D controls need segment data, so they request `geometryGroups` together
+  and skip the separate coordinate request. Reading segments or drawables after the coordinates reuses
+  the same joint objects. The session answers from
   its latest read, the frame on show once the interface has read it: a group a read sent is its figure's in every later read that did
   not send it again, so the groups the interface holds build as they were sent, and only a group of an earlier geometry whose figure
   a later read sent again would build as that figure is now (`tests/dense-handles.test.mjs`,
   `styk-edit/src/interface_tests.rs`). A group not yet built keeps the packet it came in; past two packets kept by the groups on show, the groups of
   the older ones copy their own words out. The groups carry no drawables for a 3D mesh or a movieclip's contents: the
   stage draws them in the engine, and a click on artwork asks the engine which figure the stage's frame paints at the point ([rendering.md](rendering.md#picking-artwork)).
+- **Smooth edges on export.** A timeline filter can require whole-frame smoothing even when it paints no visible effect.
+  With effects enabled, `try_encode_frame_direct` leaves frames marked by `Frame::export_vfx` to the scene encoder.
+  It checks which affected objects are visible before choosing how to export the frame (`styk-export/tests/policy.rs`).
 - **One scene for every reader.** The typed frame of the record on show and the scene built from it are one `ShownScene`
   (`styk-edit/src/shown.rs`), kept for as long as the record, the playhead and the document's views are what it was made
   from. The interface's geometry, the commands that read where a joint is (`Editor::shape`) and the stage (`Stage::edit_session`)

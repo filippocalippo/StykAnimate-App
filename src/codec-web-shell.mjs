@@ -53,14 +53,21 @@ function reply(port, id, {status, headers, body}) {
         await yieldToEvents();
         const {jobId, port, request, cancel} = queue.shift();
         if (skipped.has(jobId) || cancel.cancelled()) {
+          freeBody(request.body);
           reply(port, request.id, {status: 499, headers: {'Content-Type': 'application/json; charset=utf-8'}, body: new TextEncoder().encode(JSON.stringify(CANCELLED))});
           forgetWhenDrained(jobId);
           continue;
         }
         post({type: 'busy', jobId});
-        const result = await engine.handle({method: request.method, path: request.path, headers: request.headers, body: request.body, cancel});
-        freeBody(request.body);
-        post({type: 'idle'});
+        let result;
+        try {
+          result = await engine.handle({method: request.method, path: request.path, headers: request.headers, body: request.body, cancel});
+        } catch (error) {
+          result = {status: 500, headers: {'Content-Type': 'application/json; charset=utf-8'}, body: new TextEncoder().encode(JSON.stringify({ok: false, error: error?.message || 'Codec error'}))};
+        } finally {
+          freeBody(request.body);
+          post({type: 'idle'});
+        }
         reply(port, request.id, result);
       }
     } finally { running = false; }

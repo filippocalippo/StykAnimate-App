@@ -34,21 +34,48 @@ pub struct Lifted {
 fn array_type(values: &Nums) -> Option<&'static str> {
     let (mut integers, mut single) = (true, true);
     let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
-    for v in values.iter() {
-        if !v.is_finite() {
-            return None;
-        }
-        if v.fract() == 0.0 {
-            if v.abs() >= 9007199254740992.0 {
-                return None;
+    match values {
+        Nums::F32(slice) => {
+            for &x in slice.iter() {
+                if !x.is_finite() {
+                    return None;
+                }
+                let v = x as f64;
+                if integers {
+                    if v.fract() == 0.0 {
+                        if v.abs() >= 9007199254740992.0 {
+                            return None;
+                        }
+                        if v < min { min = v; }
+                        if v > max { max = v; }
+                    } else {
+                        integers = false;
+                    }
+                } else if v.fract() == 0.0 && v.abs() >= 9007199254740992.0 {
+                    return None;
+                }
             }
-            min = min.min(v);
-            max = max.max(v);
-        } else {
-            integers = false;
         }
-        if single && (v as f32) as f64 != v {
-            single = false;
+        Nums::F64(slice) => {
+            for &v in slice.iter() {
+                if !v.is_finite() {
+                    return None;
+                }
+                if v.fract() == 0.0 {
+                    if v.abs() >= 9007199254740992.0 {
+                        return None;
+                    }
+                    if integers {
+                        if v < min { min = v; }
+                        if v > max { max = v; }
+                    }
+                } else {
+                    integers = false;
+                }
+                if single && (v as f32) as f64 != v {
+                    single = false;
+                }
+            }
         }
     }
     if integers {
@@ -358,12 +385,31 @@ impl Lifter<'_> {
             return Err(too_large("its numeric arrays exceed the section limit"));
         }
         self.arrays.resize(offset - self.arrays_base, 0);
-        match name {
-            "u8" => self.arrays.extend(numbers.iter().map(|v| v as u8)),
-            "u16" => numbers.iter().for_each(|v| self.arrays.extend_from_slice(&(v as u16).to_le_bytes())),
-            "u32" => numbers.iter().for_each(|v| self.arrays.extend_from_slice(&(v as u32).to_le_bytes())),
-            "i32" => numbers.iter().for_each(|v| self.arrays.extend_from_slice(&(v as i32).to_le_bytes())),
-            "f32" => numbers.iter().for_each(|v| self.arrays.extend_from_slice(&(v as f32).to_le_bytes())),
+        self.arrays.reserve(count * width);
+        match (numbers, name) {
+            (Nums::F32(slice), "f32") => {
+                for &v in slice.iter() {
+                    self.arrays.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            (Nums::F64(slice), "f64") => {
+                for &v in slice.iter() {
+                    self.arrays.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            (Nums::F64(slice), "f32") => {
+                for &v in slice.iter() {
+                    self.arrays.extend_from_slice(&(v as f32).to_le_bytes());
+                }
+            }
+            (Nums::F32(slice), "u8") => self.arrays.extend(slice.iter().map(|&v| v as u8)),
+            (Nums::F64(slice), "u8") => self.arrays.extend(slice.iter().map(|&v| v as u8)),
+            (Nums::F32(slice), "u16") => slice.iter().for_each(|&v| self.arrays.extend_from_slice(&(v as u16).to_le_bytes())),
+            (Nums::F64(slice), "u16") => slice.iter().for_each(|&v| self.arrays.extend_from_slice(&(v as u16).to_le_bytes())),
+            (Nums::F32(slice), "u32") => slice.iter().for_each(|&v| self.arrays.extend_from_slice(&(v as u32).to_le_bytes())),
+            (Nums::F64(slice), "u32") => slice.iter().for_each(|&v| self.arrays.extend_from_slice(&(v as u32).to_le_bytes())),
+            (Nums::F32(slice), "i32") => slice.iter().for_each(|&v| self.arrays.extend_from_slice(&(v as i32).to_le_bytes())),
+            (Nums::F64(slice), "i32") => slice.iter().for_each(|&v| self.arrays.extend_from_slice(&(v as i32).to_le_bytes())),
             _ => numbers.iter().for_each(|v| self.arrays.extend_from_slice(&v.to_le_bytes())),
         }
         self.allocation = self.allocation.saturating_add(count * 48);

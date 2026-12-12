@@ -15,9 +15,13 @@ lto = "thin"
 codegen-units = 4
 debug = "line-tables-only"
 
-# The WebAssembly module: smallest fast code, no unwinding tables.
+# The WebAssembly module: opt-level = 3 for std/core/alloc and every StykAnimate crate so
+# evaluation, editing, rasterization, and saving run at peak speed, while cold/heavy
+# third-party shader/GPU/parsing crates (naga, wgpu, web-sys, lyon, image codecs) compile
+# with opt-level = "z" to cut download size and startup compile time.
 [profile.wasm]
 inherits = "release"
+opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
@@ -25,6 +29,55 @@ debug = false
 # Symbol names must survive linking: wasm-bindgen finds each thread's stack pointer and
 # thread-local base by name. It drops the name section itself afterwards.
 strip = false
+
+# Cold/large third-party and glue crates optimized for size (shader compilation, WebGPU/WebGL2
+# validation & glue, JS DOM bindings, vector text tessellation, rare image decoders, and
+# cold/command-heavy workspace crates). Hot compute crates (std, styk-eval, styk-raster,
+# styk-render, styk-doc, styk-formats, styk-engine, styk-drawing, zstd, flate2) stay at opt-level = 3.
+[profile.wasm.package.naga]
+opt-level = "z"
+[profile.wasm.package.naga-types]
+opt-level = "z"
+[profile.wasm.package.wgpu]
+opt-level = "z"
+[profile.wasm.package.wgpu-core]
+opt-level = "z"
+[profile.wasm.package.wgpu-hal]
+opt-level = "z"
+[profile.wasm.package.wgpu-types]
+opt-level = "z"
+[profile.wasm.package.wgpu-naga-bridge]
+opt-level = "z"
+[profile.wasm.package.glow]
+opt-level = "z"
+[profile.wasm.package.codespan-reporting]
+opt-level = "z"
+[profile.wasm.package.web-sys]
+opt-level = "z"
+[profile.wasm.package.js-sys]
+opt-level = "z"
+[profile.wasm.package.wasm-bindgen]
+opt-level = "z"
+[profile.wasm.package.lyon_tessellation]
+opt-level = "z"
+[profile.wasm.package.lyon_path]
+opt-level = "z"
+[profile.wasm.package.lyon_geom]
+opt-level = "z"
+[profile.wasm.package.image]
+opt-level = "z"
+[profile.wasm.package.gif]
+opt-level = "z"
+[profile.wasm.package.zune-jpeg]
+opt-level = "z"
+[profile.wasm.package.png]
+opt-level = "z"
+[profile.wasm.package.styk-piv]
+opt-level = "z"
+[profile.wasm.package.styk-codec-wasm]
+opt-level = "z"
+[profile.wasm.package.styk-drawing-wasm]
+opt-level = "z"
 
 # The WebAssembly module for iterating and diagnosing (`engine-build.mjs --dev`): built in a fraction of the time and
 # never measured for a result. D10 holds here too: symbol names must survive linking.

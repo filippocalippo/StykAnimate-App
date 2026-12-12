@@ -71,6 +71,7 @@ fn a_box_figure_reads_into_typed_views() {
     assert!(doc.notes.is_empty(), "{:?}", doc.notes);
     let figure = figure(&doc, FIGURE);
     let boxed = figure.box_figure.as_ref().expect("a box figure");
+    assert!(!figure.is_direct_drawable(), "the plain fast path would replace box faces with segments");
     assert_eq!((boxed.version, boxed.unit, boxed.steps, boxed.texture, boxed.asset), (1, 4.0, 8, [64, 64], Some(0)));
     // Parent before child: the body, its four children in record order, then the hand below the right arm.
     let ids: Vec<u32> = boxed.order.iter().map(|&i| figure.segments[i as usize].id).collect();

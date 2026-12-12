@@ -129,39 +129,41 @@ impl Aux {
     /// The canvas's surface and renderer; its picture is cleared to the probe colour so the
     /// interface can check, in the same task, that the copy reaches the page.
     fn create(stage: &Stage, canvas: web_sys::OffscreenCanvas) -> Result<Aux, JsError> {
+        let gpu = stage.gpu.as_ref().ok_or_else(|| js_error("the stage has no GPU device"))?;
         let (width, height) = (canvas.width().max(1), canvas.height().max(1));
-        let surface = stage.instance.create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas)).map_err(js_error)?;
-        let config = wgpu::SurfaceConfiguration { width, height, ..stage.config.clone() };
-        surface.configure(&stage.device, &config);
-        probe(&surface, &config, &stage.device, &stage.queue);
-        let mut renderer = Renderer::new(&stage.device, &stage.queue, config.format);
-        renderer.set_float_effects(stage.renderer.float_effects());
+        let surface = gpu.instance.create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas)).map_err(js_error)?;
+        let config = wgpu::SurfaceConfiguration { width, height, ..gpu.config.clone() };
+        surface.configure(&gpu.device, &config);
+        probe(&surface, &config, &gpu.device, &gpu.queue);
+        let mut renderer = Renderer::new(&gpu.device, &gpu.queue, config.format);
+        renderer.set_float_effects(gpu.renderer.float_effects());
         Ok(Aux { surface, config, renderer, shared: None })
     }
 
     /// Draws `list` under `view` into the canvas, at `width × height`.
     fn draw(&mut self, stage: &Stage, list: &Arc<DrawList>, view: &ViewParams, width: u32, height: u32, grid: DrawingGrid) -> bool {
+        let Some(gpu) = stage.gpu.as_ref() else { return false };
         self.renderer.set_drawing_grid(grid);
         let atlas = stage.atlas_of.map(|(lineage, pages)| (lineage, pages, stage.atlas_serial));
         if self.shared != atlas {
-            self.renderer.share_sprites(&stage.renderer);
+            self.renderer.share_sprites(&gpu.renderer);
             self.shared = atlas;
         }
         let (width, height) = (width.max(1), height.max(1));
         if (width, height) != (self.config.width, self.config.height) {
             self.config.width = width;
             self.config.height = height;
-            self.surface.configure(&stage.device, &self.config);
+            self.surface.configure(&gpu.device, &self.config);
         }
         let target = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             _ => {
-                self.surface.configure(&stage.device, &self.config);
+                self.surface.configure(&gpu.device, &self.config);
                 return false;
             }
         };
         self.renderer.set_list(list);
-        let mut encoder = stage.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("styk view") });
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("styk view") });
         self.renderer.render(&mut encoder, view, [width, height]);
         {
             let target_view = target.texture.create_view(&Default::default());
@@ -180,8 +182,8 @@ impl Aux {
             });
             self.renderer.present(&mut pass);
         }
-        stage.queue.submit([encoder.finish()]);
-        stage.queue.present(target);
+        gpu.queue.submit([encoder.finish()]);
+        gpu.queue.present(target);
         true
     }
 }

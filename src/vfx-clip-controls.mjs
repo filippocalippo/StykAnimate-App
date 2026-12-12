@@ -56,7 +56,7 @@ export function openGroupMenu(host,clip,id,anchor){
 
 const groupRow=target=>target.closest('[data-group-effect]');
 export function groupDragStart(host,event){
- const grip=event.target.closest('[data-vfx-group-drag]');if(!grip)return false;
+ const grip=event.target?.closest?.('[data-vfx-group-drag]');if(!grip)return false;
  if(grip.disabled){event.preventDefault();return true;}
  const row=groupRow(grip);host.commit();host.groupDrag={clip:row.closest('[data-clip-id]').dataset.clipId,id:row.dataset.groupEffect};
  event.stopPropagation();event.dataTransfer.setData('application/x-styk-vfx-group',JSON.stringify(host.groupDrag));event.dataTransfer.effectAllowed='move';row.classList.add('is-dragging');return true;

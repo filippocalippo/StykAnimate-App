@@ -118,11 +118,21 @@ impl From<FileError> for SaveError {
     }
 }
 
-/// What a save asks of the memory beyond the document it reads: the lifted sections (about half of what the document holds in
-/// the engine, measured 167 MiB of raw container for 214 MiB live), the Pivot original twice (the copy a blob shares and the
-/// payload section) and the compressed file.
-fn working_bytes(source: usize) -> usize {
-    (64 << 20) + styk_alloc::live_bytes() / 2 + 2 * source
+/// What a save asks of the memory beyond the document it reads: the lifted sections (estimated from
+/// this project's own trees rather than global `live_bytes()`, which includes other open tabs, undo
+/// history and caches), the Pivot original twice (the copy a blob shares and the payload section)
+/// and the compressed file.
+fn working_bytes(trees: &[Value], source: usize, cancel: &dyn Fn() -> bool) -> Result<usize, SaveError> {
+    let refs: Vec<&Value> = trees.iter().collect();
+    let mut checks = 0usize;
+    let doc_bytes = styk_doc::retained_bytes_checked(&refs, |_| {
+        checks += 1;
+        if (checks == 1 || checks & 4095 == 0) && cancel() { Err(SaveError::Cancelled) } else { Ok(()) }
+    })?;
+    let non_source = doc_bytes.saturating_sub(source);
+    let live = styk_alloc::live_bytes();
+    let doc_work = if live > 0 { (non_source / 2).min(live / 2) } else { non_source / 2 };
+    Ok((64 << 20) + doc_work + 2 * source)
 }
 
 /// The host of a save on the engine's worker: the question to the interface's cancel flag, a clock, and the engine's other workers for the
@@ -171,6 +181,12 @@ impl Host for EngineHost<'_> {
             }
         }
     }
+
+    fn shed_caches(&self) {
+        if let Some(engine) = self.engine {
+            engine.shed_caches();
+        }
+    }
 }
 
 /// The container of a project: `trees` are the documents of the movieclips being edited, outermost first, then the document
@@ -189,11 +205,18 @@ pub fn save_project(trees: &[Value], scopes: &[f64], request: ProjectRequest, ho
     let Some(mut document) = trees.last().cloned() else { return Err(SaveError::Refused("errors.documentExportWorker.theDocumentSnapshotWasNotInitialized".into())) };
     debug_assert_eq!(scopes.len() + 1, trees.len(), "one movieclip per document it was entered from");
     let source = if request.original_first { carried_len(&document) } else { 0 };
-    let _memory = match request.reservation {
-        Some(token) => styk_alloc::reserve_named(token, working_bytes(source)),
-        None => styk_alloc::reserve(working_bytes(source)),
-    }
-    .map_err(SaveError::OutOfMemory)?;
+    let wanted = working_bytes(trees, source, cancel)?;
+    let reserve = |bytes| match request.reservation {
+        Some(token) => styk_alloc::reserve_named(token, bytes),
+        None => styk_alloc::reserve(bytes),
+    };
+    let _memory = match reserve(wanted) {
+        Ok(guard) => guard,
+        Err(_) => {
+            host.shed_caches();
+            reserve(wanted).map_err(SaveError::OutOfMemory)?
+        }
+    };
     let hold = Hold { cancel };
     for (parent, &type_id) in trees.iter().zip(scopes).rev() {
         document = fold_movieclip(parent, type_id, &document)?;
