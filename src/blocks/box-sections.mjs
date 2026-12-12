@@ -309,13 +309,16 @@ export function installBoxSections(app) {
     const t = target(), options = t && stepOptions(t, direction, tilt);
     if (options) { app.pause(); app.finishEdit(); editor.stepBoxTurn(options); }
   });
-  app.actions['box-turn-left'] = () => step(-1);
-  app.actions['box-turn-right'] = () => step(1);
-  app.actions['box-tilt-down'] = () => step(-1, true);
-  app.actions['box-tilt-up'] = () => step(1, true);
-  // The part put back where it hangs, or all of its pose reset (src/blocks/part-handles.mjs): one history step each.
-  app.actions['box-part-put-back'] = () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'offset'); });
-  app.actions['box-part-reset'] = () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'all'); });
+  const {actions} = app;
+  Object.assign(actions, {
+    'box-turn-left': () => step(-1),
+    'box-turn-right': () => step(1),
+    'box-tilt-down': () => step(-1, true),
+    'box-tilt-up': () => step(1, true),
+    // Put the part back where it hangs, or reset its whole pose, each in one history step.
+    'box-part-put-back': () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'offset'); }),
+    'box-part-reset': () => run(() => { app.pause(); app.finishEdit(); resetPart(editor, 'all'); }),
+  });
 
   /**
    * The selected part's field `input` is (its Angle, or Position's X or Y), as what a drag of it is called, its value now and how to

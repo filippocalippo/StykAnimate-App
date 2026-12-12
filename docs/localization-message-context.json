@@ -3477,7 +3477,7 @@
   },
   "blocksCharacters.packChanged": {
     "locations": [
-      "src/blocks/box-sections.mjs:453"
+      "src/blocks/box-sections.mjs:456"
     ],
     "context": "reskin(found.definition, made, 'blocksCharacters.packChanged');"
   },
@@ -3516,13 +3516,14 @@
       "src/blocks/box-sections.mjs:162",
       "src/blocks/part-handles.mjs:297",
       "src/hotkey-labels.mjs:115",
-      "src/ui/command-catalog.mjs:301"
+      "src/ui/command-catalog.mjs:305"
     ],
     "context": "actions: partOffsets(editor) ? [{action: 'box-part-reset', icon: 'reset', label: interfaceText('blocksCharacters.part.reset'), labelKey: 'blocksCharacters.part."
   },
   "blocksCharacters.part.resetPosition": {
     "locations": [
-      "src/blocks/box-sections.mjs:186"
+      "src/blocks/box-sections.mjs:186",
+      "src/ui/command-catalog.mjs:303"
     ],
     "context": "label: interfaceText('blocksCharacters.part.resetPosition'), labelKey: 'blocksCharacters.part.resetPosition',"
   },
@@ -3643,7 +3644,8 @@
   },
   "blocksCharacters.tiltDown": {
     "locations": [
-      "src/blocks/box-sections.mjs:152"
+      "src/blocks/box-sections.mjs:152",
+      "src/ui/command-catalog.mjs:301"
     ],
     "context": "down: {action: 'box-tilt-down', icon: 'step-down', label: interfaceText('blocksCharacters.tiltDown'), labelKey: 'blocksCharacters.tiltDown'},"
   },
@@ -3661,7 +3663,8 @@
   },
   "blocksCharacters.tiltUp": {
     "locations": [
-      "src/blocks/box-sections.mjs:153"
+      "src/blocks/box-sections.mjs:153",
+      "src/ui/command-catalog.mjs:302"
     ],
     "context": "up: {action: 'box-tilt-up', icon: 'step-up', label: interfaceText('blocksCharacters.tiltUp'), labelKey: 'blocksCharacters.tiltUp'}};"
   },
@@ -4058,14 +4061,14 @@
   "blocksWorld.command.box": {
     "locations": [
       "src/hotkey-labels.mjs:319",
-      "src/ui/command-catalog.mjs:328"
+      "src/ui/command-catalog.mjs:332"
     ],
     "context": "\"key\": \"blocksWorld.command.box\""
   },
   "blocksWorld.command.break": {
     "locations": [
       "src/hotkey-labels.mjs:313",
-      "src/ui/command-catalog.mjs:326"
+      "src/ui/command-catalog.mjs:330"
     ],
     "context": "\"key\": \"blocksWorld.command.break\""
   },
@@ -4078,21 +4081,21 @@
   "blocksWorld.command.fill": {
     "locations": [
       "src/hotkey-labels.mjs:316",
-      "src/ui/command-catalog.mjs:327"
+      "src/ui/command-catalog.mjs:331"
     ],
     "context": "\"key\": \"blocksWorld.command.fill\""
   },
   "blocksWorld.command.pick": {
     "locations": [
       "src/hotkey-labels.mjs:325",
-      "src/ui/command-catalog.mjs:330"
+      "src/ui/command-catalog.mjs:334"
     ],
     "context": "\"key\": \"blocksWorld.command.pick\""
   },
   "blocksWorld.command.place": {
     "locations": [
       "src/hotkey-labels.mjs:310",
-      "src/ui/command-catalog.mjs:325"
+      "src/ui/command-catalog.mjs:329"
     ],
     "context": "\"key\": \"blocksWorld.command.place\""
   },
@@ -4105,7 +4108,7 @@
   "blocksWorld.command.select": {
     "locations": [
       "src/hotkey-labels.mjs:322",
-      "src/ui/command-catalog.mjs:329"
+      "src/ui/command-catalog.mjs:333"
     ],
     "context": "\"key\": \"blocksWorld.command.select\""
   },
@@ -7348,7 +7351,7 @@
   },
   "commands.about": {
     "locations": [
-      "src/ui/command-catalog.mjs:343"
+      "src/ui/command-catalog.mjs:347"
     ],
     "context": "['about', english[\"commands.about\"], 'help', {labelKey: \"commands.about\"}],"
   },
@@ -7551,7 +7554,7 @@
   },
   "commands.checkUpdates": {
     "locations": [
-      "src/ui/command-catalog.mjs:345"
+      "src/ui/command-catalog.mjs:349"
     ],
     "context": "['check-updates', english[\"commands.checkUpdates\"], 'import', {labelKey: \"commands.checkUpdates\", requires: ['desktop:updates']}],"
   },
@@ -7564,13 +7567,13 @@
   },
   "commands.close": {
     "locations": [
-      "src/ui/command-catalog.mjs:360"
+      "src/ui/command-catalog.mjs:364"
     ],
     "context": "['close', english[\"commands.close\"], 'close', {labelKey: \"commands.close\", requires: ['desktop'], keywords: ['exit', 'close window']}],"
   },
   "commands.closeDialog": {
     "locations": [
-      "src/ui/command-catalog.mjs:361"
+      "src/ui/command-catalog.mjs:365"
     ],
     "context": "['close-dialog', english[\"commands.closeDialog\"], 'close', {...internal, labelKey: \"commands.closeDialog\"}],"
   },
@@ -7644,123 +7647,123 @@
   },
   "commands.donate": {
     "locations": [
-      "src/ui/command-catalog.mjs:350"
+      "src/ui/command-catalog.mjs:354"
     ],
     "context": "['donate', english[\"commands.donate\"], 'heart', {labelKey: \"commands.donate\", requires: ['desktop:updates'], keywords: ['donate']}],"
   },
   "commands.drawingApply": {
     "locations": [
       "src/hotkey-labels.mjs:469",
-      "src/ui/command-catalog.mjs:314"
+      "src/ui/command-catalog.mjs:318"
     ],
     "context": "\"key\": \"commands.drawingApply\""
   },
   "commands.drawingBrush": {
     "locations": [
       "src/hotkey-labels.mjs:382",
-      "src/ui/command-catalog.mjs:304"
+      "src/ui/command-catalog.mjs:308"
     ],
     "context": "\"key\": \"commands.drawingBrush\""
   },
   "commands.drawingDeselect": {
     "locations": [
       "src/hotkey-labels.mjs:475",
-      "src/ui/command-catalog.mjs:316"
+      "src/ui/command-catalog.mjs:320"
     ],
     "context": "\"key\": \"commands.drawingDeselect\""
   },
   "commands.drawingEraser": {
     "locations": [
       "src/hotkey-labels.mjs:385",
-      "src/ui/command-catalog.mjs:305"
+      "src/ui/command-catalog.mjs:309"
     ],
     "context": "\"key\": \"commands.drawingEraser\""
   },
   "commands.drawingFill": {
     "locations": [
       "src/hotkey-labels.mjs:388",
-      "src/ui/command-catalog.mjs:306"
+      "src/ui/command-catalog.mjs:310"
     ],
     "context": "\"key\": \"commands.drawingFill\""
   },
   "commands.drawingFillSelection": {
     "locations": [
       "src/hotkey-labels.mjs:481",
-      "src/ui/command-catalog.mjs:318"
+      "src/ui/command-catalog.mjs:322"
     ],
     "context": "\"key\": \"commands.drawingFillSelection\""
   },
   "commands.drawingFlipView": {
     "locations": [
-      "src/ui/command-catalog.mjs:321"
+      "src/ui/command-catalog.mjs:325"
     ],
     "context": "['drawing-flip-view', english[\"commands.drawingFlipView\"], 'flip', {labelKey: \"commands.drawingFlipView\", ...draw, toggle: true, keywords: ['mirror canvas']}],"
   },
   "commands.drawingHarder": {
     "locations": [
       "src/hotkey-labels.mjs:406",
-      "src/ui/command-catalog.mjs:312"
+      "src/ui/command-catalog.mjs:316"
     ],
     "context": "\"key\": \"commands.drawingHarder\""
   },
   "commands.drawingInvertSelection": {
     "locations": [
       "src/hotkey-labels.mjs:478",
-      "src/ui/command-catalog.mjs:317"
+      "src/ui/command-catalog.mjs:321"
     ],
     "context": "\"key\": \"commands.drawingInvertSelection\""
   },
   "commands.drawingLarger": {
     "locations": [
       "src/hotkey-labels.mjs:400",
-      "src/ui/command-catalog.mjs:310"
+      "src/ui/command-catalog.mjs:314"
     ],
     "context": "\"key\": \"commands.drawingLarger\""
   },
   "commands.drawingLasso": {
     "locations": [
       "src/hotkey-labels.mjs:391",
-      "src/ui/command-catalog.mjs:307"
+      "src/ui/command-catalog.mjs:311"
     ],
     "context": "\"key\": \"commands.drawingLasso\""
   },
   "commands.drawingMirror": {
     "locations": [
-      "src/ui/command-catalog.mjs:319"
+      "src/ui/command-catalog.mjs:323"
     ],
     "context": "['drawing-mirror', english[\"commands.drawingMirror\"], 'flip', {labelKey: \"commands.drawingMirror\", ...draw, toggle: true, keywords: ['symmetry']}],"
   },
   "commands.drawingSelectAll": {
     "locations": [
       "src/hotkey-labels.mjs:472",
-      "src/ui/command-catalog.mjs:315"
+      "src/ui/command-catalog.mjs:319"
     ],
     "context": "\"key\": \"commands.drawingSelectAll\""
   },
   "commands.drawingShape": {
     "locations": [
       "src/hotkey-labels.mjs:394",
-      "src/ui/command-catalog.mjs:308"
+      "src/ui/command-catalog.mjs:312"
     ],
     "context": "\"key\": \"commands.drawingShape\""
   },
   "commands.drawingSmaller": {
     "locations": [
       "src/hotkey-labels.mjs:397",
-      "src/ui/command-catalog.mjs:309"
+      "src/ui/command-catalog.mjs:313"
     ],
     "context": "\"key\": \"commands.drawingSmaller\""
   },
   "commands.drawingSofter": {
     "locations": [
       "src/hotkey-labels.mjs:403",
-      "src/ui/command-catalog.mjs:311"
+      "src/ui/command-catalog.mjs:315"
     ],
     "context": "\"key\": \"commands.drawingSofter\""
   },
   "commands.drawingSwapColors": {
     "locations": [
-      "src/ui/command-catalog.mjs:320"
+      "src/ui/command-catalog.mjs:324"
     ],
     "context": "['drawing-swap-colors', english[\"commands.drawingSwapColors\"], 'reset', {labelKey: \"commands.drawingSwapColors\", ...draw, keywords: ['colours', 'foreground', 'b"
   },
@@ -7898,7 +7901,7 @@
   },
   "commands.feedback": {
     "locations": [
-      "src/ui/command-catalog.mjs:347"
+      "src/ui/command-catalog.mjs:351"
     ],
     "context": "['feedback', english[\"commands.feedback\"], 'message', {labelKey: \"commands.feedback\", requires: ['desktop:feedback'], keywords: ['feedback', 'support', 'bug']}]"
   },
@@ -8033,14 +8036,14 @@
   },
   "commands.libraryOpen": {
     "locations": [
-      "src/ui/command-catalog.mjs:336"
+      "src/ui/command-catalog.mjs:340"
     ],
     "context": "['library-open', english[\"commands.libraryOpen\"], 'import', {...internal, labelKey: \"commands.libraryOpen\"}],"
   },
   "commands.libraryRename": {
     "locations": [
       "src/hotkey-labels.mjs:496",
-      "src/ui/command-catalog.mjs:337"
+      "src/ui/command-catalog.mjs:341"
     ],
     "context": "\"key\": \"commands.libraryRename\""
   },
@@ -8058,19 +8061,19 @@
   },
   "commands.maximize": {
     "locations": [
-      "src/ui/command-catalog.mjs:359"
+      "src/ui/command-catalog.mjs:363"
     ],
     "context": "['maximize', english[\"commands.maximize\"], 'maximize', {labelKey: \"commands.maximize\", requires: ['desktop']}],"
   },
   "commands.menu": {
     "locations": [
-      "src/ui/command-catalog.mjs:354"
+      "src/ui/command-catalog.mjs:358"
     ],
     "context": "['menu', english[\"commands.menu\"], 'more', {...internal, labelKey: \"commands.menu\"}],"
   },
   "commands.minimize": {
     "locations": [
-      "src/ui/command-catalog.mjs:358"
+      "src/ui/command-catalog.mjs:362"
     ],
     "context": "['minimize', english[\"commands.minimize\"], 'minimize', {labelKey: \"commands.minimize\", requires: ['desktop']}],"
   },
@@ -8371,7 +8374,7 @@
   "commands.privacy": {
     "locations": [
       "src/application-menu.mjs:93",
-      "src/ui/command-catalog.mjs:349"
+      "src/ui/command-catalog.mjs:353"
     ],
     "context": "help: [messageTuple(['help', 'help', interfaceText(\"applicationMenu.keyboardShortcuts\"), '?'], {2: {key: \"applicationMenu.keyboardShortcuts\", params: {}}}), mes"
   },
@@ -8384,7 +8387,7 @@
   },
   "commands.releaseNotes": {
     "locations": [
-      "src/ui/command-catalog.mjs:344"
+      "src/ui/command-catalog.mjs:348"
     ],
     "context": "['release-notes', english[\"commands.releaseNotes\"], 'file', {labelKey: \"commands.releaseNotes\", requires: ['desktop:updates'], keywords: ['release notes', 'chan"
   },
@@ -8416,7 +8419,7 @@
   },
   "commands.restartUpdate": {
     "locations": [
-      "src/ui/command-catalog.mjs:346"
+      "src/ui/command-catalog.mjs:350"
     ],
     "context": "['restart-update', english[\"commands.restartUpdate\"], 'import', {labelKey: \"commands.restartUpdate\", requires: ['update-ready']}],"
   },
@@ -8705,14 +8708,14 @@
   },
   "commands.tutorialLeave": {
     "locations": [
-      "src/ui/command-catalog.mjs:342"
+      "src/ui/command-catalog.mjs:346"
     ],
     "context": "['tutorial-leave', english[\"commands.tutorialLeave\"], 'close', {labelKey: \"commands.tutorialLeave\", ...internal}],"
   },
   "commands.tutorials": {
     "locations": [
       "src/application-menu.mjs:93",
-      "src/ui/command-catalog.mjs:341"
+      "src/ui/command-catalog.mjs:345"
     ],
     "context": "help: [messageTuple(['help', 'help', interfaceText(\"applicationMenu.keyboardShortcuts\"), '?'], {2: {key: \"applicationMenu.keyboardShortcuts\", params: {}}}), mes"
   },
@@ -8724,7 +8727,7 @@
   },
   "commands.website": {
     "locations": [
-      "src/ui/command-catalog.mjs:351"
+      "src/ui/command-catalog.mjs:355"
     ],
     "context": "['website', english[\"commands.website\"], 'link', {labelKey: \"commands.website\", requires: ['desktop:stats']}],"
   },
@@ -25654,14 +25657,14 @@
   "menu.performance": {
     "locations": [
       "src/localization-bindings.mjs:208",
-      "src/ui/command-catalog.mjs:348"
+      "src/ui/command-catalog.mjs:352"
     ],
     "context": "performance: 'menu.performance', copy: 'common.copy', cut: 'common.cut',"
   },
   "menu.settings": {
     "locations": [
       "src/localization-bindings.mjs:207",
-      "src/ui/command-catalog.mjs:357"
+      "src/ui/command-catalog.mjs:361"
     ],
     "context": "export: 'common.export', settings: 'menu.settings', help: 'menu.shortcuts',"
   },
@@ -25671,7 +25674,7 @@
       "src/hotkey-labels.mjs:40",
       "src/localization-bindings.mjs:191",
       "src/localization-bindings.mjs:207",
-      "src/ui/command-catalog.mjs:340"
+      "src/ui/command-catalog.mjs:344"
     ],
     "context": "{ label: t('desktop.main.help'), submenu: [item(t('menu.shortcuts'), 'help'), item(t('desktop.main.checkForUpdates'), 'check-updates'), item(t('desktop.main.wha"
   },
@@ -26882,7 +26885,7 @@
   "overlays.palette.open": {
     "locations": [
       "src/app-menus.mjs:276",
-      "src/ui/command-catalog.mjs:356"
+      "src/ui/command-catalog.mjs:360"
     ],
     "context": "command: \"command-palette\", icon: \"search\", label: commands.label(\"command-palette\"), labelKey: \"overlays.palette.open\","
   },
