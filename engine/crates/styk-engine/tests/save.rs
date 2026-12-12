@@ -545,14 +545,12 @@ fn save_sheds_caches_before_refusing_on_tight_memory() {
         }
     }
     let tree = tree("engine/tests/edit/startup.document.json");
-    // Reserve enough so the ~64 MiB save initially exceeds headroom, then release it in shed_caches()
-    // with plenty of slack even while sibling tests in this binary make concurrent reservations.
-    let held = styk_alloc::reserve(512 << 20).expect("unbounded reserve succeeds");
-    let baseline = styk_alloc::live_bytes() + styk_alloc::reserved_bytes();
-    // Ceiling is 15/16 of limit; choose limit so ceiling is ~30 MiB above `baseline` (too small for
-    // ~64 MiB while `held` is live, plenty once `shed_caches()` drops the 512 MiB reservation).
-    let limit = ((baseline + (30 << 20)) * 16) / 15;
-    styk_alloc::with_limit(limit, || {
+    // Reservations are process-wide. Other saves can release theirs between sampling the
+    // total and starting this save. Fill our test limit with the fake cache alone, leaving
+    // ample room for concurrent saves after shedding it. This reserves no physical memory.
+    const LIMIT: usize = 2 << 30;
+    let held = styk_alloc::reserve(LIMIT).expect("unbounded reserve succeeds");
+    styk_alloc::with_limit(LIMIT, || {
         let host = SheddingHost { sheds: AtomicUsize::new(0), held: std::sync::Mutex::new(Some(held)) };
         let written = save_project(std::slice::from_ref(&tree), &[], ProjectRequest { name: None, original_first: false, reservation: None }, &host);
         assert!(written.is_ok(), "save succeeds after shedding caches: {written:?}");
