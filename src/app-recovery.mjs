@@ -22,6 +22,7 @@ export function createAppRecovery(ctx) {
   function scheduleRecovery(delay = state.settings.autosaveSeconds * 1000 * (state.recoveryBackoff || 1)) {
     clearTimer(state.recoveryTimer);
     state.recoveryTimer = null;
+    if (ctx.course?.owns()) { ctx.course.schedule(); return; }
     const interval = state.settings.autosaveSeconds * 1000;
     if (!interval || !editor.dirty) {
       recoveryDeadline.reset();
@@ -44,6 +45,7 @@ export function createAppRecovery(ctx) {
         scheduleRecovery();
         return;
       }
+      if (ctx.course?.owns()) { ctx.course.schedule(); return; }
       if (!editor.dirty) return;
       const epoch = getSaveMutationEpoch();
       const checkpoint = documentCheckpoint(editor, state.documentToken, epoch),

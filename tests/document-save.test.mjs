@@ -17,7 +17,7 @@ const changeAt = source.indexOf('editor.addEventListener("change", (e) => {');
 const epochSource = source.slice(source.indexOf('  const kind = e.detail?.kind;', changeAt), source.indexOf("  if ((['toggle-selection'", changeAt));
 
 /** Exercise the application's actual save/close functions with staged I/O. */
-function app({browser = false, exportDocument = null} = {}) {
+function app({browser = false, exportDocument = null, course = null} = {}) {
   const editor = {report: {}, revision: 1, dirty: true, name: 'Animation', markSaved() {this.dirty = false;}};
   const state = {documentToken: 'document-1'}, manualSave = new DocumentSave(), recoveryDeadline = new RecoveryDeadline();
   const calls = {pickers: 0, writes: 0, committed: 0, closed: 0, restarted: 0, failed: [], statuses: [], cleared: []};
@@ -30,7 +30,7 @@ function app({browser = false, exportDocument = null} = {}) {
     async setDocumentState(value) {await hooks.publish(value);},
     async close(checkpoint) {calls.closed++; return hooks.close(checkpoint);}, async restartForUpdate() {calls.restarted++;},
   };
-  const context = vm.createContext({editor, state, manualSave, recoveryDeadline, projects,
+  const context = vm.createContext({editor, state, manualSave, recoveryDeadline, projects, course,
     documentCheckpoint, matchesDocumentCheckpoint, AbortController, DOMException,
     navigator: {userActivation: {isActive: true}},
     exportFlow: {async openExportSink() {calls.pickers++; return hooks.picker();}},
@@ -47,6 +47,17 @@ function app({browser = false, exportDocument = null} = {}) {
   const functions = vm.runInContext(`let savingDocument = false, lastSave = null, saveMutationEpoch = 0, finalizingDocument = false, recoveredEpoch = -1;\n${saveSource}\nfunction editorChanged(e) {${epochSource}}\n({saveNative, finishDocumentAction, saveEveryProjectThen, checkpoint: () => lastSave, emitChange: kind => editorChanged({detail: {kind}})})`, context);
   return {editor, state, calls, hooks, projects, ...functions};
 }
+
+test('Save for a bound course tab cannot write through the native or browser file picker', async () => {
+  for (const browser of [true, false]) {
+    const saves = [];
+    const a = app({browser, course: {owns: () => true, save: async copy => { saves.push(copy); return !copy; }}});
+    assert.equal(await a.saveNative(), true);
+    assert.equal(await a.saveNative({saveAs: true}), false);
+    assert.deepEqual(saves, [false, true]);
+    assert.equal(a.calls.pickers, 0); assert.equal(a.calls.writes, 0);
+  }
+});
 
 test('duplicate Save input joins one native write, including the pending chooser', async () => {
   const a = app(), held = deferred(); a.hooks.write = () => held.promise;

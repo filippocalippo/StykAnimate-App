@@ -4,6 +4,15 @@ Home is the page the app opens on: the person's projects, a way to start a new a
 It is a page over the editor, not another document. The open projects stay open behind it, and it steps aside
 as soon as a project comes to the front or a command works on the animation. The design is the "Home as a place of its own in the band" concept, with the project organization added.
 
+## Optional course
+
+The header has one quiet entry for a [private school course](COURSES.md). After explicit
+login the existing Home page displays the student's personal files, named group
+folders, exercises and trash. Teachers lead with All files and a roster. A single
+inline inspector holds notes, actions, versions and membership editing. The same
+project tabs remain visible and This computer returns to native local Home, including
+tutorials and recent files. Course files are not added to local recents.
+
 ## Where it lives
 
 - `#home` is the last child of `.workspace` in `index.html`. It covers the workspace grid (`position: absolute;

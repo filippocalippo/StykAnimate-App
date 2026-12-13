@@ -1,7 +1,9 @@
 # Web build (Cloudflare)
 
 The editor also runs as a static website. It is the same code as the desktop app,
-Pivot codec included; nothing about a project is sent to a server.
+Pivot codec included. Local projects are not uploaded. The optional [course workspace](COURSES.md)
+uses a separate, authenticated Worker on a narrow same-origin route. The service worker
+does not cache that route, and the static build contains no credentials or backend code.
 
 ```bash
 npm ci

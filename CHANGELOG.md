@@ -6,6 +6,10 @@ What's new in each version of StykAnimate.
 
 ## [Unreleased]
 
+### Added
+
+- On installations with a course service, sign in from Home to sync personal files across computers, work in shared group folders and get notes on individual versions. Teachers can issue accounts individually or in supervised batches, reset a password, suspend or retire a student, manage group access, browse classroom files and optionally share exercises. Students choose a private password on first sign-in.
+
 ### Fixed
 
 - Fixed a startup error that could prevent the app from opening.

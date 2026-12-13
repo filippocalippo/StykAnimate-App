@@ -1,0 +1,13 @@
+{
+  "$schema": "../web/node_modules/wrangler/config-schema.json",
+  "name": "stykanimate-course",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-09-10",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {"enabled":false},
+  "routes": [{"pattern":"app.stykanimate.com/courses/v1/*","zone_name":"stykanimate.com"}],
+  "d1_databases": [{"binding":"DB","database_name":"stykanimate-course","database_id":"REPLACE_WITH_AN_ISOLATED_COURSE_DATABASE_ID"}],
+  "r2_buckets": [{"binding":"FILES","bucket_name":"stykanimate-course"}],
+  "vars": {"COURSE_NAME":"Storie in movimento","MAX_COURSE_BYTES":"1073741824"}
+}

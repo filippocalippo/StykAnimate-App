@@ -56,6 +56,7 @@ import { BrowserRecoverySession } from './browser-recovery.mjs';
 import {DocumentSave, RecoveryDeadline, documentCheckpoint, matchesDocumentCheckpoint} from './document-save.mjs';
 import {createProjectTabsHost} from './project-tabs-host.mjs';
 import {createHome} from './home/home.mjs';
+import {createCourse} from './course/workspace.mjs';
 import {createTutorials} from './tutorials/tutorials.mjs';
 import {installProjectTabs} from './shell/project-tabs-view.mjs';
 import {createProjectSwitcher} from './shell/project-switcher.mjs';
@@ -203,7 +204,7 @@ let documentActivation = Promise.resolve();
 // The mutation epoch the project in front had when its recovery copy was last written (-1: it has none).
 let recoveredEpoch = -1;
 // A project is opening or closing: its save target is being bound, so nothing else may come to the front.
-let projectTransitions = 0;
+let projectTransitions = 0, course;
 // The open projects (project-tabs-host.mjs, docs/PROJECT-TABS.md): one is live in this editor, the others rest
 // with their history. The hooks are this file's side of a project leaving the front or coming to it.
 const projects = createProjectTabsHost({editor, hooks: {
@@ -211,7 +212,7 @@ const projects = createProjectTabsHost({editor, hooks: {
   capture: () => captureProject(),
   restore: (saved) => restoreProject(saved),
   shown: (record, saved) => projectShown(saved),
-  confirmClose: () => dialogs.confirmReplace(),
+  confirmClose: () => course?.verifiedClose() || dialogs.confirmReplace(),
   blank: () => blankProject(),
   release: (record) => releaseProject(record),
   refuse: (reason) => projectRefused(reason),
@@ -961,7 +962,7 @@ function logActivity(text, error = false, busy = false) {
   if (messageKey) localizedText($("status"), messageKey, messageParams);
   else setText($("status"), text);
   setAttr($("status-dot"), "class", `status-dot${error ? " error" : busy ? " busy" : ""}`);
-  activityLog.unshift({ time: Date.now(), text: String(text), error: Boolean(error) });
+  activityLog.unshift({ time: Date.now(), text: String(text), error: Boolean(error), course: Boolean(course?.owns() || course?.opening()) });
   if (activityLog.length > 40) activityLog.length = 40;
   if (busy) {
     if (activityTask) activityTask.update({ title: text, titleKey: messageKey, titleParams: messageParams });
@@ -1695,7 +1696,7 @@ function loop(now) {
     // A project's picture is read here too: the canvas holds this frame only until it is presented.
     if(pendingProjectPicture && !state.playing){
       const request=pendingProjectPicture,pending=stagePicture();
-      if(pending)void pending.then(bitmap=>{if(bitmap)projectTabsView.setPicture(request.id,bitmap);});
+      if(pending)void pending.then(bitmap=>{if(bitmap){ projectTabsView.setPicture(request.id,bitmap); course?.picture?.(request.id,bitmap); }});
       request.finish(Boolean(pending));
       requestRender(); // The joints left out of the picture come back.
     }
@@ -3213,8 +3214,10 @@ async function settleProject() {
   if (drawingController?.active) { await studioShell.changeMode("animate"); if (drawingController.active) return false; }
   await drawingController?.barrier();
   if (editor._drag || editor._animationEdit || editor._authoredPoseEdit) return false;
+  if (course?.owns() && !await course.flush()) return false;
   // The tab keeps a picture of the project as it was left: one frame, drawn now.
   await requestProjectPicture();
+  if (course?.owns() && editor.dirty && !course.verifiedClose()) return false;
   return !(editor._drag || editor._animationEdit || editor._authoredPoseEdit);
 }
 /**
@@ -3313,6 +3316,7 @@ function blankProject() {
 }
 /** A project closed: what it held outside the editor ends with it. Its recovery copy goes too, as closing decided its changes. */
 function releaseProject(record) {
+  course?.release(record.id);
   const saved = record.state ?? {}, session = record.session;
   if (session) {
     drawingResourcesFor(session.report)?.dispose();
@@ -3332,6 +3336,7 @@ function projectRefused(reason) {
  * rests, so the snapshot needs no revision checks and edits to the project in front do not interrupt it.
  */
 async function writeRestingRecovery(record, signal) {
+  if (course?.owns(record.id)) return false; // Never put course bytes in another user's local recovery list.
   const { report } = record.session, name = sessionProjectName(record.session), saved = record.state;
   const controller = new AbortController(), job = { controller, recovery: true, resting: true };
   const abort = () => controller.abort();
@@ -3582,6 +3587,7 @@ async function openSample(path) {
 }
 function saveNative({ saveAs = false } = {}) {
   if (!manualSave.active) finishCurrentEdit();
+  if (course?.owns()) return course.save(saveAs);
   return manualSave.run({...documentCheckpoint(editor, state.documentToken, saveMutationEpoch), saveAs}, async () => {
     savingDocument = true;
     updateTitle();
@@ -4396,6 +4402,7 @@ const privacy = createPrivacy({ desktop, overlays, t: (key, params) => kitT(key,
 void privacy.refresh().catch(() => {});
 // Home (src/home/home.mjs, docs/HOME.md): the page with the projects and the tutorials, over the workspace.
 const home = createHome({
+  mountCourse: root => course?.mount(root), onCourseHome: () => course?.onHome(), onCourseLeave: () => course?.leave(),
   root: $("home"), editor, state, actions, desktop, overlays, guarded, fail, toast, fit, pause, acceptNativeFile,
   menu: (items, anchor, options) => showCommandMenu(items, anchor, options),
   prompt: (options) => promptText({ ...options, overlays, t: kitT }),
@@ -4409,6 +4416,14 @@ const home = createHome({
   focusStage: () => viewport.focus({ preventScroll: true }),
   settings: () => editorSettings, tutorials: () => tutorials, studio: () => studioShell, privacy,
   startupView: desktop?.startupView ?? window.stykStartupView,
+});
+course = createCourse({overlays, editor, projects, state, home, importFiles, finishCurrentEdit, updateTitle, toast, icon, saveBlob: exportFlow.saveBlob, requestPicture: requestProjectPicture,
+  clearPrivateState: () => {
+    sharedClipboard?.clearPrivate();
+    for(let i=activityLog.length-1;i>=0;i--)if(activityLog[i].course)activityLog.splice(i,1);
+  },
+  epoch: () => saveMutationEpoch, exportBlob: () => runDocumentExport('styk', blob => blob, {recovery: true}),
+  busy: () => Boolean(state.playing || state.scrubbing || state.importing || manualSave.active || projectTransitions || exportJobs.size || editingGestureActive()),
 });
 // The tutorials (src/tutorials/tutorials.mjs, docs/TUTORIALS.md): guided steps in the editor itself, on a practice animation.
 const tutorials = createTutorials({
@@ -5199,6 +5214,7 @@ editor.addEventListener("change", (e) => {
     scheduleRecovery();
 });
 const { scheduleRecovery, offerRecovery } = createAppRecovery({
+  course,
   editor, state, desktop, stats, toasts, exportJobs, manualSave, recoveryDeadline,
   browserRecovery, dialogs, importer, projects,
   editingGestureActive, runDocumentExport, acceptImport,
@@ -5683,7 +5699,7 @@ async function init() {
   }));
   // Frame thumbnails: the engine draws them (src/engine/engine-thumbnails.mjs).
   thumbnailRenderer = createThumbnailRenderer(editor, { stage: () => state.renderer });
-  sharedClipboard = new SharedClipboard(editor, desktop);
+  sharedClipboard = new SharedClipboard(editor, desktop, () => course.owns());
   window.styk.clipboard = sharedClipboard;
   window.styk.thumbnails = thumbnailRenderer;
   timelineHost.mount();

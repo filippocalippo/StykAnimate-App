@@ -17,9 +17,9 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | `styk-engine` | 24 | 28 KiB | 6 | 0 | 0 | 0 | 18 | 63 % | 0 % | 63 % |
 | `styk-eval` | 80 | 327 KiB | 10 | 32 | 2 | 2 | 34 | 31 % | 56 % | 17 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
-| `styk-formats` | 54 | 690 KiB | 20 | 6 | 1 | 22 | 5 | 70 % | 6 % | 7 % |
+| `styk-formats` | 54 | 691 KiB | 20 | 6 | 1 | 22 | 5 | 70 % | 6 % | 7 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
-| **Total** | 357 | 2004 KiB | 82 | 60 | 13 | 28 | 174 | 54 % | 17 % | 27 % |
+| **Total** | 357 | 2005 KiB | 82 | 60 | 13 | 28 | 174 | 54 % | 17 % | 27 % |
 
 ## Engine modules
 
@@ -393,6 +393,7 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | --- | --- | --- | --- |
 | `desktop/appimage-updater.cjs` |  | stays | Electron shell and services |
 | `desktop/audio-service.cjs` |  | stays | Electron shell and services |
+| `desktop/course-proxy.cjs` |  | stays | Private classroom transport for the desktop shell |
 | `desktop/devtools.cjs` |  | stays | Electron shell and services: the developer launch's half of the developer tools, never packaged |
 | `desktop/file-streams.cjs` |  | stays | Electron shell and services |
 | `desktop/font-service.cjs` |  | stays | Electron shell and services |
@@ -424,6 +425,8 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `native/vfw-bridge.cpp` |  | stays | Windows VFW encoder bridge (stays native) |
 | `src/browser-recovery.mjs` |  | stays | file, storage and network services |
 | `src/community-library.mjs` |  | stays | file, storage and network services |
+| `src/course/client.mjs` |  | stays | Course transport and encrypted recovery |
+| `src/course/sync.mjs` |  | stays | Course tab persistence; native project export is unchanged |
 | `src/document-save.mjs` |  | stays | file, storage and network services |
 | `src/frame-clipboard-storage.mjs` |  | removed | deleted with the native frame clipboard (its persistence between runs) (3299 bytes) |
 | `src/library-files.mjs` |  | stays | file, storage and network services |
@@ -484,6 +487,11 @@ Interface: stays in JS.
 | `src/canvas-wheel-zoom.mjs` |  | stays |  |
 | `src/color-picker-magnifier.mjs` |  | stays |  |
 | `src/color-picker.mjs` |  | stays |  |
+| `src/course/details.mjs` |  | stays | Classroom file inspector and version notes |
+| `src/course/dialogs.mjs` |  | stays | Course dialogs |
+| `src/course/files.mjs` |  | stays | Home file browser and previews |
+| `src/course/roster.mjs` |  | stays | Classroom membership and teacher credentials |
+| `src/course/workspace.mjs` |  | stays | Course controls in Home and editor |
 | `src/devtools-gate.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/boundary.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/capture.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |

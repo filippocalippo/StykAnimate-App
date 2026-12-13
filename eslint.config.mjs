@@ -51,6 +51,8 @@ export default [
   },
   // The interface: pages and their workers.
   {files: ['src/**', 'web/*.js'], languageOptions: {globals: {...globals.browser, ...globals.worker, ...globals.serviceworker}}},
+  {files: ['course/worker.mjs','course/secrets.mjs','course/deletion.mjs'], languageOptions: {globals: globals.worker}},
+  {files: ['course/teacher.mjs'], languageOptions: {globals: globals.node}},
   // The desktop shell.
   {files: ['desktop/**/*.cjs'], languageOptions: {sourceType: 'commonjs', globals: globals.node}},
   // Tools and tests run in Node; a browser test also holds functions that run in the page, where `styk` is the app's handle.

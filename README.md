@@ -35,7 +35,9 @@ Everything (decoding, editing, saving and rendering) runs locally.
 
 ## Privacy
 
-Your animations stay on your computer. The desktop app sends anonymous statistics about speed and crashes and which features are used, with no account, no identifier and nothing from your animations. Home says so in one line at first start, and Preferences › Privacy turns them off and shows exactly what was last sent. [docs/STATISTICS.md](docs/STATISTICS.md) lists everything that is sent and why.
+Local projects stay on your computer. If your school runs the optional [private course workspace](docs/COURSES.md), signing in and starting a course project or choosing **Save to my files** saves that copy to the course service. The instructor can see it. Use [supervised first sign-in](docs/COURSES.md#teacher-controls) for classroom batches. Other students see only class templates or their group's shared copies. Signing in does not upload unrelated files.
+
+The desktop app sends anonymous statistics about speed and crashes and which features are used, with no account, no identifier and nothing from your animations. Home says so in one line at first start, and Preferences › Privacy turns them off and shows exactly what was last sent. [docs/STATISTICS.md](docs/STATISTICS.md) lists everything that is sent and why.
 
 ## Build from source
 

@@ -46,6 +46,7 @@ codecs/work_control.py	engine	styk-formats::piv	verified	the app runs styk-piv (
 desktop/appimage-updater.cjs	platform	-	stays	Electron shell and services
 desktop/audio-service.cjs	platform	-	stays	Electron shell and services
 desktop/backend.cjs	platform	styk-formats::service	removed	started the Python codec sidecar; the desktop runs styk-codec-wasm in the page (6079 bytes)
+desktop/course-proxy.cjs	platform	-	stays	Private classroom transport for the desktop shell
 desktop/file-streams.cjs	platform	-	stays	Electron shell and services
 desktop/rename-retry.cjs	platform	-	stays	Electron shell and services
 desktop/font-service.cjs	platform	-	stays	Electron shell and services
@@ -150,6 +151,13 @@ src/community-library.mjs	platform	-	stays	file, storage and network services
 src/connected-timeline.mjs	engine	styk-eval	removed	moved to tests/helpers/legacy-connected-timeline.mjs: only the legacy timeline projection of the tests used it (4378 bytes)
 src/container-cache.mjs	platform	styk-formats::files	removed	the bounded cache of compressed blocks an export worker handed to its replacement; the engine writes the project and keeps no JavaScript cache (3200 bytes)
 src/content-hash.mjs	engine	styk-render::images	removed	deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame
+src/course/client.mjs	platform	-	stays	Course transport and encrypted recovery
+src/course/details.mjs	ui	-	stays	Classroom file inspector and version notes
+src/course/dialogs.mjs	ui	-	stays	Course dialogs
+src/course/files.mjs	ui	-	stays	Home file browser and previews
+src/course/roster.mjs	ui	-	stays	Classroom membership and teacher credentials
+src/course/sync.mjs	platform	-	stays	Course tab persistence; native project export is unchanged
+src/course/workspace.mjs	ui	-	stays	Course controls in Home and editor
 src/demo.mjs	engine	styk-edit	js	
 src/document-export-worker.mjs	engine	styk-formats::save	partial	Rust: container writing (checksums, zstd, framing, figure-file validation: styk-formats::files); Pivot and figure files are made by the engine on this worker (styk-edit/src/export, styk_engine::document_export); the JS still prepares the .styk container
 src/document-export.mjs	engine	styk-formats::save	js	save, portable figure/movieclip, Pivot materialization

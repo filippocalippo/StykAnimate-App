@@ -3,6 +3,7 @@ const { messageError } = require('./localization.cjs');
 
 
 const http = require('node:http');
+const {courseRequest, PREFIX: COURSE_PREFIX} = require('./course-proxy.cjs');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { inside } = require('./fs-utils.cjs');
@@ -110,14 +111,15 @@ function registerAppScheme(protocol) {
     privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true,codeCache:true}}]);
 }
 
-/** Answers the app scheme from the web assets (see `openAssets`). Nothing else is reachable through it: only GET
- * and HEAD, only the host `app`, and `owns(url)` is how the main process recognises the editor page. */
+/** Serves read-only app assets and the narrow course proxy. Only the host `app`;
+ * `owns(url)` is how the main process recognises the editor page. */
 async function handleAppProtocol({protocol, appRoot, resourcesPath, packaged=false, bundleRoot=null}={}) {
   const asset = await openAssets({appRoot,resourcesPath,packaged,bundleRoot});
   protocol.handle(APP_SCHEME, async request => {
     try {
       const url = new URL(request.url);
       if (url.host !== APP_HOST) throw error(403,'host_forbidden',"desktop.webHost.errors.hostForbidden");
+      if (url.pathname.startsWith(COURSE_PREFIX)) return courseRequest(request, url, packaged);
       if (!['GET','HEAD'].includes(request.method)) throw error(405,'method_not_allowed',"desktop.webHost.errors.resourcesReadOnly");
       const answer = await asset(url.pathname,{method:request.method,ifNoneMatch:request.headers.get('if-none-match')});
       return new Response(answer.body,{status:answer.status,headers:answer.headers});

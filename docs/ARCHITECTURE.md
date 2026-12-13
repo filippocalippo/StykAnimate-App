@@ -1,5 +1,10 @@
 # Desktop architecture
 
+The optional [private course workspace](COURSES.md) uses the Home file browser and inspector over
+the existing document exporter and project tabs. Browser and desktop share `src/course/`.
+Only the desktop adds a fixed-origin authenticated transport via `desktop/course-proxy.cjs`.
+The independent Worker under `course/` is not bundled into either client.
+
 StykAnimate separates the editable Pivot document, background work, and presentation. Changing the renderer or transport should not change file semantics or editor commands.
 
 ## Engine and interface (Rust port in progress)

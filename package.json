@@ -62,6 +62,8 @@
     "test:project-files": "node --test scripts/project-files.test.mjs",
     "test:project-files:desktop": "node scripts/smoke-project-files.mjs",
     "test:project-tabs:desktop": "node scripts/smoke-project-tabs.mjs",
+    "course:demo": "node scripts/course-demo.mjs",
+    "test:course": "node scripts/check-course.mjs && node scripts/smoke-course.mjs",
     "test:home": "node tests/home.browser.mjs && node tests/tutorials.browser.mjs",
     "test:home:desktop": "node scripts/smoke-home.mjs",
     "test:onion:desktop": "node tests/onion-controls.desktop.mjs",
