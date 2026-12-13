@@ -1396,33 +1396,40 @@ impl Editor {
         if self.generated_sources.is_empty() {
             return;
         }
-        let mut retained: Vec<String> = Vec::new();
-        let keep_sheet = |sheet: Option<&Value>, retained: &mut Vec<String>| {
-            for (_, track) in sheet.and_then(|s| s.get("tracks")).and_then(Value::as_obj).map(|t| t.iter().collect::<Vec<_>>()).unwrap_or_default() {
-                for key in items(track.get("keys")) {
-                    let patches = items(key.get("movieclipPatches"));
+        // Only generated IDs can be dropped. Remove live ones from a bounded candidate set,
+        // rather than linearly searching an ever-growing list of every source in every snapshot.
+        let mut pending: std::collections::HashSet<&str> = self.generated_sources.iter().map(String::as_str).collect();
+        // The live report and the history heads keep these immutable arrays alive throughout
+        // this walk. Most tracks in consecutive snapshots share their keys, even after an edit.
+        let mut seen = FastSet::default();
+        let mut keep_sheet = |sheet: Option<&Value>, pending: &mut std::collections::HashSet<&str>| {
+            let Some(tracks) = sheet.and_then(|s| s.get("tracks")).and_then(Value::as_obj) else { return };
+            for (_, track) in tracks.iter() {
+                let Some(keys) = track.get("keys").and_then(Value::as_arr) else { continue };
+                if keys.is_empty() || !seen.insert(keys.as_ptr()) {
+                    continue;
+                }
+                for key in keys {
+                    let patches = key.get("movieclipPatches").and_then(Value::as_arr).unwrap_or_default();
                     for id in key.path(&["value", "frameId"]).into_iter().chain(patches.iter().filter_map(|patch| patch.get("frameId"))).filter_map(Value::as_str) {
-                        if !retained.iter().any(|kept| kept == id) {
-                            retained.push(id.to_string());
-                        }
+                        pending.remove(id);
                     }
                 }
             }
         };
-        keep_sheet(self.report.path(&["_styk", "layerSheet"]), &mut retained);
-        let keep_animation = |animation: Option<&Value>, retained: &mut Vec<String>| {
-            for channel in items(animation.and_then(|a| a.get("channels"))).iter().filter(|c| c.get("property").and_then(Value::as_str) == Some("pose")) {
-                for key in items(channel.get("keys")) {
+        keep_sheet(self.report.path(&["_styk", "layerSheet"]), &mut pending);
+        let keep_animation = |animation: Option<&Value>, pending: &mut std::collections::HashSet<&str>| {
+            let channels = animation.and_then(|a| a.get("channels")).and_then(Value::as_arr).unwrap_or_default();
+            for channel in channels.iter().filter(|c| c.get("property").and_then(Value::as_str) == Some("pose")) {
+                for key in channel.get("keys").and_then(Value::as_arr).unwrap_or_default() {
                     if let Some(id) = key.path(&["value", "frameId"]).and_then(Value::as_str) {
-                        if !retained.iter().any(|kept| kept == id) { retained.push(id.to_string()); }
+                        pending.remove(id);
                     }
                 }
             }
         };
-        keep_animation(self.report.path(&["_styk", "animation"]), &mut retained);
-        // History can only add retained IDs. If the live document already keeps
-        // every generated source, none can be collected.
-        if self.generated_sources.iter().all(|id| retained.contains(id)) {
+        keep_animation(self.report.path(&["_styk", "animation"]), &mut pending);
+        if pending.is_empty() {
             return;
         }
         // `historyCommands`: the entries of batches count as entries.
@@ -1440,36 +1447,39 @@ impl Editor {
         // those direct references before walking the commands' sheet snapshots.
         for command in &history {
             if let CommandKind::LayerSheet { sources, .. } = &command.kind {
-                retained.extend(sources.iter().map(|(id, _)| id.clone()));
+                for (id, _) in sources.iter() {
+                    pending.remove(id.as_str());
+                }
             }
-        }
-        if self.generated_sources.iter().all(|id| retained.contains(id)) {
-            return;
         }
         for command in history {
+            if pending.is_empty() {
+                return;
+            }
             if let CommandKind::LayerSheet { before, after, .. } = &command.kind {
-                keep_sheet(Some(before), &mut retained);
-                keep_sheet(Some(after), &mut retained);
+                keep_sheet(Some(before), &mut pending);
+                keep_sheet(Some(after), &mut pending);
             }
             if let CommandKind::Animation { before, after, .. } = &command.kind {
-                keep_animation(before.as_ref(), &mut retained);
-                keep_animation(Some(after), &mut retained);
+                keep_animation(before.as_ref(), &mut pending);
+                keep_animation(Some(after), &mut pending);
             }
             if let CommandKind::Layers { migration: Some(migration), .. } = &command.kind {
-                migration.retain_sources(&mut retained);
+                migration.retain_sources(|id| { pending.remove(id); });
             }
             if let CommandKind::MovieclipPoses { before, after } = &command.kind {
                 for entry in before.iter().chain(after) {
-                    if let Some(id) = entry.place.source_id() { retained.push(id.to_string()); }
+                    if let Some(id) = entry.place.source_id() { pending.remove(id); }
                 }
             }
             if let CommandKind::Topology { before, after, .. } = &command.kind {
                 for entry in before.frames.iter().chain(&after.frames) {
-                    if let Some(id) = entry.place.source_id() { retained.push(id.to_string()); }
+                    if let Some(id) = entry.place.source_id() { pending.remove(id); }
                 }
             }
         }
-        let dropped: Vec<String> = self.generated_sources.iter().filter(|id| !retained.contains(id)).cloned().collect();
+        // Keep removal and figure accounting in capture order, never hash-table order.
+        let dropped: Vec<String> = self.generated_sources.iter().filter(|id| pending.contains(id.as_str())).cloned().collect();
         if dropped.is_empty() {
             return;
         }

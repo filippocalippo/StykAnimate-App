@@ -108,13 +108,15 @@ impl NativeMigration {
             ]),
         );
     }
-    pub(crate) fn retain_sources(&self, retained: &mut Vec<String>) {
-        retained.extend(self.sources.iter().map(|(id, _)| id.clone()));
+    pub(crate) fn retain_sources(&self, mut retain: impl FnMut(&str)) {
+        for (id, _) in &self.sources {
+            retain(id);
+        }
         for change in array(self.animation_patch.get("changes")) {
             for side in ["before", "after"] {
                 for key in array(change.path(&[side, "channel", "keys"])) {
                     if let Some(id) = key.path(&["value", "frameId"]).and_then(Value::as_str) {
-                        retained.push(id.to_string());
+                        retain(id);
                     }
                 }
             }
