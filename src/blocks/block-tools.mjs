@@ -25,7 +25,7 @@ import {messageError} from '../localized-error.mjs';
 import {UserActionError} from '../user-action-error.mjs';
 import {worldToScreen} from '../renderer-geometry.mjs';
 import {registerCardKind} from './card-kinds.mjs';
-import {gameArt} from './app-context.mjs';
+import {blockEditGuard, gameArt} from './app-context.mjs';
 import {blockName, blockRecord, loadBlocks, makeSet, plainRecord} from './block-catalogue.mjs';
 import {BlockHotbar, CurrentBlock} from './block-hotbar.mjs';
 import {BlockPalette} from './block-palette.mjs';
@@ -244,8 +244,9 @@ export class BlockTools {
   /** Adds the current block to the document's palette when a person chooses it (one history step), so the first stroke shows it. */
   async ensureInPalette(current) {
     if (!current?.block || this.paletteValue(current.id)) return this.paletteValue(current?.id);
+    const inProject = blockEditGuard(this.editor);
     const record = await this.prepare(current);
-    return this.addToPalette(current, record);
+    return inProject() ? this.addToPalette(current, record) : 0;
   }
   addToPalette(current, record) {
     if (this.paletteValue(current.id) || !record) return this.paletteValue(current.id);
@@ -278,11 +279,13 @@ export class BlockTools {
 
   /** A Library block card: selects it for painting, making or selecting a block layer and opening Draw when needed. */
   async chooseFromLibrary(entry) {
+    const current = blockEditGuard(this.editor);
     const app = globalThis.window?.styk;
     if (!this.active) {
       await openBlockLayer({editor: this.editor, app});
     }
     if (!this.set) await this.ensureSet();
+    if (!current()) return;
     const block = this.set?.byId.get(entry.key) ?? null;
     if (!block) { this.onStatus?.(interfaceText('blocksWorld.blockNotOnOffer', {name: entry.name}), 'blocksWorld.blockNotOnOffer', {name: entry.name}); return; }
     if (!PAINTING.has(this.tool)) this.setTool('place');
@@ -545,10 +548,10 @@ export class BlockTools {
       const hit = editor._shown?.blockAt?.({layer: layer.id, x, y});
       if (!hit?.value) continue;
       const tile = {layer: layer.id, x: hit.cell[0], y: hit.cell[1], expected: hit.value, name: hit.name || hit.id, tick: editor.tick};
-      const token = editor._documentToken, revision = editor.revision;
+      const current = blockEditGuard(editor, {unchanged: true});
       return [{label: interfaceText('blocksWorld.tileAt', tile), labelKey: 'blocksWorld.tileAt', labelParams: tile},
         {icon: 'block', label: interfaceText('blocksWorld.convertEntity'), labelKey: 'blocksWorld.convertEntity',
-          run: () => { if (token === editor._documentToken && revision === editor.revision) return this.convertTile(tile); }}, null];
+          run: () => { if (current()) return this.convertTile(tile); }}, null];
     }
     return [];
   }
@@ -558,11 +561,11 @@ export class BlockTools {
     const tile = fromMenu ?? this.selectedTile;
     if (!tile || this.converting) return false;
     this.converting = true;
-    const s = this.selection, revision = this.editor.revision, token = this.editor._documentToken, active = this.editor.activeLayerId;
+    const s = this.selection, current = blockEditGuard(this.editor, {unchanged: true}), active = this.editor.activeLayerId;
     try {
       const cracks = await this.effects.cracksEntry();
       // The pack may have loaded asynchronously. Never convert on a new playhead, layer or document.
-      if (token !== this.editor._documentToken || active !== this.editor.activeLayerId || this.editor.tick !== tile.tick || revision !== this.editor.revision) return false;
+      if (!current() || active !== this.editor.activeLayerId || this.editor.tick !== tile.tick) return false;
       if (fromMenu ? this.drawing.active : s !== this.selection || !this.selectedTile) return false;
       this.beforeEdit?.();
       const object = this.editor.convertBlockEntity({...tile, cracks});

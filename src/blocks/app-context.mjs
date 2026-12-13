@@ -13,6 +13,14 @@
  * already makes, and through these.
  */
 
+/** One Editor fronts all tabs. A pack read must never land in a different project.
+ * Replacements and Undo also belong to a particular revision; additive work can finish
+ * in the same project even if another card has arrived in the meantime. */
+export function blockEditGuard(editor, {unchanged = false} = {}) {
+  const token = editor._documentToken, revision = editor.revision;
+  return () => editor._documentToken === token && (!unchanged || editor.revision === revision);
+}
+
 let service = null;
 /** The game-art service; `use` replaces it (a test page's own). */
 export function gameArt({use} = {}) {

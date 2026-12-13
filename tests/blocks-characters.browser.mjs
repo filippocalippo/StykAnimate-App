@@ -801,6 +801,32 @@ try {
     return !e.report.figure_types.find(f => f.figure_type_id === object.figure_type_id)?._styk?.box;
   }));
 
+  // A Library drop and a request for a new block layer can both wait for a pack to load.
+  // A tab switch reuses the same Editor; the result must not land in whichever project replaced this one.
+  const afterSwitch = await page.evaluate(async () => {
+    const {gameArt} = await import('/src/blocks/app-context.mjs');
+    const {activateCard} = await import('/src/blocks/card-kinds.mjs');
+    const {newBlockLayer} = await import('/src/blocks/block-layers.mjs');
+    const original = await gameArt(), editor = window.styk.editor;
+    const pending = Promise.withResolvers(), reading = Promise.withResolvers(), palette = Promise.withResolvers();
+    const made = await original.playerCharacter('default');
+    try {
+      gameArt({use: {catalogue: async () => new Map(), character: async () => { reading.resolve(); await pending.promise; return made; }}});
+      const add = activateCard({kind: 'mob', key: 'test:late', name: 'Late'});
+      const layer = newBlockLayer({editor, app: {drawing: {active: true, blocks: {ensureSet: () => palette.promise}}}});
+      await reading.promise;
+      editor.newDocument();
+      const before = editor.revision;
+      pending.resolve();
+      await add;
+      palette.resolve();
+      await layer;
+      return {untouched: before === editor.revision, blocks: editor.layers.filter(l => l.blocks).length,
+        mobs: editor.report.figure_types.filter(f => f._styk?.box).length};
+    } finally { gameArt({use: original}); }
+  });
+  check('a delayed Library card and layer creation never edit a different project', afterSwitch.untouched && !afterSwitch.blocks && !afterSwitch.mobs, JSON.stringify(afterSwitch));
+
   assert.deepEqual(errors, [], 'no page errors');
   console.log(`blocks characters: ${checks.length} checks`);
 } finally {

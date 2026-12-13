@@ -14,7 +14,7 @@
 import {t as interfaceText} from '../localization.mjs';
 import {messageError} from '../localized-error.mjs';
 import {figureRows, findFigureType} from '../figure-types.mjs';
-import {appUI, commitSettings, gameArt} from './app-context.mjs';
+import {appUI, blockEditGuard, commitSettings, gameArt} from './app-context.mjs';
 import {POSING_HINTS} from './blocks-settings.mjs';
 import {registerCardKind} from './card-kinds.mjs';
 import {installBlockEntities} from './block-entity.mjs';
@@ -103,8 +103,11 @@ export function installBlocksCharacters(app) {
   installBlockEntities(context);
 
   /** Says `key` in the message slot with Undo, as a wide edit does ("Diamond Sword held in Steve · Right hand · Undo"). */
-  const done = (key, params) => appUI()?.toasts?.show({message: interfaceText(key, params), messageKey: key, messageParams: params,
-    actions: [{label: interfaceText('common.undo'), run: () => { editor.undo(); app.queueUI(); app.requestRender(); }}]});
+  const done = (key, params) => {
+    const current = blockEditGuard(editor, {unchanged: true});
+    appUI()?.toasts?.show({message: interfaceText(key, params), messageKey: key, messageParams: params,
+      actions: [{label: interfaceText('common.undo'), run: () => { if (current()) { editor.undo(); app.queueUI(); app.requestRender(); } }}]});
+  };
 
   /**
    * Inserts `made` (a character or an item from the service, or a player) at `at` (the stage's centre when absent), and with
@@ -128,9 +131,10 @@ export function installBlocksCharacters(app) {
     return (await service.catalogue()).get(entry.key) ?? entry;
   }
   const insertMob = guardedAsync(async (entry, at) => {
+    const current = blockEditGuard(editor);
     const service = await gameArt(), mob = await full(entry, service);
     const made = await service.character(mob);
-    place(made, {at, name: mob.name ?? made.name});
+    if (current()) place(made, {at, name: mob.name ?? made.name});
   });
   /** Where an item dropped at `point` is held: the joint under it, or the hand of the box part under it. Null: nowhere. */
   function holderAt(point) {
@@ -159,9 +163,10 @@ export function installBlocksCharacters(app) {
         return next ? interfaceText('blocksCharacters.dropToHold', {figure: next.figure, part: next.part}) : null;
       },
       insert: guardedAsync(async point => {
-        const hold = holderAt(point);
+        const hold = holderAt(point), current = blockEditGuard(editor, {unchanged: Boolean(hold)});
         drop = null; app.syncModeMessage();
         const service = await gameArt(), item = await full(entry, service), made = await make(service, item);
+        if (!current()) return;
         place(made, {at: point, name: item.name ?? made.name, hold});
         // Held, the item is said with Undo: one step did two things. Placed alone, it is simply there.
         if (hold) done('blocksCharacters.heldIn', {name: item.name ?? made.name, figure: figureName(editor, hold.uid), part: jointName(editor, hold.uid, hold.id)});
@@ -220,8 +225,9 @@ export function installBlocksCharacters(app) {
      * ordinary image. Resolves 'picture' when the app should import it as a picture, else what the dialog did.
      */
     async offerSkin(file) {
+      const current = blockEditGuard(editor);
       if (app.workspace() !== 'animate' || !(await looksLikeSkin(file))) return 'picture';
-      return openSkinDialog({app: context, place, mode: 'file', file, offerPicture: true});
+      return current() ? openSkinDialog({app: context, place, mode: 'file', file, offerPicture: true}) : 'cancel';
     },
     run: (id, event, modifiers) => turning.run(id, event, modifiers),
     release: id => turning.release(id),

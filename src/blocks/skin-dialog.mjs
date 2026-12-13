@@ -13,7 +13,7 @@ import {createDialog} from '../ui/ui-dialog.mjs';
 import {icon} from '../icons.mjs';
 import {localizedAttribute, localizedText, appendLocalized} from '../localization-bindings.mjs';
 import {t as interfaceText} from '../localization.mjs';
-import {appUI, gameArt} from './app-context.mjs';
+import {appUI, blockEditGuard, gameArt} from './app-context.mjs';
 import {dialMarkup, dialValueText, installDials, paintDial, viewDegrees} from './box-dial.mjs';
 import {boxPicture, keptPicture, madeDocument} from './box-pictures.mjs';
 import {failureMessage} from './connection.mjs';
@@ -60,8 +60,9 @@ let open = null;
  */
 export async function openSkinDialog({app, place, mode = 'file', file = null, offerPicture = false}) {
   if (open) { open.focus(); return open.result; }
-  const {editor} = app, service = await gameArt(), doc = globalThis.document, ui = appUI();
+  const {editor} = app, current = blockEditGuard(editor), service = await gameArt(), doc = globalThis.document, ui = appUI();
   const byName = mode === 'name' && (await service.status()).can?.skinByName;
+  if (!current()) return 'cancel';
   const element = (tag, className, key = null, params = {}) => {
     const node = doc.createElement(tag);
     if (className) node.className = className;
@@ -149,6 +150,7 @@ export async function openSkinDialog({app, place, mode = 'file', file = null, of
   /** Places the character made; false (and the cause said) when it cannot be placed. */
   function add() {
     if (!made) return false;
+    if (!current()) { dialog.close('cancel'); return false; }
     try { place(made, {name}); return true; }
     catch (error) { say(error); return false; }
   }

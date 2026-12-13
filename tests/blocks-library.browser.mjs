@@ -78,6 +78,7 @@ try {
   const dialog = page.locator('#blocks-connect');
   await dialog.waitFor();
   const connect = dialog.locator('#blocks-connect-go');
+  check('the dialog explains what travels with a project before connecting', await dialog.getByText('Projects include the pictures you use.', {exact: false}).isVisible());
   check('the dialog offers the three sources, the browser\'s first as the game\'s own file', await dialog.getByRole('radio').count() === 3
     && await dialog.getByText('Choose the version\'s .jar file in the launcher\'s versions folder.').isVisible());
   check('Connect waits for the tick', await connect.isDisabled());

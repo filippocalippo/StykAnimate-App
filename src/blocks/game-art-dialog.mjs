@@ -73,6 +73,7 @@ export async function openConnectDialog({choice = null} = {}) {
   const consent = element(doc, 'input', 'ui-checkbox');
   consent.type = 'checkbox'; consent.name = 'consent';
   appendLocalized(consentRow, consent, element(doc, 'span', '', 'blocks.connect.consent'));
+  const sharing = element(doc, 'p', 'blocks-fineprint', 'blocks.connect.sharing');
   const notice = element(doc, 'p', 'blocks-fineprint', 'blocks.notOfficial');
   // One connection of the game brings every mob too, where this build can get them and the store does not hold them yet
   // (docs/GAME-ART.md, "One consent"); a resource pack brings none, so the line goes with the game's two choices.
@@ -81,7 +82,7 @@ export async function openConnectDialog({choice = null} = {}) {
   // The page's own file choosers: the game's .jar, and in the browser a pack (the desktop shows its native dialog).
   const chooser = accept => { const input = element(doc, 'input'); input.type = 'file'; input.accept = accept; input.hidden = true; input.tabIndex = -1; return input; };
   const gameFile = chooser('.jar'), packFile = chooser(packTypes.join(','));
-  appendLocalized(body, group, ...(mobs ? [mobs] : []), consentRow, notice, gameFile, packFile);
+  appendLocalized(body, group, ...(mobs ? [mobs] : []), sharing, consentRow, notice, gameFile, packFile);
 
   const initial = choice ?? (findsGame ? 'installed' : download ? 'download' : 'installed');
   ({installed: game, download: fetchGame, file: pack}[initial] ?? game).radio.checked = true;

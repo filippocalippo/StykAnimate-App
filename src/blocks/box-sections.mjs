@@ -22,7 +22,7 @@
 import {t as interfaceText} from '../localization.mjs';
 import {escapeHTML, renderButton} from '../inspector-kit.mjs';
 import {findFigureType} from '../figure-types.mjs';
-import {gameArt} from './app-context.mjs';
+import {blockEditGuard, gameArt} from './app-context.mjs';
 import {dialMarkup, installDials, paintDial} from './box-dial.mjs';
 import {boxPicture, forgetPictures, keptPicture, poseDocument} from './box-pictures.mjs';
 import {boxPose, createTurnTracker, degreesText, signedDegrees, stepOptions, turnSetting, turnTargetOf, turnWordsKey, viewText} from './box-turn.mjs';
@@ -424,10 +424,11 @@ export function installBoxSections(app) {
 
   /** The selected figure's definition and the service's entry for its source. */
   async function sourced() {
+    const current = blockEditGuard(editor, {unchanged: true});
     const definition = selectedDefinition(editor), source = definition?._styk.box.source;
     if (!source?.key) return null;
     const service = await gameArt(), entry = (await service.catalogue()).get(source.key);
-    return entry ? {definition, source, service, entry} : null;
+    return entry && current() ? {definition, source, service, entry, current} : null;
   }
   /** Gives the figure `made` (a character or an item from the service): its shape and picture, one history step. */
   function reskin(definition, made, said = null) {
@@ -444,7 +445,8 @@ export function installBoxSections(app) {
       if (!found || found.entry.kind !== 'mob') return;
       const choice = found.service.looks(found.entry).find(entry => entry.id === id);
       if (!choice) return;
-      reskin(found.definition, await found.service.character(found.entry, nextLook(found.source, choice, raw)));
+      const made = await found.service.character(found.entry, nextLook(found.source, choice, raw));
+      if (found.current()) reskin(found.definition, made);
     } catch (error) { app.fail(error); }
   }
   async function useCurrentPack() {
@@ -453,27 +455,28 @@ export function installBoxSections(app) {
       if (!found) return;
       const made = found.entry.kind === 'mob' ? await found.service.character(found.entry, found.source.look ?? {})
         : found.entry.kind === 'ui' ? await found.service.sprite(found.entry) : await found.service.item(found.entry);
+      if (!found.current()) return;
       reskin(found.definition, made, 'blocksCharacters.packChanged');
       forgetSources();
     } catch (error) { app.fail(error); }
   }
   async function replaceSkin() {
-    const definition = selectedDefinition(editor);
+    const definition = selectedDefinition(editor), current = blockEditGuard(editor, {unchanged: true});
     if (!definition) return;
     try {
       const file = await app.chooseSkinFile();
       if (!file) return;
       const service = await gameArt(), made = await service.playerCharacter(new Uint8Array(await file.arrayBuffer()));
-      reskin(definition, made);
+      if (current()) reskin(definition, made);
     } catch (error) { app.fail(error); }
   }
   async function changeArms(arms) {
-    const definition = selectedDefinition(editor);
+    const definition = selectedDefinition(editor), current = blockEditGuard(editor, {unchanged: true});
     if (!definition || slimArms(definition) === (arms === 'slim')) return;
     // The player shapes load with the game art, not at launch.
     try {
       const {playerShape} = await import('../game-art/player-shapes.mjs');
-      if (editor.object?.figure_type_id !== definition.figure_type_id) return;
+      if (!current() || editor.object?.figure_type_id !== definition.figure_type_id) return;
       run(() => { app.finishEdit(); editor.replaceBoxModel({figure: definition.figure_type_id, model: playerShape(arms)}); });
     } catch (error) { app.fail(error); }
   }

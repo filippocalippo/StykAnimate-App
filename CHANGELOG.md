@@ -16,7 +16,7 @@ What's new in each version of StykAnimate.
 - Drop an item from the Library onto a hand to hold it, on block characters and stick figures alike.
 - Block layers: paint worlds wider than the stage in Draw, with a searchable palette and a hotbar on the number keys.
 - Bring in a build from a schematic or structure file.
-- Select a painted block in Draw and turn it into a figure. Key its cracks, time the break and adjust the floating drop in Properties.
+- Right-click a painted block in Animate or select it in Draw to turn it into a figure. Key its cracks, time the break and adjust the floating drop in Properties.
 - Turn on Animated for the Place tool to bring blocks into the scene.
 
 ### Fixed
@@ -27,6 +27,7 @@ What's new in each version of StykAnimate.
 - Fixed jagged edges in some exported frames with timeline filters.
 - Fixed Pivot imports and exports hanging after cancellation or an unexpected converter shutdown.
 - Fixed some projects with custom data showing incorrect joint positions.
+- Switching projects while Blocks loads artwork no longer adds a character or layer to the wrong project.
 
 ### Performance
 

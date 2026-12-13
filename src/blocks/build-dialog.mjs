@@ -10,7 +10,7 @@ import {createDialog} from '../ui/ui-dialog.mjs';
 import {icon} from '../icons.mjs';
 import {appendLocalized, localizedAttribute, localizedText} from '../localization-bindings.mjs';
 import {t as interfaceText} from '../localization.mjs';
-import {appUI} from './app-context.mjs';
+import {appUI, blockEditGuard} from './app-context.mjs';
 import {blockReaders} from './block-catalogue.mjs';
 import {makeWorldLayer, nextBlockLayerName, openDraw, selectBlockLayer} from './block-layers.mjs';
 
@@ -76,7 +76,9 @@ const baseName = name => String(name ?? '').replace(/\.[^.]+$/, '').slice(0, 120
  * `app` is the app's `window.styk`; `read` stands in for readBuild in a test.
  */
 export async function bringInBuild(file, {editor, app = globalThis.window?.styk, read = null} = {}) {
+  const current = blockEditGuard(editor, {unchanged: true});
   const {readBuild, VIEWS} = await blockReaders();
+  if (!current()) return null;
   read ??= readBuild;
   const doc = globalThis.document, ui = appUI();
   const tools = app?.drawing?.blocks ?? null;
@@ -179,6 +181,7 @@ export async function bringInBuild(file, {editor, app = globalThis.window?.styk,
       const left = Math.round(((editor.report.canvas_width ?? 960) / 2 - origin.x) / cell - preview.width / 2);
       const ground = Math.round(((editor.report.canvas_height ?? 540) * .86 - origin.y) / cell);
       const result = await read(file, {view: options.view, slice: options.slice, wall: options.wall && !layer, left, ground, signal: controller.signal});
+      if (controller.signal.aborted || !current()) { dialog.close('cancel'); return; }
       if (!result.world) throw Object.assign(new Error(''), {messageKey: 'blocksWorld.build.empty', messageParams: {}});
       const name = baseName(file.name) || nextBlockLayerName(editor);
       // One history step: the layers this makes and every block they get.
@@ -193,11 +196,12 @@ export async function bringInBuild(file, {editor, app = globalThis.window?.styk,
         landed = into;
       });
       selectBlockLayer(editor, landed.id, app);
+      const canUndo = blockEditGuard(editor, {unchanged: true});
       dialog.close('bring');
       await openDraw(app);
       const said = {name: file.name ?? name, count: result.counts?.cells ?? 0};
       ui?.toasts?.show?.({message: interfaceText('blocksWorld.build.done', said), messageKey: 'blocksWorld.build.done', messageParams: said,
-        actions: [{label: interfaceText('blocksWorld.undo'), labelKey: 'blocksWorld.undo', run: () => app?.actions?.undo?.()}]});
+        actions: [{label: interfaceText('blocksWorld.undo'), labelKey: 'blocksWorld.undo', run: () => canUndo() && app?.actions?.undo?.()}]});
     } catch (error) {
       if (error?.code !== 'cancelled') fail(error);
       dialog.setBusy(false); primary.disabled = false;

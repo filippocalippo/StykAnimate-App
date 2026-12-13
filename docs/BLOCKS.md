@@ -29,6 +29,8 @@ Two words are kept apart everywhere, in stored names, modules and commands: a **
 - **Nothing of the game ships.** The repository and the app contain no texture, model or geometry file of the
   game. Tests use shapes and pictures made for the tests. Two player shapes (classic and slim arms) are the app's
   own data, because a skin is useless without them.
+- **A delayed read belongs to its project.** A card, skin, palette, build or layer that finishes loading after a tab
+  switch does not change the new project. A pack replacement or a toast's Undo also checks its original revision.
 - **Heavy work has limits.** Every cache is bounded and named in [engine/memory.md](engine/memory.md); reading
   and unpacking run on workers; a gesture publishes the document once, when it ends.
 
@@ -602,7 +604,8 @@ registered, and the character package says what they open.
 **Connecting** is one medium dialog (`src/blocks/game-art-dialog.mjs`): the service's sources, one chosen (the game
 installed on this computer when the desktop finds one, with a select when it finds several versions; otherwise the
 download), the tick "I own Minecraft and want StykAnimate to use its art on this computer.", which Connect waits
-for, and the not-official line. The browser cannot find the installed game, so that choice asks for the version's
+for, a reminder that project files include the pictures used and that sharing needs permission, and the not-official line.
+The browser cannot find the installed game, so that choice asks for the version's
 `.jar` and says where it is. The progress shows in the foot with Cancel (which stops it); closing the dialog while it
 runs moves it to the stage header's message slot as a task message with Cancel, and the result is said there
 ("1.21.5 is connected", with *Show* when the Library is not on Blocks). A failure says the service's cause and turns

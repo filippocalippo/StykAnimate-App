@@ -13,6 +13,7 @@
  */
 import {t as interfaceText} from '../localization.mjs';
 import {parallaxView} from '../camera-motion-ui.mjs';
+import {blockEditGuard} from './app-context.mjs';
 import {blockReaders} from './block-catalogue.mjs';
 import {CRACKS_ID, cracksRecord, gameCracks} from './block-effects.mjs';
 
@@ -136,9 +137,11 @@ export async function blockLayerAction(tools, name) {
   if (name !== 'blocks-use-current-pack') return false;
   const set = tools.set, service = set?.service;
   if (!service || tools.repacking) return true;
+  const current = blockEditGuard(tools.editor, {unchanged: true});
   tools.repacking = true; tools.onUI();
   try {
     const {browserPictureDecoder, paletteBlock} = await blockReaders();
+    if (!current()) return false;
     const palette = tools.editor.report._styk?.blockPalette ?? [], decode = browserPictureDecoder({maxPixels: 4096 * 4096}), records = [];
     for (const entry of palette) {
       const [key, variant = ''] = entry.id.split('@');
@@ -156,6 +159,7 @@ export async function blockLayerAction(tools, name) {
       const found = await gameCracks(service).catch(() => null);
       if (found) { const {id, data_url, frames, frametime, mean, source} = cracksRecord(found.picture, found.source); records.push({id, data_url, frames, frametime, mean, source}); }
     }
+    if (!current() || tools.set !== set) return false;
     if (records.length) tools.editor.replaceBlockPictures(records);
     const blocks = records.filter(record => record.id !== CRACKS_ID).length;
     tools.say(blocks ? 'blocksWorld.repacked' : 'blocksWorld.nothingToRepack', {count: blocks});

@@ -4,6 +4,7 @@
  * named "Blocks 1", "Blocks 2"…, selected, and ready to paint: Draw opens with the block tools when it was not open.
  */
 import {t as interfaceText} from '../localization.mjs';
+import {blockEditGuard} from './app-context.mjs';
 
 const usable = layer => Boolean(layer?.blocks) && layer.visible !== false && !layer.locked;
 
@@ -59,7 +60,9 @@ export async function openDraw(app) {
 /** New block layer, wherever it is offered: made, selected, and Draw opened on it. */
 export async function newBlockLayer({editor, app = globalThis.window?.styk} = {}) {
   // The blocks on offer first, so the current block joins the palette in the step that makes the layer.
+  const current = blockEditGuard(editor);
   await app?.drawing?.blocks?.ensureSet?.().catch(() => {});
+  if (!current()) return null;
   const layer = createBlockLayer(editor, {tools: app?.drawing?.blocks});
   await openDraw(app);
   return layer;

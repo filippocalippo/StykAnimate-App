@@ -7398,6 +7398,7 @@ const messages = {
   "blocks.connect.withMobs": "Every mob comes with the game: about 4 MB more, from the game's published samples.",
   "blocks.connect.pack": "A resource pack…",
   "blocks.connect.packNote": "A .zip or .mcpack file.",
+  "blocks.connect.sharing": "Projects include the pictures you use. Only share a project if you can share those pictures.",
   "blocks.connect.consent": "I own Minecraft and want StykAnimate to use its art on this computer.",
   "blocks.connect.connect": "Connect",
   "blocks.connect.tryAgain": "Try again",
