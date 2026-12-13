@@ -355,7 +355,7 @@ SVG of a frame with blocks is one picture of the frame; a Pivot file cannot keep
 **Edited.** Built: `createBlockLayer` (with its first key showing an empty world), `setBlockLayer`,
 `addBlockDefinitions` and `replaceBlockPictures` (by id), a blank or copied key through the timeline's own key
 commands, and `deleteLayer` taking the layer's worlds, each one history step; a block layer refuses figures, keys
-that do not hold, and filters on its carriers (its Break and Place are effects of the layer, [below](#breaking-placing-and-drops)). Also built, each one history step with undo and redo
+that do not hold, and filters on its carriers (legacy Break and animated Place clips are effects of the layer, [below](#breaking-placing-and-drops)). Also built, each one history step with undo and redo
 ([engine/blocks.md](engine/blocks.md#editing)): a paint gesture for Place, Break and Box (`beginBlockPaint`,
 `updateBlockPaint`, `commitBlockPaint`, `cancelBlockPaint`) and a move gesture for a selected rectangle that moves, copies
 and flips it (`beginBlockMove` and the rest) keep a draft in the session that the stage draws in place of the stored world,
@@ -456,6 +456,7 @@ Draw opens on the layer, and the message says what came in, with Undo.
 
 **Paint or animate.** Place and Break edit a sparse painted world. To animate just one tile, click it with Select in Draw
 (or choose **Select to animate** beside Break) and choose **Convert to block entity**. A drag still selects a rectangle.
+In Animate you can also right-click an uncovered painted tile and convert it directly from the canvas menu.
 The selected figure opens in Animate on its own track immediately above its world. Earlier frames keep their tiles.
 From the playhead, the tile is lifted out of every matching held exposure up to the first authored change at that cell.
 A later replacement or reappearance still belongs to the world. One undo restores the entire conversion.

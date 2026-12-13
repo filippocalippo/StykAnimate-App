@@ -17,8 +17,9 @@ A block layer ([BLOCKS.md](BLOCKS.md#block-layers)) is painted in Draw too. Whil
 what Draw shows: the rail swaps the painting tools for Place, Break, Fill, Box, Select, Pick and Pan (the + stays New
 drawing layer, its corner list adds New block layer), the stage header shows the current block and the hotbar (or Fill's
 mode, or a selection's commands) instead of the brush bar, and Properties shows the block palette or the layer's settings
-instead of the brush. Break and Place have **Animated** with a length in frames: a click then makes a Break or Place effect
-clip at the playhead with the key where its block changes ([BLOCKS.md](BLOCKS.md#breaking-placing-and-drops)). Selecting a
+instead of the brush. Select a single painted tile and choose **Convert to block entity** to animate its breakage and
+floating drop as a figure in Animate. Break erases unconditionally. Place still offers **Animated** with a length in frames,
+and older Break clips keep playing ([BLOCKS.md](BLOCKS.md#breaking-placing-and-drops)). Selecting a
 drawing layer gives the painting tools back, each workspace remembering the tool last used
 for each kind. Entering Draw keeps a selected block layer; leaving it returns to a figure layer, as from a drawing layer.
 

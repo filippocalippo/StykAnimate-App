@@ -35,9 +35,10 @@ and where the art comes from and is kept on the desktop ([Desktop](#desktop)) an
   `textures/gui/icons.png` and `widgets.png`, and they are cut from there by position, scaled for a pack drawn at
   a higher resolution.
 - **Breaking**: the ten crack pictures `textures/block/destroy_stage_<n>.png`, as `effect/destroy_stage_<n>`.
-- **Player skins**: the game's own skins for a player who has none ([The game's own skins](#the-games-own-skins)). The first
-  animated Break of a project puts them into its palette as one entry, `effect/cracks` (`src/blocks/block-effects.mjs`,
-  [BLOCKS.md](BLOCKS.md#breaking-placing-and-drops)), read through the service's `catalogue()` and `entryPicture()`.
+  On converting a tile the ten frames travel with its figure as a single embedded strip. Older Break clips share one
+  palette entry, `effect/cracks` (`src/blocks/block-effects.mjs`, [BLOCKS.md](BLOCKS.md#breaking-placing-and-drops)).
+  With no pack the app draws its own progressive crack pattern.
+- **Player skins**: the game's own skins for a player who has none ([The game's own skins](#the-games-own-skins)).
 
 A **resource pack** usually changes pictures only. Read over the game it changes (the job's `base`), it is
 resolved through the game's own blockstates and models, and its catalogue lists exactly the entries that take a

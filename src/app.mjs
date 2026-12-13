@@ -3785,7 +3785,7 @@ overlay.addEventListener(
     const items = canvasMenuItems({ hit: Boolean(hit), join: hit && joinMenuItem(), joint, canDisconnect: joint && canDisconnectSegment(),
       title: selection().size > 1 ? interfaceText('counts.figures', {count: selection().size}) : editor.figure?.name || interfaceText("app.figure"),
       building: Boolean(builderMode?.active), movieclip: Boolean(editor.figure?._styk?.movieclip), single: selection().size === 1, part: joint ? blocksCharacters?.menuRows() ?? [] : [] });
-    showCommandMenu(items, { left: e.clientX, bottom: e.clientY });
+    showCommandMenu(!hit && !drawingController?.active ? [...(drawingController?.blocks?.tileMenu(worldPoint(e)) ?? []), ...items] : items, { left: e.clientX, bottom: e.clientY });
   }),
 );
 const spatialControls=installSpatialControls({editor,root:$("inspector"),refresh:()=>{queueUI();requestRender();},guard:guarded});

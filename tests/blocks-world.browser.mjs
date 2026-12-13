@@ -274,6 +274,12 @@ try {
   await page.evaluate(id => { styk.editor.selectSheetLayer(id); styk.timeline.selectTrack(id); styk.editor.seek(0); }, layer.id);
   await key('KeyE');
   await page.click('.stage-head [data-option="blocks-select-entity"]');
+  // Use a non-default view so a missing pan or zoom transform cannot accidentally select the right cell.
+  await page.evaluate(({cell, ox, oy}) => {
+    const scale = 134 / cell;
+    Object.assign(styk.state.view, {scale, x: 510 - (ox + 3.5 * cell) * scale, y: 272 - (oy + 14.5 * cell) * scale});
+    styk.requestRender();
+  }, layer);
   await drag([[3, 14]]);
   await page.waitForSelector('#inspector [data-draw-action="blocks-convert"]');
   const tile = await page.evaluate(() => styk.drawing.blocks.selectedTile);
@@ -305,8 +311,20 @@ try {
   check('the new action created no effects clip', (await effects()).clips.length === beforePromote.clips.length);
   await page.evaluate(uid => { styk.editor.seek(4); styk.editor.select(uid, -1); }, entity.uid);
   await page.waitForSelector('[data-entity-field="drop"]');
+  await page.screenshot({path: `${output}/entity-drop.png`});
   await page.click('[data-entity-field="drop"]');
   check('the floating drop can be switched off', await page.evaluate(() => !styk.editor.object._stykBlock.drop));
+
+  // From Animate, promote the adjacent painted tile on a different track without entering Draw.
+  const neighbor = await page.evaluate(({cell, ox, oy}) => {
+    const v = styk.state.view, box = document.getElementById('viewport').getBoundingClientRect();
+    return {x: box.left + v.x + (ox + 2.5 * cell) * v.scale, y: box.top + v.y + (oy + 14.5 * cell) * v.scale};
+  }, layer);
+  await page.mouse.click(neighbor.x, neighbor.y, {button: 'right'});
+  await page.getByRole('menuitem', {name: 'Convert to block entity'}).click({timeout: 6000});
+  await page.waitForFunction(uid => styk.editor.selectedUid && styk.editor.selectedUid !== uid && styk.editor.object?._stykBlock, entity.uid, {timeout: 5000});
+  check('Animate can convert a neighboring painted tile directly from the canvas', await page.evaluate(
+    id => !styk.drawing.active && styk.timeline.selectedTrackId !== id && styk.editor.object._stykBlock.progress === 0, entity.layer));
 
   check('no page errors', errors.length === 0, errors.join('\n'));
   console.log(`blocks-world: ${checks.length} checks passed`);

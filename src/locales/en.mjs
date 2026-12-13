@@ -7567,7 +7567,7 @@ const messages = {
   "blocksWorld.box": "Box",
   "blocksWorld.select": "Select",
   "blocksWorld.paintedTile": "Painted world",
-  "blocksWorld.tileAt": "{name} Â· {x}, {y}",
+  "blocksWorld.tileAt": "{name} · {x}, {y}",
   "blocksWorld.selectToAnimate": "Select to animate",
   "blocksWorld.selectTip": "Click one painted block to animate it. Drag to select a region.",
   "blocksWorld.convertEntity": "Convert to block entity",

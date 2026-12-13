@@ -495,7 +495,7 @@ with a copy of the world's parallax. No carrier or effect is added to the figure
 
 A promoted figure has `_styk.blockEntity.version = 1` with its block metadata (including the combined tint) and two
 image assets: a centre-anchored block and the ten-stage cracks strip. Its pose is `_stykBlock` v1: `progress`
-(0â€“100), `drop` and `bob` (switches), `size` (0.1â€“1) and `hover` (0â€“2, in cells). Unknown versions keep their
+(0–100), `drop` and `bob` (switches), `size` (0.1–1) and `hover` (0–2, in cells). Unknown versions keep their
 records and fall back to the ordinary sprite. The same geometry places the drop for selection and drawing. The
 face records carry its texture frame and crack stage into both renderers; bobbing uses scene time, not a simulator.
 

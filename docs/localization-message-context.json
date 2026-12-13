@@ -3800,12 +3800,6 @@
     ],
     "context": "{id: 'blocks-animated', kind: 'toggle', icon: 'fx', label: say('blocksWorld.animated'), labelKey: 'blocksWorld.animated', tip: say(tip), tipKey: tip, pressed: s"
   },
-  "blocksWorld.animatedBreakTip": {
-    "locations": [
-      "src/blocks/block-effects.mjs:125"
-    ],
-    "context": "const tip = tool === 'break' ? 'blocksWorld.animatedBreakTip' : 'blocksWorld.animatedPlaceTip';"
-  },
   "blocksWorld.animatedLength": {
     "locations": [
       "src/blocks/block-effects.mjs:128"
@@ -3822,7 +3816,7 @@
     "locations": [
       "src/blocks/block-effects.mjs:125"
     ],
-    "context": "const tip = tool === 'break' ? 'blocksWorld.animatedBreakTip' : 'blocksWorld.animatedPlaceTip';"
+    "context": "const tip = 'blocksWorld.animatedPlaceTip';"
   },
   "blocksWorld.anotherPack": {
     "locations": [
@@ -4066,7 +4060,7 @@
     "locations": [
       "src/blocks/block-tools.mjs:356",
       "src/blocks/block-tools.mjs:364",
-      "src/blocks/block-tools.mjs:580"
+      "src/blocks/block-tools.mjs:598"
     ],
     "context": "if (animated === 'place' && !block) { this.say('blocksWorld.chooseABlock'); return; }"
   },
@@ -4165,26 +4159,27 @@
   "blocksWorld.convertEntity": {
     "locations": [
       "src/blocks/block-layer-settings.mjs:46",
-      "src/blocks/block-tools.mjs:711"
+      "src/blocks/block-tools.mjs:550",
+      "src/blocks/block-tools.mjs:729"
     ],
     "context": "{kind: 'actions', fill: true, items: [{text: true, icon: 'block', label: interfaceText('blocksWorld.convertEntity'), labelKey: 'blocksWorld.convertEntity',"
   },
   "blocksWorld.convertTip": {
     "locations": [
       "src/blocks/block-layer-settings.mjs:48",
-      "src/blocks/block-tools.mjs:711"
+      "src/blocks/block-tools.mjs:729"
     ],
     "context": "{kind: 'meta', text: interfaceText(tile ? 'blocksWorld.convertTip' : 'blocksWorld.selectTip'), textKey: tile ? 'blocksWorld.convertTip' : 'blocksWorld.selectTip"
   },
   "blocksWorld.copyOnMove": {
     "locations": [
-      "src/blocks/block-tools.mjs:712"
+      "src/blocks/block-tools.mjs:730"
     ],
     "context": "{id: 'blocks-copy', kind: 'toggle', icon: 'duplicate', label: say('blocksWorld.copyOnMove'), labelKey: 'blocksWorld.copyOnMove', tip: say('blocksWorld.copyOnMov"
   },
   "blocksWorld.copyOnMoveTip": {
     "locations": [
-      "src/blocks/block-tools.mjs:712"
+      "src/blocks/block-tools.mjs:730"
     ],
     "context": "{id: 'blocks-copy', kind: 'toggle', icon: 'duplicate', label: say('blocksWorld.copyOnMove'), labelKey: 'blocksWorld.copyOnMove', tip: say('blocksWorld.copyOnMov"
   },
@@ -4196,7 +4191,7 @@
   },
   "blocksWorld.currentBlock": {
     "locations": [
-      "src/blocks/block-tools.mjs:701"
+      "src/blocks/block-tools.mjs:719"
     ],
     "context": "const current = {id: 'blocks-current', kind: 'custom', label: say('blocksWorld.currentBlock'), labelKey: 'blocksWorld.currentBlock', element: this.chip.element}"
   },
@@ -4215,7 +4210,7 @@
   },
   "blocksWorld.deleteBlocks": {
     "locations": [
-      "src/blocks/block-tools.mjs:715"
+      "src/blocks/block-tools.mjs:733"
     ],
     "context": "], {id: 'blocks-delete', kind: 'button', icon: 'trash', label: say('blocksWorld.deleteBlocks'), labelKey: 'blocksWorld.deleteBlocks', shortcut: 'Del'}];"
   },
@@ -4258,31 +4253,31 @@
   },
   "blocksWorld.fillAir": {
     "locations": [
-      "src/blocks/block-tools.mjs:708"
+      "src/blocks/block-tools.mjs:726"
     ],
     "context": "options: [{value: 'same', label: say('blocksWorld.replaceSame'), labelKey: 'blocksWorld.replaceSame'}, {value: 'air', label: say('blocksWorld.fillAir'), labelKe"
   },
   "blocksWorld.fillAirOnABlock": {
     "locations": [
-      "src/blocks/block-tools.mjs:582"
+      "src/blocks/block-tools.mjs:600"
     ],
     "context": "if (changed === false && this.fillMode === 'air') this.say('blocksWorld.fillAirOnABlock');"
   },
   "blocksWorld.fillMode": {
     "locations": [
-      "src/blocks/block-tools.mjs:707"
+      "src/blocks/block-tools.mjs:725"
     ],
     "context": "if (tool === 'fill') return [[current, hotbar], {id: 'blocks-fill-mode', kind: 'segmented', label: say('blocksWorld.fillMode'), labelKey: 'blocksWorld.fillMode'"
   },
   "blocksWorld.flipHorizontally": {
     "locations": [
-      "src/blocks/block-tools.mjs:713"
+      "src/blocks/block-tools.mjs:731"
     ],
     "context": "{id: 'blocks-flip-x', kind: 'button', icon: 'flip', label: say('blocksWorld.flipHorizontally'), labelKey: 'blocksWorld.flipHorizontally'},"
   },
   "blocksWorld.flipVertically": {
     "locations": [
-      "src/blocks/block-tools.mjs:714"
+      "src/blocks/block-tools.mjs:732"
     ],
     "context": "{id: 'blocks-flip-y', kind: 'button', icon: 'flip-vertical', label: say('blocksWorld.flipVertically'), labelKey: 'blocksWorld.flipVertically'},"
   },
@@ -4290,7 +4285,7 @@
     "locations": [
       "src/blocks/block-hotbar.mjs:127",
       "src/blocks/block-hotbar.mjs:189",
-      "src/blocks/block-tools.mjs:702"
+      "src/blocks/block-tools.mjs:720"
     ],
     "context": "localizedAttribute(bar, 'aria-label', 'blocksWorld.hotbar');"
   },
@@ -4330,7 +4325,7 @@
   },
   "blocksWorld.nothingToFit": {
     "locations": [
-      "src/blocks/block-tools.mjs:629"
+      "src/blocks/block-tools.mjs:647"
     ],
     "context": "if (!box || !(box.maxX > box.minX)) { this.say('blocksWorld.nothingToFit'); return true; }"
   },
@@ -4403,7 +4398,7 @@
   },
   "blocksWorld.replaceSame": {
     "locations": [
-      "src/blocks/block-tools.mjs:708"
+      "src/blocks/block-tools.mjs:726"
     ],
     "context": "options: [{value: 'same', label: say('blocksWorld.replaceSame'), labelKey: 'blocksWorld.replaceSame'}, {value: 'air', label: say('blocksWorld.fillAir'), labelKe"
   },
@@ -4435,13 +4430,13 @@
   "blocksWorld.selectTip": {
     "locations": [
       "src/blocks/block-layer-settings.mjs:48",
-      "src/blocks/block-tools.mjs:705"
+      "src/blocks/block-tools.mjs:723"
     ],
     "context": "{kind: 'meta', text: interfaceText(tile ? 'blocksWorld.convertTip' : 'blocksWorld.selectTip'), textKey: tile ? 'blocksWorld.convertTip' : 'blocksWorld.selectTip"
   },
   "blocksWorld.selectToAnimate": {
     "locations": [
-      "src/blocks/block-tools.mjs:705"
+      "src/blocks/block-tools.mjs:723"
     ],
     "context": "label: say('blocksWorld.selectToAnimate'), labelKey: 'blocksWorld.selectToAnimate', tip: say('blocksWorld.selectTip'), tipKey: 'blocksWorld.selectTip'}];"
   },
@@ -4460,7 +4455,8 @@
   },
   "blocksWorld.tileAt": {
     "locations": [
-      "src/blocks/block-layer-settings.mjs:45"
+      "src/blocks/block-layer-settings.mjs:45",
+      "src/blocks/block-tools.mjs:549"
     ],
     "context": "...(tile ? [{kind: 'meta', text: interfaceText('blocksWorld.tileAt', tile), textKey: 'blocksWorld.tileAt', textParams: {name: tile.name, x: tile.x, y: tile.y}},"
   },

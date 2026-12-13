@@ -5,7 +5,7 @@
  *
  *   Place  B   drag to place the current block; right-drag breaks; Shift continues in a straight line; Alt picks
  *   Break  E   drag to break
- *   (Break and Place have Animated, block-effects.mjs: a click makes a Break or Place effect clip and its key at the playhead)
+ *   (Animated Place writes a clip and its key. Select lifts one tile into Animate with its own breakage keys.)
  *   Fill   G   click: the joined cells of one block (Replace same) or the joined empty cells (Fill air)
  *   Box    U   drag a rectangle of the current block; right-drag a rectangle of air
  *   Select L   drag a rectangle; drag inside it to move it (Copy, or Alt, leaves the blocks where they were)
@@ -71,7 +71,7 @@ export class BlockTools {
     this.chip = new CurrentBlock({tools: this});
     this.hotbar = new BlockHotbar({tools: this, slots: HOTBAR_SLOTS});
     this.palette = null;        // made with the inspector (block-palette.mjs), kept after
-    this.effects = new BlockEffects(this);   // Break and Place's Animated option (block-effects.mjs)
+    this.effects = new BlockEffects(this);   // Animated Place and embedded crack strips (block-effects.mjs)
     const events = this.events = new AbortController(), signal = events.signal;
     editor.addEventListener('change', event => {
       const kind = event.detail?.kind;
@@ -536,22 +536,40 @@ export class BlockTools {
     return hit?.value ? {layer: s.layer, x: s.x0, y: s.y0, expected: hit.value, name: hit.name || hit.id, tick: this.editor.tick} : null;
   }
 
+  /** Animate's canvas context menu can promote a tile without switching tools or opening its layer first.
+   * Check only on that explicit click, from front to back. Other figures keep priority. */
+  tileMenu({x, y}) {
+    const editor = this.editor;
+    for (const layer of [...(editor.layers ?? [])].reverse()) {
+      if (!isBlockLayer(layer) || layer.visible === false || layer.locked) continue;
+      const hit = editor._shown?.blockAt?.({layer: layer.id, x, y});
+      if (!hit?.value) continue;
+      const tile = {layer: layer.id, x: hit.cell[0], y: hit.cell[1], expected: hit.value, name: hit.name || hit.id, tick: editor.tick};
+      const token = editor._documentToken, revision = editor.revision;
+      return [{label: interfaceText('blocksWorld.tileAt', tile), labelKey: 'blocksWorld.tileAt', labelParams: tile},
+        {icon: 'block', label: interfaceText('blocksWorld.convertEntity'), labelKey: 'blocksWorld.convertEntity',
+          run: () => { if (token === editor._documentToken && revision === editor.revision) return this.convertTile(tile); }}, null];
+    }
+    return [];
+  }
+
   /** Promotion changes the selected track. Follow the new figure into Animate, ready to pose. */
-  async convertTile() {
-    const tile = this.selectedTile;
+  async convertTile(fromMenu = null) {
+    const tile = fromMenu ?? this.selectedTile;
     if (!tile || this.converting) return false;
     this.converting = true;
-    const s = this.selection, revision = this.editor.revision;
+    const s = this.selection, revision = this.editor.revision, token = this.editor._documentToken, active = this.editor.activeLayerId;
     try {
       const cracks = await this.effects.cracksEntry();
       // The pack may have loaded asynchronously. Never convert on a new playhead, layer or document.
-      if (s !== this.selection || this.editor.tick !== tile.tick || revision !== this.editor.revision || !this.selectedTile) return false;
+      if (token !== this.editor._documentToken || active !== this.editor.activeLayerId || this.editor.tick !== tile.tick || revision !== this.editor.revision) return false;
+      if (fromMenu ? this.drawing.active : s !== this.selection || !this.selectedTile) return false;
       this.beforeEdit?.();
       const object = this.editor.convertBlockEntity({...tile, cracks});
       const app = globalThis.window?.styk;
       const id = this.editor.layerForUid(object.unique_id);
       this.selection = null;
-      await app?.studio?.changeMode?.('animate');
+      if (!fromMenu) await app?.studio?.changeMode?.('animate');
       if (app?.state) app.state.selectedTrackId = id;
       app?.timeline?.selectTrack?.(id);
       this.editor.select(object.unique_id, -1);
