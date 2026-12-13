@@ -6134,7 +6134,7 @@
     "locations": [
       "index.html:142"
     ],
-    "context": "<button type=\"button\" class=\"tool ui-tool-button\" data-tool=\"blocks-box\" data-icon=\"block-box\" aria-label=\"Box\" hidden data-i18n-aria-label=\"chrome.boxOfBlocks\""
+    "context": "<button type=\"button\" class=\"tool ui-tool-button\" data-tool=\"blocks-box\" data-icon=\"block-box\" aria-label=\"Box of blocks\" hidden data-i18n-aria-label=\"chrome.bo"
   },
   "chrome.breakBlocks": {
     "locations": [
@@ -9578,14 +9578,14 @@
   },
   "desktop.gameArtSources.errors.gitHubAsksToWait": {
     "locations": [
-      "desktop/game-art-sources.cjs:672",
+      "desktop/game-art-sources.cjs:678",
       "src/game-art/web-shapes.mjs:131"
     ],
     "context": "const asksToWait = error => error?.messageKey === 'desktop.gameArtSources.errors.gitHubAsksToWait';"
   },
   "desktop.gameArtSources.errors.tooManyPlayerLookups": {
     "locations": [
-      "desktop/game-art-sources.cjs:625"
+      "desktop/game-art-sources.cjs:631"
     ],
     "context": "const limited = error => error.messageKey === 'desktop.gameArtSources.errors.tooManyPlayerLookups';"
   },

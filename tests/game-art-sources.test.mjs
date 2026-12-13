@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readdir, rm, writeFile, utimes } from 'node:fs/promises';
+import fs, { mkdtemp, mkdir, readdir, rm, writeFile, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import sourcesModule from '../desktop/game-art-sources.cjs';
@@ -181,13 +181,45 @@ test('when GitHub\'s API asks to wait, before or partway through the tree, the r
   // The archive's one redirect goes only to GitHub's asset host.
   Object.assign(tree.state, { githubApi: 'limited', apiLimitAfter: null, shapesRedirect: 'https://example.com/elsewhere.zip' });
   await assert.rejects(source.beginDownload({ kind: 'shapes' }), errors('aRedirectWasRefused'));
+  const empty = path.join(root, 'downloads', 'shapes.part');
+  assert.equal((await fs.stat(empty)).size, 0);
+  const opens = t.mock.method(fs, 'open');
   tree.state.shapesRedirect = 'http://release-assets.githubusercontent.com/x.zip';
   await assert.rejects(source.beginDownload({ kind: 'shapes' }), errors('aRedirectWasRefused'));
+  assert.equal(opens.mock.calls.some(({ arguments: [file, mode] }) => file === empty && mode === 'r'), false, 'no input stream for an empty partial download');
+  opens.mock.restore();
   assert.ok(!tree.requests.some(request => request.host === 'example.com'));
   // Without the pinned release's archive, the refusal says what failed.
   tree.state.shapesRedirect = null;
   await assert.rejects(sources(root, { services: tree.origin }).beginDownload({ kind: 'shapes' }), errors('theServiceDidNotAnswerAsExpected'));
   assert.equal(tree.requests.at(-1).route, `/Mojang/bedrock-samples/releases/download/${PINNED_SHAPES.tag}/bedrock-samples-${PINNED_SHAPES.tag}-full.zip`);
+});
+
+test('cancelling while the fallback archive is opening releases the late handle', async t => {
+  const tree = await startGameArtServices({ repository: shapesRepository() });
+  t.after(() => tree.close());
+  Object.assign(tree.state, { githubApi: 'ok', apiLimitAfter: 2 });
+  const root = await scratch(t), pinnedShapes = { tag: tree.tag, size: tree.shapes.length, sha256: tree.shapesSha256 };
+  const source = sources(root, { services: tree.origin, pinnedShapes });
+  const open = fs.open, part = path.join(root, 'downloads', 'shapes.part');
+  let file;
+  // Cancel after the filesystem has allocated the descriptor but before the read owns it.
+  t.mock.method(fs, 'open', async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === part) {
+      file = handle;
+      await source.cancelSourceRead(started.token);
+    }
+    return handle;
+  });
+  const assembly = t.mock.method(source, 'assemble');
+  const started = await source.beginDownload({ kind: 'shapes' });
+  await assembly.mock.calls[0].result;
+  try {
+    assert.ok(file, 'the fallback archive opened');
+    assert.equal(file.fd, -1, 'a cancelled fallback must not retain its archive');
+    await assert.rejects(source.readSourceChunk(started.token), errors('thisReadIsNoLongerActive'));
+  } finally { await file?.close(); }
 });
 
 test('the installed game is listed by version, newest release first, without paths, and read with its hash checked', async t => {

@@ -403,7 +403,9 @@ class GameArtSources {
     try {
       if (await fs.readFile(metaFile, 'utf8') === identity) {
         const stat = await fs.stat(part);
-        if (stat.isFile() && stat.size <= size) {
+        // A refused request can leave an empty .part. There is nothing to rehash; opening a stream
+        // with end: -1 throws during setup and can strand the file descriptor until garbage collection.
+        if (stat.isFile() && stat.size > 0 && stat.size <= size) {
           have = stat.size;
           const handle = await fs.open(part, 'r');
           try { for await (const piece of handle.createReadStream({ end: have - 1, autoClose: false })) for (const hasher of Object.values(hashers)) hasher.update(piece); }
@@ -415,7 +417,11 @@ class GameArtSources {
       for (const hasher of Object.keys(hashers)) hashers[hasher] = createHash(hasher);
       await fs.writeFile(metaFile, identity);
     }
+    // A fallback archive can be cancelled while the stream is being prepared. Do not leave
+    // a late descriptor on an already removed read, or start a request for it.
+    if (job.cancelled) throw fail('theDownloadWasCancelled');
     const handle = await fs.open(part, have ? 'r+' : 'w+');
+    if (job.cancelled) { await handle.close(); throw fail('theDownloadWasCancelled'); }
     Object.assign(job, { mode: 'download', slot, part, metaFile, handle, size, received: have, complete: false, expected, hashers, resumedFrom: have });
     const enlist = () => { if (!job.token) this.register(job); };
     if (have < size) {

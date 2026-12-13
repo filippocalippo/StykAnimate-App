@@ -37,7 +37,7 @@ export default Object.freeze({
   "chrome.placeBlocks": "Place",
   "chrome.breakBlocks": "Break",
   "chrome.fillBlocks": "Fill",
-  "chrome.boxOfBlocks": "Box",
+  "chrome.boxOfBlocks": "Box of blocks",
   "chrome.selectBlocks": "Select",
   "chrome.pickABlock": "Pick",
   "chrome.panCanvas": "Pan canvas",
