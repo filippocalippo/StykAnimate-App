@@ -1028,6 +1028,15 @@ fn finish_colors(s: &Sampler, o: &Object, next: &Object, recs: &[Option<&Object>
 
 const FIXED: [&str; 2] = ["scene", "camera"];
 
+/// The base keys around the same partition used for movieclip replacements. Patch-only
+/// keys can stand on either side of the playhead, but neither end the hold nor set a pose.
+/// Look just past them instead of collecting every base key of every track on every frame.
+fn base_keys_at(track: &SheetTrack, at: usize) -> Option<(&SheetKey, Option<&SheetKey>)> {
+    let (past, future) = track.keys.split_at(at);
+    let key = past.iter().rev().find(|k| !k.patch_only)?;
+    Some((key, future.iter().find(|k| !k.patch_only)))
+}
+
 impl Prepared {
     pub fn new(doc: Arc<Document>) -> Prepared {
         let native = Seq {
@@ -1329,28 +1338,11 @@ impl Prepared {
         if tick >= track.end as f64 && !FIXED.contains(&id) {
             return None;
         }
-        if tick < track.end as f64 {
-            let at = track.keys.partition_point(|k| k.tick as f64 <= tick);
-            if let Some(key) = at.checked_sub(1).map(|i| &track.keys[i])
-                && !key.movieclip_patches.is_empty()
-            {
-                return None;
-            }
+        let at = track.keys.partition_point(|k| k.tick as f64 <= tick);
+        if tick < track.end as f64 && track.keys[..at].last().is_some_and(|key| !key.movieclip_patches.is_empty()) {
+            return None;
         }
-        let mut prev: Option<&SheetKey> = None;
-        let mut next: Option<&SheetKey> = None;
-        for k in &track.keys {
-            if k.patch_only {
-                continue;
-            }
-            if (k.tick as f64) <= tick {
-                prev = Some(k);
-            } else {
-                next = Some(k);
-                break;
-            }
-        }
-        let key = prev?;
+        let (key, next) = base_keys_at(track, at)?;
         if matches!(key.value, SheetValue::Frame(None)) {
             return None;
         }
@@ -1674,7 +1666,11 @@ impl Prepared {
     fn sample_track_checked(&self, id: &str, tick: f64, cancelled: &(dyn Fn() -> bool + Sync), sources: Option<&SourceSamples>) -> Option<(Frame, Sampled)> {
         if cancelled() { return None; }
         let track = self.doc.sheet.as_ref()?.tracks.get(id)?;
-        let sampled = self.sample_base_checked(id, track, tick, cancelled, sources);
+        if tick >= track.end as f64 && !FIXED.contains(&id) {
+            return None;
+        }
+        let at = track.keys.partition_point(|k| k.tick as f64 <= tick);
+        let sampled = self.sample_base_checked(id, track, at, tick, cancelled, sources);
         if tick >= track.end as f64 {
             return sampled;
         }
@@ -1683,7 +1679,6 @@ impl Prepared {
             None => (None, Sampled::Track),
         };
         // Replacements are read from every key, the patch-only ones included.
-        let at = track.keys.partition_point(|k| k.tick as f64 <= tick);
         let Some(key) = at.checked_sub(1).map(|i| &track.keys[i]) else { return frame.map(|frame| (frame, identity)) };
         let next = track.keys.get(at);
         let held = key.easing.map(|e| e.mode) == Some(EasingMode::Constant);
@@ -1806,14 +1801,8 @@ impl Prepared {
     }
 
     /// `baseSample`: the layer's pose from its keys, without movieclip replacements.
-    fn sample_base_checked(&self, id: &str, track: &SheetTrack, tick: f64, cancelled: &(dyn Fn() -> bool + Sync), sources: Option<&SourceSamples>) -> Option<(Frame, Sampled)> {
-        if tick >= track.end as f64 && !FIXED.contains(&id) {
-            return None;
-        }
-        let keys: Vec<&SheetKey> = track.keys.iter().filter(|k| !k.patch_only).collect();
-        let at = keys.partition_point(|k| k.tick as f64 <= tick);
-        let key = *keys.get(at.checked_sub(1)?)?;
-        let next = keys.get(at).copied();
+    fn sample_base_checked(&self, id: &str, track: &SheetTrack, at: usize, tick: f64, cancelled: &(dyn Fn() -> bool + Sync), sources: Option<&SourceSamples>) -> Option<(Frame, Sampled)> {
+        let (key, next) = base_keys_at(track, at)?;
         if matches!(key.value, SheetValue::Frame(None)) {
             return None;
         }
@@ -1842,7 +1831,9 @@ impl Prepared {
             return Some((self.source_at(time, cancelled, sources), Sampled::Native(time.to_bits())));
         }
         if self.imported.get(id).copied().unwrap_or(false) {
-            let index = at - 1;
+            // Only a mixed span needs indices in the filtered sequence for its tween window.
+            let keys: Vec<&SheetKey> = track.keys.iter().filter(|k| !k.patch_only).collect();
+            let index = keys.partition_point(|k| k.tick as f64 <= tick).checked_sub(1)?;
             let (seq, first) = self.mixed_window(id, &keys, index);
             let fraction = next.map_or(0.0, |n| (tick - key.tick as f64) / (n.tick as f64 - key.tick as f64));
             return Some((evaluate_interval_checked(&self.doc, &seq, index - first, fraction, false, None, cancelled), Sampled::Track));
@@ -2384,6 +2375,24 @@ mod patch_cache_tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn base_key_search_matches_the_filtered_track_at_every_boundary() {
+        let keys = [(0, true), (1, false), (2, true), (2, false), (3, true), (5, true), (8, false), (9, true)]
+            .into_iter().map(|(tick, patch_only)| SheetKey {
+                tick, patch_only, value: SheetValue::SourceTick(tick as f64), hidden: false, easing: None, movieclip_patches: vec![],
+            }).collect();
+        let track = SheetTrack { end: 10, keys };
+        let filtered: Vec<_> = track.keys.iter().filter(|key| !key.patch_only).collect();
+        for half in -2..=22 {
+            let tick = f64::from(half) / 2.0;
+            let at = track.keys.partition_point(|k| k.tick as f64 <= tick);
+            let held = filtered.partition_point(|k| k.tick as f64 <= tick);
+            let expected = held.checked_sub(1).map(|i| (filtered[i].tick, filtered.get(i + 1).map(|k| k.tick)));
+            let actual = base_keys_at(&track, at).map(|(a, b)| (a.tick, b.map(|k| k.tick)));
+            assert_eq!(actual, expected, "at {tick}");
+        }
+    }
 
     fn prepared() -> Arc<Prepared> {
         let text = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/eval/movieclip-joined.json")).unwrap();
