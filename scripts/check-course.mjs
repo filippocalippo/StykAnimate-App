@@ -286,6 +286,8 @@ try {
   assert.equal((await call('home',teacher)).pendingDeletes.length,0);
   assert(!await fixture.bucket.head(gone)&&!await fixture.bucket.head(old));
   assert(await fixture.bucket.head(kept));
+  assert(await sql('SELECT 1 FROM object_reservations WHERE key=?',kept).first());
+  assert(!await sql('SELECT 1 FROM object_reservations WHERE key IN (?,?)',gone,old).first());
   assert.equal(await call(together+'/file?v=1',g),'STYKkept via team copy');
   assert.equal(await call(together+'/file',g),'STYKstill in the group');
   // A manually assigned high number remains retired, even with no files.
@@ -304,6 +306,26 @@ try {
   assert.equal(first.projects.length,200);assert.equal(secondPage.after,null);
   assert.equal(new Set(documents.filter(x=>x.name==='Sample').map(x=>x.id)).size,202);
   assert.equal(first.space.used,(await fixture.db.prepare('SELECT SUM(bytes) AS total FROM versions').first()).total);
+  // Hard quotas apply before touching R2, including failed file validation.
+  // Only isolated disposable counters are altered here. A confirmed rejection
+  // releases reserved bytes, not the consumed request allowance.
+  const meter=()=>sql('SELECT bytes,requests FROM object_budget WHERE id=1').first();
+  const before=await meter();
+  await call('projects/new',teacher,Object.assign(new Blob(['NOPEdata']),{v:0}),422);
+  assert.deepEqual(await meter(),{bytes:before.bytes,requests:before.requests+2});
+  await sql('UPDATE object_budget SET bytes=1073741824 WHERE id=1').run();
+  await call('projects/new',teacher,upload(0),507);
+  assert.deepEqual(await meter(),{bytes:1073741824,requests:before.requests+2});
+  await sql('UPDATE object_budget SET bytes=?,requests=90000 WHERE id=1',before.bytes).run();
+  await call('projects/new',teacher,upload(0),507);
+  assert.equal(await call(together+'/file',g),'STYKstill in the group');
+  assert.deepEqual(await meter(),{bytes:before.bytes,requests:90001});
+  await sql('UPDATE object_budget SET requests=99999 WHERE id=1').run();
+  await call('projects/new',teacher,upload(0),507);
+  assert.equal(await call(together+'/file',g),'STYKstill in the group');
+  await call(together+'/file',g,null,507);
+  assert.deepEqual(await meter(),{bytes:before.bytes,requests:100000});
+  assert((await call('home',teacher)).people.length);
   await call('logout',teacher,{});await call('home',teacher,null,401);
-  console.log('PASS workerd + D1 + R2: teacher provisioning, role & group isolation, save, stale writer, review, recovery, publishing, first-login rotation, suspension, durable deletion and revocation.');
+  console.log('PASS workerd + D1 + R2: teacher provisioning, role & group isolation, save, stale writer, review, recovery, publishing, first-login rotation, suspension, durable deletion, bounded storage/requests and revocation.');
 } finally { await fixture.stop(); }

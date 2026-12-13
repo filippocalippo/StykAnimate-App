@@ -83,6 +83,7 @@ export async function drain({job,db,bucket,sql,all,status}){
     const keys=rows.map(row=>row.key);
     await bucket.delete(keys);
     await db.batch([
+      sql('DELETE FROM object_reservations WHERE key IN (SELECT key FROM deletion_objects WHERE job=? AND key IN (SELECT value FROM json_each(?)))',job,JSON.stringify(keys)),
       sql('DELETE FROM deletion_objects WHERE job=? AND key IN (SELECT value FROM json_each(?))',job,JSON.stringify(keys)),
       sql(`UPDATE student_deletions SET completed=? WHERE job=? AND completed IS NULL
         AND NOT EXISTS(SELECT 1 FROM deletion_objects WHERE job=?)`,Date.now(),job,job)

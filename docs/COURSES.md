@@ -170,7 +170,7 @@ There is no production deployment or real account in this checkout.
    thumbnails and group memberships, and rebuilds the logical usage counter.
    Never reuse another project's bucket or enable public R2
    URLs. Set `COURSE_NAME`, the D1 ID, bucket name and an appropriate logical
-   `MAX_COURSE_BYTES`. The sample 1 GiB is a configured ceiling, not a claim
+   `MAX_COURSE_BYTES` (32 MiB to 1 GiB). The sample 1 GiB is a ceiling, not a claim
    about an account or included storage. The UI counts versions, trash and
    logical copies, not the R2 bill.
 3. Prepare a random high-entropy secret of at least 32 characters outside this
@@ -216,6 +216,18 @@ There is no production deployment or real account in this checkout.
   simultaneous live co-editing. An archived file remains recoverable: there is
   no individual permanent-file removal endpoint or timed retention job.
   The teacher-only account deletion described above is a distinct operation.
+- A separate D1 ledger caps the installation at 100,000 total billable R2
+  request units. The count is cumulative, not reset by a new month or deletion.
+  A file read reserves one; an upload reserves two (write plus signature read).
+  After 90,000 units new uploads stop, leaving 10,000 units for opening
+  and exporting work. No revisions are silently deleted to make room.
+  Reservation happens before touching the bucket. The byte limit applies to
+  both logical revisions and physical objects, including pending deletions and
+  interrupted uploads. Confirmed removal releases bytes, never request units.
+  If the limit is reached, keep local copies while the operator checks actual
+  usage. Do not reset the meter automatically or assume this protects other
+  resources in the same account. Review [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
+  and the account's shared allowances before increasing any budget.
 - Immutable R2 objects may be referenced by several project/version records.
   Audit orphaned uploads after interrupted writes, and count references before
   removal. Plan backups, quota alerts, a retention policy and a tested purge

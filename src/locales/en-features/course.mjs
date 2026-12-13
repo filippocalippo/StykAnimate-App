@@ -239,7 +239,7 @@ export default Object.freeze({
   "course.denied": "You don’t have permission to do this.",
   "course.invalid": "Check the fields and try again.",
   "course.size": "Project exceeds the 32 MB upload limit. Save a local copy.",
-  "course.quota": "Course storage is full. Save a local copy and tell the teacher.",
+  "course.quota": "Course storage or request limit reached. Keep a local copy and tell the teacher.",
   "course.changed": "The project changed. Save it again.",
   "course.missing": "This project is no longer available. Refresh the course.",
   "course.openFailed": "The file could not be opened. Check your open projects and try again.",

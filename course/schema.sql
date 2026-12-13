@@ -42,6 +42,16 @@ CREATE TABLE IF NOT EXISTS anonymous_credits (project TEXT NOT NULL REFERENCES p
 CREATE INDEX IF NOT EXISTS version_author ON versions(writer);
 CREATE INDEX IF NOT EXISTS user_sessions ON sessions(uid);
 
+-- Fail closed before a billable R2 operation. Count each physical key once,
+-- including uploads that never returned a definitive result. Reapplying this
+-- migration is safe and does not reset the cumulative request counter.
+CREATE TABLE IF NOT EXISTS object_budget (id INTEGER PRIMARY KEY CHECK(id=1), bytes INTEGER NOT NULL CHECK(bytes>=0), requests INTEGER NOT NULL CHECK(requests>=0));
+INSERT OR IGNORE INTO object_budget(id,bytes,requests) VALUES(1,0,0);
+CREATE TABLE IF NOT EXISTS object_reservations (key TEXT PRIMARY KEY, bytes INTEGER NOT NULL CHECK(bytes>0));
+CREATE TRIGGER IF NOT EXISTS object_reserved AFTER INSERT ON object_reservations BEGIN UPDATE object_budget SET bytes=bytes+NEW.bytes,requests=requests+2 WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS object_released AFTER DELETE ON object_reservations BEGIN UPDATE object_budget SET bytes=bytes-OLD.bytes WHERE id=1; END;
+INSERT OR IGNORE INTO object_reservations(key,bytes) SELECT key,max(bytes) FROM versions GROUP BY key;
+
 -- Incremental usage avoids scanning the entire version history on every save.
 CREATE INDEX IF NOT EXISTS newest ON projects(updated DESC,id DESC);
 CREATE TABLE IF NOT EXISTS course_usage (id INTEGER PRIMARY KEY CHECK(id=1), bytes INTEGER NOT NULL);

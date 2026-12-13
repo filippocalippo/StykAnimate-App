@@ -3,6 +3,11 @@
 import {deletion} from './deletion.mjs';
 import {hash,matches,random,recoveryKey,verifier} from './secrets.mjs';
 
+// Lifetime ceiling across the entire installation, not per account or window.
+// Both reads and writes count. Removing files never replenishes request units.
+const MAX_OBJECT_REQUESTS = 100000;
+// Leave a read-only window to open and export work when uploads hit the cap.
+const MAX_UPLOAD_METER = MAX_OBJECT_REQUESTS - 10000;
 const MAX_FILE = 32 * 1024 * 1024, API = '/courses/v1/';
 const text = new TextDecoder();
 const headers = {'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff',
@@ -57,7 +62,7 @@ async function route(req,env) {
   const all=async(q,...values)=>(await sql(q,...values).all()).results;
   const now=Date.now();
   const quota=Number(env.MAX_COURSE_BYTES || 1073741824);
-  ensure(Number.isSafeInteger(quota)&&quota>=MAX_FILE,503,'unconfigured');
+  ensure(Number.isSafeInteger(quota)&&quota>=MAX_FILE&&quota<=1073741824,503,'unconfigured');
   // Hash both limit keys, expiring the short windows so the store isn't a log of IPs/usernames.
   async function limit(key,max,interval) {
     const bucket = Math.floor(now/interval),id=await hash(env.COURSE_PEPPER+'|'+key+'|'+bucket);
@@ -332,6 +337,9 @@ async function route(req,env) {
     ensure(!project.shared||teacher||v===project.head,403,'denied');
     const entry=await first('SELECT key FROM versions WHERE project=? AND v=?',id,v);
     ensure(entry,404,'missing');
+    const budget=await sql(`UPDATE object_budget SET requests=requests+1
+      WHERE id=1 AND requests<? AND EXISTS(${live})`,MAX_OBJECT_REQUESTS,key,Date.now()).run();
+    ensure(budget.meta.changes,507,'quota');
     const object=await env.FILES.get(entry.key);
     ensure(object,503,'missing');
     return new Response(object.body,{headers:{...headers,'Content-Type':'application/octet-stream','Content-Length':String(object.size)}});
@@ -381,6 +389,16 @@ async function route(req,env) {
     ensure(req.body && bytes>=8 && bytes<=MAX_FILE && Number.isSafeInteger(bytes),413,'size');
     ensure(req.headers.get('content-type')==='application/octet-stream',415);
     const object='versions/'+crypto.randomUUID();
+    // Reserve the actual bytes and both billable operations (put + signature
+    // read) together before R2. Concurrent, malformed or interrupted uploads
+    // must not be able to outrun either limit.
+    const reserved=await sql(`INSERT INTO object_reservations(key,bytes)
+      SELECT ?,? FROM object_budget WHERE id=1 AND requests+2<=? AND bytes+?<=?
+      AND ${usage}+?<=? AND EXISTS(${live})`,object,bytes,MAX_UPLOAD_METER,bytes,quota,bytes,quota,key,Date.now()).run();
+    if(!reserved.meta.changes){
+      ensure(await first(live,key,Date.now()),401,'expired');
+      throw new Denied(507,'quota');
+    }
     await env.FILES.put(object,req.body);
     try {
       const prefix=await env.FILES.get(object,{range:{offset:0,length:4}});
@@ -390,7 +408,10 @@ async function route(req,env) {
     } catch(error) {
       // A transport failure can mean D1 committed but the reply was lost.
       // Only remove an object on an explicit rejection before publication.
-      if(error instanceof Denied)await env.FILES.delete(object);
+      if(error instanceof Denied){
+        await env.FILES.delete(object);
+        await sql('DELETE FROM object_reservations WHERE key=?',object).run();
+      }
       throw error;
     }
   }

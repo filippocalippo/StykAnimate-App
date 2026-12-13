@@ -249,7 +249,7 @@
     "course.denied": "Non hai il permesso per questa operazione.",
     "course.invalid": "Controlla i campi e riprova.",
     "course.size": "Il progetto supera il limite di 32 MB. Salva una copia locale.",
-    "course.quota": "Lo spazio del corso è esaurito. Salva una copia locale e avvisa il docente.",
+    "course.quota": "Limite di spazio o di richieste del corso raggiunto. Conserva una copia locale e avvisa il docente.",
     "course.changed": "Il progetto è cambiato. Salvalo di nuovo.",
     "course.missing": "Questo progetto non è più disponibile. Aggiorna il corso.",
     "course.openFailed": "Impossibile aprire il file. Controlla le schede aperte e riprova.",
