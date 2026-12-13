@@ -315,7 +315,7 @@ impl Pictures {
                 .collect();
             self.requested_cels.extend(&missing_cels);
             engine.decode_images(generation, &demand, true);
-            engine.decode_cels(generation, &missing_cels);
+            engine.decode_cels(generation, &missing_cels, true);
             renderer.flush_pictures();
             if demand.is_empty() && missing_cels.is_empty() {
                 return Ok(true);

@@ -77,6 +77,21 @@ try {
     }
     expect('The session is kept on disk for an unknown ending', Boolean(onDisk.running?.summary), Object.keys(onDisk).join(', '));
   }
+  if (packaged && process.platform === 'win32') {
+    // A navigation cancels the old renderer's exports. It must not close
+    // the codec service for the first editor or its replacement.
+    for (const phase of ['first launch', 'reload']) {
+      if (phase === 'reload') {
+        await page.reload();
+        await page.waitForFunction(() => window.styk?.ready === true, undefined, { timeout: 60000 });
+      }
+      const info = await page.evaluate(() => window.stykDesktop.getVfwCapabilities({ width: 320, height: 240 }));
+      for (const arch of ['x86', 'x64']) {
+        expect(`Windows ${arch} uncompressed export works after ${phase}`,
+          info.codecs.some(codec => codec.arch === arch && codec.kind === 'uncompressed' && codec.supported), info.errors.join('; '));
+      }
+    }
+  }
   expect('The page raised no errors', errors.length === 0, errors[0]);
 } finally {
   await app?.close().catch(() => {});

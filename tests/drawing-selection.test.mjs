@@ -5,6 +5,7 @@ import {applyTileChanges} from '../src/drawing-pixels.mjs';
 import {selectionStores,lassoContains,lassoBounds} from '../src/drawing-lasso.mjs';
 import {selectionTiles} from '../src/drawing-selection.mjs';
 import {DrawingResources} from '../src/drawing-resources.mjs';
+import {DrawingController} from '../src/drawing-controller.mjs';
 import {loadDrawingEngine} from '../src/engine/engine-drawing.mjs';
 import {drawingEngineOperation} from '../src/engine/engine-drawing-worker.mjs';
 
@@ -109,4 +110,25 @@ test('transient surfaces deduplicate shared pixels and release their derived cac
   const c={width:128,height:128};b._scratches=new Map([['test',{canvas:c,used:0}]]);assert.equal(owner.stats.scratchBytes,128*128*4);
   owner.releaseTransient(b);assert.equal(c.width,1);assert.equal(owner.stats.bytes,TILE_BYTES*2);assert.equal(owner.stats.scratchBytes,0);
   await owner.dispose();assert.equal(owner.stats.bytes,0);assert.equal(owner.stats.transients,0);assert.equal(a.store,null);
+});
+
+test('makeSelection reloads an evicted or disposed surface instead of crashing on a null store', async () => {
+  const liveStore = new TileStore();
+  liveStore.set(0, 0, new Uint8ClampedArray(TILE_BYTES).fill(255));
+  const freshSurface = {store: liveStore, pinned: false, stamp: 1};
+  const evictedSurface = {store: null, disposed: true, pinned: false};
+  const owner = new DrawingResources({figure_types: []}, {history: false, worker: {async request() { return {tiles: []}; }, dispose() {}}});
+  owner.surface = async () => freshSurface;
+  const figure = {_styk: {drawing: {celId: 'cel-1', version: 2}}};
+  const controller = Object.assign(Object.create(DrawingController.prototype), {
+    owner, editor: {revision: 1}, settings: {filter: 'smooth'},
+    onStatus() {}, onRender() {}, onUI() {}, endSelection() {}, setMarquee() {}, previewSelection() {}, resumeQueuedPointer() {},
+  });
+  try {
+    await controller.makeSelection({target: {figure}, surface: evictedSurface, mask: {x: 0, y: 0, width: 8, height: 8, mask: new Uint8Array(64).fill(1)}});
+    assert.ok(controller.selection, 'selection created from reloaded surface');
+    assert.equal(controller.selection.surface, freshSurface);
+  } finally {
+    await owner.dispose();
+  }
 });

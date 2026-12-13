@@ -83,7 +83,7 @@ fn uuid() -> String {
     use std::hash::{BuildHasher, Hasher};
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let state = std::collections::hash_map::RandomState::new();
-    let mut word = |salt: u64| {
+    let word = |salt: u64| {
         let mut hash = state.build_hasher();
         hash.write_u64(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) ^ salt);
         hash.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));

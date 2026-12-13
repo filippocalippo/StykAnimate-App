@@ -268,6 +268,15 @@ pub struct GenerationHeader {
 pub use cache::Admission as FrameAdmission;
 
 impl Engine {
+    /// Drops evictable playback frame caches immediately to reclaim WASM memory (e.g. before a save).
+    pub fn shed_caches(&self) {
+        let storage = {
+            let mut state = self.inner.state.lock();
+            state.frames.shed_storage()
+        };
+        cache::drain_storage(&storage);
+    }
+
     pub fn request(&self, playhead: u32, ticks: &[u32]) {
         self.request_keys(Sample::from(playhead), ticks.iter().copied().map(Sample::from).collect(), false);
     }
@@ -371,6 +380,13 @@ impl Engine {
         if let Some(ready) = self.prepared_frame(time, None) { return Some(ready); }
         let work = { let state = self.inner.state.lock(); state.frames.work(state.current.clone()) };
         work.prepare_now(self, tick)
+    }
+
+    /// The noise materials of generated effects are all made: frames prepared while they were not drew soft stand-ins
+    /// (`frame_builder`), so the prepared frames are made again, as when decoded pictures arrive. Once per process.
+    pub(crate) fn materials_ready(&self) {
+        self.inner.state.lock().frames.invalidate_resources();
+        self.inner.state.notify_all();
     }
 
     pub fn set_hidden(&self, uids: &[u32]) {

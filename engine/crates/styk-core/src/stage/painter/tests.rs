@@ -91,7 +91,7 @@ fn stalled_painter(seed_pixels: bool, cancel: bool, warm: bool) {
     while engine.step() {}
     let generation=engine.generation().unwrap();
     if warm {
-        engine.decode_cels(&generation,&generation.assets.cels.keys().copied().collect::<Vec<_>>());
+        engine.decode_cels(&generation,&generation.assets.cels.keys().copied().collect::<Vec<_>>(), true);
         while engine.step() {}
     }
     let source:Arc<dyn frames::FrameDocument>=Arc::new(PaintSource(engine.clone()));
@@ -125,7 +125,7 @@ fn stalled_painter(seed_pixels: bool, cancel: bool, warm: bool) {
         let generation=generation.clone();
         *shared.probe.on_draw.lock().unwrap()=Some(Box::new(move||{
             let cels=generation.assets.cels.keys().copied().collect::<Vec<_>>();
-            engine.decode_cels(&generation,&cels);
+            engine.decode_cels(&generation,&cels, true);
             while engine.step() {}
             assert!(engine.images_backlog().1>1,"fixture must supply several decoded tiles");
         }));

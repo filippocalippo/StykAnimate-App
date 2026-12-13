@@ -40,6 +40,9 @@ pub struct ShownScene {
     /// whose number is above that of a read has changed since the read.
     pub serial: u64,
     pub built_in: Vec<u64>,
+    /// Cached `app_bounds` across all slots, populated lazily on full geometry reads so
+    /// subsequent `geometryGroups` upgrades do not recompute bounds over the entire scene.
+    pub bounds_cache: std::sync::OnceLock<Vec<Option<[f64; 4]>>>,
     flavor: Flavor,
     /// The document has no effects to change it: both flavors of the frame are this one.
     plain: bool,
@@ -117,7 +120,7 @@ impl Editor {
         let times = (source.get("_vfxTimelineTick").and_then(Value::as_f64), moving_camera.then_some(self.tick));
         let built_in = (0..frame.objects.len()).map(|slot| scenes.memory.built_in(slot)).collect();
         let shown = Arc::new(ShownScene {
-            prepared, record: source, tick: self.tick, frame: Arc::new(frame), scene, times, serial: scenes.memory.serial(), built_in, flavor, plain,
+            prepared, record: source, tick: self.tick, frame: Arc::new(frame), scene, times, serial: scenes.memory.serial(), built_in, bounds_cache: std::sync::OnceLock::new(), flavor, plain,
         });
         // A frame with no effects is both flavors: an older one of the other flavor would only keep its scene from being built over.
         if plain {

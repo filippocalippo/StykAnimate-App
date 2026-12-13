@@ -27,6 +27,16 @@ function whole(editor, kind = 'frame') {
   return JSON.parse(session.query(kind, '{}', JSON.stringify({tick: editor.tick, frameIndex: editor.frameIndex})));
 }
 
+test('a literal NUL in an extension field cannot consume the next figure’s packed angles', {skip: !engineBuilt}, async () => {
+  const report = crowd(3);
+  for (const frame of report.keyframes) frame.objects[0].customLabel = '\u0000';
+  const {editor} = await ownedEditor({demo: false}, report);
+  const shown = editor._shown.frame();
+  assert.equal(shown.objects[0].customLabel, '\u0000');
+  assert.deepEqual(shown, whole(editor));
+  assert.deepEqual(editor._shown.documentFrame(), whole(editor, 'document'));
+});
+
 test('a frame read with its numbers as words is the frame the whole text gives', {skip: !engineBuilt}, async () => {
   const {editor} = await ownedEditor({demo: false}, crowd(6));
   for (const tick of [0, 2, 3]) {

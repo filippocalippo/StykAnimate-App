@@ -9,7 +9,7 @@
  * its background work here between frames.
  */
 import init, {EditSession, EngineHandle, Stage, api_version} from './pkg/styk_engine.js';
-import {declaredMemoryPages} from './engine-memory.mjs';
+import {declaredMemoryPages, declaredMemoryPagesFromStream} from './engine-memory.mjs';
 import {traceBegin, traceComplete, traceEnd, tracing, tuned} from '../trace.mjs';
 import {capturePanics, enginePanicked} from './engine-panic.mjs';
 
@@ -197,7 +197,9 @@ async function load({workers = tuned('engine.workers', defaultWorkerCount(), WOR
     /** Where the memory is: linear memory, bytes the allocator handed out, and what the engine holds of it. */
     memory: () => JSON.parse(handle.memory()),
     /** The stage over `canvas`: the one the load started ahead of its owner (the `stage` option), else a new one. */
-    createStage: canvas => stages.take(canvas),
+    createStage: (canvas, {preferWebGL = false} = {}) => preferWebGL ? Stage.create_webgl(canvas, handle) : stages.take(canvas),
+    /** A CPU-only stage backed by `styk-raster` on worker threads, used when neither WebGPU nor WebGL2 is available. */
+    createCpuStage: canvas => Stage.create_cpu(canvas?.width || 1, canvas?.height || 1, handle),
     /** An edit session on the document `json` exactly as the editor holds it (D19). */
     editSession: (json, state, revision) => EditSession.from_document(json, state, revision),
     destroy() {
@@ -248,10 +250,20 @@ async function compile(source) {
     return {module: await WebAssembly.compile(bytes), pages: declaredMemoryPages(bytes)};
   }
   const response = await fetch(source, {credentials: 'same-origin'});
-  // A second reader of the same download: the import section says how large the memory starts.
-  const bytes = response.clone().arrayBuffer();
-  let module;
-  try { module = await WebAssembly.compileStreaming(response); }
-  catch { module = await WebAssembly.compile(await bytes); }
-  return {module, pages: declaredMemoryPages(await bytes)};
+  // Read only the tiny leading import section from a cloned stream (cancelled immediately once
+  // found) instead of buffering a full multi-megabyte duplicate ArrayBuffer on startup.
+  if (response.body && typeof WebAssembly.compileStreaming === 'function') {
+    const pagesPromise = declaredMemoryPagesFromStream(response.clone().body);
+    pagesPromise.catch(() => {});
+    try {
+      const [module, pages] = await Promise.all([WebAssembly.compileStreaming(response), pagesPromise]);
+      return {module, pages};
+    } catch {
+      const fallback = await fetch(source, {credentials: 'same-origin'});
+      const buf = await fallback.arrayBuffer();
+      return {module: await WebAssembly.compile(buf), pages: declaredMemoryPages(buf)};
+    }
+  }
+  const buf = await response.arrayBuffer();
+  return {module: await WebAssembly.compile(buf), pages: declaredMemoryPages(buf)};
 }

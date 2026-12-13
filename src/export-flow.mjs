@@ -303,8 +303,9 @@ export function createExportFlow(ctx) {
       stats.file('export', format, {cancelled: true});
       return false;
     }
+    let saved = false;
     try {
-      return await withExportRenderer(
+      saved = Boolean(await withExportRenderer(
         options,
         report,
         async (renderer, signal, onProgress) => {
@@ -320,15 +321,15 @@ export function createExportFlow(ctx) {
             renderSVGFrame: (index) =>
               renderer.renderSVGTick(index + options.start),
           });
-          const saved = await finishExport(output, filename, signal);
-          if (saved) exported(saved, filename);
-          return saved;
+          const result = await finishExport(output, filename, signal);
+          if (result) exported(result, filename);
+          return result;
         },
         { frames: ticks, format: format === 'apng' ? 'png' : format.split('-')[0], fps, passes: format === 'gif' ? 2 : 1 },
-      );
-    } catch (error) {
-      await sink.abort().catch(() => {});
-      throw error;
+      ));
+      return saved;
+    } finally {
+      if (!saved) await sink.abort().catch(() => {});
     }
   }
   async function exportVideo(format = "webm") {
@@ -365,8 +366,9 @@ export function createExportFlow(ctx) {
       stats.file('export', format, {cancelled: true});
       return false;
     }
+    let saved = false;
     try {
-      return await withExportRenderer(
+      saved = Boolean(await withExportRenderer(
         options,
         report,
         async (renderer, signal, onProgress) => {
@@ -387,15 +389,15 @@ export function createExportFlow(ctx) {
             renderFrame: (index) => renderer.renderTick(index + options.start),
             ...(encode === encodeNativeVideo ? {renderNativeFrame: index => renderer.renderNativeTick(index + options.start, {preserveAlpha: format === 'webm'})} : {}),
           });
-          const saved = await finishExport(output, filename, signal);
-          if (saved) exported(saved, filename);
-          return saved;
+          const result = await finishExport(output, filename, signal);
+          if (result) exported(result, filename);
+          return result;
         },
         { frames: ticks, format: 'video', fps },
-      );
-    } catch (error) {
-      await sink?.abort().catch(() => {});
-      throw error;
+      ));
+      return saved;
+    } finally {
+      if (!saved) await sink?.abort().catch(() => {});
     }
   }
   /** The export dialog's frame previews: thumbnails (the engine's for documents it draws), only while the dialog shows them. */

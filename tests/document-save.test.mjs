@@ -5,19 +5,19 @@ import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import {DocumentSave, RecoveryDeadline, documentCheckpoint, matchesDocumentCheckpoint} from '../src/document-save.mjs';
+import {createAppRecovery} from '../src/app-recovery.mjs';
 import {makeProjectFile, releaseSnapshots} from '../src/engine/engine-document-export.mjs';
 import {nodeEngine, sessionFromDocument} from './support/engine-node.mjs';
 import {ownedEditorSync} from './support/owned-editor.mjs';
 
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => {resolve = yes; reject = no;}); return {promise, resolve, reject}; };
 const source = await readFile(new URL('../src/app.mjs', import.meta.url), 'utf8');
-const saveSource = source.slice(source.indexOf('function saveNative('), source.indexOf('function showDialog(', source.indexOf('function saveNative(')));
-const recoverySource = source.slice(source.indexOf('function scheduleRecovery('), source.indexOf('function offerRecovery(', source.indexOf('function scheduleRecovery(')));
+const saveSource = source.slice(source.indexOf('function saveNative('), source.indexOf('const appMenus = createAppMenus(', source.indexOf('function saveNative(')));
 const changeAt = source.indexOf('editor.addEventListener("change", (e) => {');
 const epochSource = source.slice(source.indexOf('  const kind = e.detail?.kind;', changeAt), source.indexOf("  if ((['toggle-selection'", changeAt));
 
 /** Exercise the application's actual save/close functions with staged I/O. */
-function app({browser = false, exportDocument = null} = {}) {
+function app({browser = false, exportDocument = null, course = null} = {}) {
   const editor = {report: {}, revision: 1, dirty: true, name: 'Animation', markSaved() {this.dirty = false;}};
   const state = {documentToken: 'document-1'}, manualSave = new DocumentSave(), recoveryDeadline = new RecoveryDeadline();
   const calls = {pickers: 0, writes: 0, committed: 0, closed: 0, restarted: 0, failed: [], statuses: [], cleared: []};
@@ -30,7 +30,7 @@ function app({browser = false, exportDocument = null} = {}) {
     async setDocumentState(value) {await hooks.publish(value);},
     async close(checkpoint) {calls.closed++; return hooks.close(checkpoint);}, async restartForUpdate() {calls.restarted++;},
   };
-  const context = vm.createContext({editor, state, manualSave, recoveryDeadline, projects,
+  const context = vm.createContext({editor, state, manualSave, recoveryDeadline, projects, course,
     documentCheckpoint, matchesDocumentCheckpoint, AbortController, DOMException,
     navigator: {userActivation: {isActive: true}},
     exportFlow: {async openExportSink() {calls.pickers++; return hooks.picker();}},
@@ -47,6 +47,17 @@ function app({browser = false, exportDocument = null} = {}) {
   const functions = vm.runInContext(`let savingDocument = false, lastSave = null, saveMutationEpoch = 0, finalizingDocument = false, recoveredEpoch = -1;\n${saveSource}\nfunction editorChanged(e) {${epochSource}}\n({saveNative, finishDocumentAction, saveEveryProjectThen, checkpoint: () => lastSave, emitChange: kind => editorChanged({detail: {kind}})})`, context);
   return {editor, state, calls, hooks, projects, ...functions};
 }
+
+test('Save for a bound course tab cannot write through the native or browser file picker', async () => {
+  for (const browser of [true, false]) {
+    const saves = [];
+    const a = app({browser, course: {owns: () => true, save: async copy => { saves.push(copy); return !copy; }}});
+    assert.equal(await a.saveNative(), true);
+    assert.equal(await a.saveNative({saveAs: true}), false);
+    assert.deepEqual(saves, [false, true]);
+    assert.equal(a.calls.pickers, 0); assert.equal(a.calls.writes, 0);
+  }
+});
 
 test('duplicate Save input joins one native write, including the pending chooser', async () => {
   const a = app(), held = deferred(); a.hooks.write = () => held.promise;
@@ -216,25 +227,29 @@ test('recovery retry floors bound failed work and a hidden-page checkpoint can e
 });
 
 function recoveryApp() {
-  let now = 0, timerId = 0;
+  let now = 0, timerId = 0, saveMutationEpoch = 0, recoveredEpoch = -1;
   const timers = new Map(), editor = {report: {}, revision: 1, dirty: true, name: 'Animation'};
   const state = {documentToken: 'document-1', settings: {autosaveSeconds: 2.5}, recoveryBackoff: 1};
   const calls = {exports: 0, writes: 0, warnings: 0}, hooks = {export: async () => {}}, manualSave = new DocumentSave();
   let busy = false, controller;
-  const context = vm.createContext({state, editor, manualSave, matchesDocumentCheckpoint, documentCheckpoint,
+  const {scheduleRecovery} = createAppRecovery({
+    state, editor, manualSave,
     projects: {tabs: {activeId: 'project-1'}},
     recoveryDeadline: new RecoveryDeadline({now: () => now}), exportJobs: new Set(), desktop: null,
-    setTimeout(callback, delay) {const id = ++timerId; timers.set(id, {callback, at: now + delay}); return id;},
-    clearTimeout(id) {timers.delete(id);}, editingGestureActive: () => busy,
-    status() {calls.warnings++;}, browserRecovery: {async write(_blob, _name, _signal, slot) {calls.writes++; calls.slot = slot; return true;}},
+    setTimer(callback, delay) {const id = ++timerId; timers.set(id, {callback, at: now + delay}); return id;},
+    clearTimer(id) {timers.delete(id);},
+    editingGestureActive: () => busy,
+    status() {calls.warnings++;},
+    browserRecovery: {async write(_blob, _name, _signal, slot) {calls.writes++; calls.slot = slot; return true;}},
     async runDocumentExport(_format, consume) {
       calls.exports++; controller = new AbortController(); await hooks.export();
       if (controller.signal.aborted) throw new DOMException('', 'AbortError');
       return consume({}, controller.signal);
     },
+    getSaveMutationEpoch: () => saveMutationEpoch,
+    setRecoveredEpoch: value => { recoveredEpoch = value; },
   });
-  const functions = vm.runInContext(`let saveMutationEpoch = 0, recoveredEpoch = -1;\n${recoverySource}\n({scheduleRecovery, recovered: () => recoveredEpoch === saveMutationEpoch})`, context);
-  return {editor, state, calls, hooks, manualSave, ...functions,
+  return {editor, state, calls, hooks, manualSave, scheduleRecovery, recovered: () => recoveredEpoch === saveMutationEpoch,
     now(value) {now = value;}, next() {return [...timers.values()].sort((a, b) => a.at - b.at)[0]?.at;},
     busy(value) {busy = value;}, abort() {controller.abort();},
     fire() {const [id, timer] = [...timers].sort((a, b) => a[1].at - b[1].at)[0]; timers.delete(id); now = Math.max(now, timer.at); return timer.callback();},

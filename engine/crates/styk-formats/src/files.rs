@@ -228,6 +228,9 @@ pub trait Host {
     fn start<'a>(&'a self, job: Job, stop: &Arc<AtomicBool>) -> Joiner<'a> {
         start_when_waited_for(job, stop)
     }
+
+    /// Drops evictable caches (such as prepared playback frames) to free memory before a save refuses.
+    fn shed_caches(&self) {}
 }
 
 /// What waits for a job started with [`Host::start`].

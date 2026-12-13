@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { atomicWrite } = require('./recovery.cjs');
+const { serialQueue } = require('./fs-utils.cjs');
 
 const MAX_RECENT_BYTES = 512 * 1024;
 // Main remembers .json only after the existing legacy STYK Open path validates it.
@@ -42,16 +43,14 @@ class RecentFiles {
     this.file = path.join(this.directory, 'recent-files.json');
     this.limit = limit;
     this.entries = null;
-    this.pending = Promise.resolve();
+    this._queue = serialQueue();
   }
 
   enqueue(operation) {
-    const result = this.pending.then(async () => {
+    return this._queue(async () => {
       if (this.entries === null) this.entries = await this.read();
       return operation();
     });
-    this.pending = result.catch(() => {});
-    return result;
   }
 
   async read() {

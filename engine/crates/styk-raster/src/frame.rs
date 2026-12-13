@@ -70,6 +70,8 @@ pub(crate) struct Frame<'a> {
     /// Bytes the targets being drawn hold now.
     pub held: usize,
     paint_context: styk_render::paint::PaintContext,
+    poly_scratch: std::cell::RefCell<Vec<f32>>,
+    depth_scratch: std::cell::RefCell<Vec<u32>>,
 }
 
 impl<'a> Frame<'a> {
@@ -135,7 +137,7 @@ impl<'a> Frame<'a> {
             let (xs, ys) = (q.map(|p| p[0] as f64), q.map(|p| p[1] as f64));
             [xs.into_iter().fold(f64::INFINITY, f64::min), ys.into_iter().fold(f64::INFINITY, f64::min), xs.into_iter().fold(f64::NEG_INFINITY, f64::max), ys.into_iter().fold(f64::NEG_INFINITY, f64::max)]
         });
-        Frame { cancelled: &|| false, list, images, crisp, samples: if crisp { 1 } else { 4 }, layers, runs, glyphs, orient_quad, artboard, view, stats: Stats::default(), held: 0, paint_context }
+        Frame { cancelled: &|| false, list, images, crisp, samples: if crisp { 1 } else { 4 }, layers, runs, glyphs, orient_quad, artboard, view, stats: Stats::default(), held: 0, paint_context, poly_scratch: std::cell::RefCell::new(Vec::new()), depth_scratch: std::cell::RefCell::new(Vec::new()) }
     }
 
     /// Draws the frame: group 0 into a target of the view's size cleared to `clear`.
@@ -175,6 +177,13 @@ impl<'a> Frame<'a> {
             full
         };
         let mut i = start + if g == 0 && matches!(self.paint_context, styk_render::paint::PaintContext::CanvasForeground { .. }) { background.min(end-start) } else { 0 };
+        // A scene effect stack (`plan::camera_group`): a camera view starts at the camera image's composite (the unfiltered scene before
+        // it is covered and was not planned); the workspace clears the camera rectangle just before it, as styk-render does.
+        let camera = if g == 0 { plan::camera_group(self.list).filter(|&c| self.layers[c].drawn) } else { None };
+        let camera_prim = camera.and_then(|c| plan::composite_of(self.list, c)).filter(|&at| at >= start + background && at < end);
+        if let (Some(at), true) = (camera_prim, self.view.camera_view) {
+            i = i.max(at);
+        }
         while i < end {
             if (self.cancelled)() { return; }
             let p = self.list.prims[i];
@@ -200,7 +209,14 @@ impl<'a> Frame<'a> {
                 K_TRI => self.triangle(target, &layer, clip, &p),
                 K_IMAGE => self.image(target, &layer, clip, &p),
                 K_GLYPH => self.glyph(target, &layer, clip, &p),
-                K_COMPOSITE => self.composite(target, clip, &p),
+                K_COMPOSITE => {
+                    if let (Some(at), Some(c), false) = (camera_prim, camera, self.view.camera_view)
+                        && at == i
+                    {
+                        self.knockout(target, clip, c);
+                    }
+                    self.composite(target, clip, &p)
+                }
                 K_FILL_VIEW | K_BG_IMAGE => self.fill(target, g, &layer, clip, &p),
                 K_PARTICLE | K_BEAM => crate::generators::draw(self.list, &p, target, &layer, clip, positions(self.samples)),
                 _ => {}
@@ -285,6 +301,14 @@ impl<'a> Frame<'a> {
         // A stroke's squared distances beyond which a pixel takes nothing, and within which all of it.
         let (reach, core) = if crisp { (hw, hw) } else { (hw + aa * 0.5, (hw - aa * 0.5).max(0.0)) };
         let (outside, inside) = (reach * reach * (1.0 + 1e-5), if core > 0.0 { core * core * (1.0 - 1e-5) } else { -1.0 });
+        let disc_outer = if crisp { p.a[2] } else { p.a[2] + aa * 0.5 };
+        let disc_outer_sq = disc_outer * disc_outer * (1.0 + 1e-5);
+        let disc_inner = if crisp { p.a[2] } else { (p.a[2] - aa * 0.5).max(0.0) };
+        let disc_inner_sq = if disc_inner > 0.0 { disc_inner * disc_inner * (1.0 - 1e-5) } else { -1.0 };
+        let ring_outer = p.a[2] + reach;
+        let ring_outer_sq = ring_outer * ring_outer * (1.0 + 1e-5);
+        let ring_inner = (p.a[2] - reach).max(0.0);
+        let ring_inner_sq = if ring_inner > 0.0 { ring_inner * ring_inner * (1.0 - 1e-5) } else { -1.0 };
         spans(&quad_px, clip, |y, x0, x1| {
             let cy = y as f64 + 0.5;
             // The world at each pixel's centre, a step along the row at a time.
@@ -304,20 +328,47 @@ impl<'a> Frame<'a> {
                         target.blend(y as usize * width + x as usize, full, solid.unwrap_or_default(), false);
                         continue;
                     }
+                } else if kind == K_DISC {
+                    let (dx, dy) = (w[0] - p.a[0], w[1] - p.a[1]);
+                    let d2 = dx * dx + dy * dy;
+                    if d2 >= disc_outer_sq {
+                        continue;
+                    }
+                    if d2 <= disc_inner_sq && solid.is_some_and(|c| c[3] >= 1.0) {
+                        target.blend(y as usize * width + x as usize, full, solid.unwrap_or_default(), false);
+                        continue;
+                    }
+                } else if kind == K_RING {
+                    let (dx, dy) = (w[0] - p.a[0], w[1] - p.a[1]);
+                    let d2 = dx * dx + dy * dy;
+                    if d2 >= ring_outer_sq {
+                        continue;
+                    }
+                    if fill.is_none() && d2 <= ring_inner_sq {
+                        continue;
+                    }
+                    let dist = d2.sqrt();
+                    let cov = coverage((dist - p.a[2]).abs() - hw, aa, crisp) * fade;
+                    let mut src = if cov > 0.0 { scale(solid.unwrap_or_else(|| premul(self.base(p, w))), cov) } else { [0.0; 4] };
+                    if let Some(fill) = fill {
+                        let inside_cov = coverage(dist - p.a[2], aa, crisp);
+                        src = [0, 1, 2, 3].map(|k| src[k] + fill[k] * inside_cov * (1.0 - src[3]));
+                    }
+                    if src[3] > 0.0 {
+                        target.blend(y as usize * width + x as usize, full, src, false);
+                    }
+                    continue;
                 }
                 let cov = match kind {
                     K_DISC => coverage(length(w[0] - p.a[0], w[1] - p.a[1]) - p.a[2], aa, crisp),
-                    K_RING => coverage((length(w[0] - p.a[0], w[1] - p.a[1]) - p.a[2]).abs() - hw, aa, crisp) * fade,
                     K_CAPSULE => coverage(sd_segment(w, [p.a[0], p.a[1]], [p.a[2], p.a[3]]) - hw, aa, crisp) * fade,
                     K_BOX => coverage(sd_box(w, [p.a[0], p.a[1]], [p.a[2], p.a[3]], hw), aa, crisp) * fade,
                     _ => coverage(sd_arc(w, [p.a[0], p.a[1]], p.a[2], p.b[0], p.b[1]) - hw, aa, crisp) * fade,
                 };
-                let mut src = if cov > 0.0 { scale(solid.unwrap_or_else(|| premul(self.base(p, w))), cov) } else { [0.0; 4] };
-                if let Some(fill) = fill {
-                    // A ring's interior under it (prim.wgsl: the ring over its fill).
-                    let inside = coverage(length(w[0] - p.a[0], w[1] - p.a[1]) - p.a[2], aa, crisp);
-                    src = [0, 1, 2, 3].map(|k| src[k] + fill[k] * inside * (1.0 - src[3]));
+                if cov <= 0.0 {
+                    continue;
                 }
+                let src = scale(solid.unwrap_or_else(|| premul(self.base(p, w))), cov);
                 if src[3] <= 0.0 {
                     continue;
                 }
@@ -350,41 +401,53 @@ impl<'a> Frame<'a> {
             return;
         }
         let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
-        let mut best = vec![f32::INFINITY; bw * bh];
+        let mut best = self.poly_scratch.borrow_mut();
+        best.clear();
+        best.resize(bw * bh, f32::INFINITY);
         let inv = layer.inv;
         let closed = p.kind & F_CLOSED != 0 && count > 2;
         let segments = (0..count.saturating_sub(1)).map(|k| (points[k], points[k + 1])).chain(closed.then(|| (points[count - 1], points[0])));
         let reach = hw + aa * 1.5;
+        let max_d = if self.crisp { hw } else { hw + aa * 0.5 };
+        let max_d_sq = max_d * max_d * (1.0 + 1e-5);
         for (a, b) in segments {
             // Only pixels within reach of this segment can take it as their nearest with any coverage.
             let corners = capsule_quad(a, b, reach).map(|c| apply32(&layer.m32, c));
             spans(&corners, [x0, y0, x1, y1], |y, sx0, sx1| {
                 let cy = y as f64 + 0.5;
+                let (mut wx, mut wy) = (inv[0] * (sx0 as f64 + 0.5) + inv[2] * cy + inv[4], inv[1] * (sx0 as f64 + 0.5) + inv[3] * cy + inv[5]);
+                let row = (y - y0) as usize * bw;
                 for x in sx0..sx1 {
-                    let cx = x as f64 + 0.5;
-                    let w = [(inv[0] * cx + inv[2] * cy + inv[4]) as f32, (inv[1] * cx + inv[3] * cy + inv[5]) as f32];
-                    let at = (y - y0) as usize * bw + (x - x0) as usize;
-                    best[at] = best[at].min(sd_segment(w, a, b));
+                    let w = [wx as f32, wy as f32];
+                    wx += inv[0];
+                    wy += inv[1];
+                    let at = row + (x - x0) as usize;
+                    best[at] = best[at].min(segment_distance_squared(w, a, b));
                 }
             });
         }
         let width = target.width;
         let full = target.full();
+        let solid = (p.paint == NO_PAINT).then(|| premul(unpack(p.color)));
         for y in y0..y1 {
             if (self.cancelled)() { return; }
             let cy = y as f64 + 0.5;
+            let row = (y - y0) as usize * bw;
             for x in x0..x1 {
-                let d = best[(y - y0) as usize * bw + (x - x0) as usize];
-                if !d.is_finite() {
+                let d2 = best[row + (x - x0) as usize];
+                if d2 >= max_d_sq {
                     continue;
                 }
-                let cov = coverage(d - hw, aa, self.crisp) * fade;
+                let cov = coverage(d2.sqrt() - hw, aa, self.crisp) * fade;
                 if cov <= 0.0 {
                     continue;
                 }
-                let cx = x as f64 + 0.5;
-                let w = [(inv[0] * cx + inv[2] * cy + inv[4]) as f32, (inv[1] * cx + inv[3] * cy + inv[5]) as f32];
-                target.blend(y as usize * width + x as usize, full, scale(premul(self.base(p, w)), cov), false);
+                let base = solid.unwrap_or_else(|| {
+                    let cx = x as f64 + 0.5;
+                    let w = [(inv[0] * cx + inv[2] * cy + inv[4]) as f32, (inv[1] * cx + inv[3] * cy + inv[5]) as f32];
+                    premul(self.base(p, w))
+                });
+                target.blend(y as usize * width + x as usize, full, scale(base, cov), false);
             }
         }
     }
@@ -430,7 +493,9 @@ impl<'a> Frame<'a> {
         let (bw, bh) = ((x1 - x0) as usize, (y1 - y0) as usize);
         debug_assert!(bw * bh > 0);
         // Samples outside the reset's quad keep the cleared depth, 1.
-        let mut depth = vec![ONE; bw * bh * n];
+        let mut depth = self.depth_scratch.borrow_mut();
+        depth.clear();
+        depth.resize(bw * bh * n, ONE);
         let far = (DEPTH_FAR as f64 * ONE as f64).round() as u32;
         quad([corners[0], corners[1], corners[3], corners[2]], bounds, positions, |x, y, mask| {
             let at = ((y - y0) as usize * bw + (x - x0) as usize) * n;
@@ -579,6 +644,20 @@ impl<'a> Frame<'a> {
         });
     }
 
+    /// Clears the camera rectangle (the camera image `camera`'s shown part on the root) to the view's clear colour, every sample it
+    /// covers, before the image is composited over it (styk-render's `knockout.wgsl`).
+    fn knockout(&self, target: &mut Target, clip: [i64; 4], camera: usize) {
+        let layer = self.layers[camera];
+        let show = layer.show;
+        let corners = [[show[0], show[1]], [show[2], show[1]], [show[0], show[3]], [show[2], show[3]]].map(|c| {
+            let q = apply(layer.p, c);
+            [q[0] as f32, q[1] as f32]
+        });
+        let clear = self.view.clear.map(|v| quantize(v as f32));
+        let width = target.width;
+        quad(corners, clip, positions(self.samples), |x, y, mask| target.replace(y as usize * width + x as usize, mask, clear));
+    }
+
     /// Draws child group `p.b.x` into a target of its own, filters it, then composites it
     /// into `target` with its opacity.
     fn composite(&mut self, target: &mut Target, clip: [i64; 4], p: &Prim) {
@@ -600,11 +679,12 @@ impl<'a> Frame<'a> {
             let mut records = Vec::new();
             let run = recipe::record(&mut records, stack, recipe::Frame { scale: filter.scale, origin: filter.origin, output_size: filter.output_size }, [cw as u32, ch as u32]);
             self.stats.effect_layers += 1;
-            self.stats.effect_passes += run.steps.iter().filter(|s| matches!(s, recipe::Step::Pass { .. })).count() as u32;
-            // Its working slots: at most eight of the layer's size besides it.
-            self.hold((cw * ch * 4 * 8) as isize);
+            self.stats.effect_passes += run.steps.len() as u32;
+            // Its working images: those alive at once at most, the layer among them.
+            let working = (run.peak_pixels() as usize).saturating_sub(cw * ch) * 4;
+            self.hold(working as isize);
             pixels = crate::effects::run(&run, &records, pixels, [cw, ch]);
-            self.hold(-((cw * ch * 4 * 8) as isize));
+            self.hold(-(working as isize));
         }
         let opacity = unpack(p.color)[3];
         let texture = Texture { width: cw, height: ch, data: &pixels, straight: false };

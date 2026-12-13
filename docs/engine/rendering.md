@@ -26,8 +26,8 @@ Paint records live in `DrawList::paints`; `sample_paint` is the reference
 evaluation every renderer reproduces. Generated effects are `K_PARTICLE` records
 (one per particle, in the shape bits of its kind, in its draw's local units) and
 `K_BEAM` records; each points at its draw's rows in `paints` (its transform to the
-world and its constants), `F_ADD` marks those blended additively, and
-`DrawList::materials` names the particle material rows sprites sample
+world and its constants) and says how much of it is light (it blends premultiplied,
+with less alpha than colour), and `DrawList::materials` names the noise materials it samples
 ([vfx.md](vfx.md#generated-effects-on-screen)). An object that is one solid glyph
 is a `K_GLYPH` record drawn from a mask of the glyph, followed by the glyph's own
 triangles flagged `F_GLYPH_VECTOR`; `DrawList::glyphs` holds each record's
@@ -45,8 +45,8 @@ triangles flagged `F_GLYPH_VECTOR`; `DrawList::glyphs` holds each record's
 | `resources.rs` | GPU record layouts, lookup tables in float textures, buffers, and `warm_texture` ([Uploads](#uploads)) |
 | `present.rs` | copy into the host's surface, read-back |
 | `view.rs` | world → output transform, artboard |
-| `effects/` | effect layers ([vfx.md](vfx.md#rendering)): `plan.rs` places each group for the view (density, crop, composite), `mod.rs` writes its group record, `executor.rs` and `passes.wgsl` run effect stacks on pooled slots |
-| `materials.rs` | the particle material atlas of generated effects: a placeholder texel until a list names a row, then the editor's procedural rows with their reduced levels (5.9 MB), sampled trilinearly |
+| `effects/` | effect layers ([vfx.md](vfx.md#rendering)): `plan.rs` places each group for the view (density, crop, composite), `mod.rs` writes its group record, `recipe.rs` records an effect stack as passes over images, `executor.rs` runs them on pooled textures with a pipeline per operation, made from its family's small shader (`shaders/`) the first time a frame needs it |
+| `materials.rs` | the noise materials of generated effects: a placeholder texel until a list names one, then one two-channel texture (density, light) of 1,024 texels square with its reduced levels (2.7 MB), filled as the engine's workers finish them, sampled trilinearly |
 | `glyphs.rs`, `glyph.wgsl` | the masks of lone glyphs ([Text](#text)): each glyph filled once per mask size into an atlas of one-channel pages kept across frames (at most 64 MiB), and the per-frame table that tells each `K_GLYPH` record where its mask is |
 
 Drawing cels: every display level's tiles are in the list; the vertex shader
@@ -66,7 +66,11 @@ translations, it is bilinear; above 1× it is separable Mitchell-Netravali (B=C=
 When shrinking, the residual level of detail past 0.5 blends up to half of the
 parent reduction into the tile's bilinear sample. An `F_DRAWING` primitive's `paint`
 names the parent slot and quadrant in one lookup row; negative tile coordinates use
-Euclidean division. The decoder publishes all levels together and the upload queue
+Euclidean division. A tile on a page the sprite texture has no layer for draws
+nothing, and a parent on such a page is not blended in, on the GPU as on the CPU
+(`styk-raster` holds no tile of that page): WGSL leaves `textureLoad` with layer -1
+to the implementation, and one that clamps it to layer 0 would draw another page's
+tiles in its place (`tests/sprite_pages.rs`). The decoder publishes all levels together and the upload queue
 takes higher levels first, so a child never samples an unuploaded parent. Crisp
 edges keep nearest sampling, and onion tint uses the filtered coverage.
 
@@ -150,11 +154,15 @@ and two variants of the one shader's pipeline (painter order writing depth; face
 tested `less-equal`), switched where faces begin and end; the vertex shader maps a
 corner's depth to its window depth with the editor's expression.
 
-Generated effects: the vertex shader expands each `K_PARTICLE` or `K_BEAM` record
-exactly as the editor's generator shader does, in its draw's local units with the
-target's pixel in those units, then places it by the draw's transform; the fragment
-shader shades it as the editor's does. Runs of `F_ADD` records draw with an additive
-pipeline variant (colour and alpha added), created with the first list that has one.
+Generated effects: runs of `K_PARTICLE` and `K_BEAM` records draw with their own
+entry points (`vs_particle`, `fs_particle`) and pipeline, which the stage creates when
+it is made (`Renderer::prepare_effects`: its compile would otherwise hold the first
+frame with a particle for up to a second on Direct3D) and other renderers with their
+first list that has one. The vertex shader
+expands a record in its draw's local units and places it by the draw's transform; the
+fragment shader measures its shape as a distance or samples its material, erodes it,
+and outputs premultiplied colour with alpha reduced by its share of light
+([vfx.md](vfx.md#generated-effects)).
 
 Lone glyphs: before the passes, `GlyphMasks::prepare` lays out each `K_GLYPH`
 record's mask for the view's raster density and writes the glyph table (three
@@ -167,20 +175,22 @@ mask bilinearly, clamped to its own texels, times the record's colour and opacit
 
 Invariants: no per-frame allocation in steady state; the no-effect path draws
 one pass per depth and round and creates no effect resource; a list without 3D
-faces creates no depth buffer and a list without additive records no additive
+faces creates no depth buffer and a list without generated effects no generated-effects
 pipeline, and either draws one instanced draw per pass (on a software rasterizer, one per run
 of primitives a simpler fragment shader holds, at most 64 runs besides the background's:
 [Without a graphics card](#without-a-graphics-card)); the material atlas is a
-placeholder texel until a list names a row, and the glyph atlas until a list has a
+placeholder texel until a list names a material, and the glyph atlas until a list has a
 lone glyph; glyph masks are filled only when first needed; WebGL2 limits (no storage buffers, one sampler
 per texture, array textures of at least two layers, [D11](decisions/0011-array-textures-two-layers.md)).
 
 ### Uploads
 
-Every texture the renderer writes with `Queue::write_texture` (the sprite atlas and its soft copy, the lookup tables when they grow, the
-picture table, the particle material atlas) is **warmed** when it is made: `resources::warm_texture` writes one zero texel to every layer
-and mip level of it, not waited for. The texels were zero already; the write is what makes the browser initialize the texture before
-the first large write into it.
+Every texture the renderer writes with `Queue::write_texture` (the sprite atlas and its soft copy, the picture table, the particle
+material atlas, and every lookup table: the paint, group, polyline point and glyph tables and the sprite texture's page map, when they
+are made and when they grow, all in `resources::Table::allocate`) is **warmed** when it is made: `resources::warm_texture` writes one zero
+texel to every layer and mip level of it, not waited for. The texels were zero already; the write is what makes the browser initialize
+the texture before the first large write into it. The page map matters most: it is written only when the layout changes, so a first
+write the browser lost would have sent every drawing tile to the wrong layer until the next change.
 
 Why: in a browser, `writeTexture` into a texture nothing has used yet is unreliable. Measured 2026-11-01 (Electron 39.8.10, Chromium
 142.0.7444.265, Windows 11, RTX 4070 SUPER), by the engine and by a page with no engine
@@ -219,7 +229,7 @@ warming in 32 runs). `cargo test -p styk-render` checks what warming writes and 
 places; neither can show the browser's fault, which native adapters do not have.
 
 What remains: the engine's other writes (the draw list's primitives and tables, uniforms) are plain `Queue::write_buffer` / `write_texture`
-into resources that already hold data (a buffer written 280 frames in a row, read back, equalled the draw list every time), and a
+into resources that already hold data or were warmed (a buffer written 280 frames in a row, read back, equalled the draw list every time), and a
 tdd2 export still differs by one level in a few pixels of about one render in 25 of the particle frames, ticks 183–188 (the
 same output as before the warming; native wgpu gave the same bytes in 3,200 renders; `styk export <file> <ticks> <out> --verify N`).
 
@@ -269,7 +279,7 @@ Measured 2026-11-13 in the desktop app without a graphics card (`--disable-gpu`,
 other work, so read the ratios), playing three seconds in one launch with `stage.shadingRuns` 0 and then the device's
 choice, frame time seen: the small scene (240 segments) 109 → 24 ms, the busy one (3,200) 165 → 48 ms, with a moving
 camera 139 → 39 ms, translucent filled shapes 241 → 71 ms, labels 294 → 124 ms, pictures on the limbs 173 → 107 ms; the
-effects scene stays over a second (its filter passes, `passes.wgsl`, are the cost). The stage's picture was the same
+effects scene stays over a second (its filter passes were the cost; the filters have been rebuilt since: [vfx.md](vfx.md#the-filter-core)). The stage's picture was the same
 with the runs on and off in all 28 views compared (seven scenes, four views, device pixels of the composited page). What
 was measured on the way: on the busy scene the segments' draw was 40 of 71 ms, of which a constant-colour fragment shader
 saved 10 and sending every vertex off screen showed the vertex shader at about a third of the frame; turning
@@ -290,8 +300,9 @@ threads, the stage's frames are drawn by the CPU rasterizer on the engine's work
   frame instead of drawing it on the device, and returns true (asked). A frame the stage cannot draw yet is a condition of
   the frame as before ([Every document](#every-document)), never an empty picture.
 - **The frame is drawn in bands on the workers** (`styk_engine::stage_raster`): a job readies what the frame needs (the
-  decoded pictures the stage took from the engine for its atlas, shared, not copied; any picture the frame samples that is
-  not held, decoded there from the document; the live cels' slots; the lone glyphs' masks, `Raster::bands`), then queues a
+  decoded pictures the stage took from the engine for its atlas, shared, not copied, but not their soft copies, which are
+  the device's placeholders and have no place on the CPU; any picture the frame samples that is not held, decoded there from
+  the document; the live cels' slots; the lone glyphs' masks, `Raster::bands`), then queues a
   task per band of 64 rows. Each band is the same view moved up by its first row (`styk_raster::Bands::render`, as an
   export's tiles are drawn), each layer cropped to the band, and writes its rows, straight RGBA, into the frame's buffer.
 - **The page shows the newest finished frame** (`src/engine/engine-stage-processor.mjs`): it copies the frame out of the
@@ -313,15 +324,19 @@ threads, the stage's frames are drawn by the CPU rasterizer on the engine's work
   processor always draws four samples a pixel.
 - **The fallback is the device.** Without engine threads (a page that is not cross-origin isolated) the processor is not
   used, because its tasks would run on the interface thread; when a frame's job cannot hold a picture it samples (the
-  memory is full) the stage switches to the device for good (`Stage::processor_failed`) and says so in the console. The
+  memory is full), or the page reports an engine thread lost (a trap: a job or band it was running never ends, and a lock it
+  held stays held), the stage switches to the device for good (`Stage::processor_failed`) and says so in the console. For
+  the same reason one job at a time uses the pictures and the CPU renderer, a frame's or one taking pictures in without a
+  frame, and none waits for their lock ([threading.md](threading.md#when-an-engine-thread-traps)). The
   live parameter `stage.processor` (developer tools: 1 on, 0 off, -1 the device's choice) switches between the two so they
   can be compared in the app; the stage's stats report the processor's frame (`engine.processor`: its time from request to
   last band, its work, its bands and buffers).
 
 Bounded: at most three frame buffers of the canvas's size (the one being drawn, one finished and not yet shown, one kept
 for the next frame), the page's one `ImageData` and the canvas's own backing; the pictures the job holds stay within
-`styk_raster::Images`' budget (a sixteenth of the memory), least recently used first out; all of it is let go of with the
-stage, on a worker ([memory.md](memory.md#what-is-bounded-now)).
+`styk_raster::Images`' budget (a sixteenth of the memory), least recently used first out, except the live cels' slots,
+which nothing could decode again: they count against the budget and go only when the live pages move; all of it is let
+go of with the stage, on a worker ([memory.md](memory.md#what-is-bounded-now)).
 
 The pictures are the CPU rasterizer's ([CPU](#cpu-styk-raster)), held to the GPU renderer's by D13 for exports already.
 The stage adds paint contexts of its own; each is covered: the canvas background drawn directly and the view's fill
@@ -492,7 +507,7 @@ faces before compositing it.
 | `target.rs` | a target with the GPU's samples: four RGBA8 samples a pixel (one for crisp edges), blended one by one, averaged when resolved |
 | `coverage.rs` | the GPU's rasterization rules: vertices snapped to 1/256 pixel, the standard four sample positions, the top-left rule |
 | `shade.rs` | `prim.wgsl`'s fragment arithmetic: coverage by distance, the strokes' distance functions, texture sampling |
-| `effects.rs` | effect recipes run pass by pass with the arithmetic of `passes.wgsl` |
+| `effects.rs` | effect recipes run pass by pass with the arithmetic of the effect shaders (`styk-render/src/effects/shaders/`) |
 | `glyphs.rs` | masks of lone glyphs, kept across frames |
 | `generators.rs` | generated effects: the GPU's quads, its fragment arithmetic |
 
@@ -501,8 +516,8 @@ faces before compositing it.
 drawn for a view (`effects::plan`: a translucent figure on its parent's grid, a raster entry
 or filtered artwork on the editor's raster grid at its density, the camera image through the
 scene camera) and its group record (`effects::record`, here with every layer at the origin
-of a target of its own), and effect recipes (`effects::recipe`: the passes `VfxWebGPU.run`
-records, with their parameters). The GPU's atlas, rounds and pooled slots are resource
+of a target of its own), and effect recipes (`effects::recipe`: the passes of each effect,
+with their parameters). The GPU's atlas, rounds and pooled slots are resource
 management and have no CPU counterpart: a layer is drawn at full resolution into a target of
 its size.
 
@@ -510,7 +525,7 @@ its size.
 
 - Samples: a target keeps one colour per pixel until a write covers only some of its
   samples, then four; a write that leaves them equal folds them back. Blending is the
-  pipeline's (`One, OneMinusSrcAlpha`; `One, One` for `F_ADD`), each result rounded to 8
+  pipeline's (`One, OneMinusSrcAlpha`, generated effects too), each result rounded to 8
   bits as an `Rgba8Unorm` target stores it; resolving averages the samples.
 - Strokes, arcs, polylines, discs and rings are covered by distance at each pixel's centre
   (`clamp(0.5 − d / aa, 0, 1)`, hairlines faded to a one-pixel footprint; crisp: in or out),
@@ -546,8 +561,8 @@ resolves round in the last level.
 
 **Memory.** A frame holds the view-sized target, then one target per isolation group on the
 path being drawn (a layer's size: its rectangle on its grid), each four bytes a pixel plus
-sixteen per pixel whose samples differ; a filtered layer adds its working slots (at most
-eight of its size). Glyph masks stay within 64 MiB. Images are the decoded images the
+sixteen per pixel whose samples differ; a filtered layer adds the working images of its
+effects that are alive at once (`Run::peak_pixels`). Glyph masks stay within 64 MiB. Images are the decoded images the
 engine holds, not copied (`Images::add_shared`). Nothing is pooled between frames; exports
 bound a frame by drawing it in tiles.
 
@@ -681,8 +696,12 @@ quads are written in a block with room for more, so the list keeps its layout: [
 card every pixel of the frame was shaded again for each of them, and in software compositing the browser reads the stage's picture back
 on the interface thread, so that time was the frame's: a cel painted over the canvas cost about 58 ms a stroke frame.
 
-The stage's renderer keeps each frame (`Renderer::set_keep_frames`: the frame pass stores its multisampled picture instead of discarding it
-after the resolve), and the stage says where the next edit frame differs from it (`Renderer::redraw_within`): around the drawing tiles whose
+On a software rasterizer the stage's renderer keeps each frame (`Renderer::set_keep_frames`: the frame pass stores its multisampled picture
+instead of discarding it after the resolve; `keeps_frames` in `styk-wasm/src/stage.rs`). A graphics card draws every frame whole and keeps
+none: 1.3.0 kept them there too, so every redraw of an unchanged frame (a hover, a selection) loaded the samples a frame before had stored and
+resolved them again. No earlier editor carried samples from one frame to the next, and it is the suspect for the coloured edge pixels and
+noise users reported on Windows with 1.3.0 (not reproduced on the NVIDIA card it was tested on); it also stored four samples a pixel each
+frame, memory bandwidth an integrated GPU pays for. The stage says where the next edit frame differs from the frame on show (`Renderer::redraw_within`): around the drawing tiles whose
 slot or parent's slot was written since the frame on show and the primitives the list differs in, before and after (`styk_engine::LiveWrites`,
 filled by `Stage::flush_live`; `None`, the whole frame, when a changed primitive is anything but a drawing tile of the root). The renderer
 draws that part alone where it can: over a frame it kept, of the same view, size, sample count, orientation, painter, shading and background,
@@ -778,6 +797,14 @@ cannot draw is a condition of the frame, never another renderer:
   module); the stage reports it (`onStatus`) and draws nothing more. The app replaces the canvas and
   creates a stage on a new device: the engine keeps the document and decodes the pictures again
   (`Engine::redecode_images`). `Stage::lose_device` destroys the device for the tests of that path.
+  It tries again five times over about a minute (`GPU_RECOVERY_DELAYS` in `app.mjs`), then leaves a
+  button to reconnect by hand. After two crashes of its GPU process Chromium refuses WebGPU and WebGL to
+  a page for the rest of the run, so no new stage could start: the desktop app turns that off
+  (`app.disableDomainBlockingFor3DAPIs` in `desktop/main.cjs`), and from the third crash, when
+  Chromium draws on the processor, the stage comes back on WebGL2 and the processor stage. A browser
+  keeps its own rule: there a reload brings the stage back. `scripts/smoke-gpu-crash.mjs` crashes the
+  desktop app's GPU process four times and requires an edited frame on show after each. The problem the
+  statistics receive carries the browser's reason for the loss (`docs/STATISTICS.md`).
 - **A turned or mirrored Draw view.** `Stage::set_view_orientation` (rotation in radians about the
   artboard's centre, then a horizontal mirror, as `cameraMatrix` in `renderer-geometry.mjs` places
   it): `styk_eval::view::orientation` composes after the scene camera, and the artboard, its

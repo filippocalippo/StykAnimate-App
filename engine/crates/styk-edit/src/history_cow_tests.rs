@@ -212,3 +212,32 @@ fn pruning_nested_redo_captures_keeps_history_sources_and_collects_a_discarded_l
     assert!(editor.report.path(&["_styk", "frameSources"]).is_none());
     assert_eq!(editor.report_json(), styk_doc::json::to_string(&crate::record::without_runtime(&aliased)));
 }
+
+#[test]
+fn pruning_follows_shared_tracks_patches_and_pose_channels_even_after_history_rolls_over() {
+    let (mut editor, reference) = recorded("edit/move-sheet.reference.json");
+    for index in 1..=4 { step(&mut editor, &reference, index); }
+    // A snapshot-only source is held by a previous sheet, not by the command's direct captures.
+    let old = "older-snapshot";
+    let leaf = Arc::make_mut(&mut editor.undo).iter_mut().find_map(|entry| match &mut entry.command.kind {
+        CommandKind::LayerSheet { before, .. } => Some(before),
+        _ => None,
+    }).unwrap();
+    *leaf = json::parse(br#"{"tracks":{"old":{"keys":[{"value":{"frameId":"older-snapshot"}}]}}}"#).unwrap();
+    let live = json::parse(br#"{"keys":[{"value":{"frameId":"held"}},{"movieclipPatches":[{"frameId":"replacement"}]}]}"#).unwrap();
+    let mut tracks = styk_doc::Obj::new();
+    for index in 0..96 {
+        tracks.set(&format!("layer-{index}"), live.clone());
+    }
+    let mut sheet = styk_doc::Obj::new();
+    sheet.set("tracks", Value::object(tracks));
+    let styk = editor.report.make_obj().unwrap().get_mut("_styk").unwrap().make_obj().unwrap();
+    styk.set("layerSheet", Value::object(sheet));
+    styk.set("animation", json::parse(br#"{"channels":[{"property":"pose","keys":[{"value":{"frameId":"channel"}}]}]}"#).unwrap());
+    editor.generated_sources = ["held", "retired", old, "replacement", "channel"].into_iter().map(String::from).collect();
+    editor.prune_frame_sources();
+    assert_eq!(editor.generated_sources, ["held", old, "replacement", "channel"]);
+    editor.undo = Arc::new(Vec::new());
+    editor.prune_frame_sources();
+    assert_eq!(editor.generated_sources, ["held", "replacement", "channel"]);
+}

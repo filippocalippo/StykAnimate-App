@@ -1,11 +1,12 @@
-const { messageError, validationLabel } = require('./localization.cjs');
 "use strict";
+const { messageError, validationLabel } = require('./localization.cjs');
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
+const { fromBinary: binary, removeFile, moveFile, toArrayBuffer } = require('./fs-utils.cjs');
 
 const MAX_CHUNK_BYTES = 256 * 1024,
   MAX_FRAME_BYTES = 256 * 1024 * 1024,
@@ -105,36 +106,6 @@ const finite = (value, min, max, name) => {
   )
     throw messageError(new Error(''), 'desktop.videoExportService.errors.nameMustBeBetweenMinAndMax', {name: validationLabel(name), min: min, max: max});
   return value;
-};
-const binary = (value) =>
-  value instanceof ArrayBuffer
-    ? Buffer.from(value)
-    : ArrayBuffer.isView(value) && !(value instanceof DataView)
-      ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
-      : null;
-const removeFile = (filename) =>
-  fs.unlink(filename).catch((error) => {
-    if (error.code !== "ENOENT") throw error;
-  });
-const moveFile = async (source, destination) => {
-  try {
-    await fs.rename(source, destination);
-  } catch (error) {
-    if (error.code !== "EXDEV") throw error;
-    // Cross-volume: stage beside the destination so a failed copy never
-    // leaves a truncated file at the chosen path.
-    const staged = path.join(
-      path.dirname(destination),
-      `.${path.basename(destination)}.${randomUUID()}.tmp`,
-    );
-    try {
-      await fs.copyFile(source, staged);
-      await fs.rename(staged, destination);
-    } finally {
-      await removeFile(staged);
-    }
-    await fs.unlink(source);
-  }
 };
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, value) => {
@@ -658,13 +629,13 @@ class VideoExportService {
         notice: selectedCodec.notice,
       };
     } catch (error) {
-      if (directory) await fs.rmdir(directory).catch(() => {});
+      if (directory) await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
       throw error;
     } finally {
       this.starting = false;
     }
   }
-  async use(token, phase, operation) {
+  async use(token, phase, operation, { keepAliveOnError = false } = {}) {
     const job = this.jobs.get(token);
     if (!job || job.phase !== phase || job.cancelled)
       throw messageError(new Error(''), 'desktop.videoExportService.errors.thisVideoExportIsNoLongerActive', {});
@@ -687,7 +658,7 @@ class VideoExportService {
       if (this.jobs.has(token) && !job.cancelled) this.touch(job);
     }
     if (failure) {
-      await this.cancel(token);
+      if (!keepAliveOnError || !job.handle) await this.cancel(token);
       throw failure;
     }
     return result;
@@ -715,7 +686,7 @@ class VideoExportService {
     job.muxClosed = new Promise(resolve => child.once('close',resolve));
     try {
       await new Promise((resolve,reject) => {
-        timer = setTimeout(() => { child.kill(); reject(messageError(new Error(''), 'desktop.videoExportService.errors.addingAudioToTheVideoTimedOut', {})); },this.operationTimeoutMs);
+        timer = setTimeout(() => { child.kill("SIGKILL"); reject(messageError(new Error(''), 'desktop.videoExportService.errors.addingAudioToTheVideoTimedOut', {})); },this.operationTimeoutMs);
         child.once('error',reject); child.once('close',code => code === 0 ? resolve() : reject(messageError(new Error(''), 'desktop.videoExportService.errors.audioEncodingFailedStderr', {stderr: stderr})));
       });
     } finally { clearTimeout(timer); }
@@ -746,9 +717,17 @@ class VideoExportService {
         throw messageError(new Error(''), 'desktop.videoExportService.errors.beginAPNGFrameBeforeSendingPixels', {});
       job.frame.validator.push(bytes);
       await new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          job.child.removeListener("close", closed);
+          error ? reject(error) : resolve();
+        };
         const timer = setTimeout(
           () =>
-            reject(messageError(new Error(''), 'desktop.videoExportService.errors.nativeVideoEncoderStoppedAcceptingPixels', {})),
+            done(messageError(new Error(''), 'desktop.videoExportService.errors.nativeVideoEncoderStoppedAcceptingPixels', {})),
           this.operationTimeoutMs,
         );
         const closed = () =>
@@ -757,11 +736,6 @@ class VideoExportService {
               ? aborted()
               : messageError(new Error(''), 'desktop.videoExportService.errors.nativeVideoEncoderStoppedStderr', {stderr: job.stderr}),
           );
-        const done = (error) => {
-          clearTimeout(timer);
-          job.child.removeListener("close", closed);
-          error ? reject(error) : resolve();
-        };
         job.child.once("close", closed);
         job.child.stdin.write(bytes, done);
       });
@@ -852,7 +826,7 @@ class VideoExportService {
       // release() tolerates the already-moved output (ENOENT) and cleans the directory.
       await this.release(job);
       return { saved: true, path: destination, size };
-    });
+    }, { keepAliveOnError: true });
   }
   read(token) {
     return this.use(token, "reading", async (job) => {
@@ -872,10 +846,7 @@ class VideoExportService {
       job.position += count;
       const done = job.position === job.size,
         result = {
-          bytes: bytes.buffer.slice(
-            bytes.byteOffset,
-            bytes.byteOffset + bytes.byteLength,
-          ),
+          bytes: toArrayBuffer(bytes),
           done,
           read: job.position,
           total: job.size,
@@ -885,18 +856,20 @@ class VideoExportService {
     });
   }
   async release(job) {
-    this.jobs.delete(job.token);
     clearTimeout(job.timer);
-    if (job.handle) {
-      await job.handle.close();
-      job.handle = null;
+    try {
+      if (job.handle) {
+        await job.handle.close().catch(() => {});
+        job.handle = null;
+      }
+      if (job.audioHandle) {
+        await job.audioHandle.close().catch(() => {});
+        job.audioHandle = null;
+      }
+      await fs.rm(job.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }).catch(() => {});
+    } finally {
+      this.jobs.delete(job.token);
     }
-    await removeFile(job.output);
-    if (job.audioHandle) { await job.audioHandle.close(); job.audioHandle = null; }
-    for (const file of new Set([job.audioPath,job.silentOutput,job.muxOutput].filter(file => file && file !== job.output))) await removeFile(file);
-    await fs.rmdir(job.directory).catch((error) => {
-      if (error.code !== "ENOENT") throw error;
-    });
   }
   async cancel(token) {
     const job = this.jobs.get(token);
@@ -907,7 +880,7 @@ class VideoExportService {
     job.cancellation = (async () => {
       job.child.stdin.destroy();
       if (!job.exit) job.child.kill("SIGKILL");
-      job.muxChild?.kill();
+      job.muxChild?.kill("SIGKILL");
       if (job.muxClosed) await job.muxClosed;
       await job.closed;
       if (job.busy) await job.idle;

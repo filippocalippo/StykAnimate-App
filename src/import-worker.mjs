@@ -137,5 +137,9 @@ self.addEventListener('message', event => {
     if (!controller.signal.aborted) await sendResult(message.id, result, controller.signal);
   }).catch(error => {
     if (!controller.signal.aborted) self.postMessage({id: message.id, ok: false, error: errorMessage(error, stage)});
-  }).finally(() => pending.delete(message.id));
+  }).finally(() => {
+    pending.delete(message.id);
+    message.codecPort?.close();
+    message.codecFailPort?.close();
+  });
 });

@@ -142,7 +142,7 @@ pub const PIVOT_OPEN_BYTES_PER_INFLATED_BYTE: usize = 8;
 /// The size of the payload a Pivot file inflates to, counted by inflating it and keeping nothing: a window of 32 KiB, the input as it
 /// is, and a look at `cancel` for every megabyte. `None` for a stream that does not inflate (the open says why) or an open that was
 /// cancelled. A payload that is not compressed (a version byte first) is the file.
-fn inflated_size(file: &[u8], cancel: &dyn Fn() -> bool) -> Option<usize> {
+fn inflated_size(file: &[u8], limit: usize, cancel: &dyn Fn() -> bool) -> Option<usize> {
     use miniz_oxide::inflate::TINFLStatus;
     use miniz_oxide::inflate::core::{DecompressorOxide, TINFL_LZ_DICT_SIZE, decompress, inflate_flags};
     if file.first().is_some_and(|version| (1..=5).contains(version)) {
@@ -156,6 +156,9 @@ fn inflated_size(file: &[u8], cancel: &dyn Fn() -> bool) -> Option<usize> {
         let (status, used, written) = decompress(&mut state, &file[read..], &mut window, at, flags);
         read += used;
         total = total.saturating_add(written);
+        if total > limit {
+            return Some(total);
+        }
         at = (at + written) & (TINFL_LZ_DICT_SIZE - 1);
         if total - checked >= 1 << 20 {
             checked = total;
@@ -183,7 +186,8 @@ fn reserve_for_open(source: &OpenSource<'_>, cancel: &dyn Fn() -> bool) -> Resul
     if !matches!(extension(name).to_ascii_lowercase().as_str(), "piv" | "stk") {
         return styk_alloc::reserve(estimate).map_err(OpenError::out_of_memory);
     }
-    let counted = inflated_size(bytes, cancel);
+    let max_inflated = styk_alloc::headroom() / PIVOT_OPEN_BYTES_PER_INFLATED_BYTE;
+    let counted = inflated_size(bytes, max_inflated, cancel);
     if cancel() {
         return Err(OpenError::cancelled());
     }
@@ -790,25 +794,32 @@ mod inflate_tests {
             let data = sample(length, 7 + length as u64);
             for level in [0, 1, 6, 9] {
                 let packed = compress_to_vec_zlib(&data, level);
-                assert_eq!(inflated_size(&packed, &|| false), Some(length), "{length} bytes at level {level}");
+                assert_eq!(inflated_size(&packed, usize::MAX, &|| false), Some(length), "{length} bytes at level {level}");
             }
         }
     }
 
     #[test]
     fn a_payload_that_is_not_compressed_is_the_file_and_a_broken_stream_is_nothing() {
-        assert_eq!(inflated_size(&[5, 1, 2, 3], &|| false), Some(4));
+        assert_eq!(inflated_size(&[5, 1, 2, 3], usize::MAX, &|| false), Some(4));
         let mut packed = compress_to_vec_zlib(&sample(100_000, 3), 6);
         packed.truncate(packed.len() / 2);
-        assert_eq!(inflated_size(&packed, &|| false), None);
-        assert_eq!(inflated_size(b"\x78\x9cnot a stream at all", &|| false), None);
+        assert_eq!(inflated_size(&packed, usize::MAX, &|| false), None);
+        assert_eq!(inflated_size(b"\x78\x9cnot a stream at all", usize::MAX, &|| false), None);
     }
 
     #[test]
     fn counting_stops_when_the_open_is_cancelled() {
         let packed = compress_to_vec_zlib(&sample(5_000_000, 11), 0);
         let asked = std::cell::Cell::new(0);
-        assert_eq!(inflated_size(&packed, &|| { asked.set(asked.get() + 1); asked.get() > 2 }), None);
+        assert_eq!(inflated_size(&packed, usize::MAX, &|| { asked.set(asked.get() + 1); asked.get() > 2 }), None);
         assert!(asked.get() <= 3, "it looked every megabyte and stopped at once");
+    }
+
+    #[test]
+    fn counting_stops_once_limit_is_exceeded() {
+        let packed = compress_to_vec_zlib(&sample(5_000_000, 13), 6);
+        let total = inflated_size(&packed, 100_000, &|| false).expect("returns over-limit size");
+        assert!(total > 100_000 && total < 500_000, "stopped early at {total} bytes instead of inflating 5MB");
     }
 }

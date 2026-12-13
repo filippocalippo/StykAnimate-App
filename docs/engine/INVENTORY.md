@@ -12,15 +12,15 @@ the old module is deleted; **stays** not engine logic. Shares are of the engine 
 | Rust owner | Modules | Source at start | js | partial | ported | verified | removed | Covered by Rust | Partly covered | Deleted |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `styk-doc` | 2 | 20 KiB | 1 | 1 | 0 | 0 | 0 | 0 % | 14 % | 0 % |
-| `styk-drawing` | 36 | 167 KiB | 9 | 7 | 8 | 0 | 12 | 27 % | 22 % | 4 % |
-| `styk-edit` | 96 | 604 KiB | 18 | 11 | 2 | 5 | 60 | 72 % | 9 % | 67 % |
-| `styk-engine` | 24 | 31 KiB | 6 | 0 | 0 | 0 | 18 | 56 % | 0 % | 56 % |
-| `styk-eval` | 79 | 311 KiB | 9 | 32 | 2 | 2 | 34 | 31 % | 57 % | 18 % |
+| `styk-drawing` | 37 | 181 KiB | 9 | 7 | 9 | 0 | 12 | 32 % | 21 % | 3 % |
+| `styk-edit` | 96 | 605 KiB | 18 | 11 | 2 | 5 | 60 | 72 % | 9 % | 67 % |
+| `styk-engine` | 24 | 28 KiB | 6 | 0 | 0 | 0 | 18 | 63 % | 0 % | 63 % |
+| `styk-eval` | 79 | 324 KiB | 9 | 32 | 2 | 2 | 34 | 32 % | 56 % | 17 % |
 | `styk-export` | 16 | 80 KiB | 10 | 2 | 0 | 0 | 4 | 0 % | 6 % | 0 % |
-| `styk-formats` | 45 | 592 KiB | 10 | 7 | 1 | 22 | 5 | 81 % | 9 % | 8 % |
+| `styk-formats` | 44 | 581 KiB | 10 | 6 | 1 | 22 | 5 | 83 % | 7 % | 9 % |
 | `styk-render` | 51 | 76 KiB | 4 | 1 | 0 | 0 | 46 | 35 % | 29 % | 35 % |
 | `styk-sticknodes` | 9 | 100 KiB | 0 | 0 | 0 | 1 | 8 | 100 % | 0 % | 95 % |
-| **Total** | 358 | 1981 KiB | 67 | 61 | 13 | 30 | 187 | 61 % | 18 % | 33 % |
+| **Total** | 358 | 1994 KiB | 67 | 60 | 14 | 30 | 187 | 61 % | 17 % | 33 % |
 
 ## Engine modules
 
@@ -66,6 +66,7 @@ Engine logic: ported to Rust.
 | `src/drawing-worker-preview.mjs` | `styk-drawing` | removed | deleted: the preview is a pixel-worker operation of styk-drawing (src/engine/engine-drawing-worker.mjs) |
 | `src/drawing-worker.mjs` | `styk-drawing` | partial | Rust: the pixel worker hands its operations to styk-drawing; the worker shell is JS |
 | `src/png-portable.mjs` | `styk-drawing` | js | crc32 and the CompressionStream PNG encoder drawing-png.mjs uses; from the former Stick Nodes decoder |
+| `src/zlib-sync.mjs` | `styk-drawing` | ported | Rust: styk_drawing::zlib deflate and inflate exported via styk-drawing-wasm and delegated automatically when loaded; pure-JS fallback kept only for pre-WASM isolated unit tests |
 | `src/animation-history.mjs` | `styk-edit` | removed | Deleted with the editor command bodies: the session weighs its history entries (styk-edit) |
 | `src/builder-appearance.mjs` | `styk-edit` | partial | Rust: pasting runs updateBuilderSegmentStyle (styk-edit/src/builder.rs); copying reads the figure on show (a view) |
 | `src/builder-session.mjs` | `styk-edit` | js |  |
@@ -230,7 +231,7 @@ Engine logic: ported to Rust.
 | `src/layer-parallax.mjs` | `styk-eval::parallax` | partial | Rust: per-slot offsets against camera travel (styk_eval::parallax); validation still JS |
 | `src/builder-construction.mjs` | `styk-eval::picking` | partial | Rust: native gesture-local ConstructionIndex, segment picking and exact snap priority/latch; app query preparation, actual-shown order and overlay still JS |
 | `src/camera-overlay.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
-| `src/canvas-interactions.mjs` | `styk-eval::picking` | partial | Rust: handle/body/closest-joint picking, origin and explicit measured-bounds marquee predicates; borrowed painter order matches 201792 queries; bounds/resource readiness and app query/gesture stream still JS |
+| `src/canvas-interactions.mjs` | `styk-eval::picking` | partial | Rust: handle/body/closest-joint picking, origin and measured-bounds marquee predicates (styk_eval::picking), wired into EditSession query_packet (handlesPacket, pickHandle, pickSegment, pickMarquee) and delegated from pickCanvasHandle, pickCanvasSegment and marquee selection; getPivotHandles uses compact geometryJoints without JS segment hydration on plain figures; custom projection & overlay descriptors remain JS |
 | `src/polygon-preview.mjs` | `styk-eval::picking` | js | handles, picking, snapping geometry (drawn by the JS overlay) |
 | `src/ik-evaluation.mjs` | `styk-eval::rig` | removed | Deleted: not needed (memoization; the engine caches whole frames) (2751 bytes) |
 | `src/ik-joined.mjs` | `styk-eval::rig` | removed | Deleted: joined-assembly solving is ik::joined (styk-eval) (8321 bytes) |
@@ -287,7 +288,6 @@ Engine logic: ported to Rust.
 | `src/native-container.mjs` | `styk-formats::container` | removed | read and wrote the containers in JavaScript; the workers open and save through styk-formats::files in the codec module (src/native-file-codec.mjs), and the lifting the mirror and saves need is src/document-lift.mjs (46226 bytes) |
 | `src/pose-sequences.mjs` | `styk-formats::container` | removed | Deleted with src/editor-load.mjs, its only caller: the engine interns pose sequences as it opens a document (styk-edit load) |
 | `src/source-record.mjs` | `styk-formats::container` | removed | Deleted: a Pivot project carries its original in its document (1440 bytes) |
-| `src/zlib-sync.mjs` | `styk-formats::container` | partial | Rust: inflate of drawing tiles (PNG decoder); deflate still JS |
 | `backend/fast_decode.py` | `styk-formats::piv` | verified | the app runs styk-piv (styk-piv piv/frames.rs); kept only as the development test oracle (not shipped) |
 | `backend/import_wire.py` | `styk-formats::piv` | verified | the app runs styk-piv (wire.rs, STYKPIV1); kept only as the development test oracle (not shipped) |
 | `backend/native_scan.py` | `styk-formats::piv` | verified | the app runs styk-piv (styk-piv piv/frames.rs scan mode); kept only as the development test oracle (not shipped) |
@@ -395,9 +395,11 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | --- | --- | --- | --- |
 | `desktop/appimage-updater.cjs` |  | stays | Electron shell and services |
 | `desktop/audio-service.cjs` |  | stays | Electron shell and services |
+| `desktop/course-proxy.cjs` |  | stays | Private classroom transport for the desktop shell |
 | `desktop/devtools.cjs` |  | stays | Electron shell and services: the developer launch's half of the developer tools, never packaged |
 | `desktop/file-streams.cjs` |  | stays | Electron shell and services |
 | `desktop/font-service.cjs` |  | stays | Electron shell and services |
+| `desktop/fs-utils.cjs` |  | stays | shared filesystem, binary transfer and serialization queue utilities for desktop services |
 | `desktop/gpu-switches.cjs` |  | stays | Electron shell and services |
 | `desktop/library-store.cjs` |  | stays | Electron shell and services |
 | `desktop/localization.cjs` |  | stays | Electron shell and services |
@@ -425,6 +427,8 @@ Browser, Electron or operating-system service: stays in JS (or native), driven b
 | `native/vfw-bridge.cpp` |  | stays | Windows VFW encoder bridge (stays native) |
 | `src/browser-recovery.mjs` |  | stays | file, storage and network services |
 | `src/community-library.mjs` |  | stays | file, storage and network services |
+| `src/course/client.mjs` |  | stays | Course transport and encrypted recovery |
+| `src/course/sync.mjs` |  | stays | Course tab persistence; native project export is unchanged |
 | `src/document-save.mjs` |  | stays | file, storage and network services |
 | `src/frame-clipboard-storage.mjs` |  | removed | deleted with the native frame clipboard (its persistence between runs) (3299 bytes) |
 | `src/library-files.mjs` |  | stays | file, storage and network services |
@@ -455,7 +459,10 @@ Interface: stays in JS.
 
 | Module | Rust owner | Status | Notes |
 | --- | --- | --- | --- |
+| `src/app-color-pickers.mjs` |  | stays | project palette binding and canvas/inspector color pickers wired from app.mjs |
 | `src/app-dialogs.mjs` |  | stays |  |
+| `src/app-menus.mjs` |  | stays | application dialogs and menubar/context/rail/zoom/project menus wired from app.mjs |
+| `src/app-recovery.mjs` |  | stays | autosave recovery scheduling and crash-recovery restore flow wired from app.mjs |
 | `src/app.mjs` |  | stays |  |
 | `src/application-menu.mjs` |  | stays |  |
 | `src/asset-library.mjs` |  | stays |  |
@@ -482,6 +489,11 @@ Interface: stays in JS.
 | `src/canvas-wheel-zoom.mjs` |  | stays |  |
 | `src/color-picker-magnifier.mjs` |  | stays |  |
 | `src/color-picker.mjs` |  | stays |  |
+| `src/course/details.mjs` |  | stays | Classroom file inspector and version notes |
+| `src/course/dialogs.mjs` |  | stays | Course dialogs |
+| `src/course/files.mjs` |  | stays | Home file browser and previews |
+| `src/course/roster.mjs` |  | stays | Classroom membership and teacher credentials |
+| `src/course/workspace.mjs` |  | stays | Course controls in Home and editor |
 | `src/devtools-gate.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/boundary.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
 | `src/devtools/capture.mjs` |  | stays | developer tools, developer launch only (docs/DEVTOOLS.md) |
@@ -580,6 +592,7 @@ Interface: stays in JS.
 | `src/shell/dock-solve.mjs` |  | stays |  |
 | `src/shell/dock-store.mjs` |  | stays |  |
 | `src/shell/dock-tabs.mjs` |  | stays |  |
+| `src/shell/dock-utils.mjs` |  | stays | shared pure layout/JSON/mode/name utilities for shell layout modules |
 | `src/shell/dock-workspaces.mjs` |  | stays |  |
 | `src/shell/layout-popover.mjs` |  | stays |  |
 | `src/shell/layout-schema.mjs` |  | stays |  |
@@ -648,21 +661,26 @@ Interface: stays in JS.
 | `src/ui/ui-strings.mjs` |  | stays |  |
 | `src/ui/ui-toast.mjs` |  | stays |  |
 | `src/ui/ui-tooltip.mjs` |  | stays |  |
+| `src/ui/value-scale.mjs` |  | stays | Where a value field's value sits along its travel (linear, log, pow): the fill, the scrub and the coarse keys |
 | `src/user-action-error.mjs` |  | stays |  |
 | `src/user-library.mjs` |  | stays |  |
 | `src/validation-labels.mjs` |  | stays |  |
 | `src/vfw-export-controls.mjs` |  | stays | export dialog and request |
+| `src/vfx-catalog-peek.mjs` |  | stays | The effects catalogue's preview card: a still and one line on what an effect or a preset does |
 | `src/vfx-clip-controls.mjs` |  | stays |  |
 | `src/vfx-clip-inspector.mjs` |  | stays |  |
 | `src/vfx-clip-timeline.mjs` |  | stays |  |
 | `src/vfx-clip-views.mjs` |  | stays | The effects timeline's clip tails and playing state, read from the session (vfxClips) |
+| `src/vfx-effect-view.mjs` |  | stays | One open effect in the VFX panel: its values and titled sections through the shared value control |
 | `src/vfx-gizmos.mjs` |  | stays |  |
 | `src/vfx-icons.mjs` |  | stays |  |
 | `src/vfx-inspector.mjs` |  | stays |  |
 | `src/vfx-key-channel-menu.mjs` |  | stays |  |
 | `src/vfx-localization.mjs` |  | stays |  |
+| `src/vfx-presentation.mjs` |  | stays | How the VFX panel presents each effect: the values that define it, its sections, controls, scales, words, the catalogue groups |
 | `src/vfx-preset-preview.mjs` |  | stays |  |
 | `src/vfx-preset-ui.mjs` |  | stays |  |
+| `src/vfx-style-picker.mjs` |  | stays | The VFX panel's visual picker of a look or a style: rendered stills of each option |
 | `src/web-support.js` |  | stays |  |
 
 ## Application services

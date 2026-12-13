@@ -101,6 +101,10 @@ fn clip_drawing_keys(document: &mut Value, local: &[Value]) -> Result<(), EditEr
     let layers = document.path(&["_styk", "layers"]).cloned().unwrap_or(Value::Null);
     let order: Vec<String> = items(layers.get("order")).iter().filter_map(|id| id.as_str().map(str::to_string)).collect();
     let mut sources = document.path(&["_styk", "frameSources"]).and_then(Value::as_obj).cloned().unwrap_or_default();
+    let used_in_keyframes: HashSet<String> = items(document.get("keyframes"))
+        .iter()
+        .filter_map(|frame| frame.path(&["_styk", "frameId"]).and_then(Value::as_str).map(str::to_string))
+        .collect();
     let mut next = 1u64;
     let mut tracks: Vec<(String, Vec<Value>)> = Vec::new();
     for id in &order {
@@ -128,7 +132,7 @@ fn clip_drawing_keys(document: &mut Value, local: &[Value]) -> Result<(), EditEr
                 keys.push(Value::object(kept));
                 continue;
             }
-            while sources.contains(&format!("frame-{next}")) {
+            while sources.contains(&format!("frame-{next}")) || used_in_keyframes.contains(&format!("frame-{next}")) {
                 next += 1;
             }
             let frame_id = format!("frame-{next}");
@@ -1102,5 +1106,18 @@ mod tests {
         let keys = items(retained.path(&["_styk", "layerSheet", "tracks", "layer-1", "keys"]));
         let patch = items(keys[0].get("movieclipPatches")).remove(0);
         assert!(patch.get("replacementUid").is_none(), "so the replacement names nothing: {}", styk_doc::json::to_string(&patch));
+    }
+
+    #[test]
+    fn clip_drawing_keys_avoids_colliding_with_keyframe_identities() {
+        let mut doc = frame(
+            r#"{"keyframes":[{"duration_raw":1,"_styk":{"frameId":"frame-1"},"objects":[{"object_slot":0,"unique_id":1,"figure_type_id":2,"join":null}],"object_draw_order":[0],"object_draw_order_unique_ids":[1]}],
+              "_styk":{"layers":{"version":1,"nextId":2,"order":["layer-1"],"byId":{"layer-1":{"id":"layer-1","name":"Draw","visible":true,"locked":false,"opacity":1,"drawing":{"version":1,"kind":"cel"}}},"assignments":{"1":"layer-1"}}}}"#,
+        );
+        let local = items(doc.get("keyframes"));
+        clip_drawing_keys(&mut doc, &local).expect("builds drawing keys");
+        let sources = doc.path(&["_styk", "frameSources"]).and_then(Value::as_obj).expect("sources created");
+        assert!(!sources.contains("frame-1"), "must not collide with keyframe frame-1");
+        assert!(sources.contains("frame-2"), "allocates unused frame-2");
     }
 }

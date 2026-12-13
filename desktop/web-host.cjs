@@ -3,8 +3,10 @@ const { messageError } = require('./localization.cjs');
 
 
 const http = require('node:http');
+const {courseRequest, PREFIX: COURSE_PREFIX} = require('./course-proxy.cjs');
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const { inside } = require('./fs-utils.cjs');
 
 const MIME = new Map(Object.entries({'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8',
   '.js':'text/javascript','.mjs':'text/javascript','.json':'application/json','.svg':'image/svg+xml',
@@ -16,7 +18,6 @@ const LOOPBACK = new Set(['localhost','127.0.0.1','[::1]']);
  * survives a restart. */
 const APP_SCHEME = 'styk-app', APP_HOST = 'app', APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 function error(status, code, key, params) { return Object.assign(messageError(new Error(''), key, params), {status,code}); }
-function inside(root, target) { const relative = path.relative(root,target); return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`); }
 /** The answer to a request that failed: the status and the JSON body. */
 function failure(cause) {
   const known = cause instanceof URIError ? error(400,'invalid_path',"desktop.webHost.errors.invalidPath") : cause;
@@ -36,13 +37,12 @@ function reject(response, cause) {
 
 /** Every file under `directory`, as slash-separated paths relative to it. */
 async function listFiles(directory, prefix='') {
-  const found = [];
-  for (const entry of await fs.readdir(path.join(directory,prefix),{withFileTypes:true})) {
+  const entries = await fs.readdir(path.join(directory, prefix), { withFileTypes: true });
+  const nested = await Promise.all(entries.map((entry) => {
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) found.push(...await listFiles(directory,relative));
-    else found.push(relative);
-  }
-  return found;
+    return entry.isDirectory() ? listFiles(directory, relative) : [relative];
+  }));
+  return nested.flat();
 }
 
 /** The web assets, read-only: packaged, resources/web; from source, the app folder (also `tests` and
@@ -54,6 +54,17 @@ async function openAssets({appRoot, resourcesPath, packaged=false, bundleRoot=nu
   const webRoot = await fs.realpath(packaged ? path.join(resourcesPath,'web') : appRoot);
   // Lower case: on a case-insensitive file system `/src/App.mjs` is the bundle's `src/app.mjs` too, and must not be served from the modules.
   const bundle = bundleRoot ? {root:await fs.realpath(bundleRoot), files:new Set((await listFiles(bundleRoot)).map(file=>file.toLowerCase()))} : null;
+  const packagedMeta = packaged ? new Map() : null;
+  const baseHeaders = (type, size, etag) => ({'Content-Type':type,'Content-Length':String(size),
+    'ETag':etag,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+    // The engine's worker threads share one WebAssembly memory, and cancelling a Pivot import flags the codec
+    // through shared memory: the page must be cross-origin isolated.
+    'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin'});
+  const matchesEtag = (ifNoneMatch, etag) => {
+    if (!ifNoneMatch) return false;
+    const tags = String(ifNoneMatch).split(',').map(tag => tag.trim().replace(/^W\//, ''));
+    return tags.includes('*') || tags.includes(etag);
+  };
   return async function asset(pathname, {method='GET', ifNoneMatch=''}={}) {
     let relative;
     try { relative = decodeURIComponent(pathname).slice(1) || 'index.html'; }
@@ -65,6 +76,14 @@ async function openAssets({appRoot, resourcesPath, packaged=false, bundleRoot=nu
       throw error(403,'resource_forbidden',"desktop.webHost.errors.resourceForbidden");
     const type = MIME.get(path.extname(relative).toLowerCase());
     if (!type) throw error(403,'resource_forbidden',"desktop.webHost.errors.resourceForbidden");
+    if (packagedMeta) {
+      const cached = packagedMeta.get(relative);
+      if (cached) {
+        const unchanged = matchesEtag(ifNoneMatch, cached.etag);
+        return {status: unchanged ? 304 : 200, headers: baseHeaders(type, cached.size, cached.etag),
+          body: unchanged || method === 'HEAD' ? null : await fs.readFile(cached.target)};
+      }
+    }
     const root = bundle?.files.has(relative.toLowerCase()) ? bundle.root : webRoot;
     let target;
     try { target = await fs.realpath(path.join(root,relative)); }
@@ -75,14 +94,10 @@ async function openAssets({appRoot, resourcesPath, packaged=false, bundleRoot=nu
       const stat = await file.stat({bigint:true});
       if (!stat.isFile()) throw error(404,'file_not_found',"desktop.webHost.errors.fileNotFound");
       const etag = `"${stat.mtimeNs.toString(16)}-${stat.size.toString(16)}"`;
-      const tags = String(ifNoneMatch || '').split(',').map(tag=>tag.trim().replace(/^W\//,''));
-      const unchanged = tags.includes('*') || tags.includes(etag);
+      if (packagedMeta && packagedMeta.size < 2048) packagedMeta.set(relative, {target, etag, size: stat.size});
+      const unchanged = matchesEtag(ifNoneMatch, etag);
       return {status:unchanged ? 304 : 200,
-        headers:{'Content-Type':type,'Content-Length':String(stat.size),
-          'ETag':etag,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-          // The engine's worker threads share one WebAssembly memory, and cancelling a Pivot import flags the codec
-          // through shared memory: the page must be cross-origin isolated.
-          'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin'},
+        headers:baseHeaders(type, stat.size, etag),
         body:unchanged || method==='HEAD' ? null : await file.readFile()};
     } finally { await file.close(); }
   };
@@ -96,14 +111,15 @@ function registerAppScheme(protocol) {
     privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true,codeCache:true}}]);
 }
 
-/** Answers the app scheme from the web assets (see `openAssets`). Nothing else is reachable through it: only GET
- * and HEAD, only the host `app`, and `owns(url)` is how the main process recognises the editor page. */
+/** Serves read-only app assets and the narrow course proxy. Only the host `app`;
+ * `owns(url)` is how the main process recognises the editor page. */
 async function handleAppProtocol({protocol, appRoot, resourcesPath, packaged=false, bundleRoot=null}={}) {
   const asset = await openAssets({appRoot,resourcesPath,packaged,bundleRoot});
   protocol.handle(APP_SCHEME, async request => {
     try {
       const url = new URL(request.url);
       if (url.host !== APP_HOST) throw error(403,'host_forbidden',"desktop.webHost.errors.hostForbidden");
+      if (url.pathname.startsWith(COURSE_PREFIX)) return courseRequest(request, url, packaged);
       if (!['GET','HEAD'].includes(request.method)) throw error(405,'method_not_allowed',"desktop.webHost.errors.resourcesReadOnly");
       const answer = await asset(url.pathname,{method:request.method,ifNoneMatch:request.headers.get('if-none-match')});
       return new Response(answer.body,{status:answer.status,headers:answer.headers});
@@ -121,13 +137,13 @@ async function handleAppProtocol({protocol, appRoot, resourcesPath, packaged=fal
  * the page (src/codec-web-worker.mjs). `port` 0 picks a free one. */
 async function startDesktopHost({appRoot, resourcesPath, packaged=false, port=0}={}) {
   const asset = await openAssets({appRoot,resourcesPath,packaged});
-  let closing;
+  let closing, boundPort = '';
 
   const server = http.createServer((request,response) => {
     void (async()=>{
       let host; try { host = new URL(`http://${request.headers.host || ''}`); }
       catch { throw error(403,'host_forbidden',"desktop.webHost.errors.hostForbidden"); }
-      if (!LOOPBACK.has(host.hostname) || host.port !== String(server.address().port))
+      if (!LOOPBACK.has(host.hostname) || host.port !== boundPort)
         throw error(403,'host_forbidden',"desktop.webHost.errors.hostForbidden");
       if (request.headers.origin) {
         let origin; try { origin = new URL(request.headers.origin); } catch { /* Invalid and null origins are rejected. */ }
@@ -143,6 +159,8 @@ async function startDesktopHost({appRoot, resourcesPath, packaged=false, port=0}
     })().catch(cause=>reject(response,cause));
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
+  boundPort = String(server.address().port);
+  server.on('error', () => {});
   const origin = `http://127.0.0.1:${server.address().port}`;
   return {origin,port:server.address().port,
     stop(){

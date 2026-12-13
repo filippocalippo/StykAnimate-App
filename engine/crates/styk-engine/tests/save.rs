@@ -528,3 +528,32 @@ fn the_scene_check_starts_on_a_worker_only_where_the_interface_lends_one_aside()
         }
     }
 }
+
+#[test]
+fn save_sheds_caches_before_refusing_on_tight_memory() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use styk_formats::files::Host;
+    struct SheddingHost {
+        sheds: AtomicUsize,
+        held: std::sync::Mutex<Option<styk_alloc::Reservation>>,
+    }
+    impl Host for SheddingHost {
+        fn cancelled(&self) -> bool { false }
+        fn shed_caches(&self) {
+            self.sheds.fetch_add(1, Ordering::SeqCst);
+            *self.held.lock().unwrap() = None;
+        }
+    }
+    let tree = tree("engine/tests/edit/startup.document.json");
+    // Reservations are process-wide. Other saves can release theirs between sampling the
+    // total and starting this save. Fill our test limit with the fake cache alone, leaving
+    // ample room for concurrent saves after shedding it. This reserves no physical memory.
+    const LIMIT: usize = 2 << 30;
+    let held = styk_alloc::reserve(LIMIT).expect("unbounded reserve succeeds");
+    styk_alloc::with_limit(LIMIT, || {
+        let host = SheddingHost { sheds: AtomicUsize::new(0), held: std::sync::Mutex::new(Some(held)) };
+        let written = save_project(std::slice::from_ref(&tree), &[], ProjectRequest { name: None, original_first: false, reservation: None }, &host);
+        assert!(written.is_ok(), "save succeeds after shedding caches: {written:?}");
+        assert_eq!(host.sheds.load(Ordering::SeqCst), 1, "shed_caches called once before retrying");
+    });
+}

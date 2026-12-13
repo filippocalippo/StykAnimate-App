@@ -1,5 +1,10 @@
 # Project tabs
 
+[Course projects](COURSES.md) are ordinary tabs with a separate binding by tab ID in
+`src/course/sync.mjs`. A confirmed matching server write is required before parking
+an edited course tab. Its recovery path is deliberately separate from local files.
+Signing out closes only course bindings; signing in never adopts an unrelated tab.
+
 Several projects stay open in one window, as tabs in the top band. One project is live at a time; the others
 rest. The design was chosen from a set of mockups (concept 6, "Calm band").
 

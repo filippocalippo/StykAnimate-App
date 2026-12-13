@@ -19,6 +19,7 @@ export function displayedSegmentPaint(report, figure, object, segment) {
 }
 export function figurePalette(report, figure, object) {
   const resolved=resolveInstanceFigure(figure,object), colors=new Map();
+  if(!resolved?.segments)return [];
   const row=rgb=>{const key=hexColor(rgb);if(!colors.has(key))colors.set(key,{color:key,segments:[],polygons:[]});return colors.get(key);};
   for(const segment of resolved.segments){
     const stops=displayedSegmentPaint(report,resolved,object,segment).stops, matches=new Map();

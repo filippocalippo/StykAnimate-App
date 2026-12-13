@@ -34,6 +34,11 @@
           "labelKey": "vfxCatalog.parameter.turbulence.seed.label",
           "step": 1,
           "unit": ""
+        },
+        "speed": {
+          "labelKey": "vfxCatalog.parameter.turbulence.speed.label",
+          "step": 0.01,
+          "unit": "/f"
         }
       }
     },
@@ -55,6 +60,27 @@
           "labelKey": "vfxCatalog.parameter.tint.mix.label",
           "step": 0.01,
           "unit": "%"
+        },
+        "blend": {
+          "labelKey": "vfxCatalog.parameter.tint.blend.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.tint.blend.option.normal",
+            "vfxCatalog.parameter.tint.blend.option.multiply",
+            "vfxCatalog.parameter.tint.blend.option.screen",
+            "vfxCatalog.parameter.tint.blend.option.overlay",
+            "vfxCatalog.parameter.tint.blend.option.color",
+            "vfxCatalog.parameter.tint.blend.option.add"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Normal",
+            "Multiply",
+            "Screen",
+            "Overlay",
+            "Color",
+            "Add"
+          ]
         }
       }
     },
@@ -135,6 +161,20 @@
             "Screen"
           ],
           "advanced": true
+        },
+        "source": {
+          "labelKey": "vfxCatalog.parameter.glow.source.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.glow.source.option.color",
+            "vfxCatalog.parameter.glow.source.option.artwork"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Color",
+            "Artwork"
+          ],
+          "advanced": true
         }
       }
     },
@@ -202,6 +242,11 @@
             "Off",
             "On"
           ]
+        },
+        "softness": {
+          "labelKey": "vfxCatalog.parameter.outline.softness.label",
+          "step": 0.01,
+          "unit": "%"
         }
       }
     },
@@ -378,6 +423,12 @@
           "step": 0.01,
           "unit": "",
           "advanced": true
+        },
+        "hue": {
+          "labelKey": "vfxCatalog.parameter.grade.hue.label",
+          "step": 1,
+          "unit": "°",
+          "advanced": true
         }
       }
     },
@@ -502,6 +553,12 @@
           "step": 0.1,
           "unit": "",
           "advanced": true
+        },
+        "speed": {
+          "labelKey": "vfxCatalog.parameter.noise.speed.label",
+          "step": 0.01,
+          "unit": "%",
+          "advanced": true
         }
       }
     },
@@ -599,6 +656,16 @@
           "labelKey": "vfxCatalog.parameter.dissolve.seed.label",
           "step": 1,
           "unit": ""
+        },
+        "directional": {
+          "labelKey": "vfxCatalog.parameter.dissolve.directional.label",
+          "step": 0.01,
+          "unit": "%"
+        },
+        "angle": {
+          "labelKey": "vfxCatalog.parameter.dissolve.angle.label",
+          "step": 1,
+          "unit": "°"
         }
       }
     },
@@ -671,6 +738,11 @@
           "labelKey": "vfxCatalog.parameter.wave.phase.label",
           "step": 1,
           "unit": "°"
+        },
+        "speed": {
+          "labelKey": "vfxCatalog.parameter.wave.speed.label",
+          "step": 0.5,
+          "unit": "°/f"
         }
       }
     },
@@ -793,6 +865,24 @@
         "color": {
           "labelKey": "vfxCatalog.parameter.lightSweep.color.label",
           "step": 1
+        },
+        "speed": {
+          "labelKey": "vfxCatalog.parameter.lightSweep.speed.label",
+          "step": 0.001,
+          "unit": "/f"
+        },
+        "loop": {
+          "labelKey": "vfxCatalog.parameter.lightSweep.loop.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.lightSweep.loop.option.off",
+            "vfxCatalog.parameter.lightSweep.loop.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Off",
+            "On"
+          ]
         }
       }
     },
@@ -836,6 +926,12 @@
         "color": {
           "labelKey": "vfxCatalog.parameter.crt.color.label",
           "step": 1,
+          "advanced": true
+        },
+        "roll": {
+          "labelKey": "vfxCatalog.parameter.crt.roll.label",
+          "step": 0.1,
+          "unit": "px/f",
           "advanced": true
         }
       }
@@ -941,6 +1037,710 @@
             "Rock",
             "Splat",
             "Burst"
+          ],
+          "applies": [
+            {
+              "rate": 2.5,
+              "life": 50,
+              "size": 7,
+              "radius": 16,
+              "speed": 2,
+              "direction": -90,
+              "spread": 80,
+              "gravity": -0.03,
+              "drag": 0.02,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 24,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.3,
+              "variation": 0.5,
+              "fadeIn": 0.2,
+              "fade": 0.5,
+              "twinkle": 0.3,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 1,
+              "step": 0,
+              "color": 6737151
+            },
+            {
+              "rate": 5,
+              "life": 24,
+              "size": 3.5,
+              "radius": 0,
+              "speed": 9,
+              "direction": -90,
+              "spread": 140,
+              "gravity": 0.6,
+              "drag": 0.03,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.3,
+              "variation": 0.6,
+              "fadeIn": 0,
+              "fade": 0.3,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 1,
+              "bounce": 0.4,
+              "layer": 0,
+              "step": 0,
+              "color": 16751150
+            },
+            {
+              "rate": 2.5,
+              "life": 30,
+              "size": 2.5,
+              "radius": 0,
+              "speed": 4,
+              "direction": -90,
+              "spread": 100,
+              "gravity": 0.25,
+              "drag": 0.02,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.5,
+              "variation": 0.6,
+              "fadeIn": 0,
+              "fade": 0.3,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "color": 5223423
+            },
+            {
+              "rate": 0.8,
+              "life": 70,
+              "size": 5,
+              "radius": 10,
+              "speed": 2,
+              "direction": -90,
+              "spread": 50,
+              "gravity": -0.02,
+              "drag": 0.02,
+              "wind": 0,
+              "turbulence": 30,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 1.5,
+              "variation": 0.5,
+              "fadeIn": 0.1,
+              "fade": 0.06,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 1,
+              "step": 0,
+              "color": 8376575
+            },
+            {
+              "rate": 2,
+              "life": 40,
+              "size": 6,
+              "radius": 0,
+              "speed": 7,
+              "direction": -90,
+              "spread": 150,
+              "gravity": 0.35,
+              "drag": 0.02,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 18,
+              "stretch": 2,
+              "endSize": 0.8,
+              "variation": 0.6,
+              "fadeIn": 0,
+              "fade": 0.25,
+              "twinkle": 0.4,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 1,
+              "bounce": 0.25,
+              "layer": 0,
+              "step": 0,
+              "color": 10476799
+            },
+            {
+              "rate": 2,
+              "life": 80,
+              "size": 16,
+              "radius": 0,
+              "speed": 1.6,
+              "direction": -90,
+              "spread": 30,
+              "gravity": -0.05,
+              "drag": 0.03,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 24,
+              "swirl": 0,
+              "spin": 0.4,
+              "stretch": 2,
+              "endSize": 3.5,
+              "variation": 0.4,
+              "fadeIn": 0.15,
+              "fade": 0.55,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 1,
+              "step": 0,
+              "color": 9210515
+            },
+            {
+              "rate": 2,
+              "life": 30,
+              "size": 8,
+              "radius": 40,
+              "speed": 2,
+              "direction": -90,
+              "spread": 360,
+              "gravity": -0.01,
+              "drag": 0.04,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 3,
+              "stretch": 2,
+              "endSize": 0.2,
+              "variation": 0.5,
+              "fadeIn": 0,
+              "fade": 0.2,
+              "twinkle": 0.5,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "color": 16766810
+            },
+            {
+              "rate": 0.5,
+              "life": 90,
+              "size": 16,
+              "radius": 80,
+              "speed": 0.5,
+              "direction": -90,
+              "spread": 360,
+              "gravity": -0.005,
+              "drag": 0.01,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 20,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 1.15,
+              "variation": 0.6,
+              "fadeIn": 0.35,
+              "fade": 0.5,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 1,
+              "step": 0,
+              "color": 16760944
+            },
+            {
+              "rate": 7,
+              "life": 20,
+              "size": 14,
+              "radius": 6,
+              "speed": 2,
+              "direction": -90,
+              "spread": 30,
+              "gravity": -0.08,
+              "drag": 0.03,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 8,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.35,
+              "variation": 0.4,
+              "fadeIn": 0.06,
+              "fade": 0.15,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "color": 16747034
+            },
+            {
+              "rate": 0.5,
+              "life": 34,
+              "size": 15,
+              "radius": 10,
+              "speed": 3.5,
+              "direction": -90,
+              "spread": 140,
+              "gravity": -0.06,
+              "drag": 0.03,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.3,
+              "variation": 0.4,
+              "fadeIn": 0,
+              "fade": 0,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 1,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 1,
+              "step": 1,
+              "color": 15986922,
+              "outlineColor": 2762032,
+              "outlineWidth": 2
+            },
+            {
+              "rate": 2,
+              "life": 18,
+              "size": 15,
+              "radius": 6,
+              "speed": 2.2,
+              "direction": -90,
+              "spread": 30,
+              "gravity": -0.06,
+              "drag": 0.03,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.2,
+              "variation": 0.4,
+              "fadeIn": 0,
+              "fade": 0,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 1,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 1,
+              "color": 16742938,
+              "outlineColor": 3806732,
+              "outlineWidth": 1.6
+            },
+            {
+              "rate": 0.6,
+              "life": 260,
+              "size": 6,
+              "radius": 0,
+              "speed": 3,
+              "direction": -90,
+              "spread": 140,
+              "gravity": 0.08,
+              "drag": 0.05,
+              "wind": 0.05,
+              "turbulence": 40,
+              "flow": 10,
+              "swirl": 0,
+              "spin": 6,
+              "stretch": 2,
+              "endSize": 1,
+              "variation": 0.5,
+              "fadeIn": 0.05,
+              "fade": 0.15,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "shape": 3,
+              "color": 14254635
+            },
+            {
+              "rate": 0.6,
+              "life": 260,
+              "size": 6,
+              "radius": 0,
+              "speed": 3,
+              "direction": -90,
+              "spread": 140,
+              "gravity": 0.08,
+              "drag": 0.05,
+              "wind": 0.05,
+              "turbulence": 40,
+              "flow": 10,
+              "swirl": 0,
+              "spin": 6,
+              "stretch": 2,
+              "endSize": 1,
+              "variation": 0.5,
+              "fadeIn": 0.05,
+              "fade": 0.15,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "shape": 3,
+              "color": 16030401
+            },
+            {
+              "rate": 1,
+              "life": 300,
+              "size": 3.5,
+              "radius": 0,
+              "speed": 3,
+              "direction": -90,
+              "spread": 140,
+              "gravity": 0.07,
+              "drag": 0.05,
+              "wind": 0.03,
+              "turbulence": 30,
+              "flow": 10,
+              "swirl": 0,
+              "spin": 2,
+              "stretch": 2,
+              "endSize": 1,
+              "variation": 0.6,
+              "fadeIn": 0.05,
+              "fade": 0.1,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 1,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "color": 15660799,
+              "shape": 3,
+              "outlineColor": 8362941,
+              "outlineWidth": 0.8
+            },
+            {
+              "rate": 6,
+              "life": 90,
+              "size": 2,
+              "radius": 0,
+              "speed": 5,
+              "direction": -90,
+              "spread": 60,
+              "gravity": 0.4,
+              "drag": 0.04,
+              "wind": 0.25,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 1,
+              "variation": 0.4,
+              "fadeIn": 0.02,
+              "fade": 0.1,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "color": 4037600,
+              "shape": 3
+            },
+            {
+              "rate": 1.2,
+              "life": 45,
+              "size": 6,
+              "radius": 0,
+              "speed": 1.4,
+              "direction": -90,
+              "spread": 50,
+              "gravity": -0.02,
+              "drag": 0.02,
+              "wind": 0,
+              "turbulence": 20,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.6,
+              "variation": 0.4,
+              "fadeIn": 0,
+              "fade": 0.3,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "color": 16732026
+            },
+            {
+              "rate": 1,
+              "life": 30,
+              "size": 9,
+              "radius": 0,
+              "speed": 5,
+              "direction": -90,
+              "spread": 160,
+              "gravity": 0.25,
+              "drag": 0.02,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 12,
+              "stretch": 2,
+              "endSize": 0.5,
+              "variation": 0.4,
+              "fadeIn": 0,
+              "fade": 0.25,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 1,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 1,
+              "color": 16765500,
+              "outlineColor": 2760720,
+              "outlineWidth": 1.5
+            },
+            {
+              "rate": 4,
+              "life": 30,
+              "size": 3,
+              "radius": 0,
+              "speed": 4,
+              "direction": -90,
+              "spread": 90,
+              "gravity": 0.25,
+              "drag": 0.02,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.34,
+              "variation": 0.4,
+              "fadeIn": 0,
+              "fade": 0,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 1,
+              "color": 16763955
+            },
+            {
+              "rate": 3,
+              "life": 5,
+              "size": 12,
+              "radius": 10,
+              "speed": 16,
+              "direction": -90,
+              "spread": 360,
+              "gravity": 0,
+              "drag": 0.2,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 1,
+              "variation": 0.5,
+              "fadeIn": 0,
+              "fade": 0.3,
+              "twinkle": 0.3,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 1,
+              "color": 9427199
+            },
+            {
+              "rate": 2,
+              "life": 50,
+              "size": 12,
+              "radius": 0,
+              "speed": 1.4,
+              "direction": -90,
+              "spread": 60,
+              "gravity": -0.03,
+              "drag": 0.02,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 30,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 1.6,
+              "variation": 0.4,
+              "fadeIn": 0.2,
+              "fade": 0.5,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 1,
+              "step": 0,
+              "color": 10467583
+            },
+            {
+              "rate": 1.5,
+              "life": 60,
+              "size": 4,
+              "radius": 0,
+              "speed": 6,
+              "direction": -90,
+              "spread": 100,
+              "gravity": 0.4,
+              "drag": 0.01,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 10,
+              "stretch": 2,
+              "endSize": 1,
+              "variation": 0.6,
+              "fadeIn": 0,
+              "fade": 0.15,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 1,
+              "bounce": 0.3,
+              "layer": 0,
+              "step": 0,
+              "color": 7234138
+            },
+            {
+              "rate": 2,
+              "life": 50,
+              "size": 5,
+              "radius": 0,
+              "speed": 5,
+              "direction": -90,
+              "spread": 120,
+              "gravity": 0.35,
+              "drag": 0.01,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 1.3,
+              "variation": 0.5,
+              "fadeIn": 0,
+              "fade": 0.2,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 1,
+              "bounce": 0,
+              "layer": 0,
+              "step": 0,
+              "color": 8114490
+            },
+            {
+              "rate": 0.6,
+              "life": 8,
+              "size": 18,
+              "radius": 30,
+              "speed": 0.5,
+              "direction": -90,
+              "spread": 360,
+              "gravity": 0,
+              "drag": 0,
+              "wind": 0,
+              "turbulence": 0,
+              "flow": 0,
+              "swirl": 0,
+              "spin": 0,
+              "stretch": 2,
+              "endSize": 0.3,
+              "variation": 0.5,
+              "fadeIn": 0,
+              "fade": 0.3,
+              "twinkle": 0,
+              "glow": 0,
+              "trail": 0,
+              "outline": 0,
+              "ground": 0,
+              "bounce": 0,
+              "layer": 0,
+              "step": 1,
+              "color": 16765500
+            }
           ]
         },
         "color": {
@@ -1040,6 +1840,12 @@
           "unit": "",
           "advanced": true
         },
+        "gravityAngle": {
+          "labelKey": "vfxCatalog.parameter.particles.gravityAngle.label",
+          "step": 1,
+          "unit": "°",
+          "advanced": true
+        },
         "turbulence": {
           "labelKey": "vfxCatalog.parameter.particles.turbulence.label",
           "step": 1,
@@ -1076,12 +1882,54 @@
             "Upright",
             "None"
           ],
+          "when": {
+            "look": [
+              1,
+              4,
+              5,
+              6,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              19,
+              20,
+              21,
+              22
+            ]
+          },
           "advanced": true
         },
         "spin": {
           "labelKey": "vfxCatalog.parameter.particles.spin.label",
           "step": 0.5,
           "unit": "°/f",
+          "when": {
+            "look": [
+              1,
+              4,
+              5,
+              6,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              19,
+              20,
+              21,
+              22
+            ]
+          },
           "advanced": true
         },
         "stretch": {
@@ -1090,9 +1938,16 @@
           "unit": "",
           "when": {
             "look": [
-              1
+              1,
+              14
             ]
           },
+          "advanced": true
+        },
+        "fadeIn": {
+          "labelKey": "vfxCatalog.parameter.particles.fadeIn.label",
+          "step": 0.01,
+          "unit": "%",
           "advanced": true
         },
         "fade": {
@@ -1111,6 +1966,13 @@
           "labelKey": "vfxCatalog.parameter.particles.shading.label",
           "step": 0.01,
           "unit": "%",
+          "when": {
+            "look": [
+              5,
+              8,
+              19
+            ]
+          },
           "advanced": true
         },
         "glow": {
@@ -1218,6 +2080,17 @@
           ],
           "advanced": true
         },
+        "bounce": {
+          "labelKey": "vfxCatalog.parameter.particles.bounce.label",
+          "step": 0.01,
+          "unit": "%",
+          "when": {
+            "ground": [
+              1
+            ]
+          },
+          "advanced": true
+        },
         "layer": {
           "labelKey": "vfxCatalog.parameter.particles.layer.label",
           "optionKeys": [
@@ -1230,6 +2103,33 @@
             "In front of target",
             "Behind target"
           ],
+          "advanced": true
+        },
+        "prefill": {
+          "labelKey": "vfxCatalog.parameter.particles.prefill.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.particles.prefill.option.auto",
+            "vfxCatalog.parameter.particles.prefill.option.off",
+            "vfxCatalog.parameter.particles.prefill.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Auto",
+            "Off",
+            "On"
+          ],
+          "when": {
+            "emission": [
+              0
+            ]
+          },
+          "advanced": true
+        },
+        "timeScale": {
+          "labelKey": "vfxCatalog.parameter.particles.timeScale.label",
+          "step": 0.05,
+          "unit": "×",
           "advanced": true
         },
         "delay": {
@@ -1258,6 +2158,20 @@
           "labelKey": "vfxCatalog.parameter.particles.seed.label",
           "step": 1,
           "unit": "",
+          "advanced": true
+        },
+        "unique": {
+          "labelKey": "vfxCatalog.parameter.particles.unique.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.particles.unique.option.off",
+            "vfxCatalog.parameter.particles.unique.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Off",
+            "On"
+          ],
           "advanced": true
         },
         "x": {
@@ -1330,7 +2244,8 @@
               "color": 12120272
             },
             {
-              "color": 16756736
+              "color": 16756736,
+              "step": 1
             },
             {
               "color": 8378367
@@ -1351,6 +2266,11 @@
           "step": 0.01,
           "unit": ""
         },
+        "width": {
+          "labelKey": "vfxCatalog.parameter.aura.width.label",
+          "step": 0.01,
+          "unit": ""
+        },
         "density": {
           "labelKey": "vfxCatalog.parameter.aura.density.label",
           "step": 0.01,
@@ -1359,7 +2279,18 @@
         "turbulence": {
           "labelKey": "vfxCatalog.parameter.aura.turbulence.label",
           "step": 0.01,
-          "unit": ""
+          "unit": "",
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              7
+            ]
+          }
         },
         "dust": {
           "labelKey": "vfxCatalog.parameter.aura.dust.label",
@@ -1446,6 +2377,44 @@
           ],
           "advanced": true
         },
+        "layer": {
+          "labelKey": "vfxCatalog.parameter.aura.layer.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.aura.layer.option.behindAndInFront",
+            "vfxCatalog.parameter.aura.layer.option.behindTarget",
+            "vfxCatalog.parameter.aura.layer.option.inFrontOfTarget"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Behind and in front",
+            "Behind target",
+            "In front of target"
+          ],
+          "advanced": true
+        },
+        "prefill": {
+          "labelKey": "vfxCatalog.parameter.aura.prefill.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.aura.prefill.option.auto",
+            "vfxCatalog.parameter.aura.prefill.option.off",
+            "vfxCatalog.parameter.aura.prefill.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Auto",
+            "Off",
+            "On"
+          ],
+          "advanced": true
+        },
+        "timeScale": {
+          "labelKey": "vfxCatalog.parameter.aura.timeScale.label",
+          "step": 0.05,
+          "unit": "×",
+          "advanced": true
+        },
         "delay": {
           "labelKey": "vfxCatalog.parameter.aura.delay.label",
           "step": 1,
@@ -1472,6 +2441,20 @@
           "labelKey": "vfxCatalog.parameter.aura.seed.label",
           "step": 1,
           "unit": "",
+          "advanced": true
+        },
+        "unique": {
+          "labelKey": "vfxCatalog.parameter.aura.unique.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.aura.unique.option.off",
+            "vfxCatalog.parameter.aura.unique.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Off",
+            "On"
+          ],
           "advanced": true
         }
       }
@@ -1529,7 +2512,8 @@
               "wobble": 0.6,
               "charge": 10,
               "travel": 5,
-              "arcs": 0
+              "arcs": 0,
+              "step": 1
             },
             {
               "color": 11561983,
@@ -1569,7 +2553,16 @@
         "intensity": {
           "labelKey": "vfxCatalog.parameter.beam.intensity.label",
           "step": 0.01,
-          "unit": ""
+          "unit": "",
+          "when": {
+            "style": [
+              0,
+              1,
+              3,
+              4,
+              5
+            ]
+          }
         },
         "charge": {
           "labelKey": "vfxCatalog.parameter.beam.charge.label",
@@ -1579,12 +2572,30 @@
         "travel": {
           "labelKey": "vfxCatalog.parameter.beam.travel.label",
           "step": 1,
-          "unit": "f"
+          "unit": "f",
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ]
+          }
         },
         "wobble": {
           "labelKey": "vfxCatalog.parameter.beam.wobble.label",
           "step": 0.01,
-          "unit": ""
+          "unit": "",
+          "when": {
+            "style": [
+              0,
+              2,
+              3,
+              4,
+              5
+            ]
+          }
         },
         "aimX": {
           "labelKey": "vfxCatalog.parameter.beam.aimX.label",
@@ -1622,12 +2633,49 @@
           "labelKey": "vfxCatalog.parameter.beam.arcs.label",
           "step": 1,
           "unit": "",
+          "when": {
+            "style": [
+              0,
+              3,
+              4
+            ]
+          },
+          "advanced": true
+        },
+        "strands": {
+          "labelKey": "vfxCatalog.parameter.beam.strands.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.beam.strands.option.off",
+            "vfxCatalog.parameter.beam.strands.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Off",
+            "On"
+          ],
+          "when": {
+            "style": [
+              0,
+              3
+            ]
+          },
           "advanced": true
         },
         "sparks": {
           "labelKey": "vfxCatalog.parameter.beam.sparks.label",
           "step": 0.01,
           "unit": "",
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
           "advanced": true
         },
         "chargeParticles": {
@@ -1642,6 +2690,15 @@
             "Off",
             "On"
           ],
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ]
+          },
           "advanced": true
         },
         "orb": {
@@ -1656,6 +2713,15 @@
             "Off",
             "On"
           ],
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              3,
+              5
+            ]
+          },
           "advanced": true
         },
         "splash": {
@@ -1670,6 +2736,15 @@
             "Off",
             "On"
           ],
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ]
+          },
           "advanced": true
         },
         "layer": {
@@ -1700,6 +2775,37 @@
             "Glow",
             "Solid"
           ],
+          "when": {
+            "style": [
+              0,
+              1,
+              3,
+              4,
+              5
+            ]
+          },
+          "advanced": true
+        },
+        "prefill": {
+          "labelKey": "vfxCatalog.parameter.beam.prefill.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.beam.prefill.option.auto",
+            "vfxCatalog.parameter.beam.prefill.option.off",
+            "vfxCatalog.parameter.beam.prefill.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Auto",
+            "Off",
+            "On"
+          ],
+          "advanced": true
+        },
+        "timeScale": {
+          "labelKey": "vfxCatalog.parameter.beam.timeScale.label",
+          "step": 0.05,
+          "unit": "×",
           "advanced": true
         },
         "delay": {
@@ -1728,6 +2834,20 @@
           "labelKey": "vfxCatalog.parameter.beam.seed.label",
           "step": 1,
           "unit": "",
+          "advanced": true
+        },
+        "unique": {
+          "labelKey": "vfxCatalog.parameter.beam.unique.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.beam.unique.option.off",
+            "vfxCatalog.parameter.beam.unique.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Off",
+            "On"
+          ],
           "advanced": true
         },
         "x": {
@@ -1776,19 +2896,24 @@
           ],
           "applies": [
             {
-              "color": 9078676
+              "color": 9078676,
+              "step": 0
             },
             {
-              "color": 4867664
+              "color": 4867664,
+              "step": 0
             },
             {
-              "color": 15265522
+              "color": 15265522,
+              "step": 0
             },
             {
-              "color": 14276320
+              "color": 14276320,
+              "step": 1
             },
             {
-              "color": 11836028
+              "color": 11836028,
+              "step": 0
             }
           ]
         },
@@ -1806,10 +2931,20 @@
           "step": 1,
           "unit": "px"
         },
+        "opacity": {
+          "labelKey": "vfxCatalog.parameter.smoke.opacity.label",
+          "step": 0.01,
+          "unit": "%"
+        },
         "rise": {
           "labelKey": "vfxCatalog.parameter.smoke.rise.label",
           "step": 0.05,
           "unit": "px/f"
+        },
+        "direction": {
+          "labelKey": "vfxCatalog.parameter.smoke.direction.label",
+          "step": 1,
+          "unit": "°"
         },
         "wind": {
           "labelKey": "vfxCatalog.parameter.smoke.wind.label",
@@ -1898,6 +3033,33 @@
           ],
           "advanced": true
         },
+        "prefill": {
+          "labelKey": "vfxCatalog.parameter.smoke.prefill.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.smoke.prefill.option.auto",
+            "vfxCatalog.parameter.smoke.prefill.option.off",
+            "vfxCatalog.parameter.smoke.prefill.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Auto",
+            "Off",
+            "On"
+          ],
+          "when": {
+            "emission": [
+              0
+            ]
+          },
+          "advanced": true
+        },
+        "timeScale": {
+          "labelKey": "vfxCatalog.parameter.smoke.timeScale.label",
+          "step": 0.05,
+          "unit": "×",
+          "advanced": true
+        },
         "delay": {
           "labelKey": "vfxCatalog.parameter.smoke.delay.label",
           "step": 1,
@@ -1924,6 +3086,20 @@
           "labelKey": "vfxCatalog.parameter.smoke.seed.label",
           "step": 1,
           "unit": "",
+          "advanced": true
+        },
+        "unique": {
+          "labelKey": "vfxCatalog.parameter.smoke.unique.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.smoke.unique.option.off",
+            "vfxCatalog.parameter.smoke.unique.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Off",
+            "On"
+          ],
           "advanced": true
         },
         "x": {
@@ -1987,7 +3163,7 @@
             },
             {
               "color": 16751914,
-              "step": 0
+              "step": 1
             },
             {
               "color": 5953791,
@@ -2085,7 +3261,17 @@
         "intensity": {
           "labelKey": "vfxCatalog.parameter.explosion.intensity.label",
           "step": 0.01,
-          "unit": ""
+          "unit": "",
+          "when": {
+            "style": [
+              0,
+              2,
+              4,
+              5,
+              6,
+              7
+            ]
+          }
         },
         "density": {
           "labelKey": "vfxCatalog.parameter.explosion.density.label",
@@ -2095,7 +3281,20 @@
         "debris": {
           "labelKey": "vfxCatalog.parameter.explosion.debris.label",
           "step": 0.01,
-          "unit": ""
+          "unit": "",
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              6,
+              7,
+              8,
+              9
+            ]
+          }
         },
         "smoke": {
           "labelKey": "vfxCatalog.parameter.explosion.smoke.label",
@@ -2126,7 +3325,20 @@
           "options": [
             "Off",
             "On"
-          ]
+          ],
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              6,
+              7,
+              8,
+              9
+            ]
+          }
         },
         "flash": {
           "labelKey": "vfxCatalog.parameter.explosion.flash.label",
@@ -2140,6 +3352,18 @@
             "Off",
             "On"
           ],
+          "when": {
+            "style": [
+              0,
+              1,
+              2,
+              4,
+              5,
+              6,
+              7,
+              9
+            ]
+          },
           "advanced": true
         },
         "ring": {
@@ -2184,6 +3408,38 @@
             "Glow",
             "Solid"
           ],
+          "when": {
+            "style": [
+              0,
+              2,
+              4,
+              5,
+              6,
+              7
+            ]
+          },
+          "advanced": true
+        },
+        "layer": {
+          "labelKey": "vfxCatalog.parameter.explosion.layer.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.explosion.layer.option.behindAndInFront",
+            "vfxCatalog.parameter.explosion.layer.option.behindTarget",
+            "vfxCatalog.parameter.explosion.layer.option.inFrontOfTarget"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Behind and in front",
+            "Behind target",
+            "In front of target"
+          ],
+          "advanced": true
+        },
+        "timeScale": {
+          "labelKey": "vfxCatalog.parameter.explosion.timeScale.label",
+          "step": 0.05,
+          "unit": "×",
           "advanced": true
         },
         "delay": {
@@ -2214,6 +3470,20 @@
           "unit": "",
           "advanced": true
         },
+        "unique": {
+          "labelKey": "vfxCatalog.parameter.explosion.unique.label",
+          "optionKeys": [
+            "vfxCatalog.parameter.explosion.unique.option.off",
+            "vfxCatalog.parameter.explosion.unique.option.on"
+          ],
+          "step": 1,
+          "unit": "",
+          "options": [
+            "Off",
+            "On"
+          ],
+          "advanced": true
+        },
         "x": {
           "labelKey": "vfxCatalog.parameter.explosion.x.label",
           "step": 0.001,
@@ -2232,82 +3502,144 @@
     }
   },
   "presets": {
-    "Power up": {
-      "nameKey": "vfxCatalog.preset.powerUp",
-      "categoryKey": "vfxCatalog.category.looks",
-      "icon": "glow",
-      "category": "Looks"
-    },
-    "Teleport": {
-      "nameKey": "vfxCatalog.preset.teleport",
-      "categoryKey": "vfxCatalog.category.looks",
-      "icon": "dissolve",
-      "category": "Looks"
+    "Hit flash": {
+      "nameKey": "vfxCatalog.preset.hitFlash",
+      "categoryKey": "vfxCatalog.category.moments",
+      "aboutKey": "vfxPanel.aboutPreset.hitFlash",
+      "icon": "lightSweep",
+      "category": "Moments"
     },
     "Impact": {
       "nameKey": "vfxCatalog.preset.impact",
-      "categoryKey": "vfxCatalog.category.looks",
+      "categoryKey": "vfxCatalog.category.moments",
+      "aboutKey": "vfxPanel.aboutPreset.impact",
       "icon": "rgbSplit",
+      "category": "Moments"
+    },
+    "Damage": {
+      "nameKey": "vfxCatalog.preset.damage",
+      "categoryKey": "vfxCatalog.category.moments",
+      "aboutKey": "vfxPanel.aboutPreset.damage",
+      "icon": "tint",
+      "category": "Moments"
+    },
+    "Teleport": {
+      "nameKey": "vfxCatalog.preset.teleport",
+      "categoryKey": "vfxCatalog.category.moments",
+      "aboutKey": "vfxPanel.aboutPreset.teleport",
+      "icon": "dissolve",
+      "category": "Moments"
+    },
+    "Power up": {
+      "nameKey": "vfxCatalog.preset.powerUp",
+      "categoryKey": "vfxCatalog.category.moments",
+      "aboutKey": "vfxPanel.aboutPreset.powerUp",
+      "icon": "aura",
+      "category": "Moments"
+    },
+    "Shockwave": {
+      "nameKey": "vfxCatalog.preset.shockwave",
+      "categoryKey": "vfxCatalog.category.moments",
+      "aboutKey": "vfxPanel.aboutPreset.shockwave",
+      "icon": "shockwave",
+      "category": "Moments"
+    },
+    "Glitch": {
+      "nameKey": "vfxCatalog.preset.glitch",
+      "categoryKey": "vfxCatalog.category.moments",
+      "aboutKey": "vfxPanel.aboutPreset.glitch",
+      "icon": "pixelate",
+      "category": "Moments"
+    },
+    "Neon": {
+      "nameKey": "vfxCatalog.preset.neon",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.neon",
+      "icon": "glow",
       "category": "Looks"
     },
     "Hologram": {
       "nameKey": "vfxCatalog.preset.hologram",
       "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.hologram",
       "icon": "crt",
       "category": "Looks"
     },
     "Ice": {
       "nameKey": "vfxCatalog.preset.ice",
       "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.ice",
       "icon": "outline",
-      "category": "Looks"
-    },
-    "Poison": {
-      "nameKey": "vfxCatalog.preset.poison",
-      "categoryKey": "vfxCatalog.category.looks",
-      "icon": "wave",
-      "category": "Looks"
-    },
-    "Neon": {
-      "nameKey": "vfxCatalog.preset.neon",
-      "categoryKey": "vfxCatalog.category.looks",
-      "icon": "glow",
-      "category": "Looks"
-    },
-    "Golden hour": {
-      "nameKey": "vfxCatalog.preset.goldenHour",
-      "categoryKey": "vfxCatalog.category.looks",
-      "icon": "bloom",
-      "category": "Looks"
-    },
-    "Retro screen": {
-      "nameKey": "vfxCatalog.preset.retroScreen",
-      "categoryKey": "vfxCatalog.category.looks",
-      "icon": "crt",
-      "category": "Looks"
-    },
-    "Energy": {
-      "nameKey": "vfxCatalog.preset.energy",
-      "categoryKey": "vfxCatalog.category.looks",
-      "icon": "glow",
-      "category": "Looks"
-    },
-    "Hit flash": {
-      "nameKey": "vfxCatalog.preset.hitFlash",
-      "categoryKey": "vfxCatalog.category.looks",
-      "icon": "lightSweep",
       "category": "Looks"
     },
     "Ghost": {
       "nameKey": "vfxCatalog.preset.ghost",
       "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.ghost",
       "icon": "blur",
       "category": "Looks"
     },
-    "Retro": {
-      "nameKey": "vfxCatalog.preset.retro",
+    "Golden hour": {
+      "nameKey": "vfxCatalog.preset.goldenHour",
       "categoryKey": "vfxCatalog.category.looks",
-      "icon": "pixelate",
+      "aboutKey": "vfxPanel.aboutPreset.goldenHour",
+      "icon": "bloom",
+      "category": "Looks"
+    },
+    "Sunset": {
+      "nameKey": "vfxCatalog.preset.sunset",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.sunset",
+      "icon": "grade",
+      "category": "Looks"
+    },
+    "Night": {
+      "nameKey": "vfxCatalog.preset.night",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.night",
+      "icon": "vignette",
+      "category": "Looks"
+    },
+    "Old film": {
+      "nameKey": "vfxCatalog.preset.oldFilm",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.oldFilm",
+      "icon": "noise",
+      "category": "Looks"
+    },
+    "Retro screen": {
+      "nameKey": "vfxCatalog.preset.retroScreen",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.retroScreen",
+      "icon": "crt",
+      "category": "Looks"
+    },
+    "Rain": {
+      "nameKey": "vfxCatalog.preset.rain",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.rain",
+      "icon": "particles",
+      "category": "Looks"
+    },
+    "Snow": {
+      "nameKey": "vfxCatalog.preset.snow",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.snow",
+      "icon": "particles",
+      "category": "Looks"
+    },
+    "Falling leaves": {
+      "nameKey": "vfxCatalog.preset.fallingLeaves",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.fallingLeaves",
+      "icon": "particles",
+      "category": "Looks"
+    },
+    "Embers": {
+      "nameKey": "vfxCatalog.preset.embers",
+      "categoryKey": "vfxCatalog.category.looks",
+      "aboutKey": "vfxPanel.aboutPreset.embers",
+      "icon": "particles",
       "category": "Looks"
     }
   },
@@ -2322,6 +3654,7 @@
   },
   "categoryOrder": [
     "Generate",
+    "Moments",
     "Looks"
   ]
 }

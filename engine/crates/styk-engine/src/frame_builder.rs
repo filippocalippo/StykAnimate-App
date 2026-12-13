@@ -208,6 +208,36 @@ impl FrameBuilder {
         let doc = &prepared.doc;
         // A session's frame on show, typed and built, is drawn as it is: only what its gesture moved was built again.
         let shown = options.shown.as_ref().filter(|shown| Arc::ptr_eq(&shown.prepared, prepared));
+        // A live gesture has a prepared scene of its own. Bypassing that scene loses
+        // the preview, and a direct encoder cannot build an editable handle overlay.
+        let direct_allowed = !reuse
+            && shown.is_none()
+            && options.handles.is_none()
+            && options.onions.is_empty()
+            && options.translations.is_empty()
+            && (!options.effects || generation.anchors.is_none());
+        // Direct evaluation-to-drawlist fast path for plain 2D playback/seek frames: skips allocating
+        // intermediate Frame/Scene/ObjectOut buffers and runs culling inline.
+        if direct_allowed
+            && let Some(direct) = styk_eval::drawlist::try_encode_prepared_direct(
+                prepared,
+                &generation.assets,
+                tick,
+                &options.hidden_uids,
+                options.background,
+                options.effects,
+                options.clip_to_canvas,
+            )
+        {
+            return Some(FrameData {
+                generation: generation.id,
+                tick,
+                list: Arc::new(direct.list),
+                camera: direct.camera,
+                background: direct.background,
+                ms: (clock() - started) as f32,
+            });
+        }
         let evaluated;
         let frame: &styk_eval::eval::Frame = match shown {
             Some(shown) => &shown.frame,
@@ -218,6 +248,27 @@ impl FrameBuilder {
         };
         if cancelled() {
             return None;
+        }
+        if direct_allowed
+            && (!options.camera || frame.parallax.is_none())
+            && let Some(list) = styk_eval::drawlist::try_encode_frame_direct(
+                doc,
+                &generation.assets,
+                frame,
+                &options.hidden_uids,
+                options.background,
+                options.effects,
+                options.clip_to_canvas,
+            )
+        {
+            return Some(FrameData {
+                generation: generation.id,
+                tick,
+                list: Arc::new(list),
+                camera: frame.camera,
+                background: (frame.background, frame.background_b, frame.background_mix),
+                ms: (clock() - started) as f32,
+            });
         }
         if shown.is_some() {
         } else if reuse {
@@ -345,6 +396,13 @@ impl FrameBuilder {
                     },
                 )
             });
+        }
+        // The noise materials its particles sample: an export makes any that are not made yet here (on its worker). A frame
+        // for the screen does not wait for them: until the workers have made them (queued when the document was published)
+        // it draws soft stand-ins and says so, and prepared frames are made again when the last is ready
+        // (`Engine::materials_ready`), so playback never stops for them.
+        if !options.clip_to_canvas && batch.as_ref().is_some_and(|b| b.draws.iter().any(|d| d.material >= 0)) {
+            styk_eval::vfx::generated::atlas::prepare();
         }
         if cancelled() {
             return None;

@@ -27,6 +27,9 @@ import {selectionMatrix,selectionTiles,selectionPresenter} from './drawing-selec
 import {installCanvasPinch} from './canvas-pinch.mjs';
 import {nextFigureTypeId, hasDrawingFigures} from './figure-types.mjs';
 import {withRecords} from './lazy-table.mjs';
+import {parseColor, hexColor} from './paint.mjs';
+
+const rgbOf = value => { try { return parseColor(value).color; } catch { return [37, 37, 37]; } };
 
 const pointerSample=e=>({clientX:e.clientX,clientY:e.clientY,pressure:e.pressure,pointerType:e.pointerType,timeStamp:e.timeStamp,button:e.button,buttons:e.buttons,shiftKey:e.shiftKey,altKey:e.altKey,ctrlKey:e.ctrlKey,metaKey:e.metaKey,tiltX:e.tiltX,tiltY:e.tiltY});
 const yieldToInput=()=>globalThis.scheduler?.yield?globalThis.scheduler.yield():new Promise(resolve=>setTimeout(resolve,0));
@@ -34,7 +37,6 @@ const previewItems=new WeakMap();
 const brushKeys=['preset',...BRUSH_KEYS];
 // Settings edited as percentages in the inspector.
 const PERCENT_SETTINGS=['opacity','flow','hardness','stabilization','roundness','scatter','spacingRatio','texture','smudgeLength','colorRate'];
-const hexColor=rgb=>'#'+rgb.slice(0,3).map(n=>(Math.round(n)).toString(16).padStart(2,'0')).join('');
 /** A floating selection that moved, scaled, rotated or flipped. */
 export const moved=s=>Boolean(s&&(s.dx||s.dy||s.scale!==1||s.angle||(s.fx??1)!==1||(s.fy??1)!==1));
 const BRUSH_LIBRARY_KEY='stykanimate.drawing-brushes.v1';
@@ -53,7 +55,7 @@ export class DrawingController {
     this.fingerDrawing=fingerDrawing;this.penSeen=false;
     // Dab shapes, the brush samples and the preset thumbnails come from the drawing raster
     // engine; the interface that shows them is built again once it has loaded here.
-    loadDrawingEngine().then(()=>{this.previewCache=null;this.onUI();},error=>onError(error));
+    loadDrawingEngine().then(()=>{if(this.disposed)return;this.previewCache=null;this.onUI();},error=>{if(!this.disposed)onError(error);});
     Object.assign(this,{editor,state,overlay,viewport,onRender,onUI,onError,onStatus,beforeEdit,artwork,getTimeline,getClipboard,sampleColor,settings:{preset:'ink',...BRUSH_DEFAULTS,spacingRatio:.08,color:'#252525',filterRadius:4,hue:0,saturation:0,lightness:0,brightness:0,contrast:0,mirrorX:false,mirrorY:false,selectShape:'lasso',shapeKind:'rect',shapeFill:false,color2:'#ffffff',resolution:2,filter:'smooth',length:1,tolerance:16,expansion:1,gap:0,sampleAll:false},sequence:0,strokeId:0,sessions:new Map(),strokeStats:{batches:0,maxQueueDepth:0,lastRoundTripMs:0}});
     // Recent colours are the shared palette's (color-palette.mjs), so every
     // picker offers what was painted; the property keeps Draw's old name and
@@ -139,7 +141,7 @@ export class DrawingController {
     // A floating selection is shown in two parts: the cel without the selected pixels, and the
     // selected pixels through the selection's transform (engine/engine-live-cels.mjs).
     owner.liveSource=entry=>{const s=this.selection;return s&&!s.committing&&drawingMetadata(s.target.figure)?.celId===entry.id?{base:s.remainder,float:{store:s.source,matrix:selectionMatrix(s)}}:null;};
-    owner.strokeWorker.onmessage=data=>this.strokeMessage(data);owner.strokeWorker.onerror=error=>{owner.strokeWorker.dispose();this.cancel();this.onError(error);};
+    owner.strokeWorker.onmessage=data=>this.strokeMessage(data);owner.strokeWorker.onerror=error=>{owner.strokeWorker.dispose();this.cancel({workerDead:true});this.onError(error);};
   }
   /** Decode the cel under the playhead plus its two unique neighbours each way
    * so onion skins and scrubs never wait on the decode queue. Neighbours queue
@@ -181,6 +183,7 @@ export class DrawingController {
     return op.done;
   }
   async copyWorkerTiles(surface,op,predicate=()=>true,{encoded=false}={}){
+    if(!surface?.store)return [];
     const tiles=[];let copied=0;
     for(const tile of surface.store){
       if(!predicate(tile))continue;
@@ -244,7 +247,7 @@ export class DrawingController {
   colorPicker(input){
     const key=input.dataset.drawSetting==='color2'?'color2':'color',value=this.settings[key]??'#ffffff';
     return {anchor:input,title:key==='color2'?interfaceText('drawingController.secondColor'):interfaceText('drawingController.color'), titleKey: (key==='color2' ? 'drawingController.secondColor' : 'drawingController.color'), titleParams: (key==='color2' ? {} : {}),live:true,placement:'below',gradients:false,alpha:false,
-      paint:{type:'solid',stops:[{offset:0,color:value.slice(1).match(/../g).map(n=>parseInt(n,16)),opacity:1}]},
+      paint:{type:'solid',stops:[{offset:0,color:rgbOf(value),opacity:1}]},
       onChange:paint=>{const hex=hexColor(paint.stops[0].color);if(hex===this.settings[key])return;this.settings[key]=hex;this.paintPreview(this.panel);this.onUI();this.onRender();}};
   }
   /** Keyboard adjustments routed from the hotkey map; true when handled. */
@@ -292,7 +295,7 @@ export class DrawingController {
     const bar=this.quickBar,row=bar?.querySelector('.draw-quick-row');if(!row||bar.hidden)return;
     for(const fit of ['','tight','tighter']){if(fit)bar.dataset.fit=fit;else delete bar.dataset.fit;if(row.scrollWidth<=row.clientWidth+1)return;}
   }
-  queueQuickBar(){if(this.quickQueued)return;this.quickQueued=true;requestAnimationFrame(()=>{this.quickQueued=false;this.renderQuickBar();});}
+  queueQuickBar(){if(this.quickQueued)return;this.quickQueued=true;this.quickRaf=requestAnimationFrame(()=>{this.quickQueued=false;this.quickRaf=0;if(!this.disposed)this.renderQuickBar();});}
   renderQuickBar(){
     const bar=this.quickBar;if(!bar)return;
     if(!this.active){if(!bar.hidden)bar.hidden=true;return;}
@@ -300,7 +303,10 @@ export class DrawingController {
     if(bar.querySelector('.draw-slider.is-dragging,.draw-slider.is-editing'))return;
     // Compare with the last markup, not innerHTML (browsers normalize it), so
     // an unchanged bar is never rebuilt under the pointer.
-    const html=quickBarMarkup(this);if(this.quickHTML!==html){bar.innerHTML=html;this.quickHTML=html;}bar.hidden=false;this.fitQuickBar();
+    const html=quickBarMarkup(this),wasHidden=bar.hidden,changed=this.quickHTML!==html;
+    if(changed){bar.innerHTML=html;this.quickHTML=html;}
+    if(wasHidden)bar.hidden=false;
+    if(changed||wasHidden)this.fitQuickBar();
   }
   /** Painting tools need a drawing layer. Rather than ignoring the first stroke,
    * switch to an editable drawing layer, or create one (its own undo step). */
@@ -475,8 +481,8 @@ export class DrawingController {
   beginStroke(target,surface,{id,erase=false}){
       // Painting keeps the selection outline as a clip mask; a moved or
       // resized floating selection is committed first.
-      this.settleFloating();const color=this.settings.color.slice(1).match(/../g).map(n=>parseInt(n,16));
-      const d=drawingMetadata(target.figure),s={id:++this.strokeId,target,surface,seq:0,sent:new Set(),before:new Map(),pending:[],posted:new Map(),outstanding:0,ended:false,cancelled:false,erase,revision:this.editor.revision,owner:this.owner};
+      this.settleFloating();const color=rgbOf(this.settings.color);
+      const d=drawingMetadata(target.figure),s={id:++this.strokeId,target,surface,seq:0,sent:new Set(),before:new Map(),beforeBytes:0,pending:[],posted:new Map(),outstanding:0,ended:false,cancelled:false,erase,revision:this.editor.revision,owner:this.owner};
       s.done=new Promise(resolve=>s.resolveDone=resolve);
       if(!erase){const painted=this.settings.color;s.done.then(()=>this.rememberColor(painted));}
       this.sessions.set(s.id,s);this.gesture={id,target,surface,kind:'stroke',session:s};
@@ -558,7 +564,7 @@ export class DrawingController {
       const matrix=this.pixelMatrix(g.target),mask=lassoMask(points.map(p=>inversePoint(matrix,p)));
       const clip=this.marqueeOn(g.target)?combineMasks(this.marquee.mask,mask,'intersect'):mask;g.surface.pinned=false;
       if(!clip||clip.mask&&!clip.mask.some(Boolean))return;
-      return this.pixelTool(g.target,g.surface,'fill-mask',{mask:clip,color:[...this.settings.color.slice(1).match(/../g).map(n=>parseInt(n,16)),Math.round(this.settings.opacity*255)]},'Fill shape','drawingController.fillShape');
+      return this.pixelTool(g.target,g.surface,'fill-mask',{mask:clip,color:[...rgbOf(this.settings.color),Math.round(this.settings.opacity*255)]},'Fill shape','drawingController.fillShape');
     }
     // Dense collinear samples keep edges straight through the curve smoothing.
     this.beginStroke(g.target,g.surface,{id:g.id});let time=performance.now();
@@ -674,11 +680,13 @@ export class DrawingController {
       if(s.cancelled)return;
       const store=s.surface.store;
       try{
-        const snapshots=[...s.before.values()].reduce((n,p)=>n+(p?.byteLength??0),0)+data.tiles.reduce((n,t)=>n+(!s.before.has(tileKey(t.tx,t.ty))?(store.get(t.tx,t.ty)?.pixels.byteLength??0):0),0);
+        let addedBefore=0;
+        for(const t of data.tiles){const key=tileKey(t.tx,t.ty);if(!s.before.has(key))addedBefore+=store.get(t.tx,t.ty)?.pixels.byteLength??0;}
+        const snapshots=(s.beforeBytes??0)+addedBefore;
         s.owner.hold?.(s,snapshots+data.tiles.length*TILE*TILE*4,s.surface);
         s.owner.reserve?.(s.owner.replacementBytes(s.surface,data.tiles,'pixels'),s.surface);
-        for(const t of data.tiles){const key=tileKey(t.tx,t.ty);if(!s.before.has(key))s.before.set(key,store.get(t.tx,t.ty)?.pixels??null);store.adopt(t.tx,t.ty,new Uint8ClampedArray(t.pixels));}
-        s.owner.hold?.(s,snapshots,s.surface);
+        for(const t of data.tiles){const key=tileKey(t.tx,t.ty);if(!s.before.has(key)){const prev=store.get(t.tx,t.ty)?.pixels??null;s.before.set(key,prev);s.beforeBytes=(s.beforeBytes??0)+(prev?.byteLength??0);}store.adopt(t.tx,t.ty,new Uint8ClampedArray(t.pixels));}
+        s.owner.hold?.(s,s.beforeBytes??0,s.surface);
       }catch(error){this.cancel();this.onError(error);return;}
       if(data.tiles.length){this.owner.present(s.surface,data.dirty);this.onRender();}
       const batch=s.inflight?.find(b=>b.seq===data.seq);if(batch)batch.stamp=s.surface.stamp;
@@ -726,7 +734,7 @@ export class DrawingController {
       if(g.kind==='selection-scale')s.scale=Math.max(.01,Math.min(10,g.scale*Math.hypot(p.x-c.x,p.y-c.y)/g.startDistance));
       else{let angle=g.angle+(Math.atan2(p.y-c.y,p.x-c.x)-g.startAngle)*180/Math.PI;if(event.shiftKey)angle=Math.round(angle/15)*15;s.angle=((angle%360)+540)%360-180;}
       // Recomposite at most once per frame however fast the pointer moves.
-      if(!this.previewQueued){this.previewQueued=true;requestAnimationFrame(()=>{this.previewQueued=false;if(this.selection)this.previewSelection();});}
+      if(!this.previewQueued){this.previewQueued=true;this.previewRaf=requestAnimationFrame(()=>{this.previewQueued=false;this.previewRaf=0;if(!this.disposed&&this.selection)this.previewSelection();});}
     }
     else if(g.kind==='selection-move'){const p=this.pixel(event,g.target);this.selection.dx=g.dx+p.x-g.start.x;this.selection.dy=g.dy+p.y-g.start.y;this.previewSelection();}
     this.onRender();
@@ -764,7 +772,7 @@ export class DrawingController {
     if(g.kind==='pose')this.editor.commitDrag();
     else if(g.kind==='lasso')return this.run(()=>this.selectShape(g));
   }finally{g.surface.pinned=g.kind==='lasso'&&Boolean(this.operation)||Boolean(this.selection?.surface===g.surface);if(this.selection?.surface===g.surface)this.previewSelection();else{this.owner.present(g.surface);this.owner.discard(g.target.figure);}if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.sync();this.onUI();this.onRender();}}
-  cancel({navigation=true}={}){if(navigation)this.touchNavigation?.cancel();this.operation?.abort.abort();this.previewQueued=false;this.sequence++;const pending=this.loading;this.loading=null;if(pending&&this.overlay.hasPointerCapture(pending.id))this.overlay.releasePointerCapture(pending.id);const g=this.gesture;if(!g){this.fillAbort?.abort();this.onRender();return;}this.gesture=null;if(g.kind==='pan'){Object.assign(this.state.view,g.view);if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onView();this.onRender();return;}if(g.kind==='pick'){this.pickAbort?.abort();if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);return;}if(g.kind==='shape'){g.surface.pinned=false;if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onRender();return;}if(g.kind==='resize'){this.settings.size=g.size;if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onUI();this.onRender();return;}if(g.kind==='stroke'){const s=g.session;s.cancelled=true;if(this.wetSession===s){this.wetSession=null;this.wet?.clear();}cancelAnimationFrame(s.raf);s.raf=null;this.sessions.delete(s.id);s.resolveDone?.();s.owner.hold?.(s,0);s.owner.busy=false;this.owner.strokeWorker.post({kind:'cancel',stroke:s.id});this.restoreStroke(s);}if(g.kind==='pose')this.editor.cancelDrag();if(g.kind==='selection-move')this.cancelSelection();if(g.kind==='selection-scale'||g.kind==='selection-rotate'){const s=this.selection;if(s){s.scale=g.scale;s.angle=g.angle;this.previewSelection();}}g.surface.pinned=false;this.owner.present(g.surface);this.owner.discard(g.target.figure);this.prepareVisible();if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onRender();}
+  cancel({navigation=true,workerDead=false}={}){if(navigation)this.touchNavigation?.cancel();this.operation?.abort.abort();this.previewQueued=false;if(this.previewRaf){cancelAnimationFrame(this.previewRaf);this.previewRaf=0;}this.sequence++;if(this.wetFrameRequest){cancelAnimationFrame(this.wetFrameRequest);this.wetFrameRequest=null;}if(this.wetSession||this.wet){this.wetSession=null;this.wet?.clear();}const pending=this.loading;this.loading=null;if(pending&&this.overlay.hasPointerCapture(pending.id))this.overlay.releasePointerCapture(pending.id);const g=this.gesture;this.gesture=null;const disposePaths=s=>{if(s?.paths)for(const p of s.paths)p?.dispose?.();};if(this.sessions?.size){const active=g?.kind==='stroke'?g.session:null;for(const s of [...this.sessions.values()]){if(s===active)continue;s.cancelled=true;disposePaths(s);if(s.raf){cancelAnimationFrame(s.raf);s.raf=null;}this.sessions.delete(s.id);s.resolveDone?.();s.owner.hold?.(s,0);s.owner.busy=false;if(!workerDead&&s.owner.strokeWorker?.worker)s.owner.strokeWorker.post({kind:'cancel',stroke:s.id});this.restoreStroke(s);if(s.surface){s.surface.pinned=false;if(!s.owner.disposed&&!s.surface.disposed){s.owner.present(s.surface);s.owner.discard(s.target.figure);}}}}if(!g){this.fillAbort?.abort();this.onRender();return;}if(g.kind==='pan'){Object.assign(this.state.view,g.view);if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onView();this.onRender();return;}if(g.kind==='pick'){this.pickAbort?.abort();if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);return;}if(g.kind==='shape'){g.surface.pinned=false;if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onRender();return;}if(g.kind==='resize'){this.settings.size=g.size;if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onUI();this.onRender();return;}if(g.kind==='stroke'){const s=g.session;s.cancelled=true;disposePaths(s);cancelAnimationFrame(s.raf);s.raf=null;this.sessions.delete(s.id);s.resolveDone?.();s.owner.hold?.(s,0);s.owner.busy=false;if(!workerDead&&this.owner?.strokeWorker?.worker)this.owner.strokeWorker.post({kind:'cancel',stroke:s.id});this.restoreStroke(s);}if(g.kind==='pose')this.editor.cancelDrag();if(g.kind==='selection-move')this.cancelSelection();if(g.kind==='selection-scale'||g.kind==='selection-rotate'){const s=this.selection;if(s){s.scale=g.scale;s.angle=g.angle;this.previewSelection();}}if(g.surface){g.surface.pinned=false;this.owner?.present(g.surface);this.owner?.discard(g.target.figure);}this.prepareVisible();if(this.overlay.hasPointerCapture(g.id))this.overlay.releasePointerCapture(g.id);this.onRender();}
   async barrier(options){await this.settle({selection:true});if(this.loading)throw messageError(new Error(''), "errors.drawingController.waitForTheDrawingToFinishLoading", {});await drawingBarrier(this.editor.report,options);}
   /** Fill bounds follow the document, independent of display zoom. */
   fillBounds(target,store){
@@ -775,6 +783,8 @@ export class DrawingController {
   }
   fill(target,surface,point){return this.pixelOperation({messageKey:'drawingController.fillingDrawing'},async op=>{
     const controller=this.fillAbort=op.abort,owner=op.owner,settings={...this.settings},sampleAll=settings.sampleAll;
+    if(!surface?.store||surface.disposed){surface=await owner.surface(target.figure);op.check();}
+    if(!surface?.store)return;
     try{
       const bounds=this.fillBounds(target,surface.store);
       if(!bounds)return;
@@ -793,7 +803,7 @@ export class DrawingController {
         op.copiedBytes=source.byteLength;
       }else{surface.pinned=true;op.reserve(surface,owner.hardBudget);}
       const tiles=await this.copyWorkerTiles(surface,op,t=>tileIntersects(t,bounds));
-      const result=await owner.worker.request('fill',{bounds,tiles,options:{maxBytes:op.maxBytes,...point,color:[...settings.color.slice(1).match(/../g).map(n=>parseInt(n,16)),Math.round(settings.opacity*255)],tolerance:settings.tolerance,expansion:settings.expansion,gap:settings.gap,clip:this.marqueeOn(target)?this.marquee.mask:null},source},{signal:controller.signal,transfer:[...tiles.map(t=>t.pixels),...(source?[source]:[])]});
+      const result=await owner.worker.request('fill',{bounds,tiles,options:{maxBytes:op.maxBytes,...point,color:[...rgbOf(settings.color),Math.round(settings.opacity*255)],tolerance:settings.tolerance,expansion:settings.expansion,gap:settings.gap,clip:this.marqueeOn(target)?this.marquee.mask:null},source},{signal:controller.signal,transfer:[...tiles.map(t=>t.pixels),...(source?[source]:[])]});
       op.check();op.received(result.tiles);await this.commitPixels(target,result.tiles,'Fill drawing',op);this.onStatus(interfaceText('drawingController.filled'), 'drawingController.filled');
     }finally{surface.pinned=false;owner.discard(target.figure);if(this.fillAbort===controller)this.fillAbort=null;}
   });}
@@ -802,14 +812,18 @@ export class DrawingController {
     const bounds=g.mask??lassoBounds(g.points);if(!bounds)return;const outline=this.marquee;this.endSelection(true);
     const xs=g.points?.map(p=>p.x),ys=g.points?.map(p=>p.y),cx=xs?(Math.min(...xs)+Math.max(...xs))/2:bounds.x+bounds.width/2,cy=ys?(Math.min(...ys)+Math.max(...ys))/2:bounds.y+bounds.height/2;
     return this.pixelOperation({messageKey:'drawingController.selectingPixels'},async op=>{
-      const owner=op.owner;g.surface.pinned=true;
+      const owner=op.owner;
+      const surface=(!g.surface?.disposed&&g.surface?.store)?g.surface:await owner.surface(g.target.figure);
+      op.check();
+      if(!surface?.store)return;
+      surface.pinned=true;
       try{
-        op.reserve(g.surface);const tiles=await this.copyWorkerTiles(g.surface,op,t=>tileIntersects(t,bounds));
+        op.reserve(surface);const tiles=await this.copyWorkerTiles(surface,op,t=>tileIntersects(t,bounds));
         const result=await owner.worker.request('select',{tiles,points:g.points,mask:g.mask,maxBytes:op.maxBytes},{signal:op.abort.signal,transfer:tiles.map(t=>t.pixels)});
         op.check();op.received(result.tiles);
-        const stores=selectionStores(g.surface.store,result.tiles),s={...stores,cx,cy,target:g.target,surface:g.surface,bounds,points:g.points,mask:g.mask,dx:0,dy:0,scale:1,angle:0,filter:this.settings.filter};
-        s.presenter=selectionPresenter(s,owner);this.selection=s;if(outline)this.marquee=outline;else this.setMarquee(g.target,g.surface,g.mask??{...bounds,points:g.points});owner.hold(op,0);owner.surfaceVersion++;owner.onChange();this.previewSelection();this.onUI();this.onStatus(interfaceText('drawingController.selected'), 'drawingController.selected');
-      }finally{g.surface.pinned=this.selection?.surface===g.surface;if(!g.surface.pinned)owner.discard(g.target.figure);}
+        const stores=selectionStores(surface.store,result.tiles),s={...stores,cx,cy,target:g.target,surface,bounds,points:g.points,mask:g.mask,dx:0,dy:0,scale:1,angle:0,filter:this.settings.filter};
+        s.presenter=selectionPresenter(s,owner);this.selection=s;if(outline)this.marquee=outline;else this.setMarquee(g.target,surface,g.mask??{...bounds,points:g.points});owner.hold(op,0);owner.surfaceVersion++;owner.onChange();this.previewSelection();this.onUI();this.onStatus(interfaceText('drawingController.selected'), 'drawingController.selected');
+      }finally{surface.pinned=this.selection?.surface===surface;if(!surface.pinned)owner.discard(g.target.figure);}
     },{selection:true});
   }
   previewSelection(){const s=this.selection;if(!s||s.committing)return;s.presenter.stamp++;this.onRender();}
@@ -817,7 +831,10 @@ export class DrawingController {
     if(s.committing)return s.committing;
     const commit=async op=>{
       if(this.selection!==s)throw messageError(new DOMException('', 'AbortError'), "errors.drawingController.selectionChanged", {});
-      const owner=op.owner,abort=s.abort=op.abort;op.reserve(s.surface);
+      const owner=op.owner,abort=s.abort=op.abort;
+      if(!s.surface?.store||s.surface.disposed){s.surface=await owner.surface(s.target.figure);op.check();}
+      if(!s.surface?.store){this.endSelection(false);return false;}
+      op.reserve(s.surface);
       const matrix=selectionMatrix(s),selected=new Set(selectionTiles(s.surface.store,s.source,matrix,this.settings.filter,{remove,maxBytes:op.maxBytes}));
       const tiles=await this.copyWorkerTiles(s.surface,op,t=>selected.has(t));
       const source=await this.copyWorkerTiles({store:s.source},op);
@@ -914,7 +931,7 @@ export class DrawingController {
     if(action==='fill-selection'){
       await this.settleFloating();const m=this.marquee;if(!m)throw messageError(new Error(''), "errors.drawingController.selectPixelsBeforeFillingTheSelection", {});
       const target=e.drawingTarget();if(!this.marqueeOn(target))throw messageError(new Error(''), "errors.drawingController.theSelectionBelongsToAnotherDrawing", {});
-      const surface=await this.owner.surface(target.figure);return this.pixelTool(target,surface,'fill-mask',{mask:m.mask,color:[...this.settings.color.slice(1).match(/../g).map(n=>parseInt(n,16)),Math.round(this.settings.opacity*255)]},'Fill selection','drawingController.fillSelection');
+      const surface=await this.owner.surface(target.figure);return this.pixelTool(target,surface,'fill-mask',{mask:m.mask,color:[...rgbOf(this.settings.color),Math.round(this.settings.opacity*255)]},'Fill selection','drawingController.fillSelection');
     }
     if(action==='flip-selection-x'||action==='flip-selection-y'){const s=await this.ensureFloating();if(!s)throw messageError(new Error(''), "errors.drawingController.selectPixelsToFlip", {});const key=action==='flip-selection-x'?'fx':'fy';s[key]=-(s[key]??1);this.previewSelection();this.onUI();return;}
     if(action.startsWith('filter-'))return this.applyFilter(action.slice(7));
@@ -999,7 +1016,7 @@ export class DrawingController {
       const dpr=window.devicePixelRatio||1,w=Math.round(preview.clientWidth*dpr),h=Math.round(preview.clientHeight*dpr);
       if(w<8||h<8)return;
       if(preview.width!==w||preview.height!==h){preview.width=w;preview.height=h;}
-      const s=this.settings,erase=this.tool==='eraser',color=s.color.slice(1).match(/../g).map(n=>parseInt(n,16));
+      const s=this.settings,erase=this.tool==='eraser',color=rgbOf(s.color);
       // The inspector re-renders after every stroke; rasterize the preview
       // stroke only when its inputs change and re-blit the cached result.
       const key=JSON.stringify([w,h,erase,s.color,this.library.pressureCurve,...brushKeys.map(k=>s[k])]),cached=this.previewCache;
@@ -1070,5 +1087,5 @@ export class DrawingController {
     }
     ctx.restore();
   }
-  destroy(){this.cancel();this.cancelSelection();this.events.abort();this.wet?.dispose();this.quickBar?.remove();this.hudElement?.remove();this.palette?.remove();this._viewObserver?.disconnect();this._quickFit?.disconnect();this.owner?.dispose();}
+  destroy(){this.disposed=true;clearTimeout(this.hudTimer);if(this.quickRaf){cancelAnimationFrame(this.quickRaf);this.quickRaf=0;}if(this.previewRaf){cancelAnimationFrame(this.previewRaf);this.previewRaf=0;}this.cancel();this.cancelSelection();this.events.abort();this.wet?.dispose();this.quickBar?.remove();this.hudElement?.remove();this.palette?.remove();this._viewObserver?.disconnect();this._quickFit?.disconnect();this.owner?.dispose();}
 }

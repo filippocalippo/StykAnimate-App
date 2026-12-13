@@ -46,6 +46,7 @@ codecs/work_control.py	engine	styk-formats::piv	verified	the app runs styk-piv (
 desktop/appimage-updater.cjs	platform	-	stays	Electron shell and services
 desktop/audio-service.cjs	platform	-	stays	Electron shell and services
 desktop/backend.cjs	platform	styk-formats::service	removed	started the Python codec sidecar; the desktop runs styk-codec-wasm in the page (6079 bytes)
+desktop/course-proxy.cjs	platform	-	stays	Private classroom transport for the desktop shell
 desktop/file-streams.cjs	platform	-	stays	Electron shell and services
 desktop/rename-retry.cjs	platform	-	stays	Electron shell and services
 desktop/font-service.cjs	platform	-	stays	Electron shell and services
@@ -124,7 +125,7 @@ src/canvas-guides.mjs	ui	-	stays
 src/canvas-handle-overlay.mjs	ui	-	stays	
 src/canvas-handle-sprites.mjs	ui	-	stays	
 src/canvas-handles.mjs	ui	-	stays	
-src/canvas-interactions.mjs	engine	styk-eval::picking	partial	Rust: handle/body/closest-joint picking, origin and explicit measured-bounds marquee predicates; borrowed painter order matches 201792 queries; bounds/resource readiness and app query/gesture stream still JS
+src/canvas-interactions.mjs	engine	styk-eval::picking	partial	Rust: handle/body/closest-joint picking, origin and measured-bounds marquee predicates (styk_eval::picking), wired into EditSession query_packet (handlesPacket, pickHandle, pickSegment, pickMarquee) and delegated from pickCanvasHandle, pickCanvasSegment and marquee selection; getPivotHandles uses compact geometryJoints without JS segment hydration on plain figures; custom projection & overlay descriptors remain JS
 src/canvas-pinch.mjs	ui	-	stays	
 src/canvas-pose-input.mjs	ui	-	stays	
 src/canvas-raster-refinement.mjs	engine	styk-render	removed	deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame
@@ -150,6 +151,13 @@ src/community-library.mjs	platform	-	stays	file, storage and network services
 src/connected-timeline.mjs	engine	styk-eval	removed	moved to tests/helpers/legacy-connected-timeline.mjs: only the legacy timeline projection of the tests used it (4378 bytes)
 src/container-cache.mjs	platform	styk-formats::files	removed	the bounded cache of compressed blocks an export worker handed to its replacement; the engine writes the project and keeps no JavaScript cache (3200 bytes)
 src/content-hash.mjs	engine	styk-render::images	removed	deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame
+src/course/client.mjs	platform	-	stays	Course transport and encrypted recovery
+src/course/details.mjs	ui	-	stays	Classroom file inspector and version notes
+src/course/dialogs.mjs	ui	-	stays	Course dialogs
+src/course/files.mjs	ui	-	stays	Home file browser and previews
+src/course/roster.mjs	ui	-	stays	Classroom membership and teacher credentials
+src/course/sync.mjs	platform	-	stays	Course tab persistence; native project export is unchanged
+src/course/workspace.mjs	ui	-	stays	Course controls in Home and editor
 src/demo.mjs	engine	styk-edit	js	
 src/document-export-worker.mjs	engine	styk-formats::save	partial	Rust: container writing (checksums, zstd, framing, figure-file validation: styk-formats::files); Pivot and figure files are made by the engine on this worker (styk-edit/src/export, styk_engine::document_export); the JS still prepares the .styk container
 src/document-export.mjs	engine	styk-formats::save	js	save, portable figure/movieclip, Pivot materialization
@@ -572,6 +580,7 @@ src/ui/ui-popover.mjs	ui	-	stays
 src/ui/ui-strings.mjs	ui	-	stays	
 src/ui/ui-toast.mjs	ui	-	stays	
 src/ui/ui-tooltip.mjs	ui	-	stays	
+src/ui/value-scale.mjs	ui	-	stays	Where a value field's value sits along its travel (linear, log, pow): the fill, the scrub and the coarse keys
 src/update-ui.mjs	app	-	stays	support, updates
 src/user-action-error.mjs	ui	-	stays	
 src/user-library.mjs	ui	-	stays	
@@ -582,6 +591,7 @@ src/vfw-pixels.mjs	platform	styk-export	js	encoders and sinks (WebCodecs, FFmpeg
 src/vfw-video-export.mjs	platform	styk-export	js	encoders and sinks (WebCodecs, FFmpeg, VFW); frames come from the engine
 src/vfx-camera-gpu.mjs	engine	styk-render::vfx	removed	deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame
 src/vfx-camera.mjs	engine	styk-render::vfx	removed	deleted: nothing in the app used it; the engine draws the camera image and its effects (15835 bytes)
+src/vfx-catalog-peek.mjs	ui	-	stays	The effects catalogue's preview card: a still and one line on what an effect or a preset does
 src/vfx-canvas.mjs	engine	styk-render::vfx	removed	Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine.
 src/vfx-clip-controls.mjs	ui	-	stays	
 src/vfx-clip-inspector.mjs	ui	-	stays	
@@ -589,6 +599,7 @@ src/vfx-clip-timeline.mjs	ui	-	stays
 src/vfx-clip-views.mjs	ui	-	stays	The effects timeline's clip tails and playing state, read from the session (vfxClips)
 src/vfx-clips.mjs	engine	styk-eval::vfx	partial	Rust: clip sampling, keys, fades, composition and strict edit validation including paints/attached scopes; remaining JS model callers preserved
 src/vfx-connected.mjs	engine	styk-eval::vfx	partial	effect model, clips, sampling. Rust: connected groups (planning); conflict checks for editing still JS
+src/vfx-effect-view.mjs	ui	-	stays	One open effect in the VFX panel: its values and titled sections through the shared value control
 src/vfx-cpu.mjs	engine	styk-render::vfx	removed	Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine.
 src/vfx-drawable.mjs	engine	styk-eval::vfx	js	what effects a drawn item carries and how far they spread (drawableVfxPadding); the interface's bounds read it
 src/vfx-generator-anchors.mjs	engine	styk-eval::vfx::generated	removed	Deleted: the engine builds generated effects (styk_eval::vfx::generated); the interface reads a clip's tail and whether it plays from the session (vfxClips, src/vfx-clip-views.mjs)
@@ -611,8 +622,10 @@ src/vfx-paint.mjs	engine	styk-eval::vfx	ported	effect model, clips, sampling. Ru
 src/vfx-preset-preview.mjs	ui	-	stays	
 src/vfx-preset-ui.mjs	ui	-	stays	
 src/vfx-presets.mjs	engine	styk-eval::vfx	partial	Rust: byte-verifiable 13-preset catalogue and recorded stack/group commands; existing JS UI/oracle catalogue callers remain
+src/vfx-presentation.mjs	ui	-	stays	How the VFX panel presents each effect: the values that define it, its sections, controls, scales, words, the catalogue groups
 src/vfx-preview.mjs	engine	styk-eval::vfx	removed	deleted with the JavaScript renderer: the engine stage and playback draw and prepare every frame
 src/vfx-registry.mjs	engine	styk-eval::vfx	ported	effect model, clips, sampling. Rust: vfx::registry (every type, parameters, scene and generator flags)
+src/vfx-style-picker.mjs	ui	-	stays	The VFX panel's visual picker of a look or a style: rendered stills of each option
 src/vfx-scene.mjs	engine	styk-render::vfx	removed	Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine.
 src/vfx-shaders.mjs	engine	styk-render::vfx	removed	Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine.
 src/vfx-surface.mjs	engine	styk-render::vfx	removed	Deleted: nothing in the app draws with the JavaScript painter any more; a click on artwork asks the engine (styk_export::pick), the stage and exports draw with the engine.
@@ -625,7 +638,7 @@ src/web-library.mjs	platform	-	stays	file, storage and network services
 src/web-offline.mjs	platform	-	stays	file, storage and network services
 src/web-support.js	ui	-	stays	
 src/yield-task.mjs	platform	-	stays	gives the browser its turn between slices of work (scheduler.yield, else a message)
-src/zlib-sync.mjs	engine	styk-formats::container	partial	Rust: inflate of drawing tiles (PNG decoder); deflate still JS
+src/zlib-sync.mjs	engine	styk-drawing	ported	Rust: styk_drawing::zlib deflate and inflate exported via styk-drawing-wasm and delegated automatically when loaded; pure-JS fallback kept only for pre-WASM isolated unit tests
 src/lazy-payload.mjs	ui	-	stays	the editor view's picture fields: a getter that asks the engine for the text on first read (styk_doc::payload names it), and the copies that keep it unread
 src/devtools/boundary.mjs	ui	-	stays	developer tools, developer launch only (docs/DEVTOOLS.md)
 src/devtools/capture.mjs	ui	-	stays	developer tools, developer launch only (docs/DEVTOOLS.md)
@@ -663,3 +676,8 @@ src/shell/dock-store.mjs	ui	-	stays
 src/shell/dock-workspaces.mjs	ui	-	stays	
 src/lazy-table.mjs	ui	-	stays	the read view's tables, whose records the interface fetches from the engine's session when it reads them
 src/figure-types.mjs	ui	-	stays	what the interface asks of a document's figure types, through the read view
+desktop/fs-utils.cjs	platform	-	stays	shared filesystem, binary transfer and serialization queue utilities for desktop services
+src/shell/dock-utils.mjs	ui	-	stays	shared pure layout/JSON/mode/name utilities for shell layout modules
+src/app-menus.mjs	ui	-	stays	application dialogs and menubar/context/rail/zoom/project menus wired from app.mjs
+src/app-recovery.mjs	ui	-	stays	autosave recovery scheduling and crash-recovery restore flow wired from app.mjs
+src/app-color-pickers.mjs	ui	-	stays	project palette binding and canvas/inspector color pickers wired from app.mjs

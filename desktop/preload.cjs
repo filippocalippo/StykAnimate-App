@@ -51,9 +51,14 @@ function subscribe(channel, callback) {
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
-// Sandboxed preloads cannot require('os'); total memory is a synchronous
-// main-process value. Failure degrades to the navigator.deviceMemory hint.
+// Sandboxed preloads cannot require('os'); read total memory passed via additionalArguments
+// (zero IPC round-trip on launch), falling back to the sync IPC only if absent.
 function systemMemoryBytes() {
+  const arg = (process.argv ?? []).find(a => a.startsWith('--styk-memory-bytes='));
+  if (arg) {
+    const parsed = Number(arg.slice('--styk-memory-bytes='.length));
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
   try { return ipcRenderer.sendSync('styk:memory-bytes') || 0; } catch { return 0; }
 }
 

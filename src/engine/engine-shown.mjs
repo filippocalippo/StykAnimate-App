@@ -77,6 +77,7 @@ function spatialFrame(w, at) {
  * The groups list the joints in this order, as the editor's own geometry did, so a pick that breaks a tie between
  * coincident joints by their order picks the same one. */
 const jointOrders = new WeakMap();
+const jointIdCache = new WeakMap();
 function jointOrder(fig) {
   let order = jointOrders.get(fig.segments);
   if (order) return order;
@@ -88,9 +89,23 @@ function jointOrder(fig) {
     if (!children.has(parent)) children.set(parent, []);
     children.get(parent).push(index);
   });
-  for (let q = 0; q < order.length; q++) order.push(...children.get(Number(fig.segments[order[q]].segment_id)) ?? []);
+  const seen = new Set(order);
+  for (let q = 0; q < order.length; q++) {
+    for (const child of children.get(Number(fig.segments[order[q]].segment_id)) ?? []) {
+      if (!seen.has(child)) { seen.add(child); order.push(child); }
+    }
+  }
   jointOrders.set(fig.segments, order);
   return order;
+}
+function jointIdsFor(fig) {
+  let ids = jointIdCache.get(fig.segments);
+  if (ids) return ids;
+  const order = jointOrder(fig);
+  ids = new Array(order.length);
+  for (let k = 0; k < order.length; k++) ids[k] = Number(fig.segments[order[k]].segment_id);
+  jointIdCache.set(fig.segments, ids);
+  return ids;
 }
 
 /** The `flags` of a group, of a segment row and of a polygon (styk_eval::geometry::interface). */
@@ -103,7 +118,7 @@ const CULLED_POLY = 1, DEPTH_POLY = 2;
  * context holding every variable any of them captures, so a getter made inside `geometry()` kept `previous` alive, and with it
  * the geometry before that, and so on: every geometry the interface had read stayed in memory (about 1.5 MiB a tick on a dense scene).
  */
-function geometryRecord({objects, orderedObjects, token, previousToken, changedSlots, warnings}) {
+function geometryRecord({objects, orderedObjects, token, previousToken, changedSlots, warnings, source = null}) {
   let flat;
   return {objects, orderedObjects, token, previousToken, changedSlots,
     get drawables() { if (!flat) { EngineGroup.wholeAll(orderedObjects); flat = orderedObjects.flatMap(group => group.drawables); } return flat; }, warnings,
@@ -119,9 +134,14 @@ function geometryRecord({objects, orderedObjects, token, previousToken, changedS
       }
       return undefined;
     },
-    /** Builds the groups of `groups` that are not built yet with one request of the session for all of them, as a reader that is about to
-     * read them all would otherwise make one for each (the joints of thousands of selected figures). */
-    build(groups) { EngineGroup.wholeAll(groups); }};
+    /** Batch the coordinates that handles read. Sliders and rotating 3D joints need the full shape. */
+    build(groups, needsShapes) { EngineGroup.prepare(groups, needsShapes); },
+    /** Handle hit test in Rust (`styk_eval::picking::pick_handle`) against `shown_scene` without hydrating JS geometry. */
+    pickHandle: source ? (point, opts) => source.pickHandle(point, opts, objects) : null,
+    /** Segment-body hit test in Rust against the session's `raw_segments` without hydrating JS `EngineGroup.segments`. */
+    pickSegment: source ? (point, opts) => source.pickSegment(point, opts) : null,
+    /** Marquee intersection in Rust (`origin_intersects_marquee` / `bounds_intersects_marquee`) returning matching UIDs. */
+    pickMarquee: source ? (rect, opts) => source.pickMarquee(rect, opts) : null};
 }
 
 /** Gives `group` its `drawables` (what paints, in painter order: the faces, then the visible segments, Stick Nodes shapes expanded). Outside
@@ -234,13 +254,18 @@ function boundPackets(groups, current) {
 /** A group's joints by id: the root, then each segment's end, in the order they are worked out. */
 function jointsOf(w, {endsAt, endsLength, rawsAt, rawsLength}, fig, root) {
   const joints = new Map([[0, root]]);
-  for (const i of jointOrder(fig)) {
+  const order = jointOrder(fig), ids = jointIdsFor(fig), hasRaws = rawsLength > 0;
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k];
     if (2 * i >= endsLength) continue;
     const x = fin(w[endsAt + 2 * i]);
     if (x === null) continue;
-    const joint = {x, y: fin(w[endsAt + 2 * i + 1])}, rawPoint = rawAt(w, rawsAt, rawsLength, i);
-    if (rawPoint) joint.rawPoint = rawPoint;
-    joints.set(Number(fig.segments[i].segment_id), joint);
+    const joint = {x, y: fin(w[endsAt + 2 * i + 1])};
+    if (hasRaws) {
+      const rawPoint = rawAt(w, rawsAt, rawsLength, i);
+      if (rawPoint) joint.rawPoint = rawPoint;
+    }
+    joints.set(ids[k], joint);
   }
   return joints;
 }
@@ -255,49 +280,113 @@ function jointsOf(w, {endsAt, endsLength, rawsAt, rawsLength}, fig, root) {
 class EngineGroup {
   #words; #flags; #layout; #version; #rows; #source;
   // Where each row starts, found as far as a read needed: rows have no fixed length (a light group's are three words each).
-  #rowStarts = null; #scanned = 0; #next; #lengths = null;
+  #rowStarts = null; #scanned = 0; #next; #lengths = null; #jointsSlice = null;
   constructor(slot, obj, fig, root, words, flags, layout, version, source = null) {
     this.slot = slot; this.obj = obj; this.fig = fig; this.root = root;
     this.#words = words; this.#flags = flags; this.#layout = layout; this.#version = version; this.#source = source;
     this.#rows = words[layout.rowsAt]; this.#next = layout.rowsAt + 1;
     unbuilt.set(this, words);
   }
-  /** Builds the light groups of `groups` not built yet with one request of the session for each read they came from, as a read of all
-   * of them (`drawables` of the geometry) would ask for each. */
-  static wholeAll(groups) {
+  /** Group by source and by the smallest packet the reader needs. A full packet already has the joints. */
+  static prepare(groups, needsShapes = () => false) {
     const bySource = new Map();
     for (const group of groups) {
       if (!(group instanceof EngineGroup) || !group.#words || !group.#layout.light) continue;
-      let list = bySource.get(group.#source);
-      if (!list) bySource.set(group.#source, list = []);
-      list.push(group);
+      const whole = needsShapes(group);
+      if (!whole && (group.#jointsSlice || Object.hasOwn(group, 'joints'))) continue;
+      let batch = bySource.get(group.#source);
+      if (!batch) bySource.set(group.#source, batch = {whole: [], joints: []});
+      (whole ? batch.whole : batch.joints).push(group);
     }
-    for (const [source, list] of bySource) {
-      const wholes = source?.whole(list.map(group => group.slot)) ?? new Map();
-      for (const group of list) group.#build(wholes.get(group.slot) ?? null);
+    for (const [source, {joints, whole}] of bySource) {
+      if (joints.length) {
+        const slices = source?.joints(joints.map(group => group.slot));
+        if (slices) {
+          for (const group of joints) group.#adoptJoints(slices.get(group.slot) ?? null);
+        } else {
+          for (const group of joints) whole.push(group);
+        }
+      }
+      if (whole.length) {
+        const slices = source?.whole(whole.map(group => group.slot));
+        for (const group of whole) group.#adoptWhole(slices?.get(group.slot) ?? null);
+      }
     }
+  }
+  static wholeAll(groups) { EngineGroup.prepare(groups, () => true); }
+  /** Attaches a compact `geometryJoints` slice to a light group without replacing its light segment-length rows. */
+  #adoptJoints(found) {
+    if (!this.#words || !this.#layout.light || Object.hasOwn(this, 'joints')) return;
+    if (!found) {
+      Object.defineProperty(this, 'joints', {value: new Map([[0, this.root]]), writable: true, enumerable: true, configurable: true});
+      return;
+    }
+    this.#jointsSlice = found;
+  }
+  /** Replaces a light group's words with its full packet slice so subsequent reads (`joints`, `segments`, …) need no session call. */
+  #adoptWhole(found) {
+    if (!this.#words || !this.#layout.light) return;
+    this.#jointsSlice = null;
+    if (!found) {
+      this.#build(null);
+      return;
+    }
+    const {flags, layout} = layoutOf(found.words, found.start, found.length);
+    this.#words = found.words;
+    this.#flags = flags;
+    this.#layout = layout;
+    this.#rows = found.words[layout.rowsAt];
+    this.#rowStarts = null;
+    this.#scanned = 0;
+    this.#next = layout.rowsAt + 1;
+    unbuilt.set(this, found.words);
+  }
+  /** Builds `joints` alone when a caller reads `group.joints` before `segments`/`polys`/`drawables`. */
+  #ensureJoints() {
+    if (Object.hasOwn(this, 'joints')) return this.joints;
+    let joints;
+    if (this.#jointsSlice) {
+      const slice = this.#jointsSlice;
+      this.#jointsSlice = null;
+      joints = jointsOf(slice.words, slice, this.fig, this.root);
+    } else if (this.#layout.light) {
+      const found = this.#source?.joints([this.slot]);
+      if (found) {
+        const slice = found.get(this.slot);
+        joints = slice ? jointsOf(slice.words, slice, this.fig, this.root) : new Map([[0, this.root]]);
+      } else {
+        this.#adoptWhole(this.#source?.whole([this.slot]).get(this.slot) ?? null);
+        if (Object.hasOwn(this, 'joints')) return this.joints;
+        joints = jointsOf(this.#words, this.#layout, this.fig, this.root);
+      }
+    } else {
+      joints = jointsOf(this.#words, this.#layout, this.fig, this.root);
+    }
+    Object.defineProperty(this, 'joints', {value: joints, writable: true, enumerable: true, configurable: true});
+    return joints;
   }
   /** Builds the group: from its words, or for a light one from its whole group (`whole`, else asked for now: `GroupSource`). */
   #build(whole) {
     const words = this.#words;
     if (!words) return;
+    const existingJoints = Object.hasOwn(this, 'joints') ? this.joints : null;
     let built;
     if (this.#layout.light) {
       const found = whole !== undefined ? whole : this.#source?.whole([this.slot]).get(this.slot) ?? null;
       if (found) {
         const {flags, layout} = layoutOf(found.words, found.start, found.length);
-        built = buildGroup(this, found.words, flags, layout, this.#version);
-      } else built = {joints: new Map([[0, this.root]]), segments: [], polys: []};
-    } else built = buildGroup(this, words, this.#flags, this.#layout, this.#version);
+        built = buildGroup(this, found.words, flags, layout, this.#version, existingJoints);
+      } else built = {joints: existingJoints ?? new Map([[0, this.root]]), segments: [], polys: []};
+    } else built = buildGroup(this, words, this.#flags, this.#layout, this.#version, existingJoints);
     unbuilt.delete(this);
-    this.#words = null; this.#rowStarts = null;
+    this.#words = null; this.#rowStarts = null; this.#jointsSlice = null;
     for (const name of BUILT) if (name in built) Object.defineProperty(this, name, {value: built[name], writable: true, enumerable: true, configurable: true});
     defineDrawables(this, this.polys, this.segments);
   }
   /** What a read of `name` answers: the group built, its own value (none for solved values it does not have). */
   #read(name) { this.#build(); return Object.hasOwn(this, name) ? this[name] : undefined; }
   #write(name, value) { this.#build(); Object.defineProperty(this, name, {value, writable: true, enumerable: true, configurable: true}); }
-  get joints() { return this.#read('joints'); }
+  get joints() { return this.#ensureJoints(); }
   set joints(value) { this.#write('joints', value); }
   get segments() { return this.#read('segments'); }
   set segments(value) { this.#write('segments', value); }
@@ -388,27 +477,133 @@ class EngineGroup {
 class GroupSource {
   #owner; #motion;
   constructor(owner, motion) { this.#owner = owner; this.#motion = motion; }
+  /** Compact joint-only slices for `slots` (`geometryJoints` packet): `{words, endsAt, endsLength, rawsAt, rawsLength}`. */
+  joints(slots) {
+    const words = this.#owner.packet('geometryJoints', {slots, motion: this.#motion});
+    if (!words) return null;
+    const found = new Map();
+    for (let at = 0; at + 1 < words.length; at += 2 + words[at + 1]) {
+      const length = words[at + 1];
+      if (length <= 0) continue;
+      const start = at + 2, endsLength = words[start], endsAt = start + 1;
+      const rawsLenAt = endsAt + endsLength, rawsLength = words[rawsLenAt], rawsAt = rawsLenAt + 1;
+      found.set(words[at], {words, endsAt, endsLength, rawsAt, rawsLength});
+    }
+    return found;
+  }
   /** The whole groups of `slots` by slot, `{words, start, length}` each (none for a slot the session does not answer). */
   whole(slots) {
     const found = new Map(), words = this.#owner.packet('geometryGroups', {slots, motion: this.#motion});
     for (let at = 0; words && at + 1 < words.length; at += 2 + words[at + 1]) if (words[at + 1] > 0) found.set(words[at], {words, start: at + 2, length: words[at + 1]});
     return found;
   }
+  /** Handle hit test in Rust (`styk_eval::picking::pick_handle`); returns a handle hit descriptor, `null` on miss, or `undefined` if unavailable. */
+  pickHandle(point, opts = {}, objects = null) {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+    const words = this.#owner.packet('pickHandle', {
+      point: [point.x, point.y],
+      motion: this.#motion,
+      selectedUid: opts.selectedUid ?? undefined,
+      selectedUids: opts.selectedUids ? [...opts.selectedUids] : undefined,
+      selectedJoint: opts.selectedJoint ?? -1,
+      selectedHandleIds: opts.selectedHandleIds ? [...opts.selectedHandleIds] : undefined,
+      selectedBranch: Boolean(opts.selectedBranch),
+      builder: Boolean(opts.builder),
+      hiddenUids: opts.hiddenUids ? [...opts.hiddenUids] : undefined,
+      lockedUids: opts.lockedUids ? [...opts.lockedUids] : undefined,
+      showUnselected: opts.showUnselected ?? true,
+      showStatic: Boolean(opts.showStatic),
+      attaching: Boolean(opts.attaching),
+      allowStaticManipulation: Boolean(opts.allowStaticManipulation),
+      selectStatic: Boolean(opts.selectStatic),
+      joinTargetUids: opts.joinTargetUids ? [...opts.joinTargetUids] : undefined,
+      spatialMode: opts.spatialMode ?? 'pose',
+      showDetailed: Boolean(opts.showDetailed),
+      viewScale: opts.viewScale ?? 1,
+      autoSize: opts.autoSize ?? true,
+      minDiameter: opts.minDiameter ?? 4,
+      maxDiameter: opts.maxDiameter ?? 10,
+      nearest: Boolean(opts.nearest),
+      preferredUid: opts.preferredUid ?? undefined,
+      minRadius: opts.minRadius ?? 0,
+      radius: opts.radius ?? undefined,
+      projection: Array.isArray(opts.projection) && opts.projection.length === 6 ? opts.projection : undefined,
+    });
+    if (!words) return undefined;
+    if (words.length < 11) return null;
+    const slot = words[0], flags = words[6] | 0, rgb = words[7] | 0, actionBits = (flags >>> 6) & 3;
+    const hex = '#' + ((rgb >>> 0) & 0xffffff).toString(16).padStart(6, '0');
+    return {
+      g: objects?.get(slot) ?? null,
+      uid: words[1],
+      joint: words[2],
+      id: words[3],
+      kind: (flags & 1) ? 'segment' : 'origin',
+      point: {x: words[4], y: words[5]},
+      selected: Boolean(flags & 2),
+      joined: Boolean(flags & 4),
+      static: Boolean(flags & 8),
+      ik: Boolean(flags & 16),
+      connector: Boolean(flags & 32),
+      action: actionBits === 0 ? 'move' : actionBits === 1 ? 'pose' : 'select',
+      color: hex,
+      radius: words[8],
+      screenRadius: words[9],
+      distanceSquared: words[10],
+    };
+  }
+  /** Segment-body hit test in Rust against `shown_scene` `raw_segments`; returns `{handleIndex, distanceSquared}` or `null`, or `undefined` if unavailable. */
+  pickSegment(point, {handles, uid, scale = 1, padding = 8} = {}) {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+    const candidates = [];
+    for (let i = 0; i < handles.length; i++) {
+      const h = handles[i];
+      if (!h || (uid !== undefined && h.uid !== uid) || h.action !== 'pose' || h.joint < 0) continue;
+      const slot = h.g?.slot ?? h.g?.obj?.object_slot;
+      if (slot === undefined) return undefined;
+      candidates.push(i, slot, h.uid, h.joint, h.id);
+    }
+    if (!candidates.length) return null;
+    const words = this.#owner.packet('pickSegment', {point: [point.x, point.y], uid, scale, padding, motion: this.#motion, candidates});
+    if (!words) return undefined;
+    if (words.length < 6) return null;
+    return {handleIndex: words[0], distanceSquared: words[5]};
+  }
+  /** Marquee selection in Rust (`origins` or `bounds` mode); returns an array of matching UIDs, or `undefined` if unavailable. */
+  pickMarquee(rect, {mode = 'bounds', projection, hiddenUids, lockedUids} = {}) {
+    if (!rect || !Array.isArray(projection) || projection.length !== 6) return undefined;
+    const words = this.#owner.packet('pickMarquee', {
+      mode, rect: [rect.left, rect.top, rect.right, rect.bottom], projection, motion: this.#motion,
+      hiddenUids: hiddenUids ? [...hiddenUids] : undefined,
+      lockedUids: lockedUids ? [...lockedUids] : undefined,
+    });
+    if (!words) return undefined;
+    const out = new Array(words.length);
+    for (let i = 0; i < words.length; i++) out[i] = words[i];
+    return out;
+  }
 }
 
 /** What `EngineGroup` builds of a group on first read, and what a small packet builds at once: `{slot, obj, fig, root}` with its
  * joints, segments, faces and solved values, as one object (the group built at once is it). */
-function buildGroup({slot, obj, fig, root}, w, flags, layout, version) {
+function buildGroup({slot, obj, fig, root}, w, flags, layout, version, existingJoints = null) {
   const {startRawsAt, startRawsLength} = layout;
-  const joints = jointsOf(w, layout, fig, root);
+  const joints = existingJoints ?? jointsOf(w, layout, fig, root);
   let at = layout.rowsAt;
   const rows = w[at++];
-  const segments = new Array(rows);
+  const segments = [];
   for (let n = 0; n < rows; n++) {
     const index = w[at], rowFlags = w[at + 11], seg = fig.segments[index];
     const angle = real(w[at + 1]), bend = fin(w[at + 2]), rowLength = real(w[at + 3]), thickness = fin(w[at + 4]), z = fin(w[at + 5]);
     const rgb = [w[at + 6], w[at + 7], w[at + 8]], alpha = fin(w[at + 9]), opacity = fin(w[at + 10]);
     at += 12;
+    if (!seg) {
+      if (rowFlags & START) at += 2;
+      if (rowFlags & END) at += 2;
+      if (rowFlags & POINTS) at += 1 + w[at];
+      if (rowFlags & SPATIAL) at += SPATIAL_WORDS;
+      continue;
+    }
     // A segment starts where its parent ends, unless it says otherwise.
     let segStart;
     if (rowFlags & START) { segStart = {x: fin(w[at]), y: fin(w[at + 1])}; at += 2; } else segStart = joints.get(Number(seg.parent_id)) ?? root;
@@ -436,7 +631,7 @@ function buildGroup({slot, obj, fig, root}, w, flags, layout, version) {
     };
     if (rowFlags & CONNECTOR) { result.handle = joint; result.connector = true; }
     if (rowFlags & SPATIAL) { result.spatialFrame = spatialFrame(w, at); at += SPATIAL_WORDS; }
-    segments[n] = result;
+    segments.push(result);
   }
   const count = w[at++];
   const polys = new Array(count);
@@ -500,9 +695,12 @@ export function createShown(owner) {
       if (!object || typeof object !== 'object') continue;
       for (const key in object) {
         if (object[key] !== PACKED) continue;
-        // Copied number by number: `Array.from` of a view of the words took ten times as long (a dense frame has thousands of these).
-        const length = words[at++], numbers = [];
-        for (let end = at + length; at < end; at++) numbers.push(words[at]);
+        // An unknown field can itself contain a literal NUL. More markers than arrays
+        // makes their positions ambiguous. Discard this partial read and ask for plain JSON.
+        if (at >= words.length) return required(kind);
+        // Copied number by number into a pre-sized array: `Array.from` of a view took ten times as long.
+        const length = words[at++], numbers = new Array(length);
+        for (let k = 0; k < length; k++) numbers[k] = words[at++];
         object[key] = numbers;
       }
     }
@@ -557,8 +755,9 @@ export function createShown(owner) {
       const previous = held[+motion];
       const report = owner.report(), defs = definitions(report);
       // A dense frame's figures that show their origin alone come light: their root, bounds and rows' lengths and depths.
+      const source = new GroupSource(owner, motion);
       const words = packet('geometry', {since: previous?.read ?? null, motion, lightAbove: shownLimits.eagerSegments}, motion);
-      const answer = groupsOf(words, frame, report, defs, new GroupSource(owner, motion));
+      const answer = groupsOf(words, frame, report, defs, source);
       if (!answer) return null;
       const groups = answer.full || !previous ? new Map() : new Map(previous.geometry.objects);
       const changed = new Set();
@@ -574,7 +773,7 @@ export function createShown(owner) {
         return previous.geometry;
       }
       const geometry = geometryRecord({objects: groups, orderedObjects, token: {}, previousToken: previous?.geometry.token,
-        changedSlots: answer.full || !previous ? null : changed, warnings: answer.warnings});
+        changedSlots: answer.full || !previous ? null : changed, warnings: answer.warnings, source});
       held[+motion] = {read: answer.token, geometry};
       return geometry;
     },

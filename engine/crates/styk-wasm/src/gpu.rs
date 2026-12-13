@@ -30,6 +30,14 @@ pub(crate) fn webgl_instance() -> wgpu::Instance {
     wgpu::Instance::new(descriptor)
 }
 
+/// A WebGL2 surface and adapter over `target` (skips WebGPU, used when WebGPU fails to start a device).
+pub(crate) async fn webgl_surface_and_adapter(target: wgpu::SurfaceTarget<'static>) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter), String> {
+    let instance = webgl_instance();
+    let surface = instance.create_surface(target).map_err(|e| e.to_string())?;
+    let adapter = instance.request_adapter(&adapter_options(Some(&surface))).await.map_err(|e| e.to_string())?;
+    Ok((instance, surface, adapter))
+}
+
 /// A surface over `target` (a page's or a worker's canvas) and the adapter that draws it: WebGPU where the browser
 /// gives an adapter, else WebGL2. A canvas keeps the first kind of context it gives, so the surface is made once the
 /// backend is known. The instance is returned for the caller to hold as long as it held it before.
@@ -38,8 +46,5 @@ pub(crate) async fn surface_and_adapter(target: wgpu::SurfaceTarget<'static>) ->
         let surface = instance.create_surface(target).map_err(|e| e.to_string())?;
         return Ok((instance, surface, adapter));
     }
-    let instance = webgl_instance();
-    let surface = instance.create_surface(target).map_err(|e| e.to_string())?;
-    let adapter = instance.request_adapter(&adapter_options(Some(&surface))).await.map_err(|e| e.to_string())?;
-    Ok((instance, surface, adapter))
+    webgl_surface_and_adapter(target).await
 }

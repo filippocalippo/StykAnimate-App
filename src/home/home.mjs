@@ -74,6 +74,7 @@ export function createHome(ctx) {
     if (!view || !shown) return;
     read();
     view.render(model, what);
+    if (!what || what.includes('head') || what.includes('projects')) ctx.mountCourse?.(root);
     noteShown();
   }
   /**
@@ -309,6 +310,7 @@ export function createHome(ctx) {
       mark();
       view.page.scrollTop = 0;
       draw();
+      ctx.onCourseHome?.();
       void load().catch(ctx.fail);
       void privacy?.refresh().catch(() => {});
     }
@@ -320,6 +322,7 @@ export function createHome(ctx) {
   function hide({focus = true} = {}) {
     if (!shown) return false;
     shown = state.home = false;
+    ctx.onCourseLeave?.();
     mark();
     if (focus) ctx.focusStage?.();
     return true;
@@ -345,7 +348,7 @@ export function createHome(ctx) {
 
   return {
     get shown() { return shown; },
-    show, hide,
+    show, hide, newAnimation,
     /** The app's command wrapper tells Home which command is about to run: one that works on the animation sends Home away. */
     before(command) { if (shown && !HOME_COMMANDS.has(command)) hide({focus: false}); },
     /** True when a key press is not for the editor: Home shows and the key is not one of its shortcuts. */

@@ -11,8 +11,8 @@ export function sheetKeyAt(track,tick){
   return {key:keys[low-1],next:keys[low],index:low-1};
 }
 export function sheetKeyTimes(report){
-  const state=report._styk?.layerSheet;if(!state)return [];
-  return [...new Set([0,...Object.values(state.tracks).flatMap(track=>track.keys.map(key=>key.tick))])].filter(t=>t<state.duration).sort((a,b)=>a-b);
+  const state=report?._styk?.layerSheet;if(!state?.tracks)return [];
+  return [...new Set([0,...Object.values(state.tracks).flatMap(track=>(track?.keys??[]).map(key=>key.tick))])].filter(t=>t<state.duration).sort((a,b)=>a-b);
 }
 function sheetValidationState(report){
   const state=report._styk?.layerSheet;if(state===undefined)return report;

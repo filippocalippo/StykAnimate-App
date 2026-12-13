@@ -12,7 +12,7 @@ export const meshPaletteColor = (figure, object, index) => {
   const value = object?._stykStyle?.meshColors?.[index];
   return value === undefined ? figure?._styk?.spatialMesh?.colors[index] : rgbOf(value);
 };
-export const polygonIdentity = (polygon,index) => polygon.polyfill_id ?? index + 1;
+export const polygonIdentity = (polygon,index) => polygon?.polyfill_id ?? index + 1;
 const nativeSegmentOpacity = segment => segment.transparency === undefined ? Number(segment.color_alpha ?? 1) : opacityOf(segment.transparency);
 
 /** Validate the small persisted overlay without inspecting shared assets. */

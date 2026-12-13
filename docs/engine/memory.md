@@ -43,11 +43,17 @@ in paired measurements; the tiles remain pipelined. Browser hosts still pipeline
 tiles and frames to hide mapping latency across processes.
 
 Isolation page counts and power-of-two primitive capacities retain their high-water
-marks while the renderer is alive. Unused isolation, MSAA and effect slots remain
+marks while the renderer is alive. Unused isolation and MSAA targets remain
 available to the next frame. Readbacks retain one frame's tile capacity for the
 export. The existing disposal path releases these owners at export end or document
 close; no frame-count timer stands in for stage idle time.
-Exact page/effect dimensions still follow the frame because normalized sampling
+Effect textures are not kept that way: each frame keeps the textures its effect images
+are placed in, sized for what each pass needs (a downsampled pass takes a small one),
+and releases the rest, which are destroyed when the next frame is prepared; a frame
+without effects releases all of them ([vfx.md](vfx.md#memory)). A zoom level or a moment
+with heavy effects does not leave its textures allocated for the session
+(`tests/memory_lifetime.rs`, `effect_textures_are_reused_released_and_freed`).
+Exact page dimensions still follow the frame because normalized sampling
 depends on them; changing those dimensions still replaces the texture. Array
 textures retain D11's two-layer minimum. Stage admission includes retained capacity
 and actual replacement dimensions, including both owners during replacement, without
@@ -274,8 +280,11 @@ pictures arrive. Not done.
   1,160 × 540 device pixels, the stage of a 1,248 × 800 window at 125%), as straight RGBA; a newer request replaces the one waiting, so a gesture never piles up
   frames. The pictures its frames sample are the decoded images the stage takes from the engine (shared with the GPU
   upload, not copied) in a `styk_raster::Images` under its budget (a sixteenth of the memory), the least recently used
-  dropped and decoded again from the document on a worker when a frame needs them; the live cels' slots are tiles in the
-  same set. All of it goes with the stage or when the processor is switched off, on a worker. The page holds one
+  dropped and decoded again from the document on a worker when a frame needs them. The live cels' slots are tiles in the
+  same set, but the document cannot give them again, so they are never dropped for the budget: they count against it (the
+  other pictures give way to them, and are held to the budget less what the slots take) and are let go of only when the live
+  pages move (`Images::drop_tiles_from`; the stage writes them again) or with the processor. They are bounded by the live
+  cels the editor keeps, a few cels' tiles. All of it goes with the stage or when the processor is switched off, on a worker. The page holds one
   `ImageData` of the canvas's size besides the canvas's own backing.
 - **The frame cache** stays under a sixteenth of the memory (120 MiB of 2 GiB), whatever
   `navigator.deviceMemory` says. It keeps the frames just ahead of the playhead, so a cap only changes how far ahead
@@ -286,10 +295,10 @@ pictures arrive. Not done.
 - **Typed views** (`styk_eval::load::Loader`) are held by a weak reference to the record they were made from
   (`Source`), so they live exactly as long as something holds the record (the document, its history), whoever
   else caches views of it; `release_unused` runs after every conversion, the session's included.
-- **Images** are in the loader's table once, however many copies of their payload a record has: a payload
+- **Images and drawing cels** are in the loader's tables once, however many copies of their payload a record has: a payload
   whose address is unknown is hashed (length and a 64-bit hash, then compared byte for byte) and found
-  among the images before it is added. Three undo and redo cycles of tdd2 now stay at 330 and 427 MiB
-  live (before: +100 MiB each cycle, 1,136 MiB after three).
+  among the images or live drawing tile sets before it is added. Three undo and redo cycles of tdd2 now stay at 330 and 427 MiB
+  live (before: +100 MiB each cycle, 1,136 MiB after three), and repeated inline or copied drawing cels share one atlas placement.
 - **The frame before the last** (`BuildMemory::rest`, `EncodeMemory::rest`): while frames follow each other (a drag, a run of seeks) the
   session keeps the scene before the one on show and the stage keeps the draw list before the one drawn, to write the next frame over them
   in place; both are let go of once the frame stays on show for 60 ms (when the stage prepares a pick), so a frame at rest holds one scene
@@ -419,7 +428,11 @@ document opens), and:
   has it soft until its pixels are in.
 - **A layout of more than 1,024 pages** (`MAX_PAGES`, 64 GiB of pictures) has no row for the pages beyond: their pictures are not
   loaded (counted as lost), the table has no entry for them and the shader draws nothing for them (never another page's picture).
-- Drawing cels' pages (decoded with the document) and the live drawing slots keep their layers for good.
+- Live drawing slots keep their layers for good; published drawing cels share the stage's bounded working set with ordinary
+  pictures and are paged in and out on demand (`CelIndex`, `Engine::decode_cels`, `PictureTable::tick_assets`), as resident
+  GPU exports already do. A document with many drawing cels never pins every drawing page into one sprite texture array
+  (which would otherwise exceed D3D12's 2 GiB single-resource limit and lose the graphics device on open or tab switch), and
+  working-set growth stays within `MAX_STAGE_LAYERS` (24 layers, 1.5 GiB) and the device's `max_texture_array_layers`.
 
 Measured on 2026-10-31 on tdd2 with release builds (one run each, an off-screen app run beside other agents' builds: directional;
 a jump is a seek to a far tick until the app paints it, a drag ends at the last tick, `soft` is the number of frames drawn with

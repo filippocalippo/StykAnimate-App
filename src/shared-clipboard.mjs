@@ -47,7 +47,15 @@ export async function restoreClipboard(editor, packet, checkCurrent = () => {}) 
 }
 
 export class SharedClipboard {
-  constructor(editor, desktop) { this.editor = editor; this.desktop = desktop; this.pending = Promise.resolve(); this.id = null; this.kind = null; }
+  constructor(editor, desktop, isPrivate = () => false) {
+    this.editor = editor; this.desktop = desktop; this.pending = Promise.resolve(); this.id = null; this.kind = null;
+    this.isPrivate = isPrivate; this.privateCopy = false;
+  }
+  clearPrivate() {
+    if (!this.privateCopy) return;
+    this.privateCopy = false; this.kind = null; this.id = null;
+    for (const key of ['_selectionClipboard','_figureClipboard','_sheetClipboard','_drawingPixelClipboard','_cameraMotionClipboard']) this.editor[key] = null;
+  }
   run(operation) {
     const document = this.editor._documentToken;
     const result = this.pending.catch(() => {}).then(() => {
@@ -65,8 +73,8 @@ export class SharedClipboard {
       if (!result) return result;
       const packet = clipboardSnapshot(this.editor, kind);
       if (!packet) return result;
-      this.kind = kind;
-      if (!this.desktop?.beginSharedClipboardWrite) return result;
+      this.kind = kind; this.privateCopy = this.isPrivate();
+      if (this.privateCopy || !this.desktop?.beginSharedClipboardWrite) return result;
       // If publication fails, the next Paste must re-read the last complete OS
       // copy instead of treating this new local selection as that old snapshot.
       this.id = null;
@@ -83,7 +91,7 @@ export class SharedClipboard {
     });
   }
   async read(checkCurrent) {
-    if (!this.desktop?.beginSharedClipboardRead) return this.kind;
+    if (this.privateCopy || !this.desktop?.beginSharedClipboardRead) return this.kind;
     const transfer = await this.desktop.beginSharedClipboardRead(this.id);
     if (!transfer) { checkCurrent(); return null; }
     if (transfer.unchanged) { checkCurrent(); return this.kind; }

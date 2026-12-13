@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { renameWithRetry } = require('./rename-retry.cjs');
+const { fromBinary, toArrayBuffer } = require('./fs-utils.cjs');
 
 class FileStreams {
   constructor({ maxBytes = 256 * 1024 * 1024, maxStreamBytes = 16 * 1024 * 1024 * 1024, maxChunkBytes = 4 * 1024 * 1024, maxSessions = 8, ttlMs = 120000, onCommitError = () => {} } = {}) {
@@ -60,15 +61,13 @@ class FileStreams {
     const handle = await fs.open(temporary, 'wx');
     // Streamed writes declare their final size at finish time, not up front.
     try { return this.register({ mode: 'write', destination, temporary, handle, size: stream ? (size ?? null) : size, stream, position: 0, onCommit, exclusive }); }
-    catch (error) { await handle.close(); await fs.unlink(temporary); throw error; }
+    catch (error) { await handle.close().catch(() => {}); await fs.unlink(temporary).catch(() => {}); throw error; }
   }
 
   write(token, chunk) {
     return this.use(token, 'write', async (job) => {
-      let bytes;
-      if (chunk instanceof ArrayBuffer) bytes = Buffer.from(chunk);
-      else if (ArrayBuffer.isView(chunk) && !(chunk instanceof DataView)) bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      else throw messageError(new Error(''), 'desktop.fileStreams.errors.eachFileChunkMustContainBinaryBytes', {});
+      const bytes = chunk instanceof DataView ? null : fromBinary(chunk);
+      if (!bytes) throw messageError(new Error(''), 'desktop.fileStreams.errors.eachFileChunkMustContainBinaryBytes', {});
       if (!bytes.byteLength || bytes.byteLength > this.maxChunkBytes) throw messageError(new Error(''), 'desktop.fileStreams.errors.aFileChunkMustContainBetween1ByteAnd256KB', {});
       if (job.size !== null && job.position + bytes.byteLength > job.size) throw messageError(new Error(''), 'desktop.fileStreams.errors.theFileTransferExceedsItsDeclaredSize', {});
       if (job.size === null && job.position + bytes.byteLength > this.maxStreamBytes) throw messageError(new Error(''), 'desktop.fileStreams.errors.theStreamedFileExceedsThe16GBLimit', {});
@@ -86,10 +85,8 @@ class FileStreams {
   /** Overwrite already-written bytes without moving the append position. */
   patch(token, offset, chunk) {
     return this.use(token, 'write', async (job) => {
-      let bytes;
-      if (chunk instanceof ArrayBuffer) bytes = Buffer.from(chunk);
-      else if (ArrayBuffer.isView(chunk) && !(chunk instanceof DataView)) bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      else throw messageError(new Error(''), 'desktop.fileStreams.errors.eachFilePatchMustContainBinaryBytes', {});
+      const bytes = chunk instanceof DataView ? null : fromBinary(chunk);
+      if (!bytes) throw messageError(new Error(''), 'desktop.fileStreams.errors.eachFilePatchMustContainBinaryBytes', {});
       if (!bytes.byteLength || bytes.byteLength > this.maxChunkBytes) throw messageError(new Error(''), 'desktop.fileStreams.errors.aFilePatchMustContainBetween1ByteAnd256KB', {});
       if (!Number.isSafeInteger(offset) || offset < 0 || offset + bytes.byteLength > job.position) throw messageError(new Error(''), 'desktop.fileStreams.errors.aFilePatchMustStayInsideTheWrittenRange', {});
       let written = 0;
@@ -144,7 +141,7 @@ class FileStreams {
       if (!stat.isFile()) throw messageError(new Error(''), 'desktop.fileStreams.errors.theRecoverySourceIsNotAFile', {});
       this.validateSize(stat.size);
       return this.register({ mode: 'read', handle, size: stat.size, position: 0, modifiedAt: stat.mtime.toISOString() });
-    } catch (error) { await handle.close(); throw error; }
+    } catch (error) { await handle.close().catch(() => {}); throw error; }
   }
 
   read(token) {
@@ -165,7 +162,7 @@ class FileStreams {
         this.jobs.delete(token);
         clearTimeout(job.timer);
       }
-      return { bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), done, read: job.position, total: job.size };
+      return { bytes: toArrayBuffer(bytes), done, read: job.position, total: job.size };
     });
   }
 
@@ -179,7 +176,7 @@ class FileStreams {
       if (job.busy) await job.idle;
       if (!this.jobs.has(token)) return { cancelled: job.abandoned === true };
       this.jobs.delete(token);
-      if (job.handle) await job.handle.close();
+      if (job.handle) await job.handle.close().catch(() => {});
       if (job.temporary) await fs.unlink(job.temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; });
       return { cancelled: true };
     })();

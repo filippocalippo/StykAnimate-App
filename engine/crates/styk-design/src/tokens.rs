@@ -26,6 +26,8 @@ pub mod primitives {
     pub const MIST_200: Rgba = Rgba::new(236, 238, 243, 1.0);
     /// `--mist-250`
     pub const MIST_250: Rgba = Rgba::new(231, 233, 239, 1.0);
+    /// `--mist-275`
+    pub const MIST_275: Rgba = Rgba::new(223, 226, 234, 1.0);
     /// `--mist-300`
     pub const MIST_300: Rgba = Rgba::new(226, 229, 236, 1.0);
     /// `--mist-400`
@@ -740,6 +742,14 @@ pub struct Palette {
     pub slider_fill: Rgba,
     /// `--slider-thumb`
     pub slider_thumb: Rgba,
+    /// `--value-fill`
+    pub value_fill: Rgba,
+    /// `--value-fill-hover`
+    pub value_fill_hover: Rgba,
+    /// `--value-edge`
+    pub value_edge: Rgba,
+    /// `--value-fill-active`
+    pub value_fill_active: Rgba,
     /// `--kbd-bg`
     pub kbd_bg: Rgba,
     /// `--kbd-line`
@@ -1076,6 +1086,10 @@ pub const LIGHT: Palette = Palette {
     slider_track: Rgba::new(226, 229, 236, 1.0),
     slider_fill: Rgba::new(13, 153, 255, 1.0),
     slider_thumb: Rgba::new(255, 255, 255, 1.0),
+    value_fill: Rgba::new(223, 226, 234, 1.0),
+    value_fill_hover: Rgba::new(217, 220, 229, 1.0),
+    value_edge: Rgba::new(200, 204, 214, 1.0),
+    value_fill_active: Rgba::new(220, 239, 255, 1.0),
     kbd_bg: Rgba::new(255, 255, 255, 1.0),
     kbd_line: Rgba::new(217, 220, 229, 1.0),
     inverse_hover: Rgba::new(255, 255, 255, 0.12),
@@ -1276,6 +1290,10 @@ pub const DARK: Palette = Palette {
     slider_track: Rgba::new(42, 46, 58, 1.0),
     slider_fill: Rgba::new(13, 153, 255, 1.0),
     slider_thumb: Rgba::new(236, 238, 243, 1.0),
+    value_fill: Rgba::new(38, 40, 51, 1.0),
+    value_fill_hover: Rgba::new(42, 46, 58, 1.0),
+    value_edge: Rgba::new(58, 63, 79, 1.0),
+    value_fill_active: Rgba::new(23, 52, 77, 1.0),
     kbd_bg: Rgba::new(34, 36, 46, 1.0),
     kbd_line: Rgba::new(58, 63, 79, 1.0),
     inverse_hover: Rgba::new(12, 13, 18, 0.08),

@@ -34,7 +34,7 @@ async function load() {
 /** Loads the module once per thread. Resolves to its bindings; rejects when it cannot load
  * (an unbuilt checkout: `npm run engine:build`), and every later call with it. */
 export function loadDrawingEngine() {
-  return loading ??= load().then(bindings => (glue = bindings));
+  return loading ??= load().then(bindings => (glue = bindings), error => { loading = null; throw error; });
 }
 
 /** Bytes of linear memory the module holds in this thread (it grows, it never shrinks). */
@@ -206,6 +206,13 @@ export class RustBrushStroke {
     this.path.free();
     unpackDabs(values, this.paint);
   }
+  /** Releases the Rust BrushPath without finalizing dabs (for cancelled strokes). */
+  dispose() {
+    if (this.closed) return;
+    this.closed = true;
+    this.final = {tailVersion: 0, hasTail: false};
+    try { this.path.free(); } catch { /* module reset */ }
+  }
 }
 
 /** A brush stroke on the engine, which this thread has loaded (`loadDrawingEngine`). */
@@ -225,8 +232,10 @@ export function paintStroke(store, settings, samples) {
   if (!glue) return null;
   const raw = {workingBytes: 64 << 20, ...settings}, brush = normalizeBrush(raw), dabs = [];
   const path = new RustBrushStroke(brush, shape => dabs.push(shape), {seed: brush.seed});
-  for (const sample of samples) path.sample(sample);
-  path.finish();
+  try {
+    for (const sample of samples) path.sample(sample);
+    path.finish();
+  } finally { path.dispose(); }
   const seeds = new Map();
   for (const dab of dabs) {
     for (let ty = Math.floor(dab.top / TILE); ty * TILE < dab.bottom; ty++) {
@@ -267,3 +276,30 @@ export const historyCodec = {
   encode(tiles) { try { return encodeHistoryChunk(tiles); } finally { releaseDrawingEngineMemory(); } },
   decode(bytes) { try { return decodeHistoryChunk(bytes); } finally { releaseDrawingEngineMemory(); } },
 };
+
+// ---------------------------------------------------------------- PNG & zlib codecs
+
+/** Synchronous RGBA PNG encoding in Rust when the drawing engine WASM module is loaded, else `null`. */
+export function rustEncodeRgbaPng(pixels, width, height) {
+  if (!glue?.encodeRgbaPng) return null;
+  return engineCall(g => g.encodeRgbaPng(bytesOf(pixels), width, height));
+}
+/** Synchronous drawing PNG decoding in Rust when the drawing engine WASM module is loaded, else `null`. */
+export function rustDecodeDrawingPng(bytes, {width, height} = {}) {
+  if (!glue?.decodeDrawingPng) return null;
+  const out = engineCall(g => g.decodeDrawingPng(bytesOf(bytes), width, height));
+  try {
+    const w = out.number(0), h = out.number(1), raw = out.takeBytes();
+    return {width: w, height: h, pixels: new Uint8ClampedArray(raw.buffer, raw.byteOffset, raw.byteLength)};
+  } finally { out.free(); }
+}
+/** Synchronous zlib deflate in Rust when the drawing engine WASM module is loaded, else `null`. */
+export function rustDeflateZlib(input) {
+  if (!glue?.deflateZlib) return null;
+  return engineCall(g => g.deflateZlib(bytesOf(input)));
+}
+/** Synchronous zlib inflate in Rust when the drawing engine WASM module is loaded, else `null`. */
+export function rustInflateZlib(data, {expected, limit = 64 * 1024 * 1024} = {}) {
+  if (!glue?.inflateZlib) return null;
+  return engineCall(g => g.inflateZlib(bytesOf(data), expected, limit));
+}

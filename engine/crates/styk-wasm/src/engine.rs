@@ -139,7 +139,7 @@ impl EngineHandle {
     /// For tests and tools: the interface never needs a frame's contents.
     pub fn frame_info(&self, tick: u32) -> Option<String> {
         let frame = self.engine.frame_now(tick)?;
-        Some(format!("{{\"prims\":{},\"groups\":{},\"passes\":{},\"ms\":{:.3}}}", frame.list.prims.len(), frame.list.groups.len() - 1, frame.list.passes.len(), frame.ms))
+        Some(format!("{{\"prims\":{},\"groups\":{},\"passes\":{},\"ms\":{:.3}}}", frame.list.prims.len(), frame.list.groups.len().saturating_sub(1), frame.list.passes.len(), frame.ms))
     }
 
     /// A per-object description of an evaluated tick, for comparing engine builds.
@@ -256,6 +256,9 @@ impl EngineHandle {
 /// `address` comes from [`EngineHandle::address`] and is consumed.
 #[wasm_bindgen]
 pub fn worker_run(address: usize) {
+    if address == 0 {
+        return;
+    }
     // SAFETY: `address` was produced by `EngineHandle::address` in this memory and is used once.
     let engine = unsafe { Box::from_raw(address as *mut Engine) };
     engine.work();

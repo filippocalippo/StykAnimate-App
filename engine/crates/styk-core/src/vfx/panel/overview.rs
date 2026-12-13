@@ -232,7 +232,7 @@ fn figure_types(report: &Value, frame: &Value, clips: &[Value]) -> std::collecti
             let uid = uid as u32;
             if wanted.remove(&uid) && let Some(kind) = object.get("figure_type_id").and_then(Value::as_f64) { found.insert(uid, kind); }
         }
-    };
+    }
     look(frame, &mut wanted, &mut found);
     for keyframe in list(report.get("keyframes").unwrap_or(&Value::Null)) {
         if wanted.is_empty() { return found; }

@@ -1,4 +1,3 @@
-import {messageTuple} from './localization-bindings.mjs';
 import {messageError} from './localized-error.mjs';
 import {t as interfaceText} from './localization.mjs';
 /** Export choices describe actual encoders; container extensions are never aliases. */
@@ -22,7 +21,7 @@ const descriptions = [
 
 async function portableVideo(environment, {width, height, fps}) {
   if (!environment.VideoEncoder || !environment.VideoFrame) return {supported: false, reason: interfaceText("exportCapabilities.webcodecsVideoEncodingIsUnavailableInThisBrowser"), reasonKey: "exportCapabilities.webcodecsVideoEncodingIsUnavailableInThisBrowser"};
-  for (const codec of messageTuple(['vp8', "vp09.00.51.08"], {1: {key: "exportCapabilities.vp09005108", params: {}}})) {
+  for (const codec of ['vp8', 'vp09.00.51.08']) {
     try {
       const response = await environment.VideoEncoder.isConfigSupported({codec, width, height, framerate: fps,
         bitrate: videoQualityOptions({width, height, fps, provider: 'WebCodecs'}).bitrate,

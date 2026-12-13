@@ -130,7 +130,7 @@ export function createDockHost({document: doc = globalThis.document, window: win
     map.set(name, value);
     if (value === null) element.style.removeProperty(name); else element.style.setProperty(name, value);
   };
-  let solution = null, override = null, frame = 0, destroyed = false, origin = {x: 0, y: 0};
+  let solution = null, override = null, frame = 0, destroyed = false, origin = {x: 0, y: 0}, lastAppHeight = 0;
   let flyout = null;          // {group, panel, invoker}
   const sheet = {open: false, active: null, invoker: null, element: null};
   let bodyOpen = false, bodyInvoker = null;
@@ -163,7 +163,9 @@ export function createDockHost({document: doc = globalThis.document, window: win
     }
     const chrome = band?.offsetHeight || undefined;
     const below = footer && !footer.hidden ? footer.offsetHeight : 0;
-    return {width: app.clientWidth, height: app.clientHeight, mode: mode(), platform, footer: below,
+    const height = app.clientHeight;
+    lastAppHeight = height;
+    return {width: app.clientWidth, height, mode: mode(), platform, footer: below,
       bandMin: bandWatch?.forWidth(app.clientWidth) ?? 0, metrics, measured: {band: chrome, stageHead: head}, railColumns, panels: catalog()};
   }
 
@@ -604,7 +606,7 @@ export function createDockHost({document: doc = globalThis.document, window: win
       if (sheet.element) setAttr(sheetButton, 'aria-controls', sheet.element.id);
     }
     if (expandButton) {
-      const tall = isTall();
+      const tall = isTall(lastAppHeight);
       setAttr(expandButton, 'aria-pressed', String(tall));
       localizedAttribute(expandButton, 'aria-label', tall ? 'dockHost.restoreTimelineHeight' : 'dockHost.expandTimeline', {});
     }
@@ -1065,11 +1067,11 @@ export function createDockHost({document: doc = globalThis.document, window: win
   }
 
   const timelineGroup = () => groupsOf(layoutNow()).find(group => group.tabs.includes('timeline')) ?? null;
-  const tallSize = () => Math.floor(TALL_TIMELINE * (app.clientHeight || win.innerHeight));
+  const tallSize = (height = 0) => Math.floor(TALL_TIMELINE * (height || app.clientHeight || win.innerHeight));
   let beforeTall = null;
-  function isTall() {
+  function isTall(height = 0) {
     const group = timelineGroup();
-    return Boolean(group?.size) && group.size >= tallSize() - 1;
+    return Boolean(group?.size) && group.size >= tallSize(height) - 1;
   }
   /** Tall timeline ↔ the height it had before: a size only, so playback and edits carry on. */
   function toggleTall() {
@@ -1330,6 +1332,13 @@ export function createDockHost({document: doc = globalThis.document, window: win
     rail.toggleAttribute('data-columns', columns === 2);
     schedule();
   };
+  const railScrollFit = () => {
+    const horizontal = solution?.rail?.orientation === 'horizontal';
+    const more = !horizontal && rail.scrollHeight - rail.scrollTop - rail.clientHeight > 1;
+    if (rail.hasAttribute('data-more-below') !== more) rail.toggleAttribute('data-more-below', more);
+    const after = horizontal && rail.scrollWidth - rail.scrollLeft - rail.clientWidth > 1;
+    if (rail.hasAttribute('data-more-after') !== after) rail.toggleAttribute('data-more-after', after);
+  };
   const railFit = () => {
     const dock = rail.querySelector(':scope > .tool-dock');
     const horizontal = solution?.rail?.orientation === 'horizontal';
@@ -1347,15 +1356,12 @@ export function createDockHost({document: doc = globalThis.document, window: win
       railNatural = {items: items.length, height};
     }
     railColumnsFit();
-    const more = !horizontal && rail.scrollHeight - rail.scrollTop - rail.clientHeight > 1;
-    if (rail.hasAttribute('data-more-below') !== more) rail.toggleAttribute('data-more-below', more);
-    const after = horizontal && rail.scrollWidth - rail.scrollLeft - rail.clientWidth > 1;
-    if (rail.hasAttribute('data-more-after') !== after) rail.toggleAttribute('data-more-after', after);
+    railScrollFit();
   };
   const railObserver = rail ? new win.ResizeObserver(() => { railObserved = true; railFit(); }) : null;
   if (rail) {
     for (const element of [rail, ...rail.children]) railObserver.observe(element);
-    rail.addEventListener('scroll', railFit, {passive: true, signal});
+    rail.addEventListener('scroll', railScrollFit, {passive: true, signal});
     // Whether the rail scrolls changes only with its size, which the observer sees; before its first report a solve fits it in full.
     listeners.solve.add(() => (railObserved ? railColumnsFit() : railFit()));
   }

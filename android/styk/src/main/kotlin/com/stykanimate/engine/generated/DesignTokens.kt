@@ -31,6 +31,8 @@ object DesignTokens {
         const val MIST_200: Long = 0xFFECEEF3L
         /** `--mist-250` */
         const val MIST_250: Long = 0xFFE7E9EFL
+        /** `--mist-275` */
+        const val MIST_275: Long = 0xFFDFE2EAL
         /** `--mist-300` */
         const val MIST_300: Long = 0xFFE2E5ECL
         /** `--mist-400` */
@@ -320,136 +322,144 @@ object DesignTokens {
         val sliderFill: Long get() = colors[57]
         /** `--slider-thumb` */
         val sliderThumb: Long get() = colors[58]
+        /** `--value-fill` */
+        val valueFill: Long get() = colors[59]
+        /** `--value-fill-hover` */
+        val valueFillHover: Long get() = colors[60]
+        /** `--value-edge` */
+        val valueEdge: Long get() = colors[61]
+        /** `--value-fill-active` */
+        val valueFillActive: Long get() = colors[62]
         /** `--kbd-bg` */
-        val kbdBg: Long get() = colors[59]
+        val kbdBg: Long get() = colors[63]
         /** `--kbd-line` */
-        val kbdLine: Long get() = colors[60]
+        val kbdLine: Long get() = colors[64]
         /** `--inverse-hover` */
-        val inverseHover: Long get() = colors[61]
+        val inverseHover: Long get() = colors[65]
         /** `--inverse-line` */
-        val inverseLine: Long get() = colors[62]
+        val inverseLine: Long get() = colors[66]
         /** `--inverse-track` */
-        val inverseTrack: Long get() = colors[63]
+        val inverseTrack: Long get() = colors[67]
         /** `--inverse-accent` */
-        val inverseAccent: Long get() = colors[64]
+        val inverseAccent: Long get() = colors[68]
         /** `--inverse-time` */
-        val inverseTime: Long get() = colors[65]
+        val inverseTime: Long get() = colors[69]
         /** `--inverse-success` */
-        val inverseSuccess: Long get() = colors[66]
+        val inverseSuccess: Long get() = colors[70]
         /** `--inverse-danger` */
-        val inverseDanger: Long get() = colors[67]
+        val inverseDanger: Long get() = colors[71]
         /** `--scrollbar-thumb` */
-        val scrollbarThumb: Long get() = colors[68]
+        val scrollbarThumb: Long get() = colors[72]
         /** `--scrollbar-thumb-hover` */
-        val scrollbarThumbHover: Long get() = colors[69]
+        val scrollbarThumbHover: Long get() = colors[73]
         /** `--swatch-ring` */
-        val swatchRing: Long get() = colors[70]
+        val swatchRing: Long get() = colors[74]
         /** `--checker-a` */
-        val checkerA: Long get() = colors[71]
+        val checkerA: Long get() = colors[75]
         /** `--checker-b` */
-        val checkerB: Long get() = colors[72]
+        val checkerB: Long get() = colors[76]
         /** `--danger-text` */
-        val dangerText: Long get() = colors[73]
+        val dangerText: Long get() = colors[77]
         /** `--danger-soft` */
-        val dangerSoft: Long get() = colors[74]
+        val dangerSoft: Long get() = colors[78]
         /** `--danger-strong` */
-        val dangerStrong: Long get() = colors[75]
+        val dangerStrong: Long get() = colors[79]
         /** `--on-danger` */
-        val onDanger: Long get() = colors[76]
+        val onDanger: Long get() = colors[80]
         /** `--danger-dot` */
-        val dangerDot: Long get() = colors[77]
+        val dangerDot: Long get() = colors[81]
         /** `--warning-text` */
-        val warningText: Long get() = colors[78]
+        val warningText: Long get() = colors[82]
         /** `--warning-soft` */
-        val warningSoft: Long get() = colors[79]
+        val warningSoft: Long get() = colors[83]
         /** `--warning-dot` */
-        val warningDot: Long get() = colors[80]
+        val warningDot: Long get() = colors[84]
         /** `--success-text` */
-        val successText: Long get() = colors[81]
+        val successText: Long get() = colors[85]
         /** `--success-soft` */
-        val successSoft: Long get() = colors[82]
+        val successSoft: Long get() = colors[86]
         /** `--success-dot` */
-        val successDot: Long get() = colors[83]
+        val successDot: Long get() = colors[87]
         /** `--neutral-dot` */
-        val neutralDot: Long get() = colors[84]
+        val neutralDot: Long get() = colors[88]
         /** `--tint-select` */
-        val tintSelect: Long get() = colors[85]
+        val tintSelect: Long get() = colors[89]
         /** `--tint-select-soft` */
-        val tintSelectSoft: Long get() = colors[86]
+        val tintSelectSoft: Long get() = colors[90]
         /** `--tint-select-ink` */
-        val tintSelectInk: Long get() = colors[87]
+        val tintSelectInk: Long get() = colors[91]
         /** `--tint-time` */
-        val tintTime: Long get() = colors[88]
+        val tintTime: Long get() = colors[92]
         /** `--tint-time-soft` */
-        val tintTimeSoft: Long get() = colors[89]
+        val tintTimeSoft: Long get() = colors[93]
         /** `--tint-time-ink` */
-        val tintTimeInk: Long get() = colors[90]
+        val tintTimeInk: Long get() = colors[94]
         /** `--tint-library` */
-        val tintLibrary: Long get() = colors[91]
+        val tintLibrary: Long get() = colors[95]
         /** `--tint-library-soft` */
-        val tintLibrarySoft: Long get() = colors[92]
+        val tintLibrarySoft: Long get() = colors[96]
         /** `--tint-library-ink` */
-        val tintLibraryInk: Long get() = colors[93]
+        val tintLibraryInk: Long get() = colors[97]
         /** `--tint-draw` */
-        val tintDraw: Long get() = colors[94]
+        val tintDraw: Long get() = colors[98]
         /** `--tint-draw-soft` */
-        val tintDrawSoft: Long get() = colors[95]
+        val tintDrawSoft: Long get() = colors[99]
         /** `--tint-draw-ink` */
-        val tintDrawInk: Long get() = colors[96]
+        val tintDrawInk: Long get() = colors[100]
         /** `--tint-fx` */
-        val tintFx: Long get() = colors[97]
+        val tintFx: Long get() = colors[101]
         /** `--tint-fx-soft` */
-        val tintFxSoft: Long get() = colors[98]
+        val tintFxSoft: Long get() = colors[102]
         /** `--tint-fx-ink` */
-        val tintFxInk: Long get() = colors[99]
+        val tintFxInk: Long get() = colors[103]
         /** `--tint-camera` */
-        val tintCamera: Long get() = colors[100]
+        val tintCamera: Long get() = colors[104]
         /** `--tint-camera-soft` */
-        val tintCameraSoft: Long get() = colors[101]
+        val tintCameraSoft: Long get() = colors[105]
         /** `--tint-camera-ink` */
-        val tintCameraInk: Long get() = colors[102]
+        val tintCameraInk: Long get() = colors[106]
         /** `--tint-export` */
-        val tintExport: Long get() = colors[103]
+        val tintExport: Long get() = colors[107]
         /** `--tint-export-hover` */
-        val tintExportHover: Long get() = colors[104]
+        val tintExportHover: Long get() = colors[108]
         /** `--tint-export-ink` */
-        val tintExportInk: Long get() = colors[105]
+        val tintExportInk: Long get() = colors[109]
         /** `--on-export` */
-        val onExport: Long get() = colors[106]
+        val onExport: Long get() = colors[110]
         /** `--mode-animate` */
-        val modeAnimate: Long get() = colors[107]
+        val modeAnimate: Long get() = colors[111]
         /** `--mode-draw` */
-        val modeDraw: Long get() = colors[108]
+        val modeDraw: Long get() = colors[112]
         /** `--mode-build` */
-        val modeBuild: Long get() = colors[109]
+        val modeBuild: Long get() = colors[113]
         /** `--kind-figure` */
-        val kindFigure: Long get() = colors[110]
+        val kindFigure: Long get() = colors[114]
         /** `--kind-movieclip` */
-        val kindMovieclip: Long get() = colors[111]
+        val kindMovieclip: Long get() = colors[115]
         /** `--kind-project` */
-        val kindProject: Long get() = colors[112]
+        val kindProject: Long get() = colors[116]
         /** `--hold` */
-        val hold: Long get() = colors[113]
+        val hold: Long get() = colors[117]
         /** `--hold-line` */
-        val holdLine: Long get() = colors[114]
+        val holdLine: Long get() = colors[118]
         /** `--easing-ink` */
-        val easingInk: Long get() = colors[115]
+        val easingInk: Long get() = colors[119]
         /** `--easing-soft` */
-        val easingSoft: Long get() = colors[116]
+        val easingSoft: Long get() = colors[120]
         /** `--badge-accent` */
-        val badgeAccent: Long get() = colors[117]
+        val badgeAccent: Long get() = colors[121]
         /** `--badge-time` */
-        val badgeTime: Long get() = colors[118]
+        val badgeTime: Long get() = colors[122]
         /** `--badge-library` */
-        val badgeLibrary: Long get() = colors[119]
+        val badgeLibrary: Long get() = colors[123]
         /** `--badge-new` */
-        val badgeNew: Long get() = colors[120]
+        val badgeNew: Long get() = colors[124]
         /** `--badge-camera` */
-        val badgeCamera: Long get() = colors[121]
+        val badgeCamera: Long get() = colors[125]
         /** `--on-badge` */
-        val onBadge: Long get() = colors[122]
+        val onBadge: Long get() = colors[126]
         /** `--artboard-placeholder` */
-        val artboardPlaceholder: Long get() = colors[123]
+        val artboardPlaceholder: Long get() = colors[127]
         /** `--elevation-1` */
         val elevation1: List<Shadow> get() = shadows[1]
         /** `--elevation-island` */
@@ -467,131 +477,131 @@ object DesignTokens {
         /** `--shadow-knob` */
         val shadowKnob: List<Shadow> get() = shadows[8]
         /** `--drop-color` */
-        val dropColor: Long get() = colors[124]
+        val dropColor: Long get() = colors[128]
         /** `--sheet-surface` */
-        val sheetSurface: Long get() = colors[125]
+        val sheetSurface: Long get() = colors[129]
         /** `--sheet-hover` */
-        val sheetHover: Long get() = colors[126]
+        val sheetHover: Long get() = colors[130]
         /** `--sheet-line` */
-        val sheetLine: Long get() = colors[127]
+        val sheetLine: Long get() = colors[131]
         /** `--sheet-ink` */
-        val sheetInk: Long get() = colors[128]
+        val sheetInk: Long get() = colors[132]
         /** `--sheet-muted` */
-        val sheetMuted: Long get() = colors[129]
+        val sheetMuted: Long get() = colors[133]
         /** `--sheet-accent` */
-        val sheetAccent: Long get() = colors[130]
+        val sheetAccent: Long get() = colors[134]
         /** `--sheet-selected` */
-        val sheetSelected: Long get() = colors[131]
+        val sheetSelected: Long get() = colors[135]
         /** `--sheet-span` */
-        val sheetSpan: Long get() = colors[132]
+        val sheetSpan: Long get() = colors[136]
         /** `--sheet-tween` */
-        val sheetTween: Long get() = colors[133]
+        val sheetTween: Long get() = colors[137]
         /** `--sheet-camera-accent` */
-        val sheetCameraAccent: Long get() = colors[134]
+        val sheetCameraAccent: Long get() = colors[138]
         /** `--sheet-camera-tint` */
-        val sheetCameraTint: Long get() = colors[135]
+        val sheetCameraTint: Long get() = colors[139]
         /** `--sheet-layer` */
-        val sheetLayer: Long get() = colors[136]
+        val sheetLayer: Long get() = colors[140]
         /** `--sheet-lane` */
-        val sheetLane: Long get() = colors[137]
+        val sheetLane: Long get() = colors[141]
         /** `--sheet-tick` */
-        val sheetTick: Long get() = colors[138]
+        val sheetTick: Long get() = colors[142]
         /** `--sheet-scene-accent` */
-        val sheetSceneAccent: Long get() = colors[139]
+        val sheetSceneAccent: Long get() = colors[143]
         /** `--sheet-scene-tint` */
-        val sheetSceneTint: Long get() = colors[140]
+        val sheetSceneTint: Long get() = colors[144]
         /** `--sheet-motion-follow` */
-        val sheetMotionFollow: Long get() = colors[141]
+        val sheetMotionFollow: Long get() = colors[145]
         /** `--sheet-motion-shake` */
-        val sheetMotionShake: Long get() = colors[142]
+        val sheetMotionShake: Long get() = colors[146]
         /** `--sheet-motion-impact` */
-        val sheetMotionImpact: Long get() = colors[143]
+        val sheetMotionImpact: Long get() = colors[147]
         /** `--sheet-motion-handheld` */
-        val sheetMotionHandheld: Long get() = colors[144]
+        val sheetMotionHandheld: Long get() = colors[148]
         /** `--sheet-motion-wobble` */
-        val sheetMotionWobble: Long get() = colors[145]
+        val sheetMotionWobble: Long get() = colors[149]
         /** `--sheet-motion-pulse` */
-        val sheetMotionPulse: Long get() = colors[146]
+        val sheetMotionPulse: Long get() = colors[150]
         /** `--sheet-row-alt` */
-        val sheetRowAlt: Long get() = colors[147]
+        val sheetRowAlt: Long get() = colors[151]
         /** `--sheet-cell` */
-        val sheetCell: Long get() = colors[148]
+        val sheetCell: Long get() = colors[152]
         /** `--sheet-cell-tween` */
-        val sheetCellTween: Long get() = colors[149]
+        val sheetCellTween: Long get() = colors[153]
         /** `--sheet-cell-divider` */
-        val sheetCellDivider: Long get() = colors[150]
+        val sheetCellDivider: Long get() = colors[154]
         /** `--sheet-cell-blank` */
-        val sheetCellBlank: Long get() = colors[151]
+        val sheetCellBlank: Long get() = colors[155]
         /** `--sheet-cell-selected` */
-        val sheetCellSelected: Long get() = colors[152]
+        val sheetCellSelected: Long get() = colors[156]
         /** `--sheet-hatch` */
-        val sheetHatch: Long get() = colors[153]
+        val sheetHatch: Long get() = colors[157]
         /** `--sheet-end` */
-        val sheetEnd: Long get() = colors[154]
+        val sheetEnd: Long get() = colors[158]
         /** `--sheet-playhead` */
-        val sheetPlayhead: Long get() = colors[155]
+        val sheetPlayhead: Long get() = colors[159]
         /** `--sheet-playhead-tab` */
-        val sheetPlayheadTab: Long get() = colors[156]
+        val sheetPlayheadTab: Long get() = colors[160]
         /** `--sheet-playhead-ink` */
-        val sheetPlayheadInk: Long get() = colors[157]
+        val sheetPlayheadInk: Long get() = colors[161]
         /** `--sheet-cel` */
-        val sheetCel: Long get() = colors[158]
+        val sheetCel: Long get() = colors[162]
         /** `--sheet-cel-line` */
-        val sheetCelLine: Long get() = colors[159]
+        val sheetCelLine: Long get() = colors[163]
         /** `--sheet-easing` */
-        val sheetEasing: Long get() = colors[160]
+        val sheetEasing: Long get() = colors[164]
         /** `--sheet-easing-soft` */
-        val sheetEasingSoft: Long get() = colors[161]
+        val sheetEasingSoft: Long get() = colors[165]
         /** `--sheet-fx` */
-        val sheetFx: Long get() = colors[162]
+        val sheetFx: Long get() = colors[166]
         /** `--sheet-fx-tint` */
-        val sheetFxTint: Long get() = colors[163]
+        val sheetFxTint: Long get() = colors[167]
         /** `--sheet-draw` */
-        val sheetDraw: Long get() = colors[164]
+        val sheetDraw: Long get() = colors[168]
         /** `--sheet-draw-tint` */
-        val sheetDrawTint: Long get() = colors[165]
+        val sheetDrawTint: Long get() = colors[169]
         /** `--sheet-camera-line` */
-        val sheetCameraLine: Long get() = colors[166]
+        val sheetCameraLine: Long get() = colors[170]
         /** `--sheet-scene-line` */
-        val sheetSceneLine: Long get() = colors[167]
+        val sheetSceneLine: Long get() = colors[171]
         /** `--sheet-fx-line` */
-        val sheetFxLine: Long get() = colors[168]
+        val sheetFxLine: Long get() = colors[172]
         /** `--sheet-draw-line` */
-        val sheetDrawLine: Long get() = colors[169]
+        val sheetDrawLine: Long get() = colors[173]
         /** `--sheet-key-outline` */
-        val sheetKeyOutline: Long get() = colors[170]
+        val sheetKeyOutline: Long get() = colors[174]
         /** `--audio-ink` */
-        val audioInk: Long get() = colors[171]
+        val audioInk: Long get() = colors[175]
         /** `--audio-fill` */
-        val audioFill: Long get() = colors[172]
+        val audioFill: Long get() = colors[176]
         /** `--layer-blue` */
-        val layerBlue: Long get() = colors[173]
+        val layerBlue: Long get() = colors[177]
         /** `--layer-violet` */
-        val layerViolet: Long get() = colors[174]
+        val layerViolet: Long get() = colors[178]
         /** `--layer-rose` */
-        val layerRose: Long get() = colors[175]
+        val layerRose: Long get() = colors[179]
         /** `--layer-orange` */
-        val layerOrange: Long get() = colors[176]
+        val layerOrange: Long get() = colors[180]
         /** `--layer-green` */
-        val layerGreen: Long get() = colors[177]
+        val layerGreen: Long get() = colors[181]
         /** `--layer-teal` */
-        val layerTeal: Long get() = colors[178]
+        val layerTeal: Long get() = colors[182]
         /** `--canvas-selection` */
-        val canvasSelection: Long get() = colors[179]
+        val canvasSelection: Long get() = colors[183]
         /** `--canvas-selection-fill` */
-        val canvasSelectionFill: Long get() = colors[180]
+        val canvasSelectionFill: Long get() = colors[184]
         /** `--canvas-pivot` */
-        val canvasPivot: Long get() = colors[181]
+        val canvasPivot: Long get() = colors[185]
         /** `--canvas-snap` */
-        val canvasSnap: Long get() = colors[182]
+        val canvasSnap: Long get() = colors[186]
         /** `--canvas-guide` */
-        val canvasGuide: Long get() = colors[183]
+        val canvasGuide: Long get() = colors[187]
         /** `--canvas-label-bg` */
-        val canvasLabelBg: Long get() = colors[184]
+        val canvasLabelBg: Long get() = colors[188]
         /** `--canvas-label-text` */
-        val canvasLabelText: Long get() = colors[185]
+        val canvasLabelText: Long get() = colors[189]
         /** `--canvas-muted` */
-        val canvasMuted: Long get() = colors[186]
+        val canvasMuted: Long get() = colors[190]
     }
 
     /** The light theme: the brand default. */
@@ -657,6 +667,10 @@ object DesignTokens {
             0xFFE2E5ECL, // --slider-track
             0xFF0D99FFL, // --slider-fill
             0xFFFFFFFFL, // --slider-thumb
+            0xFFDFE2EAL, // --value-fill
+            0xFFD9DCE5L, // --value-fill-hover
+            0xFFC8CCD6L, // --value-edge
+            0xFFDCEFFFL, // --value-fill-active
             0xFFFFFFFFL, // --kbd-bg
             0xFFD9DCE5L, // --kbd-line
             0x1FFFFFFFL, // --inverse-hover
@@ -862,6 +876,10 @@ object DesignTokens {
             0xFF2A2E3AL, // --slider-track
             0xFF0D99FFL, // --slider-fill
             0xFFECEEF3L, // --slider-thumb
+            0xFF262833L, // --value-fill
+            0xFF2A2E3AL, // --value-fill-hover
+            0xFF3A3F4FL, // --value-edge
+            0xFF17344DL, // --value-fill-active
             0xFF22242EL, // --kbd-bg
             0xFF3A3F4FL, // --kbd-line
             0x140C0D12L, // --inverse-hover

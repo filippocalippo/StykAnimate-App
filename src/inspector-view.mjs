@@ -166,6 +166,7 @@ function contextDescriptor({
   }
   if (selectionCount > 1) return selectionDescriptor(editor, number, {bounds, selectionCount, range, scope});
   const figure = resolveInstanceFigure(editor.figure, object), joint = editor.selectedJoint;
+  if (!figure?.segments) return sceneDescriptor(editor, number, propertyState);
   const drawingSets = drawingSetsSection(builder ? '' : joinedDrawingSetsView(editor));
   if (!builder && figure.segments.some(segment => segment._stykRig?.spatial?.origin)) {
     return {kind: 'spatial-rig', target: {name: figure.name || interfaceText("inspectorView.figure"), ...(!figure.name?{nameKey:"inspectorView.figure"}:{}), rename: figureRename}, quick: {context: 'figure'}, scope, sections: [

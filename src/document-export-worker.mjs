@@ -19,6 +19,12 @@ let config, running = false, guard = null;
 let timings = {};
 function reply(id, payload, transfer = []) { self.postMessage({id, ok: true, ...payload}, transfer); }
 
+function releaseConfig() {
+  config?.codecPort?.close();
+  config?.codecFailPort?.close();
+  config = null;
+}
+
 /** The `.styk` container of the project the interface handed over, written by the engine. */
 async function projectFile(message) {
   if (!config.engine || !message.project) throw messageError(new Error(''), "errors.documentExportWorker.theDocumentSnapshotWasNotInitialized", {});
@@ -47,6 +53,7 @@ const FRAMED_EXPORT = 'application/vnd.stykanimate.export';
 self.addEventListener('message', async event => {
   const message = event.data;
   if (message.operation === 'release') {
+    releaseConfig();
     // A worker that joined the engine gives its thread back before it ends; no call into the module may follow. One the interface
     // already claimed to end it (src/engine/engine-guard.mjs) has nothing to give back.
     try { releaseEngineThread(guard); } catch { /* ended */ }
@@ -59,7 +66,7 @@ self.addEventListener('message', async event => {
   let stage = 'prepare';
   try {
     if (message.operation === 'start') {
-      config?.codecPort?.close();
+      releaseConfig();
       config = message.options;
       guard ??= config.guard ?? null;
       timings = {};
@@ -118,12 +125,10 @@ self.addEventListener('message', async event => {
       timings.worker_ms = performance.now() - started;
       timings.output_bytes = blob.size;
       reply(message.id, {blob, timings});
-      config.codecPort?.close();
-      config = null;
+      releaseConfig();
     } else throw messageError(new Error(''), "errors.documentExportWorker.unknownDocumentExportOperation", {});
   } catch (error) {
-    config?.codecPort?.close();
-    config = null;
+    releaseConfig();
     self.postMessage({id: message.id, ok: false, error: {message: error?.message || String(error), ...errorMessageData(error),
       code: error?.code, status: error?.status, name: error?.name, trapped: error?.trapped === true,
       ...workerFailure(error, stage === 'validate' ? 'prepare' : stage, stage === 'validate' ? 'damaged' : stage === 'request' ? 'service-unavailable' : stage === 'serialize' ? undefined : 'transfer-failed')}});
