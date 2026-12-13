@@ -319,6 +319,11 @@ fn an_open_is_stopped_between_its_steps_not_only_before_the_first() {
     }
 }
 
+// with_limit is thread-local, but admission subtracts process-wide reservations. A padded
+// Pivot fixture can reserve 320 MiB while the project fixture tests its entire 300 MiB
+// budget. Keep these two large opens apart without relaxing either test's limit.
+static LARGE_OPEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A project container with `payload` incompressible bytes in one picture, as the app saves it.
 fn project_with_a_picture(payload: usize) -> Vec<u8> {
     use styk_engine::save::{ProjectRequest, save_project};
@@ -341,6 +346,7 @@ fn project_with_a_picture(payload: usize) -> Vec<u8> {
 fn a_project_is_admitted_by_the_size_of_its_parts_and_not_by_the_size_of_its_file() {
     use styk_engine::document::open_estimate;
     // 40 MB, nearly all of it one picture: by its size alone it asks for 16 times that, by its parts about twice that.
+    let _guard = LARGE_OPEN.lock().unwrap_or_else(|e| e.into_inner());
     let file = project_with_a_picture(40 << 20);
     assert!(open_estimate(file.len()) > 600 << 20);
     let engine = engine();
@@ -370,6 +376,7 @@ fn pivot_file_padded_with_noise(padding: usize) -> Vec<u8> {
 fn a_pivot_file_the_size_estimate_refuses_is_asked_what_it_inflates_to() {
     let engine = engine();
     // 40 MiB of file: by its size an open reserves 640 MiB, by what it inflates to a half of that.
+    let _guard = LARGE_OPEN.lock().unwrap_or_else(|e| e.into_inner());
     let fits = pivot_file_padded_with_noise(40 << 20);
     assert!(styk_engine::document::open_estimate(fits.len()) > 600 << 20);
     let opened = styk_alloc::with_limit(500 << 20, || engine.open_document(OpenSource::File { bytes: &fits, name: "Padded.piv" }, APP, &|| false));
