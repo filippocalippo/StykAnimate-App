@@ -690,8 +690,11 @@ fn promotion_is_an_atomic_undoable_transfer_not_a_second_copy_or_a_clip() {
     assert_eq!(editor.cell(&editor.keys()[1].1, 1, 10), 0);
     assert_eq!(editor.cell("world-2", 1, 10), 0);
     assert!(editor.clips().is_empty());
-    assert_eq!(editor.refused("convertBlockEntity", r#"[{"x":1,"y":10}]"#), "errors.blocks.nothingToBreakHere");
     editor.undo_redo(&before);
+    // Conversion changes the selected layer. Send the test's fixed block-layer selection
+    // first so it is not itself a change during the no-op below.
+    editor.ok("selectSheetLayer", &format!(r#"["{BLOCK_LAYER}"]"#));
+    assert_eq!(editor.refused("convertBlockEntity", r#"[{"x":1,"y":10}]"#), "errors.blocks.nothingToBreakHere");
 }
 
 #[test]

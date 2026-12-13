@@ -281,10 +281,24 @@ test('a tile becomes an independent figure from the playhead, not a paired effec
   assert.notEqual(editor.layerForUid(adjacent.unique_id), track);
   assert.notEqual(adjacent.unique_id, entity.unique_id);
   assert.equal(editor.getVfxClips().length, 0);
+  assert.throws(() => editor.animateBlockBreak({length: 100}), refusedWith('errors.blocks.breakWouldOverwrite'), 'the source layer was trimmed');
+});
+
+test('a short scene with a full-length world is extended to show the drop', async () => {
+  const {CRACKS_ID, appCracks, cracksRecord} = await import('../src/blocks/block-effects.mjs');
+  const cracks = cracksRecord(appCracks(), {kind: 'plain', key: CRACKS_ID});
+  const {editor} = ownedEditorSync(options, undefined, {recorded: false});
+  const layer = editor.createBlockLayer('Ground', {cell: 32}).id;
+  editor.selectSheetLayer(layer);
+  editor.addBlockDefinitions([block('stone', [130, 130, 130, 255])]);
+  editor.beginBlockPaint({layer, tool: 'place', block: 1});
+  editor.updateBlockPaint({points: [at(0, 0)]});
+  editor.commitBlockPaint();
+  const entity = editor.convertBlockEntity({layer, x: 0, y: 0, cracks});
   undoable(editor, () => editor.animateBlockBreak({length: 100}));
-  editor.seek(101);
-  assert.equal(editor.evaluatedFrame.objects.find(o => o.unique_id === adjacent.unique_id)?._stykBlock.progress, 100);
-  assert.ok(editor.report._styk.layerSheet.duration > 101);
+  editor.seek(100);
+  assert.equal(editor.evaluatedFrame.objects.find(o => o.unique_id === entity.unique_id)?._stykBlock.progress, 100);
+  assert.ok(editor.report._styk.layerSheet.duration > 100);
 });
 
 test('a different tile on the next painted key ends the entity instead of covering that tile', async () => {

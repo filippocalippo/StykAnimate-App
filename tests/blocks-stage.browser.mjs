@@ -137,7 +137,7 @@ async function entityPixels(who) {
     e.select(null, -1); styk.requestRender();
     return block.unique_id;
   }, cracks);
-  const pts = [centre(2, 2, 1, .2, .20), centre(2, 2, 1, .55, .65), centre(3, 2, 1)];
+  const pts = [centre(2, 2, 1, .2, .20), centre(2, 2, 1, .55, .65), centre(3, 2, 1), centre(2, 2, 1, .55, .85)];
   const seek = async (tick, check, message) => {
     await page.evaluate(t => { styk.editor.seek(t); styk.requestRender(); }, tick);
     return view(1, pts, p => check(p) && near(p[2], RED), who + ': ' + message);
@@ -145,6 +145,8 @@ async function entityPixels(who) {
   const full = await seek(0, p => near(p[0], RED) && near(p[1], RED), 'promoted sprite missing');
   const half = await seek(2, p => near(p[0], [10, 100, 30]) && near(p[1], RED), 'no fifth crack stage');
   const drop = await seek(4, p => near(p[0], [255, 255, 255]) && near(p[1], RED), 'no hovering drop, or grid double-rendered');
+  const raised = await seek(9, p => near(p[1], RED) && near(p[3], [255, 255, 255]), 'the held drop did not float');
+  check(who + ': the lower edge of the held drop moves above the same point', near(drop[3], RED) && !near(raised[3], RED));
   const again = await seek(2, p => near(p[0], [10, 100, 30]), 'backward scrub was different');
   check(who + ': the sprite, crack and drop scrub independently of the adjacent tile', near(again[0], half[0]));
   if (who === 'device') {
@@ -155,7 +157,7 @@ async function entityPixels(who) {
       try {
         await worker.load(e.report);
         const samples = [];
-        for (const tick of [0, 2, 4, 2]) {
+        for (const tick of [0, 2, 4, 9, 2]) {
           const {data, width} = await worker.renderPixelsTick(tick);
           samples.push(points.map(([x, y]) => {
             const i = 4 * (Math.round(x) + width * Math.round(y));
@@ -166,13 +168,18 @@ async function entityPixels(who) {
       } finally { worker.dispose(); }
     }, pts);
     check('export worker: the full cell, intermediate crack and floating item agree with the stage even after seeking backwards',
-      [full, half, drop, again].every((pixels, i) => pixels.every((pixel, j) => near(pixel, samples[i][j], 4))), JSON.stringify(samples));
+      [full, half, drop, raised, again].every((pixels, i) => pixels.every((pixel, j) => near(pixel, samples[i][j], 4))), JSON.stringify(samples));
   }
   const box = await page.locator('#viewport').boundingBox();
   await page.mouse.click(box.x + pts[0][0], box.y + pts[0][1]);
   await page.waitForFunction(uid => styk.editor.selectedUid === uid, uid, {timeout: 5000});
   check(who + ': reselect the figure by its visible body, away from either handle', await page.locator('[data-entity-field="progress"]').isVisible());
-  return [full, half, drop];
+  await page.evaluate(() => { styk.editor.seek(4); styk.editor.select(null, -1); styk.state.handles = false; styk.requestRender(); });
+  await view(1, pts, p => near(p[1], RED) && near(p[0], [255, 255, 255]), who + ': drop not showing after deselection');
+  await page.mouse.click(box.x + pts[1][0], box.y + pts[1][1]);
+  await page.waitForFunction(uid => styk.editor.selectedUid === uid, uid, {timeout: 5000});
+  check(who + ': the drop is the same selectable figure, even without handles', await page.locator('[data-entity-field="drop"]').isVisible());
+  return [full, half, drop, raised];
 }
 
 try {

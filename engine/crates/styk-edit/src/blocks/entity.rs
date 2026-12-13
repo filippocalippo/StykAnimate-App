@@ -39,11 +39,7 @@ fn definition(id: f64, block: &Value, cracks: &Value, layer: styk_eval::blocks::
     let shade = layer.tint.unwrap_or([255; 3]);
     let [r, g, b] = [0, 1, 2].map(|i| (tint[i] as f64 * (shade[i] as f64 * (1.0 - layer.darken)).round() / 255.0).round() as u8);
     entity.set("tint", Value::str(&format!("#{r:02x}{g:02x}{b:02x}")));
-    let strip = super::palette::stored_block(cracks)?;
-    if strip.get("id").and_then(Value::as_str) != Some(styk_eval::vfx::blocks::CRACKS_ID) || num(&strip, "frames") != Some(10.0) {
-        return Err(invalid());
-    }
-    let images = vec![picture(block, 0.0)?, picture(&strip, 1.0)?];
+    let images = vec![picture(block, 0.0)?, picture(cracks, 1.0)?];
     // A standard, single picture segment. Replace the carrier's metadata, not its world.
     let mut figure = super::carrier(id, "").as_obj().cloned().ok_or_else(invalid)?;
     let segment = figure.get("segments").and_then(|v| v.item(0)).ok_or_else(invalid)?;
@@ -83,7 +79,11 @@ impl Editor {
         }
         let block = self.report.path(&["_styk", "blockPalette"]).and_then(|v| v.item(value as usize - 1)).ok_or_else(invalid)?;
         let name = block.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Block").chars().take(48).collect::<String>();
-        let cracks = args.get("cracks").filter(|v| v.is_object()).ok_or_else(invalid)?;
+        // Reject malformed strips before forking a world key or allocating any figure/layer identities.
+        let cracks = super::palette::stored_block(args.get("cracks").filter(|v| v.is_object()).ok_or_else(invalid)?)?;
+        if cracks.get("id").and_then(Value::as_str) != Some(styk_eval::vfx::blocks::CRACKS_ID) || num(&cracks, "frames") != Some(10.0) {
+            return Err(invalid());
+        }
         let source = self.report.path(&["_styk", "layers", "byId", world_layer]).cloned().ok_or_else(invalid)?;
         let settings = styk_eval::blocks::layer(&source).ok_or_else(invalid)?;
         let mut placement = Obj::new();
@@ -122,7 +122,7 @@ impl Editor {
             }
             let mut plan = editor.planner(std::slice::from_ref(&id))?;
             let type_id = crate::drawing_structure::next_figure_type(&items(editor.report.get("figure_types")));
-            let figure = definition(type_id, &block, cracks, settings, &name)?;
+            let figure = definition(type_id, &block, &cracks, settings, &name)?;
             let uid = editor.next_uid as u32;
             editor.next_uid += 1;
             let rect = target.grid.cell_rect(cell);
