@@ -93,16 +93,41 @@ impl World {
     /// Every cell whose value differs from this world to `next`, chunk by chunk in the stored order and row-major in
     /// a chunk. Shared chunks are skipped unread: what a breaking effect needs at a key.
     pub fn changes_to(&self, next: &World) -> Vec<CellChange> {
+        self.changes_to_limited(next, usize::MAX).1
+    }
+
+    /// The exact count and, only if it fits, the full list in `changes_to` order. A layer entering
+    /// or leaving its exposure can change millions of cells: use the chunks' stored occupancies to
+    /// count them without ever allocating that list. A replacement keeps at most `limit` entries.
+    pub fn changes_to_limited(&self, next: &World, limit: usize) -> (usize, Vec<CellChange>) {
+        if self.is_empty() || next.is_empty() {
+            let count = (self.filled() + next.filled()) as usize;
+            if count > limit {
+                return (count, Vec::new());
+            }
+        }
         let mut out = Vec::new();
+        let mut total = 0;
         for diff in chunk_diff(self, next) {
             let (before, after) = (cells(diff.a), cells(diff.b));
+            if total > limit {
+                total += match (diff.a, diff.b) {
+                    (Some(a), None) => a.filled(),
+                    (None, Some(b)) => b.filled(),
+                    _ => before.iter().zip(after).filter(|(a, b)| a != b).count(),
+                };
+                continue;
+            }
             for i in 0..CHUNK_CELLS {
                 if before[i] != after[i] {
-                    out.push(CellChange { cell: diff.key.cell(i), before: before[i], after: after[i] });
+                    total += 1;
+                    if total <= limit {
+                        out.push(CellChange { cell: diff.key.cell(i), before: before[i], after: after[i] });
+                    }
                 }
             }
         }
-        out
+        (total, if total <= limit { out } else { Vec::new() })
     }
 
     /// Carries the edit from `before` to `after` into this (later) world: every cell the edit changed takes the

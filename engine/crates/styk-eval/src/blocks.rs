@@ -189,6 +189,33 @@ impl Placement {
     }
 }
 
+impl crate::eval::Prepared {
+    /// Sample a block carrier for a read, not a render. An ordinary block key holds a single
+    /// independent carrier; sample its actual track (including retiming, interpolation and blanks)
+    /// without building every other layer. Joins, movieclips, complex source poses, native timelines
+    /// and a camera that can move this layer still use the full evaluated frame.
+    pub fn block_query_frame(&self, layer: &str, tick: f64, camera: bool) -> crate::eval::Frame {
+        if let Some(layers) = self.doc.layers.as_deref()
+            && self.doc.sheet.is_some()
+            && layers.order.iter().any(|id| id == layer)
+            && !(camera && layers.parallax.iter().any(|(id, _)| id == layer))
+        {
+            let Some(frame) = self.layer_frame(layer, tick) else { return crate::eval::Frame::default() };
+            if let [object] = frame.objects.as_slice()
+                && frame.draw_order.as_slice() == [0]
+                && object.join.is_none()
+                && layers.layer_of(object.uid) == layer
+                && object.figure_override.is_none()
+                && self.doc.figure(object.figure)
+                    .is_some_and(|figure| figure.block_world.is_some() && figure.movieclip.is_none())
+            {
+                return frame;
+            }
+        }
+        self.evaluate(tick)
+    }
+}
+
 /// The keys of the block layer `layer` from its sheet track, in order: each key's tick and the world it shows (`None` for a
 /// blank key, or one whose carrier names a world the document lacks), held until the next key; `end` is where the layer's
 /// exposure ends. This reads the stored keys as `sampleLayerSheet` does for a block layer (whose keys hold and carry no

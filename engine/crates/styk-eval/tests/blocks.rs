@@ -181,6 +181,23 @@ fn a_document_with_block_layers_shows_one_carrier_a_key() {
     }
 }
 
+#[test]
+fn block_reads_match_the_stage_at_holds_key_boundaries_and_outside_the_track() {
+    let prepared = styk_eval::prepare(load(&tree()));
+    let carrier = |frame: &styk_eval::eval::Frame| {
+        frame.objects.iter().find(|o| o.uid == CARRIER_UID).map(|o| o.figure)
+    };
+    for tick in [-1.0, 0.0, 4.5, 9.999, SECOND_KEY as f64, 19.999, 20.0, 21.0] {
+        let stage = prepared.evaluate(tick);
+        let local = prepared.block_query_frame(BLOCK_LAYER, tick, false);
+        assert!(local.objects.len() <= 1, "the other layer is not needed to pick a cell");
+        assert_eq!(carrier(&local), carrier(&stage), "carrier at {tick}");
+        let camera = prepared.block_query_frame(BLOCK_LAYER, tick, true);
+        assert_eq!(carrier(&camera), carrier(&stage));
+        assert_eq!(camera.parallax, stage.parallax, "camera at {tick}");
+    }
+}
+
 // Drawn: what the encoder makes of the test document's block layer (docs/engine/blocks.md, "Drawn").
 
 use styk_eval::assets::Assets;

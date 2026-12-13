@@ -7,10 +7,11 @@
 
 use std::sync::Arc;
 
-use styk_blocks::{CellChange, World};
+use styk_blocks::World;
 use styk_doc::Value;
 use styk_eval::blocks::{BlockLayer, Placement};
-use styk_eval::eval::Prepared;
+use styk_eval::doc::Figure;
+use styk_eval::eval::{Frame, Prepared};
 
 use crate::{EditError, Editor};
 
@@ -22,13 +23,24 @@ fn invalid(key: &str) -> EditError {
     EditError::Invalid(key.into())
 }
 
-/// The world a block layer shows at a tick, with what places it.
-struct Shown {
-    prepared: Arc<Prepared>,
-    id: Arc<str>,
-    world: World,
-    layer: BlockLayer,
-    placement: Placement,
+/// Borrow the stored world: copying every chunk handle on hover makes picking scale with
+/// the size of the scenery. Only point queries need to build the carrier's geometry.
+struct Shown<'d, 'f> {
+    id: &'d str,
+    world: &'d World,
+    slot: usize,
+    figure: &'f Arc<Figure>,
+}
+
+fn shown<'d: 'f, 'f>(prepared: &'d Prepared, layer: &str, frame: &'f Frame) -> Option<Shown<'d, 'f>> {
+    let doc = &prepared.doc;
+    let layers = doc.layers.as_deref()?;
+    let (slot, figure) = frame.objects.iter().enumerate().find_map(|(slot, object)| {
+        let figure = object.figure_override.as_ref().or_else(|| doc.figure(object.figure))?;
+        (figure.block_world.is_some() && layers.layer_of(object.uid) == layer).then_some((slot, figure))
+    })?;
+    let (id, stored) = doc.block_worlds.get_key_value(figure.block_world.as_deref()?)?;
+    Some(Shown { id, world: &stored.world, slot, figure })
 }
 
 impl Editor {
@@ -38,24 +50,6 @@ impl Editor {
         let layer = args.get("layer").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.active_layer());
         let settings = prepared.doc.layers.as_deref().and_then(|layers| layers.block_layer(&layer)).copied().ok_or_else(|| invalid("errors.blocks.chooseABlockLayer"))?;
         Ok((prepared, layer, settings))
-    }
-
-    /// The world the block layer `layer` shows at `tick`: the carrier the evaluated frame holds on it, or `None` for a blank
-    /// exposure (no key yet, or one that shows nothing).
-    fn block_world_at(&self, prepared: &Arc<Prepared>, layer: &str, settings: BlockLayer, tick: f64) -> Option<Shown> {
-        let doc = &prepared.doc;
-        let layers = doc.layers.as_deref()?;
-        let frame = prepared.evaluate(tick);
-        let (slot, figure) = frame.objects.iter().enumerate().find_map(|(slot, object)| {
-            let figure = object.figure_override.as_ref().or_else(|| doc.figure(object.figure))?;
-            (figure.block_world.is_some() && layers.layer_of(object.uid) == layer).then(|| (slot, figure.clone()))
-        })?;
-        let id: Arc<str> = figure.block_world.clone()?;
-        let world = doc.block_worlds.get(&id)?.world.clone();
-        // The carrier's own item says where the world is drawn (it rests at the origin: the identity).
-        let scene = styk_eval::geometry::build_only(doc, &frame, &[slot]);
-        let placement = scene.items.iter().find(|it| it.slot as usize == slot).and_then(|it| Placement::of(&figure, it)).unwrap_or(Placement::IDENTITY);
-        Some(Shown { prepared: prepared.clone(), id, world, layer: settings, placement })
     }
 
     /// `blockAt({layer, tick, x, y, camera})`: the cell of the block layer `layer` under the point `(x, y)` at `tick` (the playhead
@@ -70,21 +64,26 @@ impl Editor {
         let (x, y) = (number("x")?, number("y")?);
         let (prepared, layer, settings) = self.block_layer_arg(args)?;
         let tick = args.get("tick").and_then(Value::as_f64).filter(|t| t.is_finite()).unwrap_or(self.tick);
-        let Some(shown) = self.block_world_at(&prepared, &layer, settings, tick) else { return Ok("null".into()) };
-        let offset = if args.get("camera").is_some_and(Value::truthy) { parallax(&shown.prepared, &layer, tick) } else { [0.0, 0.0] };
-        let Some(local) = shown.placement.inverse([x, y]) else { return Ok("null".into()) };
-        let grid = shown.layer.grid();
+        let camera = args.get("camera").is_some_and(Value::truthy);
+        let frame = prepared.block_query_frame(&layer, tick, camera);
+        let Some(shown) = shown(&prepared, &layer, &frame) else { return Ok("null".into()) };
+        let offset = if camera { frame.parallax.as_ref().map_or([0.0, 0.0], |p| p.of_layer(&layer)) } else { [0.0, 0.0] };
+        let scene = styk_eval::geometry::build_only(&prepared.doc, &frame, &[shown.slot]);
+        let placement = scene.items.iter().find(|it| it.slot as usize == shown.slot)
+            .and_then(|it| Placement::of(shown.figure, it)).unwrap_or(Placement::IDENTITY);
+        let Some(local) = placement.inverse([x, y]) else { return Ok("null".into()) };
+        let grid = settings.grid();
         let Some(cell) = grid.cell_at(local[0], local[1]).filter(|cell| cell.in_range()) else { return Ok("null".into()) };
         let value = shown.world.get(cell);
-        let block = (value > 0).then(|| shown.prepared.doc.block_palette.get(value as usize - 1)).flatten();
-        let [x0, y0, x1, y1] = shown.placement.bounds(grid.cell_rect(cell));
+        let block = (value > 0).then(|| prepared.doc.block_palette.get(value as usize - 1)).flatten();
+        let [x0, y0, x1, y1] = placement.bounds(grid.cell_rect(cell));
         let mut out = styk_doc::Obj::new();
         out.set("cell", Value::nums(&[cell.x as f64, cell.y as f64]));
         out.set("value", Value::Num(value as f64));
         out.set("id", block.map_or(Value::Null, |b| Value::str(&b.id)));
         out.set("name", block.map_or(Value::Null, |b| Value::str(&b.name)));
         out.set("rect", Value::nums(&[x0, y0, x1 - x0, y1 - y0]));
-        out.set("world", Value::str(&shown.id));
+        out.set("world", Value::str(shown.id));
         out.set("parallax", Value::nums(&offset));
         Ok(styk_doc::json::to_string(&Value::object(out)))
     }
@@ -96,35 +95,28 @@ impl Editor {
     /// `world` and `before` name the worlds compared (null for none). More than [`MAX_LISTED_CHANGES`] cells are counted in
     /// `total` and not listed.
     pub(crate) fn block_changes(&self, args: &Value) -> Result<String, EditError> {
-        let (prepared, layer, settings) = self.block_layer_arg(args)?;
+        let (prepared, layer, _) = self.block_layer_arg(args)?;
         let tick = args.get("tick").and_then(Value::as_f64).filter(|t| t.is_finite()).unwrap_or(self.tick).floor();
-        let now = self.block_world_at(&prepared, &layer, settings, tick);
-        let before = if tick >= 1.0 { self.block_world_at(&prepared, &layer, settings, tick - 1.0) } else { None };
-        let empty = World::new();
-        let (a, b) = (before.as_ref().map_or(&empty, |s| &s.world), now.as_ref().map_or(&empty, |s| &s.world));
-        let same_world = match (&before, &now) {
-            (Some(x), Some(y)) => x.id == y.id,
-            (None, None) => true,
-            _ => false,
+        let at = |tick| {
+            let frame = prepared.block_query_frame(&layer, tick, false);
+            shown(&prepared, &layer, &frame).map(|s| (s.id, s.world))
         };
-        let changes: Vec<CellChange> = if same_world { Vec::new() } else { a.changes_to(b) };
+        let now = at(tick);
+        let before = if tick >= 1.0 { at(tick - 1.0) } else { None };
+        let empty = World::new();
+        let same_world = now.map(|s| s.0) == before.map(|s| s.0);
+        let (total, changes) = if same_world {
+            (0, Vec::new())
+        } else {
+            before.map_or(&empty, |s| s.1).changes_to_limited(now.map_or(&empty, |s| s.1), MAX_LISTED_CHANGES)
+        };
         let mut out = styk_doc::Obj::new();
         out.set("key", Value::Bool(!same_world));
-        out.set("world", now.as_ref().map_or(Value::Null, |s| Value::str(&s.id)));
-        out.set("before", before.as_ref().map_or(Value::Null, |s| Value::str(&s.id)));
-        out.set("total", Value::Num(changes.len() as f64));
-        let listed: Vec<f64> = if changes.len() <= MAX_LISTED_CHANGES {
-            changes.iter().flat_map(|c| [c.cell.x as f64, c.cell.y as f64, c.before as f64, c.after as f64]).collect()
-        } else {
-            Vec::new()
-        };
+        out.set("world", now.map_or(Value::Null, |s| Value::str(s.0)));
+        out.set("before", before.map_or(Value::Null, |s| Value::str(s.0)));
+        out.set("total", Value::Num(total as f64));
+        let listed: Vec<f64> = changes.iter().flat_map(|c| [c.cell.x as f64, c.cell.y as f64, c.before as f64, c.after as f64]).collect();
         out.set("cells", Value::nums(&listed));
         Ok(styk_doc::json::to_string(&Value::object(out)))
     }
 }
-
-/// How far the scene camera's parallax moves the layer `layer` at `tick`, as playback draws it.
-fn parallax(prepared: &Prepared, layer: &str, tick: f64) -> [f64; 2] {
-    prepared.evaluate(tick).parallax.as_ref().map_or([0.0, 0.0], |p| p.of_layer(layer))
-}
-

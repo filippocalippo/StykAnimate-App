@@ -125,3 +125,19 @@ fn shared_chunks_are_not_listed_as_differences() {
     let rebuilt = world_of(&[(-100, 0, 3), (100, 0, 2), (1, 0, 1), (0, 0, 1)]);
     assert_eq!(chunk_diff(&first, &rebuilt).count(), 0);
 }
+
+#[test]
+fn limited_changes_never_return_a_partial_list_or_lose_the_total() {
+    // Cross the limit in the first chunk, then see a replacement, a removal and an addition.
+    let a = world_of(&[(-2, 0, 1), (-1, 0, 4), (0, 0, 3), (64, 0, 9), (200, 0, 1)]);
+    let b = world_of(&[(-2, 0, 4), (-1, 0, 5), (0, 0, 2), (128, 0, 9), (200, 0, 1)]);
+    let empty = World::new();
+    for (before, after) in [(&a, &b), (&b, &a), (&a, &empty), (&empty, &b), (&a, &a)] {
+        let expected = before.changes_to(after);
+        for limit in 0..=expected.len() + 1 {
+            let (total, listed) = before.changes_to_limited(after, limit);
+            assert_eq!(total, expected.len());
+            assert_eq!(listed, if total > limit { &[][..] } else { expected.as_slice() });
+        }
+    }
+}

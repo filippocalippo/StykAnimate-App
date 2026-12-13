@@ -465,8 +465,10 @@ pub block_worlds: &'a [(&'a str, &'a styk_blocks::World)],
 
 Reads of the session (`styk-edit/src/blocks/queries.rs`): nothing changes. The interface asks through its shown reads
 (`editor._shown.blockAt`, `blockChanges`; `SESSION_QUERIES` in `src/engine/engine-commands.mjs`). Both find the world a block
-layer shows at a tick by evaluating the frame at it (the carrier the frame holds on the layer, so retiming and holds are the
-frame's), and place it through the carrier as the encoder does.
+layer shows at a tick by sampling its actual track (including retiming, interpolation and holds). A single independent
+carrier needs no other layer. Joins, complex poses, native timelines and camera reads with parallax use a full frame;
+the same frame gives both placement and camera offset. Both reads borrow the stored world. Only a point query builds
+the carrier's geometry, placing it as the encoder does.
 
 - **`blockAt({layer, tick, x, y, camera})`**: the cell under the point `(x, y)` at `tick` (the playhead when not given). The
   point and the answer are in the layer's own space, scene units before any parallax, the space the editing gestures take their
@@ -479,9 +481,10 @@ frame's), and place it through the carrier as the encoder does.
   and below it (`Grid::cell_at`).
 - **`blockChanges({layer, tick})`**: the cells whose value differs between the tick before `tick` and `tick` (a key there):
   `{key, world, before, total, cells: [x, y, before, after, …]}`, found chunk by chunk with the chunks the two worlds share skipped
-  unread (`World::changes_to`). `key` is false and `cells` empty inside a hold; at the first key every cell of its world appears.
+  unread (`World::changes_to_limited`). `key` is false and `cells` empty inside a hold; at the first key every cell of its world appears.
   A key that changes more than 65,536 cells (`MAX_LISTED_CHANGES`) says how many in `total` and lists none: a breaking or placing
-  effect is about a few cells.
+  effect is about a few cells. The list is bounded even when both worlds are large. Against an empty world the count
+  comes from each chunk’s filled-cell count; no cells are visited when the list is too large.
 
 ## Block entities
 

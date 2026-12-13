@@ -32,6 +32,7 @@ What's new in each version of StykAnimate.
 
 - Faster opening, playback, scrubbing, posing and saving on large scenes with many figures, using significantly less memory.
 - Faster hovering, clicking and box selection on crowded canvases, including clicks on empty space.
+- Faster block picking in scenes with many animated figures.
 - Faster startup and a smaller download.
 
 ## [1.3.1]

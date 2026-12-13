@@ -505,3 +505,16 @@ fn block_changes_lists_the_cells_that_appear_and_vanish_at_a_key() {
     assert_eq!(first.get("total").and_then(Value::as_f64), Some(WORLD_A.len() as f64));
     assert!(first.get("cells").and_then(Value::numbers).unwrap().chunks(4).all(|c| c[2] == 0.0 && c[3] > 0.0), "all appear");
 }
+
+#[test]
+fn a_million_cell_world_reports_total_without_a_partial_list() {
+    let (tree, filled) = million_cells(2);
+    let mut editor = Editor { session: Session::start(tree, STATE).unwrap(), active: BLOCK_LAYER.into(), tick: 0.0 };
+    assert!(filled > styk_blocks::FILL_CAP as u64);
+    let first = editor.read("blockChanges", &format!(r#"{{"layer":"{BLOCK_LAYER}","tick":0}}"#)).unwrap();
+    assert_eq!(first.get("total").and_then(Value::as_f64), Some(filled as f64));
+    assert_eq!(first.get("cells").and_then(Value::array_len), Some(0));
+    let second = editor.read("blockChanges", &format!(r#"{{"layer":"{BLOCK_LAYER}","tick":5}}"#)).unwrap();
+    assert_eq!(second.get("total").and_then(Value::as_f64), Some(1.0));
+    assert_eq!(second.get("cells").and_then(Value::array_len), Some(4));
+}
