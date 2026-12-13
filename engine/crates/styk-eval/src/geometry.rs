@@ -119,6 +119,8 @@ pub const ITEM_CULLED: u8 = 8;
 /// `faces.0` says where its orientation is: [`OWN_GEOMETRY`], its object's geometry (`ObjectGeometry::boxes`), or for movieclip
 /// content, which the clip placed, an index into [`Scene::box_orients`].
 pub const ITEM_BOX: u8 = 16;
+/// A promoted sprite's image frame and crack stage are carried in faces, also through nested clips.
+pub const ITEM_BLOCK_ENTITY: u8 = 32;
 /// [`ITEM_BOX`]'s `faces.0`: the part's orientation is in its object's geometry.
 pub const OWN_GEOMETRY: u32 = u32::MAX;
 
@@ -621,6 +623,10 @@ impl Kept {
 #[allow(clippy::too_many_arguments)]
 fn reuse(previous: Option<&[Option<Kept>]>, slot: usize, object: &Arc<Object>, figure: &Arc<Figure>, table: u32, root: [f64; 2], ik: Option<&crate::ik::Solution>, held: Option<&crate::boxes::Orientation>) -> Option<Arc<Built>> {
     let kept = previous?.get(slot)?.as_ref()?;
+    // Only animated textures and floating drops change between held frames.
+    if figure.block_entity.as_ref().is_some_and(|block| block.frames > 1 || object.block_pose.as_ref().is_some_and(|p| p.floating())) {
+        return None;
+    }
     (kept.object.as_ptr() == Arc::as_ptr(object) && kept.figure.as_ptr() == Arc::as_ptr(figure) && kept.table == table && kept.root == root.map(f64::to_bits) && kept.ik.as_ref() == ik && kept.held.as_ref() == held).then(|| kept.built.clone())
 }
 
@@ -982,6 +988,12 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
         let p0 = points.len() as u32;
         let end;
         let box_part = box_figure.zip(seg.box_part.as_deref());
+        let entity = if i == 0 && seg.prim == Prim::Image { fig.block_entity.as_deref().zip(obj.block_pose.as_deref()) } else { None };
+        if let Some((_, pose)) = entity && pose.progress >= 100.0 && pose.drop {
+            // Shrink around the centre anchor. The same geometry drives drawing, picking, bounds and exports.
+            start[1] += 2.0 * length.abs() * pose.drop_y(frame.tick / doc.fps.max(1.0));
+            length *= pose.size;
+        }
         if let Some((figure, part)) = box_part {
             // Where the part starts is where its pivot falls under its parent's orientation, moved by its offset in the figure's own
             // frame (the root picture: scaled, mirrored and rolled with the figure); it is seen in its parent's orientation carrying
@@ -1093,6 +1105,14 @@ fn build_object(doc: &Document, version: u32, frame: &Frame, slot: usize, figure
             depth: (0, 0),
             export_vfx: false,
         });
+        if let Some((block, pose)) = entity {
+            let item = segment_items.last_mut().unwrap();
+            item.flags |= ITEM_BLOCK_ENTITY;
+            item.faces = (block.frame_at(frame.tick / doc.fps.max(1.0)), pose.crack());
+            if pose.progress >= 100.0 && !pose.drop {
+                item.alpha = 0.0;
+            }
+        }
         // A part with cubes draws its faces in the orientation the object's geometry keeps.
         if box_part.is_some_and(|(_, part)| !part.cubes.is_empty() && kind == ItemKind::Image) {
             let item = segment_items.last_mut().unwrap();

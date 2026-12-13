@@ -478,7 +478,8 @@ export class BlockTools {
         this.effects.make(g.tool, {layer: g.layer, cells: g.cells, tick: g.tick, block: g.block})
           .then(() => { this.onUI(); this.onRender(); this.onOverlayRender(); }, error => this.onError(error));
       } else if (g.kind === 'marquee') {
-        this.selection = g.moved ? {layer: g.layer, ...ordered({x0: g.from.x, y0: g.from.y, x1: g.to.x, y1: g.to.y})} : null;
+        const rect = ordered({x0: g.from.x, y0: g.from.y, x1: g.to.x, y1: g.to.y});
+        this.selection = g.moved || this.tileAt(g.from)?.value ? {layer: g.layer, ...rect} : null;
       }
     } catch (error) {
       try { if (g.kind === 'move') this.editor.cancelBlockMove(); else if (g.kind !== 'marquee' && g.kind !== 'animated') this.editor.cancelBlockPaint(); } catch { /* nothing open */ }
@@ -519,6 +520,48 @@ export class BlockTools {
 
   // ---------------------------------------------------------------------------
   // Single edits
+
+  /** Re-read the cell on the active layer at the playhead. Never materialise the grid in the interface. */
+  tileAt(cell) {
+    const grid = this.grid();
+    if (!grid) return null;
+    const [x, y] = this.cellMiddle(cell, grid);
+    return this.editor._shown?.blockAt?.({layer: this.layer.id, x, y}) ?? null;
+  }
+
+  get selectedTile() {
+    const s = this.selection;
+    if (this.tool !== 'select' || !s || s.layer !== this.layer?.id || s.x0 !== s.x1 || s.y0 !== s.y1) return null;
+    const hit = this.tileAt({x: s.x0, y: s.y0});
+    return hit?.value ? {layer: s.layer, x: s.x0, y: s.y0, expected: hit.value, name: hit.name || hit.id, tick: this.editor.tick} : null;
+  }
+
+  /** Promotion changes the selected track. Follow the new figure into Animate, ready to pose. */
+  async convertTile() {
+    const tile = this.selectedTile;
+    if (!tile || this.converting) return false;
+    this.converting = true;
+    const s = this.selection, revision = this.editor.revision;
+    try {
+      const cracks = await this.effects.cracksEntry();
+      // The pack may have loaded asynchronously. Never convert on a new playhead, layer or document.
+      if (s !== this.selection || this.editor.tick !== tile.tick || revision !== this.editor.revision || !this.selectedTile) return false;
+      this.beforeEdit?.();
+      const object = this.editor.convertBlockEntity({...tile, cracks});
+      const app = globalThis.window?.styk;
+      const id = this.editor.layerForUid(object.unique_id);
+      this.selection = null;
+      await app?.studio?.changeMode?.('animate');
+      if (app?.state) app.state.selectedTrackId = id;
+      app?.timeline?.selectTrack?.(id);
+      this.editor.select(object.unique_id, -1);
+      this.onUI(); this.onRender(); this.onOverlayRender();
+      return true;
+    } catch (error) {
+      this.onError(error);
+      return false;
+    } finally { this.converting = false; }
+  }
 
   pick(point) {
     const layer = this.layer;
@@ -648,8 +691,8 @@ export class BlockTools {
 
   /** What the stage header's tool options are built for: they are made again when this changes. */
   optionsKey() {
-    const animated = this.tool === 'break' || this.tool === 'place' ? `:${this.effects.settings[this.tool].on}` : '';
-    return `blocks:${this.tool}:${this.tool === 'select' && Boolean(this.selection)}${animated}`;
+    const suffix = this.tool === 'place' ? `:${this.effects.settings.place.on}` : this.selectedTile ? ':tile' : '';
+    return `blocks:${this.tool}:${this.tool === 'select' && Boolean(this.selection)}${suffix}`;
   }
 
   /** The tool's options (ui/tool-options.mjs descriptors). */
@@ -658,11 +701,14 @@ export class BlockTools {
     const current = {id: 'blocks-current', kind: 'custom', label: say('blocksWorld.currentBlock'), labelKey: 'blocksWorld.currentBlock', element: this.chip.element};
     const hotbar = {id: 'blocks-hotbar', kind: 'custom', label: say('blocksWorld.hotbar'), labelKey: 'blocksWorld.hotbar', element: this.hotbar.element, fold: 1};
     if (tool === 'place') return [[current, hotbar], ...this.effects.options('place')];
-    if (tool === 'break') return this.effects.options('break');
+    if (tool === 'break') return [{id: 'blocks-select-entity', kind: 'button', icon: 'select-cells', showLabel: true,
+      label: say('blocksWorld.selectToAnimate'), labelKey: 'blocksWorld.selectToAnimate', tip: say('blocksWorld.selectTip'), tipKey: 'blocksWorld.selectTip'}];
     if (tool === 'box' || tool === 'pick') return [[current, hotbar]];
     if (tool === 'fill') return [[current, hotbar], {id: 'blocks-fill-mode', kind: 'segmented', label: say('blocksWorld.fillMode'), labelKey: 'blocksWorld.fillMode', value: this.fillMode, fold: 2,
       options: [{value: 'same', label: say('blocksWorld.replaceSame'), labelKey: 'blocksWorld.replaceSame'}, {value: 'air', label: say('blocksWorld.fillAir'), labelKey: 'blocksWorld.fillAir'}]}];
-    if (tool === 'select' && this.selection) return [[
+    if (tool === 'select' && this.selection) return [
+      ...(this.selectedTile ? [{id: 'blocks-convert', kind: 'button', icon: 'block', accent: true, showLabel: true,
+        label: say('blocksWorld.convertEntity'), labelKey: 'blocksWorld.convertEntity', tip: say('blocksWorld.convertTip'), tipKey: 'blocksWorld.convertTip'}] : []), [
       {id: 'blocks-copy', kind: 'toggle', icon: 'duplicate', label: say('blocksWorld.copyOnMove'), labelKey: 'blocksWorld.copyOnMove', tip: say('blocksWorld.copyOnMoveTip'), tipKey: 'blocksWorld.copyOnMoveTip', pressed: this.copy},
       {id: 'blocks-flip-x', kind: 'button', icon: 'flip', label: say('blocksWorld.flipHorizontally'), labelKey: 'blocksWorld.flipHorizontally'},
       {id: 'blocks-flip-y', kind: 'button', icon: 'flip-vertical', label: say('blocksWorld.flipVertically'), labelKey: 'blocksWorld.flipVertically'},
@@ -672,6 +718,8 @@ export class BlockTools {
 
   /** A tool option without a command changed (the stage header reports it). */
   toolOptionChange({id, value}) {
+    if (id === 'blocks-select-entity') return this.setTool('select');
+    if (id === 'blocks-convert') { void this.convertTile(); return true; }
     if (this.effects.change(this.tool, id, value)) { this.onUI(); return true; }
     if (id === 'blocks-fill-mode' && (value === 'same' || value === 'air')) { this.fillMode = value; this.onUI(); return true; }
     if (id === 'blocks-copy') { this.copy = typeof value === 'boolean' ? value : !this.copy; this.onUI(); return true; }

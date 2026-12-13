@@ -17,6 +17,7 @@ import {figureRows, findFigureType} from '../figure-types.mjs';
 import {appUI, commitSettings, gameArt} from './app-context.mjs';
 import {POSING_HINTS} from './blocks-settings.mjs';
 import {registerCardKind} from './card-kinds.mjs';
+import {installBlockEntities} from './block-entity.mjs';
 import {installBoxSections} from './box-sections.mjs';
 import {boxPose, installBoxTurning} from './box-turn.mjs';
 import {installPartHandles} from './part-handles.mjs';
@@ -99,6 +100,7 @@ export function installBlocksCharacters(app) {
     };
   }
   const sections = installBoxSections(context);
+  installBlockEntities(context);
 
   /** Says `key` in the message slot with Undo, as a wide edit does ("Diamond Sword held in Steve · Right hand · Undo"). */
   const done = (key, params) => appUI()?.toasts?.show({message: interfaceText(key, params), messageKey: key, messageParams: params,

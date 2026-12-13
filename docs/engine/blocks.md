@@ -483,6 +483,22 @@ frame's), and place it through the carrier as the encoder does.
   A key that changes more than 65,536 cells (`MAX_LISTED_CHANGES`) says how many in `total` and lists none: a breaking or placing
   effect is about a few cells.
 
+## Block entities
+
+`convertBlockEntity({layer,x,y,expected?,tick?,cracks})` promotes one integer cell using the held world at the playhead.
+The optional expected value and tick reject stale asynchronous choices. The transaction forks the current key if needed,
+changes only matching cells through their uninterrupted exposure, and adds a normal figure layer in the same folder
+with a copy of the world's parallax. No carrier or effect is added to the figure track.
+
+A promoted figure has `_styk.blockEntity.version = 1` with its block metadata (including the combined tint) and two
+image assets: a centre-anchored block and the ten-stage cracks strip. Its pose is `_stykBlock` v1: `progress`
+(0â€“100), `drop` and `bob` (switches), `size` (0.1â€“1) and `hover` (0â€“2, in cells). Unknown versions keep their
+records and fall back to the ordinary sprite. The same geometry places the drop for selection and drawing. The
+face records carry its texture frame and crack stage into both renderers; bobbing uses scene time, not a simulator.
+
+`setBlockEntity(patch)` takes part in the editor's pose gesture. `animateBlockBreak({length})` writes two ordinary
+keys, not a clip. Only full-length tracks extend with a short document. The shortcut refuses to overwrite a later key.
+
 ## Breaking and placing
 
 A block layer's Break and Place effects ([BLOCKS.md](../BLOCKS.md#breaking-placing-and-drops)) are effect clips whose target is the

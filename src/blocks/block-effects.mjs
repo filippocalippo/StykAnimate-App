@@ -1,5 +1,5 @@
 /**
- * Breaking and placing as effects (docs/BLOCKS.md "Breaking, placing and drops"): the Break and Place tools' **Animated**
+ * Breaking and placing as effects (docs/BLOCKS.md "Breaking, placing and drops"): the Place tool's **Animated**
  * option. With it on, a click (and each further cell a drag crosses) makes a Break or Place clip of the block layer at the
  * playhead and the key where its blocks change, in one history step (`addBlockEffect`, styk-edit/src/blocks/effects.rs); the
  * engine draws the cracks, the pieces, the drop and the growing block (styk_eval::vfx::blocks).
@@ -99,7 +99,7 @@ export function cracksRecord(picture, source) {
     frames: CRACK_STAGES, frametime: 1, mean: [0, 0, 0, 0], source};
 }
 
-/** The Animated option of the Break and Place tools, and the clips it makes. `tools` is the block tools (block-tools.mjs). */
+/** The Place tool's Animated option and the legacy clips a file can contain. `tools` is the block tools (block-tools.mjs). */
 export class BlockEffects {
   constructor(tools) {
     this.tools = tools;
@@ -112,16 +112,17 @@ export class BlockEffects {
   /** The tool an Animated gesture makes clips for with `button` pressed in `tool`, or null when Animated is off for it (a
    * right-drag with Place breaks as before). */
   animatedFor(tool, button) {
-    if (tool === 'break' && this.settings.break.on) return 'break';
+    // Older projects retain their Break clips, but Break itself always edits the painted world.
+    // New animated breaks belong to a selected block figure, not an effect lane.
     if (tool === 'place' && button === 0 && this.settings.place.on) return 'place';
     return null;
   }
 
   /** The stage header's options for `tool` (ui/tool-options.mjs descriptors): Animated and its length, side by side. */
   options(tool) {
-    if (tool !== 'break' && tool !== 'place') return [];
+    if (tool !== 'place') return [];
     const say = key => interfaceText(key), setting = this.settings[tool];
-    const tip = tool === 'break' ? 'blocksWorld.animatedBreakTip' : 'blocksWorld.animatedPlaceTip';
+    const tip = 'blocksWorld.animatedPlaceTip';
     return [[
       {id: 'blocks-animated', kind: 'toggle', icon: 'fx', label: say('blocksWorld.animated'), labelKey: 'blocksWorld.animated', tip: say(tip), tipKey: tip, pressed: setting.on, accent: true, showLabel: true},
       {id: 'blocks-animated-length', kind: 'stepper', label: say('blocksWorld.animatedLength'), labelKey: 'blocksWorld.animatedLength', tip: say('blocksWorld.animatedLengthTip'), tipKey: 'blocksWorld.animatedLengthTip',
@@ -132,7 +133,7 @@ export class BlockEffects {
   /** A change of one of those options; true when it was one. */
   change(tool, id, value) {
     if (id !== 'blocks-animated' && id !== 'blocks-animated-length') return false;
-    if (tool !== 'break' && tool !== 'place') return false;
+    if (tool !== 'place') return false;
     const all = this.settings, current = all[tool];
     const next = id === 'blocks-animated'
       ? {...current, on: typeof value === 'boolean' ? value : !current.on}

@@ -38,7 +38,15 @@ export function blockInspector(tools, {number}) {
   const pending = tools.pendingSettings?.layer === layer.id ? tools.pendingSettings : {};
   const tint = shade.tint;
   const summary = pictureSummary(tools);
+  const tile = tools.selectedTile;
   return {kind: 'drawing', target, sections: [
+    ...(tool === 'select' ? [{id: 'block-selection', title: interfaceText('blocksWorld.paintedTile'), titleKey: 'blocksWorld.paintedTile',
+      open: true, place: 'titled', rows: [
+        ...(tile ? [{kind: 'meta', text: interfaceText('blocksWorld.tileAt', tile), textKey: 'blocksWorld.tileAt', textParams: {name: tile.name, x: tile.x, y: tile.y}},
+          {kind: 'actions', fill: true, items: [{text: true, icon: 'block', label: interfaceText('blocksWorld.convertEntity'), labelKey: 'blocksWorld.convertEntity',
+            data: {'draw-action': 'blocks-convert'}, disabled: layer.locked || layer.visible === false}]}] : []),
+        {kind: 'meta', text: interfaceText(tile ? 'blocksWorld.convertTip' : 'blocksWorld.selectTip'), textKey: tile ? 'blocksWorld.convertTip' : 'blocksWorld.selectTip'},
+      ]}] : []),
     {id: 'block-layer', title: interfaceText('blocksWorld.blockLayer'), titleKey: 'blocksWorld.blockLayer',
       actions: [{icon: 'reset', label: interfaceText('blocksWorld.resetShade'), labelKey: 'blocksWorld.resetShade', data: {'draw-action': 'blocks-reset-shade'},
         disabled: !shade.darken && !tint || layer.locked}],
@@ -123,6 +131,7 @@ export function tintPicker(tools, input) {
 export async function blockLayerAction(tools, name) {
   const layer = tools.layer;
   if (!layer) return false;
+  if (name === 'blocks-convert') return tools.convertTile();
   if (name === 'blocks-reset-shade') { tools.editor.setBlockLayer(layer.id, {darken: 0, tint: null}); tools.onUI(); tools.onRender(); return true; }
   if (name !== 'blocks-use-current-pack') return false;
   const set = tools.set, service = set?.service;

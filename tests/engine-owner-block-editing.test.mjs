@@ -237,6 +237,75 @@ test('an animated Break is a clip under its layer and the key where the block le
   assert.ok(!keys(editor, layer).some(key => key.tick === 14));
 });
 
+test('a tile becomes an independent figure from the playhead, not a paired effect clip', async () => {
+  const {CRACKS_ID, appCracks, cracksRecord} = await import('../src/blocks/block-effects.mjs');
+  const cracks = cracksRecord(appCracks(), {kind: 'plain', key: CRACKS_ID});
+  const {editor, layer} = blockEditor();
+  editor.beginBlockPaint({tool: 'place', block: 1});
+  editor.updateBlockPaint({points: [at(-1, 2), at(1, 2)]});
+  editor.commitBlockPaint();
+  editor.seek(1);
+  const before = JSON.stringify(editor.serialize());
+  for (const extra of [{expected: 2, cracks}, {tick: 0, cracks}, {}, {cracks: {...cracks, frames: 1}}]) {
+    assert.throws(() => editor.convertBlockEntity({layer, x: -1, y: 2, ...extra}));
+    assert.equal(JSON.stringify(editor.serialize()), before, 'a stale or incomplete promotion leaves no hole in the world');
+  }
+  const entity = undoable(editor, () => editor.convertBlockEntity({layer, x: -1, y: 2, cracks}));
+  assert.deepEqual([entity.root_x, entity.root_y], at(-1, 2));
+  assert.equal(editor.selectedUid, entity.unique_id);
+  const track = editor.layerForUid(entity.unique_id);
+  assert.notEqual(track, layer);
+  assert.deepEqual(keys(editor, layer).map(k => [k.tick, cell(editor, k.world, -1, 2), cell(editor, k.world, 0, 2)]),
+    [[0, 1, 1], [1, 0, 1], [4, 0, 1]], 'the previous pose and the adjacent cell stay painted');
+  assert.equal(editor.getVfxClips().length, 0);
+  assert.throws(() => editor.convertBlockEntity({layer, x: -1, y: 2, cracks}), refusedWith('errors.blocks.nothingToBreakHere'));
+  assert.throws(() => editor.setBlockEntity({progress: 101}), refusedWith('errors.blocks.invalidBlockEdit'));
+  undoable(editor, () => editor.setBlockEntity({progress: 20, size: 0.45, hover: 0.15}));
+  assert.equal(editor.object._stykBlock.progress, 20);
+  undoable(editor, () => editor.animateBlockBreak({length: 2}));
+  assert.deepEqual(editor.report._styk.layerSheet.tracks[track].keys.map(k => [k.tick, k.interpolation]), [[1, 'linear'], [3, 'constant']]);
+  assert.throws(() => editor.animateBlockBreak({length: 3}), refusedWith('errors.blocks.breakWouldOverwrite'));
+  const check = instance => {
+    for (const [tick, progress] of [[0, undefined], [1, 20], [3, 100], [2, 60], [1, 20], [4, 100]]) {
+      instance.seek(tick);
+      const shown = instance.evaluatedFrame.objects.find(o => o.unique_id === entity.unique_id);
+      assert.equal(shown?._stykBlock.progress, progress, 'progress at ' + tick);
+      if (shown) assert.equal(shown._stykBlock.size, 0.45);
+    }
+  };
+  check(editor);
+  const reopened = ownedEditorSync(options, editor.serialize(), {recorded: false}).editor;
+  check(reopened);
+  editor.seek(1);
+  const adjacent = undoable(editor, () => editor.convertBlockEntity({layer, x: 0, y: 2, cracks}));
+  assert.notEqual(editor.layerForUid(adjacent.unique_id), track);
+  assert.notEqual(adjacent.unique_id, entity.unique_id);
+  assert.equal(editor.getVfxClips().length, 0);
+  undoable(editor, () => editor.animateBlockBreak({length: 100}));
+  editor.seek(101);
+  assert.equal(editor.evaluatedFrame.objects.find(o => o.unique_id === adjacent.unique_id)?._stykBlock.progress, 100);
+  assert.ok(editor.report._styk.layerSheet.duration > 101);
+});
+
+test('a different tile on the next painted key ends the entity instead of covering that tile', async () => {
+  const {CRACKS_ID, appCracks, cracksRecord} = await import('../src/blocks/block-effects.mjs');
+  const cracks = cracksRecord(appCracks(), {kind: 'plain', key: CRACKS_ID});
+  const {editor, layer} = blockEditor();
+  for (const [tick, block] of [[0, 1], [4, 2]]) {
+    editor.seek(tick);
+    editor.beginBlockPaint({layer, tool: 'place', block});
+    editor.updateBlockPaint({points: [at(0, 2)]});
+    editor.commitBlockPaint();
+  }
+  editor.seek(1);
+  const object = undoable(editor, () => editor.convertBlockEntity({layer, x: 0, y: 2, cracks}));
+  assert.equal(editor.report._styk.layerSheet.tracks[editor.layerForUid(object.unique_id)].end, 4);
+  assert.throws(() => editor.animateBlockBreak({length: 3}), refusedWith('errors.blocks.breakWouldOverwrite'));
+  assert.equal(cell(editor, keys(editor, layer).at(-1).world, 0, 2), 2);
+  editor.seek(4);
+  assert.equal(editor.evaluatedFrame.objects.some(o => o.unique_id === object.unique_id), false);
+});
+
 test('the app draws its own cracks: ten square stages, each holding the one before it', async () => {
   const {appCracks} = await import('../src/blocks/block-effects.mjs');
   const cracks = appCracks();

@@ -679,6 +679,16 @@ fn tween_object(doc: &Document, s: &Sampler, frames: &[Option<&Arc<Keyframe>>; 4
     }
     out.root = [s.value(read(&|x| x.root[0]), false), s.value(read(&|x| x.root[1]), false)];
     out.scale = s.value(read(&|x| x.scale), false);
+    // A block breaks only at 100; switches hold, the three numeric properties follow the layer's easing.
+    if fig.block_entity.is_some() && let (Some(a), Some(b)) = (&o.block_pose, &next.block_pose) && a != b {
+        let field = |f: fn(&crate::block_entity::Pose) -> f64| s.value(used.map(|x| x.and_then(|x| x.block_pose.as_deref()).map(f)), false);
+        out.block_pose = Some(Arc::new(crate::block_entity::Pose {
+            progress: field(|p| p.progress).clamp(0.0, 100.0),
+            hover: field(|p| p.hover).clamp(0.0, 2.0),
+            size: field(|p| p.size).clamp(0.1, 1.0),
+            ..**a
+        }));
+    }
     // A box figure's roll tweens as an angle does and each part's offset as a position does (docs/engine/boxes.md, "Between keys");
     // the rest of its box pose is held, so the pose on show is the earlier key's with those tweened. Keys of the same roll and the
     // same offsets leave the pose exactly as stored.
@@ -961,6 +971,7 @@ fn object_unchanged_linear(fig: &Figure, o: &Object, next: &Object) -> bool {
         || o.spatial.is_some() || next.spatial.is_some()
         || fig.origin.is_some()
         || fig.box_figure.is_some() // held views, offsets and roll can change independently of joint angles
+        || o.block_pose != next.block_pose // crack progression and drop settings change even on a motionless tile
     {
         return false;
     }

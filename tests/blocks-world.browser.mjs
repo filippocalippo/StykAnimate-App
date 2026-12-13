@@ -196,11 +196,13 @@ try {
     await page.waitForFunction(([tool, on]) => styk.drawing.blocks.effects.settings[tool].on === on, [tool, on]);
   };
   await page.evaluate(() => styk.vfx.setVisible(true));
-  await animated('break', true);
-  check('Break has Animated with its length in the stage header', await page.locator('.stage-head [data-option="blocks-animated-length"]').isVisible());
+  await key('KeyE');
+  check('Break offers selection for animation, not an unsynchronised effects lane', await page.locator('.stage-head [data-option="blocks-select-entity"]').isVisible());
   await page.evaluate(() => styk.editor.seek(2));
   const beforeBreak = await effects();
-  await drag([[3, 14]]);
+  // Existing projects with an older Break still play and let people edit its card.
+  await page.evaluate(async () => styk.editor.addBlockEffect({kind: 'break', length: 12, cells: {x0: 3, y0: 14, x1: 3, y1: 14},
+    cracks: await styk.drawing.blocks.effects.cracksEntry()}));
   await page.waitForFunction(n => styk.editor._undo.length === n + 1, beforeBreak.depth);
   const broke = await effects(), breakClip = broke.clips.at(-1);
   check('an animated Break makes one clip under the layer at the playhead', broke.clips.length === beforeBreak.clips.length + 1 && breakClip.type === 'blockBreak' && breakClip.start === 2, JSON.stringify(broke));
@@ -230,7 +232,6 @@ try {
   await page.waitForTimeout(100);
   const unbroken = await effects();
   check('one undo takes the clip and its key away', JSON.stringify(unbroken.clips) === JSON.stringify(beforeBreak.clips) && JSON.stringify(unbroken.keys) === JSON.stringify(beforeBreak.keys) && await blockAt(3, 14, 4) === 'plain/grass', JSON.stringify(unbroken));
-  await animated('break', false);
   await animated('place', true);
   await page.evaluate(() => styk.editor.seek(6));
   const beforePlace = await effects();
@@ -268,6 +269,44 @@ try {
   await page.keyboard.press('Control+KeyZ');
   await page.waitForTimeout(100);
   check('one undo takes the whole build back', await page.evaluate(name => !styk.editor.layers.some(layer => layer.name === name), 'test-house'));
+
+  // A single click selects one painted tile. A drag still makes a rectangular selection.
+  await page.evaluate(id => { styk.editor.selectSheetLayer(id); styk.timeline.selectTrack(id); styk.editor.seek(0); }, layer.id);
+  await key('KeyE');
+  await page.click('.stage-head [data-option="blocks-select-entity"]');
+  await drag([[3, 14]]);
+  await page.waitForSelector('#inspector [data-draw-action="blocks-convert"]');
+  const tile = await page.evaluate(() => styk.drawing.blocks.selectedTile);
+  check('Select picks the painted cell through the current stage view', tile?.x === 3 && tile.y === 14, JSON.stringify(tile));
+  const beforePromote = await effects();
+  await page.screenshot({path: `${output}/selected-tile.png`});
+  await page.click('#inspector [data-draw-action="blocks-convert"]');
+  await page.waitForSelector('#inspector [data-entity-field="progress"]');
+  const entity = await page.evaluate(() => ({uid: styk.editor.selectedUid, layer: styk.editor.activeLayerId, track: styk.timeline.selectedTrackId,
+    draw: styk.drawing.active, progress: styk.editor.object?._stykBlock?.progress, depth: styk.editor._undo.length}));
+  check('conversion selects a normal track in Animate in one undo', !entity.draw && entity.layer !== layer.id && entity.track === entity.layer &&
+    entity.progress === 0 && entity.depth === beforePromote.depth + 1, JSON.stringify(entity));
+  const slider = await page.locator('#inspector [data-entity-field="progress"]').boundingBox();
+  await page.mouse.move(slider.x + 3, slider.y + slider.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(slider.x + slider.width * 0.6, slider.y + slider.height / 2, {steps: 8});
+  await page.mouse.up();
+  const after = await page.evaluate(() => ({progress: styk.editor.object._stykBlock.progress, depth: styk.editor._undo.length}));
+  check('the crack slider is a single undoable gesture', after.progress > 45 && after.progress < 75 && after.depth === entity.depth + 1, JSON.stringify(after));
+  await page.screenshot({path: `${output}/entity-properties.png`});
+  await page.click('[data-entity-action="restore"]');
+  await page.fill('[data-entity-length]', '4'); await page.press('[data-entity-length]', 'Tab');
+  await page.click('[data-entity-action="break"]');
+  const shown = await page.evaluate(uid => [0, 2, 4, 2, 0].map(tick => {
+    styk.editor.seek(tick);
+    return styk.editor.evaluatedFrame.objects.find(o => o.unique_id === uid)?._stykBlock?.progress;
+  }), entity.uid);
+  check('the two pose keys scrub identically in either direction', JSON.stringify(shown) === '[0,50,100,50,0]', JSON.stringify(shown));
+  check('the new action created no effects clip', (await effects()).clips.length === beforePromote.clips.length);
+  await page.evaluate(uid => { styk.editor.seek(4); styk.editor.select(uid, -1); }, entity.uid);
+  await page.waitForSelector('[data-entity-field="drop"]');
+  await page.click('[data-entity-field="drop"]');
+  check('the floating drop can be switched off', await page.evaluate(() => !styk.editor.object._stykBlock.drop));
 
   check('no page errors', errors.length === 0, errors.join('\n'));
   console.log(`blocks-world: ${checks.length} checks passed`);

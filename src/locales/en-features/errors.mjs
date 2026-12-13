@@ -1508,6 +1508,8 @@ export default Object.freeze({
   "errors.blocks.tooManyBlocksInAKey": "These blocks would spread over more space than one key can hold.",
   "errors.blocks.theAreaToFillIsTooLarge": "The area to fill is larger than {cells} blocks. Fill a closed area, or draw a box.",
   "errors.blocks.chooseABlockToPlace": "Choose a block to place.",
+  "errors.blocks.breakWouldOverwrite": "A later key or the end of this layer is in the way. Shorten the break or move the key.",
+  "errors.blocks.breakNeedsTrack": "Animate a break on a layer with just this block. On a shared layer, key Breakage by hand.",
   "errors.blocks.nothingToBreakHere": "There is no block here to break.",
   "errors.blocks.theseCellsHoldThisBlock": "This block is already here.",
   "errors.blocks.effectCellsTooMany": "An animated break or place covers at most {side} by {side} blocks.",

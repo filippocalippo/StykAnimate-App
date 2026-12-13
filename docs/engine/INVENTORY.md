@@ -509,6 +509,7 @@ Interface: stays in JS.
 | `src/blocks/app-context.mjs` |  | stays | Blocks interface: what it reaches of the app (docs/BLOCKS.md) |
 | `src/blocks/block-catalogue.mjs` |  | stays | Blocks interface: the blocks a person paints with, from game art or made by the app (docs/BLOCKS.md) |
 | `src/blocks/block-effects.mjs` |  | stays | Blocks interface: Break and Place animated as effects, their option, the cracks and the call (docs/BLOCKS.md) |
+| `src/blocks/block-entity.mjs` |  | stays | Blocks interface: an independent figure's break and floating drop controls (docs/BLOCKS.md) |
 | `src/blocks/block-hotbar.mjs` |  | stays | Blocks interface: the current block and the hotbar in the stage header (docs/BLOCKS.md) |
 | `src/blocks/block-layer-settings.mjs` |  | stays | Blocks interface: a block layer in Properties, its palette or its settings (docs/BLOCKS.md) |
 | `src/blocks/block-layers.mjs` |  | stays | Blocks interface: making a block layer and opening Draw on it (docs/BLOCKS.md) |

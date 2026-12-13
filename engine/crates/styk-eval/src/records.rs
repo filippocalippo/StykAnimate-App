@@ -1248,6 +1248,11 @@ fn tween_record(o: &Value, next: &Value, source: &crate::doc::Object, out: &crat
     record.set("root_x", Value::Num(out.root[0]));
     record.set("root_y", Value::Num(out.root[1]));
     record.set("scale", Value::Num(out.scale));
+    if let Some(pose) = out.block_pose.as_deref().filter(|p| source.block_pose.as_deref() != Some(*p)) {
+        let mut fields = o.get("_stykBlock").and_then(Value::as_obj).cloned().unwrap_or_default();
+        pose.write(&mut fields);
+        record.set("_stykBlock", Value::object(fields));
+    }
     // A box figure's pose is held, its roll and its parts' offsets tweened: the earlier key's `_stykBox`, every field kept, with the
     // typed tween's roll and offsets. A box pose the typed loader did not read is not tweened either: the record keeps its own.
     let none = crate::boxes::Pose::default();

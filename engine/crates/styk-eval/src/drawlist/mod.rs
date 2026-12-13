@@ -372,7 +372,9 @@ impl<'a> Ctx<'a> {
                 }
                 let seg = &fig.segments[it.index as usize];
                 let Some(asset) = fig.image(seg.asset) else { return };
-                if it.flags & crate::geometry::ITEM_BOX != 0 {
+                if it.flags & crate::geometry::ITEM_BLOCK_ENTITY != 0 {
+                    self.block_entity(out, it, fig, seg, asset);
+                } else if it.flags & crate::geometry::ITEM_BOX != 0 {
                     self.box_faces(out, it, fig, asset);
                 } else {
                     self.image(out, it, seg, asset);
@@ -438,6 +440,36 @@ impl<'a> Ctx<'a> {
         for t in tris.chunks_exact(3) {
             let f = |v: [f32; 2]| [v[0] as f64, v[1] as f64];
             tri(out, color, paint, f(t[0]), f(t[1]), f(t[2]));
+        }
+    }
+
+    /// One centre-anchored, nearest-texel face and, when breaking, its superimposed crack.
+    /// Both use ordinary face records (including on the CPU) and the sprite's own images.
+    fn block_entity(&self, out: &mut Out, it: &Item, fig: &Figure, seg: &Segment, asset: &ImageAsset) {
+        if it.alpha <= 0.0 {
+            return;
+        }
+        let [dx, dy] = [it.end[0] - it.start[0], it.end[1] - it.start[1]];
+        let (u, v) = ([2.0 * dx, 2.0 * dy], [-2.0 * dy, 2.0 * dx]);
+        let v = if seg.mirror != it.image_text_flags { [-v[0], -v[1]] } else { v };
+        let o = [it.start[0] - (u[0] + v[0]) * 0.5, it.start[1] - (u[1] + v[1]) * 0.5];
+        let r = dx.abs() + dy.abs();
+        let bounds = [it.start[0] - r, it.start[1] - r, it.start[0] + r, it.start[1] + r];
+        if !bounds.iter().all(|n| n.is_finite()) { return; }
+        let mut face = |image: &ImageAsset, row: u32, tint: [u8; 3]| {
+            let Some(e) = image.image.and_then(|id| self.assets.image(id)) else { return };
+            let side = e.w.max(1);
+            let top = side.saturating_mul(row).min(e.h.saturating_sub(side));
+            let paint = out.paints.len() as u32;
+            out.paints.push([0.0, top as f32, side as f32, (top + side).min(e.h) as f32]);
+            let kind = K_IMAGE | F_FACE | if self.tint.is_some() { F_TINT } else { 0 };
+            let color = rgba8(self.tint.unwrap_or(tint), it.alpha);
+            out.push(Prim { kind, group: 0, color, paint, a: [o[0] as f32, o[1] as f32, u[0] as f32, u[1] as f32],
+                b: [v[0] as f32, v[1] as f32, e.layer as f32, 0.0], c: e.uv() }, bounds);
+        };
+        face(asset, it.faces.0, fig.block_entity.as_deref().and_then(|b| b.tint).unwrap_or([255; 3]));
+        if it.faces.1 > 0 && let Some(cracks) = fig.image(1) {
+            face(cracks, it.faces.1 - 1, [255; 3]);
         }
     }
 

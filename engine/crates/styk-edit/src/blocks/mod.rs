@@ -16,6 +16,7 @@
 
 mod commands;
 mod effects;
+mod entity;
 mod gesture;
 mod landing;
 mod layer;

@@ -347,6 +347,8 @@ pub struct Figure {
     /// `_styk.blocks.world`: this figure is the carrier a key of a block layer holds, and names the world it shows
     /// (`Document::block_worlds`, [`crate::blocks`]). `None` for every other figure.
     pub block_world: Option<Arc<str>>,
+    /// A snapshot of the promoted block's appearance, with its own image assets.
+    pub block_entity: Option<Arc<crate::blocks::BlockDef>>,
     pub plan: FigurePlan,
     /// For a figure resolved from an instance's style overlay: the definition it was resolved from.
     pub base: Option<Arc<Figure>>,
@@ -368,6 +370,7 @@ impl Figure {
             && self.mesh.is_none()
             && self.box_figure.is_none()
             && self.block_world.is_none()
+            && self.block_entity.is_none()
     }
 }
 
@@ -459,6 +462,7 @@ pub struct Object {
     /// `_stykBox`: the facing and the parts' turns and tilts of a box figure's pose ([`crate::boxes`]). Held between keys:
     /// a tween keeps the earlier key's.
     pub box_pose: Option<Arc<crate::boxes::Pose>>,
+    pub block_pose: Option<Arc<crate::block_entity::Pose>>,
 }
 
 /// `color_transition` of a pose (`objectColor` of the recorded editor): each colour is

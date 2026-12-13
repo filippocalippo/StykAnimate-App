@@ -672,6 +672,29 @@ impl Editor {
 const CRACKS: &str = r#"{"id":"effect/cracks","name":"Cracks","data_url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=","frames":1,"frametime":1,"mean":[0,0,0,0]}"#;
 
 #[test]
+fn promotion_is_an_atomic_undoable_transfer_not_a_second_copy_or_a_clip() {
+    let mut editor = Editor::new();
+    editor.tick = 2.0;
+    let before = editor.report().clone();
+    let depth = editor.depth();
+    assert_eq!(editor.refused("convertBlockEntity", r#"[{"x":1,"y":10,"expected":2}]"#), "errors.blocks.invalidBlockEdit");
+    assert_eq!(editor.refused("convertBlockEntity", &format!(r#"[{{"x":1,"y":10,"cracks":{CRACKS}}}]"#)), "errors.blocks.invalidBlockEdit");
+    let cracks = CRACKS.replace(r#""frames":1"#, r#""frames":10"#);
+    let response = editor.ok("convertBlockEntity", &format!(r#"[{{"x":1,"y":10,"cracks":{cracks}}}]"#));
+    assert_eq!(editor.depth(), depth + 1);
+    let object = response.get("result").unwrap();
+    assert_eq!(object.get("root_x").and_then(Value::as_f64), Some(-8.0));
+    assert_eq!(object.get("root_y").and_then(Value::as_f64), Some(176.0));
+    assert_eq!(object.path(&["_stykBlock", "progress"]).and_then(Value::as_f64), Some(0.0));
+    assert_eq!(editor.cell("world-1", 1, 10), 1);
+    assert_eq!(editor.cell(&editor.keys()[1].1, 1, 10), 0);
+    assert_eq!(editor.cell("world-2", 1, 10), 0);
+    assert!(editor.clips().is_empty());
+    assert_eq!(editor.refused("convertBlockEntity", r#"[{"x":1,"y":10}]"#), "errors.blocks.nothingToBreakHere");
+    editor.undo_redo(&before);
+}
+
+#[test]
 fn an_animated_break_makes_its_clip_and_the_key_where_the_block_leaves_in_one_step() {
     let mut editor = Editor::new();
     // Auto key off: the effect's key is made all the same, where the cracks end.

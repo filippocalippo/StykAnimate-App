@@ -23,6 +23,7 @@ import {t as interfaceText} from './localization.mjs';
  */
 import {joinedDrawingSetsView} from './movieclip-drawings-view.mjs';
 import {spatialSections} from './spatial-controls.mjs';
+import {blockEntitySections} from './blocks/block-entity.mjs';
 import {boxLookSections, boxSections} from './blocks/box-sections.mjs';
 import {figureAngleDegrees} from './blocks/box-turn.mjs';
 import {drawingInspector, DRAWING_TOOLS} from './drawing-view.mjs';
@@ -183,7 +184,7 @@ function contextDescriptor({
   const segment = figure.segments[joint];
   const order = new Map(builderDrawables(figure).map((item, index) => [`${item.kind}:${item.index}`, index + 1]));
   // A box figure's Facing, or a part's Turn, leads its context; its Looks or Skin follow the figure's own sections (src/blocks/box-sections.mjs).
-  const spatial = builder ? [] : [...boxSections(editor, {joint: joint >= 0 && Boolean(segment), number}), ...spatialSections(editor, {hotkeyLabel})];
+  const spatial = builder ? [] : [...blockEntitySections(editor), ...boxSections(editor, {joint: joint >= 0 && Boolean(segment), number}), ...spatialSections(editor, {hotkeyLabel})];
   const shared = {range, scope, drawingSets, spatial, boxLooks: builder ? [] : boxLookSections(editor), order, tool, builder, builderBranch};
   // Pivot origins use -1; segment endpoint indices start at zero.
   return joint >= 0 && segment

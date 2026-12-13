@@ -901,6 +901,7 @@ impl Loader {
             base: None,
             box_figure,
             block_world,
+            block_entity: styk.get("blockEntity").filter(|v| num(v, "version") == Some(1.0)).and_then(|v| crate::blocks::definition(v, None)).map(Arc::new),
         })
     }
 
@@ -1292,6 +1293,7 @@ impl Loader {
             sticknodes_sprite,
             origin: origin_val.and_then(crate::origin::parse_pose).map(Arc::new),
             // An unchanged record of the same figure keeps the pose read from it.
+            block_pose: o.get("_stykBlock").and_then(crate::block_entity::Pose::read).map(Arc::new),
             box_pose: previous.filter(|(raw, typed)| typed.uid == uid && typed.figure == figure && typed.box_pose.is_some()
                 && box_pose_val.is_some_and(|pose| raw.get("_stykBox").is_some_and(|old| pose.same_node(old))))
                 .and_then(|(_, typed)| typed.box_pose.clone())

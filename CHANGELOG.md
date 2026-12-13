@@ -16,7 +16,8 @@ What's new in each version of StykAnimate.
 - Drop an item from the Library onto a hand to hold it, on block characters and stick figures alike.
 - Block layers: paint worlds wider than the stage in Draw, with a searchable palette and a hotbar on the number keys.
 - Bring in a build from a schematic or structure file.
-- Break and place blocks as animated effects: turn on Animated for the Break or Place tool in Draw. A broken block can leave a drop for a character to collect.
+- Select a painted block in Draw and turn it into a figure. Key its cracks, time the break and adjust the floating drop in Properties.
+- Turn on Animated for the Place tool to bring blocks into the scene.
 
 ### Fixed
 

@@ -10,6 +10,25 @@
  *   A block layer in Draw        the current block and the hotbar in the stage header, the palette in Properties (one
  *                                canvas grid with its search and category), the build dialog (src/blocks/block-*.mjs) */
 @layer features {
+  /* A block's pose lives beside the standard figure controls, even in a narrow dock. */
+  .block-entity-controls { display: grid; gap: var(--space-2); min-inline-size: 0; font: var(--type-small); }
+  .block-entity-slider { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1); }
+  .block-entity-slider > output { color: var(--accent-text-strong); font-variant-numeric: tabular-nums; }
+  .block-entity-slider > input { grid-column: 1 / -1; inline-size: 100%; margin: 0; min-inline-size: 0; }
+  .block-entity-slider:where(:has(:disabled)), .block-entity-toggle:where(:has(:disabled)) { color: var(--text-3); }
+  .block-entity-duration, .block-entity-actions, .block-entity-toggle, .block-entity-switches {
+    display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap;
+  }
+  .block-entity-duration, .block-entity-switches { justify-content: space-between; }
+  .block-entity-duration > input {
+    inline-size: 9ch; min-block-size: var(--control-sm); padding-inline: var(--space-2); font: inherit; text-align: end; font-variant-numeric: tabular-nums;
+    border: 0; border-radius: var(--radius-md); background-color: var(--surface-sunken); color: var(--text-1);
+  }
+  .block-entity-duration > input:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent-line), 0 0 0 3px var(--focus-halo); }
+  .block-entity-actions > .ui-button:first-child { flex: 1; }
+  .block-entity-switches { padding-block-start: var(--space-2); }
+  .block-entity-toggle > input { margin: 0; accent-color: var(--accent-strong); }
+
   /* ---- The Library while Blocks is chosen: its cards instead of the grid, the packs instead of the path ---- */
   .blocks-view, .blocks-origin, .blocks-notice { display: none; }
   :where(#user-library[data-source="blocks"]) .library-content > .blocks-view:not([hidden]) { display: block; }

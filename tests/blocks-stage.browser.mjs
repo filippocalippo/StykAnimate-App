@@ -126,6 +126,55 @@ async function paintersOrder(who) {
   return [above, swapped, undone];
 }
 
+/** A deterministic, made-up strip makes each crack stage directly measurable, without a game pack. */
+async function entityPixels(who) {
+  const cracks = {id: 'effect/cracks', name: 'Cracks', frames: 10, frametime: 1, mean: [0, 0, 0, 0],
+    data_url: dataUrl(rgbaPNG(16, 160, (x, y) => x < 8 ? [10, 20 * (1 + Math.floor(y / 16)), 30, 255] : [0, 0, 0, 0]))};
+  const uid = await page.evaluate(cracks => {
+    const e = styk.editor; e.seek(0);
+    const block = e.convertBlockEntity({layer: 'layer-2', x: 2, y: 2, cracks});
+    e.animateBlockBreak({length: 4});
+    e.select(null, -1); styk.requestRender();
+    return block.unique_id;
+  }, cracks);
+  const pts = [centre(2, 2, 1, .2, .20), centre(2, 2, 1, .55, .65), centre(3, 2, 1)];
+  const seek = async (tick, check, message) => {
+    await page.evaluate(t => { styk.editor.seek(t); styk.requestRender(); }, tick);
+    return view(1, pts, p => check(p) && near(p[2], RED), who + ': ' + message);
+  };
+  const full = await seek(0, p => near(p[0], RED) && near(p[1], RED), 'promoted sprite missing');
+  const half = await seek(2, p => near(p[0], [10, 100, 30]) && near(p[1], RED), 'no fifth crack stage');
+  const drop = await seek(4, p => near(p[0], [255, 255, 255]) && near(p[1], RED), 'no hovering drop, or grid double-rendered');
+  const again = await seek(2, p => near(p[0], [10, 100, 30]), 'backward scrub was different');
+  check(who + ': the sprite, crack and drop scrub independently of the adjacent tile', near(again[0], half[0]));
+  if (who === 'device') {
+    const samples = await page.evaluate(async points => {
+      const {createExportFrameRenderer} = await import('/src/engine/engine-export.mjs');
+      const e = styk.editor, stage = styk.state.renderer;
+      const worker = createExportFrameRenderer({width: 640, height: 480, smoothing: 'sprites'}, {stage, revision: e.revision, range: [0, 9]});
+      try {
+        await worker.load(e.report);
+        const samples = [];
+        for (const tick of [0, 2, 4, 2]) {
+          const {data, width} = await worker.renderPixelsTick(tick);
+          samples.push(points.map(([x, y]) => {
+            const i = 4 * (Math.round(x) + width * Math.round(y));
+            return Array.from(data.subarray(i, i + 4));
+          }));
+        }
+        return samples;
+      } finally { worker.dispose(); }
+    }, pts);
+    check('export worker: the full cell, intermediate crack and floating item agree with the stage even after seeking backwards',
+      [full, half, drop, again].every((pixels, i) => pixels.every((pixel, j) => near(pixel, samples[i][j], 4))), JSON.stringify(samples));
+  }
+  const box = await page.locator('#viewport').boundingBox();
+  await page.mouse.click(box.x + pts[0][0], box.y + pts[0][1]);
+  await page.waitForFunction(uid => styk.editor.selectedUid === uid, uid, {timeout: 5000});
+  check(who + ': reselect the figure by its visible body, away from either handle', await page.locator('[data-entity-field="progress"]').isVisible());
+  return [full, half, drop];
+}
+
 try {
   page = await openApp(false);
 
@@ -179,11 +228,11 @@ try {
   check('a cell smaller than two pixels is drawn in its block\'s mean colour', near(mean[0], [0, 200, 0], 30), JSON.stringify(mean));
   await page.locator('#viewport').screenshot({path: `${output}/zoom-far.png`});
 
-  const device = await paintersOrder('device');
+  const device = [...await paintersOrder('device'), ...await entityPixels('device')];
   await page.close();
   page = await openApp(true);
   check('the processor stage is on in the second page', await page.evaluate(() => styk.state.renderer.presentsLater === true));
-  const processor = await paintersOrder('processor');
+  const processor = [...await paintersOrder('processor'), ...await entityPixels('processor')];
   check('the graphics device and the processor show the same pixels', device.every((pixels, k) => pixels.every((pixel, i) => near(pixel, processor[k][i], 3))), JSON.stringify({device, processor}));
 
   check('no uncaught errors in the page', errors.length === 0, JSON.stringify(errors));

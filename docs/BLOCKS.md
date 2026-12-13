@@ -454,7 +454,20 @@ Draw opens on the layer, and the message says what came in, with Undo.
 
 ## Breaking, placing and drops
 
-Break and Place are effects of a block layer: effect clips whose target is the layer, lying in effect lanes under its
+**Paint or animate.** Place and Break edit a sparse painted world. To animate just one tile, click it with Select in Draw
+(or choose **Select to animate** beside Break) and choose **Convert to block entity**. A drag still selects a rectangle.
+The selected figure opens in Animate on its own track immediately above its world. Earlier frames keep their tiles.
+From the playhead, the tile is lifted out of every matching held exposure up to the first authored change at that cell.
+A later replacement or reappearance still belongs to the world. One undo restores the entire conversion.
+
+**Properties.** Scrub **Breakage** from 0 to 100 or use **Animate break**. It keys the current progress and a fully
+broken pose the requested number of frames later. The keys are ordinary timeline poses: move the second to retime,
+change the first key's easing, or add partial cracks by hand. The shortcut refuses to replace later work or to retime
+other figures on a shared track. At 100% the figure becomes a small drop, or disappears with Show drop off; select its
+timeline row to restore it. Size, lift and Float control the drop. The drop is the same figure: translation and
+opacity still work and the pose keeps playing after saving or opening on a computer without the original pack.
+
+**Compatibility.** Animated Place and existing Break clips remain effects of a block layer: clips whose target is the layer, lying under its
 row, edited in the Effects panel, saved, undone, copied and pasted like any clip. The effect only draws; the blocks
 change at a key of the layer, which the tool that makes the clip writes in the same history step.
 
@@ -515,10 +528,10 @@ none of them moves the key.
 
 **In the interface** (`src/blocks/block-effects.mjs`, which `block-tools.mjs` calls).
 
-- *The tools.* Break and Place in Draw have **Animated** in the stage header's options, with its length in **Frames**
-  beside it (12 for Break, 3 for Place, kept per tool in the editor setting `blocksAnimated`). With it on, a click makes
-  the clip and its key at the playhead, and a drag one clip for each further cell it crosses, in one history step; off,
-  the tools change the cells as before. The first Break clip brings the cracks in.
+- *The tools.* Place in Draw retains **Animated** in the stage header, with its length in **Frames** (3 by default).
+  A click makes a Place clip and a world key; a drag adds one for each cell it crosses, all in one undo.
+  A saved preference for legacy Animated Break no longer changes what the eraser does. Existing clips stay editable
+  without an automatic conversion that might change the intent of a collector or a retimed visual.
 - *The Effects panel.* With a block layer selected in Draw, or as the active layer with no figure selected, the panel's
   target is the layer: its clips are listed as any clips, each card leading with what it has (Break: **Pieces**,
   **Drop**, **Collected by**, a select of the figures on the frame and Nobody; Place: **Puff**), its timing the clip's own.
