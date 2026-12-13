@@ -6,23 +6,30 @@ What's new in each version of StykAnimate.
 
 ## [Unreleased]
 
+## [1.3.2]
+
+Shared course projects and smoother editing
+
 ### Added
 
-- On installations with a course service, sign in from Home to sync personal files across computers, work in shared group folders and get notes on individual versions. Teachers can issue accounts individually or in supervised batches, reset a password, suspend or retire a student, manage group access, browse classroom files and optionally share exercises. Students choose a private password on first sign-in.
+- Course accounts: sign in from Home to pick up your animations on another computer, work in group folders and read feedback on saved versions.
+- Teachers can manage student accounts and groups, share exercises and leave notes on any class project.
 
 ### Fixed
 
-- Fixed a startup error that could prevent the app from opening.
-- Fixed picking a colour in Draw failing to update the brush colour reliably.
-- Fixed effects inside nested movieclips sometimes being skipped during playback.
-- Fixed jagged edges in some exported frames with timeline filters.
-- Fixed Pivot imports and exports hanging after cancellation or an unexpected converter shutdown.
-- Fixed some projects with custom data showing incorrect joint positions.
+- Fixed an error that could prevent the app from opening.
+- Fixed installed Windows video codecs not appearing in Export.
+- Fixed the brush in Draw sometimes keeping the previous color after you picked a new one.
+- Fixed effects inside nested movieclips sometimes disappearing during playback.
+- Fixed jagged edges in exported frames with timeline filters.
+- Fixed Pivot imports and exports sometimes getting stuck after a cancellation or interruption.
+- Fixed incorrect joint positions in some projects with custom data.
 
 ### Performance
 
-- Faster opening, playback, scrubbing, posing and saving on large scenes with many figures, using significantly less memory.
-- Faster hovering, clicking and box selection on crowded canvases, including clicks on empty space.
+- Large scenes open and save faster, use less memory and feel smoother to play, scrub and pose.
+- Selecting figures and dragging a selection box are faster on crowded canvases.
+- Fewer pauses while editing long timelines with many undo steps.
 - Faster startup and a smaller download.
 
 ## [1.3.1]
