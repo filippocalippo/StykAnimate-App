@@ -75,7 +75,11 @@ try {
   await page.getByRole('searchbox',{name:'Search shortcuts'}).fill('add frame');
   check('Search filters commands',await page.locator('.hotkey-row:visible').count()===1);
   await page.getByRole('searchbox',{name:'Search shortcuts'}).fill('');
-  await rebind('handle-edit-hold','q'); await rebind('play-pan','F4');
+  // Q belongs to box turning: only an explicit replacement should make it a handle shortcut.
+  await rebind('handle-edit-hold','q');
+  check('Box turn protects Q until replacement',await page.locator('[data-hotkey-replace]').isVisible() && await page.evaluate(()=>styk.hotkeys.label('box-turn-left')==='Q'));
+  await page.locator('[data-hotkey-replace]').click();
+  await rebind('play-pan','F4');
   await closeSettings();
   await page.evaluate(()=>styk.settingsUI.flush());
   await page.reload(); await page.waitForFunction(()=>window.styk?.ready);

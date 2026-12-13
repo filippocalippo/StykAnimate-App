@@ -1,4 +1,5 @@
 import { chromium } from './support/playwright.mjs';
+import { openAppMenu } from './support/app-menu.mjs';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -161,7 +162,8 @@ try {
   const delayedFixture = { name: result.fixtures[0].name, mimeType: result.fixtures[0].mimeType, buffer: Buffer.from(result.fixtures[0].bytes) };
   await page.locator('#media-input').setInputFiles(delayedFixture);
   await page.waitForFunction(() => globalThis.__delayedMediaWorkers.at(-1)?.pending);
-  await page.locator('[data-action="menu"]').click(); await page.locator('#menu [data-action="new"]').click();
+  const fileMenu = await openAppMenu(page, 'file');
+  await fileMenu.locator('[data-action="new"]').click();
   await page.waitForFunction(() => window.styk.editor.report !== window.__beforeMediaDocument && globalThis.__delayedMediaWorkers.at(-1)?.terminated);
   const afterNew = await page.evaluate(() => ({ images: window.styk.editor.report.figure_types.filter(figure => figure.image_assets?.length).length, worker: globalThis.__delayedMediaWorkers.at(-1) }));
   assert.equal(afterNew.images, 0); assert.equal(afterNew.worker.posted, false); assert.equal(afterNew.worker.clearedDelay, true);

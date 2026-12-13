@@ -611,7 +611,7 @@ try {
     await page.locator("#retry-renderer").click({ timeout: 3000 }).catch(() => {});
     await page.waitForFunction(
       () =>
-        styk.state.renderer.stats.backend === "WebGPU" &&
+        styk.state.renderer?.stats?.backend === "WebGPU" &&
         document.querySelector("#renderer-error").hidden,
     );
     check("Reconnect restores WebGPU canvas and clears error", true);
@@ -667,7 +667,7 @@ try {
     await page.locator("#retry-renderer").click();
     await page.waitForFunction(
       () =>
-        styk.state.renderer.stats.backend === "WebGPU" &&
+        styk.state.renderer?.stats?.backend === "WebGPU" &&
         document.querySelector("#renderer-error").hidden,
     );
     await settle();
@@ -705,7 +705,7 @@ try {
     await page.locator("#retry-renderer").click();
     await page.waitForFunction(
       () =>
-        styk.state.renderer.stats.backend === "WebGPU" &&
+        styk.state.renderer?.stats?.backend === "WebGPU" &&
         document.querySelector("#renderer-error").hidden,
     );
   });
@@ -733,7 +733,7 @@ try {
     await page.locator("#retry-renderer").click();
     await page.waitForFunction(
       () =>
-        styk.state.renderer.stats.backend === "WebGPU" &&
+        styk.state.renderer?.stats?.backend === "WebGPU" &&
         document.querySelector("#renderer-error").hidden,
     );
   });

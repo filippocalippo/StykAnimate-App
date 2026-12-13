@@ -43,11 +43,13 @@ try {
   const canvas=page.locator('#scene');
   const box=await canvas.boundingBox();
   await page.mouse.click(box.x+box.width-35,box.y+35,{button:'right'});
+  await page.getByText('Paste as',{exact:true}).hover();
   await page.getByText('Paste instance',{exact:true}).waitFor({state:'visible'});
   await page.screenshot({path:'artifacts/figure-paste/paste-menu.png'});
   await page.getByText('Paste instance',{exact:true}).click();await settle();
   assert.ok(await page.evaluate(()=>styk.editor.selectedObjects.every(o=>o.figure_type_id===1)));
   await page.mouse.click(box.x+box.width-35,box.y+35,{button:'right'});
+  await page.getByText('Paste as',{exact:true}).hover();
   await page.getByText('Paste unique copy',{exact:true}).click();await settle();
   assert.ok(await page.evaluate(()=>styk.editor.selectedObjects.every(o=>o.figure_type_id!==1)));
   console.log('PASS right-click instance and unique copy actions');
@@ -77,6 +79,7 @@ try {
   await page.keyboard.press('Control+v');await settle();
   assert.deepEqual(await page.evaluate(()=>[styk.editor.selectedUid,styk.editor.object.figure_type_id]),[7,2]);
   await page.mouse.click(box.x+box.width-35,box.y+35,{button:'right'});
+  await page.getByText('Paste as',{exact:true}).hover();
   await page.getByText('Paste unique copy',{exact:true}).click();await settle();
   assert.ok(await page.evaluate(()=>styk.editor.selectedUid!==7&&styk.editor.object.figure_type_id!==2));
   assert.deepEqual(errors,[]);console.log('PASS movieclip Ctrl+V preserves identity and right-click unique copy separates it');

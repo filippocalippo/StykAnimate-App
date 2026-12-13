@@ -22,7 +22,9 @@ try {
  await page.mouse.click(point.x,point.y,{button:'right'});
  check('Right-click on a joint opens figure actions without editing',await page.locator('#menu [data-action="duplicate"]').isVisible()&&await page.evaluate(()=>!styk.state.drag&&JSON.stringify(styk.editor.frame))===before);
  await page.screenshot({path:`${out}/context.png`});
- await page.locator('#menu [data-action="selection-more"]').click();check('More figure actions remain available',await page.locator('#menu [data-action="locate-previous"]').isVisible());
+ await page.locator('#menu').getByRole('menuitem',{name:'More figure actions',exact:true}).click();
+ check('More figure actions remain available',await page.locator('.ui-menu[aria-label="More figure actions"] [data-action="locate-previous"]').isVisible());
+ await page.keyboard.press('Escape');
  await page.keyboard.press('Escape');
  await page.mouse.click(point.x,point.y,{button:'right'});
  await page.mouse.move(viewport.x+100,viewport.y+70);await page.mouse.down();
