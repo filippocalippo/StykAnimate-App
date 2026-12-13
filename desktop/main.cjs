@@ -289,6 +289,11 @@ function unsavedPrompt({ restart = false } = {}) {
   };
 }
 
+function newVfwExports() {
+  const root = app.isPackaged ? path.join(process.resourcesPath, 'vfw') : path.join(APP_ROOT, 'native', 'bin');
+  return new VfwExportService({helperPaths: {x86: path.join(root, 'x86', 'styk-vfw.exe'), x64: path.join(root, 'x64', 'styk-vfw.exe')}, tempRoot: app.getPath('temp')});
+}
+
 function registerIpc() {
   handle('styk:update-state', event => { trusted(event); return updates.snapshot(); });
   handle('styk:update-check', event => { trusted(event); void updates.check(); return updates.snapshot(); });
@@ -440,8 +445,7 @@ function registerIpc() {
     if (result.canceled || !result.filePath) { await videoExports.cancel(token).catch(() => {}); return { saved: false }; }
     return videoExports.save(token, result.filePath);
   });
-  const vfwRoot = app.isPackaged ? path.join(process.resourcesPath, 'vfw') : path.join(APP_ROOT, 'native', 'bin');
-  vfwExports = new VfwExportService({helperPaths: {x86: path.join(vfwRoot, 'x86', 'styk-vfw.exe'), x64: path.join(vfwRoot, 'x64', 'styk-vfw.exe')}, tempRoot: app.getPath('temp')});
+  vfwExports = newVfwExports();
   for (const [channel, method] of [
     ['vfw-capabilities', 'capabilities'], ['vfw-begin', 'begin'], ['vfw-frame-begin', 'beginFrame'], ['vfw-frame-chunk', 'writeFrameChunk'],
     ['vfw-frame-end', 'endFrame'], ['vfw-finish', 'finish'], ['vfw-read', 'read'], ['vfw-cancel', 'cancel'],
@@ -826,7 +830,11 @@ async function createWindow(storageCleared = Promise.resolve()) {
     projectFiles.clear();
     void fileStreams?.dispose?.().catch(() => {});
     void videoExports?.dispose?.().catch(() => {});
-    void vfwExports?.dispose?.().catch(() => {});
+    // VFW disposal is terminal. Retire the old renderer's jobs and settings,
+    // not the next renderer's ability to enumerate or use Windows codecs.
+    const previousVfw = vfwExports;
+    if (!quitting) vfwExports = newVfwExports();
+    void previousVfw?.dispose().catch(() => {});
     void audioImports?.dispose?.().catch(() => {});
   };
   window.webContents.on('render-process-gone', (_event, details) => {
