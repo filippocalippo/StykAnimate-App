@@ -24,10 +24,10 @@ export const SESSION_READS = Object.freeze(['animationValue', 'vfxEffects', 'seg
  * (the session's `bakeMovieclipBegin`, `bakeMovieclipSample` and `bakeMovieclipPublish`, with the thread given back between them) and
  * the drawing pixel commits (`commitDrawingPixels`, `resampleDrawing`) are the owner's compositions of session calls; `undo` and `redo` are its own. */
 export const SESSION_COMMANDS = Object.freeze([
-  'addAnimationKey', 'addAnimationKeys', 'addAudioTrack', 'addBlockDefinitions', 'addBlockEffect', 'animateBlockBreak', 'convertBlockEntity', 'addCameraMotion', 'addConnector', 'addDraftFrame', 'addDrawingFrame', 'addFigure',
+  'addAnimationKey', 'addAnimationKeys', 'addAudioTrack', 'addBlockDefinitions', 'addBlockEffect', 'addCameraMotion', 'addConnector', 'addDraftFrame', 'addDrawingFrame', 'addFigure',
   'addFigureInFrames', 'addMovieclipToNextKeyframes', 'addPaletteColor', 'addPaletteColors', 'addPolygon', 'addSegment', 'addSegments',
   'addSpriteSegment', 'addVfx', 'addVfxClip', 'addVfxGroup', 'addVfxGroupEffect', 'addVfxUserPreset', 'addWeightedJoint', 'alignCameraToView',
-  'alignFiguresInFrames', 'alignHandle', 'alignSelection', 'applyCameraToFigures', 'applyVfxPreset', 'arrangeLayers', 'assignFiguresToLayer',
+  'alignFiguresInFrames', 'alignHandle', 'alignSelection', 'animateBlockBreak', 'applyCameraToFigures', 'applyVfxPreset', 'arrangeLayers', 'assignFiguresToLayer',
   'autoKeyDrawing', 'bakeCameraMotion', 'bakeMovieclipBegin', 'bakeMovieclipCancel', 'bakeMovieclipPublish', 'bakeMovieclipSample',
   'beginAnimationEdit', 'beginBlockMove', 'beginBlockPaint', 'beginCameraDrag', 'beginDrag', 'beginDuplicateDrag',
   'beginFigureHandleDrag', 'beginFrameDraft', 'beginFrameDraftPreview', 'beginHandleEditDrag', 'beginMotionPathEdit', 'beginRigDrag',
@@ -36,7 +36,7 @@ export const SESSION_COMMANDS = Object.freeze([
   'cancelFigureHandleDrag', 'cancelHandleEditDrag', 'cancelMotionPathEdit', 'cancelRigDrag', 'cancelVfxClipEdit', 'centerCamera', 'centerFigure',
   'centerFiguresInFrames', 'changeBranchThickness', 'clearBlocks', 'combineJoinedFigure', 'commitAnimationEdit', 'commitBlockMove', 'commitBlockPaint', 'commitCameraDrag', 'commitDrag',
   'commitDrawingPixels', 'commitFigureHandleDrag', 'commitFrameDraft', 'commitHandleEditDrag', 'commitMotionPathEdit', 'commitRigDrag',
-  'commitVfxClipEdit', 'convertSegment', 'copyAudioClip', 'copyCamera', 'copyCameraMotion', 'copySegmentValues', 'copySelection', 'copyVfxClip',
+  'commitVfxClipEdit', 'convertBlockEntity', 'convertSegment', 'copyAudioClip', 'copyCamera', 'copyCameraMotion', 'copySegmentValues', 'copySelection', 'copyVfxClip',
   'createBlockLayer', 'createDrawingLayer', 'createEmptyMovieclip', 'createLayer', 'createLayerFolder', 'createMovieclip', 'cutAudioClip', 'cutSelection',
   'deleteAudioClip', 'deleteAudioTrack', 'deleteCameraMotion', 'deleteFigure', 'deleteFiguresInFrames', 'deleteLayer', 'deleteLayerFolder',
   'deleteSegment', 'deleteSelection', 'deleteSingleSegment', 'deleteVfxClip', 'deleteVfxClipKeys', 'detachFiguresInFrames', 'disableFrameDrafts',
