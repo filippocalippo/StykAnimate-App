@@ -56,8 +56,8 @@ cargo test -p styk-platform --lib library_write_tests
 
 ## Validation status
 
-- Host Android Rust: the four pressure/selection workflows passed in the 58-test host suite. The platform file-writing checks passed all three non-destructive tests, including no-replace and temporary-file cleanup. The machine’s real Recycle Bin test is ignored by design.
+- Host Android Rust: the four pressure/selection workflows passed in the 62-test host suite. The platform file-writing checks passed all three non-destructive tests, including no-replace and temporary-file cleanup. The machine’s real Recycle Bin test is ignored by design.
 - Desktop JVM: 28 editor tests passed without skips, including two Build tests, two camera tests, two private library tests and two picker mathematics tests. The Draw highlight follows the active layer independently of stale Animate selections.
-- Layout: 191/191 app-wide captures passed a nonblank-image scan. Inspected upright and landscape phone previews, the layer inspector, tablet effects, the colour plane and the fullscreen eyedropper. This guard catches blank captures, not all rendering defects.
+- Layout: 193/193 app-wide captures passed a nonblank-image scan. Inspected upright and landscape phone previews, the layer inspector, tablet effects, the colour plane and the fullscreen eyedropper. This guard catches blank captures, not all rendering defects.
 - Emulator: the packaged sample completed private-library add, camera motion and grid, drawing and floating paste, including undo, on the Android x86_64 emulator. The colour picker also passed touch-based cancel and scene sampling. Temporary file collision/restore was checked on both API 26 and 36. See the [preview matrix](ANDROID-PORT.md) for limitations.
 - Not verified by this matrix: physical stylus feel and palm rejection, on-device ARM64 GPU performance, vendor storage compatibility across supported OS versions and exhaustive desktop project parity.

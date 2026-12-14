@@ -274,7 +274,11 @@ private fun Summary(way: ShareWay) {
             val count = core.selection.value.figures
             if (count == 0) text("native.share.selectFigure") else text("native.share.figureSummary", "count" to count)
         }
-        ShareWay.PIVOT, ShareWay.PROJECT -> text("native.share.summaryFrames", "frames" to core.editor.value.frames, "seconds" to Math.round(seconds * 10) / 10.0)
+        ShareWay.PIVOT, ShareWay.PROJECT -> {
+            // Held frames affect the duration, not the number of authored frames.
+            val frames = core.editor.value.frames
+            text("native.share.summaryFrames", "frames" to frames, "count" to frames, "seconds" to Math.round(seconds * 10) / 10.0)
+        }
         else -> text("native.share.summary", "width" to stage.canvasWidth, "height" to stage.canvasHeight, "seconds" to Math.round(seconds * 10) / 10.0)
     }
     Text(line, style = StykType.body, color = StykTheme.colors.text3, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)

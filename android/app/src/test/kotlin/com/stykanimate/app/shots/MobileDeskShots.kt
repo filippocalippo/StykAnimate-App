@@ -8,6 +8,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.stykanimate.app.core.LocalCore
+import com.stykanimate.app.core.LocalLanguage
+import com.stykanimate.engine.generated.setSetting
 import com.stykanimate.app.settings.settingsOverlay
 import com.stykanimate.app.shell.AppScreens
 import com.stykanimate.app.shell.Editor
@@ -27,6 +29,23 @@ import org.junit.Test
 /** The real Rust CPU stage inside the same Compose shell, including compact constraints and large accessibility type. */
 class MobileDeskShots {
     @get:Rule val paparazzi = shots()
+
+    @Test
+    fun italianHomeAndEditor() {
+        TestCore.start().use { core ->
+            core.device(true, 390f, 824f)
+            core.send { setSetting("locale", "it") }
+            core.testing.await { it.settings.applied.any { row -> row.key == "locale" && row.value == "it" } }
+            paparazzi.shoot("desk-italian-home", ShotSize.PHONE, false, core) {
+                CompositionLocalProvider(LocalLanguage provides "it") { AppScreens(core) }
+            }
+            core.open(TestCore.file("android/app/src/main/assets/lessons/Sprint.json"))
+            core.testing.await { it.documents.active != 0L && it.editor.frames == 12 && !it.playhead.pending }
+            paparazzi.shoot("desk-italian-editor", ShotSize.PHONE_SIDE, true, core) {
+                CompositionLocalProvider(LocalLanguage provides "it") { AppScreens(core) }
+            }
+        }
+    }
 
     @Test
     fun editorAndDestinations() {

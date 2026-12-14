@@ -76,6 +76,16 @@ the replacement must have a different lineage. The test scrolls Home's lazy list
 below the fold. Each measured visit is logged with the tag `StykRepeat`; the values include app and test overhead.
 PSS is for that process on that emulator, not a device budget.
 
+For pose tests, PixelCopy verifies that artwork reached the surface. The actual drag targets a projected,
+movable joint, not the median dark pixel in that artwork. The test drives one continuous finger gesture
+through the activity, verifies the in-flight response, and checks the same joint's movement after release,
+two-finger Undo and Redo. A force-stop in the edit phase is intentional: the runner requires the prior
+durability handshake and a new process with a recovered revision before the result can pass.
+
+The Italian interface test switches only the application setting. It locates the translated Sprint card and
+opens the project format in the Share sheet without exporting or launching an external app. It restores the
+previous application locale. Test fixtures never require the system language or user account to change.
+
 For an instrumented **CPU-only diagnostic**, use `-Pstyk.rasterProbe=true` on an isolated debug build.
 Rebuild both app and test APKs without this switch before measuring the normal renderer or delivering a preview.
 Run `--phase stress` and `--phase graphics` on both builds. A reduction in submitted frames is acceptable only if

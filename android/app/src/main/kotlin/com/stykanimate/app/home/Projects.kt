@@ -206,11 +206,8 @@ internal fun ProjectTile(
         ) {
             ProjectPicture(picture, stamp, Modifier.fillMaxWidth().aspectRatio(16f / 9f), glyph = glyph, preview = preview, missing = missing, radius = 0.dp)
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = StykType.title, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(meta, style = StykType.caption, color = if (missing) colors.danger else colors.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Marks(pinned, badge)
+                ProjectWords(name, meta, badge, missing, wide = true, Modifier.weight(1f))
+                if (pinned) Pin()
             }
         }
         return
@@ -230,22 +227,33 @@ internal fun ProjectTile(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         ProjectPicture(picture, stamp, Modifier.size(104.dp, 62.dp).border(1.dp, colors.line1, RoundedCornerShape(12.dp)), glyph = glyph, preview = preview, missing = missing)
-        Column(Modifier.weight(1f).alpha(if (missing) 0.75f else 1f)) {
-            Text(name, style = StykType.title, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(meta, style = StykType.body.copy(fontSize = StykType.caption.fontSize * 1.08f), color = if (missing) colors.danger else colors.text3, maxLines = if (badge.isEmpty()) 1 else 2, overflow = TextOverflow.Ellipsis)
-        }
-        Marks(pinned, badge)
+        ProjectWords(name, meta, badge, missing, wide = false, Modifier.weight(1f).alpha(if (missing) 0.75f else 1f))
+        if (pinned) Pin()
     }
 }
 
-/** The pin of a pinned project; a sample's badge. */
+/** A trailing badge left only a few letters of the sample name at phone width, particularly outside English.
+ * Keep sample metadata underneath the name and allow both to wrap. File rows retain their one-line rhythm. */
 @Composable
-private fun Marks(pinned: Boolean, badge: String) {
+private fun ProjectWords(name: String, meta: String, badge: String, missing: Boolean, wide: Boolean, modifier: Modifier) {
     val colors = StykTheme.colors
-    if (pinned) StykIcon("pin", tint = colors.accentText, size = 18.dp, contentDescription = text("home.project.pinned"))
-    if (badge.isNotEmpty()) {
-        Text(badge, style = StykType.caption.copy(fontWeight = FontWeight(600)), color = colors.text2, modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.well).padding(horizontal = 12.dp, vertical = 6.dp))
+    val sample = badge.isNotEmpty()
+    Column(modifier) {
+        if (sample) {
+            Text(badge.replaceFirstChar { it.titlecase() }, style = StykType.caption.copy(fontWeight = FontWeight(600)),
+                color = colors.accentText)
+        }
+        Text(name, style = StykType.title, color = colors.text1,
+            maxLines = if (sample) 2 else 1, overflow = TextOverflow.Ellipsis)
+        val style = if (wide) StykType.caption else StykType.body.copy(fontSize = StykType.caption.fontSize * 1.08f)
+        Text(meta, style = style, color = if (missing) colors.danger else colors.text3,
+            maxLines = if (sample) 3 else 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+@Composable
+private fun Pin() {
+    StykIcon("pin", tint = StykTheme.colors.accentText, size = 18.dp, contentDescription = text("home.project.pinned"))
 }
 
 /** Where a moved card may land: this composable's bounds, under [key], while it is laid out. */

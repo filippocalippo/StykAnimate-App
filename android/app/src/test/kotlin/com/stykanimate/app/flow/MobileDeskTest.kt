@@ -22,6 +22,7 @@ import com.stykanimate.app.testing.stageAt
 import com.stykanimate.app.stage.dockModifier
 import com.stykanimate.engine.DockModifier
 import com.stykanimate.engine.Press
+import com.stykanimate.engine.StykText
 import com.stykanimate.app.tools.destination
 import com.stykanimate.engine.generated.Preferences
 import com.stykanimate.engine.generated.SettingValue
@@ -189,6 +190,23 @@ class MobileDeskTest {
             core.testing.await { it.stage.modifiers.any { b -> b.id == button.id && b.active } }
             core.modifier(DockModifier.STRETCH, Press.CANCEL, 1_310L)
             core.testing.await { it.stage.modifiers.any { b -> b.id == button.id && !b.active } }
+        }
+    }
+
+    @Test
+    fun appLocaleControlsBothTheRegistryAndMobilePluralLabels() {
+        TestCore.start().use { core ->
+            core.send { setSetting("locale", "it") }
+            val changed = core.testing.await { it.settings.displayPreferences().locale == "it" }
+            assertEquals("Corsa mattutina", StykText.get("native.phone.sprintName", "it"))
+            assertTrue(changed.registry.commands.any { it.id == "undo" && it.label == "Annulla" })
+            fun summary(n: Int) = StykText.get("native.share.summaryFrames", "it",
+                mapOf("frames" to n, "count" to n, "seconds" to 0.5))
+            assertEquals("1 fotogramma \u00b7 0,5 s", summary(1))
+            assertEquals("3 fotogrammi \u00b7 0,5 s", summary(3))
+            core.send { setSetting("locale", "en") }
+            val english = core.testing.await { it.settings.displayPreferences().locale == "en" }
+            assertTrue(english.registry.commands.any { it.id == "undo" && it.label == "Undo" })
         }
     }
 

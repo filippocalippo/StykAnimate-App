@@ -40,7 +40,7 @@ rig, vendor encoder, external file provider or unmeasured device. See [the scree
 ## Evidence by execution environment
 
 - **Windows host, not a phone.** The JavaScript regression suite passed 2,955 tests, with 21 skipped. The Android Rust
-  crate passed 62 host tests including surface recovery, transport wakeups and scrub ordering. The binding and app passed 39 and 83 JVM flow tests
+  crate passed 62 host tests including surface recovery, transport wakeups and scrub ordering. The binding and app passed 39 and 84 JVM flow tests
   respectively. A host GPU comparison on Vulkan and GLES passed all 16 image comparisons, with three forced device
   losses per backend. These results do not demonstrate that a physical phone accepts a particular GPU or codec.
 - **Desktop → live Android app → desktop.** The desktop editor saved a 24-key / 48-tick animation. On the x86_64
@@ -56,11 +56,17 @@ rig, vendor encoder, external file provider or unmeasured device. See [the scree
   They use dedicated virtual profiles, debug apps and synthetic fixtures. An instrumented slow provider, test-only
   process switches and forced memory pressure are not physical-device measurements. The primary image checked the
   effect fixture at 0, 6, 12, 18 and back to 6 after a critical trim; all five checks had zero solid-pixel errors.
-  Both systems passed 18 interaction tests in 12 classes, including twelve alternating project opens, playback
+  Both systems passed 19 interaction tests in 13 classes, including twelve alternating project opens, playback
   without further input, phone timeline gestures, Build, effects, paint, camera and Library operations.
   The legacy AAC test checks the final 10 ms of an audio clip that ends at the video boundary, not just its start.
   GIF cadence at 24 and 30 frames/s now spans exactly 2.000 and 4.800 seconds respectively. The 48-frame H.264
   export covered 2.000 seconds. A genuine Pivot round-trip was reopened and compared by the desktop.
+- **Italian interface.** Both emulator images switched the app language, opened the translated running example,
+  navigated to project sharing and verified the pluralized count and enabled action. The 193 layout captures
+  include compact Italian Home and the landscape editor. These are nonblank-image checks, not usability testing.
+  On API 26 one earlier panel test timed out during AndroidX Activity teardown after capturing the committed
+  edit. The complete three-test panel class passed in a fresh test process; keep the lifecycle issue on the
+  device checklist rather than treating a passing rerun as an explanation.
 - **ARM64 build only.** Check the APK signature, package, native ABI, ELF and ZIP alignment before handing it to a
   tester. Matching the JVM code with the x86_64 build is useful, but it does not execute the ARM library. No result
   here establishes a successful install or runtime on physical ARM64 hardware.
@@ -77,6 +83,14 @@ coalescing: not every command is expected to produce a separate presented frame.
 | Forced CPU after retention | 51.92 ms | 83.49 ms | 25 presentations; three recreated stages passed comparison. |
 | Fresh emulator, normal virtual GLES | 36.69 ms | 57.87 ms | Cold-start example, not a minimum guarantee. |
 | Earlier quiet, longer-lived emulator runs | 95–123 ms | 134–197 ms | Configuration, renderer age and host load matter. |
+
+A separate comparison used the same five seek bursts before and after the render queue began retaining
+only the last **consecutive absolute** seek. The 2,005 requests took 1,505 then 336 ms on the API 26 CPU
+emulator, and 2,512 then 677 ms on the API 36.1 GLES emulator. The corresponding later independent seek
+medians / p95s were 39.28 / 75.52 ms and 68.59 / 97.23 ms. Each of the three recreated windows still
+showed the correct frame. These are individual runs, not controlled hardware speedups: host load, how long the
+emulator has been running and GPU scheduling vary. Serialized host tests cover barriers around edits,
+queries, surface changes, compound batches and invalid records.
 
 Under severe virtual GPU stalls the median has exceeded 300 ms. An overloaded emulator also reported a surface
 configuration failure while resizing. A failed configuration must leave the target unavailable; acquiring a frame on

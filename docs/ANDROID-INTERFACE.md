@@ -228,6 +228,10 @@ Every text comes from the core's catalogue: labels arrive translated in the fact
 `text(key)`. A text only the phone interface has gets a key under `native.phone.` in
 `engine/crates/styk-core/messages/en.json` (the native front ends' additions to the catalogue, docs/LOCALIZATION.md);
 `strings.xml` holds only the app's name.
+Native translations live alongside English in optional `messages/<id>.json`. The build rejects unknown keys,
+duplicate entries, changed argument names or a plain label replacing a plural. Missing translations fall back
+per key. The Italian file covers the 235 native additions at this checkpoint, separately from the generated
+desktop catalogues. Test both a compact phone and a landscape sheet after changing a translation.
 
 ## Speed and feel
 

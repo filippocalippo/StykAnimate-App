@@ -533,6 +533,19 @@ mod tests {
     }
 
     #[test]
+    fn native_mobile_messages_follow_the_project_locale_and_fallback_per_key() {
+        let it = Presentation::new("it").unwrap();
+        assert_eq!(it.text(&Msg::new("native.phone.projects")), "Progetti");
+        assert_eq!(it.text(&Msg::new("native.phone.sprintName")), "Corsa mattutina");
+        assert_eq!(it.text(&Msg::count("native.home.frames", 1.0)), "1 fotogramma");
+        assert_eq!(it.text(&Msg::count("native.home.frames", 3.0)), "3 fotogrammi");
+        assert_eq!(it.text(&Msg::new("native.files.saveDenied")), "Accesso al file negato. Salva una copia altrove.");
+        let other = Presentation::new("de").unwrap();
+        assert_eq!(other.text(&Msg::new("common.cancel")), "Abbrechen");
+        assert_eq!(english(&Msg::new("native.phone.projects")), "Projects");
+    }
+
+    #[test]
     fn a_message_falls_back_to_english_with_english_plural_rules() {
         let german = Presentation::new("de").unwrap();
         assert_eq!(german.text(&Msg::new("common.cancel")), "Abbrechen");
