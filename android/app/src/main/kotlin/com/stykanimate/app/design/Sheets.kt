@@ -15,7 +15,11 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -43,10 +47,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.dismiss
+import com.stykanimate.app.core.text
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -74,6 +83,7 @@ fun StykSheet(
     sideWidth: Dp = 360.dp,
     actions: @Composable (() -> Unit)? = null,
     tabs: @Composable (() -> Unit)? = null,
+    scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = StykTheme.colors
@@ -93,7 +103,7 @@ fun StykSheet(
             state,
             enter = enter + fadeIn(tween(StykMotion.STANDARD)),
             exit = exit + fadeOut(tween(StykMotion.EXIT)),
-            modifier = Modifier.align(
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).align(
                 when (placement) {
                     SheetPlacement.BOTTOM -> Alignment.BottomCenter
                     SheetPlacement.END -> Alignment.CenterEnd
@@ -114,7 +124,14 @@ fun StykSheet(
                     .elevated(shape)
                     .clip(shape)
                     .background(colors.raised)
-                    .semantics { traversalIndex = -1f },
+                    // Keep touches on blank sheet areas out of the SurfaceView underneath. Child controls still own
+                    // their gestures; in particular this handler never consumes a nested scroll or slider drag.
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                    .semantics {
+                        traversalIndex = -1f
+                        paneTitle = title
+                        dismiss { onDismiss(); true }
+                    },
             ) {
                 Box(
                     Modifier
@@ -131,11 +148,13 @@ fun StykSheet(
                     if (bottom) Box(Modifier.align(Alignment.TopCenter).padding(top = 7.dp).size(36.dp, 4.dp).clip(RoundedCornerShape(4.dp)).background(colors.line2))
                     Row(Modifier.fillMaxSize().padding(start = 18.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(title, style = StykType.title, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        actions?.invoke()
+                        if (actions != null) actions() else IconButton("close", text("common.close"), onDismiss)
                     }
                 }
                 tabs?.invoke()
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 18.dp), content = content)
+                val body = Modifier.weight(1f, fill = false)
+                val viewport = if (scrollable) body.verticalScroll(rememberScrollState()) else body
+                Column(viewport.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 18.dp), content = content)
             }
         }
     }
@@ -145,32 +164,72 @@ fun StykSheet(
 data class PanelTab(val id: String, val icon: String, val label: String)
 
 /**
- * The tabs under a panel sheet's title (`.ptabs`): Properties, Effects, Layers, Camera, Library. Each is a glyph with its
- * word; the selected one is tinted.
+ * Keep every normal-size tab visible in the five-tab inspector. Share unused space, not text truncation:
+ * Properties can take a little more room than FX. Six tabs, translated labels or accessibility text can
+ * scroll instead of squeezing the targets. [available] includes the two gutters and inter-tab gaps.
  */
+internal fun inspectorTabs(available: Dp, labels: List<Dp>): List<Dp> {
+    if (labels.isEmpty()) return emptyList()
+    val content = available - 20.dp - 2.dp * (labels.size - 1)
+    val natural = labels.map { maxOf(48.dp, it + 4.dp) }
+    val occupied = natural.fold(0.dp) { total, w -> total + w }
+    if (occupied > content || labels.size > 5) return natural.map { maxOf(it, 76.dp) }
+    // Allocate the same width where possible; take unusually wide labels out of the remaining budget first.
+    var budget = content
+    var count = labels.size
+    var equal = budget / count
+    for (width in natural.sortedDescending()) {
+        if (width <= equal || count <= 1) break
+        budget -= width
+        count--
+        equal = budget / count
+    }
+    return natural.map { maxOf(it, minOf(96.dp, equal)) }
+}
+
+/** Inspector tabs fit the current sheet, and selecting a command from search scrolls its destination into view. */
 @Composable
 fun PanelTabs(tabs: List<PanelTab>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val colors = StykTheme.colors
-    Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        for (tab in tabs) {
-            val on = tab.id == selected
-            Column(
-                Modifier
-                    .width(68.dp)
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (on) colors.selected else androidx.compose.ui.graphics.Color.Transparent)
-                    .press({ onSelect(tab.id) }, null, true, tab.label, Role.Tab)
-                    .semantics { this.selected = on }
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-            ) {
-                StykIcon(tab.icon, tint = if (on) colors.accentText else colors.text2, size = 20.dp)
-                Text(tab.label, style = StykType.caption.copy(fontSize = StykType.caption.fontSize * 0.92f), color = if (on) colors.accentText else colors.text2, maxLines = 1)
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val current = tabs.indexOfFirst { it.id == selected }
+    val type = StykType.caption.copy(fontSize = StykType.caption.fontSize * 0.92f)
+    val measure = rememberTextMeasurer()
+    val labels = remember(tabs, type, measure, density) {
+        tabs.map { with(density) { measure.measure(it.label, style = type, maxLines = 1).size.width.toDp() } }
+    }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val widths = remember(maxWidth, labels) { inspectorTabs(maxWidth, labels) }
+        val visible = maxWidth
+        androidx.compose.runtime.LaunchedEffect(current, density, widths, visible) {
+            if (current >= 0) {
+                val before = widths.take(current).fold(10.dp) { total, width -> total + width + 2.dp }
+                val middle = before + widths[current] / 2
+                scroll.animateScrollTo(with(density) { (middle - visible / 2).coerceAtLeast(0.dp).roundToPx() })
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                val on = tab.id == selected
+                Column(
+                    Modifier
+                        .width(widths[index])
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (on) colors.selected else androidx.compose.ui.graphics.Color.Transparent)
+                        .press({ onSelect(tab.id) }, null, true, tab.label, Role.Tab)
+                        .semantics { this.selected = on }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                ) {
+                    StykIcon(tab.icon, tint = if (on) colors.accentText else colors.text2, size = 20.dp)
+                    Text(tab.label, style = type, color = if (on) colors.accentText else colors.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

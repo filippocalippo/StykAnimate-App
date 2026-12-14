@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -62,6 +63,10 @@ private const val PENDING = 0
 private const val TAPPED = 1
 private const val MOVED = 2
 private const val HELD = 3
+private const val RELEASE_TO_PARENT = 4
+
+/** A mostly vertical swipe belongs to the surrounding panel; never arm a scrub on that motion. */
+internal fun chipShouldScrub(dx: Float, dy: Float): Boolean = kotlin.math.abs(dx) > kotlin.math.abs(dy)
 
 /** How much finer a drag gets as the finger rises above the chip: ×1, ×½, ×⅕, ×1/20 (the mockup's `values.js`). */
 internal fun fineness(raisedDp: Float): Double = when {
@@ -120,50 +125,67 @@ fun ValueChip(
             .semantics {
                 contentDescription = label
                 stateDescription = text
-                onClick { tap(); true }
+                if (enabled) onClick { tap(); true } else disabled()
             }
             .then(
-                if (!enabled) Modifier else Modifier.pointerInput(step) {
+                if (!enabled) Modifier else Modifier.pointerInput(step, label) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val origin = down.position
-                        // A tap opens the number pad; a hold that never moved answers with the chip's menu; a move past the
-                        // slop scrubs.
+                        // Claim horizontal intent only. A second pointer, a parent that already scrolled or a
+                        // vertical swipe must not turn a pass through a long panel into document edits.
                         val outcome = withTimeoutOrNull(longPressMillis) {
                             var result = PENDING
                             while (result == PENDING) {
-                                val change = awaitPointerEvent(PointerEventPass.Main).changes.firstOrNull { it.id == down.id }
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id }
                                 result = when {
-                                    change == null || !change.pressed -> TAPPED
-                                    (change.position - origin).getDistance() > slop -> MOVED
-                                    else -> PENDING
+                                    change == null || change.isConsumed || event.changes.any { it.id != down.id && it.pressed } -> RELEASE_TO_PARENT
+                                    !change.pressed -> TAPPED
+                                    (change.position - origin).getDistance() <= slop -> PENDING
+                                    !chipShouldScrub(change.position.x - origin.x, change.position.y - origin.y) -> RELEASE_TO_PARENT
+                                    else -> { change.consume(); MOVED }
                                 }
                             }
                             result
                         } ?: HELD
+                        if (outcome == RELEASE_TO_PARENT) return@awaitEachGesture
                         if (outcome == TAPPED) { tap(); return@awaitEachGesture }
-                        if (outcome == HELD) { haptics.longPress(); hold?.invoke(); return@awaitEachGesture }
-                        scrubbing = true
-                        edit(ValueEdit.Begin)
-                        val from = start
-                        var travelled = 0.0
-                        var steps = 0L
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || event.changes.count { it.pressed } > 1) { edit(ValueEdit.Cancel); break }
-                            val raised = with(density) { (origin.y - change.position.y).coerceAtLeast(0f).toDp().value }
-                            fine = fineness(raised)
-                            travelled += with(density) { change.positionChange().x.toDp().value } / 8.0 * fine
-                            change.consume()
-                            val next = kotlin.math.round(travelled).toLong()
-                            if (next != steps) { steps = next; haptics.tick() }
-                            val current = from + travelled * step
-                            if (!change.pressed) { edit(ValueEdit.Commit(current)); break }
-                            edit(ValueEdit.Preview(current))
+                        if (outcome == HELD) {
+                            if (hold != null) { haptics.longPress(); hold?.invoke() } else tap()
+                            return@awaitEachGesture
                         }
-                        scrubbing = false
-                        fine = 1.0
+                        scrubbing = true
+                        val notify = edit
+                        var committed = false
+                        try {
+                            notify(ValueEdit.Begin)
+                            val from = start
+                            var travelled = 0.0
+                            var steps = 0L
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                                val raised = with(density) { (origin.y - change.position.y).coerceAtLeast(0f).toDp().value }
+                                fine = fineness(raised)
+                                travelled += with(density) { change.positionChange().x.toDp().value } / 8.0 * fine
+                                change.consume()
+                                val next = kotlin.math.round(travelled).toLong()
+                                if (next != steps) { steps = next; haptics.tick() }
+                                val current = from + travelled * step
+                                if (!change.pressed) {
+                                    committed = true
+                                    notify(ValueEdit.Commit(current))
+                                    break
+                                }
+                                notify(ValueEdit.Preview(current))
+                            }
+                        } finally {
+                            if (!committed) notify(ValueEdit.Cancel)
+                            scrubbing = false
+                            fine = 1.0
+                        }
                     }
                 },
             )

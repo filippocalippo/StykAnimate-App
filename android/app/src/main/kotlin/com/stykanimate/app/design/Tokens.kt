@@ -134,7 +134,7 @@ object StykSize {
     val railPhone: Dp = 72.dp
     val railTablet: Dp = 84.dp
     /** The band above the artboard (messages) and the one below it (the selection's pill), upright. */
-    val messageBand: Dp = 44.dp
+    val messageBand: Dp = 60.dp
     val pillBand: Dp = 76.dp
     /** A timeline row (the frames strip, a layer) upright and on its side, and the ruler over them. */
     val timelineRow: Dp = 52.dp

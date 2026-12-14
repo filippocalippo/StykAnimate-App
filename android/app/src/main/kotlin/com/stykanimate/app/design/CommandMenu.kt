@@ -36,7 +36,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -97,7 +98,7 @@ fun CommandMenu(visible: Boolean, anchor: Offset, items: List<MenuItem>, onDismi
             },
         ) { measurables, constraints ->
             val margin = with(density) { 8.dp.roundToPx() }
-            val placeable = measurables.firstOrNull()?.measure(Constraints(maxWidth = constraints.maxWidth - 2 * margin, maxHeight = constraints.maxHeight - 2 * margin))
+            val placeable = measurables.firstOrNull()?.measure(Constraints(maxWidth = (constraints.maxWidth - 2 * margin).coerceAtLeast(0), maxHeight = (constraints.maxHeight - 2 * margin).coerceAtLeast(0)))
             layout(constraints.maxWidth, constraints.maxHeight) {
                 if (placeable != null) {
                     // Centred on the finger, above it when it fits, else below; always inside the screen.
@@ -140,7 +141,7 @@ private fun Line(icon: String, label: String, gesture: String, enabled: Boolean,
             .clip(RoundedCornerShape(14.dp))
             .alpha(if (enabled) 1f else 0.35f)
             .press(onClick, null, enabled, label, if (checked != null) Role.Checkbox else Role.Button)
-            .semantics { if (checked != null) stateDescription = if (checked) "on" else "off" }
+            .semantics { if (checked != null) toggleableState = ToggleableState(checked) }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

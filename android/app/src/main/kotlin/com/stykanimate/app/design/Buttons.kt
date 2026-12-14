@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -31,7 +32,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +60,8 @@ internal fun Modifier.press(
     return this
         .combinedClickable(
             interactionSource = interaction,
-            indication = null,
+            indication = androidx.compose.foundation.LocalIndication.current,
+            hapticFeedbackEnabled = false,
             enabled = enabled,
             onClickLabel = label,
             role = role,
@@ -94,14 +96,15 @@ fun BarButton(
     val rest = when {
         style == BarButtonStyle.PRIMARY -> colors.primary
         style == BarButtonStyle.PLAY -> colors.well
-        checked == true -> colors.well
+        checked == true -> colors.accentSoft
         else -> Color.Transparent
     }
     val background by animateColorAsState(if (pressed && style == BarButtonStyle.PLAIN) colors.pressed else rest, tween(StykMotion.QUICK), label = "bar button")
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, tween(StykMotion.QUICK), label = "bar button press")
     val tint = when {
         style == BarButtonStyle.PRIMARY -> colors.onPrimary
-        style == BarButtonStyle.PLAY || checked == true -> colors.text1
+        checked == true -> colors.accentText
+        style == BarButtonStyle.PLAY -> colors.text1
         else -> colors.text2
     }
     Box(
@@ -109,8 +112,8 @@ fun BarButton(
             .size(width, height)
             .scale(scale)
             .clip(shape)
+            .alpha(if (enabled) 1f else 0.42f)
             .background(background)
-            .alpha(if (enabled) 1f else 0.35f)
             .press(onClick, onLongClick, enabled, label, if (checked != null) Role.Switch else Role.Button, interaction)
             .semantics {
                 contentDescription = label
@@ -118,7 +121,14 @@ fun BarButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        StykIcon(icon, tint = tint, size = if (style == BarButtonStyle.PLAIN) StykSize.icon else 26.dp)
+        if (icon == "add-frame") {
+            // Differentiate the frame action from the plain + for inserting an object.
+            Box(Modifier.size(25.dp, 21.dp).border(1.8.dp, tint, RoundedCornerShape(5.dp)), contentAlignment = Alignment.Center) {
+                StykIcon("plus", tint = tint, size = 17.dp)
+            }
+        } else {
+            StykIcon(icon, tint = tint, size = if (style == BarButtonStyle.PLAIN) StykSize.icon else 26.dp)
+        }
     }
 }
 
@@ -162,7 +172,7 @@ fun IconButton(icon: String, label: String, onClick: () -> Unit, modifier: Modif
     val background by animateColorAsState(
         when {
             pressed -> colors.pressed
-            checked -> colors.well
+            checked -> colors.accentSoft
             else -> Color.Transparent
         },
         tween(StykMotion.QUICK), label = "icon button",
@@ -171,13 +181,13 @@ fun IconButton(icon: String, label: String, onClick: () -> Unit, modifier: Modif
         modifier
             .size(StykSize.touch)
             .clip(shape)
+            .alpha(if (enabled) 1f else 0.42f)
             .background(background)
-            .alpha(if (enabled) 1f else 0.35f)
             .press(onClick, onLongClick, enabled, label, interaction = interaction)
-            .semantics { contentDescription = label },
+            .semantics { contentDescription = label; if (checked) selected = true },
         contentAlignment = Alignment.Center,
     ) {
-        StykIcon(icon, tint = tint ?: if (checked) colors.text1 else colors.text2)
+        StykIcon(icon, tint = tint ?: if (checked) colors.accentText else colors.text2)
     }
 }
 
@@ -191,7 +201,7 @@ fun RailButton(icon: String, label: String, onClick: () -> Unit, modifier: Modif
     val pressed by interaction.collectIsPressedAsState()
     val background by animateColorAsState(
         when {
-            selected -> colors.raised
+            selected -> colors.accentSoft
             pressed -> colors.pressed
             else -> Color.Transparent
         },
@@ -202,10 +212,10 @@ fun RailButton(icon: String, label: String, onClick: () -> Unit, modifier: Modif
             .width(60.dp)
             .defaultMinSize(minHeight = 52.dp)
             .clip(RoundedCornerShape(20.dp))
+            .alpha(if (enabled) 1f else 0.42f)
             .background(background)
-            .alpha(if (enabled) 1f else 0.35f)
             .press(onClick, onLongClick, enabled, label, Role.Tab, interaction)
-            .semantics { if (selected) stateDescription = label }
+            .semantics { this.selected = selected }
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),

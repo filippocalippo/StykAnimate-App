@@ -35,7 +35,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,7 +112,7 @@ fun Segmented(label: String, options: List<Pair<String, String>>, selected: Stri
                 Box(
                     Modifier
                         .weight(1f)
-                        .heightIn(min = StykSize.touch - 6.dp)
+                        .heightIn(min = StykSize.touch)
                         .clip(RoundedCornerShape(StykRadius.md - 3.dp))
                         .background(background)
                         .press({ if (!on) { haptics.tick(); onSelect(id) } }, null, enabled, words, Role.RadioButton)
@@ -137,7 +138,7 @@ fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modi
             .clip(RoundedCornerShape(StykRadius.md))
             .alpha(if (enabled) 1f else 0.4f)
             .press({ haptics.tick(); onChange(!checked) }, null, enabled, label, Role.Switch)
-            .semantics { stateDescription = if (checked) "on" else "off" }
+            .semantics { toggleableState = ToggleableState(checked) }
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

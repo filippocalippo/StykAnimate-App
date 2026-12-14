@@ -43,6 +43,7 @@ val LocalHaptics = staticCompositionLocalOf { Haptics.None }
 @Composable
 fun ProvideHaptics(enabled: () -> Boolean = { true }, content: @Composable () -> Unit) {
     val view = LocalView.current
-    val haptics = remember(view) { Haptics(view, enabled) }
+    val current = androidx.compose.runtime.rememberUpdatedState(enabled)
+    val haptics = remember(view) { Haptics(view) { current.value() } }
     CompositionLocalProvider(LocalHaptics provides haptics, content = content)
 }

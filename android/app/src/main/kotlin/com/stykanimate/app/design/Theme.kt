@@ -95,8 +95,17 @@ object StykTheme {
  * ripple) match; nothing else of Material's look is used.
  */
 @Composable
-fun StykTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val colors = if (dark) StykColors.Dark else StykColors.Light
+fun StykTheme(dark: Boolean = isSystemInDarkTheme(), dim: Boolean = false, content: @Composable () -> Unit) {
+    val colors = androidx.compose.runtime.remember(dark, dim) {
+        val base = if (dark) StykColors.Dark else StykColors.Light
+        // Dim only the chrome, never the animation, stage colours, export or the device's brightness setting.
+        if (dark && dim) base.copy(
+            surface = androidx.compose.ui.graphics.lerp(base.surface, base.field, 0.45f),
+            raised = androidx.compose.ui.graphics.lerp(base.raised, base.field, 0.32f),
+            primary = androidx.compose.ui.graphics.lerp(base.primary, base.field, 0.18f),
+            text1 = androidx.compose.ui.graphics.lerp(base.text1, base.field, 0.13f),
+        ) else base
+    }
     val scheme = if (dark) {
         darkColorScheme(
             primary = colors.accent, onPrimary = colors.onAccent, background = colors.field, onBackground = colors.text1,

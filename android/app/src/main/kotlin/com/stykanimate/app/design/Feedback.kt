@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,15 +24,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 /**
@@ -50,11 +48,18 @@ fun GestureLabel(text: String?, at: Offset, modifier: Modifier = Modifier) {
     state.targetState = text != null
     var shown by remember { mutableStateOf("") }
     if (text != null) shown = text
-    var size by remember { mutableStateOf(IntSize.Zero) }
     val gap = with(density) { 56.dp.roundToPx() }
     AnimatedVisibility(
         state,
-        modifier = modifier.offset { IntOffset((at.x.toInt() - size.width / 2).coerceAtLeast(0), (at.y.toInt() - gap - size.height).coerceAtLeast(0)) },
+        modifier = modifier.layout { measurable, bounds ->
+            val chip = measurable.measure(bounds.copy(minWidth = 0, minHeight = 0))
+            val x = (at.x.toInt() - chip.width / 2).coerceIn(0, (bounds.maxWidth - chip.width).coerceAtLeast(0))
+            val top = at.y.toInt() - gap - chip.height
+            val y = (if (top >= 0) top else at.y.toInt() + gap).coerceIn(0, (bounds.maxHeight - chip.height).coerceAtLeast(0))
+            val width = if (bounds.hasBoundedWidth) bounds.maxWidth else chip.width
+            val height = if (bounds.hasBoundedHeight) bounds.maxHeight else chip.height
+            layout(width, height) { chip.place(x.coerceAtMost(width - chip.width), y.coerceAtMost(height - chip.height)) }
+        },
         enter = fadeIn(tween(StykMotion.QUICK)) + slideInVertically(tween(StykMotion.QUICK)) { it / 8 },
         exit = fadeOut(tween(StykMotion.QUICK)),
     ) {
@@ -64,7 +69,6 @@ fun GestureLabel(text: String?, at: Offset, modifier: Modifier = Modifier) {
             color = colors.onLabel,
             maxLines = 1,
             modifier = Modifier
-                .onSizeChanged { size = it }
                 .clip(RoundedCornerShape(14.dp))
                 .background(colors.label)
                 .padding(horizontal = 12.dp, vertical = 7.dp)
@@ -101,7 +105,7 @@ fun MessageBand(text: String?, modifier: Modifier = Modifier, tone: MessageTone 
         Row(
             Modifier
                 .widthIn(max = 520.dp)
-                .heightIn(min = 36.dp)
+                .heightIn(min = if (onDismiss != null) StykSize.touch else 36.dp)
                 .lifted(RoundedCornerShape(18.dp))
                 .clip(RoundedCornerShape(18.dp))
                 .background(colors.raised)
@@ -145,16 +149,23 @@ fun Hint(text: String?, at: Offset, side: HintSide, modifier: Modifier = Modifie
     state.targetState = text != null
     var shown by remember { mutableStateOf("") }
     if (text != null) shown = text
-    var size by remember { mutableStateOf(IntSize.Zero) }
     val gap = with(density) { 10.dp.roundToPx() }
     AnimatedVisibility(
         state,
-        modifier = modifier.offset {
-            when (side) {
-                HintSide.ABOVE -> IntOffset(at.x.toInt() - size.width / 2, at.y.toInt() - gap - size.height)
-                HintSide.BELOW -> IntOffset(at.x.toInt() - size.width / 2, at.y.toInt() + gap)
-                HintSide.START -> IntOffset(at.x.toInt() - gap - size.width, at.y.toInt() - size.height / 2)
-                HintSide.END -> IntOffset(at.x.toInt() + gap, at.y.toInt() - size.height / 2)
+        modifier = modifier.layout { measurable, bounds ->
+            val tip = measurable.measure(bounds.copy(minWidth = 0, minHeight = 0))
+            val width = if (bounds.hasBoundedWidth) bounds.maxWidth else tip.width
+            val height = if (bounds.hasBoundedHeight) bounds.maxHeight else tip.height
+            val point = when (side) {
+                HintSide.ABOVE -> IntOffset(at.x.toInt() - tip.width / 2, at.y.toInt() - gap - tip.height)
+                HintSide.BELOW -> IntOffset(at.x.toInt() - tip.width / 2, at.y.toInt() + gap)
+                HintSide.START -> IntOffset(at.x.toInt() - gap - tip.width, at.y.toInt() - tip.height / 2)
+                HintSide.END -> IntOffset(at.x.toInt() + gap, at.y.toInt() - tip.height / 2)
+            }
+            val right = (width - tip.width - gap).coerceAtLeast(0)
+            val bottom = (height - tip.height - gap).coerceAtLeast(0)
+            layout(width, height) {
+                tip.place(point.x.coerceIn(minOf(right, gap), right), point.y.coerceIn(minOf(bottom, gap), bottom))
             }
         },
         enter = fadeIn(tween(StykMotion.SHORT)) + slideInVertically(tween(StykMotion.SHORT)) { it / 10 },
@@ -165,7 +176,6 @@ fun Hint(text: String?, at: Offset, side: HintSide, modifier: Modifier = Modifie
             style = StykType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(600), fontSize = StykType.caption.fontSize * 1.04f),
             color = colors.onPrimary,
             modifier = Modifier
-                .onSizeChanged { size = it }
                 .widthIn(max = 240.dp)
                 .elevated(RoundedCornerShape(14.dp))
                 .clip(RoundedCornerShape(14.dp))
