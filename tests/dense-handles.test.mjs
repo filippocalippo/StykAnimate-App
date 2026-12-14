@@ -8,7 +8,7 @@ import {isStatic} from '../src/pivot/read-view.mjs';
 import {engineBindings, engineBuilt} from './support/engine-node.mjs';
 import {ownedEditor} from './support/owned-editor.mjs';
 import {shownLimits} from '../src/engine/engine-shown.mjs';
-import {rigExampleDocument} from '../src/rig-examples.mjs';
+import {rigExampleDocument} from '../src/engine/engine-build.mjs';
 
 const EAGER_SEGMENTS = shownLimits.eagerSegments;
 
