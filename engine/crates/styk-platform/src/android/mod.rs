@@ -9,6 +9,7 @@
 //! declared under `#[cfg(target_os = "android")]`**, or the desktop's tests stop compiling.
 
 pub mod audio;
+mod priming;
 // The provider of the documents a person chooses, as the binding registers it (agent A: files).
 pub mod content;
 pub mod environment;

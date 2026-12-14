@@ -28,6 +28,7 @@ use styk_services::video::{audio_bytes, Committed, Container, FrameBuf, FrameLay
 use styk_services::Cancel;
 
 use super::media::{self, key, Codec, Format, Muxer, Output};
+use crate::android::priming;
 use crate::video::staging::{self, CommitError, Stage};
 use crate::video::yuv::{self, Matrix, Planes};
 
@@ -59,6 +60,7 @@ pub(crate) struct Encoders {
     pub planes: Planes,
     pub matrix: Matrix,
     pub audio: Option<Codec>,
+    pub legacy_google_aac: bool,
     pub output: File,
     pub webm: bool,
 }
@@ -309,6 +311,7 @@ struct Sink {
     started: bool,
     video: Track,
     audio: Option<Track>,
+    aac: priming::Timing,
     pending: Vec<(bool, Vec<u8>, sys::AMediaCodecBufferInfo)>,
     pending_bytes: usize,
     written: u64,
@@ -325,6 +328,9 @@ impl Sink {
         let format = format.ok_or_else(|| VideoError::Encoder("The encoder did not describe its output.".into()))?;
         if self.started {
             return Err(VideoError::Encoder("The encoder changed its output after the file was begun.".into()));
+        }
+        if !video {
+            self.aac.reported = format.i32(c"encoder-delay").and_then(|delay| delay.try_into().ok());
         }
         let index = self.muxer.add_track(&format).map_err(VideoError::Encoder)?;
         match (video, &mut self.audio) {
@@ -401,6 +407,7 @@ impl Sink {
 /// The sound waiting in the stage, fed to its encoder.
 struct Sound {
     codec: Codec,
+    legacy_google_aac: bool,
     reader: Option<BufReader<File>>,
     fed: u64,
     ended: bool,
@@ -426,19 +433,23 @@ impl Worker {
     }
 
     fn encode(mut self) -> Result<Made, VideoError> {
-        let Encoders { mut video, planes, matrix, audio, output, webm } = self.encoders.take().expect("the encoders are given once");
+        let Encoders { mut video, planes, matrix, audio, legacy_google_aac, output, webm } = self.encoders.take().expect("the encoders are given once");
         let mut sink = Sink {
             muxer: Muxer::new(output.as_raw_fd(), webm).ok_or_else(|| VideoError::Encoder("The phone could not begin the video file.".into()))?,
             started: false,
             video: Track::default(),
             audio: audio.is_some().then(Track::default),
+            aac: priming::Timing {
+                android_aac: legacy_google_aac || matches!(audio.as_ref().and_then(Codec::name).as_deref(), Some("c2.android.aac.encoder" | "OMX.google.aac.encoder")),
+                reported: None,
+            },
             pending: Vec::new(),
             pending_bytes: 0,
             written: 0,
             max_bytes: self.max_bytes,
             encoded: 0,
         };
-        let mut sound = audio.map(|codec| Sound { codec, reader: None, fed: 0, ended: false, floats: Vec::new() });
+        let mut sound = audio.map(|codec| Sound { codec, legacy_google_aac, reader: None, fed: 0, ended: false, floats: Vec::new() });
         self.progress.set_phase(Phase::Rendering);
         let mut index: u64 = 0;
         loop {
@@ -508,7 +519,11 @@ impl Worker {
         }
         sink.muxer.stop().map_err(VideoError::Encoder)?;
         let frames = sink.encoded;
+        let aac = sink.aac;
         drop(sink);
+        if !webm && sound.is_some() {
+            priming::align(&mut &output, aac, self.audio_frames).map_err(|error| VideoError::Io(error.to_string()))?;
+        }
         output.sync_all().map_err(|e| VideoError::Io(e.to_string()))?;
         Ok(Made { frames })
     }
@@ -518,9 +533,12 @@ impl Worker {
         while !sound.ended && sound.fed * 1_000_000 / AUDIO_RATE as u64 <= until_us {
             let Some(slot) = sound.codec.dequeue_input(0).map_err(VideoError::Encoder)? else { break };
             let time = sound.fed * 1_000_000 / AUDIO_RATE as u64;
-            let remaining = self.audio_frames - sound.fed;
             let buffer = sound.codec.input_buffer(slot).map_err(VideoError::Encoder)?;
-            let count = (AUDIO_CHUNK as u64).min(remaining).min(buffer.len() as u64 / 4) as usize;
+            let cap = AUDIO_CHUNK.min(buffer.len() / 4);
+            let (count, from_mix) = priming::pcm_window(self.audio_frames, sound.fed, cap, sound.legacy_google_aac);
+            if cap == 0 && sound.fed < self.audio_frames {
+                return Err(VideoError::Encoder("The audio encoder supplied an empty input buffer.".into()));
+            }
             if count == 0 {
                 sound.codec.queue_input(slot, 0, time, media::FLAG_END_OF_STREAM).map_err(VideoError::Encoder)?;
                 sound.ended = true;
@@ -530,8 +548,8 @@ impl Worker {
             sound.floats.resize(count * 8, 0);
             let mut got = 0;
             if let Some(reader) = &mut sound.reader {
-                while got < sound.floats.len() {
-                    match reader.read(&mut sound.floats[got..]) {
+                while got < from_mix * 8 {
+                    match reader.read(&mut sound.floats[got..from_mix * 8]) {
                         Ok(0) => break,
                         Ok(n) => got += n,
                         Err(e) => return Err(VideoError::Io(format!("Audio writing stopped: {e}"))),

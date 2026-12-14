@@ -189,6 +189,14 @@ pub fn video_format(media_type: &str, width: u32, height: u32, color_format: i32
     format
 }
 
+/// On API 26–27 the NDK can choose a codec by MIME but cannot return its name. In
+/// that case the probe records the MIME itself as the identity. Reopen through
+/// the same selector for each probe and the real session: "video/avc" is not
+/// the name of a component. Never substitute a different vendor for a named codec.
+pub(super) fn open_video(encoder: &str, media_type: &str) -> Option<Codec> {
+    if encoder == media_type { Codec::encoder_for(media_type) } else { Codec::by_name(encoder) }
+}
+
 /// The colour formats `encoder` takes from a buffer, by configuring it: NV12, then I420. Each try is a new codec (a
 /// codec that refused a configuration may be left unusable). A buffer given in a format the encoder configured with is
 /// read in that layout, whatever its input format reports back (some report the flexible format they map it from).
@@ -198,7 +206,7 @@ fn color_formats(encoder: &str, media_type: &str, limits: &CodecLimits) -> Vec<i
     [Layout::SEMI_PLANAR, Layout::PLANAR]
         .into_iter()
         .filter(|&color| {
-            let Some(mut codec) = Codec::by_name(encoder) else { return false };
+            let Some(mut codec) = open_video(encoder, media_type) else { return false };
             let format = video_format(media_type, width, height, color, 30.0, 1_000_000, None);
             codec.configure_encoder(&format).is_ok()
         })
@@ -228,7 +236,11 @@ pub fn find(media_type: &str) -> Result<Found, String> {
 fn probed(media_type: &str) -> Option<CodecLimits> {
     let name = Codec::encoder_for(media_type)?.name().unwrap_or_else(|| media_type.to_string());
     let configures = |width: u32, height: u32| {
-        Codec::by_name(&name).or_else(|| Codec::encoder_for(media_type)).is_some_and(|mut codec| codec.configure_encoder(&video_format(media_type, width, height, Layout::SEMI_PLANAR, 30.0, 4_000_000, None)).is_ok())
+        [Layout::SEMI_PLANAR, Layout::PLANAR].into_iter().any(|color| {
+            open_video(&name, media_type).is_some_and(|mut codec| {
+                codec.configure_encoder(&video_format(media_type, width, height, color, 30.0, 4_000_000, None)).is_ok()
+            })
+        })
     };
     let (width, height) = [(3840, 2160), (1920, 1080), (1280, 720), (640, 480)].into_iter().find(|&(w, h)| configures(w, h))?;
     Some(CodecLimits {

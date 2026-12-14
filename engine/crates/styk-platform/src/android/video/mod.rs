@@ -134,7 +134,7 @@ impl VideoService for MediaCodecVideoService {
         let media_type = request.codec.media_type().ok_or_else(|| VideoError::Unavailable(DESKTOP_ONLY.into()))?;
         let mut configured = None;
         for &color in &limits.color_formats {
-            let Some(mut codec) = MediaCodec::by_name(&limits.encoder) else { continue };
+            let Some(mut codec) = codecs::open_video(&limits.encoder, media_type) else { continue };
             let mut format = codecs::video_format(media_type, encoded_width, encoded_height, color, fps, bitrate, mode);
             // The colour description the frames are converted with, written into the stream.
             let standard = match matrix {
@@ -160,14 +160,32 @@ impl VideoService for MediaCodecVideoService {
         let slice_height = input.as_ref().and_then(|f| f.i32(key::SLICE_HEIGHT)).filter(|&s| s >= encoded_height as i32).map_or(encoded_height as usize, |s| s as usize);
         let planes = Planes { layout, width: encoded_width, height: encoded_height, stride, slice_height };
         video.start().map_err(VideoError::Encoder)?;
+        let mut legacy_google_aac = false;
         let audio = if request.audio {
             let sound = capabilities.sound(request.container).map_or_else(|| request.container.audio_codec().to_string(), |s| s.codec.clone());
             let refused = || VideoError::Unavailable(format!("This encoder does not support {sound} audio."));
             let format = audio_format(request.container).ok_or_else(refused)?;
-            let mut codec = MediaCodec::encoder_for(&format.string(key::MIME).unwrap_or_default()).ok_or_else(refused)?;
-            codec.configure_encoder(&format).map_err(|_| refused())?;
-            codec.start().map_err(VideoError::Encoder)?;
-            Some(codec)
+            // Android 8's Google AAC codec reports neither its name nor its
+            // encoder delay. Select that known component explicitly only on
+            // those devices. Never apply the extra drain to a vendor codec.
+            let legacy = if request.container == Container::Mp4 && media::AMediaCodec_getName().is_none() {
+                MediaCodec::by_name("OMX.google.aac.encoder").and_then(|mut codec| {
+                    codec.configure_encoder(&format).ok()?;
+                    codec.start().ok()?;
+                    Some(codec)
+                })
+            } else {
+                None
+            };
+            if let Some(codec) = legacy {
+                legacy_google_aac = true;
+                Some(codec)
+            } else {
+                let mut codec = MediaCodec::encoder_for(&format.string(key::MIME).unwrap_or_default()).ok_or_else(refused)?;
+                codec.configure_encoder(&format).map_err(|_| refused())?;
+                codec.start().map_err(VideoError::Encoder)?;
+                Some(codec)
+            }
         } else {
             None
         };
@@ -175,7 +193,7 @@ impl VideoService for MediaCodecVideoService {
         let output = stage.path(if webm { "video.webm" } else { "video.mp4" });
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(&output).map_err(|e| VideoError::Destination { path: output.clone(), message: e.to_string() })?;
         let frame = FrameLayout { width, height, bytes: width as usize * height as usize * 4, matte: true, legacy_canvas: false, encoded: (encoded_width, encoded_height), edge };
-        let session = Session::start(request, frame, Encoders { video, planes, matrix, audio, output: file, webm }, stage, output, destination, cancel)?;
+        let session = Session::start(request, frame, Encoders { video, planes, matrix, audio, legacy_google_aac, output: file, webm }, stage, output, destination, cancel)?;
         Ok(Box::new(session))
     }
 
