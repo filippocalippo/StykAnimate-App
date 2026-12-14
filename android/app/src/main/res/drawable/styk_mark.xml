@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The project's mark.svg, centered inside the launcher's 66 dp safe circle. The launcher owns the mask. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="1180" android:viewportHeight="1180">
+    <group android:translateX="-29" android:translateY="198">
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M509,243 a72,72 0,1 0,144 0 a72,72 0,1 0,-144 0 Z" />
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M 792 113 C 772 112 758 128 760 150 C 764 203 742 251 700 280 C 674 298 638 302 606 317 C 578 330 553 354 523 364 C 494 374 465 371 441 355 C 427 345 414 342 403 351 C 389 362 387 381 399 395 C 414 413 448 416 480 411 C 518 406 550 391 576 375 C 590 366 603 362 614 374 C 636 398 648 430 640 465 C 631 509 607 548 574 579 C 551 601 526 613 503 628 C 485 640 485 656 498 666 C 515 679 540 665 562 648 C 598 620 626 588 653 557 C 681 526 711 499 742 486 C 759 479 778 477 786 484 C 796 494 786 521 781 535 C 775 551 780 565 795 569 C 811 574 823 564 832 549 C 849 520 857 487 842 462 C 827 437 801 429 776 434 C 748 438 721 451 699 468 C 710 441 710 412 698 382 C 691 364 681 347 668 335 C 695 325 722 317 747 302 C 798 272 827 215 827 160 C 828 134 814 114 792 113 Z" />
+    </group>
+</vector>

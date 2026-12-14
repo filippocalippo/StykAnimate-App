@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -24,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.stykanimate.app.design.LocalHaptics
@@ -108,6 +112,26 @@ class EditorSlots(
     val overlays: @Composable () -> Unit,
 )
 
+internal val INSPECTOR_WIDTH = 360.dp
+
+/** A usable stage stays beside a live inspector, including a wide phone rotated to landscape. Do not count
+ * the navigation edge or cutout towards the editing area. Narrow windows keep a dismissible overlay. */
+internal fun WindowLayout.panelReserve(usableWidth: Dp): Dp = when {
+    upright -> 0.dp
+    phone && usableWidth >= 760.dp -> INSPECTOR_WIDTH
+    tablet && usableWidth >= 792.dp -> INSPECTOR_WIDTH
+    else -> 0.dp
+}
+
+@Composable
+internal fun WindowLayout.panelReserve(): Dp {
+    if (upright || !LocalOverlays.current.isOpen("panels")) return 0.dp
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val direction = LocalLayoutDirection.current
+    val safe = with(LocalDensity.current) { width - (insets.getLeft(this, direction) + insets.getRight(this, direction)).toDp() }
+    return panelReserve(safe)
+}
+
 /**
  * The editor's arrangement by [layout] (docs/ANDROID-INTERFACE.md, "Layouts"): time spans the width in every one, the stage
  * holds the artboard, the timeline takes the rest. Edge to edge: the system bars' insets pad the chrome, never the stage's
@@ -115,36 +139,42 @@ class EditorSlots(
  * [maxTimelineRows] how many rows the timeline has to show.
  */
 @Composable
-fun EditorShell(layout: WindowLayout, split: Split, stagePreferred: (width: Dp) -> Dp, maxTimelineRows: Int, slots: EditorSlots) {
+fun EditorShell(layout: WindowLayout, split: Split, stagePreferred: (width: Dp) -> Dp, maxTimelineRows: Int, slots: EditorSlots, focused: Boolean = false, sampling: Boolean = false) {
     val colors = StykTheme.colors
+    val reserve = if (sampling) 0.dp else layout.panelReserve()
     Box(Modifier.fillMaxSize().background(colors.field)) {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        // A wide window can host a live inspector alongside the stage. Fit the working area beside it instead of hiding
+        // the rightmost joints and transport under a 360 dp panel. Narrow windows retain a dismissible overlay.
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)).padding(
+            start = if (layout.leftHand) reserve else 0.dp,
+            end = if (layout.leftHand) 0.dp else reserve,
+        )) {
             when (layout.form) {
                 Form.PHONE_UPRIGHT, Form.TABLET_UPRIGHT -> Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxWidth().height(if (layout.phone) StykSize.topBarPhone else StykSize.topBarTablet)) { slots.topBar() }
+                    if (!focused) Box(Modifier.fillMaxWidth().height(if (layout.phone) StykSize.topBarPhone else StykSize.topBarTablet)) { slots.topBar() }
                     BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                        val timeline = split.timelineHeight(maxHeight, stagePreferred(maxWidth), maxTimelineRows)
+                        val timeline = if (focused) 0.dp else split.timelineHeight(maxHeight, stagePreferred(maxWidth), maxTimelineRows)
                         Column(Modifier.fillMaxSize()) {
                             Box(Modifier.fillMaxWidth().weight(1f)) { slots.stage() }
-                            Box(Modifier.fillMaxWidth().height(timeline)) { slots.timeline(timeline) }
+                            if (!focused) Box(Modifier.fillMaxWidth().height(timeline)) { slots.timeline(timeline) }
                         }
                     }
-                    Box(Modifier.fillMaxWidth().height(if (layout.phone) StykSize.barPhone else StykSize.barTablet)) { slots.bar(false) }
+                    if (!focused) Box(Modifier.fillMaxWidth().height(if (layout.phone) StykSize.barPhone else StykSize.barTablet)) { slots.bar(false) }
                 }
                 Form.PHONE_SIDE -> Row(Modifier.fillMaxSize()) {
                     val appRail = @Composable { Box(Modifier.width(StykSize.railPhone).fillMaxHeight()) { slots.appRail() } }
                     val toolRail = @Composable { Box(Modifier.width(StykSize.railPhone).fillMaxHeight()) { slots.bar(true) } }
-                    if (layout.leftHand) toolRail() else appRail()
-                    StageAndTimeline(Modifier.weight(1f), split, stagePreferred, maxTimelineRows = 1, slots)
-                    if (layout.leftHand) appRail() else toolRail()
+                    if (!focused) { if (layout.leftHand) toolRail() else appRail() }
+                    StageAndTimeline(Modifier.weight(1f), split, stagePreferred, maxTimelineRows = 1, slots, focused)
+                    if (!focused) { if (layout.leftHand) appRail() else toolRail() }
                 }
                 Form.TABLET -> Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxWidth().height(StykSize.topBarTablet)) { slots.topBar() }
+                    if (!focused) Box(Modifier.fillMaxWidth().height(StykSize.topBarTablet)) { slots.topBar() }
                     Row(Modifier.fillMaxWidth().weight(1f)) {
                         val toolRail = @Composable { Box(Modifier.width(StykSize.railTablet).fillMaxHeight()) { slots.bar(true) } }
-                        if (layout.leftHand) toolRail()
-                        StageAndTimeline(Modifier.weight(1f), split, stagePreferred, maxTimelineRows, slots)
-                        if (!layout.leftHand) toolRail()
+                        if (!focused && layout.leftHand) toolRail()
+                        StageAndTimeline(Modifier.weight(1f), split, stagePreferred, maxTimelineRows, slots, focused)
+                        if (!focused && !layout.leftHand) toolRail()
                     }
                 }
             }
@@ -154,12 +184,12 @@ fun EditorShell(layout: WindowLayout, split: Split, stagePreferred: (width: Dp) 
 }
 
 @Composable
-private fun StageAndTimeline(modifier: Modifier, split: Split, stagePreferred: (width: Dp) -> Dp, maxTimelineRows: Int, slots: EditorSlots) {
+private fun StageAndTimeline(modifier: Modifier, split: Split, stagePreferred: (width: Dp) -> Dp, maxTimelineRows: Int, slots: EditorSlots, focused: Boolean) {
     BoxWithConstraints(modifier.fillMaxHeight()) {
-        val timeline = split.timelineHeight(maxHeight, stagePreferred(maxWidth), maxTimelineRows)
+        val timeline = if (focused) 0.dp else split.timelineHeight(maxHeight, stagePreferred(maxWidth), maxTimelineRows)
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().weight(1f)) { slots.stage() }
-            Box(Modifier.fillMaxWidth().height(timeline)) { slots.timeline(timeline) }
+            if (!focused) Box(Modifier.fillMaxWidth().height(timeline)) { slots.timeline(timeline) }
         }
     }
 }

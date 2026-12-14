@@ -27,8 +27,18 @@ android {
         ndk { abiFilters += abis }
     }
 
+    // A repeatable CPU baseline for instrumented device comparisons. No runtime override,
+    // extra permission or change to the normal (including release) backend policy.
+    buildTypes {
+        debug {
+            buildConfigField("boolean", "RASTER_PROBE", (providers.gradleProperty("styk.rasterProbe").orNull == "true").toString())
+        }
+        release { buildConfigField("boolean", "RASTER_PROBE", "false") }
+    }
+
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -72,6 +82,8 @@ dependencies {
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
+    // Compose's transitive Espresso 3.5.0 reflects on InputManager.getInstance, removed on API 36.
+    androidTestImplementation(libs.androidx.test.espresso)
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.rules)

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The provider is installed only with the instrumented-test APK. The production app never hosts it. -->
+    <queries>
+        <package android:name="com.stykanimate.app" />
+    </queries>
+    <application>
+        <provider
+            android:name="com.stykanimate.app.qa.TestDocuments"
+            android:authorities="com.stykanimate.app.test.qa.documents"
+            android:exported="true" />
+    </application>
+</manifest>

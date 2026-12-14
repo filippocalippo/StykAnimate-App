@@ -196,6 +196,7 @@ internal fun ProjectTile(
     last: Boolean,
     modifier: Modifier = Modifier,
     origin: String = "styk",
+    preview: Int? = null,
 ) {
     val colors = StykTheme.colors
     val glyph = if (origin == "styk") "person" else "import"
@@ -203,7 +204,7 @@ internal fun ProjectTile(
         Column(
             Modifier.fillMaxWidth().lifted(RoundedCornerShape(StykRadius.lg)).clip(RoundedCornerShape(StykRadius.lg)).background(colors.surface).then(modifier).alpha(if (missing) 0.7f else 1f),
         ) {
-            ProjectPicture(picture, stamp, Modifier.fillMaxWidth().aspectRatio(16f / 9f), glyph = glyph, missing = missing, radius = 0.dp)
+            ProjectPicture(picture, stamp, Modifier.fillMaxWidth().aspectRatio(16f / 9f), glyph = glyph, preview = preview, missing = missing, radius = 0.dp)
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(name, style = StykType.title, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -228,10 +229,10 @@ internal fun ProjectTile(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        ProjectPicture(picture, stamp, Modifier.size(104.dp, 62.dp).border(1.dp, colors.line1, RoundedCornerShape(12.dp)), glyph = glyph, missing = missing)
+        ProjectPicture(picture, stamp, Modifier.size(104.dp, 62.dp).border(1.dp, colors.line1, RoundedCornerShape(12.dp)), glyph = glyph, preview = preview, missing = missing)
         Column(Modifier.weight(1f).alpha(if (missing) 0.75f else 1f)) {
             Text(name, style = StykType.title, color = colors.text1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(meta, style = StykType.body.copy(fontSize = StykType.caption.fontSize * 1.08f), color = if (missing) colors.danger else colors.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(meta, style = StykType.body.copy(fontSize = StykType.caption.fontSize * 1.08f), color = if (missing) colors.danger else colors.text3, maxLines = if (badge.isEmpty()) 1 else 2, overflow = TextOverflow.Ellipsis)
         }
         Marks(pinned, badge)
     }

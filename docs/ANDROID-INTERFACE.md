@@ -4,8 +4,8 @@ The Android app (`android/app`, application id `com.stykanimate.app`) is a Kotli
 over the application core: the same engine and the same `styk-core` the native front ends run, reached through the library
 `android/styk` ([ANDROID.md](ANDROID.md), "The Kotlin API"). This page is the contract for the interface: its structure,
 the one rule that keeps a single codebase, how state reaches a screen, the components, how to add a screen and how to
-prove one. The design it builds is the mockup the owner steered (`design/mockups/android/`, not in the repository; its
-`README.md` and `DESIGN-NOTES.md` are the reference): build it, do not redesign it.
+prove one. The original Android mockup informed the visual tokens. The native workspace and routing rules below
+describe the current mobile editor.
 
 ## The rule: Kotlin computes nothing about the document
 
@@ -47,7 +47,7 @@ across rotations and resizes (`configChanges` in the manifest), so the stage's s
 single-task: a file another app opens StykAnimate with (a file manager's Open with, a share) reaches the running activity
 (`onCreate`, `onNewIntent` → `home/IncomingFiles.kt`, opened by its content address once the core runs). The root
 (`shell/AppRoot.kt`) shows Home while the `home` facts say it shows (no project open, or the person went Home over the
-open ones: the editor's Back runs `home`, Continue sends `HomeShow(false)`) and the editor otherwise.
+open ones: Back from Animate runs `home`, Continue sends `HomeShow(false)`) and the editor otherwise.
 
 **Home** (`home/`) is the core's project list (F9's part `home`, block 15) as the mockup draws it: Continue (the project
 in front, else the last one opened), New animation on Start's canvases (`HomeNew`) and Open a file (the registry's
@@ -66,7 +66,7 @@ export's whole model (types by what the phone encodes, presets, size, range) is 
 
 | What | How |
 | --- | --- |
-| A section of facts | `core.registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `editor` (Undo and Redo, the gesture label, the frame box), `strip` (the Simple timeline's cards in the window of frames), `home` (whether Home shows, the projects as arranged, Start's canvases, the asks), `share` (Share's export and the file it made), `recovery` (the recovery offer and its copies): each a `Section<T>`, Compose state holding the generated value |
+| A section of facts | `core.registry`, `documents`, `playhead`, `selection`, `timeline`, `notices`, `dialogs`, `jobs`, `stage`, `editor` (Undo and Redo, the gesture label, the frame box), `strip` (the Simple timeline's cards in the window of frames), `settings`, `tools`, `properties`, `effects`, `build`, `home` (whether Home shows, the projects as arranged, Start's canvases, the asks), `share` (Share's export and the file it made), `recovery` (the recovery offer and its copies): each a `Section<T>`, Compose state holding the generated value |
 | A command's state | `val undo by rememberCommand("undo")`: its label, icon, enabled, why not (`reason`), toggle and checked; recomposes only when that command changes |
 | Running a command | `core.run("add-frame")`, `core.run(id, number)`, `core.run(id, text)` |
 | Any message | `core.send { seek(12.0); timelineWindow(0, 12, 0, 48) }` (the generated writers) |
@@ -81,7 +81,10 @@ export's whole model (types by what the phone encodes, presets, size, range) is 
 
 Each section is **one holder that changes only when the section's revision changes**. The core tells the connection when
 it published facts; the connection's thread (`styk-facts`) takes them (the binding decodes only the sections that changed:
-an unchanged section is the very same object) and publishes every changed section in one Compose snapshot, by reference. So:
+an unchanged section is the very same object). A single pending UI callback holds the newest complete snapshot. If the
+window is busy, the next version replaces it, so there is no backlog. Only the main thread publishes the new section
+references and stage events in Compose; the JNI read and decoding never move onto that thread. This keeps layout and
+composition on one owner thread even when the test clock executes an invalidation synchronously. So:
 
 - a composable recomposes only for the sections it reads, and only when they change: read the section you show, as close
   to where you show it as you can (a playhead read in a draw lambda redraws without recomposing);
@@ -102,29 +105,75 @@ readers) and allocate nothing.
 
 ## Layouts
 
-`shell/WindowLayout.kt` chooses the arrangement by the window's size, never by the device's name: a window whose shorter
-side is under 600 dp is a phone (the core's `stage::touch::PHONE_MAX` too), and one at least as tall as wide is upright.
+The interface follows the usable window, not a device name. `shell/WindowLayout.kt` treats a short edge below
+600 dp as a phone. A square window is upright. System bars and cutouts are reserved around the editor; sheets also
+avoid the keyboard. The underlying stage does not shrink to a strip every time a search field gets focus.
 
-| Form | Arrangement (`shell/EditorShell.kt`) |
+| Form | Arrangement (`shell/EditorShell.kt`; sizes in dp) |
 | --- | --- |
-| `PHONE_UPRIGHT` (the main case) | top bar 56 · stage (message band 44, surface, pill band 76) · timeline · bar 64 |
-| `PHONE_SIDE` | app rail 72 (≡, the switch as a column, Panels, +, Share) · stage at full height over the timeline (the frames strip alone) · tool rail 72 on the thumb side; the pill stands in the artboard's side margin |
-| `TABLET` | top bar 60 with words, the switch centred and the frame readout · stage (its two bands) over the timeline · tool rail 84 on the thumb side; panels open beside the stage |
-| `TABLET_UPRIGHT` | top bar 60 (the switch beside the title, glyph buttons) · stage · timeline · bar 72 with its tools centred |
+| `PHONE_UPRIGHT` | 56 project bar; 60 workspace band, surface, 76 context band; timeline; 64 transport |
+| `PHONE_SIDE` | 72 app rail; full-height surface with workspace and context controls in the margins above a single frame strip; 72 transport rail |
+| `TABLET` | 60 project bar with timing readout where it fits; stage and timeline; 84 transport rail. |
+| `TABLET_UPRIGHT` | 60 project bar; stage and timeline; 72 centred transport |
 
-**The left hand** (`WindowLayout.leftHand`) mirrors every rail and row; time still reads forward (the interface never
-mirrors with the layout direction for it). **Edge to edge**: the activity draws behind the system bars; the shell pads the
-chrome with the safe-drawing insets, so the field colour runs under the bars.
+**Inspect while editing.** Landscape windows keep 360 dp beside the stage for a live inspector when at least
+760 usable dp (side phone) or 792 dp (tablet) remain after system insets and cutouts. Narrower windows float the
+inspector and move feedback out from under it. Five ordinary inspector tabs share measured space; translated or
+larger labels and the six-tab drawing workspace can scroll, without shrinking a hit target below 48 dp.
 
-**The split** (`Split`): the timeline's height is its ruler and a whole number of rows. At rest the stage gets the room the
-artboard needs at the full width with its two bands (`stagePreferredHeight`) and the timeline takes all the rest (rows are
-52 dp, 44 on a phone on its side; the frames strip is its ruler and one row); the timeline puts `Modifier.boundaryDrag` on
-its ruler, so dragging the ruler up or down moves the boundary with the finger, and letting go snaps it to a row.
+**The project menu.** Tap the project title (folder on a side rail) to save, save as, switch projects, go Home,
+or open Layers, All tools or Settings. The status comes from the active document: never call a pristine, untitled
+document saved merely because its dirty flag is clear. The plain plus inserts an object. The framed plus under the
+thumb adds a frame to the active layer in Advanced, or to the whole scene in Simple. Share opens the export sheet.
 
-**Overlays and Back** (`shell/Overlays.kt`): menus, sheets and modes stand in a stack (`LocalOverlays.current`). An area
-opens one by its key (`overlays.show(Overlay.Sheet("panels", "properties"))`, `Overlay.Menu(key, anchor, items)`) and
-draws it when it is open. Back closes the topmost; with nothing open, Back in the editor goes Home; on Home the system takes
-Back (predictive back to the launcher; `enableOnBackInvokedCallback` is on).
+**The stage.** Animate, Draw and Build use `CoreConnection.setWorkspace`, never a second workspace state. The
+selected tab spells out its name where space allows. Hold it to open that workspace's panel. Selection actions give
+way to the Draw and Build tools in those spaces. The selection name opens Properties; More keeps the actions that
+do not fit. The stage shows the selected figure's real joints (`Stage.handles`) over the current picture. A
+connector is a diamond, a blue ring marks IK and a centre dot identifies the origin. Draw and Build guides
+share the same surface coordinates. None of the overlays intercepts a pose. `setPasteboard` uses the theme's
+stage colour, not the document background. Focus hides the chrome without moving the project into another
+screen. Its return button and Back remain available.
+
+**The modifier strip.** The Shift glyph beside the selection opens the current tool's modifiers in the same space;
+it never resizes the stage. Tap a key such as Stretch to latch it, tap again to release, or hold it while working
+with a second finger for one action. A folded strip shows a latched key's glyph. Rust supplies the keys, icons,
+labels, explanations and states. A scroll or an interrupted hold sends Cancel, not a tap. Assistive activation
+sends Toggle. Back folds an open strip before leaving the workspace.
+
+**The transport.** The 48 dp targets for Undo, Redo, Previous, Play, Next and Add frame stay put as commands enable
+and disable. Extra room exposes Onion and Layers; narrow freeform windows can scroll the row rather than squeezing
+buttons. Left hand moves Add frame to the other thumb or swaps the two rails. The order of Previous, Play and Next
+and the direction of the timeline stay the same.
+
+**The split** (`Split`). The timeline is a ruler and whole rows (52 dp, 44 on a phone on its side). The pinned
+frame strip is always first. Simple mode, the Frames only preference and a phone on its side use one row. In
+Advanced with Fit, the available room below the artboard can reveal up to four additional layer rows; the ruler's
+vertical drag snaps to a whole row. A horizontal drag scrubs. The frame button or a hold on a card opens that
+frame's actions.
+
+**Overlays and Back.** Menus, sheets and modes use the keyed stack in `shell/Overlays.kt`, for example
+`overlays.show(Overlay.Sheet("panels", "properties"))`. Back closes the topmost overlay, exits focus, folds modifiers, returns
+Draw or Build to Animate through the core (allowing it to ask about changes), then goes Home. On Home with no
+overlay, Back belongs to the system.
+
+### Tools, gestures and settings
+
+- All tools uses `showTools` and `hideTools` while the surface is visible. The core supplies the localized sections,
+  recent commands, ranking and reasons a command cannot run. A result can run a tool, open a native panel or a
+  settings row, or seek a frame. Go to frame, FPS and Playback range open the native frame controls. The query's
+  frame numbers start at one; the playback clock starts at zero.
+- Settings opens from Home or the project menu. The core supplies the controls, ranges and options through
+  `showSettings`; changes use `setSetting` and `resetSetting`. Closing the sheet clears the list of rows, not
+  the applied theme, language, UI scale, handedness or haptics. Dimming changes the dark chrome, never the canvas
+  colours or the device's brightness. The UI scale slider is offered only after choosing Custom.
+- `StageView` forwards each native event with its complete history. `shell/StageTaps.kt` observes down on the
+  initial pass, then reads the final pass without consuming it. Two fingers beyond tap slop navigate empty space;
+  the engine vetoes pan and zoom during a two-finger pose. Double tap fits the stage or selection; four fingers toggle
+  focus. Touch-and-hold opens Properties on a selection or Add elsewhere. The engine retains two-finger Undo and
+  three-finger Redo. A one-time hint after pressing a history button respects Teaching hints and the gesture
+  preference. With joint cycling on, a repeated tap on a visible joint is reserved for the core, not also a Fit.
+  The bounded pick worker checks all eligible joints across figures; Compose never chooses a target.
 
 ## The design system
 
@@ -153,7 +202,7 @@ generated from `styk-design`'s table into the library's resources).
 | `CommandIconButton` | `command, shape, icon` | the same, running a registry command | the pill's quick tools |
 | `RailButton` | `icon, label, onClick, selected, enabled, onLongClick` | a glyph with its word, in a rail | `.ws-col .wsb` |
 | `WordButton` | `text, onClick, icon, ink, enabled` | a wide button with words; `ink` for a screen's one main action | `.pill-btn`, `.primary` |
-| `WorkspaceSwitch` | `workspaces, current, onSelect, vertical, compact, onLongPress` | Animate · Draw · Build, always on screen | `.ws`, `.ws-col` |
+| `WorkspaceSwitch` | `workspaces, current, onSelect, vertical, compact, onLongPress` | Animate, Draw and Build; falls back to one menu in short windows | `.ws`, `.ws-col` |
 | `SelectionPill` | `name, onName, tools (QuickTool ids), onMore, dot, vertical, segments, onLongPress` | the selection's name, its quick tools and ⋯ | `.pill` |
 | `ValueChip` | `label, text, value, onEdit (ValueEdit: Begin, Preview, Commit, Cancel), onTap, step, compact, onLongPress, leading` | every number: drag sideways (finer as the finger rises: ×½, ×⅕, ×1/20), tap for the pad, hold for reset, copy, paste | `.vchip` |
 | `NumberPad` | `label, initial, onDone, okLabel, unit, presets, allowNegative` | a value typed | `.keypad` |
@@ -170,8 +219,8 @@ generated from `styk-design`'s table into the library's resources).
 | `Haptics` | `LocalHaptics.current.longPress()`, `tick()`, `confirm()`, `reject()` | the one way the phone ticks, respecting the setting | `haptic.*` |
 | `Modifier.elevated`, `Modifier.lifted` | `shape` | what floats over the stage, what rests on the field | `--elev`, `--lift` |
 
-Every control has a content description from its command's label or its text, works at a font scale of 1.3, and answers a
-long press (a menu, or a drag that moves the thing): a long press always does something.
+Give every control a spoken label from its command or text. Preserve 48 dp targets, keep the same commands reachable
+at large type, and expose an alternative to any gesture-only shortcut.
 
 ## Texts
 
@@ -222,8 +271,11 @@ dark, core) { AppScreens(core) }` renders the real screens from the core's facts
 Open the PNGs and look at them against the mockup's shots: a screen nobody looked at is not done. A recorded picture
 differs when more than 0.1 % of its pixels are more than 16 levels off; the recorded pictures stay on the computer that
 recorded them (fonts render a level or two differently elsewhere), so compare before and after a change on one machine.
-What a screenshot cannot show: the stage's overlays (joint handles, origins, onion skins: the CPU picture is the frame
-alone), what moves (animations show their first frame), and the system's own windows (the file pickers).
+The bare CPU picture contains the frame, not its joint marks. Compose renders the projected marks over the
+picture in screenshots, as on a device. `MobileDeskShots` opens Home's `src/main/assets/lessons/Sprint.json`, an editable
+twelve-key, two-figure scene, and checks both hands, a tablet, the project menu, tools, settings and a 320 × 568 dp
+window at 165% font scale. Still images cannot verify animation timing, gesture response, the device GPU or
+the system's own windows (file pickers).
 
 **Level 3.** `createAndroidComposeRule<MainActivity>()` runs the app on the phone. Helpers (`Phone.kt`): `rule.core()`,
 `rule.onStage { down(…); moveTo(…); up() }` (real multi-touch injected in the app's process by the Compose test rule, never
@@ -232,6 +284,16 @@ alone), what moves (animations show their first frame), and the system's own win
 refresh, logged as `StykMeasure` lines that the script prints), `rule.shot(name)` (the whole screen, kept in the app's
 storage and taken back to `android/app/build/device-shots-N/`). The stage carries the test tag `stage`, the frames strip
 `frames-strip`.
+
+**Editable first project.** Home offers Morning sprint first, with a vector thumbnail of its opening pose.
+The original six-key practice sample keeps its own name and file. `SprintSampleTest` opens the app asset,
+checks 12 real keys, movable joints and PixelCopy output, and captures Home and the live editor.
+
+**Mobile regressions.** `flow/MobileDeskTest` checks transport geometry, both hands, tap timing, save states,
+native destinations, preferences and a real-core numeric search. `shots/MobileDeskShots` renders the editor in both
+orientations, a 320 × 568 dp window with 1.65× type, and its Project, All tools and Settings surfaces. The instrumented
+`MobileDeskTest` also verifies that Focus retains the same SurfaceView and that searching for 2 lands on the second
+frame. Inspect its `mobile-focus`, `mobile-search` and `mobile-seek` captures in addition to the Paparazzi renders.
 
 ## What the area tasks can rely on, and what they must not do
 
@@ -248,10 +310,8 @@ storage and taken back to `android/app/build/device-shots-N/`). The stage carrie
 
 Gaps found while building the first flow, for the binding (`android/styk`, `styk-android`) and the core:
 
-- The stage's pasteboard (the ground around the artboard) is one dark grey in both themes: the light theme needs its own.
-- The core's CPU picture is the frame without the stage's overlays (joint handles, origins): screenshots and the JVM tests
-  cannot see them.
-- A notice carries no action (the mockup's "Deleted frame 3 · Undo").
-- The workspace switch has no message (Draw and Build are their task's).
+- The stage publishes the active figure's marks, not the handles for every unselected figure in the scene.
+- A failed save can offer **Save As** only while its affected document is active. The action is keyed to the
+  failed operation and disappears on a successful retry. Other notices do not provide generic Edit actions.
 - The library's main-thread guard (`Threads.isMainThread`) is internal, so a JVM test of another module replaces it by
   reflection (`TestCore`).

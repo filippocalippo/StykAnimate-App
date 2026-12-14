@@ -51,20 +51,19 @@ const val ADD = "add"
 /**
  * What a tile of the + sheet does: a registry command (its words, glyph, enabled state and why not are the core's), a sheet
  * of another area by its overlay key and argument (the Library, the Layers, the Effects and the Camera tabs of the panels),
- * Home's text sheet, or nothing yet with the reason said.
+ * Home's text sheet, or the sound mixer's import and edit surfaces.
  */
 sealed interface AddTile {
     data class Command(val id: String, val labelKey: String = "") : AddTile
 
     data class Sheet(val key: String, val argument: String, val icon: String, val labelKey: String) : AddTile
 
-    data class Missing(val icon: String, val labelKey: String, val reasonKey: String) : AddTile
 }
 
 /**
  * The + sheet's groups (the mockup's Add sheet), from the core's Add menu (`menus::add`: a figure, text, a picture, figures
  * from a file, movieclips, the rig examples) and the places other areas own (the library, layers, effects, the camera's
- * moves). Sound has no command a phone can run yet (feature agent F3's), and a voice is not recorded on this device yet.
+ * moves). The audio picker accepts existing music and recordings; no microphone permission is required.
  */
 private val GROUPS: List<Pair<String, List<AddTile>>> = listOf(
     "native.add.onStage" to listOf(
@@ -80,8 +79,8 @@ private val GROUPS: List<Pair<String, List<AddTile>>> = listOf(
         AddTile.Command("movieclip-range"),
     ),
     "native.add.timeSound" to listOf(
-        AddTile.Missing("music", "native.add.sound", "native.notYet"),
-        AddTile.Missing("message", "native.add.voice", "native.add.notOnDevice"),
+        AddTile.Sheet(com.stykanimate.app.sound.SOUND, "import", "music", "audioTimeline.importAudio"),
+        AddTile.Sheet(com.stykanimate.app.sound.SOUND, "mix", "sliders", "audioTimeline.audioTimeline"),
         AddTile.Sheet("panels", "effects", "fx", "native.phone.effects"),
         AddTile.Sheet("panels", "camera", "camera", "layers.camera"),
     ),
@@ -153,7 +152,6 @@ private fun Tile(tile: AddTile, modifier: Modifier, done: () -> Unit) {
             done()
             overlays.show(Overlay.Sheet(tile.key, tile.argument))
         }
-        is AddTile.Missing -> TileLook(tile.icon, text(tile.labelKey), text(tile.reasonKey), false, modifier) {}
     }
 }
 

@@ -42,6 +42,13 @@ object TestCore {
         return CoreConnection.start(StykCore.Config(folder, StykCore.Platform.TEST, listOf(Backend.CPU)))
     }
 
+    /** Real desktop disk services and codecs for native import/export tests. A test owns the folder. */
+    fun startDisk(folder: File): CoreConnection {
+        assumeBuilt()
+        backgroundThreads
+        return CoreConnection.start(StykCore.Config(folder, StykCore.Platform.ANDROID, listOf(Backend.CPU)))
+    }
+
     /** A file of the repository by its path from the repository's root. */
     fun file(path: String): File = repository!!.resolve(path)
 
@@ -60,14 +67,20 @@ fun CoreConnection.openSample(): Facts {
  * artboard to it (the registry's `zoom-reset`, the stage's Fit), waits for the picture, and returns it as ARGB words.
  * Pointers then are in the stage's logical pixels: `width / density` wide.
  */
-fun CoreConnection.stageAt(width: Int, height: Int, density: Float): IntArray {
+fun CoreConnection.stageAt(width: Int, height: Int, density: Float, publish: Boolean = true): IntArray {
     val size = Triple(width, height, density)
     if (attached[this] != size) {
         val before = stage.value
         testing.core.attach(width, height, density)
         run("zoom-reset")
         // A new size refits the artboard: the stage's facts change once its picture answers it.
-        runCatching { testing.await(3_000) { it.stage !== before && it.stage.ready } }
+        // Paparazzi may ask for the picture while Compose is measuring the stage. An await that
+        // synchronously calls pull() would then publish mutable state into that composition as the
+        // background pump is publishing it globally. Only non-composable tests need a synchronous pull.
+        val ready: (Facts) -> Boolean = { it.stage !== before && it.stage.ready }
+        runCatching {
+            if (publish) testing.await(3_000, ready) else testing.core.awaitFacts(3_000, ready)
+        }
         attached[this] = size
     }
     return testing.paint(width, height)

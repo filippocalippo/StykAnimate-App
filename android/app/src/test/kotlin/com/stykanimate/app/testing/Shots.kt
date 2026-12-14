@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import android.graphics.Bitmap
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -16,6 +17,7 @@ import com.android.resources.ScreenRatio
 import com.android.resources.ScreenSize
 import com.stykanimate.app.core.CoreConnection
 import com.stykanimate.app.design.StykTheme
+import com.stykanimate.app.design.StykColors
 import com.stykanimate.app.stage.LocalStagePicture
 import java.awt.image.BufferedImage
 import java.io.File
@@ -65,14 +67,20 @@ fun ShotSize.dark(): DeviceConfig = config.let { device(it.screenWidth, it.scree
  */
 class ShotWriter : SnapshotHandler {
     private val mode = System.getProperty("styk.shots", "write")
-    private val out = File(System.getProperty("styk.shotsDir", "build/shots"))
-    private val recorded = File(System.getProperty("styk.shotsRecorded", "build/shots-recorded"))
+    private val out = File(System.getProperty("styk.shotsDir") ?: "build/shots")
+    private val recorded = File(System.getProperty("styk.shotsRecorded") ?: "build/shots-recorded")
     private val failures = mutableListOf<String>()
 
     override fun newFrameHandler(snapshot: Snapshot, frameCount: Int, fps: Int): SnapshotHandler.FrameHandler = object : SnapshotHandler.FrameHandler {
         override fun handle(image: BufferedImage) {
             val name = snapshot.name ?: snapshot.testName.methodName
             write(image, out.resolve("$name.png"))
+            // Layoutlib can log a composition exception, hand us a solid Activity background and
+            // still report success. Keep the failed frame for diagnosis, never record it as golden.
+            if (!hasVisibleContent(image)) {
+                failures += "$name: blank capture, check the test XML for a layout or composition failure"
+                return
+            }
             when (mode) {
                 "record" -> write(image, recorded.resolve("$name.png"))
                 "compare" -> compare(name, image)
@@ -83,7 +91,7 @@ class ShotWriter : SnapshotHandler {
     }
 
     private fun write(image: BufferedImage, file: File) {
-        file.parentFile.mkdirs()
+        file.parentFile?.mkdirs()
         ImageIO.write(image, "png", file)
     }
 
@@ -112,14 +120,32 @@ class ShotWriter : SnapshotHandler {
             }
         }
         if (differing > image.width * image.height / 1000) {
-            write(diff, out.parentFile.resolve("shots-diff/$name.png"))
+            write(diff, out.resolveSibling("shots-diff/$name.png"))
             failures += "$name: $differing pixels differ"
         }
     }
 
     override fun close() {
-        check(failures.isEmpty()) { "the pictures differ from the recorded ones:\n" + failures.joinToString("\n") }
+        check(failures.isEmpty()) { "screenshot verification failed:\n" + failures.joinToString("\n") }
     }
+}
+
+/** Coarse, bounded smoke check, independent of resolution. The reference diff remains pixel-exact. */
+internal fun hasVisibleContent(image: BufferedImage): Boolean {
+    var reference = 0
+    var differing = 0
+    for (y in 0 until image.height step (image.height / 48).coerceAtLeast(1)) {
+        for (x in 0 until image.width step (image.width / 48).coerceAtLeast(1)) {
+            val color = image.getRGB(x, y)
+            if (color ushr 24 < 32) continue
+            if (reference == 0) reference = color
+            if ((0..2).any { channel ->
+                    val shift = channel * 8
+                    abs(((color ushr shift) and 255) - ((reference ushr shift) and 255)) > 16
+                } && ++differing >= 3) return true
+        }
+    }
+    return false
 }
 
 /** A Paparazzi rule that writes the pictures where [ShotWriter] says, at [size]. */
@@ -135,6 +161,8 @@ fun shots(size: ShotSize = ShotSize.PHONE): Paparazzi = Paparazzi(
  * [core]'s frame on show by the core's CPU painter.
  */
 fun Paparazzi.shoot(name: String, size: ShotSize, dark: Boolean, core: CoreConnection?, content: @Composable () -> Unit) {
+    // The test surface paints synchronously during composition, before StageArea’s theme effect runs.
+    core?.setPasteboard((if (dark) StykColors.Dark else StykColors.Light).stage.toArgb())
     unsafeUpdateConfig(deviceConfig = if (dark) size.dark() else size.config)
     snapshot("$name-${size.id}-${if (dark) "dark" else "light"}") {
         CompositionLocalProvider(LocalStagePicture provides core?.let { stagePicture(it, size.density, size) }) {
@@ -149,6 +177,6 @@ fun Paparazzi.shoot(name: String, size: ShotSize, dark: Boolean, core: CoreConne
  */
 fun stagePicture(core: CoreConnection, density: Float, size: ShotSize? = null): (Int, Int) -> ImageBitmap = { width, height ->
     if (size != null) stageSizes[size] = width to height
-    val pixels = core.stageAt(width, height, density)
+    val pixels = core.stageAt(width, height, density, publish = false)
     Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { setPixels(pixels, 0, width, 0, 0, width, height) }.asImageBitmap()
 }

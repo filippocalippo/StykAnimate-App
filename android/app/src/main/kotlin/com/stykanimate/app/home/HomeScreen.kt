@@ -80,16 +80,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.util.TimeZone
 
-/** A sample project Home offers (the app's assets, `samples/`): opened from a copy in the app's own storage. */
-data class Sample(val asset: String, val nameKey: String, val detailKey: String)
+/** A sample project Home offers (the app's bundled assets): opened from a copy in the app's own storage. */
+data class Sample(val asset: String, val nameKey: String, val detailKey: String, val preview: Int? = null)
 
-/** The samples Home lists after the person's projects. */
-val SAMPLES = listOf(Sample("samples/sample.json", "native.phone.sampleName", "native.phone.sampleDetail"))
+/** Keep the original practice scene available by its established name and file. */
+const val SAMPLE_ASSET = "samples/sample.json"
 
-/** The first sample: what the first flow opens. */
-val SAMPLE_ASSET = SAMPLES.first().asset
+/** Start with a finished, editable animation, then offer the simpler practice scene. */
+val SAMPLES = listOf(
+    Sample("lessons/Sprint.json", "native.phone.sprintName", "native.phone.sprintDetail", com.stykanimate.app.R.drawable.sample_sprint),
+    Sample(SAMPLE_ASSET, "native.phone.sampleName", "native.phone.sampleDetail"),
+)
 
 /**
  * Copies a sample into the app's own storage (once) and opens it there: the core opens files by their path. Off the main
@@ -97,12 +101,7 @@ val SAMPLE_ASSET = SAMPLES.first().asset
  */
 suspend fun openSample(context: Context, core: CoreConnection, asset: String = SAMPLE_ASSET) {
     val file = withContext(Dispatchers.IO) {
-        File(context.filesDir, asset).also { target ->
-            if (!target.exists()) {
-                target.parentFile?.mkdirs()
-                context.assets.open(asset).use { input -> target.outputStream().use(input::copyTo) }
-            }
-        }
+        SampleFiles.materialize(File(context.filesDir, asset)) { context.assets.open(asset) }
     }
     core.open(file)
 }
@@ -117,6 +116,7 @@ data class Moving(val project: HomeCard, val at: Offset)
 @Stable
 class HomeState {
     var query by mutableStateOf("")
+    var openingSample by mutableStateOf(false)
     var moving by mutableStateOf<Moving?>(null)
 
     /** Where a moved card may land, by what it does there ("folder:NAME", "pinned", "none"), in the root's pixels. */
@@ -244,8 +244,7 @@ private fun HomeHead() {
     Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
         StykIcon("person", tint = colors.accentText, size = 26.dp)
         Text(text("app.name"), style = StykType.screenTitle.copy(fontSize = StykType.screenTitle.fontSize * 1.2f), color = colors.text1, modifier = Modifier.padding(start = 8.dp).weight(1f))
-        // Settings live in All tools until the settings task's page is there (its tile opens it).
-        IconButton("settings", text("settings.title"), onClick = { overlays.show(Overlay.Sheet(ALL_TOOLS)) })
+        IconButton("settings", text("settings.title"), onClick = { overlays.show(Overlay.Sheet(com.stykanimate.app.settings.SETTINGS_SHEET)) })
     }
 }
 
@@ -287,7 +286,7 @@ private fun ContinueCard(home: Home, wide: Boolean) {
     val card = if (open != null) home.projects.firstOrNull { it.open == open.id } else last
     val name = open?.let { it.name.ifEmpty { it.title } } ?: card!!.name
     val meta = if (open != null) {
-        listOf(text("native.home.frames", "count" to editor.frames), text("native.home.atFrame", "frame" to editor.frame + 1), text(if (open.unsaved) "native.home.unsaved" else "native.home.saved")).joinToString(" · ")
+        listOf(text("native.home.frames", "count" to editor.frames), text("native.home.atFrame", "frame" to editor.frame + 1), text(com.stykanimate.app.shell.saveStatus(open.saving, open.unsaved, open.file))).joinToString(" · ")
     } else cardLine(card!!, home)
     val go = {
         haptics.tick()
@@ -360,13 +359,32 @@ private fun SampleProject(sample: Sample, wide: Boolean, first: Boolean, last: B
     val core = LocalCore.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val open = { scope.launch { openSample(context, core, sample.asset) }; Unit }
+    val state = LocalHomeState.current
+    val error = text("desktop.main.unableToOpenFile")
+    val open = {
+        if (!state.openingSample && !core.documents.value.opening) {
+            scope.launch {
+                state.openingSample = true
+                try {
+                    openSample(context, core, sample.asset)
+                } catch (_: IOException) {
+                    state.message = error
+                } catch (_: SecurityException) {
+                    state.message = error
+                } finally {
+                    state.openingSample = false
+                }
+            }
+        }
+        Unit
+    }
     val overlays = LocalOverlays.current
     val words = rememberHomeWords()
     val name = text(sample.nameKey)
     ProjectTile(
         name = name,
         meta = text(sample.detailKey),
+        preview = sample.preview,
         badge = text("native.phone.sample"),
         picture = "",
         stamp = 0L,

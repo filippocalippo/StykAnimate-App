@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- StykAnimate's app (docs/ANDROID-INTERFACE.md). It asks for no permission: files come through the system's pickers. -->
+<!-- StykAnimate's app (docs/ANDROID-INTERFACE.md). Projects use the system picker. The styk library declares foreground export, notification and legacy gallery permissions. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
         android:name=".StykApplication"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Styk">
@@ -28,7 +30,6 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
                 <data android:pathPattern=".*\\.styk" />

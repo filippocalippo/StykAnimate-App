@@ -69,6 +69,7 @@ import com.stykanimate.engine.generated.fileProject
 import com.stykanimate.engine.generated.openProject
 import com.stykanimate.engine.generated.pinProject
 import com.stykanimate.engine.generated.removeProject
+import com.stykanimate.engine.generated.saveCopyAfterFailure
 import com.stykanimate.engine.generated.setSetting
 
 /** The overlay keys of Home's sheets and menus. */
@@ -175,6 +176,7 @@ internal fun HomeOverlayLayer() {
         MoveSheet(home)
         AskSheet(home.ask.firstOrNull())
         AllToolsHost()
+        com.stykanimate.app.settings.SettingsHost()
         val menu = overlays.open.lastOrNull { it is Overlay.Menu } as Overlay.Menu?
         CommandMenu(menu != null, menu?.anchor ?: Offset.Zero, menu?.items.orEmpty(), { menu?.let { overlays.dismiss(it.key) } }, menu?.title.orEmpty())
     }
@@ -310,7 +312,7 @@ private fun HomeMessage() {
     val core = LocalCore.current
     val state = LocalHomeState.current
     val notice = core.notices.value.notices.firstOrNull()
-    val text = notice?.let { listOf(it.title, it.text).filter(String::isNotEmpty).joinToString(" · ") } ?: state.message
+    val words = notice?.let { listOf(it.title, it.text).filter(String::isNotEmpty).joinToString(" · ") } ?: state.message
     val tone = when (notice?.tone) {
         1 -> MessageTone.SUCCESS
         2 -> MessageTone.WARNING
@@ -318,6 +320,11 @@ private fun HomeMessage() {
         else -> MessageTone.INFORMATION
     }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp), contentAlignment = Alignment.BottomCenter) {
-        MessageBand(text, Modifier.widthIn(max = 560.dp), tone = tone, onDismiss = { if (notice != null) core.dismissNotice(notice.id) else state.message = null })
+        MessageBand(
+            words, Modifier.widthIn(max = 560.dp), tone = tone,
+            action = if (notice?.saveCopy == true) text("common.saveAs") else null,
+            onAction = notice?.takeIf { it.saveCopy }?.let { { core.send { saveCopyAfterFailure(it.id) } } },
+            onDismiss = { if (notice != null) core.dismissNotice(notice.id) else state.message = null },
+        )
     }
 }

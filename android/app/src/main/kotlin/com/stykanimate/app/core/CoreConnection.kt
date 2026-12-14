@@ -1,5 +1,9 @@
 package com.stykanimate.app.core
 
+import android.app.Activity
+import android.content.res.Configuration
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import androidx.compose.runtime.Stable
@@ -14,28 +18,36 @@ import com.stykanimate.engine.PointerPhase
 import com.stykanimate.engine.Press
 import com.stykanimate.engine.StageEvent
 import com.stykanimate.engine.StykCore
+import com.stykanimate.engine.Workspace
+import com.stykanimate.engine.generated.Build
 import com.stykanimate.engine.generated.CommandState
 import com.stykanimate.engine.generated.Dialogs
 import com.stykanimate.engine.generated.Documents
 import com.stykanimate.engine.generated.Editor
+import com.stykanimate.engine.generated.Effects
 import com.stykanimate.engine.generated.Facts
 import com.stykanimate.engine.generated.Home
-import com.stykanimate.engine.generated.Recovery
-import com.stykanimate.engine.generated.Share
 import com.stykanimate.engine.generated.Jobs
 import com.stykanimate.engine.generated.Notices
 import com.stykanimate.engine.generated.Playhead
+import com.stykanimate.engine.generated.Properties
+import com.stykanimate.engine.generated.Recovery
 import com.stykanimate.engine.generated.Registry
 import com.stykanimate.engine.generated.Selection
+import com.stykanimate.engine.generated.Settings
+import com.stykanimate.engine.generated.Share
+import com.stykanimate.engine.generated.Sound
 import com.stykanimate.engine.generated.Stage
 import com.stykanimate.engine.generated.Strip
 import com.stykanimate.engine.generated.Timeline
+import com.stykanimate.engine.generated.Tools
 import com.stykanimate.engine.generated.WireMessages
+import com.stykanimate.engine.generated.stagePasteboard
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The interface's one connection to the application core (docs/ANDROID-INTERFACE.md, "The core"). Every screen reads the
@@ -43,12 +55,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * registry id, the stage's input, the system's lifecycle. Nothing here computes anything about a document.
  *
  * **Threads.** The core runs on its own thread and tells this connection when it published new facts; a thread of this
- * connection (`styk-facts`) then takes them (the binding decodes only the sections that changed) and publishes every
- * changed section in one Compose snapshot, so a frame never shows half of a change and the main thread never decodes.
+ * connection (`styk-facts`) takes them and decodes only the sections that changed. One pending, replaceable
+ * publication hands the *complete* immutable value to the window thread. Only it updates Compose. No JNI polling or
+ * decoding on the UI thread, no queue of stale scrub frames, no reentrant recomposition on the worker.
  * Every message call returns at once from any thread (the binding copies and posts it).
  */
 @Stable
-class CoreConnection private constructor() : AutoCloseable {
+class CoreConnection private constructor(private val ui: Handler?) : AutoCloseable {
     private lateinit var core: StykCore
 
     /** Every command with its label, icon, enabled state, why not, toggle state: what buttons and menus show. */
@@ -89,9 +102,26 @@ class CoreConnection private constructor() : AutoCloseable {
 
     /** Share's export: running, its progress and time left, and the file the last one made. */
     val share = Section(Share.EMPTY)
+    val sound = Section(Sound.EMPTY)
+    internal val transfer = ShareTransfer(this)
 
     /** The unsaved work an earlier run left: the recovery offer and its copies. */
     val recovery = Section(Recovery.EMPTY)
+
+    /** Build workspace, editable parts, rig, fills and any pending confirmation. */
+    val build = Section(Build.EMPTY)
+
+    /** Settings, including phone gestures, handedness, quick tools and haptics. */
+    val settings = Section(Settings.EMPTY)
+
+    /** Effect lanes, the selected effect's values and the add-effect menu. */
+    val effects = Section(Effects.EMPTY)
+
+    /** Properties and movieclip scope for the selection. */
+    val properties = Section(Properties.EMPTY)
+
+    /** Command search and contextual menus, with their availability reasons. */
+    val tools = Section(Tools.EMPTY)
 
     private val stageEventState = mutableStateOf<StageEvent?>(null, structuralEqualityPolicy())
 
@@ -110,28 +140,60 @@ class CoreConnection private constructor() : AutoCloseable {
     // --- Facts in -----------------------------------------------------------------------------------------------------
 
     private val pump: ExecutorService = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "styk-facts").apply { isDaemon = true } }
-    private val queued = AtomicBoolean(false)
+    private val files: ExecutorService = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "styk-providers").apply { isDaemon = true } }
+    private val signals = Any()
+    private var accepting = false
+    private var queued = false
+    private var pending: Facts? = null
+    private val deliver = Runnable {
+        val next = synchronized(signals) { pending.also { pending = null } }
+        if (next != null) publish(next)
+    }
 
     @Volatile
     private var shown: Facts = Facts.EMPTY
 
     private val listener = object : StykCore.Listener {
         override fun onFacts(serial: Long) {
-            if (queued.compareAndSet(false, true)) pump.execute { queued.set(false); pull() }
+            // The very first JNI notification can come from inside StykCore.start, before it returns our handle.
+            // That one is covered by the initial pull; never let a queued read escape shutdown either.
+            synchronized(signals) {
+                if (!accepting || queued) return
+                queued = true
+                pump.execute {
+                    synchronized(signals) { queued = false }
+                    pull()
+                }
+            }
         }
 
         override fun onStageEvent(event: StageEvent) {
-            Snapshot.withMutableSnapshot { stageEventState.value = event }
+            if (ui == null) publishEvent(event) else ui.post { publishEvent(event) }
         }
     }
 
-    /** Takes the newest facts and publishes the sections that changed, all in one snapshot. */
+    private fun publishEvent(event: StageEvent) {
+        Snapshot.withMutableSnapshot { stageEventState.value = event }
+    }
+
+    /** Native reads and decoding are deliberately off the window thread. */
     private fun pull() {
         val facts = core.facts()
+        if (ui == null) return publish(facts) // The host JVM has no Android Looper.
+        synchronized(signals) {
+            if (!accepting || facts === shown || facts.serial < shown.serial) return
+            val old = pending
+            if (old != null && old.serial >= facts.serial) return
+            pending = facts
+            if (old == null && !ui.post(deliver)) pending = null
+        }
+    }
+
+    /** Publish a complete frame as an atomic group of section references. */
+    private fun publish(facts: Facts) {
         // Under the lock, so that a test's pull on its own thread and this connection's never publish out of order.
         synchronized(this) {
             if (facts === shown || facts.serial < shown.serial) return
-            shown = facts
             Snapshot.withMutableSnapshot {
                 registry.publish(facts.registry)
                 documents.publish(facts.documents)
@@ -146,8 +208,15 @@ class CoreConnection private constructor() : AutoCloseable {
                 strip.publish(facts.strip)
                 home.publish(facts.home)
                 share.publish(facts.share)
+                sound.publish(facts.sound)
                 recovery.publish(facts.recovery)
+                build.publish(facts.build)
+                settings.publish(facts.settings)
+                effects.publish(facts.effects)
+                properties.publish(facts.properties)
+                tools.publish(facts.tools)
             }
+            shown = facts
         }
     }
 
@@ -165,6 +234,9 @@ class CoreConnection private constructor() : AutoCloseable {
     /** Any messages of the generated writers, in one batch, in order. */
     fun send(write: WireMessages.() -> Unit) = core.send(write)
 
+    /** Immutable worker picture; restricted to a background caller, like the binding. */
+    fun preview(kind: Int, token: Long): IntArray? = core.preview(kind, token)
+
     fun seek(tick: Double) = core.seek(tick)
 
     /** Plays, or pauses while playing. */
@@ -174,13 +246,13 @@ class CoreConnection private constructor() : AutoCloseable {
     fun open(file: File) = core.open(file)
 
     /** Opens a provider's document the system's picker gave. */
-    fun open(address: String, name: String, mime: String = "") = core.open(address, name, mime)
+    fun open(address: String, name: String, mime: String = "", readOnly: Boolean = false) = core.open(address, name, mime, readOnly)
 
     fun newDocument() = core.newDocument()
 
     fun activate(document: Long) = core.activate(document)
 
-    fun answerDialog(dialog: Long, address: String, name: String) = core.answerDialog(dialog, address, name)
+    fun answerDialog(dialog: Long, address: String, name: String, readOnly: Boolean = false) = core.answerDialog(dialog, address, name, readOnly)
 
     /** Answers a picker of [dialogs] with nothing: the person dismissed it. */
     fun dismissDialog(dialog: Long) = core.answerDialog(dialog, null)
@@ -193,6 +265,11 @@ class CoreConnection private constructor() : AutoCloseable {
     fun setTimelineWindow(firstRow: Int, rows: Int, firstFrame: Int, frames: Int) = core.setTimelineWindow(firstRow, rows, firstFrame, frames)
 
     fun setLanguage(locale: String) = core.setLanguage(locale)
+
+    fun setWorkspace(workspace: Workspace) = core.setWorkspace(workspace)
+
+    /** Provider calls outlive activity and Compose recomposition. Serial order matters for a multi-file import. */
+    internal fun resolveFile(resolve: () -> Unit) = files.execute(resolve)
 
     // --- Input --------------------------------------------------------------------------------------------------------
 
@@ -230,11 +307,16 @@ class CoreConnection private constructor() : AutoCloseable {
 
     /** Physical pixels per logical pixel of the stage's view. */
     fun setDensity(density: Float) = core.setDensity(density)
+    fun setPasteboard(rgb: Int) = send { stagePasteboard(rgb and 0xffffff) }
 
     // --- The stage and the lifecycle ----------------------------------------------------------------------------------
 
     /** The stage's `SurfaceHolder.Callback`: the surface handed over, resized and lost. */
     val surfaceCallback: SurfaceHolder.Callback get() = core.surfaceCallback
+
+    internal fun setActivity(activity: Activity?) = core.setActivity(activity)
+
+    internal fun configurationChanged(configuration: Configuration) = core.configurationChanged(configuration)
 
     /** `onStart`. */
     fun foreground() = core.foreground()
@@ -255,8 +337,8 @@ class CoreConnection private constructor() : AutoCloseable {
         val core: StykCore.Testing get() = this@CoreConnection.core.testing
 
         /**
-         * Waits until the core's facts satisfy [until], then publishes them to the sections on this thread at once, so a
-         * screenshot or an assertion that follows sees them. Not on the main thread.
+         * Waits for the requested native facts, then for publication (through the UI dispatcher on Android).
+         * This barrier is for tests only and must never be used on the main thread.
          */
         fun await(timeoutMillis: Long = 10_000, until: (Facts) -> Boolean): Facts {
             val facts = runCatching { core.awaitFacts(timeoutMillis, until) }.getOrElse { failure ->
@@ -264,8 +346,18 @@ class CoreConnection private constructor() : AutoCloseable {
                 throw AssertionError("${failure.message}: playhead ${last.playhead}, editor ${last.editor}, notices ${last.notices.notices}", failure)
             }
             pull()
+            if (ui != null) {
+                check(Looper.myLooper() != ui.looper) { "A test cannot wait for itself on the UI thread" }
+                val delivered = CountDownLatch(1)
+                check(ui.post { delivered.countDown() } && delivered.await(timeoutMillis, TimeUnit.MILLISECONDS)) {
+                    "Timed out waiting for the UI to publish the requested facts"
+                }
+            }
             return facts
         }
+
+        /** Observes a single committed publication. A worker may have finished the next projection by now. */
+        internal fun inspectPublished(check: (Facts) -> Unit) = synchronized(this@CoreConnection) { check(shown) }
 
         /** The stage's picture at [width] × [height] pixels, painted on the CPU from the frame the core shows (ARGB). */
         fun paint(width: Int, height: Int): IntArray = core.paint(width, height)
@@ -275,9 +367,21 @@ class CoreConnection private constructor() : AutoCloseable {
 
     /** Stops the core and this connection's thread. Not on the main thread, unless the activity is finishing. */
     override fun close() {
-        core.close()
-        pump.shutdown()
-        pump.awaitTermination(2, TimeUnit.SECONDS)
+        synchronized(signals) {
+            if (!accepting) return
+            accepting = false
+            pending = null
+            ui?.removeCallbacks(deliver)
+            transfer.close()
+            pump.shutdown()
+            files.shutdown()
+        }
+        try {
+            pump.awaitTermination(2, TimeUnit.SECONDS)
+            files.awaitTermination(2, TimeUnit.SECONDS)
+        } finally {
+            core.close()
+        }
     }
 
     companion object {
@@ -286,9 +390,16 @@ class CoreConnection private constructor() : AutoCloseable {
          * background thread, never the main thread.
          */
         fun start(config: StykCore.Config): CoreConnection {
-            val connection = CoreConnection()
+            val connection = CoreConnection(config.context?.let { Handler(Looper.getMainLooper()) })
             connection.core = StykCore.start(config, connection.listener)
-            return connection
+            synchronized(connection.signals) { connection.accepting = true }
+            try {
+                connection.pull()
+                return connection
+            } catch (failure: Throwable) {
+                connection.close()
+                throw failure
+            }
         }
     }
 }

@@ -6,6 +6,15 @@ What's new in each version of StykAnimate.
 
 ## [Unreleased]
 
+### Added
+
+- Android preview: pose figures, build rigs, draw, edit layered timelines and mix sound in a native touch workspace. Open a copy of a desktop project, save it back as a .styk file, or share a video, GIF, image or sequence.
+
+### Fixed
+
+- A two-finger zoom no longer clears your selection when the first finger touches empty canvas.
+- GIF exports keep the original duration at frame rates such as 24 and 30 fps.
+
 ### Performance
 
 - Stick Nodes projects import about three times faster.

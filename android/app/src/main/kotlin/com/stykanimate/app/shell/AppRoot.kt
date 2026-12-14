@@ -1,11 +1,19 @@
 package com.stykanimate.app.shell
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
+import com.stykanimate.app.settings.displayPreferences
+import com.stykanimate.app.settings.LocalPreferences
+import com.stykanimate.app.settings.Preferences
+import com.stykanimate.app.core.LocalLanguage
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,15 +46,34 @@ import com.stykanimate.app.home.HomeScreen
 @Composable
 fun AppRoot(holder: CoreHolder) {
     val state by holder.state
-    StykTheme {
-        ProvideHaptics {
-            when (val current = state) {
-                CoreState.Starting -> Box(Modifier.fillMaxSize().background(StykTheme.colors.field))
-                is CoreState.Failed -> Box(Modifier.fillMaxSize().background(StykTheme.colors.field).padding(24.dp), contentAlignment = Alignment.Center) {
-                    // The catalogue lives in the library that failed to load, so this one text cannot come from it.
-                    Text(current.message, style = StykType.body, color = StykTheme.colors.text1)
+    val core = (state as? CoreState.Ready)?.core
+    val prefs by remember(core) {
+        derivedStateOf(structuralEqualityPolicy()) { core?.settings?.value?.displayPreferences() ?: Preferences() }
+    }
+    val dark = prefs.dark ?: isSystemInDarkTheme()
+    val system = LocalDensity.current
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    // Keep the 48 dp minimum even when the user asks for smaller text. Larger scales grow the targets as well.
+    val shortEdge = minOf(config.screenWidthDp, config.screenHeightDp)
+    val density = remember(system, prefs.scale, shortEdge) {
+        val chrome = prefs.scale.coerceIn(1f, (shortEdge / 320f).coerceAtLeast(1f))
+        Density(system.density * chrome, system.fontScale * prefs.scale / chrome)
+    }
+    // The core publishes catalogue IDs, not Android regional tags such as en-US. Empty is the safe startup fallback.
+    CompositionLocalProvider(
+        LocalPreferences provides prefs, LocalDensity provides density,
+        LocalLanguage provides prefs.locale,
+    ) {
+        StykTheme(dark = dark, dim = prefs.dim) {
+            ProvideHaptics(enabled = { prefs.haptics }) {
+                when (val current = state) {
+                    CoreState.Starting -> Box(Modifier.fillMaxSize().background(StykTheme.colors.field))
+                    is CoreState.Failed -> Box(Modifier.fillMaxSize().background(StykTheme.colors.field).padding(24.dp), contentAlignment = Alignment.Center) {
+                        // The catalogue lives in the library that failed to load, so this one text cannot come from it.
+                        Text(current.message, style = StykType.body, color = StykTheme.colors.text1)
+                    }
+                    is CoreState.Ready -> AppScreens(current.core, prefs.leftHand)
                 }
-                is CoreState.Ready -> AppScreens(current.core)
             }
         }
     }
@@ -66,13 +93,29 @@ fun AppScreens(core: CoreConnection, leftHand: Boolean = false) {
             }
             CompositionLocalProvider(LocalWindowLayout provides layout) {
                 // Home when the core says it shows: no project open, or the person went Home over the open ones.
-                val home = core.home.value.shown || core.documents.value.active == 0L
-                AnimatedContent(home, transitionSpec = { fadeIn(tween(StykMotion.STANDARD)) togetherWith fadeOut(tween(StykMotion.EXIT)) }, label = "home or editor") { atHome ->
-                    if (atHome) HomeScreen() else Editor()
+                val home by remember(core) { derivedStateOf(structuralEqualityPolicy()) { core.home.value.shown || core.documents.value.active == 0L } }
+                // Only one root owns the window at a time. AnimatedContent used to retain the departing
+                // editor and its SurfaceView while Home took over. Rapid Close → Home → Open could corrupt
+                // the outgoing transition's slots in the middle of a measure. Fade a drawing layer instead:
+                // no second root, no stale accessibility nodes or competing pointer handlers.
+                val curtain = remember(core) { Animatable(0f) }
+                var previous by remember(core) { mutableStateOf(home) }
+                LaunchedEffect(home, core) {
+                    if (previous != home) {
+                        previous = home
+                        curtain.snapTo(0.38f)
+                        curtain.animateTo(0f, tween(StykMotion.EXIT))
+                    }
+                }
+                val field = StykTheme.colors.field
+                Box(Modifier.fillMaxSize().drawWithContent {
+                    drawContent()
+                    if (curtain.value > 0f) drawRect(field, alpha = curtain.value)
+                }) {
+                    if (home) HomeScreen() else Editor()
                 }
             }
             SystemPickers()
-            com.stykanimate.app.home.IncomingFilesEffect()
         }
     }
 }

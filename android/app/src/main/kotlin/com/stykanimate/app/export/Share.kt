@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,7 +25,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInRoot
@@ -40,7 +38,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.stykanimate.app.core.CoreConnection
 import com.stykanimate.app.core.LocalCore
 import com.stykanimate.app.core.text
 import com.stykanimate.app.design.CommandIconButton
@@ -63,7 +60,6 @@ import com.stykanimate.engine.AndroidExportShare
 import com.stykanimate.engine.ExportService
 import com.stykanimate.engine.MediaStoreGallery
 import com.stykanimate.engine.generated.Share
-import com.stykanimate.engine.generated.shareExport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,22 +69,16 @@ import java.io.File
 const val SHARE = "share"
 
 /**
- * The ways Share offers (`.share-fmts`), in the mockup's order. [kind] is what the core exports for it today (the `share`
- * part's `ShareExport` kind), or -1 while the core has no export of it yet: until the export's own model (feature agent
- * F7's, block 13) says what each type can do on this device, Share offers a video, a GIF and a Pivot file, and the rest say
- * so. [shortKey] names it on the button ("Share MP4"); [gallery] is whether the file it makes can go to the gallery as
- * well as to another app.
+ * The native export route, the label of the actual output and its gallery support.
  */
 enum class ShareWay(val id: String, val icon: String, val nameKey: String, val detailKey: String, val shortKey: String, val kind: Int, val gallery: Boolean) {
     VIDEO("mp4", "export-youtube", "native.share.video", "native.share.videoDetail", "native.share.videoDetail", 0, true),
     GIF("gif", "export-gif", "native.share.gif", "native.share.gifDetail", "native.share.gif", 1, true),
-    FRAME("png", "image", "native.share.frame", "native.share.frameDetail", "native.share.frameDetail", -1, true),
-    FRAMES("frames", "tiles", "native.share.frames", "native.share.framesDetail", "native.share.frames", -1, false),
-    PROJECT("styk", "file", "native.share.project", "native.share.projectDetail", "native.share.projectDetail", -1, false),
+    FRAME("png", "image", "native.share.frame", "native.share.frameDetail", "native.share.frameDetail", 4, true),
+    FRAMES("frames", "tiles", "native.share.frames", "native.share.framesDetail", "native.share.frames", 2, false),
+    PROJECT("styk", "file", "native.share.project", "native.share.projectDetail", "native.share.projectDetail", 5, false),
     PIVOT("piv", "export", "native.share.pivot", "native.share.pivotDetail", "native.share.pivotDetail", 3, false),
-    FIGURE("stk", "person", "native.share.figure", "native.share.figureDetail", "native.share.figureDetail", -1, false);
-
-    val ready: Boolean get() = kind >= 0
+    FIGURE("stk", "person", "native.share.figure", "native.share.figureDetail", "native.share.figureDetail", 6, false);
 
     companion object {
         fun of(id: String): ShareWay = entries.firstOrNull { it.id == id } ?: VIDEO
@@ -142,11 +132,14 @@ fun ShareHost() {
     val layout = LocalWindowLayout.current
     val open = overlays.open.lastOrNull { it is Overlay.Sheet && it.key == SHARE } as Overlay.Sheet?
     val share = core.share.value
-    ExportServiceWhileRunning(share)
+    val transfer = core.transfer
+    LaunchedEffect(share.ended, share.running) { transfer.observe(share) }
+    LaunchedEffect(open != null) { if (open == null) transfer.dismiss() }
+    ExportServiceWhileRunning(share, transfer.packing)
     StykSheet(
         visible = open != null,
         title = text("native.phone.share"),
-        onDismiss = { overlays.dismiss(SHARE) },
+        onDismiss = { transfer.dismiss(); overlays.dismiss(SHARE) },
         placement = layout.sheetPlacement,
         actions = { CommandIconButton("play") },
     ) {
@@ -160,13 +153,13 @@ fun ShareBody(asked: String, share: Share) {
     val core = LocalCore.current
     val context = LocalContext.current
     val haptics = LocalHaptics.current
-    val scope = rememberCoroutineScope()
+    val transfer = core.transfer
+    val ready = transfer.ready
+    var launchFailed by remember(ready?.ended) { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf(ShareWay.VIDEO.id) }
     LaunchedEffect(asked) { if (asked.isNotEmpty()) chosen = asked }
     var quality by rememberSaveable { mutableStateOf("recommended") }
     var sound by rememberSaveable { mutableStateOf(true) }
-    // The ending this sheet asked for: the `ended` count when it started (an ending before it is not this sheet's).
-    var started by remember { mutableIntStateOf(-1) }
     val way = ShareWay.of(chosen)
     val documents = core.documents.value
     val project = documents.projects.firstOrNull { it.id == documents.active }
@@ -174,40 +167,46 @@ fun ShareBody(asked: String, share: Share) {
         WayGrid(way) { picked -> haptics.tick(); chosen = picked.id }
         Options(way, quality, { quality = it }, sound, { sound = it })
         Summary(way)
-        val ours = started >= 0
-        val mine = ours && share.ended > started
+        val figures = core.selection.value.figures
+        val needsFigure = way == ShareWay.FIGURE && figures == 0
+        val failure = transfer.error
         when {
             share.running -> Progress(share, onCancel = { core.jobs.value.jobs.firstOrNull { it.kind == 2 }?.let { core.cancelJob(it.id) } })
-            mine && share.outcome == 0 -> Ready(share, way)
-            mine && share.outcome == 2 -> Text(share.message, style = StykType.body, color = StykTheme.colors.danger)
-            else -> {}
-        }
-        if (!share.running) {
-            val go = {
-                haptics.confirm()
-                started = share.ended
-                scope.launch {
-                    val folder = withContext(Dispatchers.IO) { exportsFolder(context).apply { mkdirs() }.path }
-                    core.send { shareExport(way.kind, quality, sound, folder) }
-                }
-                Unit
+            transfer.packing -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text("native.share.packing"), color = StykTheme.colors.text2, modifier = Modifier.weight(1f))
+                WordButton(text("common.cancel"), onClick = transfer::cancelPacking, icon = "close")
             }
+            transfer.deliveryFailed -> Text(text("native.share.deliveryFailed"), style = StykType.body, color = StykTheme.colors.danger)
+            failure != null -> Text(failure, style = StykType.body, color = StykTheme.colors.danger)
+            ready != null -> Ready(ready, ShareWay.entries.first { it.kind == ready.kind })
+        }
+        if (launchFailed) Text(text("native.share.noTarget"), style = StykType.body, color = StykTheme.colors.danger)
+        if (!share.running && !transfer.busy) {
             WordButton(
-                if (way.ready) text("native.share.go", "way" to text(way.shortKey)) else text("native.notYet"),
-                onClick = go,
+                text("native.share.go", "way" to text(way.shortKey)),
+                onClick = {
+                    haptics.confirm()
+                    transfer.start(exportsFolder(context), way.kind, quality, sound)
+                },
                 modifier = Modifier.fillMaxWidth(),
                 icon = "export",
                 ink = true,
-                enabled = way.ready && project != null,
+                enabled = project != null && !needsFigure,
                 height = 56.dp,
             )
         }
     }
-    // The file this sheet made goes to the share sheet by itself, once (Save to the gallery stays offered).
-    val ready = started >= 0 && share.ended > started && share.outcome == 0 && share.file.isNotEmpty()
-    LaunchedEffect(ready, share.ended) {
-        if (ready && ShareBehaviour.openShareSheetWhenReady) context.activity()?.let { activity -> runCatching { AndroidExportShare(activity).share(activity, File(share.file), share.mime, share.name) } }
+    // Never present a share sheet for a different file, a stale grant or the first PNG of a sequence.
+    LaunchedEffect(ready?.ended) {
+        if (ready != null && transfer.takeAutoOpen() && ShareBehaviour.openShareSheetWhenReady) {
+            launchFailed = !context.offerFile(ready)
+        }
     }
+}
+
+private fun Context.offerFile(share: Share): Boolean {
+    val activity = activity() ?: return false
+    return runCatching { AndroidExportShare(activity).share(activity, File(share.file), share.mime, share.name) }.isSuccess
 }
 
 /** The ways as cards of two columns (`.share-fmts`): each its glyph, name and what it makes; one chosen. */
@@ -228,7 +227,7 @@ private fun WayGrid(chosen: ShareWay, onPick: (ShareWay) -> Unit) {
 private fun WayCard(way: ShareWay, chosen: Boolean, modifier: Modifier, onPick: () -> Unit) {
     val colors = StykTheme.colors
     val name = text(way.nameKey)
-    val detail = if (way.ready) text(way.detailKey) else text("native.notYet")
+    val detail = text(way.detailKey)
     Row(
         modifier
             .heightIn(min = 56.dp)
@@ -237,8 +236,7 @@ private fun WayCard(way: ShareWay, chosen: Boolean, modifier: Modifier, onPick: 
             .border(if (chosen) 2.dp else 1.dp, if (chosen) colors.accentLine else colors.line1, RoundedCornerShape(StykRadius.lg))
             .press(onPick, null, true, name, Role.RadioButton)
             .semantics { selected = chosen; stateDescription = detail }
-            .padding(horizontal = 12.dp, vertical = 7.dp)
-            .alpha(if (way.ready) 1f else 0.5f),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -271,6 +269,11 @@ private fun Summary(way: ShareWay) {
     val playhead = core.playhead.value
     val seconds = if (playhead.fps > 0) playhead.total / playhead.fps else 0.0
     val line = when (way) {
+        ShareWay.FRAME -> text("native.share.frameSummary", "frame" to playhead.tick.toInt() + 1, "width" to stage.canvasWidth, "height" to stage.canvasHeight)
+        ShareWay.FIGURE -> {
+            val count = core.selection.value.figures
+            if (count == 0) text("native.share.selectFigure") else text("native.share.figureSummary", "count" to count)
+        }
         ShareWay.PIVOT, ShareWay.PROJECT -> text("native.share.summaryFrames", "frames" to core.editor.value.frames, "seconds" to Math.round(seconds * 10) / 10.0)
         else -> text("native.share.summary", "width" to stage.canvasWidth, "height" to stage.canvasHeight, "seconds" to Math.round(seconds * 10) / 10.0)
     }
@@ -308,6 +311,7 @@ fun Ready(share: Share, way: ShareWay) {
     var saved by remember(share.ended) { mutableStateOf<String?>(null) }
     val savedWords = text("native.share.saved")
     val failedWords = text("native.share.galleryFailed")
+    val noTarget = text("native.share.noTarget")
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(StykRadius.lg)).background(colors.surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StykIcon("check-circle", tint = colors.success)
@@ -315,9 +319,9 @@ fun Ready(share: Share, way: ShareWay) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             WordButton(text("native.phone.share"), onClick = {
-                context.activity()?.let { activity -> runCatching { AndroidExportShare(activity).share(activity, File(share.file), share.mime, share.name) } }
+                if (!context.offerFile(share)) saved = noTarget
             }, icon = "export")
-            if (way.gallery && share.kind != 3) WordButton(text("native.share.gallery"), onClick = {
+            if (way.gallery && share.kind == way.kind) WordButton(text("native.share.gallery"), onClick = {
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) { runCatching { MediaStoreGallery(context).save(File(share.file), share.mime, share.name) }.isSuccess }
                     saved = if (ok) savedWords else failedWords
@@ -334,16 +338,19 @@ fun Ready(share: Share, way: ShareWay) {
  * otherwise, and the export runs on regardless), stopped when the export ends.
  */
 @Composable
-private fun ExportServiceWhileRunning(share: Share) {
+private fun ExportServiceWhileRunning(share: Share, packing: Boolean) {
     if (LocalInspectionMode.current) return
     val core = LocalCore.current
     val context = LocalContext.current
     val title = text("native.share.notification")
     val cancel = text("common.cancel")
     val channel = text("native.share.channel")
-    LaunchedEffect(share.running) {
-        if (share.running) {
-            ExportService.onCancel = { core.jobs.value.jobs.firstOrNull { it.kind == 2 }?.let { core.cancelJob(it.id) } }
+    LaunchedEffect(share.running, packing) {
+        if (share.running || packing) {
+            ExportService.onCancel = {
+                if (packing) core.transfer.cancelPacking()
+                else core.jobs.value.jobs.firstOrNull { it.kind == 2 }?.let { core.cancelJob(it.id) }
+            }
             ExportService.start(context, ExportService.Notice(channel, title, cancel))
         } else if (ExportService.running) {
             ExportService.stop(context)

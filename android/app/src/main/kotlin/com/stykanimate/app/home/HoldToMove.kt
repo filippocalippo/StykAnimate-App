@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -13,6 +14,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
@@ -36,6 +38,13 @@ internal fun Modifier.holdToMove(
     onMoveCancel: () -> Unit = {},
 ): Modifier = composed {
     val haptics = LocalHaptics.current
+    // Project data can update while a card keeps its stable grid key. Never send a later tap to the old project.
+    val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onHold)
+    val start by rememberUpdatedState(onMoveStart)
+    val drag by rememberUpdatedState(onMove)
+    val finish by rememberUpdatedState(onMoveEnd)
+    val cancel by rememberUpdatedState(onMoveCancel)
     var origin by remember { mutableStateOf(Offset.Zero) }
     var middle by remember { mutableStateOf(Offset.Zero) }
     this
@@ -44,7 +53,7 @@ internal fun Modifier.holdToMove(
             middle = Offset(coordinates.size.width / 2f, coordinates.size.height / 2f)
         }
         .pointerInput(Unit) {
-            detectTapGestures(onTap = { onTap() }, onLongPress = { at -> haptics.longPress(); onHold(origin + at) })
+            detectTapGestures(onTap = { tap() }, onLongPress = { at -> haptics.longPress(); hold(origin + at) })
         }
         .pointerInput(Unit) {
             var moving = false
@@ -59,17 +68,18 @@ internal fun Modifier.holdToMove(
                     travelled += delta
                     if (!moving && travelled.getDistance() > viewConfiguration.touchSlop) {
                         moving = true
-                        onMoveStart(origin + change.position)
+                        start(origin + change.position)
                     }
-                    if (moving) onMove(origin + change.position)
+                    if (moving) drag(origin + change.position)
                 },
-                onDragEnd = { if (moving) onMoveEnd() },
-                onDragCancel = { if (moving) onMoveCancel() },
+                onDragEnd = { if (moving) finish() },
+                onDragCancel = { if (moving) cancel() },
             )
         }
         .semantics {
             role = Role.Button
-            onClick(label) { onTap(); true }
-            onLongClick(holdLabel) { onHold(origin + middle); true }
+            contentDescription = label
+            onClick { tap(); true }
+            onLongClick(holdLabel) { hold(origin + middle); true }
         }
 }

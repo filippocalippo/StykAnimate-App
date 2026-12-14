@@ -63,17 +63,23 @@ internal object PictureCache {
  * came from on the card colour, or the warning of a missing file.
  */
 @Composable
-fun ProjectPicture(path: String, stamp: Long, modifier: Modifier = Modifier, glyph: String = "person", missing: Boolean = false, glyphSize: Dp = 28.dp, radius: Dp = 12.dp) {
+fun ProjectPicture(path: String, stamp: Long, modifier: Modifier = Modifier, glyph: String = "person", missing: Boolean = false, glyphSize: Dp = 28.dp, radius: Dp = 12.dp, preview: Int? = null) {
     val colors = StykTheme.colors
     val key = PictureCache.key(path, stamp)
     // A preview (the screenshot tests) draws its one frame at once: the picture is read before it.
     val first = if (path.isEmpty()) null else PictureCache.get(key) ?: if (LocalInspectionMode.current) PictureCache.read(path, key) else null
-    val picture by produceState(first, path, stamp) {
-        if (path.isNotEmpty() && value == null) value = PictureCache.load(path, key)
+    // A card can keep its slot when its file or its latest revision changes. Never show an older project's image.
+    val picture by androidx.compose.runtime.key(key) {
+        produceState(first, key) {
+            if (path.isNotEmpty() && value == null) value = PictureCache.load(path, key)
+        }
     }
     Box(modifier.clip(RoundedCornerShape(radius)).background(if (missing) colors.well else colors.card), contentAlignment = Alignment.Center) {
         val shown = picture
         if (shown != null && !missing) Image(shown, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else if (preview != null && !missing) Image(
+            androidx.compose.ui.res.painterResource(preview), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        )
         else StykIcon(if (missing) "warning" else glyph, tint = if (missing) colors.text3 else colors.accentLine, size = glyphSize)
     }
 }

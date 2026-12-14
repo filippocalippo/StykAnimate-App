@@ -1,5 +1,7 @@
 package com.stykanimate.app
 
+import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,24 +20,45 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         holder.start()
-        // A file another app opened StykAnimate with: opened once the core runs.
-        com.stykanimate.app.home.IncomingFiles.receive(intent)
+        // A recreated activity must not import a second copy into the still-running core.
+        if (savedInstanceState?.getString(PROCESS) != holder.processToken) holder.receive(intent)
         setContent { AppRoot(holder) }
     }
 
-    override fun onNewIntent(intent: android.content.Intent) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        com.stykanimate.app.home.IncomingFiles.receive(intent)
+        setIntent(intent)
+        holder.receive(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(PROCESS, holder.processToken)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        holder.connection?.configurationChanged(newConfig)
     }
 
     override fun onStart() {
         super.onStart()
-        holder.connection?.foreground()
+        holder.started()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        holder.resumed(this)
+    }
+
+    override fun onPause() {
+        holder.paused(this)
+        super.onPause()
     }
 
     override fun onStop() {
         // Unsaved work gets its recovery copy now: the system may end the process at any time after this.
-        holder.connection?.background()
+        holder.stopped()
         super.onStop()
     }
 
@@ -43,5 +66,9 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         holder.connection?.trimMemory(level)
+    }
+
+    private companion object {
+        const val PROCESS = "com.stykanimate.app.coreProcess"
     }
 }

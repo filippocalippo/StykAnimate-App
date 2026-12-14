@@ -1,6 +1,10 @@
 package com.stykanimate.app
 
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -36,6 +40,50 @@ fun AppRule.core(timeoutMillis: Long = 20_000): CoreConnection {
     return core!!
 }
 
+/**
+ * Start a real singleTask VIEW/SEND just like another app. MainActivity.setIntent() correctly adopts
+ * the handoff; ActivityScenario incorrectly stops observing the same Activity when its launch intent
+ * changes. Restore only the test runner's launch identity, *after* the app dispatched the new intent
+ * and *before* the test runner inspects RESUMED. A missing or misdelivered handoff is a test failure.
+ */
+fun AppRule.deliverDocument(intent: Intent) {
+    val target = activity
+    val original = target.intent
+    val answered = CountDownLatch(1)
+    val observer = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(activity: Activity) {
+            if (activity !== target || !intent.filterEquals(activity.intent)) return
+            activity.intent = original
+            answered.countDown()
+        }
+        override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+    target.application.registerActivityLifecycleCallbacks(observer)
+    try {
+        runOnUiThread { target.startActivity(intent) }
+        check(answered.await(10, TimeUnit.SECONDS)) { "No single-task delivery of ${intent.action}" }
+        waitForIdle()
+    } finally {
+        target.application.unregisterActivityLifecycleCallbacks(observer)
+        runOnUiThread { target.intent = original }
+    }
+}
+
+/** Instrumentation reuses the process and its documents when JUnit recreates the Activity between tests. */
+fun AppRule.homeCore(): CoreConnection {
+    val core = core()
+    waitUntil(10_000) { core.registry.value.commands.isNotEmpty() && (core.home.value.shown || core.documents.value.active != 0L) }
+    if (!core.home.value.shown) core.run("home")
+    waitUntil(10_000) { core.home.value.shown && core.home.value.canvases.isNotEmpty() }
+    waitForIdle()
+    return core
+}
+
 /** Injects touches on the stage, in its own pixels: one finger, several, a hold, a drag (the rule's real multi-touch). */
 fun AppRule.onStage(block: TouchInjectionScope.() -> Unit) {
     onNodeWithTag(STAGE_TAG).performTouchInput(block)
@@ -63,11 +111,14 @@ fun AppRule.stagePixels(): Bitmap {
     val thread = HandlerThread("styk-pixel-copy").apply { start() }
     val done = CountDownLatch(1)
     var status = -1
-    PixelCopy.request(view, bitmap, { result -> status = result; done.countDown() }, Handler(thread.looper))
-    check(done.await(5, TimeUnit.SECONDS)) { "PixelCopy did not answer" }
-    thread.quitSafely()
-    check(status == PixelCopy.SUCCESS) { "PixelCopy failed: $status" }
-    return bitmap
+    try {
+        PixelCopy.request(view, bitmap, { result -> status = result; done.countDown() }, Handler(thread.looper))
+        check(done.await(5, TimeUnit.SECONDS)) { "PixelCopy did not answer" }
+        check(status == PixelCopy.SUCCESS) { "PixelCopy failed: $status" }
+        return bitmap
+    } finally {
+        thread.quitSafely()
+    }
 }
 
 /**
@@ -79,7 +130,11 @@ fun AppRule.findJoint(): Offset? {
     val picture = stagePixels()
     val width = picture.width
     val pixels = IntArray(width * picture.height)
-    picture.getPixels(pixels, 0, width, 0, 0, width, picture.height)
+    try {
+        picture.getPixels(pixels, 0, width, 0, 0, width, picture.height)
+    } finally {
+        picture.recycle()
+    }
     val handle = pixels.indexOfFirst { pixel -> (pixel shr 16 and 0xff) > 200 && (pixel shr 8 and 0xff) < 60 && (pixel and 0xff) < 60 }
     if (handle >= 0) return Offset((handle % width).toFloat(), (handle / width).toFloat())
     fun white(index: Int) = index in pixels.indices && pixels[index] and 0xffffff == 0xffffff
@@ -102,14 +157,21 @@ fun AppRule.timeFrames(what: String, block: () -> Unit): FrameTimes {
     val durations = mutableListOf<Long>()
     val thread = HandlerThread("styk-frame-metrics").apply { start() }
     val window: Window = activity.window
-    val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ -> synchronized(durations) { durations += metrics.getMetric(FrameMetrics.TOTAL_DURATION) } }
-    runOnUiThread { window.addOnFrameMetricsAvailableListener(listener, Handler(thread.looper)) }
+    val handler = Handler(thread.looper)
+    val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+        val duration = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+        if (duration >= 0L) synchronized(durations) { durations += duration }
+    }
+    runOnUiThread { window.addOnFrameMetricsAvailableListener(listener, handler) }
     try {
         block()
         waitForIdle()
     } finally {
         runOnUiThread { window.removeOnFrameMetricsAvailableListener(listener) }
+        val drained = CountDownLatch(1)
+        handler.post { drained.countDown() }
         thread.quitSafely()
+        check(drained.await(5, TimeUnit.SECONDS)) { "FrameMetrics callbacks stalled" }
     }
     val refresh = activity.display?.refreshRate ?: 60f
     val budget = (1_000_000_000L / refresh).toLong()
@@ -128,5 +190,9 @@ fun AppRule.shot(name: String) {
     waitForIdle()
     val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
     val folder = File(activity.getExternalFilesDir(null), "shots").apply { mkdirs() }
-    File(folder, "$name.png").outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    try {
+        File(folder, "$name.png").outputStream().use { check(screen.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    } finally {
+        screen.recycle()
+    }
 }
