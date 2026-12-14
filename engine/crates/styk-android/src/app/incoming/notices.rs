@@ -8,6 +8,7 @@ use crate::wire::Read;
 
 pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), String> {
     match message {
+        "SaveCopyAfterFailure" => turn.host.save_copy(read.u64("notice")?),
         "DismissNotice" => {
             let id = read.u64("notice")?;
             let now = turn.host.now();

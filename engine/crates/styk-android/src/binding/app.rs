@@ -72,7 +72,7 @@ extern "system" fn core_start<'local>(mut env: JNIEnv<'local>, _: JClass<'local>
         let backends = backends(env, &codes)?;
         let language = string(env, &language)?;
         let listener = if listener.is_null() { None } else { Some(Arc::new(Listener::new(env, &listener)?)) };
-        let notify = listener.clone().map(|listener| Arc::new(move |serial: u64| listener.facts(serial)) as crate::app::painter::Notify);
+        let notify = listener.clone().map(|listener| Arc::new(move |serial: u64, playing: bool| listener.facts(serial, playing)) as crate::app::painter::Notify);
         let core = Core::start(platform_kind, data, language, &backends, notify, platform)?;
         if let Some(listener) = listener {
             core.stage.set_listener(Some(Arc::new(move |event| listener.send(event))));
@@ -139,6 +139,19 @@ extern "system" fn core_facts<'local>(mut env: JNIEnv<'local>, _: JClass<'local>
     })
 }
 
+/// The latest bounded immutable picture only. Never queues a render or waits on the painter.
+/// Transforming a selection changes only its pose; callers keep the image until its id changes.
+extern "system" fn core_preview<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, kind: jint, token: jlong) -> jintArray {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let core = CORES.get(id(handle)?)?;
+        let Some(snapshot) = core.facts() else { return Ok(std::ptr::null_mut()) };
+        let Some(words) = snapshot.preview(kind, token) else { return Ok(std::ptr::null_mut()) };
+        let array = env.new_int_array(words.len() as i32).map_err(jni_error("a preview"))?;
+        env.set_int_array_region(&array, 0, &words).map_err(jni_error("a preview"))?;
+        Ok(array.into_raw())
+    })
+}
+
 /// The stage's picture on the CPU, for tests on a computer (`StykCore.Testing.paint`).
 extern "system" fn core_test_paint<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong, width: jint, height: jint) -> jintArray {
     call(&mut env, std::ptr::null_mut(), |env| {
@@ -152,6 +165,22 @@ extern "system" fn core_test_paint<'local>(mut env: JNIEnv<'local>, _: JClass<'l
         let words: Vec<i32> = rgba.chunks_exact(4).map(|p| i32::from_be_bytes([p[3], p[0], p[1], p[2]])).collect();
         let array = env.new_int_array(words.len() as i32).map_err(jni_error("the picture"))?;
         env.set_int_array_region(&array, 0, &words).map_err(jni_error("the picture"))?;
+        Ok(array.into_raw())
+    })
+}
+
+/// Samples the last successfully posted frame, without crossing to the render thread.
+extern "system" fn core_test_metrics<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, handle: jlong) -> jni::sys::jdoubleArray {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let status = CORES.get(id(handle)?)?.stage.measured();
+        let mut values = [0.; 11];
+        values[0] = status.presented as f64;
+        values[1] = status.to_record()[1] as f64;
+        values[2] = status.device_losses as f64;
+        values[3] = status.draw_ms;
+        values[4..].copy_from_slice(&status.picture_ms.unwrap_or([-1.; 7]));
+        let array = env.new_double_array(values.len() as i32).map_err(jni_error("the timing sample"))?;
+        env.set_double_array_region(&array, 0, &values).map_err(jni_error("the timing sample"))?;
         Ok(array.into_raw())
     })
 }
@@ -290,12 +319,13 @@ extern "system" fn text_get<'local>(mut env: JNIEnv<'local>, _: JClass<'local>, 
 }
 
 /// Name, signature and function of every native method of this file, in `NativeBridge.kt`'s order.
-pub const METHODS: [(&str, &str); 15] = [
+pub const METHODS: [(&str, &str); 17] = [
     ("coreStart", "(Ljava/lang/String;I[ILjava/lang/String;Lcom/stykanimate/engine/NativeCoreListener;Ljava/lang/Object;)J"),
     ("coreStage", "(J)J"),
     ("coreSend", "(JLjava/nio/ByteBuffer;I)V"),
     ("coreMotion", "(JLjava/nio/ByteBuffer;I)V"),
     ("coreFacts", "(J[J)[[B"),
+    ("corePreview", "(JIJ)[I"),
     ("coreTestPaint", "(JII)[I"),
     ("coreClose", "(J)V"),
     ("schemaHash", "()J"),
@@ -306,6 +336,7 @@ pub const METHODS: [(&str, &str); 15] = [
     ("testWireMessages", "(Ljava/nio/ByteBuffer;I)I"),
     ("platformConfigure", "(ILjava/lang/String;)V"),
     ("coreTestCompare", "(J[IIILjava/lang/String;)[D"),
+    ("coreTestMetrics", "(J)[D"),
 ];
 
 /// Cores Kotlin holds open (the tests of closing).
@@ -320,6 +351,7 @@ pub fn function(name: &str) -> Option<*mut std::ffi::c_void> {
         "coreSend" => core_send as *mut std::ffi::c_void,
         "coreMotion" => core_motion as *mut std::ffi::c_void,
         "coreFacts" => core_facts as *mut std::ffi::c_void,
+        "corePreview" => core_preview as *mut std::ffi::c_void,
         "coreTestPaint" => core_test_paint as *mut std::ffi::c_void,
         "coreClose" => core_close as *mut std::ffi::c_void,
         "schemaHash" => schema_hash as *mut std::ffi::c_void,
@@ -330,6 +362,7 @@ pub fn function(name: &str) -> Option<*mut std::ffi::c_void> {
         "testWireMessages" => test_wire_messages as *mut std::ffi::c_void,
         "platformConfigure" => platform_configure as *mut std::ffi::c_void,
         "coreTestCompare" => core_test_compare as *mut std::ffi::c_void,
+        "coreTestMetrics" => core_test_metrics as *mut std::ffi::c_void,
         _ => return None,
     })
 }

@@ -26,6 +26,7 @@ pub const PART: Part = Part {
                 f("groups", List("EffectGroup"), "The Effects tab: the picture's group first (always, it offers Add to the picture), then each layer with effects."),
                 f("open", List("EffectOpen"), "The chosen effect's values (none or one)."),
                 f("catalogue", List("EffectChoice"), "While the Add sheet is open (`EffectCatalogue`): what can be added. Empty otherwise."),
+                f("catalogue_open", Bool, "Also true when the catalogue has no items."),
                 f("presets", Bool, "The Add sheet lists presets (else effects)."),
             ],
         },
@@ -109,6 +110,8 @@ pub const PART: Part = Part {
                 f("on", Bool, "A switch that is on."),
                 f("text", Str, "What it shows as text: the number as the panel formats it, the chosen option, the paint's name."),
                 f("options", List("EffectOption"), "A choice's options."),
+                f("key_available", Bool, "The value supports keys."),
+                f("color", I32, "First RGB colour of a paint, or -1."),
                 f("keyed", Bool, "Its value changes over time (it has keys)."),
                 f("on_key", Bool, "There is a key of it at the playhead."),
                 f("advanced", Bool, "One of the values the panel folds under More."),
@@ -163,7 +166,7 @@ pub const PART: Part = Part {
         Record {
             name: "EffectEdit",
             doc: "Edits a value of the chosen effect (`EffectOpen.fields`): a number dragged or typed (phase 0 begin, 1 preview, 2 \
-                  commit, 3 cancel), a switch, a choice. `key` adds or removes its key at the playhead instead.",
+                  commit, 3 cancel), a switch, a choice or opening a paint. `key` adds or removes its key at the playhead instead.",
             fields: &[f("field", U32, ""), f("phase", U8, ""), f("number", F64, "NaN for none."), f("on", Bool, ""), f("key", Bool, "")],
         },
         Record {

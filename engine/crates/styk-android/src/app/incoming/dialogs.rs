@@ -10,8 +10,10 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
         "AnswerDialog" => {
             let dialog = read.u64("dialog")?;
             let (path, address, name) = (read.str("path")?, read.str("address")?, read.str("name")?);
+            let read_only = read.bool("read_only")?;
             let target = if !address.is_empty() {
-                Some(FileTarget::content(address, name))
+                let target = FileTarget::content(address, name);
+                Some(if read_only { target.read_only() } else { target })
             } else if !path.is_empty() {
                 Some(FileTarget::new(path))
             } else {

@@ -141,6 +141,11 @@ pub fn encode(writer: &mut Writer, sources: &Sources) {
                         let (value, label, enabled) = &options[k];
                         option.f64("value", *value).str("label", label).bool("enabled", *enabled);
                     })
+                    .bool("key_available", field.key.is_some())
+                    .i32("color", match &field.control {
+                        Control::Paint(paint) => paint.stops.first().map_or(-1, |stop| i32::from_be_bytes([0, stop.color[0], stop.color[1], stop.color[2]])),
+                        _ => -1,
+                    })
                     .bool("keyed", field.key.as_ref().is_some_and(|key| key.animated))
                     .bool("on_key", field.key.as_ref().is_some_and(|key| key.on_key))
                     .bool("advanced", field.advanced)
@@ -158,6 +163,7 @@ pub fn encode(writer: &mut Writer, sources: &Sources) {
                 .bool("enabled", !item.disabled)
                 .str("reason", &item.reason.as_ref().map(|reason| p.text(reason)).unwrap_or_default());
         })
+        .bool("catalogue_open", catalogue.is_some())
         .bool("presets", catalogue.is_some_and(|(mode, _)| mode == styk_core::vfx::model::CatalogueMode::Presets))
         .done();
 }

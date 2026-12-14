@@ -81,11 +81,13 @@ class EffectsView : WireView() {
         into.moveTo(buffer, first(50) + index * EffectChoiceView.SIZE)
         return into
     }
+    /** Also true when the catalogue has no items. */
+    val catalogueOpen: Boolean get() = bool(58)
     /** The Add sheet lists presets (else effects). */
-    val presets: Boolean get() = bool(58)
+    val presets: Boolean get() = bool(59)
 
     companion object {
-        const val SIZE = 59
+        const val SIZE = 60
     }
 }
 
@@ -111,15 +113,17 @@ data class Effects(
     val open: List<EffectOpen>,
     /** While the Add sheet is open (`EffectCatalogue`): what can be added. Empty otherwise. */
     val catalogue: List<EffectChoice>,
+    /** Also true when the catalogue has no items. */
+    val catalogueOpen: Boolean,
     /** The Add sheet lists presets (else effects). */
     val presets: Boolean,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u64,u8,u32,str,i32,bool,list,list,list,list,bool"
+        const val KINDS = "u64,u8,u32,str,i32,bool,list,list,list,list,bool,bool"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Effects(0L, 0, 0, "", 0, false, emptyList(), emptyList(), emptyList(), emptyList(), false)
+        val EMPTY = Effects(0L, 0, 0, "", 0, false, emptyList(), emptyList(), emptyList(), emptyList(), false, false)
 
         /** The value of the record [view] points at. */
         fun of(view: EffectsView): Effects {
@@ -131,7 +135,7 @@ data class Effects(
             val open = List(view.openCount) { index -> EffectOpen.of(view.open(index, openItem)) }
             val catalogueItem = EffectChoiceView()
             val catalogue = List(view.catalogueCount) { index -> EffectChoice.of(view.catalogue(index, catalogueItem)) }
-            return Effects(view.document, view.filter, view.total, view.chosen, view.key, view.dragging, lanes, groups, open, catalogue, view.presets)
+            return Effects(view.document, view.filter, view.total, view.chosen, view.key, view.dragging, lanes, groups, open, catalogue, view.catalogueOpen, view.presets)
         }
 
         /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */
@@ -485,16 +489,20 @@ class EffectFieldView : WireView() {
         into.moveTo(buffer, first(59) + index * EffectOptionView.SIZE)
         return into
     }
+    /** The value supports keys. */
+    val keyAvailable: Boolean get() = bool(67)
+    /** First RGB colour of a paint, or -1. */
+    val color: Int get() = i32(68)
     /** Its value changes over time (it has keys). */
-    val keyed: Boolean get() = bool(67)
+    val keyed: Boolean get() = bool(72)
     /** There is a key of it at the playhead. */
-    val onKey: Boolean get() = bool(68)
+    val onKey: Boolean get() = bool(73)
     /** One of the values the panel folds under More. */
-    val advanced: Boolean get() = bool(69)
-    val enabled: Boolean get() = bool(70)
+    val advanced: Boolean get() = bool(74)
+    val enabled: Boolean get() = bool(75)
 
     companion object {
-        const val SIZE = 71
+        const val SIZE = 76
     }
 }
 
@@ -518,6 +526,10 @@ data class EffectField(
     val text: String,
     /** A choice's options. */
     val options: List<EffectOption>,
+    /** The value supports keys. */
+    val keyAvailable: Boolean,
+    /** First RGB colour of a paint, or -1. */
+    val color: Int,
     /** Its value changes over time (it has keys). */
     val keyed: Boolean,
     /** There is a key of it at the playhead. */
@@ -528,16 +540,16 @@ data class EffectField(
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "str,u8,f64,f64,f64,f64,u8,str,bool,str,list,bool,bool,bool,bool"
+        const val KINDS = "str,u8,f64,f64,f64,f64,u8,str,bool,str,list,bool,i32,bool,bool,bool,bool"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = EffectField("", 0, 0.0, 0.0, 0.0, 0.0, 0, "", false, "", emptyList(), false, false, false, false)
+        val EMPTY = EffectField("", 0, 0.0, 0.0, 0.0, 0.0, 0, "", false, "", emptyList(), false, 0, false, false, false, false)
 
         /** The value of the record [view] points at. */
         fun of(view: EffectFieldView): EffectField {
             val optionsItem = EffectOptionView()
             val options = List(view.optionsCount) { index -> EffectOption.of(view.options(index, optionsItem)) }
-            return EffectField(view.label, view.kind, view.value, view.min, view.max, view.step, view.precision, view.unit, view.on, view.text, options, view.keyed, view.onKey, view.advanced, view.enabled)
+            return EffectField(view.label, view.kind, view.value, view.min, view.max, view.step, view.precision, view.unit, view.on, view.text, options, view.keyAvailable, view.color, view.keyed, view.onKey, view.advanced, view.enabled)
         }
     }
 }
@@ -682,7 +694,7 @@ fun WireMessages.effectRun(id: String, command: String) {
     end(start)
 }
 
-/** Edits a value of the chosen effect (`EffectOpen.fields`): a number dragged or typed (phase 0 begin, 1 preview, 2 commit, 3 cancel), a switch, a choice. `key` adds or removes its key at the playhead instead. */
+/** Edits a value of the chosen effect (`EffectOpen.fields`): a number dragged or typed (phase 0 begin, 1 preview, 2 commit, 3 cancel), a switch, a choice or opening a paint. `key` adds or removes its key at the playhead instead. */
 fun WireMessages.effectEdit(field: Int, phase: Int, number: Double, on: Boolean, key: Boolean) {
     val start = begin(1910, 15)
     buffer.putInt(start + 0, field)

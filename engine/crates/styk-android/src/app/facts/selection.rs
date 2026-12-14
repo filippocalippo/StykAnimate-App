@@ -179,7 +179,9 @@ fn write_lines(rec: &mut crate::wire::Rec<'_>, name: &str, lines: &[Line]) {
 }
 
 pub fn encode(writer: &mut Writer, sources: &Sources) {
+    use styk_core::color_picker::{model::Body, palette::View};
     let host = sources.host;
+    let picker = host.core.color_picker();
     let p = host.core.presentation();
     let selection = host.core.documents.active().and_then(|document| document.selection().ok().cloned());
     let (figure, figures, joint) = match &selection {
@@ -227,5 +229,43 @@ pub fn encode(writer: &mut Writer, sources: &Sources) {
             write_buttons(rec, "actions", actions);
             write_lines(rec, "switch", switch);
         })
+        .list("picker", usize::from(picker.is_some()), |_, rec| {
+            let Some(picker) = picker.as_ref() else { return };
+            let gradient = picker.gradient.as_ref();
+            let stops = gradient.map_or(&[][..], |g| g.stops.as_slice());
+            let swatches = match &picker.palette.body {
+                Body::Grid(grid) => &grid.swatches[..grid.swatches.len().min(64)],
+                _ => &[],
+            };
+            rec.str("id", &picker.overlay.to_string())
+                .str("title", &p.text(&picker.title))
+                .str("hex", &picker.hex)
+                .f64("alpha", picker.alpha.as_ref().map_or(-1., |a| a.slider))
+                .bool("has_modes", picker.tabs.is_some())
+                .str("kind", gradient.map_or("solid", |g| g.kind.id()))
+                .f64("angle", gradient.map_or(0., |g| g.angle))
+                .f64("position", gradient.map_or(0., |g| g.position as f64))
+                .bool("can_add", gradient.is_some_and(|g| g.can_add))
+                .bool("can_remove", gradient.is_some_and(|g| g.can_remove))
+                .list("stops", stops.len(), |i, item| {
+                    let stop = &stops[i];
+                    item.i32("color", rgb(stop.color)).bool("selected", stop.selected).str("label", &p.text(&stop.label));
+                })
+                .list("swatches", swatches.len(), |i, item| {
+                    let swatch = &swatches[i];
+                    item.i32("color", rgb(swatch.rgb)).bool("selected", swatch.pressed).str("label", &p.text(&swatch.label));
+                })
+                .bool("can_save", picker.palette.add.as_ref().is_some_and(|add| add.enabled))
+                .bool("recent", picker.palette.views.iter().any(|tab| tab.view == View::Recent && tab.pressed))
+                .u8("eyedropper", picker.eyedropper.as_ref().map_or(0, |tool| {
+                    if tool.sampling { 3 }
+                    else if tool.armed { 2 }
+                    else if host.core.dock().workspace() == styk_core::layout::Workspace::Draw { 0 }
+                    else { 1 }
+                }))
+                .str("error", &picker.error.as_ref().map(|message| p.text(message)).unwrap_or_default());
+        })
+        .u64("camera_picture", sources.state.camera.picture.as_ref().map_or(0, |(serial, _)| *serial))
+        .bool("camera_pending", sources.state.camera.pending)
         .done();
 }

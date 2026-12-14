@@ -20,24 +20,28 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
         "ShareExport" => {
             let (kind, quality, audio, folder) = (read.u8("kind")?, read.str("quality")?, read.bool("audio")?, read.str("folder")?);
             let name = file_name(turn.host.core.documents.active().map(|document| document.project_name()).unwrap_or_default());
-            let extension = match kind {
-                0 => "mp4",
-                1 => "gif",
-                2 => "png",
-                3 => "piv",
+            let kind = match kind {
+                0 => Kind::Video,
+                1 => Kind::Gif,
+                2 => Kind::PngSequence,
+                3 => Kind::Pivot,
+                4 => Kind::PngFrame,
+                5 => Kind::Project,
+                6 => Kind::Figure,
                 other => return Err(format!("there is no export kind {other}")),
             };
-            let target = FileTarget::new(Path::new(folder).join(format!("{name}.{extension}")));
+            let target = FileTarget::new(Path::new(folder).join(format!("{name}.{}", kind.extension())));
             let quality = if matches!(quality, "small" | "recommended" | "high") { quality } else { "recommended" };
             let started = match kind {
-                0 => turn.host.start_video_export(Video { format: "mp4".into(), quality: quality.into(), audio }, target),
-                1 => turn.host.start_export(Kind::Gif, target),
-                2 => turn.host.start_export(Kind::PngSequence, target),
-                _ => turn.host.start_export(Kind::Pivot, target),
+                Kind::Video => turn.host.start_video_export(Video { format: "mp4".into(), quality: quality.into(), audio }, target),
+                _ => turn.host.start_export(kind, target),
             };
             match started {
                 Ok(()) => turn.state.share_started = Some(std::time::Instant::now()),
-                Err(error) => turn.host.notify_failure(error),
+                Err(error) => {
+                    turn.host.report_export_failure(kind, error.clone());
+                    turn.host.notify_failure(error);
+                }
             }
         }
         other => return Err(unknown("share", other)),

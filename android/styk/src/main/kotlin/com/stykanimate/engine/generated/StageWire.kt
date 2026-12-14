@@ -23,6 +23,8 @@ object StagePart {
     const val MODIFIER_KINDS = "u8,u8,u64"
     const val DEVICE = 906
     const val DEVICE_KINDS = "bool,f32,f32"
+    const val STAGE_PASTEBOARD = 907
+    const val STAGE_PASTEBOARD_KINDS = "i32"
 }
 
 /** The stage's view of the project in front. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -37,9 +39,23 @@ class StageView : WireView() {
     val ready: Boolean get() = bool(24)
     /** 0 Animate, 1 Draw, 2 Build. */
     val workspace: Int get() = u8(25)
+    /** Active figure, in logical stage pixels of the picture actually on show. */
+    val handlesCount: Int get() = count(26)
+    /** Moves [into] to the record at [index] of `handles` and returns it: nothing is allocated. */
+    fun handles(index: Int, into: StageHandleView): StageHandleView {
+        into.moveTo(buffer, first(26) + index * StageHandleView.SIZE)
+        return into
+    }
+    /** The current tool's modifier buttons, in dock order. */
+    val modifiersCount: Int get() = count(34)
+    /** Moves [into] to the record at [index] of `modifiers` and returns it: nothing is allocated. */
+    fun modifiers(index: Int, into: DockButtonView): DockButtonView {
+        into.moveTo(buffer, first(34) + index * DockButtonView.SIZE)
+        return into
+    }
 
     companion object {
-        const val SIZE = 26
+        const val SIZE = 42
     }
 }
 
@@ -55,17 +71,25 @@ data class Stage(
     val ready: Boolean,
     /** 0 Animate, 1 Draw, 2 Build. */
     val workspace: Int,
+    /** Active figure, in logical stage pixels of the picture actually on show. */
+    val handles: List<StageHandle>,
+    /** The current tool's modifier buttons, in dock order. */
+    val modifiers: List<DockButton>,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u64,f64,u32,u32,bool,u8"
+        const val KINDS = "u64,f64,u32,u32,bool,u8,list,list"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Stage(0L, 0.0, 0, 0, false, 0)
+        val EMPTY = Stage(0L, 0.0, 0, 0, false, 0, emptyList(), emptyList())
 
         /** The value of the record [view] points at. */
         fun of(view: StageView): Stage {
-            return Stage(view.document, view.zoom, view.canvasWidth, view.canvasHeight, view.ready, view.workspace)
+            val handlesItem = StageHandleView()
+            val handles = List(view.handlesCount) { index -> StageHandle.of(view.handles(index, handlesItem)) }
+            val modifiersItem = DockButtonView()
+            val modifiers = List(view.modifiersCount) { index -> DockButton.of(view.modifiers(index, modifiersItem)) }
+            return Stage(view.document, view.zoom, view.canvasWidth, view.canvasHeight, view.ready, view.workspace, handles, modifiers)
         }
 
         /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */
@@ -74,6 +98,100 @@ data class Stage(
             val view = StageView()
             view.moveTo(buffer, 0)
             return of(view)
+        }
+    }
+}
+
+/** A pose control projected by the core, respecting the visible layers, camera and Joints switch. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class StageHandleView : WireView() {
+    val x: Double get() = f64(0)
+    val y: Double get() = f64(8)
+    /** Logical pixels. */
+    val radius: Double get() = f64(16)
+    /** RGB, 0xRRGGBB. */
+    val color: Int get() = i32(24)
+    /** The active joint. */
+    val selected: Boolean get() = bool(28)
+    val root: Boolean get() = bool(29)
+    val fixed: Boolean get() = bool(30)
+    val ik: Boolean get() = bool(31)
+    val connector: Boolean get() = bool(32)
+    val uid: Long get() = i64(33)
+    /** -1 for the figure. */
+    val joint: Int get() = i32(41)
+
+    companion object {
+        const val SIZE = 45
+    }
+}
+
+/** A pose control projected by the core, respecting the visible layers, camera and Joints switch. */
+data class StageHandle(
+    val x: Double,
+    val y: Double,
+    /** Logical pixels. */
+    val radius: Double,
+    /** RGB, 0xRRGGBB. */
+    val color: Int,
+    /** The active joint. */
+    val selected: Boolean,
+    val root: Boolean,
+    val fixed: Boolean,
+    val ik: Boolean,
+    val connector: Boolean,
+    val uid: Long,
+    /** -1 for the figure. */
+    val joint: Int,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "f64,f64,f64,i32,bool,bool,bool,bool,bool,u64,i32"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = StageHandle(0.0, 0.0, 0.0, 0, false, false, false, false, false, 0L, 0)
+
+        /** The value of the record [view] points at. */
+        fun of(view: StageHandleView): StageHandle {
+            return StageHandle(view.x, view.y, view.radius, view.color, view.selected, view.root, view.fixed, view.ik, view.connector, view.uid, view.joint)
+        }
+    }
+}
+
+/** A physical or latched hold on the modifier dock; the engine owns its meaning. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class DockButtonView : WireView() {
+    /** As in Modifier.modifier. */
+    val id: Int get() = u8(0)
+    val label: String get() = str(1)
+    val hint: String get() = str(9)
+    val icon: String get() = str(17)
+    /** Held or latched. */
+    val active: Boolean get() = bool(25)
+
+    companion object {
+        const val SIZE = 26
+    }
+}
+
+/** A physical or latched hold on the modifier dock; the engine owns its meaning. */
+data class DockButton(
+    /** As in Modifier.modifier. */
+    val id: Int,
+    val label: String,
+    val hint: String,
+    val icon: String,
+    /** Held or latched. */
+    val active: Boolean,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u8,str,str,str,bool"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = DockButton(0, "", "", "", false)
+
+        /** The value of the record [view] points at. */
+        fun of(view: DockButtonView): DockButton {
+            return DockButton(view.id, view.label, view.hint, view.icon, view.active)
         }
     }
 }
@@ -106,6 +224,13 @@ fun WireMessages.pan(dx: Float, dy: Float) {
     val start = begin(903, 8)
     buffer.putFloat(start + 0, dx)
     buffer.putFloat(start + 4, dy)
+    end(start)
+}
+
+/** The theme around the document, never a project or export colour. */
+fun WireMessages.stagePasteboard(rgb: Int) {
+    val start = begin(907, 4)
+    buffer.putInt(start + 0, rgb)
     end(start)
 }
 

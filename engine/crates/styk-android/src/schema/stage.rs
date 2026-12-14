@@ -19,6 +19,26 @@ pub const PART: Part = Part {
                 f("canvas_height", U32, ""),
                 f("ready", Bool, "The picture on the stage answers the newest demand."),
                 f("workspace", U8, "0 Animate, 1 Draw, 2 Build."),
+                f("handles", List("StageHandle"), "Active figure, in logical stage pixels of the picture actually on show."),
+                f("modifiers", List("DockButton"), "The current tool's modifier buttons, in dock order."),
+            ],
+        },
+        Record {
+            name: "StageHandle",
+            doc: "A pose control projected by the core, respecting the visible layers, camera and Joints switch.",
+            fields: &[
+                f("x", F64, ""), f("y", F64, ""), f("radius", F64, "Logical pixels."),
+                f("color", I32, "RGB, 0xRRGGBB."), f("selected", Bool, "The active joint."), f("root", Bool, ""),
+                f("fixed", Bool, ""), f("ik", Bool, ""), f("connector", Bool, ""),
+                f("uid", U64, ""), f("joint", I32, "-1 for the figure."),
+            ],
+        },
+        Record {
+            name: "DockButton",
+            doc: "A physical or latched hold on the modifier dock; the engine owns its meaning.",
+            fields: &[
+                f("id", U8, "As in Modifier.modifier."), f("label", Str, ""), f("hint", Str, ""),
+                f("icon", Str, ""), f("active", Bool, "Held or latched."),
             ],
         },
         Record {
@@ -37,6 +57,7 @@ pub const PART: Part = Part {
         },
         Record { name: "Zoom", doc: "Zooms the stage about a point (a pinch), in logical pixels.", fields: &[f("factor", F32, ""), f("x", F32, ""), f("y", F32, "")] },
         Record { name: "Pan", doc: "Pans the stage (two fingers), in logical pixels.", fields: &[f("dx", F32, ""), f("dy", F32, "")] },
+        Record { name: "StagePasteboard", doc: "The theme around the document, never a project or export colour.", fields: &[f("rgb", I32, "0xRRGGBB.")] },
         Record { name: "StageDensity", doc: "Physical pixels per logical pixel of the stage's surface.", fields: &[f("dpr", F32, "")] },
         Record {
             name: "Modifier",
@@ -69,5 +90,5 @@ pub const PART: Part = Part {
             ],
         },
     ],
-    messages: &["Pointer", "Zoom", "Pan", "StageDensity", "Modifier", "Device"],
+    messages: &["Pointer", "Zoom", "Pan", "StageDensity", "Modifier", "Device", "StagePasteboard"],
 };

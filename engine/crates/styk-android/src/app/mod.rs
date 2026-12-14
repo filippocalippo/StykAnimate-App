@@ -67,19 +67,37 @@ fn options(platform: Platform, data: &Path, halves: Option<PlatformHalves>) -> R
             let mut options = styk_host::Options::new(services);
             options.user_data = Some(data.to_path_buf());
             options.projects = Some(data.join("projects"));
+            options.library = Some(data.join("library"));
             options.audio = true;
             Ok((options, None))
         }
         Platform::Test => {
             let (services, stores) = styk_services::services::fake::services();
+            // The Kotlin host has made the app's data directory on disk. Give the in-memory file
+            // service the same parent, so the real library store can create its own folder on demand.
+            stores.files.mkdir(data);
             let hooks = TestHooks { files: stores.files.clone(), clock: stores.clock.clone() };
             // The device's folders, in the test's memory: the project list and the projects a first save lands in.
             let mut options = styk_host::Options::new(services);
             options.user_data = Some(data.to_path_buf());
             options.projects = Some(data.join("projects"));
+            options.library = Some(data.join("library"));
             Ok((options, Some(hooks)))
         }
     }
+}
+
+/// Only a single valid, absolute playhead target may be superseded before
+/// the render thread runs. A compound batch, any edit, malformed data or even
+/// a relative navigation command must be delivered in its original order.
+fn isolated_seek(batch: &[u8]) -> bool {
+    if batch.len() != crate::schema::MESSAGE_HEADER + size_of::<f64>() { return false; }
+    let mut messages = crate::wire::messages(batch);
+    let Some(Ok((code, body))) = messages.next() else { return false };
+    if body.len() != size_of::<f64>() || messages.next().is_some() { return false; }
+    let Some(record) = crate::wire::message_record(code) else { return false };
+    record.name == "Seek" && crate::wire::Read::new(body, record)
+        .and_then(|mut read| read.f64("tick")).is_ok_and(f64::is_finite)
 }
 
 impl Core {
@@ -109,7 +127,11 @@ impl Core {
 
     /// A batch of messages as Kotlin's generated writers laid them out: run on the core's thread, in order. Never waits.
     pub fn send(&self, batch: Vec<u8>) -> Result<(), Failure> {
-        self.stage.update(move |painter| painter.receive(&batch))
+        if isolated_seek(&batch) {
+            self.stage.scrub(move |painter| painter.receive(&batch))
+        } else {
+            self.stage.update(move |painter| painter.receive(&batch))
+        }
     }
 
     /// One motion event's samples, laid out as `MotionSample`s: into the core's pen queue and the stage's pointer events,

@@ -36,6 +36,8 @@ use crate::failure::{self, Failure};
 
 /// How long the render thread waits before asking a painter that was not ready again.
 const POLL: Duration = Duration::from_millis(4);
+/// The surface is hidden. Visibility can return without a resize; poll gently, and still wake on every command.
+const OCCLUDED_POLL: Duration = Duration::from_millis(250);
 /// How often an idle stage that holds a device asks it whether it was lost, as the browser's stage does
 /// (`docs/engine/rendering.md`, "A lost device"): a driver reports a loss when it is polled, not by itself.
 const DEVICE_POLL: Duration = Duration::from_secs(1);
@@ -119,11 +121,13 @@ pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
 pub trait Painter: 'static {
     /// The render thread started: `wake` wakes it from any thread (a worker of the painter's own). Called once, first.
     fn started(&mut self, _wake: Wake) {}
-    /// The painter's own work, run on the render thread after the commands of each turn of its loop (and when a wake
-    /// came): true when a frame is to be drawn.
     /// A surface was handed over (`true`) or taken back (`false`): the app's lifecycle hears of it (the core's
     /// `surface_ready` and `surface_lost`).
     fn surface(&mut self, _attached: bool) {}
+    /// The next application-clock deadline, if any. This must not depend on
+    /// a GPU health check or on an unsolicited wake from a worker.
+    fn wake_after(&self) -> Option<Duration> { None }
+    /// Run after this turn's commands and on scheduled wakes. True when a frame is needed.
     fn turn(&mut self) -> bool {
         false
     }
@@ -135,10 +139,20 @@ pub trait Painter: 'static {
     /// `Ok(false)` keeps the picture on show and is asked again shortly; an error is reported and kept until the next
     /// [`Stage::update`]. The stage acquires the surface texture only after `Ok(true)`.
     fn prepare(&mut self, gpu: Option<&Gpu>, size: [u32; 2]) -> Result<bool, Failure>;
+    /// True only when the target already contains this prepared frame and no presentation
+    /// acknowledgement is owed. No texture, encoder, queue submission or present is needed.
+    fn picture_retained(&self) -> bool { false }
+    /// The target buffers changed, even if the final size equals the last
+    /// submitted size. Do not retain the old window's pixels on a new target.
+    fn invalidate_picture(&mut self) {}
+    /// The frame scheduler and GPU worker's own durations, read only on a test's explicit request.
+    fn picture_timings(&self) -> Option<[f64; 7]> { None }
     /// Draws the prepared frame into `target` (the stage submits and presents it).
     fn paint_gpu(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, size: [u32; 2]);
     /// Draws the prepared frame on the CPU: premultiplied RGBA, `size[0] * 4` bytes a row.
     fn paint_cpu(&mut self, size: [u32; 2]) -> Vec<u8>;
+    /// The window accepted the prepared frame. Never called on a missed or failed presentation.
+    fn submitted(&mut self, _cpu: bool) {}
 }
 
 /// What a stage is doing, as the host reads it.
@@ -154,6 +168,7 @@ pub struct Status {
     pub device_losses: u32,
     /// The render thread's time for the last frame presented: preparing, drawing, submitting and presenting.
     pub draw_ms: f64,
+    pub picture_ms: Option<[f64; 7]>,
     /// The painter's last error (the document failed, say): the stage goes on.
     pub error: Option<Failure>,
     /// Why the stage stopped (a panic on the render thread, or nothing able to draw).
@@ -240,6 +255,7 @@ impl Drop for Counted {
 }
 
 struct Shared {
+    measuring: AtomicBool,
     status: Mutex<Status>,
     changed: Condvar,
     listener: Mutex<Option<Listener>>,
@@ -267,6 +283,8 @@ enum Command<P> {
     Resize([u32; 2]),
     Detach(SyncSender<()>),
     Update(Box<dyn FnOnce(&mut P) + Send>),
+    /// An absolute scrub target, replaceable only by the next adjacent target.
+    Scrub(Box<dyn FnOnce(&mut P) + Send>),
     /// The painter's `Wake`: one more turn.
     Wake,
     LoseDevice,
@@ -298,7 +316,7 @@ impl<P: Painter> Stage<P> {
         if backends.is_empty() {
             return Err(Failure::error("a stage needs at least one backend"));
         }
-        let shared = Arc::new(Shared { status: Mutex::new(Status::default()), changed: Condvar::new(), listener: Mutex::new(None) });
+        let shared = Arc::new(Shared { measuring: AtomicBool::new(false), status: Mutex::new(Status::default()), changed: Condvar::new(), listener: Mutex::new(None) });
         let (commands, received) = mpsc::channel();
         let thread_shared = shared.clone();
         let backends = backends.to_vec();
@@ -356,6 +374,12 @@ impl<P: Painter> Stage<P> {
         self.send(Command::Update(Box::new(change)))
     }
 
+    /// Like update, for isolated absolute playhead requests. Never use for
+    /// edits, relative steps, compound messages or input with side effects.
+    pub(crate) fn scrub(&self, change: impl FnOnce(&mut P) + Send + 'static) -> Result<(), Failure> {
+        self.send(Command::Scrub(Box::new(change)))
+    }
+
     /// Releases the graphics device if no window is attached (the system is short of memory). The next attach makes one.
     pub fn trim(&self) -> Result<(), Failure> {
         self.send(Command::Trim)
@@ -379,6 +403,12 @@ impl<P: Painter> Stage<P> {
 
     pub fn status(&self) -> Status {
         self.shared.status()
+    }
+
+    /// Opt in on a test's first read. A snapshot never queues a command or forces a redraw.
+    pub fn measured(&self) -> Status {
+        self.shared.measuring.store(true, Ordering::Relaxed);
+        self.status()
     }
 
     /// Stops the render thread and waits up to `timeout` until it has released everything it held; true when it had. For
@@ -446,6 +476,32 @@ struct GpuState {
 /// Errors kept of the ones nobody captured, at most.
 const KEPT_ERRORS: usize = 16;
 
+// Android emulator 37.3.10 / API 36.1: vkQueueSubmit crashes in vulkan.ranchu.so before
+// wgpu can report a lost device, both with SwiftShader and a forwarded RTX GPU. Reject the
+// affected virtual driver, not the underlying vendor, and use the normal GLES / CPU fallback.
+// Driver strings may be absent when VK_KHR_driver_properties is not available.
+fn broken_virtual_queue(backend: Backend, name: &str, driver: &str) -> bool {
+    backend == Backend::Vulkan && name.starts_with("Goldfish GFXStream (") && (driver.is_empty() || driver.starts_with("Mesa 24.2 "))
+}
+
+/// A surface can fail to configure while waiting for the GPU to go idle, even with a valid size and format.
+/// wgpu signals this through the device, not the return value. A subsequent acquisition can *panic* if that
+/// surface never obtained its own error sink. Capture the failure here, before publishing a new target, and
+/// route a failed resize through the same bounded recovery as device loss. Only setup/reconfiguration does
+/// this work, never an ordinary frame. All scopes must be popped, including when a previous pop found an error.
+fn configure_window(device: &wgpu::Device, lost: &OnceLock<String>, configure: impl FnOnce()) -> Result<(), String> {
+    if let Some(reason) = lost.get() { return Err(reason.clone()); }
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    configure();
+    let errors = [pollster::block_on(validation.pop()), pollster::block_on(internal.pop()), pollster::block_on(memory.pop())];
+    if let Some(error) = errors.into_iter().flatten().next() {
+        let _ = lost.set(format!("surface configuration failed: {error}"));
+    }
+    lost.get().map_or(Ok(()), |reason| Err(reason.clone()))
+}
+
 impl GpuState {
     fn open(backend: Backend, window: &dyn Window, size: [u32; 2]) -> Result<GpuState, String> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -465,7 +521,11 @@ impl GpuState {
             ..Default::default()
         }))
         .map_err(|e| format!("no adapter ({e})"))?;
-        let adapter_name = adapter.get_info().name;
+        let info = adapter.get_info();
+        if broken_virtual_queue(backend, &info.name, &info.driver_info) {
+            return Err(format!("{} has an unsafe virtual Vulkan queue", info.name));
+        }
+        let adapter_name = info.name;
         // The limits the browser's stage asks for: what WebGL2 and every GLES 3 device give, at the adapter's sizes.
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("styk android stage"),
@@ -490,7 +550,7 @@ impl GpuState {
             }
         }));
         let format = match &surface {
-            Some(surface) => choose_format(&surface.get_capabilities(&adapter).formats).ok_or("the surface offers no format")?,
+            Some(surface) => choose_format(&surface.get_capabilities(&adapter).formats).ok_or("the surface offers no linear RGBA8 or BGRA8 format")?,
             None => wgpu::TextureFormat::Rgba8Unorm,
         };
         let mut state = GpuState { target: None, queue, device, adapter, instance, backend, format, adapter_name, lost, errors, _count: Counted::new(&DEVICES) };
@@ -542,7 +602,7 @@ impl GpuState {
             view_formats: vec![],
             color_space: Default::default(),
         };
-        surface.configure(&self.device, &config);
+        configure_window(&self.device, &self.lost, || surface.configure(&self.device, &config))?;
         Ok(Target::Surface { surface, config, _count: Counted::new(&SURFACES) })
     }
 
@@ -567,7 +627,8 @@ impl GpuState {
             Some(Target::Surface { surface, config, .. }) => {
                 if [config.width, config.height] != size {
                     (config.width, config.height) = (size[0], size[1]);
-                    surface.configure(&self.device, config);
+                    // The loop checks lost devices after draining resize commands and before acquiring.
+                    let _ = configure_window(&self.device, &self.lost, || surface.configure(&self.device, config));
                 }
             }
             Some(Target::Texture { .. }) => self.target = Some(self.texture(size)),
@@ -593,15 +654,18 @@ impl GpuState {
 /// An 8-bit format the frame's bytes reach the window in unchanged: never an sRGB one, which would encode them again.
 fn choose_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
     use wgpu::TextureFormat as F;
-    [F::Rgba8Unorm, F::Bgra8Unorm].into_iter().find(|f| formats.contains(f)).or_else(|| formats.iter().copied().find(|f| !f.is_srgb())).or(formats.first().copied())
+    [F::Rgba8Unorm, F::Bgra8Unorm].into_iter().find(|f| formats.contains(f))
 }
 
 /// What a frame drawn with the GPU came to.
 enum Drawn {
-    /// Presented.
-    Presented,
-    /// Not drawn: ask again after [`POLL`].
-    Later,
+    /// Nothing changed in a retained window. Do not count this as a frame.
+    Retained,
+    /// Presented. A suboptimal surface was reconfigured after this post;
+    /// its next demand needs a real draw even when the picture is unchanged.
+    Presented { reconfigured: bool },
+    /// Not drawn: retry after this interval, sooner if the host sends a command.
+    Later(Duration),
 }
 
 struct RenderThread<P: Painter> {
@@ -615,10 +679,12 @@ struct RenderThread<P: Painter> {
     window: Option<Held>,
     cpu: bool,
     size: [u32; 2],
+    /// Configure only the last extent of a batch, before the next draw.
+    resize_pending: bool,
     /// A frame is to be drawn.
     dirty: bool,
-    /// The last attempt drew nothing: wait [`POLL`] before the next.
-    waiting: bool,
+    /// The last attempt drew nothing: how long to wait before the next.
+    retry_after: Option<Duration>,
     /// Nothing can draw on this device: the thread answers commands and draws nothing.
     failed: bool,
     losses: VecDeque<Instant>,
@@ -636,7 +702,7 @@ fn run<P: Painter>(make: impl FnOnce() -> P, backends: Vec<Backend>, commands: R
             return;
         }
     };
-    let mut thread = RenderThread { shared: shared.clone(), backends, unusable: Vec::new(), painter, gpu: None, window: None, cpu: false, size: [1, 1], dirty: false, waiting: false, failed: false, losses: VecDeque::new(), pending, refused: Vec::new() };
+    let mut thread = RenderThread { shared: shared.clone(), backends, unusable: Vec::new(), painter, gpu: None, window: None, cpu: false, size: [1, 1], resize_pending: false, dirty: false, retry_after: None, failed: false, losses: VecDeque::new(), pending, refused: Vec::new() };
     let result = failure::catch(|| {
         thread.painter.started(wake);
         thread.serve(&commands);
@@ -669,55 +735,61 @@ fn run<P: Painter>(make: impl FnOnce() -> P, backends: Vec<Backend>, commands: R
 impl<P: Painter> RenderThread<P> {
     fn serve(&mut self, commands: &Receiver<Command<P>>) {
         loop {
-            let command = if self.dirty && self.window.is_some() && !self.failed {
-                if self.waiting {
-                    match commands.recv_timeout(POLL) {
-                        Ok(command) => Some(command),
-                        Err(RecvTimeoutError::Timeout) => None,
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                } else {
-                    match commands.try_recv() {
-                        Ok(command) => Some(command),
-                        Err(TryRecvError::Empty) => None,
-                        Err(TryRecvError::Disconnected) => return,
-                    }
-                }
-            } else {
-                // Idle. With a device, wake every second to ask it whether it was lost; without one, sleep until asked.
-                if self.gpu.is_some() {
-                    match commands.recv_timeout(DEVICE_POLL) {
-                        Ok(command) => Some(command),
-                        Err(RecvTimeoutError::Timeout) => None,
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                } else {
-                    match commands.recv() {
-                        Ok(command) => Some(command),
-                        Err(_) => return,
-                    }
-                }
-            };
-            if let Some(command) = command
-                && !self.handle(command)
-            {
-                return;
-            }
-            // Commands that arrived meanwhile are handled before drawing: a detach never waits for a frame it makes moot.
-            loop {
-                match commands.try_recv() {
-                    Ok(command) => {
-                        if !self.handle(command) {
-                            return;
-                        }
-                    }
-                    Err(TryRecvError::Empty) => break,
+            // Sleep until the first relevant event. A CPU window has no device
+            // watchdog; neither a watchdog nor a busy redraw loop is a timer.
+            // Work that is already due gets one millisecond to avoid spinning
+            // while a host service is completing an asynchronous receipt.
+            let clock = self.painter.wake_after().map(|delay| delay.max(Duration::from_millis(1)));
+            let redraw = (self.dirty && self.window.is_some() && !self.failed)
+                .then_some(self.retry_after.unwrap_or(Duration::ZERO));
+            let health = self.gpu.is_some().then_some(DEVICE_POLL);
+            let delay = [clock, redraw, health].into_iter().flatten().min();
+            let command = match delay {
+                Some(Duration::ZERO) => match commands.try_recv() {
+                    Ok(command) => Some(command),
+                    Err(TryRecvError::Empty) => None,
                     Err(TryRecvError::Disconnected) => return,
+                },
+                Some(wait) => match commands.recv_timeout(wait) {
+                    Ok(command) => Some(command),
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => {
+                        // turn() below advances the transport. Prepare even if
+                        // no other producer has invalidated the old picture.
+                        if clock == Some(wait) {
+                            self.dirty = true;
+                        }
+                        None
+                    }
+                },
+                None => match commands.recv() {
+                    Ok(command) => Some(command),
+                    Err(_) => return,
+                },
+            };
+            // Drain before drawing so a queued detach never waits for a moot
+            // frame. Contiguous absolute scrubs in one turn cannot all reach the
+            // display. Keep the final one before *each* other command: the next
+            // stroke, undo, save, query or resize sees exactly the intended tick.
+            let mut last_scrub = None;
+            for command in command.into_iter().chain(commands.try_iter()) {
+                if matches!(command, Command::Scrub(_)) {
+                    last_scrub = Some(command);
+                    continue;
                 }
+                if let Some(scrub) = last_scrub.take() { self.handle(scrub); }
+                if !self.handle(command) { return; }
             }
+            if let Some(scrub) = last_scrub { self.handle(scrub); }
             if self.painter.turn() {
                 self.dirty = true;
-                self.waiting = false;
+                self.retry_after = None;
+            }
+            // Insets, a sheet or a quick A -> B -> A layout can queue many
+            // extents in one turn. Reconfiguring each intermediate surface
+            // stalls on the GPU and can block a pending detach.
+            if std::mem::take(&mut self.resize_pending) && let Some(gpu) = &mut self.gpu {
+                gpu.resize(self.size);
             }
             self.check_device();
             if self.dirty && self.window.is_some() && !self.failed {
@@ -735,18 +807,20 @@ impl<P: Painter> RenderThread<P> {
                 self.size = [size[0].max(1), size[1].max(1)];
                 self.open();
                 self.dirty = true;
-                self.waiting = false;
+                self.retry_after = None;
                 let size = self.size;
                 self.shared.update(|status| (status.attached, status.size) = (true, size), None);
                 self.painter.surface(true);
             }
             Command::Resize(size) => {
-                self.size = [size[0].max(1), size[1].max(1)];
-                if let Some(gpu) = &mut self.gpu {
-                    gpu.resize(self.size);
+                let next = [size[0].max(1), size[1].max(1)];
+                if self.size != next {
+                    self.size = next;
+                    self.painter.invalidate_picture();
+                    self.resize_pending = true;
                 }
                 self.dirty = true;
-                self.waiting = false;
+                self.retry_after = None;
                 let size = self.size;
                 self.shared.update(|status| status.size = size, None);
             }
@@ -757,10 +831,10 @@ impl<P: Painter> RenderThread<P> {
                 let _ = done.send(());
                 self.painter.surface(false);
             }
-            Command::Update(change) => {
+            Command::Update(change) | Command::Scrub(change) => {
                 change(&mut self.painter);
                 self.dirty = true;
-                self.waiting = false;
+                self.retry_after = None;
                 self.shared.update(|status| status.error = None, None);
             }
             Command::Wake => self.pending.store(false, Ordering::SeqCst),
@@ -785,6 +859,7 @@ impl<P: Painter> RenderThread<P> {
 
     /// Drops the surface (keeping the device) and the window, in that order.
     fn let_go_of_window(&mut self) {
+        self.resize_pending = false;
         if let Some(gpu) = &mut self.gpu {
             gpu.target = None;
         }
@@ -830,6 +905,8 @@ impl<P: Painter> RenderThread<P> {
                 Err(reason) => {
                     log::warn(&format!("{backend:?} could not be opened: {reason}"));
                     self.unusable.push(backend);
+                    // A failed reopen retires this backend for good. Its previous losses aren't the next GPU's.
+                    self.losses.clear();
                     reasons.push(format!("{backend:?}: {reason}"));
                     self.shared.update(|_| {}, Some(Event::Refused(backend, reason)));
                 }
@@ -860,11 +937,11 @@ impl<P: Painter> RenderThread<P> {
             self.unusable.push(backend);
             self.losses.clear();
         }
-        self.shared.update(|status| (status.device_losses, status.backend) = (status.device_losses + 1, None), Some(Event::DeviceLost(reason)));
+        self.shared.update(|status| (status.device_losses, status.backend, status.adapter) = (status.device_losses + 1, None, String::new()), Some(Event::DeviceLost(reason)));
         if self.window.is_some() {
             self.open();
             self.dirty = true;
-            self.waiting = false;
+            self.retry_after = None;
         }
     }
 
@@ -875,26 +952,37 @@ impl<P: Painter> RenderThread<P> {
             self.painter.gpu_gone();
             self.gpu = None;
             self.open();
-            Ok(Drawn::Later)
+            Ok(Drawn::Later(POLL))
         } else if self.gpu.is_some() {
             self.draw_gpu()
         } else if self.cpu {
             self.draw_cpu()
         } else {
-            Ok(Drawn::Later)
+            Ok(Drawn::Later(POLL))
         };
         match outcome {
-            Ok(Drawn::Presented) => {
+            Ok(Drawn::Retained) => {
                 self.dirty = false;
-                self.waiting = false;
-                let ms = started.elapsed().as_secs_f64() * 1000.0;
-                self.shared.update(|status| (status.presented, status.draw_ms) = (status.presented + 1, ms), None);
+                self.retry_after = None;
             }
-            Ok(Drawn::Later) => self.waiting = true,
+            Ok(Drawn::Presented { reconfigured }) => {
+                self.painter.submitted(self.cpu);
+                if reconfigured { self.painter.invalidate_picture(); }
+                self.dirty = false;
+                self.retry_after = None;
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                let timings = self.shared.measuring.load(Ordering::Relaxed).then(|| self.painter.picture_timings()).flatten();
+                self.shared.update(|status| {
+                    status.presented += 1;
+                    status.draw_ms = ms;
+                    status.picture_ms = timings;
+                }, None);
+            }
+            Ok(Drawn::Later(delay)) => self.retry_after = Some(delay),
             Err(error) => {
                 // Reported once and kept until the painter changes: no retry loop on a failed document.
                 self.dirty = false;
-                self.waiting = false;
+                self.retry_after = None;
                 log::warn(&format!("the frame could not be drawn: {error}"));
                 self.shared.update(|status| status.error = Some(error), None);
             }
@@ -905,7 +993,10 @@ impl<P: Painter> RenderThread<P> {
         let size = self.size;
         let gpu = self.gpu.as_mut().expect("a device");
         if !self.painter.prepare(Some(&gpu.gpu()), size)? {
-            return Ok(Drawn::Later);
+            return Ok(Drawn::Later(POLL));
+        }
+        if self.painter.picture_retained() {
+            return Ok(Drawn::Retained);
         }
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("styk android frame") });
         match gpu.target.as_ref().expect("an attached window has a target") {
@@ -914,18 +1005,27 @@ impl<P: Painter> RenderThread<P> {
                     wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
                     wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
                     wgpu::CurrentSurfaceTexture::Outdated => {
-                        surface.configure(&gpu.device, config);
-                        return Ok(Drawn::Later);
+                        self.painter.invalidate_picture();
+                        let _ = configure_window(&gpu.device, &gpu.lost, || surface.configure(&gpu.device, config));
+                        return Ok(Drawn::Later(POLL));
                     }
                     wgpu::CurrentSurfaceTexture::Lost => return Ok(self.remake_surface()),
-                    _ => return Ok(Drawn::Later),
+                    wgpu::CurrentSurfaceTexture::Timeout => return Ok(Drawn::Later(POLL)),
+                    wgpu::CurrentSurfaceTexture::Occluded => return Ok(Drawn::Later(OCCLUDED_POLL)),
+                    wgpu::CurrentSurfaceTexture::Validation => {
+                        // Retrying the same invalid configuration forever burns CPU and never presents. Recover with
+                        // the normal device-loss budget, including backend fallback if acquisition keeps failing.
+                        let _ = gpu.lost.set("surface acquisition failed validation".into());
+                        return Ok(Drawn::Later(POLL));
+                    }
                 };
                 let view = texture.texture.create_view(&Default::default());
                 self.painter.paint_gpu(&gpu.gpu(), &mut encoder, &view, [config.width, config.height]);
                 gpu.queue.submit([encoder.finish()]);
                 gpu.queue.present(texture);
                 if suboptimal {
-                    surface.configure(&gpu.device, config);
+                    let _ = configure_window(&gpu.device, &gpu.lost, || surface.configure(&gpu.device, config));
+                    return Ok(Drawn::Presented { reconfigured: true });
                 }
             }
             Target::Texture { texture } => {
@@ -937,28 +1037,32 @@ impl<P: Painter> RenderThread<P> {
                 window.post(&pixels, [width, height]).map_err(Failure::Error)?;
             }
         }
-        Ok(Drawn::Presented)
+        Ok(Drawn::Presented { reconfigured: false })
     }
 
     /// The surface is gone but the window is not: a new surface on the same window, and the frame drawn on it next.
     fn remake_surface(&mut self) -> Drawn {
+        self.painter.invalidate_picture();
         let window = self.window.as_ref().map(|held| held.window.as_ref()).expect("attached");
         let gpu = self.gpu.as_mut().expect("a device");
         if let Err(reason) = gpu.attach(window, self.size) {
             log::warn(&format!("the surface could not be made again: {reason}"));
         }
-        Drawn::Later
+        Drawn::Later(POLL)
     }
 
     fn draw_cpu(&mut self) -> Result<Drawn, Failure> {
         let size = self.size;
         if !self.painter.prepare(None, size)? {
-            return Ok(Drawn::Later);
+            return Ok(Drawn::Later(POLL));
+        }
+        if self.painter.picture_retained() {
+            return Ok(Drawn::Retained);
         }
         let pixels = self.painter.paint_cpu(size);
         let window = self.window.as_mut().map(|held| held.window.as_mut()).expect("attached");
         window.post(&pixels, size).map_err(Failure::Error)?;
-        Ok(Drawn::Presented)
+        Ok(Drawn::Presented { reconfigured: false })
     }
 
     fn release(&mut self) {

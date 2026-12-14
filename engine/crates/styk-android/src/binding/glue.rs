@@ -143,7 +143,7 @@ pub fn attached_env() -> Option<JNIEnv<'static>> {
 }
 
 /// A stage's or a core's listener in Kotlin (`StageListener.onStageEvent(int kind, String message)`, and a core's
-/// `NativeCoreListener.onFacts(long serial)`), called on the render thread, which is the core's thread.
+/// `NativeCoreListener.onFacts(long serial, boolean playing)`), called on the render thread, which is the core's thread.
 pub struct Listener(GlobalRef);
 
 impl Listener {
@@ -167,9 +167,9 @@ impl Listener {
     }
 
     /// Tells a core's listener that facts were published.
-    pub fn facts(&self, serial: u64) {
+    pub fn facts(&self, serial: u64, playing: bool) {
         let Some(mut env) = attached_env() else { return };
-        let called = env.call_method(self.0.as_obj(), "onFacts", "(J)V", &[JValue::Long(serial as i64)]);
+        let called = env.call_method(self.0.as_obj(), "onFacts", "(JZ)V", &[JValue::Long(serial as i64), JValue::Bool(u8::from(playing))]);
         if called.is_err() || env.exception_check().unwrap_or(false) {
             let _ = env.exception_describe();
             let _ = env.exception_clear();

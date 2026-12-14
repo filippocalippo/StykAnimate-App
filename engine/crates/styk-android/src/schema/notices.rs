@@ -20,9 +20,11 @@ pub const PART: Part = Part {
                 f("tone", U8, "0 information, 1 success, 2 warning, 3 error."),
                 f("dismissible", Bool, ""),
                 f("task", Bool, "Work in progress (a save, an export)."),
+                f("save_copy", Bool, "Offer Save As for the failed write on this project."),
             ],
         },
+        Record { name: "SaveCopyAfterFailure", doc: "Use Save As only for this still-current failure and project.", fields: &[f("notice", U64, "")] },
         Record { name: "DismissNotice", doc: "Dismisses a notice.", fields: &[f("notice", U64, "")] },
     ],
-    messages: &["DismissNotice"],
+    messages: &["DismissNotice", "SaveCopyAfterFailure"],
 };

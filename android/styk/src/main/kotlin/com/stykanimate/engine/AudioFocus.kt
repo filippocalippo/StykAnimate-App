@@ -88,6 +88,21 @@ class AudioFocus(
         }
     }
 
+    /** Run Android's potentially blocking binder calls on the focus handler, not on Styk's render thread.
+     * A denied request (for example during a call) is an interruption too. Closing wins over queued work. */
+    internal fun follow(playing: Boolean) {
+        handler.post {
+            val denied = synchronized(lock) {
+                if (closed) return@post
+                if (playing) !request() else {
+                    release()
+                    false
+                }
+            }
+            if (denied) listener.onFocusLost(transient = true)
+        }
+    }
+
     /** Gives the sound back when playback stops. Nothing happens when it is not held. */
     fun abandon() {
         synchronized(lock) { release() }

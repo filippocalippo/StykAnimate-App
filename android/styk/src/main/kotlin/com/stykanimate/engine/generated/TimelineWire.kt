@@ -13,33 +13,61 @@ object TimelinePart {
     const val SECTION = 5
     const val TIMELINE_WINDOW = 501
     const val TIMELINE_WINDOW_KINDS = "u32,u32,u32,u32"
+    const val TIMELINE_ROWS = 502
+    const val TIMELINE_ROWS_KINDS = "u32,u32"
+    const val TIMELINE_FRAMES = 503
+    const val TIMELINE_FRAMES_KINDS = "u32,u32"
+    const val TIMELINE_CARD_ACTION = 504
+    const val TIMELINE_CARD_ACTION_KINDS = "u64,u64,u64,u32,u32,u32,u8,u32"
+    const val TIMELINE_LAYER_ACTION = 505
+    const val TIMELINE_LAYER_ACTION_KINDS = "u64,u64,u64,str,u8,i32,str"
+    const val TIMELINE_CELL_ACTION = 506
+    const val TIMELINE_CELL_ACTION_KINDS = "u64,u64,u64,str,u32,u32,u8,i32"
+    const val TIMELINE_PLAYBACK_RANGE = 507
+    const val TIMELINE_PLAYBACK_RANGE_KINDS = "u64,u64,u64,u32,u32"
 }
 
 /** The window of the timeline the screen asked for (`TimelineWindow`): its rows, and their exposures within its frames. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
 class TimelineView : WireView() {
     /** 0 for none. */
     val document: Long get() = i64(0)
+    /** The active document incarnation. */
+    val lineage: Long get() = i64(8)
+    /** The document revision at publication. */
+    val revision: Long get() = i64(16)
+    /** The rows and cards belong to this exact revision. */
+    val ready: Boolean get() = bool(24)
+    /** The layer sheet is the current timeline mode. */
+    val advanced: Boolean get() = bool(25)
     /** Rows in the whole sheet. */
-    val rows: Int get() = i32(8)
+    val rows: Int get() = i32(26)
     /** The window's first row. */
-    val firstRow: Int get() = i32(12)
+    val firstRow: Int get() = i32(30)
     /** The window's first frame. */
-    val firstFrame: Int get() = i32(16)
+    val firstFrame: Int get() = i32(34)
     /** The window's frames. */
-    val frames: Int get() = i32(20)
+    val frames: Int get() = i32(38)
     /** Frames in the animation. */
-    val total: Int get() = i32(24)
-    val activeLayer: String get() = str(28)
+    val total: Int get() = i32(42)
+    val activeLayer: String get() = str(46)
+    /** First selected tick or -1. */
+    val selectionStart: Int get() = i32(54)
+    /** Last selected tick, inclusive, or -1. */
+    val selectionEnd: Int get() = i32(58)
+    /** First tick to play, zero-based. */
+    val playbackStart: Int get() = i32(62)
+    /** Exclusive end of playback; the total for an unrestricted project. */
+    val playbackEnd: Int get() = i32(66)
     /** The rows in the window, from `first_row`. */
-    val windowCount: Int get() = count(36)
+    val windowCount: Int get() = count(70)
     /** Moves [into] to the record at [index] of `window` and returns it: nothing is allocated. */
     fun window(index: Int, into: TimelineRowView): TimelineRowView {
-        into.moveTo(buffer, first(36) + index * TimelineRowView.SIZE)
+        into.moveTo(buffer, first(70) + index * TimelineRowView.SIZE)
         return into
     }
 
     companion object {
-        const val SIZE = 44
+        const val SIZE = 78
     }
 }
 
@@ -47,6 +75,14 @@ class TimelineView : WireView() {
 data class Timeline(
     /** 0 for none. */
     val document: Long,
+    /** The active document incarnation. */
+    val lineage: Long,
+    /** The document revision at publication. */
+    val revision: Long,
+    /** The rows and cards belong to this exact revision. */
+    val ready: Boolean,
+    /** The layer sheet is the current timeline mode. */
+    val advanced: Boolean,
     /** Rows in the whole sheet. */
     val rows: Int,
     /** The window's first row. */
@@ -58,21 +94,29 @@ data class Timeline(
     /** Frames in the animation. */
     val total: Int,
     val activeLayer: String,
+    /** First selected tick or -1. */
+    val selectionStart: Int,
+    /** Last selected tick, inclusive, or -1. */
+    val selectionEnd: Int,
+    /** First tick to play, zero-based. */
+    val playbackStart: Int,
+    /** Exclusive end of playback; the total for an unrestricted project. */
+    val playbackEnd: Int,
     /** The rows in the window, from `first_row`. */
     val window: List<TimelineRow>,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u64,u32,u32,u32,u32,u32,str,list"
+        const val KINDS = "u64,u64,u64,bool,bool,u32,u32,u32,u32,u32,str,i32,i32,u32,u32,list"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Timeline(0L, 0, 0, 0, 0, 0, "", emptyList())
+        val EMPTY = Timeline(0L, 0L, 0L, false, false, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, emptyList())
 
         /** The value of the record [view] points at. */
         fun of(view: TimelineView): Timeline {
             val windowItem = TimelineRowView()
             val window = List(view.windowCount) { index -> TimelineRow.of(view.window(index, windowItem)) }
-            return Timeline(view.document, view.rows, view.firstRow, view.firstFrame, view.frames, view.total, view.activeLayer, window)
+            return Timeline(view.document, view.lineage, view.revision, view.ready, view.advanced, view.rows, view.firstRow, view.firstFrame, view.frames, view.total, view.activeLayer, view.selectionStart, view.selectionEnd, view.playbackStart, view.playbackEnd, window)
         }
 
         /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */
@@ -98,22 +142,24 @@ class TimelineRowView : WireView() {
     val hidden: Boolean get() = bool(19)
     /** A drawing layer. */
     val drawing: Boolean get() = bool(20)
+    /** A folded folder. */
+    val collapsed: Boolean get() = bool(21)
     /** One of the selected layers. */
-    val selected: Boolean get() = bool(21)
+    val selected: Boolean get() = bool(22)
     /** An index into the six layer colours, or -1. */
-    val color: Int get() = i32(22)
+    val color: Int get() = i32(23)
     /** Changes whenever anything the row shows changes. */
-    val version: Long get() = i64(26)
+    val version: Long get() = i64(27)
     /** Its exposures that reach into the window's frames. */
-    val cellsCount: Int get() = count(34)
+    val cellsCount: Int get() = count(35)
     /** Moves [into] to the record at [index] of `cells` and returns it: nothing is allocated. */
     fun cells(index: Int, into: ExposureView): ExposureView {
-        into.moveTo(buffer, first(34) + index * ExposureView.SIZE)
+        into.moveTo(buffer, first(35) + index * ExposureView.SIZE)
         return into
     }
 
     companion object {
-        const val SIZE = 42
+        const val SIZE = 43
     }
 }
 
@@ -130,6 +176,8 @@ data class TimelineRow(
     val hidden: Boolean,
     /** A drawing layer. */
     val drawing: Boolean,
+    /** A folded folder. */
+    val collapsed: Boolean,
     /** One of the selected layers. */
     val selected: Boolean,
     /** An index into the six layer colours, or -1. */
@@ -141,16 +189,16 @@ data class TimelineRow(
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "str,str,u8,u8,bool,bool,bool,bool,i32,u64,list"
+        const val KINDS = "str,str,u8,u8,bool,bool,bool,bool,bool,i32,u64,list"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = TimelineRow("", "", 0, 0, false, false, false, false, 0, 0L, emptyList())
+        val EMPTY = TimelineRow("", "", 0, 0, false, false, false, false, false, 0, 0L, emptyList())
 
         /** The value of the record [view] points at. */
         fun of(view: TimelineRowView): TimelineRow {
             val cellsItem = ExposureView()
             val cells = List(view.cellsCount) { index -> Exposure.of(view.cells(index, cellsItem)) }
-            return TimelineRow(view.id, view.name, view.kind, view.depth, view.locked, view.hidden, view.drawing, view.selected, view.color, view.version, cells)
+            return TimelineRow(view.id, view.name, view.kind, view.depth, view.locked, view.hidden, view.drawing, view.collapsed, view.selected, view.color, view.version, cells)
         }
     }
 }
@@ -165,9 +213,11 @@ class ExposureView : WireView() {
     val empty: Boolean get() = bool(8)
     /** It eases toward the next key. */
     val tween: Boolean get() = bool(9)
+    /** 0 auto, 1 Bezier, 2 ease in, 3 ease out, 4 linear, 5 constant. */
+    val easing: Int get() = u8(10)
 
     companion object {
-        const val SIZE = 10
+        const val SIZE = 11
     }
 }
 
@@ -181,17 +231,19 @@ data class Exposure(
     val empty: Boolean,
     /** It eases toward the next key. */
     val tween: Boolean,
+    /** 0 auto, 1 Bezier, 2 ease in, 3 ease out, 4 linear, 5 constant. */
+    val easing: Int,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u32,u32,bool,bool"
+        const val KINDS = "u32,u32,bool,bool,u8"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Exposure(0, 0, false, false)
+        val EMPTY = Exposure(0, 0, false, false, 0)
 
         /** The value of the record [view] points at. */
         fun of(view: ExposureView): Exposure {
-            return Exposure(view.tick, view.end, view.empty, view.tween)
+            return Exposure(view.tick, view.end, view.empty, view.tween, view.easing)
         }
     }
 }
@@ -203,5 +255,73 @@ fun WireMessages.timelineWindow(firstRow: Int, rows: Int, firstFrame: Int, frame
     buffer.putInt(start + 4, rows)
     buffer.putInt(start + 8, firstFrame)
     buffer.putInt(start + 12, frames)
+    end(start)
+}
+
+/** Page layers without resetting the strip's horizontal scroll. */
+fun WireMessages.timelineRows(firstRow: Int, rows: Int) {
+    val start = begin(502, 8)
+    buffer.putInt(start + 0, firstRow)
+    buffer.putInt(start + 4, rows)
+    end(start)
+}
+
+/** Scroll the strip without disturbing the layer list. */
+fun WireMessages.timelineFrames(firstFrame: Int, frames: Int) {
+    val start = begin(503, 8)
+    buffer.putInt(start + 0, firstFrame)
+    buffer.putInt(start + 4, frames)
+    end(start)
+}
+
+/** A scene card, addressed by the version and span actually touched. */
+fun WireMessages.timelineCardAction(document: Long, lineage: Long, revision: Long, index: Int, tick: Int, end: Int, action: Int, frames: Int) {
+    val start = begin(504, 41)
+    buffer.putLong(start + 0, document)
+    buffer.putLong(start + 8, lineage)
+    buffer.putLong(start + 16, revision)
+    buffer.putInt(start + 24, index)
+    buffer.putInt(start + 28, tick)
+    buffer.putInt(start + 32, end)
+    buffer.put(start + 36, action.toByte())
+    buffer.putInt(start + 37, frames)
+    end(start)
+}
+
+/** Preview just a span without changing the document. Sending the full span removes a previous restriction. */
+fun WireMessages.timelinePlaybackRange(document: Long, lineage: Long, revision: Long, start: Int, end: Int) {
+    val _start = begin(507, 32)
+    buffer.putLong(_start + 0, document)
+    buffer.putLong(_start + 8, lineage)
+    buffer.putLong(_start + 16, revision)
+    buffer.putInt(_start + 24, start)
+    buffer.putInt(_start + 28, end)
+    end(_start)
+}
+
+/** An action on the identified row of this version of the active project, not the current selection. */
+fun WireMessages.timelineLayerAction(document: Long, lineage: Long, revision: Long, id: String, action: Int, value: Int, name: String) {
+    val start = begin(505, 45)
+    buffer.putLong(start + 0, document)
+    buffer.putLong(start + 8, lineage)
+    buffer.putLong(start + 16, revision)
+    putStr(start + 24, start, id)
+    buffer.put(start + 32, action.toByte())
+    buffer.putInt(start + 33, value)
+    putStr(start + 37, start, name)
+    end(start)
+}
+
+/** A cell on the layer sheet. Move and easing apply to the selected span, resize to an exact key. */
+fun WireMessages.timelineCellAction(document: Long, lineage: Long, revision: Long, id: String, tick: Int, through: Int, action: Int, value: Int) {
+    val start = begin(506, 45)
+    buffer.putLong(start + 0, document)
+    buffer.putLong(start + 8, lineage)
+    buffer.putLong(start + 16, revision)
+    putStr(start + 24, start, id)
+    buffer.putInt(start + 32, tick)
+    buffer.putInt(start + 36, through)
+    buffer.put(start + 40, action.toByte())
+    buffer.putInt(start + 41, value)
     end(start)
 }

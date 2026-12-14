@@ -25,7 +25,7 @@ pub const PART: Part = Part {
         Record {
             name: "AnswerDialog",
             doc: "Answers a file picker: with a path, or a provider's address and its display name; all empty when the person dismissed it.",
-            fields: &[f("dialog", U64, ""), f("path", Str, ""), f("address", Str, ""), f("name", Str, "")],
+            fields: &[f("dialog", U64, ""), f("path", Str, ""), f("address", Str, ""), f("name", Str, ""), f("read_only", Bool, "Open without permission to replace the source.")],
         },
     ],
     messages: &["AnswerDialog"],

@@ -93,13 +93,35 @@ class SurfaceTest {
             val opened = stage.waitFor("GLES opens", allowFailure = true) { it.presented > 0 }
             assumeTrue("GLES cannot draw on this device: ${stage.failure}", !opened.failed && opened.backend == Backend.GLES)
             fixture("mesh-instances.json").use { document ->
-                for (single in listOf(false, true)) {
+                // Both clearing and changing MSAA post work. Clear resets the painter, so set the mode
+                // afterwards and drain that turn too, or the comparison can race a blank presentation.
+                for (single in listOf(true, false)) {
+                    stage.showAndWait(null, 0)
+                    val before = stage.status.presented
                     stage.singleSampleForTest(single)
-                    stage.show(null, 0)
+                    stage.awaitPresented(before, FRAME_TIMEOUT_MILLIS)
                     stage.showAndWait(document, 1)
                     val parity = scenario.surfaceAgainstCpu(stage, "GLES-mesh-instances-${if (single) 1 else 4}-samples")
-                    measure("GLES mesh-instances tick 1 with ${if (single) 1 else 4} samples on ${stage.description}: solid ${parity.solid}, mean ${"%.4f".format(parity.mean)}, max ${parity.max}, passes ${parity.passes}")
+                    measure("GLES mesh-instances tick 1 requested ${if (single) 1 else 4} samples (virtual GL translator capped to 1) on ${stage.description}: solid ${parity.solid}, mean ${"%.4f".format(parity.mean)}, max ${parity.max}, passes ${parity.passes}")
                 }
+            }
+            stage.show(null, 0)
+        }
+    }
+
+    /** The first 3D document on a device must not turn every later 2D project into the empty card. */
+    @Test
+    fun aGlesMeshCannotBlankTheNextProject() {
+        launch(listOf(Backend.GLES)).use { scenario ->
+            val stage = scenario.stage()
+            val opened = stage.waitFor("GLES opens", allowFailure = true) { it.presented > 0 }
+            assumeTrue("GLES cannot draw on this device: ${stage.failure}", !opened.failed && opened.backend == Backend.GLES)
+            fixture("pose-native.json").use { twoD ->
+                stage.showAndWait(twoD, 6)
+                assertPasses("GLES before mesh", scenario.surfaceAgainstCpu(stage, "GLES-before-mesh"))
+                fixture("mesh-instances.json").use { mesh -> stage.showAndWait(mesh, 1) }
+                stage.showAndWait(twoD, 6)
+                assertPasses("GLES after mesh", scenario.surfaceAgainstCpu(stage, "GLES-after-mesh"))
             }
             stage.show(null, 0)
         }

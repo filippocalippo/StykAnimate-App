@@ -39,7 +39,9 @@ class BindingTest {
         assertTrue(StykLibrary.version, StykLibrary.version.startsWith("styk-android "))
         val declared = NativeBridge::class.java.declaredMethods.filter { Modifier.isNative(it.modifiers) }.map { it.name }.toSortedSet()
         assertEquals(declared, StykLibrary.registeredMethods().toSortedSet())
-        assertEquals(38, declared.size)
+        assertTrue("native preview reader is present", "corePreview" in declared)
+        assertTrue("native test timings are available", "coreTestMetrics" in declared)
+        assertEquals(40, declared.size)
     }
 
     @Test

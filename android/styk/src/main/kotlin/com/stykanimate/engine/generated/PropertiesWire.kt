@@ -45,6 +45,18 @@ object PropertiesPart {
     const val BACKGROUND_APPLY_KINDS = ""
     const val BACKGROUND_CLOSE = 2417
     const val BACKGROUND_CLOSE_KINDS = ""
+    const val DRAW_CONTROL = 2418
+    const val DRAW_CONTROL_KINDS = "u8,u8,u32,f64"
+    const val ASSET_WINDOW = 2419
+    const val ASSET_WINDOW_KINDS = "u32,u32"
+    const val ASSET_ACTION = 2420
+    const val ASSET_ACTION_KINDS = "u8,u32,str"
+    const val BACKGROUND_PAINT = 2421
+    const val BACKGROUND_PAINT_KINDS = "u8,u32,u32,f64"
+    const val PIXEL_EDIT = 2422
+    const val PIXEL_EDIT_KINDS = "str,u8,f64"
+    const val PIXEL_FILTER = 2423
+    const val PIXEL_FILTER_KINDS = "str,u8,f64,f64,f64"
 }
 
 /** The movieclip dialog and the Background dialog while they are open, where the stage is, and the Properties header's rename and scope line (the panel's rows are the `selection` part's). Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -78,9 +90,27 @@ class PropertiesView : WireView() {
         into.moveTo(buffer, first(37) + index * BackgroundDialogView.SIZE)
         return into
     }
+    val drawBarCount: Int get() = count(45)
+    /** Moves [into] to the record at [index] of `drawBar` and returns it: nothing is allocated. */
+    fun drawBar(index: Int, into: DrawBarView): DrawBarView {
+        into.moveTo(buffer, first(45) + index * DrawBarView.SIZE)
+        return into
+    }
+    val libraryCount: Int get() = count(53)
+    /** Moves [into] to the record at [index] of `library` and returns it: nothing is allocated. */
+    fun library(index: Int, into: AssetLibraryView): AssetLibraryView {
+        into.moveTo(buffer, first(53) + index * AssetLibraryView.SIZE)
+        return into
+    }
+    val libraryDialogCount: Int get() = count(61)
+    /** Moves [into] to the record at [index] of `libraryDialog` and returns it: nothing is allocated. */
+    fun libraryDialog(index: Int, into: AssetDialogView): AssetDialogView {
+        into.moveTo(buffer, first(61) + index * AssetDialogView.SIZE)
+        return into
+    }
 
     companion object {
-        const val SIZE = 45
+        const val SIZE = 69
     }
 }
 
@@ -100,13 +130,16 @@ data class Properties(
     val scopeStop: String,
     /** The Background dialog (`background-style`) while it is open: none or one. */
     val background: List<BackgroundDialog>,
+    val drawBar: List<DrawBar>,
+    val library: List<AssetLibrary>,
+    val libraryDialog: List<AssetDialog>,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "list,list,bool,u32,str,str,list"
+        const val KINDS = "list,list,bool,u32,str,str,list,list,list,list"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Properties(emptyList(), emptyList(), false, 0, "", "", emptyList())
+        val EMPTY = Properties(emptyList(), emptyList(), false, 0, "", "", emptyList(), emptyList(), emptyList(), emptyList())
 
         /** The value of the record [view] points at. */
         fun of(view: PropertiesView): Properties {
@@ -116,7 +149,13 @@ data class Properties(
             val dialog = List(view.dialogCount) { index -> MovieclipDialog.of(view.dialog(index, dialogItem)) }
             val backgroundItem = BackgroundDialogView()
             val background = List(view.backgroundCount) { index -> BackgroundDialog.of(view.background(index, backgroundItem)) }
-            return Properties(path, dialog, view.rename, view.renameLimit, view.scope, view.scopeStop, background)
+            val drawBarItem = DrawBarView()
+            val drawBar = List(view.drawBarCount) { index -> DrawBar.of(view.drawBar(index, drawBarItem)) }
+            val libraryItem = AssetLibraryView()
+            val library = List(view.libraryCount) { index -> AssetLibrary.of(view.library(index, libraryItem)) }
+            val libraryDialogItem = AssetDialogView()
+            val libraryDialog = List(view.libraryDialogCount) { index -> AssetDialog.of(view.libraryDialog(index, libraryDialogItem)) }
+            return Properties(path, dialog, view.rename, view.renameLimit, view.scope, view.scopeStop, background, drawBar, library, libraryDialog)
         }
 
         /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */
@@ -470,5 +509,674 @@ fun WireMessages.backgroundApply() {
 
 fun WireMessages.backgroundClose() {
     val start = begin(2417, 0)
+    end(start)
+}
+
+/** The Draw workspace, only while active. Tool indices are in the core rail order. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class DrawBarView : WireView() {
+    val tool: Int get() = u8(0)
+    val toolsCount: Int get() = count(1)
+    /** Moves [into] to the record at [index] of `tools` and returns it: nothing is allocated. */
+    fun tools(index: Int, into: DrawItemView): DrawItemView {
+        into.moveTo(buffer, first(1) + index * DrawItemView.SIZE)
+        return into
+    }
+    val preset: String get() = str(9)
+    val presetsCount: Int get() = count(17)
+    /** Moves [into] to the record at [index] of `presets` and returns it: nothing is allocated. */
+    fun presets(index: Int, into: DrawItemView): DrawItemView {
+        into.moveTo(buffer, first(17) + index * DrawItemView.SIZE)
+        return into
+    }
+    val slidersCount: Int get() = count(25)
+    /** Moves [into] to the record at [index] of `sliders` and returns it: nothing is allocated. */
+    fun sliders(index: Int, into: DrawSettingView): DrawSettingView {
+        into.moveTo(buffer, first(25) + index * DrawSettingView.SIZE)
+        return into
+    }
+    val choicesCount: Int get() = count(33)
+    /** Moves [into] to the record at [index] of `choices` and returns it: nothing is allocated. */
+    fun choices(index: Int, into: DrawItemView): DrawItemView {
+        into.moveTo(buffer, first(33) + index * DrawItemView.SIZE)
+        return into
+    }
+    val mirrorX: Boolean get() = bool(41)
+    val mirrorY: Boolean get() = bool(42)
+    val color: Int get() = i32(43)
+    val second: Int get() = i32(47)
+    val swatchesCount: Int get() = count(51)
+    /** Moves [into] to the record at [index] of `swatches` and returns it: nothing is allocated. */
+    fun swatches(index: Int, into: InkSwatchView): InkSwatchView {
+        into.moveTo(buffer, first(51) + index * InkSwatchView.SIZE)
+        return into
+    }
+    val fill: Boolean get() = bool(59)
+    val sampleAll: Boolean get() = bool(60)
+    val selectionCount: Int get() = count(61)
+    /** Moves [into] to the record at [index] of `selection` and returns it: nothing is allocated. */
+    fun selection(index: Int, into: PixelOverlayView): PixelOverlayView {
+        into.moveTo(buffer, first(61) + index * PixelOverlayView.SIZE)
+        return into
+    }
+    /** Private, in-memory pixel clipboard token; empty when unavailable. */
+    val clipToken: String get() = str(69)
+    /** Transient, bounded stroke/shape previews in stage points. No tiles. */
+    val inkCount: Int get() = count(77)
+    /** Moves [into] to the record at [index] of `ink` and returns it: nothing is allocated. */
+    fun ink(index: Int, into: WetPathView): WetPathView {
+        into.moveTo(buffer, first(77) + index * WetPathView.SIZE)
+        return into
+    }
+
+    companion object {
+        const val SIZE = 85
+    }
+}
+
+/** The Draw workspace, only while active. Tool indices are in the core rail order. */
+data class DrawBar(
+    val tool: Int,
+    val tools: List<DrawItem>,
+    val preset: String,
+    val presets: List<DrawItem>,
+    val sliders: List<DrawSetting>,
+    val choices: List<DrawItem>,
+    val mirrorX: Boolean,
+    val mirrorY: Boolean,
+    val color: Int,
+    val second: Int,
+    val swatches: List<InkSwatch>,
+    val fill: Boolean,
+    val sampleAll: Boolean,
+    val selection: List<PixelOverlay>,
+    /** Private, in-memory pixel clipboard token; empty when unavailable. */
+    val clipToken: String,
+    /** Transient, bounded stroke/shape previews in stage points. No tiles. */
+    val ink: List<WetPath>,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u8,list,str,list,list,list,bool,bool,u32,u32,list,bool,bool,list,str,list"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = DrawBar(0, emptyList(), "", emptyList(), emptyList(), emptyList(), false, false, 0, 0, emptyList(), false, false, emptyList(), "", emptyList())
+
+        /** The value of the record [view] points at. */
+        fun of(view: DrawBarView): DrawBar {
+            val toolsItem = DrawItemView()
+            val tools = List(view.toolsCount) { index -> DrawItem.of(view.tools(index, toolsItem)) }
+            val presetsItem = DrawItemView()
+            val presets = List(view.presetsCount) { index -> DrawItem.of(view.presets(index, presetsItem)) }
+            val slidersItem = DrawSettingView()
+            val sliders = List(view.slidersCount) { index -> DrawSetting.of(view.sliders(index, slidersItem)) }
+            val choicesItem = DrawItemView()
+            val choices = List(view.choicesCount) { index -> DrawItem.of(view.choices(index, choicesItem)) }
+            val swatchesItem = InkSwatchView()
+            val swatches = List(view.swatchesCount) { index -> InkSwatch.of(view.swatches(index, swatchesItem)) }
+            val selectionItem = PixelOverlayView()
+            val selection = List(view.selectionCount) { index -> PixelOverlay.of(view.selection(index, selectionItem)) }
+            val inkItem = WetPathView()
+            val ink = List(view.inkCount) { index -> WetPath.of(view.ink(index, inkItem)) }
+            return DrawBar(view.tool, tools, view.preset, presets, sliders, choices, view.mirrorX, view.mirrorY, view.color, view.second, swatches, view.fill, view.sampleAll, selection, view.clipToken, ink)
+        }
+    }
+}
+
+/** A Draw tool, brush preset or variant. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class DrawItemView : WireView() {
+    val label: String get() = str(0)
+    val icon: String get() = str(8)
+    val selected: Boolean get() = bool(16)
+
+    companion object {
+        const val SIZE = 17
+    }
+}
+
+/** A Draw tool, brush preset or variant. */
+data class DrawItem(
+    val label: String,
+    val icon: String,
+    val selected: Boolean,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,bool"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = DrawItem("", "", false)
+
+        /** The value of the record [view] points at. */
+        fun of(view: DrawItemView): DrawItem {
+            return DrawItem(view.label, view.icon, view.selected)
+        }
+    }
+}
+
+/** A value on the current tool. The core owns its units and nonlinear scale. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class DrawSettingView : WireView() {
+    val label: String get() = str(0)
+    val display: String get() = str(8)
+    val fraction: Double get() = f64(16)
+
+    companion object {
+        const val SIZE = 24
+    }
+}
+
+/** A value on the current tool. The core owns its units and nonlinear scale. */
+data class DrawSetting(
+    val label: String,
+    val display: String,
+    val fraction: Double,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,f64"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = DrawSetting("", "", 0.0)
+
+        /** The value of the record [view] points at. */
+        fun of(view: DrawSettingView): DrawSetting {
+            return DrawSetting(view.label, view.display, view.fraction)
+        }
+    }
+}
+
+/** A recent Draw colour. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class InkSwatchView : WireView() {
+    val rgb: Int get() = i32(0)
+
+    companion object {
+        const val SIZE = 4
+    }
+}
+
+/** A recent Draw colour. */
+data class InkSwatch(
+    val rgb: Int,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u32"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = InkSwatch(0)
+
+        /** The value of the record [view] points at. */
+        fun of(view: InkSwatchView): InkSwatch {
+            return InkSwatch(view.rgb)
+        }
+    }
+}
+
+/** The visible page of My Library; asset ids, never disk paths, identify cards. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class AssetLibraryView : WireView() {
+    val available: Boolean get() = bool(0)
+    val busy: Boolean get() = bool(1)
+    val search: String get() = str(2)
+    val filter: Int get() = u8(10)
+    val crumbsCount: Int get() = count(11)
+    /** Moves [into] to the record at [index] of `crumbs` and returns it: nothing is allocated. */
+    fun crumbs(index: Int, into: AssetCrumbView): AssetCrumbView {
+        into.moveTo(buffer, first(11) + index * AssetCrumbView.SIZE)
+        return into
+    }
+    val total: Int get() = i32(19)
+    val first: Int get() = i32(23)
+    val cardsCount: Int get() = count(27)
+    /** Moves [into] to the record at [index] of `cards` and returns it: nothing is allocated. */
+    fun cards(index: Int, into: AssetCardView): AssetCardView {
+        into.moveTo(buffer, first(27) + index * AssetCardView.SIZE)
+        return into
+    }
+    val empty: String get() = str(35)
+    val detail: String get() = str(43)
+    val status: String get() = str(51)
+    val error: Boolean get() = bool(59)
+    val add: String get() = str(60)
+    val canAdd: Boolean get() = bool(68)
+
+    companion object {
+        const val SIZE = 69
+    }
+}
+
+/** The visible page of My Library; asset ids, never disk paths, identify cards. */
+data class AssetLibrary(
+    val available: Boolean,
+    val busy: Boolean,
+    val search: String,
+    val filter: Int,
+    val crumbs: List<AssetCrumb>,
+    val total: Int,
+    val first: Int,
+    val cards: List<AssetCard>,
+    val empty: String,
+    val detail: String,
+    val status: String,
+    val error: Boolean,
+    val add: String,
+    val canAdd: Boolean,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "bool,bool,str,u8,list,u32,u32,list,str,str,str,bool,str,bool"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = AssetLibrary(false, false, "", 0, emptyList(), 0, 0, emptyList(), "", "", "", false, "", false)
+
+        /** The value of the record [view] points at. */
+        fun of(view: AssetLibraryView): AssetLibrary {
+            val crumbsItem = AssetCrumbView()
+            val crumbs = List(view.crumbsCount) { index -> AssetCrumb.of(view.crumbs(index, crumbsItem)) }
+            val cardsItem = AssetCardView()
+            val cards = List(view.cardsCount) { index -> AssetCard.of(view.cards(index, cardsItem)) }
+            return AssetLibrary(view.available, view.busy, view.search, view.filter, crumbs, view.total, view.first, cards, view.empty, view.detail, view.status, view.error, view.add, view.canAdd)
+        }
+    }
+}
+
+/** A breadcrumb to an ancestor. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class AssetCrumbView : WireView() {
+    val label: String get() = str(0)
+    val current: Boolean get() = bool(8)
+    /** Reserved app-private recycle root, independent of the label. */
+    val isBin: Boolean get() = bool(9)
+
+    companion object {
+        const val SIZE = 10
+    }
+}
+
+/** A breadcrumb to an ancestor. */
+data class AssetCrumb(
+    val label: String,
+    val current: Boolean,
+    /** Reserved app-private recycle root, independent of the label. */
+    val isBin: Boolean,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,bool,bool"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = AssetCrumb("", false, false)
+
+        /** The value of the record [view] points at. */
+        fun of(view: AssetCrumbView): AssetCrumb {
+            return AssetCrumb(view.label, view.current, view.isBin)
+        }
+    }
+}
+
+/** Local folder, figure, set or clip. A text id preserves all 64 bits. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class AssetCardView : WireView() {
+    val id: String get() = str(0)
+    val label: String get() = str(8)
+    val kind: Int get() = u8(16)
+    val detail: String get() = str(17)
+    val selected: Boolean get() = bool(25)
+    val renaming: Boolean get() = bool(26)
+    val name: String get() = str(27)
+    /** The corePreview(1, id) thumbnail token; zero until ready. */
+    val picture: Long get() = i64(35)
+    /** Preview background RGB. */
+    val matte: Int get() = i32(43)
+    /** System folder identity; not inferred from the displayed name. */
+    val isBin: Boolean get() = bool(47)
+
+    companion object {
+        const val SIZE = 48
+    }
+}
+
+/** Local folder, figure, set or clip. A text id preserves all 64 bits. */
+data class AssetCard(
+    val id: String,
+    val label: String,
+    val kind: Int,
+    val detail: String,
+    val selected: Boolean,
+    val renaming: Boolean,
+    val name: String,
+    /** The corePreview(1, id) thumbnail token; zero until ready. */
+    val picture: Long,
+    /** Preview background RGB. */
+    val matte: Int,
+    /** System folder identity; not inferred from the displayed name. */
+    val isBin: Boolean,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,u8,str,bool,bool,str,u64,u32,bool"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = AssetCard("", "", 0, "", false, false, "", 0L, 0, false)
+
+        /** The value of the record [view] points at. */
+        fun of(view: AssetCardView): AssetCard {
+            return AssetCard(view.id, view.label, view.kind, view.detail, view.selected, view.renaming, view.name, view.picture, view.matte, view.isBin)
+        }
+    }
+}
+
+/** New folder, Move or Remove confirmation. No file operation occurs before submit. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class AssetDialogView : WireView() {
+    val kind: Int get() = u8(0)
+    val title: String get() = str(1)
+    val detail: String get() = str(9)
+    val name: String get() = str(17)
+    val rowsCount: Int get() = count(25)
+    /** Moves [into] to the record at [index] of `rows` and returns it: nothing is allocated. */
+    fun rows(index: Int, into: AssetCrumbView): AssetCrumbView {
+        into.moveTo(buffer, first(25) + index * AssetCrumbView.SIZE)
+        return into
+    }
+    val busy: Boolean get() = bool(33)
+    val error: String get() = str(34)
+    val button: String get() = str(42)
+
+    companion object {
+        const val SIZE = 50
+    }
+}
+
+/** New folder, Move or Remove confirmation. No file operation occurs before submit. */
+data class AssetDialog(
+    val kind: Int,
+    val title: String,
+    val detail: String,
+    val name: String,
+    val rows: List<AssetCrumb>,
+    val busy: Boolean,
+    val error: String,
+    val button: String,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u8,str,str,str,list,bool,str,str"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = AssetDialog(0, "", "", "", emptyList(), false, "", "")
+
+        /** The value of the record [view] points at. */
+        fun of(view: AssetDialogView): AssetDialog {
+            val rowsItem = AssetCrumbView()
+            val rows = List(view.rowsCount) { index -> AssetCrumb.of(view.rows(index, rowsItem)) }
+            return AssetDialog(view.kind, view.title, view.detail, view.name, rows, view.busy, view.error, view.button)
+        }
+    }
+}
+
+/** 0 tool, 1 slider fraction, 2 variant, 3 preset, 4 primary RGB, 5 secondary RGB, 6 swap, 7/8 mirror X/Y, 9 fill shape, 10 sample all, 11 new drawing layer. Stale tool requests are ignored. */
+fun WireMessages.drawControl(tool: Int, action: Int, index: Int, value: Double) {
+    val start = begin(2418, 14)
+    buffer.put(start + 0, tool.toByte())
+    buffer.put(start + 1, action.toByte())
+    buffer.putInt(start + 2, index)
+    buffer.putDouble(start + 6, value)
+    end(start)
+}
+
+/** Request up to 48 local asset cards, or zero when closed. */
+fun WireMessages.assetWindow(first: Int, count: Int) {
+    val start = begin(2419, 8)
+    buffer.putInt(start + 0, first)
+    buffer.putInt(start + 4, count)
+    end(start)
+}
+
+/** 0 search, 1 filter, 2 ancestor, 3 select, 4 activate, 5 rename, 6 cancel rename, 7 dialog name, 8 browse, 9 submit, 10 cancel. */
+fun WireMessages.assetAction(action: Int, index: Int, value: String) {
+    val start = begin(2420, 13)
+    buffer.put(start + 0, action.toByte())
+    buffer.putInt(start + 1, index)
+    putStr(start + 5, start, value)
+    end(start)
+}
+
+/** Choose a solid or a two-stop linear or radial fill in the Background dialog. Apply is separate. */
+fun WireMessages.backgroundPaint(kind: Int, first: Int, last: Int, angle: Double) {
+    val start = begin(2421, 17)
+    buffer.put(start + 0, kind.toByte())
+    buffer.putInt(start + 1, first)
+    buffer.putInt(start + 5, last)
+    buffer.putDouble(start + 9, angle)
+    end(start)
+}
+
+/** An optional active cel selection. Its contour is bounded to 256 edges in stage coordinates. No tile bytes cross the bridge. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class PixelOverlayView : WireView() {
+    val token: String get() = str(0)
+    val ready: Boolean get() = bool(8)
+    val pending: Boolean get() = bool(9)
+    val x: Double get() = f64(10)
+    val y: Double get() = f64(18)
+    val angle: Double get() = f64(26)
+    val scale: Double get() = f64(34)
+    val flipX: Boolean get() = bool(42)
+    val flipY: Boolean get() = bool(43)
+    val nearest: Boolean get() = bool(44)
+    val combine: Int get() = u8(45)
+    val linesCount: Int get() = count(46)
+    /** Moves [into] to the record at [index] of `lines` and returns it: nothing is allocated. */
+    fun lines(index: Int, into: PixelLineView): PixelLineView {
+        into.moveTo(buffer, first(46) + index * PixelLineView.SIZE)
+        return into
+    }
+    /** A floating copy. Apply adds it without erasing any existing pixel. */
+    val pasting: Boolean get() = bool(54)
+    /** Optional affine placement for an off-thread, bounded transparent ghost. */
+    val previewCount: Int get() = count(55)
+    /** Moves [into] to the record at [index] of `preview` and returns it: nothing is allocated. */
+    fun preview(index: Int, into: PixelPreviewView): PixelPreviewView {
+        into.moveTo(buffer, first(55) + index * PixelPreviewView.SIZE)
+        return into
+    }
+
+    companion object {
+        const val SIZE = 63
+    }
+}
+
+/** An optional active cel selection. Its contour is bounded to 256 edges in stage coordinates. No tile bytes cross the bridge. */
+data class PixelOverlay(
+    val token: String,
+    val ready: Boolean,
+    val pending: Boolean,
+    val x: Double,
+    val y: Double,
+    val angle: Double,
+    val scale: Double,
+    val flipX: Boolean,
+    val flipY: Boolean,
+    val nearest: Boolean,
+    val combine: Int,
+    val lines: List<PixelLine>,
+    /** A floating copy. Apply adds it without erasing any existing pixel. */
+    val pasting: Boolean,
+    /** Optional affine placement for an off-thread, bounded transparent ghost. */
+    val preview: List<PixelPreview>,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,bool,bool,f64,f64,f64,f64,bool,bool,bool,u8,list,bool,list"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = PixelOverlay("", false, false, 0.0, 0.0, 0.0, 0.0, false, false, false, 0, emptyList(), false, emptyList())
+
+        /** The value of the record [view] points at. */
+        fun of(view: PixelOverlayView): PixelOverlay {
+            val linesItem = PixelLineView()
+            val lines = List(view.linesCount) { index -> PixelLine.of(view.lines(index, linesItem)) }
+            val previewItem = PixelPreviewView()
+            val preview = List(view.previewCount) { index -> PixelPreview.of(view.preview(index, previewItem)) }
+            return PixelOverlay(view.token, view.ready, view.pending, view.x, view.y, view.angle, view.scale, view.flipX, view.flipY, view.nearest, view.combine, lines, view.pasting, preview)
+        }
+    }
+}
+
+/** corePreview(0, id) loaded once off the UI thread, not in this wire. Origin and two extent vectors in stage points. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class PixelPreviewView : WireView() {
+    val id: Long get() = i64(0)
+    val ox: Double get() = f64(8)
+    val oy: Double get() = f64(16)
+    val ux: Double get() = f64(24)
+    val uy: Double get() = f64(32)
+    val vx: Double get() = f64(40)
+    val vy: Double get() = f64(48)
+
+    companion object {
+        const val SIZE = 56
+    }
+}
+
+/** corePreview(0, id) loaded once off the UI thread, not in this wire. Origin and two extent vectors in stage points. */
+data class PixelPreview(
+    val id: Long,
+    val ox: Double,
+    val oy: Double,
+    val ux: Double,
+    val uy: Double,
+    val vx: Double,
+    val vy: Double,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u64,f64,f64,f64,f64,f64,f64"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = PixelPreview(0L, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+        /** The value of the record [view] points at. */
+        fun of(view: PixelPreviewView): PixelPreview {
+            return PixelPreview(view.id, view.ox, view.oy, view.ux, view.uy, view.vx, view.vy)
+        }
+    }
+}
+
+/** A provisional pressure stroke or shape boundary before its exact pixels arrive. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class WetPathView : WireView() {
+    val color: Int get() = i32(0)
+    val erase: Boolean get() = bool(4)
+    val pointsCount: Int get() = count(5)
+    /** Moves [into] to the record at [index] of `points` and returns it: nothing is allocated. */
+    fun points(index: Int, into: WetPointView): WetPointView {
+        into.moveTo(buffer, first(5) + index * WetPointView.SIZE)
+        return into
+    }
+
+    companion object {
+        const val SIZE = 13
+    }
+}
+
+/** A provisional pressure stroke or shape boundary before its exact pixels arrive. */
+data class WetPath(
+    val color: Int,
+    val erase: Boolean,
+    val points: List<WetPoint>,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "u32,bool,list"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = WetPath(0, false, emptyList())
+
+        /** The value of the record [view] points at. */
+        fun of(view: WetPathView): WetPath {
+            val pointsItem = WetPointView()
+            val points = List(view.pointsCount) { index -> WetPoint.of(view.points(index, pointsItem)) }
+            return WetPath(view.color, view.erase, points)
+        }
+    }
+}
+
+/** A stylus sample projected to the current stage, not the cel. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class WetPointView : WireView() {
+    val x: Float get() = f32(0)
+    val y: Float get() = f32(4)
+    val radius: Float get() = f32(8)
+    val opacity: Float get() = f32(12)
+
+    companion object {
+        const val SIZE = 16
+    }
+}
+
+/** A stylus sample projected to the current stage, not the cel. */
+data class WetPoint(
+    val x: Float,
+    val y: Float,
+    val radius: Float,
+    val opacity: Float,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "f32,f32,f32,f32"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = WetPoint(0f, 0f, 0f, 0f)
+
+        /** The value of the record [view] points at. */
+        fun of(view: WetPointView): WetPoint {
+            return WetPoint(view.x, view.y, view.radius, view.opacity)
+        }
+    }
+}
+
+/** A single projected selection edge. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class PixelLineView : WireView() {
+    val x1: Double get() = f64(0)
+    val y1: Double get() = f64(8)
+    val x2: Double get() = f64(16)
+    val y2: Double get() = f64(24)
+
+    companion object {
+        const val SIZE = 32
+    }
+}
+
+/** A single projected selection edge. */
+data class PixelLine(
+    val x1: Double,
+    val y1: Double,
+    val x2: Double,
+    val y2: Double,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "f64,f64,f64,f64"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = PixelLine(0.0, 0.0, 0.0, 0.0)
+
+        /** The value of the record [view] points at. */
+        fun of(view: PixelLineView): PixelLine {
+            return PixelLine(view.x1, view.y1, view.x2, view.y2)
+        }
+    }
+}
+
+/** 0 select all, 1 deselect, 2 invert, 3 fill, 4 clear pixels, 5/6 translate, 7 angle, 8 scale percent, 9/10 flip, 11 reset preview, 12 commit, 13 nearest, 14 selection combine, 15 copy, 16 cut, 17 float clipboard. 17 requires a clipboard token and 1 through 16 require a mask token. */
+fun WireMessages.pixelEdit(token: String, action: Int, value: Double) {
+    val start = begin(2422, 17)
+    putStr(start + 0, start, token)
+    buffer.put(start + 8, action.toByte())
+    buffer.putDouble(start + 9, value)
+    end(start)
+}
+
+/** One undoable masked adjustment: 0 blur (radius), 1 hue/saturation/lightness, 2 brightness/contrast, 3 invert colours. */
+fun WireMessages.pixelFilter(token: String, kind: Int, first: Double, second: Double, third: Double) {
+    val start = begin(2423, 33)
+    putStr(start + 0, start, token)
+    buffer.put(start + 8, kind.toByte())
+    buffer.putDouble(start + 9, first)
+    buffer.putDouble(start + 17, second)
+    buffer.putDouble(start + 25, third)
     end(start)
 }

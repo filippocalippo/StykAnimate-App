@@ -47,9 +47,9 @@ internal class NativeCoreListener(private val listener: StykCore.Listener?) : St
     @Volatile
     var core: StykCore? = null
 
-    fun onFacts(serial: Long) {
+    fun onFacts(serial: Long, playing: Boolean) {
         val core = core
-        if (core != null) core.published(serial, listener) else listener?.onFacts(serial)
+        if (core != null) core.published(serial, playing, listener) else listener?.onFacts(serial)
     }
 
     override fun onStageEvent(kind: Int, message: String) {

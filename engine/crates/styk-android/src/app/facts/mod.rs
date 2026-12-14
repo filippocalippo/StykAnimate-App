@@ -22,6 +22,7 @@ pub(crate) mod selection;
 mod recovery;
 mod settings;
 mod share;
+mod sound;
 mod stage;
 mod strip;
 mod timeline;
@@ -31,6 +32,7 @@ pub use jobs::EXPORT as EXPORT_JOB;
 
 use std::sync::{Arc, Mutex};
 
+use styk_core::{command_states::CommandProjection, layout::Workspace, timeline::Identity};
 use styk_host::Host;
 
 use super::state::State;
@@ -65,6 +67,7 @@ const ENCODERS: &[(&str, Encode)] = &[
     ("tools", tools::encode),
     ("properties", properties::encode),
     ("share", share::encode),
+    ("sound", sound::encode),
     ("recovery", recovery::encode),
 ];
 
@@ -79,6 +82,13 @@ pub struct Section {
 pub struct Snapshot {
     pub serial: u64,
     pub sections: Vec<Section>,
+    previews: Vec<properties::Preview>,
+}
+
+impl Snapshot {
+    pub(crate) fn preview(&self, kind: i32, token: i64) -> Option<Vec<i32>> {
+        self.previews.iter().find_map(|picture| picture.words(kind, token))
+    }
 }
 
 fn empty_sections() -> Vec<Section> {
@@ -93,7 +103,7 @@ pub struct Published {
 
 impl Published {
     pub fn new() -> Arc<Published> {
-        Arc::new(Published { current: Mutex::new(Arc::new(Snapshot { serial: 0, sections: empty_sections() })) })
+        Arc::new(Published { current: Mutex::new(Arc::new(Snapshot { serial: 0, sections: empty_sections(), previews: Vec::new() })) })
     }
 
     /// The current snapshot, or `None` while the core's thread is exchanging it (the reader keeps its own): never waits.
@@ -113,6 +123,8 @@ pub struct Encoders {
     serial: u64,
     published: Arc<Published>,
     encoders: Vec<Option<Encode>>,
+    registry: Option<CommandProjection>,
+    visible: Option<(Identity, Workspace, &'static str, bool, bool)>,
 }
 
 impl Encoders {
@@ -120,14 +132,35 @@ impl Encoders {
         let encoders = (0..schema::section_count())
             .map(|index| schema::section(index).and_then(|part| ENCODERS.iter().find(|(name, _)| *name == part.name)).map(|(_, encode)| *encode))
             .collect();
-        Encoders { scratch: (0..schema::section_count()).map(|_| Writer::default()).collect(), last: empty_sections(), serial: 0, published, encoders }
+        Encoders { scratch: (0..schema::section_count()).map(|_| Writer::default()).collect(), last: empty_sections(), serial: 0, published, encoders, registry: None, visible: None }
     }
 
     /// Encodes every section and publishes a new snapshot when one changed: its serial, or `None` when nothing changed.
     pub fn publish(&mut self, sources: &Sources) -> Option<u64> {
+        let core = &sources.host.core;
+        // A seek lends the session to its worker. No view for a turn does NOT mean "deselect
+        // everything": keep the current picture's controls until the answer arrives, like the
+        // desktop Inspector. Never carry them to another document, revision, or workspace.
+        // Playhead.pending and stage_ready, input, notices and jobs keep updating throughout.
+        let visible = core.timeline().model().identity.map(|id| {
+            (id, core.dock().workspace(), core.presentation().locale(), core.touch_active(), core.timeline().playing())
+        });
+        let lent = core.timeline().steering() && core.documents.active().is_some_and(|doc| doc.view().is_err());
+        let keep = lent && visible.is_some() && self.visible == visible;
+        if !keep { self.visible = (!lent).then_some(visible).flatten(); }
         let mut changed = false;
         for (index, writer) in self.scratch.iter_mut().enumerate() {
             let Some(encode) = self.encoders[index] else { continue };
+            if keep && [schema::registry::PART.block, schema::selection::PART.block, schema::stage::PART.block].contains(&(index as u16)) {
+                continue;
+            }
+            if index == schema::registry::PART.block as usize {
+                // Localizing and serializing every registry entry on every pointer event is expensive,
+                // even when a byte comparison would ultimately suppress the transfer.
+                let key = core.command_projection();
+                if self.registry.as_ref() == Some(&key) { continue; }
+                self.registry = Some(key);
+            }
             writer.clear();
             encode(writer, sources);
             if writer.bytes() != self.last[index].bytes.as_slice() {
@@ -139,7 +172,7 @@ impl Encoders {
             return None;
         }
         self.serial += 1;
-        self.published.publish(Snapshot { serial: self.serial, sections: self.last.clone() });
+        self.published.publish(Snapshot { serial: self.serial, sections: self.last.clone(), previews: properties::previews(sources) });
         Some(self.serial)
     }
 }

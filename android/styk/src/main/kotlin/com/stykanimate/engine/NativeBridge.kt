@@ -48,6 +48,7 @@ internal object NativeBridge {
     @JvmStatic external fun coreSend(core: Long, batch: ByteBuffer, length: Int)
     @JvmStatic external fun coreMotion(core: Long, samples: ByteBuffer, count: Int)
     @JvmStatic external fun coreFacts(core: Long, known: LongArray): Array<ByteArray?>?
+    @JvmStatic external fun corePreview(core: Long, kind: Int, token: Long): IntArray?
     @JvmStatic external fun coreTestPaint(core: Long, width: Int, height: Int): IntArray
     @JvmStatic external fun coreClose(core: Long)
     @JvmStatic external fun schemaHash(): Long
@@ -57,6 +58,7 @@ internal object NativeBridge {
     @JvmStatic external fun testWireSections(): Array<ByteArray>
     @JvmStatic external fun testWireMessages(batch: ByteBuffer, length: Int): Int
     @JvmStatic external fun platformConfigure(densityDpi: Int, locale: String)
+    @JvmStatic external fun coreTestMetrics(core: Long): DoubleArray
     @JvmStatic external fun coreTestCompare(core: Long, argb: IntArray, width: Int, height: Int, dump: String?): DoubleArray
 }
 

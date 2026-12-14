@@ -112,6 +112,29 @@ class CoreTest {
     }
 
     @Test
+    fun focusLossCannotMissAQueuedPlayOrResumeOnASecondLoss() {
+        core().use { core ->
+            core.opened()
+            // The gesture is queued but not yet reflected by the published facts when the system
+            // sends both a focus-loss and a headset unplugged callback. Neither is a toggle.
+            core.testing.hold(150)
+            core.play()
+            core.pause()
+            core.pause()
+            core.setTimelineWindow(0, 1, 0, 9)
+            val after = core.testing.awaitFacts { it.timeline.frames == 9 }
+            assertFalse("a queued play must be paused by the following losses", after.playhead.playing)
+            core.play()
+            core.testing.awaitFacts { it.playhead.playing }
+            core.testing.hold(150)
+            core.pause()
+            core.pause()
+            core.setTimelineWindow(0, 1, 0, 7)
+            assertFalse("repeated loss must not resume", core.testing.awaitFacts { it.timeline.frames == 7 }.playhead.playing)
+        }
+    }
+
+    @Test
     fun aSlowCommandNeverMakesTheCallerWait() {
         core().use { core ->
             core.opened()

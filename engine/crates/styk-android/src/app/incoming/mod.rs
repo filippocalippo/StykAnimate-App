@@ -6,7 +6,7 @@ mod build;
 mod core;
 mod dialogs;
 mod documents;
-mod effects;
+pub(super) mod effects;
 mod home;
 mod jobs;
 mod lifecycle;
@@ -18,6 +18,7 @@ mod selection;
 mod recovery;
 mod settings;
 mod share;
+mod sound;
 pub mod stage;
 mod timeline;
 mod tools;
@@ -56,6 +57,7 @@ const HANDLERS: &[(&str, Handle)] = &[
     ("settings", settings::handle),
     ("tools", tools::handle),
     ("share", share::handle),
+    ("sound", sound::handle),
     ("recovery", recovery::handle),
 ];
 

@@ -15,6 +15,8 @@ object PlayheadPart {
     const val SEEK_KINDS = "f64"
     const val PLAY = 302
     const val PLAY_KINDS = ""
+    const val PAUSE_PLAYBACK = 303
+    const val PAUSE_PLAYBACK_KINDS = ""
 }
 
 /** The frame on show and playback. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -96,5 +98,11 @@ fun WireMessages.seek(tick: Double) {
 /** Plays, or pauses while playing. */
 fun WireMessages.play() {
     val start = begin(302, 0)
+    end(start)
+}
+
+/** Pauses after queued gestures. Redundant system interruptions never resume playback. */
+fun WireMessages.pausePlayback() {
+    val start = begin(303, 0)
     end(start)
 }

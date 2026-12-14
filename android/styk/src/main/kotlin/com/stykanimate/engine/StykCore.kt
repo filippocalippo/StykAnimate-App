@@ -25,6 +25,7 @@ import com.stykanimate.engine.generated.openAddress
 import com.stykanimate.engine.generated.openFile
 import com.stykanimate.engine.generated.pan
 import com.stykanimate.engine.generated.play
+import com.stykanimate.engine.generated.pausePlayback
 import com.stykanimate.engine.generated.pointer
 import com.stykanimate.engine.generated.run
 import com.stykanimate.engine.generated.seek
@@ -55,7 +56,7 @@ import java.io.File
  * into one batch; the methods below are the common ones. Messages run on the core's thread in the order sent.
  */
 class StykCore private constructor(
-    private var handle: Long,
+    @Volatile private var handle: Long,
     /** Where the core runs: on a phone, or on a computer for tests. */
     val platform: Platform,
 ) : AutoCloseable {
@@ -106,14 +107,12 @@ class StykCore private constructor(
     @Volatile
     private var playing = false
 
-    /** Each publish: the audio focus follows playback, then the app's listener hears of it. On the core's thread. */
-    internal fun published(serial: Long, listener: Listener?) {
-        focus?.let { focus ->
-            val now = runCatching { facts().playhead.playing }.getOrDefault(playing)
-            if (now != playing) {
-                playing = now
-                if (now) focus.request() else focus.abandon()
-            }
+    /** The render thread carries just the serial and one playback bit. Never decode the entire editor or
+     * make a blocking Android audio service request here; the UI's facts reader runs separately. */
+    internal fun published(serial: Long, now: Boolean, listener: Listener?) {
+        if (now != playing) {
+            playing = now
+            focus?.follow(now)
         }
         listener?.onFacts(serial)
     }
@@ -122,6 +121,13 @@ class StykCore private constructor(
     private val known = LongArray(Wire.SECTION_COUNT + 1)
     private val batch = WireMessages()
     private val samples = MotionSampleBatch(MOTION_CAPACITY)
+
+    /** Read a current selection (0), library (1) or camera monitor (2) picture off the main thread: width, height, ARGB words. */
+    fun preview(kind: Int, token: Long): IntArray? {
+        Threads.requireBackground("Reading a drawing preview")
+        if (kind !in 0..2 || token <= 0L) return null
+        return NativeBridge.corePreview(handle(), kind, token)
+    }
 
     private fun handle(): Long = handle.takeIf { it != 0L } ?: throw StykException("this core is closed")
 
@@ -164,9 +170,16 @@ class StykCore private constructor(
     /** Plays, or pauses while playing. */
     fun play() = send { this.play() }
 
-    /** Pauses if it plays. */
-    fun pause() {
-        if (runCatching { facts().playhead.playing }.getOrDefault(false)) play()
+    /** Ordered and idempotent even if the last play or pause has not yet reached published facts. */
+    fun pause() = send { this.pausePlayback() }
+
+    /** A system callback can already be in the handler when a closing core releases focus. */
+    private fun interrupted() {
+        try {
+            pause()
+        } catch (failure: StykException) {
+            if (handle != 0L) throw failure
+        }
     }
 
     /** Opens a project file by its path (the app's own storage, a test's folder). Progress shows in the `jobs` facts. */
@@ -174,7 +187,8 @@ class StykCore private constructor(
 
     /** Opens a provider's document: the `content://` address the system's picker gave, its display name and type. */
     @JvmOverloads
-    fun open(address: String, name: String, mime: String = "") = send { this.openAddress(address, name, mime) }
+    fun open(address: String, name: String, mime: String = "", readOnly: Boolean = false) =
+        send { this.openAddress(address, name, mime, readOnly) }
 
     /** Opens a new animation. */
     fun newDocument() = send { this.newDocument() }
@@ -183,10 +197,12 @@ class StykCore private constructor(
     fun activate(document: Long) = send { this.activate(document) }
 
     /** Answers a file picker of the `dialogs` facts with a file, or null when the person dismissed it. */
-    fun answerDialog(dialog: Long, file: File?) = send { this.answerDialog(dialog, file?.path ?: "", "", "") }
+    fun answerDialog(dialog: Long, file: File?) = send { this.answerDialog(dialog, file?.path ?: "", "", "", false) }
 
     /** Answers a file picker of the `dialogs` facts with a provider's document. */
-    fun answerDialog(dialog: Long, address: String, name: String) = send { this.answerDialog(dialog, "", address, name) }
+    @JvmOverloads
+    fun answerDialog(dialog: Long, address: String, name: String, readOnly: Boolean = false) =
+        send { this.answerDialog(dialog, "", address, name, readOnly) }
 
     fun dismissNotice(notice: Long) = send { this.dismissNotice(notice) }
 
@@ -319,6 +335,13 @@ class StykCore private constructor(
             return Parity.fromNative(NativeBridge.coreTestCompare(handle(), argb, width, height, dump))
         }
 
+        /**
+         * Opt-in timing snapshot, without causing a paint: submitted count, backend, device losses,
+         * window post ms, frame latency/build ms, paint ms and four painter subtimings. The last seven
+         * are -1 when unavailable (CPU or before the first sampled post). Not touch-to-photon timing.
+         */
+        fun frameTimings(): DoubleArray = NativeBridge.coreTestMetrics(handle())
+
         /** The core's thread works for [millis] milliseconds, as a slow command would. */
         fun hold(millis: Int) = send { this.hold(millis) }
 
@@ -392,15 +415,15 @@ class StykCore private constructor(
             val handle = NativeBridge.coreStart(config.dataDir.path, config.platform.code, config.backends.map { it.code }.toIntArray(), config.language, native, bridge)
             val core = StykCore(handle, config.platform)
             core.bridge = bridge
-            native.core = core
             if (context != null) {
-                // Another app taking the sound, or headphones pulled out, pauses playback (the core's play toggles it).
+                // Losing the sound or unplugging headphones pauses playback; a second loss cannot resume it.
                 core.focus = AudioFocus(context, object : AudioFocus.Listener {
-                    override fun onFocusLost(transient: Boolean) = core.pause()
+                    override fun onFocusLost(transient: Boolean) = core.interrupted()
 
-                    override fun onBecomingNoisy() = core.pause()
+                    override fun onBecomingNoisy() = core.interrupted()
                 })
             }
+            native.core = core
             return core
         }
     }

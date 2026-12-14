@@ -8,9 +8,76 @@ use styk_core::timeline::effects::{Event as Lane, Filter, Handle};
 use styk_core::vfx::model::{CatalogueId, CatalogueMode, Control, Filter as List, Scope};
 use styk_core::vfx::{Event as Panel, Payload, PopupKind};
 
-use super::{not_wired, unknown, Turn};
+use super::{unknown, Turn};
 use crate::app::facts::effects::open_fields;
 use crate::wire::Read;
+
+/// The Filter and Scope changes invalidate the VFX worker's projection. Never open a popup
+/// against the previous target (racy PREPARING notices or effects on the wrong figure).
+/// The worker wakes the host when it finishes; no timers, blocking or spinning.
+pub(crate) struct CatalogueIntent {
+    document: u64,
+    lineage: u64,
+    revision: u64,
+    tick: f64,
+    uids: Vec<u32>,
+    joint: i64,
+    picture: bool,
+    presets: bool,
+    scoped: bool,
+}
+
+impl CatalogueIntent {
+    fn new(turn: &Turn<'_>, picture: bool, presets: bool) -> Option<Self> {
+        let doc = turn.host.core.documents.active()?;
+        let view = doc.view().ok()?;
+        Some(Self {
+            document: doc.id().get(), lineage: doc.lineage(), revision: doc.revision(),
+            tick: view.tick as f64, uids: view.selection.uids.clone(), joint: view.selection.joint as i64,
+            picture, presets, scoped: false,
+        })
+    }
+
+    fn current(&self, turn: &Turn<'_>) -> bool {
+        turn.host.core.documents.active().is_some_and(|doc| {
+            doc.id().get() == self.document && doc.lineage() == self.lineage && doc.revision() == self.revision
+                && doc.view().is_ok_and(|view| {
+                    view.tick as f64 == self.tick && self.uids == view.selection.uids && view.selection.joint as i64 == self.joint
+                })
+        })
+    }
+}
+
+/// Called after the host has polled its workers and before publishing the next snapshot.
+pub(crate) fn advance(turn: &mut Turn<'_>) {
+    let Some(mut ask) = turn.state.catalogue.take() else { return };
+    if !ask.current(turn) { return; }
+    let unavailable = |t: &Turn<'_>| t.host.core.vfx().pending() || t.host.core.vfx().model().identity.is_none();
+    if unavailable(turn) {
+        turn.state.catalogue = Some(ask);
+        return;
+    }
+    every_effect(turn);
+    if unavailable(turn) {
+        turn.state.catalogue = Some(ask);
+        return;
+    }
+    if !ask.scoped {
+        turn.host.send(Command::Vfx(Panel::Scope(if ask.picture { Scope::Scene } else { Scope::Selection })));
+        ask.scoped = true;
+        if unavailable(turn) {
+            turn.state.catalogue = Some(ask);
+            return;
+        }
+    }
+    turn.host.send(Command::Vfx(Panel::CatalogueMode(if ask.presets { CatalogueMode::Presets } else { CatalogueMode::Effects })));
+    let model = turn.host.core.vfx().model();
+    let invoker = model.actions.iter().chain(&model.empty_actions).find(|action| action.command == CommandId::VfxCatalogue)
+        .map_or(styk_core::focus::FocusId(0), |action| action.focus.id);
+    turn.host.send(Command::Vfx(Panel::Open {
+        kind: PopupKind::Catalogue { combine: None }, anchor: Default::default(), invoker, keyboard: false,
+    }));
+}
 
 /// The phone has no list of the effects panel's own: its chosen row is projected whatever plays at the playhead.
 fn every_effect(turn: &mut Turn) {
@@ -68,10 +135,12 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
             let number = read.f64("number")?;
             let on = read.bool("on")?;
             let key = read.bool("key")?;
-            let Some((binding, control)) = open_fields(&*turn.host).and_then(|(_, fields)| fields.get(index).map(|field| (field.binding.clone(), field.control.clone()))) else {
+            let Some((binding, control, invoker, disabled, can_key)) = open_fields(&*turn.host)
+                .and_then(|(_, fields)| fields.get(index).map(|f| (f.binding.clone(), f.control.clone(), f.focus.id, f.disabled, f.key.is_some()))) else {
                 turn.host.notify_failure(format!("the chosen effect has no value {index}"));
                 return Ok(());
             };
+            if disabled || (key && !can_key) { return Ok(()); }
             if key {
                 turn.host.send(Command::Vfx(Panel::Action { id: CommandId::VfxToggleKey, payload: Payload::Binding(binding) }));
                 return Ok(());
@@ -91,20 +160,17 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
                     }
                 }
                 Control::Toggle(_) => turn.host.send(Command::Vfx(Panel::Toggle { binding, value: on })),
-                Control::Choice { .. } if number.is_finite() => turn.host.send(Command::Vfx(Panel::Choose { binding, value: number })),
+                Control::Choice { ref options, .. } if number.is_finite() && options.iter().any(|option| option.value == number && !option.disabled) => turn.host.send(Command::Vfx(Panel::Choose { binding, value: number })),
                 Control::Choice { .. } => {}
-                Control::Paint(_) => return not_wired(turn, "an effect's colour from the phone"),
+                Control::Paint(_) => turn.host.send(Command::Vfx(Panel::Open {
+                    kind: PopupKind::Paint(binding), anchor: Default::default(), invoker, keyboard: false,
+                })),
             }
         }
         "EffectCatalogue" => {
             let picture = read.bool("picture")?;
             let presets = read.bool("presets")?;
-            every_effect(turn);
-            turn.host.send(Command::Vfx(Panel::Scope(if picture { Scope::Scene } else { Scope::Selection })));
-            turn.host.send(Command::Vfx(Panel::CatalogueMode(if presets { CatalogueMode::Presets } else { CatalogueMode::Effects })));
-            let invoker = turn.host.core.vfx().model().actions.iter().chain(&turn.host.core.vfx().model().empty_actions)
-                .find(|action| action.command == CommandId::VfxCatalogue).map_or(styk_core::focus::FocusId(0), |action| action.focus.id);
-            turn.host.send(Command::Vfx(Panel::Open { kind: PopupKind::Catalogue { combine: None }, anchor: Default::default(), invoker, keyboard: false }));
+            turn.state.catalogue = CatalogueIntent::new(turn, picture, presets);
         }
         "EffectAdd" => {
             let id = read.str("id")?;
@@ -119,7 +185,12 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
             };
             turn.host.send(Command::Vfx(Panel::Action { id: CommandId::VfxAdd, payload: Payload::Catalogue(choice) }));
         }
-        "EffectCatalogueClose" => turn.host.send(Command::Vfx(Panel::ClosePopup)),
+        "EffectCatalogueClose" => {
+            turn.state.catalogue = None;
+            if matches!(turn.host.core.vfx().model().popup.as_ref().map(|p| &p.body), Some(styk_core::vfx::model::PopupBody::Catalogue { .. })) {
+                turn.host.send(Command::Vfx(Panel::ClosePopup));
+            }
+        }
         other => return Err(unknown("effects", other)),
     }
     Ok(())

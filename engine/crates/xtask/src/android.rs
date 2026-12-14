@@ -318,20 +318,32 @@ fn value(out: &mut String, record: &Record, root: bool) {
     let _ = writeln!(out, "    }}\n}}\n");
 }
 
+// Never shadow a user's field (e.g. TimelinePlaybackRange.start) with the offset
+// into the direct buffer. That would silently send the offset instead of the value.
+fn record_base(record: &Record) -> String {
+    let mut name = "start".to_string();
+    while record.fields.iter().any(|field| ident(field.name) == name) {
+        name.insert(0, '_');
+    }
+    name
+}
+
 fn message_writer(out: &mut String, part: &Part, record: &Record) {
     let code = part.code(record.name).expect("a message of its part");
+    let base = record_base(record);
     doc(out, "", record.doc);
     let params: Vec<String> = record.fields.iter().map(|field| format!("{}: {}", ident(field.name), kotlin_type(field.kind))).collect();
     let _ = writeln!(out, "fun WireMessages.{}({}) {{", lower_first(record.name), params.join(", "));
-    let _ = writeln!(out, "    val start = begin({code}, {})", record.size());
+    let _ = writeln!(out, "    val {base} = begin({code}, {})", record.size());
     for (index, field) in record.fields.iter().enumerate() {
-        let at = format!("start + {}", record.offset(index));
+        let at = format!("{base} + {}", record.offset(index));
         let _ = writeln!(out, "    {}", putter(field.kind, &at, &ident(field.name)));
     }
-    let _ = writeln!(out, "    end(start)\n}}\n");
+    let _ = writeln!(out, "    end({base})\n}}\n");
 }
 
 fn batch_writer(out: &mut String, record: &Record) {
+    let base = record_base(record);
     doc(out, "", &format!("{} Written into one direct buffer, sent with one call.", record.doc));
     let _ = writeln!(out, "class {}Batch(val capacity: Int = 512) {{", record.name);
     let _ = writeln!(out, "    val buffer: ByteBuffer = ByteBuffer.allocateDirect(capacity * SIZE).order(ByteOrder.LITTLE_ENDIAN)");
@@ -341,9 +353,9 @@ fn batch_writer(out: &mut String, record: &Record) {
     let _ = writeln!(out, "    /** Adds one; false when the batch is full. */");
     let _ = writeln!(out, "    fun add({}): Boolean {{", params.join(", "));
     let _ = writeln!(out, "        if (count == capacity) return false");
-    let _ = writeln!(out, "        val start = count * SIZE");
+    let _ = writeln!(out, "        val {base} = count * SIZE");
     for (index, field) in record.fields.iter().enumerate() {
-        let at = format!("start + {}", record.offset(index));
+        let at = format!("{base} + {}", record.offset(index));
         let _ = writeln!(out, "        {}", putter(field.kind, &at, &ident(field.name)));
     }
     let _ = writeln!(out, "        count++\n        return true\n    }}\n");
@@ -400,6 +412,10 @@ fn wire() -> String {
     let _ = writeln!(out, "    const val MESSAGE_HEADER = {}", schema::MESSAGE_HEADER);
     let _ = writeln!(out, "    /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */");
     let _ = writeln!(out, "    const val SECTION_COUNT = {}", schema::section_count());
+    let messages = schema::PARTS.iter().map(|part| part.messages.len()).sum::<usize>();
+    let writers: Vec<_> = schema::PARTS.iter().filter(|part| !part.messages.is_empty()).map(|part| pascal(part.name)).collect();
+    let _ = writeln!(out, "    internal const val MESSAGE_COUNT = {messages}");
+    let _ = writeln!(out, "    internal const val WRITER_PARTS = \"{}\"", writers.join(","));
     let _ = writeln!(out, "}}\n");
     out.push_str(VIEW_BASE);
     out.push_str(MESSAGE_BASE);

@@ -27,7 +27,9 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
         }
         "OpenAddress" => {
             let (address, name, mime) = (read.str("address")?, read.str("name")?, read.str("mime")?);
+            let read_only = read.bool("read_only")?;
             let target = FileTarget::content(address, name);
+            let target = if read_only { target.read_only() } else { target };
             turn.host.open(if mime.is_empty() { target } else { target.with_mime(mime) });
         }
         "NewDocument" => match Host::startup_document() {

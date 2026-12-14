@@ -12,7 +12,7 @@ object DialogsPart {
     /** Its section's index in a snapshot. */
     const val SECTION = 7
     const val ANSWER_DIALOG = 701
-    const val ANSWER_DIALOG_KINDS = "u64,str,str,str"
+    const val ANSWER_DIALOG_KINDS = "u64,str,str,str,bool"
 }
 
 /** The file pickers the core asked for, to show and answer with `AnswerDialog`. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -103,11 +103,12 @@ data class Dialog(
 }
 
 /** Answers a file picker: with a path, or a provider's address and its display name; all empty when the person dismissed it. */
-fun WireMessages.answerDialog(dialog: Long, path: String, address: String, name: String) {
-    val start = begin(701, 32)
+fun WireMessages.answerDialog(dialog: Long, path: String, address: String, name: String, readOnly: Boolean) {
+    val start = begin(701, 33)
     buffer.putLong(start + 0, dialog)
     putStr(start + 8, start, path)
     putStr(start + 16, start, address)
     putStr(start + 24, start, name)
+    buffer.put(start + 32, if (readOnly) 1 else 0)
     end(start)
 }

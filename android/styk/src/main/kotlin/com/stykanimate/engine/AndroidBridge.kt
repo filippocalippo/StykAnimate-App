@@ -32,15 +32,23 @@ internal class AndroidBridge(context: Context) {
 
     // --- Documents ---------------------------------------------------------------------------------------------------------
 
+    private fun document(address: String): Uri {
+        val uri = Uri.parse(address)
+        if (uri.scheme != "content" || uri.authority.isNullOrBlank()) {
+            throw SecurityException("A provider address is required")
+        }
+        return uri
+    }
+
     /** A descriptor of the document, the caller's to close: `"r"` to read, `"wt"` to write it anew. */
     fun openFd(address: String, mode: String): Int {
-        val descriptor = resolver.openFileDescriptor(Uri.parse(address), mode) ?: throw java.io.FileNotFoundException(address)
+        val descriptor = resolver.openFileDescriptor(document(address), mode) ?: throw java.io.FileNotFoundException(address)
         return descriptor.detachFd()
     }
 
     /** Its display name, size, last change (milliseconds) and type, or null when it is gone. */
     fun describe(address: String): Array<String>? {
-        val uri = Uri.parse(address)
+        val uri = document(address)
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
         return resolver.query(uri, columns, null, null, null)?.use { row ->
             if (!row.moveToFirst()) return null
@@ -51,11 +59,18 @@ internal class AndroidBridge(context: Context) {
 
     /** Keeps reading and writing it across restarts. */
     fun keep(address: String) {
-        resolver.takePersistableUriPermission(Uri.parse(address), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val uri = document(address)
+        try {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            // Some document providers persist only a read grant. Keep that portable source available
+            // to Home without assuming the sender granted the right to overwrite it.
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
     }
 
     fun forget(address: String) {
-        runCatching { resolver.releasePersistableUriPermission(Uri.parse(address), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        runCatching { resolver.releasePersistableUriPermission(document(address), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
     }
 
     // --- The clipboard -----------------------------------------------------------------------------------------------------

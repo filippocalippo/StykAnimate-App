@@ -60,6 +60,7 @@ class CoreCostTest {
     private class Cost(val name: String) {
         val micros = mutableListOf<Long>()
         val bytes = mutableListOf<Int>()
+        var oversizedScrub = ""
 
         fun percentile(values: List<Long>, p: Double) = values.sorted()[((values.size - 1) * p).toInt()]
 
@@ -91,6 +92,13 @@ class CoreCostTest {
                 nanos += System.nanoTime() - start
                 for (index in 0 until Wire.SECTION_COUNT) {
                     if (facts.revision(index) != shown.revision(index)) crossed += facts.buffer(index).limit()
+                }
+                // Keep one actionable trace for byte-budget regressions outside the timed span.
+                if (crossed >= 1_024 && name.endsWith("scrub") && cost.oversizedScrub.isEmpty()) {
+                    val changed = (0 until Wire.SECTION_COUNT).filter { facts.revision(it) != shown.revision(it) }
+                    val sizes = changed.joinToString { "$it:${facts.buffer(it).limit()}" }
+                    val commands = shown.registry.commands.zip(facts.registry.commands).filter { (a, b) -> a != b }.map { it.first.id }
+                    cost.oversizedScrub = "$name frame $frame sections $sizes; changes ${commands.take(12)}, pending ${shown.playhead.pending} -> ${facts.playhead.pending}"
                 }
                 shown = facts
                 if (done(facts, frame) || System.nanoTime() > deadline) break
@@ -158,7 +166,10 @@ class CoreCostTest {
         val small = scene("small")
         val large = scene("large")
         val stress = if (documents!!.resolve("workload-stress.json").isFile) scene("stress") else emptyList()
-        for (cost in small + large + stress) println("core cost: $cost")
+        for (cost in small + large + stress) {
+            println("core cost: $cost")
+            if (cost.oversizedScrub.isNotEmpty()) println(cost.oversizedScrub)
+        }
         val crossed = { costs: List<Cost> -> costs.first().bytes.sorted()[costs.first().bytes.size / 2] }
         // A scrub crosses the playhead and what the stage says of its picture: the same bytes whatever the document.
         assertTrue("a scrub of the large scene crosses ${crossed(large)} bytes a frame, the small one ${crossed(small)}", crossed(large) <= 2 * crossed(small) + 256)

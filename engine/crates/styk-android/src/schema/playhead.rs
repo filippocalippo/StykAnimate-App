@@ -27,6 +27,7 @@ pub const PART: Part = Part {
         },
         Record { name: "Seek", doc: "Moves the playhead to a frame.", fields: &[f("tick", F64, "")] },
         Record { name: "Play", doc: "Plays, or pauses while playing.", fields: &[] },
+        Record { name: "PausePlayback", doc: "Pauses after queued gestures. Redundant system interruptions never resume playback.", fields: &[] },
     ],
-    messages: &["Seek", "Play"],
+    messages: &["Seek", "Play", "PausePlayback"],
 };

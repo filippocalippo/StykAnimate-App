@@ -15,6 +15,10 @@ object SelectionPart {
     const val EDIT_PROPERTY_KINDS = "str,u32,u8,f64,str,bool"
     const val TOGGLE_SECTION = 402
     const val TOGGLE_SECTION_KINDS = "str"
+    const val PAINT_CONTROL = 403
+    const val PAINT_CONTROL_KINDS = "str,u8,str"
+    const val CAMERA_MONITOR = 404
+    const val CAMERA_MONITOR_KINDS = "u32"
 }
 
 /** What is selected and what the Properties panel shows for it. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -40,9 +44,19 @@ class SelectionView : WireView() {
         into.moveTo(buffer, first(37) + index * PropertySectionView.SIZE)
         return into
     }
+    val pickerCount: Int get() = count(45)
+    /** Moves [into] to the record at [index] of `picker` and returns it: nothing is allocated. */
+    fun picker(index: Int, into: PaintEditorView): PaintEditorView {
+        into.moveTo(buffer, first(45) + index * PaintEditorView.SIZE)
+        return into
+    }
+    /** Current small scene camera picture for corePreview(2, token). Zero until ready or after closing. */
+    val cameraPicture: Long get() = i64(53)
+    /** The visible camera monitor has asked for a newer frame. */
+    val cameraPending: Boolean get() = bool(61)
 
     companion object {
-        const val SIZE = 45
+        const val SIZE = 62
     }
 }
 
@@ -64,19 +78,26 @@ data class Selection(
     val pending: Boolean,
     /** The header's rename and scope line and the Background dialog are the `properties` part's. */
     val sections: List<PropertySection>,
+    val picker: List<PaintEditor>,
+    /** Current small scene camera picture for corePreview(2, token). Zero until ready or after closing. */
+    val cameraPicture: Long,
+    /** The visible camera monitor has asked for a newer frame. */
+    val cameraPending: Boolean,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u32,u32,i32,str,str,str,bool,list"
+        const val KINDS = "u32,u32,i32,str,str,str,bool,list,list,u64,bool"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Selection(0, 0, 0, "", "", "", false, emptyList())
+        val EMPTY = Selection(0, 0, 0, "", "", "", false, emptyList(), emptyList(), 0L, false)
 
         /** The value of the record [view] points at. */
         fun of(view: SelectionView): Selection {
             val sectionsItem = PropertySectionView()
             val sections = List(view.sectionsCount) { index -> PropertySection.of(view.sections(index, sectionsItem)) }
-            return Selection(view.figure, view.figures, view.joint, view.kind, view.kindLabel, view.name, view.pending, sections)
+            val pickerItem = PaintEditorView()
+            val picker = List(view.pickerCount) { index -> PaintEditor.of(view.picker(index, pickerItem)) }
+            return Selection(view.figure, view.figures, view.joint, view.kind, view.kindLabel, view.name, view.pending, sections, picker, view.cameraPicture, view.cameraPending)
         }
 
         /** A section's buffer as a value: [EMPTY] for an empty buffer (nothing published yet). */
@@ -349,5 +370,125 @@ fun WireMessages.editProperty(section: String, row: Int, phase: Int, number: Dou
 fun WireMessages.toggleSection(section: String) {
     val start = begin(402, 8)
     putStr(start + 0, start, section)
+    end(start)
+}
+
+/** The shared colour editor, including inspector and effect paint targets. Absent when closed. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class PaintEditorView : WireView() {
+    val id: String get() = str(0)
+    val title: String get() = str(8)
+    val hex: String get() = str(16)
+    val alpha: Double get() = f64(24)
+    val hasModes: Boolean get() = bool(32)
+    val kind: String get() = str(33)
+    val angle: Double get() = f64(41)
+    val position: Double get() = f64(49)
+    val canAdd: Boolean get() = bool(57)
+    val canRemove: Boolean get() = bool(58)
+    val stopsCount: Int get() = count(59)
+    /** Moves [into] to the record at [index] of `stops` and returns it: nothing is allocated. */
+    fun stops(index: Int, into: PickerStopView): PickerStopView {
+        into.moveTo(buffer, first(59) + index * PickerStopView.SIZE)
+        return into
+    }
+    val swatchesCount: Int get() = count(67)
+    /** Moves [into] to the record at [index] of `swatches` and returns it: nothing is allocated. */
+    fun swatches(index: Int, into: PickerStopView): PickerStopView {
+        into.moveTo(buffer, first(67) + index * PickerStopView.SIZE)
+        return into
+    }
+    val canSave: Boolean get() = bool(75)
+    val recent: Boolean get() = bool(76)
+    /** 0 unavailable, 1 ready, 2 armed, 3 sampling. */
+    val eyedropper: Int get() = u8(77)
+    val error: String get() = str(78)
+
+    companion object {
+        const val SIZE = 86
+    }
+}
+
+/** The shared colour editor, including inspector and effect paint targets. Absent when closed. */
+data class PaintEditor(
+    val id: String,
+    val title: String,
+    val hex: String,
+    val alpha: Double,
+    val hasModes: Boolean,
+    val kind: String,
+    val angle: Double,
+    val position: Double,
+    val canAdd: Boolean,
+    val canRemove: Boolean,
+    val stops: List<PickerStop>,
+    val swatches: List<PickerStop>,
+    val canSave: Boolean,
+    val recent: Boolean,
+    /** 0 unavailable, 1 ready, 2 armed, 3 sampling. */
+    val eyedropper: Int,
+    val error: String,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "str,str,str,f64,bool,str,f64,f64,bool,bool,list,list,bool,bool,u8,str"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = PaintEditor("", "", "", 0.0, false, "", 0.0, 0.0, false, false, emptyList(), emptyList(), false, false, 0, "")
+
+        /** The value of the record [view] points at. */
+        fun of(view: PaintEditorView): PaintEditor {
+            val stopsItem = PickerStopView()
+            val stops = List(view.stopsCount) { index -> PickerStop.of(view.stops(index, stopsItem)) }
+            val swatchesItem = PickerStopView()
+            val swatches = List(view.swatchesCount) { index -> PickerStop.of(view.swatches(index, swatchesItem)) }
+            return PaintEditor(view.id, view.title, view.hex, view.alpha, view.hasModes, view.kind, view.angle, view.position, view.canAdd, view.canRemove, stops, swatches, view.canSave, view.recent, view.eyedropper, view.error)
+        }
+    }
+}
+
+/** A gradient stop or a palette colour. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
+class PickerStopView : WireView() {
+    val color: Int get() = i32(0)
+    val selected: Boolean get() = bool(4)
+    val label: String get() = str(5)
+
+    companion object {
+        const val SIZE = 13
+    }
+}
+
+/** A gradient stop or a palette colour. */
+data class PickerStop(
+    val color: Int,
+    val selected: Boolean,
+    val label: String,
+) {
+    companion object {
+        /** The schema's kinds of the fields, in order (the round-trip test reads them). */
+        const val KINDS = "i32,bool,str"
+        /** What the core published before it had anything to say. */
+        @JvmField
+        val EMPTY = PickerStop(0, false, "")
+
+        /** The value of the record [view] points at. */
+        fun of(view: PickerStopView): PickerStop {
+            return PickerStop(view.color, view.selected, view.label)
+        }
+    }
+}
+
+/** 0 close, 1 hex, 2 alpha, 3 mode, 4 kind, 5 angle, 6 select stop, 7 add, 8 remove, 9 reverse, 10 position, 11 project, 12 recent, 13 save, 14 use swatch, 15 eyedropper (1 arm, 0 disarm). Id guards against stale commits. */
+fun WireMessages.paintControl(id: String, action: Int, value: String) {
+    val start = begin(403, 17)
+    putStr(start + 0, start, id)
+    buffer.put(start + 8, action.toByte())
+    putStr(start + 9, start, value)
+    end(start)
+}
+
+/** While a scene camera preview is visible, follow the playhead at the requested width in pixels (at most 512 per side). Zero closes its worker. */
+fun WireMessages.cameraMonitor(width: Int) {
+    val start = begin(404, 4)
+    buffer.putInt(start + 0, width)
     end(start)
 }

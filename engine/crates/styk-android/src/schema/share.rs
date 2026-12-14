@@ -22,7 +22,7 @@ pub const PART: Part = Part {
                 f("left", U32, "Milliseconds it should still take, from its pace so far; 0 while that cannot be told yet."),
                 f("ended", U32, "How many exports ended since the core started: when it grows, the one below just ended."),
                 f("outcome", U8, "How the last one ended: 0 done, 1 cancelled, 2 failed."),
-                f("kind", U8, "What it was: 0 a video, 1 a GIF, 2 PNG frames, 3 a Pivot file."),
+                f("kind", U8, "What it was: 0 video, 1 GIF, 2 PNG sequence, 3 Pivot, 4 PNG frame, 5 editable project, 6 native figure."),
                 f("file", Str, "The file it made, on the device's own storage (a PNG sequence's first frame); empty unless done."),
                 f("mime", Str, "Its type, for the share sheet and the gallery."),
                 f("name", Str, "Its file name, as another app shows it."),

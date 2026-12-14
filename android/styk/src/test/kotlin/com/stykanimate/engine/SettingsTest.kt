@@ -52,7 +52,10 @@ class SettingsTest {
             assertEquals(false, Preferences.HAPTICS.of(changed.settings))
             assertEquals("a hint is seen once", listOf("pose"), Preferences.HINTS_SEEN.of(changed.settings))
             // The settings the interface applies itself cross always.
-            assertEquals(listOf("theme", "uiScale", "uiScaleMode", "locale"), changed.settings.applied.map { it.key })
+            assertEquals(listOf("theme", "uiScale", "uiScaleMode", "locale", "outlineHandles"), changed.settings.applied.map { it.key })
+            assertEquals("true", changed.settings.applied.single { it.key == "outlineHandles" }.value)
+            core.send { setSetting("outlineHandles", "false") }
+            core.testing.awaitFacts { facts -> facts.settings.applied.any { it.key == "outlineHandles" && it.value == "false" } }
             core.send { setSetting("uiScale", "120") }
             core.testing.awaitFacts { facts -> facts.settings.applied.any { it.key == "uiScale" && it.value == "120" } }
 

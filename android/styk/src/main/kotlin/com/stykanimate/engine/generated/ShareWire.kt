@@ -29,7 +29,7 @@ class ShareView : WireView() {
     val ended: Int get() = i32(13)
     /** How the last one ended: 0 done, 1 cancelled, 2 failed. */
     val outcome: Int get() = u8(17)
-    /** What it was: 0 a video, 1 a GIF, 2 PNG frames, 3 a Pivot file. */
+    /** What it was: 0 video, 1 GIF, 2 PNG sequence, 3 Pivot, 4 PNG frame, 5 editable project, 6 native figure. */
     val kind: Int get() = u8(18)
     /** The file it made, on the device's own storage (a PNG sequence's first frame); empty unless done. */
     val file: String get() = str(19)
@@ -59,7 +59,7 @@ data class Share(
     val ended: Int,
     /** How the last one ended: 0 done, 1 cancelled, 2 failed. */
     val outcome: Int,
-    /** What it was: 0 a video, 1 a GIF, 2 PNG frames, 3 a Pivot file. */
+    /** What it was: 0 video, 1 GIF, 2 PNG sequence, 3 Pivot, 4 PNG frame, 5 editable project, 6 native figure. */
     val kind: Int,
     /** The file it made, on the device's own storage (a PNG sequence's first frame); empty unless done. */
     val file: String,

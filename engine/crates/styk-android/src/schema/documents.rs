@@ -30,7 +30,7 @@ pub const PART: Part = Part {
         Record {
             name: "OpenAddress",
             doc: "Opens a provider's document (a `content://` address the system's picker gave).",
-            fields: &[f("address", Str, ""), f("name", Str, "Its display name."), f("mime", Str, "Its type, or empty.")],
+            fields: &[f("address", Str, ""), f("name", Str, "Its display name."), f("mime", Str, "Its type, or empty."), f("read_only", Bool, "Shared attachment or read-only provider: Save must ask where.")],
         },
         Record { name: "NewDocument", doc: "Opens a new animation from the startup document.", fields: &[] },
         Record { name: "Activate", doc: "Brings an open project to the front.", fields: &[f("document", U64, "")] },

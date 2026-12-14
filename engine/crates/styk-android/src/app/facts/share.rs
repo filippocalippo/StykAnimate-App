@@ -14,6 +14,9 @@ pub fn kind_code(kind: Kind) -> u8 {
         Kind::Gif => 1,
         Kind::PngSequence => 2,
         Kind::Pivot => 3,
+        Kind::PngFrame => 4,
+        Kind::Project => 5,
+        Kind::Figure => 6,
     }
 }
 
@@ -22,8 +25,8 @@ fn mime(kind: Kind) -> &'static str {
     match kind {
         Kind::Video => "video/mp4",
         Kind::Gif => "image/gif",
-        Kind::PngSequence => "image/png",
-        Kind::Pivot => "application/octet-stream",
+        Kind::PngSequence | Kind::PngFrame => "image/png",
+        Kind::Pivot | Kind::Project | Kind::Figure => "application/octet-stream",
     }
 }
 

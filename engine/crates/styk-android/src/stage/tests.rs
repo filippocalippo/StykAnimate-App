@@ -343,6 +343,80 @@ fn a_detached_stage_keeps_its_device_until_trimmed() {
     assert_eq!(live(), Live::default(), "a closed stage holds nothing");
 }
 
+/// The painter's colours are already encoded. An sRGB target would encode them again, and Android's wgpu backends
+/// cannot request a linear view of an sRGB surface. Refuse it instead of showing the wrong colours.
+#[test]
+fn the_surface_preserves_already_encoded_frame_bytes() {
+    use wgpu::TextureFormat::*;
+    assert_eq!(choose_format(&[Bgra8UnormSrgb, Bgra8Unorm, Rgba8Unorm]), Some(Rgba8Unorm));
+    assert_eq!(choose_format(&[Rgba8UnormSrgb, Bgra8Unorm]), Some(Bgra8Unorm));
+    assert_eq!(choose_format(&[Bgra8UnormSrgb, Rgba8UnormSrgb]), None);
+    assert_eq!(choose_format(&[Rgba16Float]), None);
+    assert_eq!(choose_format(&[]), None);
+}
+
+/// A native renderer has no browser refinement loop. The very first frame after a cold start, a trim, a reset or a
+/// backend change must have *all* the effect passes. A replacement backend gets its own loss budget.
+#[test]
+fn a_filtered_frame_survives_memory_pressure_and_backend_failover() {
+    let _serial = serial();
+    let backends: Vec<_> = Backend::AUTO.into_iter().filter(|b| *b == Backend::Cpu || adapter_for(*b).is_ok()).collect();
+    if backends[0] == Backend::Cpu {
+        gpu::missing("a filtered frame after device loss");
+        return;
+    }
+    let before = live();
+    let (stage, shown) = stage(&backends);
+    let document = fixture("engine/crates/styk-eval/tests/fixtures/vfx/pose-native.json", "json");
+    stage.update(move |painter| painter.show(document, 6)).unwrap();
+    let size = [320, 192];
+    let (window, posted) = memory_window();
+    stage.attach(window, size).unwrap();
+    let mut status = presented_after(&stage, 0);
+    assert_eq!(status.backend, Some(backends[0]), "{status:?}");
+    check_picture(&posted, &shown);
+
+    // Pressure while drawing does not discard an active device. Detached, it must drop all GPU resources.
+    stage.trim().unwrap();
+    assert!(stage.detach(WAIT));
+    assert_eq!(live().devices, before.devices + 1);
+    stage.trim().unwrap();
+    let trimmed = stage.wait(WAIT, |s| s.backend.is_none());
+    assert_eq!((trimmed.backend, trimmed.device_losses, live()), (None, 0, before));
+    let (window, posted) = memory_window();
+    stage.attach(window, size).unwrap();
+    status = presented_after(&stage, status.presented);
+    assert_eq!(status.backend, Some(backends[0]), "{status:?}");
+    check_picture(&posted, &shown);
+
+    // When both GPU backends are available, the first loses a device and then refuses to reopen. Its loss must not
+    // disqualify the next GPU after only two losses of its own. Only after three losses on that GPU should the CPU draw.
+    let last_gpu = backends[backends.len() - 2];
+    let mut lose = |expected| {
+        let losses = status.device_losses + 1;
+        stage.lose_device().unwrap();
+        status = presented_after(&stage, status.presented);
+        assert_eq!((status.device_losses, status.backend), (losses, Some(expected)), "{status:?}");
+        assert!(status.failure.is_none() && status.error.is_none(), "{status:?}");
+        assert_eq!(live().devices, before.devices + usize::from(expected != Backend::Cpu));
+        let difference = check_picture(&posted, &shown);
+        eprintln!("{expected:?} after loss {losses}, first filtered frame: {difference:?}");
+        if expected == Backend::Cpu {
+            assert_eq!(difference.max, 0);
+        }
+    };
+    if backends[0] != last_gpu {
+        stage.refuse_for_test(backends[0]).unwrap();
+        lose(last_gpu);
+    }
+    for _ in 1..LOSSES {
+        lose(last_gpu);
+    }
+    lose(Backend::Cpu);
+    assert!(stage.close(WAIT));
+    assert_eq!(live(), before);
+}
+
 /// Found on a phone (13 November): a document shown at the tick the stage last showed another one at kept the other's frame
 /// and drew it with the new document's pictures. After `drawing-cel.json` at tick 0, `project-images.styk` at tick 0 showed
 /// the drawing's white canvas without its strokes, and on the GPU a strip of the new background picture where the old frame's
@@ -388,4 +462,47 @@ fn a_document_shown_at_the_tick_of_the_one_before_draws_its_own_frame() {
     if !gpu {
         gpu::missing("the GPU's frame of a document shown after another");
     }
+}
+
+#[test]
+fn the_virtual_queue_exception_does_not_skip_other_backends_or_devices() {
+    let driver = "Mesa 24.2 (git-(git-l33t9)";
+    for name in ["Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0))", "Goldfish GFXStream (NVIDIA GeForce RTX 4070 SUPER)"] {
+        assert!(super::broken_virtual_queue(Backend::Vulkan, name, driver));
+        assert!(super::broken_virtual_queue(Backend::Vulkan, name, ""));
+        assert!(!super::broken_virtual_queue(Backend::Vulkan, name, "Mesa 25.0"));
+        assert!(!super::broken_virtual_queue(Backend::Gles, name, driver));
+    }
+    assert!(!super::broken_virtual_queue(Backend::Vulkan, "Mali", driver));
+    assert!(!super::broken_virtual_queue(Backend::Vulkan, "NVIDIA GeForce RTX 4070 SUPER", ""));
+}
+
+/// The framework reports a failed surface setup through the device's error scope, not the return value.
+/// Reproduce that contract offscreen: an invalid texture request synchronously triggers the same error sink.
+#[test]
+fn surface_configuration_errors_stop_acquisition_before_wgpu_can_panic() {
+    let _serial = serial();
+    let Some(backend) = [Backend::Vulkan, Backend::Gles].into_iter().find(|backend| adapter_for(*backend).is_ok()) else {
+        gpu::missing("surface configuration validation");
+        return;
+    };
+    let (window, _) = memory_window();
+    let gpu = GpuState::open(backend, window.as_ref(), [64, 64]).unwrap();
+    let resize = configure_window(&gpu.device, &gpu.lost, || {
+        let _ = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("invalid size reproducing a refused configuration"),
+            size: wgpu::Extent3d { width: 0, height: 64, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: gpu.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+    });
+    let reason = resize.expect_err("an unconfigured target must never be treated as ready for acquisition");
+    assert_eq!(gpu.lost().as_deref(), Some(reason.as_str()), "the existing failover policy owns recovery");
+    assert!(gpu.take_errors().is_empty(), "the setup refusal was captured, not left to the ambient logger");
+    let retry = configure_window(&gpu.device, &gpu.lost, || panic!("a lost device must not be used by a second queued resize"));
+    assert_eq!(retry, Err(reason));
 }

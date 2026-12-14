@@ -30,7 +30,7 @@ class WireTest {
         }
 
         private const val DEPTH = 2
-        private val PARTS = listOf("Core", "Registry", "Documents", "Playhead", "Selection", "Timeline", "Notices", "Dialogs", "Jobs", "Stage", "Lifecycle")
+        private val PARTS = Wire.WRITER_PARTS.split(',')
     }
 
     private fun expected(kind: String, field: Int, item: Int, record: String): Any {
@@ -102,6 +102,7 @@ class WireTest {
     fun everyMessageTheGeneratedWritersMakeReadsBackInRust() {
         val messages = WireMessages(64)
         val writers = writers()
+        assertEquals("every current message has a writer", Wire.MESSAGE_COUNT, writers.size)
         for ((method, kinds) in writers) {
             val record = method.name.replaceFirstChar { it.uppercase() }
             val arguments = kinds.split(',').filter { it.isNotEmpty() }.mapIndexed { index, kind -> expected(kind, index, 0, record) }

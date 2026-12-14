@@ -14,7 +14,7 @@ object DocumentsPart {
     const val OPEN_FILE = 201
     const val OPEN_FILE_KINDS = "str"
     const val OPEN_ADDRESS = 202
-    const val OPEN_ADDRESS_KINDS = "str,str,str"
+    const val OPEN_ADDRESS_KINDS = "str,str,str,bool"
     const val NEW_DOCUMENT = 203
     const val NEW_DOCUMENT_KINDS = ""
     const val ACTIVATE = 204
@@ -130,11 +130,12 @@ fun WireMessages.openFile(path: String) {
 }
 
 /** Opens a provider's document (a `content://` address the system's picker gave). */
-fun WireMessages.openAddress(address: String, name: String, mime: String) {
-    val start = begin(202, 24)
+fun WireMessages.openAddress(address: String, name: String, mime: String, readOnly: Boolean) {
+    val start = begin(202, 25)
     putStr(start + 0, start, address)
     putStr(start + 8, start, name)
     putStr(start + 16, start, mime)
+    buffer.put(start + 24, if (readOnly) 1 else 0)
     end(start)
 }
 

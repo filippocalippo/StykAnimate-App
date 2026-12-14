@@ -15,19 +15,7 @@ use crate::schema;
 use crate::wire::Read;
 
 /// The dock's buttons in the schema's order (`Modifier.modifier`).
-const MODIFIERS: [Modifier; 11] = [
-    Modifier::Bend,
-    Modifier::Stretch,
-    Modifier::Add,
-    Modifier::Transform,
-    Modifier::Handles,
-    Modifier::Depth,
-    Modifier::Line,
-    Modifier::Pick,
-    Modifier::Size,
-    Modifier::Subtract,
-    Modifier::Snap,
-];
+pub(crate) const MODIFIERS: [Modifier; 11] = Modifier::ALL;
 
 pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), String> {
     let event = match message {
@@ -56,6 +44,11 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
         }
         "Zoom" => Event::Zoom { factor: f64::from(read.f32("factor")?), at: [f64::from(read.f32("x")?), f64::from(read.f32("y")?)] },
         "Pan" => Event::Pan([f64::from(read.f32("dx")?), f64::from(read.f32("dy")?)]),
+        "StagePasteboard" => {
+            let [_, r, g, b] = read.i32("rgb")?.to_be_bytes();
+            turn.state.pasteboard = [r, g, b];
+            return Ok(());
+        }
         "StageDensity" => {
             turn.state.dpr = f64::from(read.f32("dpr")?).clamp(0.25, 8.0);
             return Ok(());

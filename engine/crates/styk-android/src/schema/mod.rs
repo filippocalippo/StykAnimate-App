@@ -33,6 +33,7 @@
 //! | 12    | `build`      | `build`    | Build: Structure, tools, aids, the overlay, the rig, the menu, Test rig |
 //! | 15    | `home`       | `home`     | Home's project list: scopes, search, cards; arranging it     |
 //! | 16    | `settings`   | `settings` | the front-end preferences; setting any setting               |
+//! | 18    | `sound`      | `sound`    | Audio mixer: track/clip edits and paged waveform peaks       |
 //! | 19    | `effects`    | `effects`  | effect lanes on the timeline, the Effects tab, an effect's values, adding one |
 //! | 20    | `editor`     | `editor`   | the editor's chrome: Undo and Redo, the gesture label, the frame box |
 //! | 21    | `strip`      | `strip`    | the frames strip's cards in the timeline window's frames     |
@@ -63,6 +64,7 @@ pub mod selection;
 pub mod recovery;
 pub mod settings;
 pub mod share;
+pub mod sound;
 pub mod stage;
 pub mod strip;
 pub mod timeline;
@@ -84,6 +86,7 @@ pub const PARTS: &[&Part] = &[
     &build::PART,
     &home::PART,
     &settings::PART,
+    &sound::PART,
     &effects::PART,
     &editor::PART,
     &strip::PART,

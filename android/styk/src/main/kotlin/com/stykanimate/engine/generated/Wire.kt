@@ -8,10 +8,12 @@ import java.nio.ByteOrder
 /** The schema this folder was generated from. */
 object Wire {
     /** The schema's hash: the library refuses to load with a Kotlin side generated from another schema. */
-    const val SCHEMA_HASH: Long = 7049672216217132149L
+    const val SCHEMA_HASH: Long = -4691805088412523357L
     const val MESSAGE_HEADER = 8
     /** Sections in a snapshot (one per block up to the highest with one; blocks without a section stay empty). */
     const val SECTION_COUNT = 42
+    internal const val MESSAGE_COUNT = 116
+    internal const val WRITER_PARTS = "Core,Registry,Documents,Playhead,Selection,Timeline,Notices,Dialogs,Jobs,Stage,Lifecycle,Build,Home,Settings,Sound,Effects,Properties,Tools,Share,Recovery"
 }
 
 /** A record read in place: the buffer it is in and where it starts. Moved, never copied: reading a record allocates nothing. */
@@ -143,6 +145,8 @@ class Facts internal constructor(
     val home: Home,
     /** Settings: the page (its sections and a section's rows, or a search's), the front-end preferences an interface keeps through the core (the hand, the bar, quick tools, gestures, haptics, hints), and setting any setting. */
     val settings: Settings,
+    /** Sound: track mixer, editable clips and compact peak envelopes. */
+    val sound: Sound,
     /** Effects: their lanes on the timeline, the Effects tab, the chosen effect's values, adding one. */
     val effects: Effects,
     /** What the editor shows around the stage: whether Undo and Redo have something to do, the label beside the fingers while a drag acts, and the Simple timeline's frame on show. */
@@ -167,7 +171,7 @@ class Facts internal constructor(
     companion object {
         /** Before the core published anything. */
         @JvmField
-        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Build.EMPTY, Home.EMPTY, Settings.EMPTY, Effects.EMPTY, Editor.EMPTY, Strip.EMPTY, Properties.EMPTY, Tools.EMPTY, Share.EMPTY, Recovery.EMPTY)
+        val EMPTY = Facts(0, LongArray(Wire.SECTION_COUNT), Array(Wire.SECTION_COUNT) { WireView.EMPTY }, Registry.EMPTY, Documents.EMPTY, Playhead.EMPTY, Selection.EMPTY, Timeline.EMPTY, Notices.EMPTY, Dialogs.EMPTY, Jobs.EMPTY, Stage.EMPTY, Build.EMPTY, Home.EMPTY, Settings.EMPTY, Sound.EMPTY, Effects.EMPTY, Editor.EMPTY, Strip.EMPTY, Properties.EMPTY, Tools.EMPTY, Share.EMPTY, Recovery.EMPTY)
     }
 }
 
@@ -199,6 +203,7 @@ class FactsDecoder {
             if (changed.getOrNull(12) != null) Build.decode(buffers[12]) else old.build,
             if (changed.getOrNull(15) != null) Home.decode(buffers[15]) else old.home,
             if (changed.getOrNull(16) != null) Settings.decode(buffers[16]) else old.settings,
+            if (changed.getOrNull(18) != null) Sound.decode(buffers[18]) else old.sound,
             if (changed.getOrNull(19) != null) Effects.decode(buffers[19]) else old.effects,
             if (changed.getOrNull(20) != null) Editor.decode(buffers[20]) else old.editor,
             if (changed.getOrNull(21) != null) Strip.decode(buffers[21]) else old.strip,

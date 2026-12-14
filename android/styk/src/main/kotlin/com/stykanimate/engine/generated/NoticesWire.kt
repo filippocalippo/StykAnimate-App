@@ -13,6 +13,8 @@ object NoticesPart {
     const val SECTION = 6
     const val DISMISS_NOTICE = 601
     const val DISMISS_NOTICE_KINDS = "u64"
+    const val SAVE_COPY_AFTER_FAILURE = 602
+    const val SAVE_COPY_AFTER_FAILURE_KINDS = "u64"
 }
 
 /** The notices a person is shown now, the one on show first. Read in place: [moveTo] points it at a record, nothing is allocated but the strings read. */
@@ -68,9 +70,11 @@ class NoticeView : WireView() {
     val dismissible: Boolean get() = bool(25)
     /** Work in progress (a save, an export). */
     val task: Boolean get() = bool(26)
+    /** Offer Save As for the failed write on this project. */
+    val saveCopy: Boolean get() = bool(27)
 
     companion object {
-        const val SIZE = 27
+        const val SIZE = 28
     }
 }
 
@@ -85,19 +89,28 @@ data class Notice(
     val dismissible: Boolean,
     /** Work in progress (a save, an export). */
     val task: Boolean,
+    /** Offer Save As for the failed write on this project. */
+    val saveCopy: Boolean,
 ) {
     companion object {
         /** The schema's kinds of the fields, in order (the round-trip test reads them). */
-        const val KINDS = "u64,str,str,u8,bool,bool"
+        const val KINDS = "u64,str,str,u8,bool,bool,bool"
         /** What the core published before it had anything to say. */
         @JvmField
-        val EMPTY = Notice(0L, "", "", 0, false, false)
+        val EMPTY = Notice(0L, "", "", 0, false, false, false)
 
         /** The value of the record [view] points at. */
         fun of(view: NoticeView): Notice {
-            return Notice(view.id, view.title, view.text, view.tone, view.dismissible, view.task)
+            return Notice(view.id, view.title, view.text, view.tone, view.dismissible, view.task, view.saveCopy)
         }
     }
+}
+
+/** Use Save As only for this still-current failure and project. */
+fun WireMessages.saveCopyAfterFailure(notice: Long) {
+    val start = begin(602, 8)
+    buffer.putLong(start + 0, notice)
+    end(start)
 }
 
 /** Dismisses a notice. */

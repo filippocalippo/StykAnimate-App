@@ -16,6 +16,7 @@ use crate::wire::Writer;
 #[allow(dead_code)]
 #[path = "../../../styk-render/tests/support/gpu.rs"]
 mod gpu;
+mod pixel_selection;
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -68,6 +69,49 @@ fn message(name: &str, fill: impl FnOnce(&mut crate::wire::Rec<'_>)) -> Vec<u8> 
     out
 }
 
+#[test]
+fn only_complete_single_finite_seek_messages_can_be_folded() {
+    let seek = |tick| message("Seek", |rec| { rec.f64("tick", tick); });
+    let frame = seek(0.5);
+    assert!(super::isolated_seek(&frame));
+    assert!(!super::isolated_seek(&[frame.clone(), frame.clone()].concat()));
+    assert!(!super::isolated_seek(&[frame.clone(), message("Play", |_| {})].concat()));
+    assert!(!super::isolated_seek(&message("Play", |_| {})));
+    assert!(!super::isolated_seek(&frame[..frame.len() - 1]));
+    assert!(!super::isolated_seek(&seek(f64::NAN)));
+    assert!(!super::isolated_seek(&seek(f64::INFINITY)));
+}
+
+/// Unpresentable intermediate targets may be dropped, never the final target
+/// before an edit, pointer event, resize, or the end of the input burst.
+#[test]
+fn a_scrub_queue_preserves_every_intervening_command_and_its_position() {
+    let _serial = crate::stage::test_serial();
+    let core = start(&[Backend::Cpu]);
+    let (arrived, hold) = mpsc::sync_channel(0);
+    let (resume, next) = mpsc::sync_channel(0);
+    core.stage.update(move |_| {
+        arrived.send(()).unwrap();
+        next.recv_timeout(WAIT).unwrap();
+    }).unwrap();
+    hold.recv_timeout(WAIT).unwrap();
+    let (log, seen) = mpsc::channel();
+    for at in 0..2000 {
+        if at == 500 || at == 1500 {
+            let event = log.clone();
+            core.stage.update(move |_| event.send(-at).unwrap()).unwrap();
+        } else if at == 1000 {
+            core.stage.resize([320, 300]).unwrap();
+        }
+        let event = log.clone();
+        core.stage.scrub(move |_| event.send(at).unwrap()).unwrap();
+    }
+    core.stage.update(move |_| log.send(-2000).unwrap()).unwrap();
+    resume.send(()).unwrap();
+    assert_eq!(seen.iter().collect::<Vec<_>>(), vec![499, -500, 999, 1499, -1500, 1999, -2000]);
+    assert!(core.close(WAIT));
+}
+
 /// A pen's stroke as one `MotionEvent`'s samples: down, `moves` moves with pressure, then `last` (3 up, 4 a cancelled palm).
 fn stroke(from: [f32; 2], to: [f32; 2], moves: u32, last: u8, tool: u8) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
@@ -112,7 +156,11 @@ fn drawing(core: &Core) -> Posted {
         rec.u8("workspace", 1);
     }))
     .unwrap();
-    until(core, "the Draw workspace", |host| host.core.painting());
+    // Workspace intent alone precedes the asynchronous canvas and pen target.
+    // Send synthetic ink only once the visible document is the one under the pen.
+    until(core, "the Draw workspace and current canvas", |host| {
+        host.core.painting() && host.stage().is_some_and(|s| s.ready() && s.shown_revision() == Some(revision(host)))
+    });
     posted
 }
 
@@ -159,23 +207,25 @@ fn a_palm_the_system_cancelled_leaves_nothing() {
     assert!(core.close(WAIT));
 }
 
-/// Found here (14 November): on a document with no drawing layer, Draw makes the layer at the press (DR-008), as a
-/// recorded edit, before it knows the contact will draw; a palm the system then cancels leaves that empty layer and an
-/// unsaved project behind. Reported to Draw's owner; run it with `--ignored` to see it.
+/// A system-cancelled first contact must not create even an empty layer, an undo entry, or unsaved work.
 #[test]
-#[ignore = "Draw makes its layer at the press, before a cancel can take it back: reported (docs/ANDROID.md, \"What is left\")"]
 fn a_palm_cancelled_on_a_document_without_a_drawing_layer_leaves_no_layer() {
     let _serial = crate::stage::test_serial();
     let core = start(&[Backend::Cpu]);
     drawing(&core);
+    let before = ask(&core, |painter| {
+        let host = painter.host().unwrap();
+        (drawing_layers(host), dirty(host), revision(host))
+    });
+    assert_eq!((before.0, before.1), (0, false));
     let (bytes, count) = stroke([380.0, 220.0], [600.0, 330.0], 24, 4, 0);
     core.motion(bytes, count).unwrap();
     std::thread::sleep(Duration::from_millis(800));
-    let (layers, unsaved) = ask(&core, |painter| {
+    let state = ask(&core, |painter| {
         let host = painter.host().unwrap();
-        (drawing_layers(host), dirty(host))
+        (drawing_layers(host), dirty(host), revision(host))
     });
-    assert_eq!((layers, unsaved), (0, false), "the cancelled contact left a layer");
+    assert_eq!(state, before, "the cancelled contact left a layer or changed history");
     assert!(core.close(WAIT));
 }
 
@@ -248,6 +298,96 @@ fn cpu_frame(core: &Core, size: [u32; 2]) -> Vec<u8> {
         assert!(started.elapsed() < WAIT, "no CPU picture within a minute");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// No Kotlin polling, user input, worker peeking or GPU health checks should
+/// be needed to keep playing after the first frame. The stores are in memory
+/// like the other tests; only the transport's clock advances on its own.
+#[test]
+fn the_cpu_stage_plays_without_an_external_tick_or_another_input() {
+    use std::sync::Arc;
+    use styk_services::files::FileTarget;
+
+    let _serial = crate::stage::test_serial();
+    let folder = std::env::temp_dir().join("styk-android-memory-clock");
+    let (mut options, fakes) = super::options(Platform::Test, &folder, None).unwrap();
+    options.services.clock = Arc::new(styk_services::clock::SystemClock::new());
+    let sample = "engine/tests/edit/motion-path.document.json";
+    let path = fixture_path(sample);
+    fakes.unwrap().files.put(FileTarget::new(&path), Arc::from(std::fs::read(&path).unwrap()));
+    let published = super::Published::new();
+    let slot = published.clone();
+    let stage = super::Stage::start_with(move || CorePainter::new(slot, None, None), &[Backend::Cpu]).unwrap();
+    let core = Core { stage, published };
+    ask(&core, |painter| painter.start(options)).unwrap();
+    core.stage.attach(Box::new(MemoryWindow { posted: Default::default() }), [320, 180]).unwrap();
+    open(&core, sample, 1);
+    until(&core, "first presentation", |host| host.stage().is_some_and(|s| s.shown_tick().is_some()));
+    let initial = core.stage.status().presented;
+    core.send(message("Play", |_| {})).unwrap();
+    // Stage::wait only observes the condition variable. Querying the host in
+    // this interval would itself post a command and hide a stalled clock.
+    let now = core.stage.wait(Duration::from_secs(3), |s| s.presented >= initial + 5);
+    assert!(now.presented >= initial + 5, "playback stalled after post {initial}: {now:?}");
+    core.send(message("PausePlayback", |_| {})).unwrap();
+    until(&core, "pause", |host| !host.core.timeline().playing());
+    assert!(core.close(WAIT));
+}
+
+/// Resizing for an inspector and immediately dismissing it can return to
+/// exactly the same geometry before the render loop reaches its next paint.
+/// The replacement buffers have no copy of the old frame.
+#[test]
+fn a_coalesced_resize_back_to_the_same_extent_requires_a_real_post() {
+    let _serial = crate::stage::test_serial();
+    let size = [320, 180];
+    let core = start(&[Backend::Cpu]);
+    let posted = Posted::default();
+    core.stage.attach(Box::new(MemoryWindow { posted: posted.clone() }), size).unwrap();
+    open(&core, "engine/tests/containers/project-images.styk", 1);
+    until(&core, "first presentation", |host| host.stage().is_some_and(|s| s.shown_tick().is_some()));
+    let (arrived, hold) = mpsc::sync_channel(0);
+    let (resume, next) = mpsc::sync_channel(0);
+    core.stage.update(move |_| {
+        arrived.send(()).unwrap();
+        next.recv_timeout(WAIT).unwrap();
+    }).unwrap();
+    hold.recv_timeout(WAIT).unwrap();
+    let posts = core.stage.status().presented;
+    let previous = posted.lock().unwrap().take().expect("previous buffer");
+    core.stage.resize([320, 260]).unwrap();
+    core.stage.resize(size).unwrap();
+    resume.send(()).unwrap();
+    let status = core.stage.wait(Duration::from_secs(5), |s| s.presented > posts);
+    assert!(status.presented > posts, "the resized buffer was never presented: {status:?}");
+    let latest = posted.lock().unwrap().take().expect("new buffer");
+    assert_eq!(previous, latest);
+    assert!(core.close(WAIT));
+}
+
+/// Reading or updating controls must not rasterize and submit a second full CPU frame.
+/// An equally sized replacement window, however, has no copy of that old frame.
+#[test]
+fn software_present_retains_only_the_current_window() {
+    let _serial = crate::stage::test_serial();
+    let size = [320, 180];
+    let core = start(&[Backend::Cpu]);
+    core.stage.attach(Box::new(MemoryWindow { posted: Default::default() }), size).unwrap();
+    open(&core, "engine/tests/containers/project-images.styk", 1);
+    until(&core, "the current picture is on screen", |host| host.stage().is_some_and(|s| s.shown_tick().is_some()));
+    let posts = core.stage.status().presented;
+    for _ in 0..8 {
+        ask(&core, |_| ());
+        std::thread::sleep(Duration::from_millis(6));
+    }
+    assert_eq!(core.stage.status().presented, posts, "idle control updates repeated a CPU post");
+    assert!(core.stage.detach(WAIT));
+    let posted = Posted::default();
+    core.stage.attach(Box::new(MemoryWindow { posted: posted.clone() }), size).unwrap();
+    let status = core.stage.wait(WAIT, |s| s.presented > posts);
+    assert!(status.presented > posts, "a new window needs a real post: {status:?}");
+    assert!(posted.lock().unwrap().is_some());
+    assert!(core.close(WAIT));
 }
 
 /// A project opened while another is shown at the same tick draws with its own pictures: the core's CPU picture of it is

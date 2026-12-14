@@ -79,7 +79,11 @@ pub fn encode(writer: &mut Writer, sources: &Sources) {
     let model = builder.model();
     let window = sources.state.structure;
     let overlay = core.build_overlay();
-    let rows: Vec<_> = model.tree.rows.iter().skip(window.first_row as usize).take(window.rows as usize).collect();
+    // Folding a parent can remove the entire final page. Never strand Structure beyond its last row.
+    let count = (window.rows as usize).max(1);
+    let last = model.tree.rows.len().saturating_sub(1) / count * count;
+    let first = if window.first_row as usize >= model.tree.rows.len() { last } else { window.first_row as usize };
+    let rows: Vec<_> = model.tree.rows.iter().skip(first).take(count).collect();
     let hint = model.hint.as_ref();
     let draft = model.draft.as_ref();
     let rig_sections: Vec<(&rig::Section, Vec<RigLine>)> = model.rig.as_ref().map(|panel| panel.sections.iter().map(|section| {
@@ -104,12 +108,12 @@ pub fn encode(writer: &mut Writer, sources: &Sources) {
         .str("name", &model.name)
         .u32("parts", model.tree.parts as u32)
         .u32("rows", model.tree.rows.len() as u32)
-        .u32("first_row", window.first_row)
+        .u32("first_row", first as u32)
         .list("structure", rows.len(), |i, rec| {
             let row = rows[i];
             let badges: String = row.badges.iter().map(|badge| badge.text()).collect();
             rec.u32("index", row.index as u32).f64("id", row.id).u16("depth", row.depth).u8("kind", row.kind as u8).str("icon", row.kind.icon()).str("label", &p.label(&row.label))
-                .bool("children", row.children).bool("folded", row.folded).bool("selected", row.selected).str("badges", &badges);
+                .bool("children", row.children).bool("folded", row.folded).bool("selected", row.selected || model.selected_branch_rows.contains(&(first + i))).str("badges", &badges);
         })
         .list("fills", model.tree.fills.len(), |i, rec| {
             let fill = &model.tree.fills[i];

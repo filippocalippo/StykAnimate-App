@@ -6,7 +6,7 @@ use super::Sources;
 use crate::wire::Writer;
 
 /// The settings an interface applies itself (the core has no picture of them): the theme, the interface scale, the language.
-const APPLIED: [SettingId; 4] = [SettingId::Theme, SettingId::UiScale, SettingId::UiScaleMode, SettingId::Locale];
+const APPLIED: [SettingId; 5] = [SettingId::Theme, SettingId::UiScale, SettingId::UiScaleMode, SettingId::Locale, SettingId::OutlineHandles];
 
 pub fn encode(writer: &mut Writer, sources: &Sources) {
     let core = &sources.host.core;

@@ -364,6 +364,14 @@ A press takes the nearest joint within its reach (`PointerKind::reach`): 8 point
 and between two close joints the nearer one wins; a segment's body within 8 points (20 for a finger) of its line. Build's
 presses and the effect handles use the same reach. The drawn handles keep the Handle radius setting.
 
+**Tap again for the joint underneath.** In the touch interface, Settings > Gestures > `gestureTapCycle` lets a
+short, stationary tap select another handle in the same cluster. The next press must start within 900 ms and
+10 logical pixels of the last tap, in the same document, revision, layer focus, frame and viewport. The worker
+walks the original visible, unlocked handle order in reverse, wrapping once. It checks projected overlap, not
+just the much wider fingertip reach. Selection changes on release, never adding history; a drag stays on the
+active joint. A pen, modifier, held tap, second finger or interrupted gesture does not cycle. The stage-drag
+tests cover both orderings of the worker reply and release.
+
 **A second finger** ends what the first began, unless the pair is a gesture of its own. Fingers that land and lift
 within 360 ms without wandering 15 points are a two-finger tap (Undo) or a three-finger tap (Redo), not while playing
 and not while a stroke is down. Otherwise the first finger's press decides:

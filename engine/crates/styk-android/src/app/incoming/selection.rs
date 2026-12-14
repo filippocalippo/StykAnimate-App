@@ -23,6 +23,7 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
     let model = turn.host.core.inspector().model().cloned();
     let section_rows = |id: &str| model.as_ref().and_then(|model| model.sections.iter().find(|section| section.id == id).cloned());
     match message {
+        "CameraMonitor" => turn.state.camera.set_width(read.u32("width")?),
         "EditProperty" => {
             let id = read.str("section")?;
             let index = read.u32("row")? as usize;
@@ -82,6 +83,56 @@ pub fn handle(turn: &mut Turn, message: &str, read: &mut Read) -> Result<(), Str
                 Some(section) => turn.host.send(Command::Inspector(Event::Section { id: section.id, open: !section.open })),
                 None => turn.host.notify_failure(format!("the Properties panel has no section {id}")),
             }
+        }
+        "PaintControl" => {
+            use styk_core::color_picker::{model::Body, palette::View, Event as Paint, PaletteEvent};
+            use styk_core::inspector::paint::PaintType;
+            let id = read.str("id")?.parse::<u64>().ok();
+            let action = read.u8("action")?;
+            let value = read.str("value")?;
+            let Some(picker) = turn.host.core.color_picker().filter(|picker| Some(picker.overlay) == id) else { return Ok(()) };
+            let gradient = picker.gradient.as_ref();
+            let event = match action {
+                0 => Paint::Close,
+                1 if value.len() <= 9 => Paint::Hex(value.to_owned()),
+                2 if picker.alpha.is_some() => {
+                    let Ok(alpha) = value.parse::<f64>() else { return Ok(()) };
+                    if !alpha.is_finite() { return Ok(()); }
+                    turn.host.send(Command::ColorPicker(Paint::Alpha(alpha.clamp(0., 100.))));
+                    Paint::AlphaCommit
+                }
+                3 if picker.tabs.is_some() => Paint::Mode { gradient: value == "gradient" },
+                4 if gradient.is_some() => {
+                    let Some(kind) = PaintType::from_id(value).filter(|kind| *kind != PaintType::Solid) else { return Ok(()) };
+                    Paint::Kind(kind)
+                }
+                5 if gradient.is_some() => Paint::Angle(value.to_owned()),
+                6 if gradient.is_some() => {
+                    let Ok(index) = value.parse::<usize>() else { return Ok(()) };
+                    if !gradient.is_some_and(|g| index < g.stops.len()) { return Ok(()); }
+                    Paint::SelectStop(index)
+                }
+                7 if gradient.is_some_and(|g| g.can_add) => Paint::AddStop,
+                8 if gradient.is_some_and(|g| g.can_remove) => Paint::RemoveStop,
+                9 if gradient.is_some() => Paint::Reverse,
+                10 if gradient.is_some() => Paint::Position(value.to_owned()),
+                11 => Paint::Palette(PaletteEvent::View(View::Project)),
+                12 => Paint::Palette(PaletteEvent::View(View::Recent)),
+                13 if picker.palette.add.as_ref().is_some_and(|add| add.enabled) => Paint::Palette(PaletteEvent::Add),
+                14 => {
+                    let Body::Grid(grid) = &picker.palette.body else { return Ok(()) };
+                    let Some(swatch) = value.parse::<usize>().ok().and_then(|i| grid.swatches.get(i)) else { return Ok(()) };
+                    Paint::Palette(PaletteEvent::Use(swatch.color.clone()))
+                }
+                // A delayed second tap mustn't toggle the tool back. Draw routes native pen input
+                // directly to its drawing surface, not the scene's picker.
+                15 if matches!(value, "0" | "1")
+                    && picker.eyedropper.as_ref().is_some_and(|tool| !tool.sampling && tool.armed != (value == "1"))
+                    && (value == "0" || turn.host.core.dock().workspace() != styk_core::layout::Workspace::Draw) =>
+                    Paint::Eyedropper,
+                _ => return Ok(()),
+            };
+            turn.host.send(Command::ColorPicker(event));
         }
         other => return Err(unknown("selection", other)),
     }
