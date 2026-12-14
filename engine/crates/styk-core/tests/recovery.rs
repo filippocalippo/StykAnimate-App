@@ -341,6 +341,43 @@ fn going_to_the_background_writes_a_copy_of_every_edited_project_and_quits_nothi
     rig.edit(41.0); assert!(rig.docs.active().unwrap().dirty(), "editing goes on");
 }
 
+/// The UI can be stopped between releasing the pen and the worker publishing the pixels. That edit
+/// is owed a copy, whether it is the very first one or a new stroke after an earlier checkpoint.
+#[test]
+fn the_background_checkpoint_waits_for_a_commit_even_if_the_tab_looks_clean_or_copied() {
+    use styk_core::lifecycle::Checkpoint;
+    for already_copied in [false, true] {
+        let mut rig = Rig::new(Store::default());
+        rig.docs.set_autosave_seconds(0.0);
+        if already_copied { rig.edit(30.0); rig.checkpoint(); }
+        let writes = rig.store.writes();
+        rig.docs.set_recovery_activity(Activity { committing: true, ..Activity::default() });
+        assert_eq!(rig.docs.checkpoint_all(Duration::from_secs(5)), 1);
+        rig.drain();
+        assert!(rig.docs.checkpoint_running());
+        assert_eq!(rig.store.writes(), writes, "do not save the old revision");
+        rig.edit(43.0);
+        rig.docs.set_recovery_activity(Activity::default());
+        let Effect::Recovery(Event::Checkpointed(done)) = rig.wait(|e| matches!(e, Effect::Recovery(Event::Checkpointed(_)))) else { unreachable!() };
+        assert_eq!(done, Checkpoint { written: 1, failed: 0, complete: true });
+        assert_eq!(rig.store.writes(), writes + 1);
+        assert_eq!(rig.store.records().len(), 1);
+    }
+}
+
+#[test]
+fn a_cancelled_first_commit_finishes_the_background_checkpoint_without_a_phantom_copy() {
+    use styk_core::lifecycle::Checkpoint;
+    let mut rig = Rig::new(Store::default());
+    rig.docs.set_recovery_activity(Activity { committing: true, ..Activity::default() });
+    assert_eq!(rig.docs.checkpoint_all(Duration::from_secs(5)), 1);
+    rig.docs.set_recovery_activity(Activity::default());
+    let Effect::Recovery(Event::Checkpointed(done)) = rig.wait(|e| matches!(e, Effect::Recovery(Event::Checkpointed(_)))) else { unreachable!() };
+    assert_eq!(done, Checkpoint { written: 0, failed: 0, complete: true });
+    assert_eq!(rig.store.writes(), 0);
+    assert!(!rig.docs.checkpoint_running());
+}
+
 /// The budget ends the background checkpoint even while a copy is being written: what was not written is counted.
 #[test]
 fn a_background_checkpoint_ends_at_its_budget_while_a_copy_is_held() {

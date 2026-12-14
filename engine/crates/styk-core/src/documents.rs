@@ -182,6 +182,20 @@ impl Document {
     /// Borrow the canonical store for core logic such as save preparation. Never an editable mirror.
     pub fn records(&self) -> Result<&Value, DocumentsError> { Ok(self.prepared.session.get()?.report()) }
 
+    /// The same save operands as a normal save, but keep the active scope, target, history
+    /// and dirty flag untouched. Capture only COW roots here; fold edited clips on the worker.
+    pub(crate) fn project_copy(&self) -> Result<impl FnOnce() -> (Vec<Value>, Vec<f64>, bool) + Send + 'static, DocumentsError> {
+        let mut snapshots = Vec::with_capacity(self.scopes.len() + 1);
+        let mut scopes = Vec::with_capacity(self.scopes.len());
+        for scope in &self.scopes {
+            snapshots.push(scope.parent.session.get()?.native_save_snapshot());
+            scopes.push(scope.type_id);
+        }
+        snapshots.push(self.prepared.session.get()?.native_save_snapshot());
+        let original = self.scopes.first().map_or_else(|| self.original_first(), |scope| scope.parent.original_first);
+        Ok(move || (snapshots.into_iter().map(|snapshot| snapshot()).collect(), scopes, original))
+    }
+
     /// Typed figures, keyframes, layers and project properties from the session's existing cache.
     /// Panel logic projects the fields it displays into its own plain-data view model inside `read`.
     pub fn with_document<T>(&self, read: impl FnOnce(&TypedDocument) -> T) -> Result<T, EditError> {
@@ -197,6 +211,8 @@ impl Document {
     ///
     /// The frame on show (a gesture's draft or preview, the retained frame, or a cached evaluation at the playhead).
     pub fn frame_records_ready(&self) -> Option<Value> { self.prepared.session.get().ok()?.frame_records_ready() }
+    /// Whether the active joint is selected as a branch (not a Shift multi-selection).
+    pub fn branch_selected(&self) -> bool { self.prepared.session.get().is_ok_and(|session| session.branch_selected()) }
     /// The parts of the selected figure selected together (Build's Shift on the canvas or in Structure): their segment ids.
     pub fn selected_segment_ids(&self) -> Vec<Value> { self.prepared.session.get().map(|session| session.selected_segment_ids()).unwrap_or_default() }
     /// The typed document, when the session holds views of it as it is now.

@@ -300,8 +300,12 @@ pub enum Payload {
     /// VFX key navigation keeps the existing allowBeyondEnd rule in either timeline mode.
     EffectKey(f64),
     Range { first: f64, last: f64 },
+    /// Remove an explicit preview range so later additions remain visible in playback.
+    EntireRange,
     Layer { id: String, modifiers: Modifiers },
     Cell { point: [f64; 2], modifiers: Modifiers },
+    /// A front end with its own timeline geometry identifies a layer and tick directly.
+    CellAt { id: String, tick: u32, modifiers: Modifiers },
     Card { index: usize, modifiers: Modifiers },
     Scrub { phase: Phase, x: f64 },
 }

@@ -483,6 +483,23 @@ fn canvas_rows(target: &CanvasTarget, facts: &Facts, presentation: &Presentation
 
 #[cfg(feature = "engine")]
 impl crate::app::Core {
+    /// The registry and menus share this exact set. A command-state refresh need not copy project
+    /// names and panel IDs merely to know whether a view option is on.
+    pub(crate) fn checked_commands(&self) -> Vec<C> {
+        use crate::settings::SettingId as S;
+        let setting = |id| self.settings().value(id).as_bool().unwrap_or(false);
+        [
+            (C::ToggleHandles, setting(S::ShowHandles)),
+            (C::ToggleMotionPaths, setting(S::MotionPaths)),
+            (C::ToggleGrid, setting(S::CanvasGrid)),
+            (C::ToggleOnion, self.timeline().model().onion.on),
+            (C::ToggleLoop, self.settings().animation().loop_playback),
+        ]
+        .into_iter()
+        .filter_map(|(command, on)| on.then_some(command))
+        .collect()
+    }
+
     /// The state the menus' rows depend on, read from the owners that hold it: the selection of the project in front (only the
     /// reads that never evaluate), the settings, the dock's visible panels and the open projects.
     ///
@@ -495,18 +512,7 @@ impl crate::app::Core {
     /// Loop the playback setting.
     pub fn menu_facts(&self) -> Facts {
         use crate::inspector::facts;
-        use crate::settings::SettingId as S;
-        let setting = |id| self.settings().value(id).as_bool().unwrap_or(false);
-        let on: Vec<C> = [
-            (C::ToggleHandles, setting(S::ShowHandles)),
-            (C::ToggleMotionPaths, setting(S::MotionPaths)),
-            (C::ToggleGrid, setting(S::CanvasGrid)),
-            (C::ToggleOnion, self.timeline().model().onion.on),
-            (C::ToggleLoop, self.settings().animation().loop_playback),
-        ]
-        .into_iter()
-        .filter_map(|(command, on)| on.then_some(command))
-        .collect();
+        let on = self.checked_commands();
         let panels = [(Panel::Properties, "properties"), (Panel::Vfx, "vfx"), (Panel::Library, "library"), (Panel::Structure, "structure"), (Panel::Timeline, "timeline")];
         let visible = &self.dock().solution().visible;
         let (mut figure, mut joint, mut movieclip, mut count) = (false, false, false, 0);

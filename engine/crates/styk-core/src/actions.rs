@@ -197,7 +197,12 @@ impl Core {
     fn gates(&self) -> Gates {
         let mode = match self.dock.workspace() { crate::layout::Workspace::Draw => Mode::Draw, crate::layout::Workspace::Rig => Mode::Build, _ => Mode::Animate };
         let mode = if self.builder.active() { Mode::Build } else { mode };
-        let mut gates = Gates { mode: Some(mode), ..Gates::default() };
+        let mut gates = Gates {
+            mode: Some(mode),
+            pixels: mode == Mode::Draw && self.draw.has_mask(),
+            appearance: mode == Mode::Build && self.builder.model().can_paste,
+            ..Gates::default()
+        };
         if let Some(view) = self.documents.active().and_then(|document| document.view().ok()) {
             gates.figure = view.selection.uid.is_some() || !view.selection.uids.is_empty();
             gates.selection_count = view.selection.uids.len().max(usize::from(view.selection.uid.is_some()));

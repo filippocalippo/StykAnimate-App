@@ -725,6 +725,34 @@ fn the_docks_add_reaches_a_press_as_shift_and_a_held_finger_adds_one_touch_at_a_
 }
 
 #[test]
+fn empty_canvas_pinch_keeps_the_selection_even_if_picking_beats_the_second_finger() {
+    for fast_pick in [true, false] {
+        let (mut core, progress) = opened(STARTUP);
+        let mut reference = Reference::new(STARTUP);
+        preselect(&mut core, &progress, &mut reference, &[1]);
+        let (selected, history) = (selection(&core), undo_depth(&core));
+        let a = [12.0, 12.0];
+        let b = [76.0, 12.0];
+        finger(&mut core, 1, PointerPhase::Down, a, 0);
+        if fast_pick { until(&mut core, &progress, |c| !c.tools_pending()); }
+        finger(&mut core, 2, PointerPhase::Down, b, 48);
+        finger(&mut core, 2, PointerPhase::Move, [146.0, 12.0], 80);
+        finger(&mut core, 2, PointerPhase::Up, [146.0, 12.0], 110);
+        finger(&mut core, 1, PointerPhase::Up, a, 120);
+        settle(&mut core, &progress);
+        assert_eq!(selection(&core), selected, "the first touch of a pinch cannot erase the selected figure");
+        assert_eq!(undo_depth(&core), history);
+        // The same press released alone is still an intentional deselection.
+        finger(&mut core, 3, PointerPhase::Down, a, 600);
+        if fast_pick { until(&mut core, &progress, |c| !c.tools_pending()); }
+        finger(&mut core, 3, PointerPhase::Up, a, 670);
+        settle(&mut core, &progress);
+        assert!(selection(&core).0.is_empty(), "a plain empty tap clears the figure");
+        assert_eq!(undo_depth(&core), history);
+    }
+}
+
+#[test]
 fn a_finger_drags_a_box_that_selects_the_figures_in_it() {
     let (mut core, progress) = opened(CAMERA_FIGURES);
     let mut reference = Reference::new(CAMERA_FIGURES);
@@ -1144,4 +1172,79 @@ fn a_joint_drag_names_its_turn_beside_the_finger_with_the_angle_its_properties_s
     pointer(&mut core, PointerPhase::Up, [last[0] + 3.0, last[1] + 2.0], Modifiers::CTRL);
     settle(&mut core, &progress);
     assert_eq!(core.readout(), None, "a released drag names nothing");
+}
+
+/// Coincident wrists exercise real picking in both worker orderings: a tap may finish before the pick arrives.
+fn overlapping_wrists() -> Vec<u8> {
+    let mut scene = json::parse(STARTUP).unwrap();
+    let figure = scene.make_obj().unwrap().get_mut("keyframes").unwrap().make_arr().unwrap()[0]
+        .make_obj().unwrap().get_mut("objects").unwrap().make_arr().unwrap()[0].make_obj().unwrap();
+    figure.remove("_stykIK");
+    let angles = figure.get_mut("angles").unwrap().make_arr().unwrap();
+    angles[4] = angles[2].clone();
+    angles[5] = angles[3].clone();
+    let mut doc = Vec::new();
+    json::write(&scene, &mut doc);
+    doc
+}
+
+#[test]
+fn tap_cycle_reaches_the_lower_wrist_without_history_or_pose_changes() {
+    use styk_core::settings::{Event as Setting, SettingId};
+    for delayed in [false, true] {
+        let bytes = overlapping_wrists();
+        let (mut core, progress) = opened(&bytes);
+        send(&mut core, Command::Stage(Event::Device(Device { coarse: true, width: 390., height: 844. })));
+        let mut reference = Reference::new(&bytes);
+        let at = on_stage(&core, reference.joint(1, 3));
+        assert_eq!(at, on_stage(&core, reference.joint(1, 5)));
+        let (before, depth) = (records(&core), undo_depth(&core));
+        let tap = |core: &mut Core, time: u64| {
+            finger(core, 1, PointerPhase::Down, at, time);
+            if !delayed { until(core, &progress, |c| !c.tools_pending()); }
+            finger(core, 1, PointerPhase::Up, at, time + 50);
+            settle(core, &progress);
+            selection(core).1
+        };
+        let front = tap(&mut core, 0);
+        assert!(front == 3 || front == 5);
+        let back = if front == 5 { 3 } else { 5 };
+        assert_eq!(tap(&mut core, 220), back, "tap through, delayed={delayed}");
+        assert_eq!(tap(&mut core, 460), front, "wrap");
+        assert_eq!(tap(&mut core, 1700), front, "a later tap starts over");
+        send(&mut core, Command::Settings(Setting::Set { id: SettingId::GestureTapCycle, value: Value::Bool(false), now: 0 }));
+        assert_eq!(tap(&mut core, 1900), front, "preference off");
+        assert_eq!(records(&core), before);
+        assert_eq!(undo_depth(&core), depth);
+    }
+}
+
+#[test]
+fn tap_cycle_preserves_the_active_wrist_for_a_drag_and_never_uses_a_pen() {
+    let bytes = overlapping_wrists();
+    let (mut core, progress) = opened(&bytes);
+    send(&mut core, Command::Stage(Event::Device(Device { coarse: true, width: 390., height: 844. })));
+    let at = on_stage(&core, Reference::new(&bytes).joint(1, 3));
+    let depth = undo_depth(&core);
+    let tap = |core: &mut Core, kind, time| {
+        touch(core, kind, 1, PointerPhase::Down, at, time);
+        until(core, &progress, |c| !c.tools_pending());
+        touch(core, kind, 1, PointerPhase::Up, at, time + 40);
+        settle(core, &progress);
+        selection(core).1
+    };
+    let front = tap(&mut core, PointerKind::Finger, 0);
+    assert_eq!(tap(&mut core, PointerKind::Pen, 150), front);
+    assert_eq!(tap(&mut core, PointerKind::Finger, 300), front);
+    let selected = tap(&mut core, PointerKind::Finger, 450);
+    assert_ne!(selected, front);
+    finger(&mut core, 1, PointerPhase::Down, at, 640);
+    until(&mut core, &progress, |c| !c.tools_pending());
+    assert_eq!(selection(&core).1, selected);
+    let moved = plus(at, [36., -24.]);
+    finger(&mut core, 1, PointerPhase::Move, moved, 700);
+    finger(&mut core, 1, PointerPhase::Up, moved, 780);
+    settle(&mut core, &progress);
+    assert_eq!(selection(&core).1, selected, "a drag is never a cycle");
+    assert_eq!(undo_depth(&core), depth + 1);
 }

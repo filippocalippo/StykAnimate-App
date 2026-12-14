@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     fn project(name: &str, folder: &str, pinned: bool, opened_at: f64) -> Project {
-        Project { id: name.to_lowercase(), path: format!("/work/{name}.styk"), name: None, pinned, folder: folder.into(), opened_at, stats: None, preview: false }
+        Project { id: name.to_lowercase(), path: format!("/work/{name}.styk"), name: None, read_only: false, pinned, folder: folder.into(), opened_at, stats: None, preview: false }
     }
 
     fn names(list: Vec<&Project>) -> Vec<&str> {

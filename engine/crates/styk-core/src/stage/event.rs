@@ -177,6 +177,8 @@ pub struct Mark {
     pub color: [u8; 3],
     /// The joint or figure is selected.
     pub selected: bool,
+    /// A fixed joint (non-rotating).
+    pub fixed: bool,
     /// A connector, drawn as a diamond.
     pub connector: bool,
     /// An IK joint, drawn with a blue ring.

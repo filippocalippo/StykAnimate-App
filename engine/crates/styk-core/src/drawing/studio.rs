@@ -127,6 +127,8 @@ pub enum Event {
     FillShape(bool),
     /// The rail's +: a new drawing layer, made active (a document edit: the core runs it, not this state).
     NewLayer,
+    /// Pixel operations require the actual cel and are handled on Draw, never as brush settings.
+    Pixels { token: Option<u64>, action: super::pixels::Action },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -388,7 +390,7 @@ impl Studio {
             Event::PresetsOpen(open) => std::mem::replace(&mut self.presets_open, open) != open,
             Event::SampleAll(on) => std::mem::replace(&mut self.sample_all, on) != on,
             Event::FillShape(on) => std::mem::replace(&mut self.fill_shape, on) != on,
-            Event::NewLayer => false,
+            Event::NewLayer | Event::Pixels { .. } => false,
         };
         if changed {
             self.bump();
@@ -398,7 +400,7 @@ impl Studio {
 
     /// Whether [`Studio::run`] takes `id`.
     pub fn handles(id: CommandId) -> bool {
-        Studio::default().run(id, 0).is_some()
+        super::pixels::Action::from_command(id).is_some() || Studio::default().run(id, 0).is_some()
     }
 
     /// The registry's drawing commands that change only this state (the tools, `[` `]`, Shift `[` `]`, 1–0, Shift+M, X).

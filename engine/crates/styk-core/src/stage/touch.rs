@@ -682,6 +682,11 @@ mod core_side {
         /// A lone finger is the tool, as the mouse's left button. In Draw a finger that does not draw pans (Draw with a
         /// finger), with the middle button's pan.
         fn finger_tool(&mut self, mut pointer: Pointer) -> Vec<Effect> {
+            if pointer.phase == PointerPhase::Down {
+                let cycle = self.touch_active() && !self.painting() && !self.builder.active() && !self.timeline.playing()
+                    && self.settings.value(SettingId::GestureTapCycle).as_bool() == Some(true);
+                if let Some(tools) = &mut self.tools { tools.cycle_taps(cycle); }
+            }
             if self.painting() {
                 let setting = self.settings.value(SettingId::FingerDraw);
                 let draws = finger_draws(setting.as_str().unwrap_or("auto"), self.touch_active(), self.touch.pen_seen);

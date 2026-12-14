@@ -63,6 +63,13 @@ fn resolve_range(request: RangeRequest) -> (RangeKey, Selection) {
     };
     (request.key, chosen)
 }
+/// A system picker and a decoder can both outlive the tab that requested a recording.
+struct ImportTarget {
+    owner: (crate::identity::DocumentId, u64),
+    track: Option<String>,
+    start: f64,
+}
+
 #[derive(Default)]
 pub struct Panel {
     model: Model,
@@ -115,12 +122,12 @@ pub struct Panel {
     waveforms: Option<crate::audio::waveform::Lane>,
     /// A recording being read for Import audio: its job, and where it goes.
     import: Option<Worker<ImportJob, Result<Value, Msg>>>,
-    importing: Option<(Option<String>, Option<f64>)>,
+    importing: Option<ImportTarget>,
     /// The pointer while a range or keys are dragged: where, whether the selection follows it, when last moved, and where
     /// the drag began (the edge only scrolls toward where the pointer went).
     edge: Option<([f64; 2], bool, u64, f64)>,
     /// A recording read and waiting for a free session, with its track and start.
-    recording: Option<(Value, Option<String>, Option<f64>)>,
+    recording: Option<(Value, ImportTarget)>,
     /// What a lane answered that the person must hear (an unreadable file).
     notices: Vec<Msg>,
     /// Recordings whose decode here differs from their stored length, already told (once each).
@@ -195,6 +202,23 @@ impl Panel {
         let last = projection.cards.partition_point(|card| card.tick < to).max(first);
         &projection.cards[first..last]
     }
+    /// True when an index read from the projected rows/cards is safe to use for this document version.
+    /// The last projection may still be visible while the replacement is being built.
+    pub fn projection_current(&self) -> bool {
+        self.projection.as_ref().is_some_and(|p| Some(p.identity) == self.model.identity)
+    }
+    /// Borrow the requested display rows, in display order, and their fold state. Unlike `model.layers`, these
+    /// are not pre-clipped to the desktop viewport; a phone can page rows and intersect keys in its own frame window.
+    pub fn rows_in(&self, first: usize, count: usize) -> impl Iterator<Item = (&Layer, bool)> {
+        let display = &self.display;
+        let projection = self.projection.as_ref().filter(|p| {
+            self.model.identity.is_some_and(|id| id.document == p.identity.document && id.lineage == p.identity.lineage)
+        });
+        display.rows.iter().skip(first).take(count).filter_map(move |&index| {
+            let layer = projection?.rows.get(index)?;
+            Some((layer, layer.folder && display.collapsed.contains(&layer.id)))
+        })
+    }
     pub(crate) fn quality_changed(&mut self, quality: crate::settings::PlaybackQuality, stage: Option<&Surface>) {
         self.quality = Default::default();
         self.automatic_quality = quality == crate::settings::PlaybackQuality::Auto;
@@ -236,6 +260,15 @@ impl Panel {
             self.seek_flight = None;
             self.shown = None;
             self.sync = None;
+            // Do not leak a clip, waveform or selected track between projects. The import
+            // worker stays busy until its previous answer has been taken and discarded.
+            self.importing = None;
+            self.recording = None;
+            self.model.audio.importing = false;
+            self.model.audio.clip = None;
+            self.model.audio.track = None;
+            self.model.audio.tracks.clear();
+            self.model.audio.end = 0.;
             self.anchor = None;
             self.scrub = None;
             self.transport.range(None, 0);
@@ -246,6 +279,7 @@ impl Panel {
             self.model.geometry.tick_width = tick_width;
             self.display = Display { stale: true, ..Display::default() };
             self.model.filter.clear();
+            self.model.active_layer.clear();
             self.model.renaming = None;
             self.queued.clear();
         }
@@ -337,13 +371,14 @@ impl Panel {
             if let Some(shown) = self.shown {
                 self.model.tick = shown;
             }
-            self.model.active_layer = document
-                .records()
-                .ok()
-                .and_then(|r| r.path(&["_styk", "layers", "activeId"]))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            // A seek lends this session to the worker. Keep the last known layer until the session
+            // returns, just like the rows above; a document/lineage change already cleared it.
+            if let Ok(records) = document.records() {
+                let active = records.path(&["_styk", "layers", "activeId"]).and_then(Value::as_str).unwrap_or("");
+                if self.model.active_layer != active {
+                    active.clone_into(&mut self.model.active_layer);
+                }
+            }
         }
         if self.display.stale
             && let Some(p) = &self.projection
@@ -824,6 +859,10 @@ impl Panel {
                 self.model.geometry.reveal(value, None, self.model.row_count, self.model.total);
                 Ok(())
             }
+            (TimelinePlaybackRange, Payload::EntireRange) => {
+                self.transport.range(None, self.model.total);
+                Ok(())
+            }
             (TimelinePlaybackRange, Payload::Range { first, last }) => {
                 if !first.is_finite() || !last.is_finite() {
                     return Err(invalid());
@@ -843,9 +882,19 @@ impl Panel {
                 }
                 Ok(())
             }
-            (TimelineSelectCell, Payload::Cell { point, modifiers }) => {
-                let row = self.model.geometry.row(point[1], self.model.row_count).ok_or_else(invalid)?;
-                let tick = self.model.geometry.tick(point[0]).ok_or_else(invalid)? as usize;
+            (TimelineSelectCell, cell @ (Payload::Cell { .. } | Payload::CellAt { .. })) => {
+                let (row, tick, modifiers) = match cell {
+                    Payload::Cell { point, modifiers } => {
+                        let row = self.model.geometry.row(point[1], self.model.row_count).ok_or_else(invalid)?;
+                        let tick = self.model.geometry.tick(point[0]).ok_or_else(invalid)? as usize;
+                        (row, tick, modifiers)
+                    }
+                    Payload::CellAt { id, tick, modifiers } if tick < self.model.total => {
+                        let row = *self.display.index.get(&id).ok_or_else(invalid)?;
+                        (row, tick as usize, modifiers)
+                    }
+                    _ => return Err(invalid()),
+                };
                 let p = self.projection.as_ref().ok_or_else(invalid)?;
                 let layer = &p.rows[*self.display.rows.get(row).ok_or_else(invalid)?];
                 if layer.folder {
@@ -1186,5 +1235,82 @@ impl Drop for Panel {
         if let Some(worker) = self.worker.take() {
             worker.shutdown(Box::new((self.projection.take(), std::mem::take(&mut self.retired), self.audio_plan.take())));
         }
+    }
+}
+
+#[cfg(test)]
+mod mobile_window_tests {
+    use super::*;
+
+    #[test]
+    fn busy_seek_keeps_the_layer_only_for_the_same_document_and_lineage() {
+        use crate::documents::{HostOptions, PreparedDocument, Request as DocumentRequest};
+        use crate::engine::{Budgets, Engine};
+        use styk_services::{ManualSpawner, files::fake::MemoryFiles};
+
+        let source = include_bytes!("../../../../tests/edit/startup.document.json");
+        let engine = Engine::new(|| 0., Budgets::for_device(None));
+        let prepared = PreparedDocument::open_bytes(&engine, Arc::from(source.as_slice()), "Project.styk", &|| false).unwrap();
+        let mut documents = Documents::new();
+        documents
+            .attach_host(HostOptions {
+                engine,
+                spawner: Arc::new(ManualSpawner::default()),
+                files: Arc::new(MemoryFiles::default()),
+                startup: styk_doc::json::parse(source).unwrap(),
+                clock: Arc::new(|| 0.),
+                notify: Arc::new(|| {}),
+            })
+            .unwrap();
+        let document = documents.open(prepared).map_err(|(error, _)| error).unwrap();
+        let (mut panel, mut view, settings) = (Panel::default(), ViewState::default(), Settings::default());
+        panel.refresh(&documents, &mut view, &settings);
+        assert_eq!(panel.model.active_layer, "layer-1");
+
+        // A manual spawner keeps the session off the foreground until we choose to run its job.
+        let seek = DocumentRequest::Call { document, method: "seek".into(), args: vec![Value::Num(0.)], view: Value::Null };
+        assert!(documents.dispatch(seek).is_ok());
+        assert!(documents.active().unwrap().records().is_err());
+        panel.refresh(&documents, &mut view, &settings);
+        assert_eq!(panel.model.active_layer, "layer-1");
+
+        let identity = panel.model.identity.unwrap();
+        panel.model.identity = Some(Identity { lineage: identity.lineage + 1, ..identity });
+        panel.refresh(&documents, &mut view, &settings);
+        assert!(panel.model.active_layer.is_empty(), "a different lineage must not borrow a stale layer");
+        panel.model.active_layer = "prior-file".into();
+        panel.refresh(&Documents::new(), &mut view, &settings);
+        assert!(panel.model.active_layer.is_empty(), "closing a document clears the layer");
+    }
+
+    #[test]
+    fn front_end_windows_do_not_depend_on_the_desktop_viewport() {
+        let id = Identity { document: DocumentId::preview(8), lineage: 9, revision: 10 };
+        let mut p = project(id, &Value::Null);
+        let mut row = p.rows[1].clone();
+        row.folder = true;
+        row.kind = RowKind::Folder;
+        for i in 0..40 {
+            row.id = format!("folder-{i}");
+            p.rows.push(row.clone());
+            p.parents.push(None);
+        }
+        let mut panel = Panel::default();
+        panel.model.identity = Some(id);
+        panel.display.collapsed.insert("folder-33".into());
+        panel.display.rebuild(&p, "");
+        panel.projection = Some(p);
+        assert!(panel.projection_current());
+        assert!(panel.model.layers.is_empty());
+        let shown = panel.rows_in(35, 2).map(|(row, folded)| (row.id.as_str(), folded)).collect::<Vec<_>>();
+        assert_eq!(shown, [("folder-33", true), ("folder-34", false)]);
+        assert_eq!(panel.rows_in(41, usize::MAX).count(), 1);
+        assert_eq!(panel.rows_in(usize::MAX, usize::MAX).count(), 0);
+
+        panel.model.identity = Some(Identity { revision: 11, ..id });
+        assert!(!panel.projection_current());
+        assert_eq!(panel.rows_in(35, 2).count(), 2, "keep shown content while the worker catches up");
+        panel.model.identity = Some(Identity { lineage: 10, ..id });
+        assert_eq!(panel.rows_in(35, 2).count(), 0, "never return rows of a previous document incarnation");
     }
 }

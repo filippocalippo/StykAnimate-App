@@ -18,6 +18,7 @@ pub mod worker;
 pub mod brush;
 pub mod cel;
 pub mod live;
+pub mod pixels;
 pub mod studio;
 
 pub mod pad;
@@ -40,11 +41,13 @@ pub struct Draw {
     events: Vec<InputEvent>,
     /// Settings › Interface › Draw with a finger, as the touch interface makes it (`stage::touch::finger_draws`).
     finger: stroke_input::FingerDraw,
+    /// Some platforms can revoke a palm after Down. Do not materialize its layer until a stroke commits.
+    defer_first_layer: bool,
 }
 
 impl Default for Draw {
     fn default() -> Draw {
-        Draw { studio: studio::Studio::default(), live: None, queue: None, clock: None, events: Vec::new(), finger: stroke_input::FingerDraw::Auto }
+        Draw { studio: studio::Studio::default(), live: None, queue: None, clock: None, events: Vec::new(), finger: stroke_input::FingerDraw::Auto, defer_first_layer: false }
     }
 }
 
@@ -114,7 +117,32 @@ impl Draw {
 
     /// The tool paints a press on the canvas.
     pub fn paints(&self) -> bool {
-        self.studio.tool().paints()
+        self.studio.tool().paints() || matches!(self.studio.tool(), studio::Tool::Select | studio::Tool::Transform)
+    }
+
+    pub fn clipboard_token(&self) -> Option<u64> { self.live.as_ref()?.clipboard_token() }
+    pub(crate) fn has_mask(&self) -> bool { self.live.as_ref().is_some_and(live::Live::has_mask) }
+
+    pub(crate) fn has_anchor(&self) -> bool { self.live.as_ref().is_some_and(live::Live::has_anchor) }
+
+    pub(crate) fn deselect(&mut self) {
+        if let Some(live) = &mut self.live { live.deselect(); }
+    }
+
+    pub(crate) fn selection_overlay(&self, stage: &Stage, documents: &Documents) -> Option<pixels::Overlay> {
+        self.live.as_ref()?.selection_overlay(stage, documents)
+    }
+
+    pub(crate) fn select_action(&mut self, token: Option<u64>, action: pixels::Action, stage: &Stage, documents: &Documents) -> Result<(), Msg> {
+        let live = self.live.as_mut().ok_or_else(|| Msg::new("errors.drawingController.theDrawingWorkerFailed"))?;
+        live.select_action(token, action, stage, documents, &self.studio)?;
+        let tool = if live.pasting() {
+            Some(studio::Tool::Transform)
+        } else if action == pixels::Action::All || (self.studio.tool() == studio::Tool::Transform && !live.has_mask()) {
+            Some(studio::Tool::Select)
+        } else { None };
+        if let Some(tool) = tool { self.studio.handle(studio::Event::Tool(tool), 0); }
+        Ok(())
     }
 
     fn now_ns(&self) -> u64 {
@@ -157,16 +185,32 @@ impl Draw {
         events
     }
 
-    /// Feeds samples to the stroke path. A press on a layer that cannot be painted chooses or creates one first (DR-008).
+    pub(crate) fn defer_first_layer(&mut self) {
+        self.defer_first_layer = true;
+    }
+
+    /// Choose an existing layer at once (DR-008). The desktop creates a missing layer on press as before.
+    /// On platforms with late palm rejection a brand-new layer belongs to the first actual pixel commit.
     pub fn feed(&mut self, events: &[InputEvent], stage: &Stage, documents: &mut Documents, session: &mut answers::Session) -> Outcome {
         let mut outcome = Outcome::default();
         let Some(live) = self.live.as_mut() else { return outcome };
         if events.is_empty() {
             return outcome;
         }
-        let presses = events.iter().any(|e| matches!(e, InputEvent::Sample(s) if s.phase == Phase::Down));
+        live.set_revocable(self.defer_first_layer);
+        if matches!(self.studio.tool(), studio::Tool::Select | studio::Tool::Transform) {
+            if let Err(message) = live.selection_input(events, stage, documents, &self.studio, self.finger) {
+                outcome.notices.push(message);
+            }
+            return outcome;
+        }
+        let presses = events.iter().any(|e| matches!(e, InputEvent::Sample(s) if s.phase == Phase::Down &&
+            (!self.defer_first_layer || (!stage.playing && !stage.space_held && live.admits(s, self.finger)))));
+        if presses && live.has_anchor() { live.deselect(); }
         let mut layer = stage.layer.clone();
-        if presses && !live.drawing() && !layer.as_ref().is_some_and(|(_, ok)| *ok) {
+        if self.defer_first_layer && !layer.as_ref().is_some_and(|(_, ok)| *ok) && stage.fallback.is_none() {
+            layer = None;
+        } else if presses && !live.drawing() && !layer.as_ref().is_some_and(|(_, ok)| *ok) {
             match paint_layer(documents, session, stage.fallback.as_ref(), stage.tick.floor()) {
                 Ok((id, message)) => {
                     outcome.notices.push(message);
@@ -176,7 +220,6 @@ impl Draw {
                 Err(message) => outcome.notices.push(message),
             }
         }
-        let erase_tool = self.studio.tool() == studio::Tool::Eraser;
         let tool = match self.studio.tool() {
             studio::Tool::Brush => stroke_input::ToolMode::Brush,
             studio::Tool::Eraser => stroke_input::ToolMode::Eraser,
@@ -210,8 +253,13 @@ impl Draw {
             mirror_x: mx.then_some(f64::from(stage.canvas[0]) / 2.0),
             mirror_y: my.then_some(f64::from(stage.canvas[1]) / 2.0),
         };
-        let _ = erase_tool;
-        // Fill takes a press, a shape a drag: neither is a pen stroke.
+        if self.defer_first_layer && matches!(self.studio.tool(), studio::Tool::Fill | studio::Tool::Shape) {
+            if let Err(message) = live.primitive_input(events, &begin, documents, &self.studio, stage.canvas) {
+                outcome.notices.push(message);
+            }
+            return outcome;
+        }
+        // On desktop, Fill continues to take a press and a shape a drag.
         match self.studio.tool() {
             studio::Tool::Fill => {
                 let (tolerance, gap, expansion) = self.studio.fill_options();
@@ -228,12 +276,16 @@ impl Draw {
             studio::Tool::Shape => {
                 let kind = self.studio.shape_kind();
                 for event in events {
+                    if let InputEvent::Interrupted { .. } = event {
+                        live.discard();
+                        continue;
+                    }
                     let InputEvent::Sample(sample) = event else { continue };
                     if sample.phase == Phase::Hover && !live.shaping() {
                         continue;
                     }
                     let shift = sample.modifiers.contains(styk_services::input::Modifiers::SHIFT);
-                    if let Err(message) = live.shape(sample.phase, (sample.x, sample.y), shift, kind, &begin, documents) {
+                    if let Err(message) = live.shape(sample.phase, (sample.x, sample.y), shift, kind, self.studio.fill_shape(), &begin, documents) {
                         outcome.notices.push(message);
                     }
                 }
@@ -304,13 +356,13 @@ fn paint_layer(documents: &mut Documents, session: &mut answers::Session, fallba
     let created = answers::call(documents, id, "createDrawingLayer", &[styk_doc::Value::Null], session)?;
     let layer_id = created.get("id").and_then(styk_doc::Value::as_str).ok_or_else(|| Msg::new("errors.editorDrawing.chooseADrawingLayer"))?.to_string();
     let name = created.get("name").and_then(styk_doc::Value::as_str).unwrap_or("Drawing").to_string();
-    let _ = answers::call(documents, id, "setActiveLayer", &[styk_doc::Value::str(&layer_id)], session);
+    answers::call(documents, id, "setActiveLayer", &[styk_doc::Value::str(&layer_id)], session)?;
     // The new layer's blank drawing starts at the first frame; the person paints where the playhead is, so a blank
     // drawing starts there too.
     if tick > 0.0 {
         let mut blank = styk_doc::Obj::new();
         blank.set("blank", styk_doc::Value::Bool(true));
-        let _ = answers::call(documents, id, "drawingKey", &[styk_doc::Value::array(vec![styk_doc::Value::str(&layer_id)]), styk_doc::Value::Num(tick), styk_doc::Value::object(blank)], session);
+        answers::call(documents, id, "drawingKey", &[styk_doc::Value::array(vec![styk_doc::Value::str(&layer_id)]), styk_doc::Value::Num(tick), styk_doc::Value::object(blank)], session)?;
     }
     Ok((layer_id, Msg::new("drawingController.createdLayer").with("name", crate::i18n::Label::plain(name))))
 }

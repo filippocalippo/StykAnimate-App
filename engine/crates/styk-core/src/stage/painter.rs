@@ -401,23 +401,41 @@ impl Painter {
     /// The handles of the picture on show, placed at its view in logical stage pixels (radii scaled to its zoom as
     /// today: `clamp(base × zoom, min, max)` with the request's diameters), with the very matrix the picture was painted with.
     pub fn marks(&self) -> Option<Vec<super::Mark>> {
+        self.marks_in(None)
+    }
+
+    pub(super) fn marks_in(&self, uid: Option<u32>) -> Option<Vec<super::Mark>> {
         let picture = self.shown.as_ref()?.picture.as_ref().ok()?;
         let handles = picture.handles.as_ref()?;
-        let density = picture.ticket.key().view.density;
-        let [a, b, c, d, e, f] = picture.matrix;
+        Some(Self::project_marks(picture.ticket.key(), picture.matrix, handles, uid))
+    }
+
+    /// The CPU fallback uses the same prepared scene and projection as the GPU. A phone displaying
+    /// one figure's controls must not allocate a copy of every other figure's joint in a dense scene.
+    pub(super) fn project_marks(key: &PaintKey, matrix: [f64; 6], handles: &styk_eval::picking::Handles, uid: Option<u32>) -> Vec<super::Mark> {
+        let items = match uid {
+            None => handles.handles.as_slice(),
+            Some(uid) => {
+                let Some(group) = handles.groups.iter().find(|group| group.uid == uid) else { return Vec::new() };
+                &handles.handles[group.offset..group.offset + group.count]
+            }
+        };
+        let density = key.view.density;
+        let [a, b, c, d, e, f] = matrix;
         let zoom = a.hypot(b) / density;
         // On screen a joint is its size at this zoom within the request's smallest and largest diameter (Handle radius).
-        let (low, high) = picture.ticket.key().prepared.inputs.scene.handles.as_ref().map_or((2.0, 5.0), |request| (f64::from(request.min_diameter) / 2.0, f64::from(request.max_diameter) / 2.0));
-        Some(handles.handles.iter().map(|handle| super::Mark {
+        let (low, high) = key.prepared.inputs.scene.handles.as_ref().map_or((2.0, 5.0), |request| (f64::from(request.min_diameter) / 2.0, f64::from(request.max_diameter) / 2.0));
+        items.iter().map(|handle| super::Mark {
             at: [((a * handle.point[0] + c * handle.point[1] + e) / density) as f32, ((b * handle.point[0] + d * handle.point[1] + f) / density) as f32],
             radius: (handle.screen_radius * zoom).clamp(low, high.max(low)) as f32,
             color: handle.color,
             selected: handle.selected,
+            fixed: handle.is_static,
             connector: handle.connector,
             ik: handle.ik,
             uid: handle.uid,
             joint: handle.joint,
-        }).collect())
+        }).collect()
     }
 
     /// The camera's view of the picture on show (today's `cameraViewport` corners), in logical stage pixels placed with the
@@ -437,6 +455,10 @@ impl Painter {
             let point = [centre[0] + scale * (px * cos - py * sin), centre[1] + scale * (px * sin + py * cos)];
             [((a * point[0] + c * point[1] + e) / density) as f32, ((b * point[0] + d * point[1] + f) / density) as f32]
         }))
+    }
+
+    pub(super) fn shown_stamp(&self) -> Option<(u64, u64, u64, u64)> {
+        self.shown.as_ref()?.picture.as_ref().ok().map(|p| p.ticket.identity())
     }
 
     pub fn shown_key(&self) -> Option<&PaintKey> {

@@ -9,6 +9,9 @@ use std::sync::Arc;
 /// Where a stroke lands in the document.
 #[derive(Clone, Debug)]
 pub struct Target {
+    /// Before Draw creates the first layer, the cel is only a worker and wet ink. Retain its identity seed
+    /// to bind it to the real layer, key, figure type and object id at commit, never on a cancelled contact.
+    pub(super) pending_layer: Option<u64>,
     pub layer: String,
     pub tick: f64,
     pub key: String,
@@ -199,6 +202,25 @@ pub fn new_cel_id(seed: u64) -> String {
     format!("cel-{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}", a >> 32, (a >> 16) & 0xffff, a & 0xfff, 0x8000 | (b >> 48 & 0x3fff), b & 0xffff_ffff_ffff)
 }
 
+/// A newly opened document may contain a cel from an earlier process with the very same
+/// relative-clock seed (including every fixed-clock test). Check only on creation/migration,
+/// never on each sample. Re-running a provisional allocation with the same records is stable.
+fn unused_cel_id(records: &Value, mut seed: u64) -> String {
+    let candidate = new_cel_id(seed);
+    if figure_of(records, &candidate).is_none() { return candidate; }
+    // A series of cels created in the previous session often has consecutive seeds. Resolve a
+    // collision in one scan, rather than rescanning the project for every occupied identity.
+    let used: std::collections::HashSet<String> = records.get("figure_types")
+        .and_then(Value::elements).into_iter().flatten()
+        .filter_map(|figure| figure.path(&["_styk", "drawing", "celId"]).and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    loop {
+        seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let id = new_cel_id(seed);
+        if !used.contains(&id) { return id; }
+    }
+}
+
 /// What the session answered for `drawingTarget(layer, tick)`, made a [`Target`]: the cel it shows, else a new cel at
 /// `new_ppu` pixels per unit. A version 1 cel becomes the version 2 cel the stroke migrates it to (`seed` names it), with
 /// the next figure type the session answered: pixel edits migrate, as today's `pointerDown` does. Nothing here decodes
@@ -216,27 +238,38 @@ pub fn target(records: &Value, layer: &str, tick: f64, answer: &Value, new_ppu: 
             let source = source(&figure);
             if num(&drawing, "version") == Some(1.0) {
                 let type_id = num(answer, "figureTypeId").unwrap_or(1.0);
-                let migrated_cel = new_cel_id(seed);
+                let migrated_cel = unused_cel_id(records, seed);
                 let migrated = migrate(&figure, type_id, &migrated_cel)?;
                 object.make_obj()?.set("figure_type_id", Value::Num(type_id));
-                return Some(Target { layer: layer.into(), tick, key, start, end, cel: migrated_cel, created: false, matrix: matrix(&migrated, &object)?, figure: migrated, object, ppu, source, revision: 0.0, migrated_from: Some(cel.into()) });
+                return Some(Target { pending_layer: None, layer: layer.into(), tick, key, start, end, cel: migrated_cel, created: false, matrix: matrix(&migrated, &object)?, figure: migrated, object, ppu, source, revision: 0.0, migrated_from: Some(cel.into()) });
             }
-            Some(Target { layer: layer.into(), tick, key, start, end, cel: cel.into(), created: false, matrix: matrix(&figure, &object)?, figure, object, ppu, source, revision: num(&drawing, "revision").unwrap_or(0.0), migrated_from: None })
+            Some(Target { pending_layer: None, layer: layer.into(), tick, key, start, end, cel: cel.into(), created: false, matrix: matrix(&figure, &object)?, figure, object, ppu, source, revision: num(&drawing, "revision").unwrap_or(0.0), migrated_from: None })
         }
         None => {
             let type_id = num(answer, "figureTypeId").unwrap_or(1.0);
             let uid = num(answer, "uid").unwrap_or(1.0);
-            let cel = new_cel_id(seed);
+            let cel = unused_cel_id(records, seed);
             let figure = new_figure(type_id, &cel, new_ppu);
             let object = new_object(type_id, uid, new_ppu);
-            Some(Target { layer: layer.into(), tick, key, start, end, matrix: matrix(&figure, &object)?, cel, created: true, figure, object, ppu: new_ppu, source: Source::Blank, revision: 0.0, migrated_from: None })
+            Some(Target { pending_layer: None, layer: layer.into(), tick, key, start, end, matrix: matrix(&figure, &object)?, cel, created: true, figure, object, ppu: new_ppu, source: Source::Blank, revision: 0.0, migrated_from: None })
         }
     }
 }
 
 impl Target {
+    /// A blank exposure has the same position, scale and pixels before its sheet identities are allocated.
+    /// No provisional identifier is ever submitted to the document or included in a recovery copy.
+    pub(super) fn pending(records: &Value, tick: f64, new_ppu: f64, seed: u64) -> Option<Target> {
+        let mut blank = styk_doc::Obj::new();
+        blank.set("keyId", Value::str(""));
+        let mut provisional = target(records, "", tick, &Value::object(blank), new_ppu, seed)?;
+        provisional.pending_layer = Some(seed);
+        Some(provisional)
+    }
+
     /// The commit's `target` argument (`{id, tick, keyId, celId, created, selectable, figure, object}`).
     pub fn commit_target(&self) -> Value {
+        debug_assert!(self.pending_layer.is_none());
         let mut o = styk_doc::Obj::new();
         o.set("id", Value::str(&self.layer));
         o.set("tick", Value::Num(self.tick));
@@ -316,6 +349,23 @@ mod tests {
         let (a, b) = (new_cel_id(1), new_cel_id(2));
         assert_ne!(a, b);
         assert!(a.starts_with("cel-") && a.len() == 40, "{a}");
+    }
+
+    #[test]
+    fn reopening_with_the_same_clock_seed_never_reuses_a_cel() {
+        let seed = 41_u64;
+        let old = new_cel_id(seed);
+        let occupied = new_cel_id(seed.wrapping_add(0x9E37_79B9_7F4A_7C15));
+        let mut records = styk_doc::Obj::new();
+        records.set("figure_types", Value::array(vec![new_figure(1., &old, 1.), new_figure(2., &occupied, 1.)]));
+        let records = Value::object(records);
+        let next = unused_cel_id(&records, seed);
+        assert_ne!(next, old);
+        assert_ne!(next, occupied);
+        assert!(figure_of(&records, &next).is_none());
+        let provisional = Target::pending(&records, 0., 1., seed).unwrap();
+        assert_eq!(next, provisional.cel, "first-layer commit must use the same free identity as its preview");
+        assert_eq!(unused_cel_id(&Value::Null, seed), old);
     }
 
     #[test]

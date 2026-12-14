@@ -8,12 +8,24 @@ use styk_services::{Cancel, Spawner, SpawnError, input::Modifiers, worker::Worke
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Key { document: DocumentId, lineage: u64, revision: u64, tick: f64, view: View, focus_version: u64 }
+/// A short, motionless joint tap remembered only until the next press. Never a document change.
+#[derive(Clone, Copy)]
+struct JointTap { key: Key, at: [f64; 2], up: u64, selected: (u32, i32) }
+
+impl JointTap {
+    fn repeats(self, key: Key, point: [f64; 2], down: u64, uid: Option<u32>, joint: i64) -> bool {
+        self.key == key && Some(self.selected.0) == uid && i64::from(self.selected.1) == joint
+            && down.checked_sub(self.up).is_some_and(|gap| gap <= 900)
+            && (self.at[0] - point[0]).hypot(self.at[1] - point[1]) < crate::stage::input::PointerKind::Finger.slop()
+    }
+}
+
 struct Press {
     serial: u64, key: Key, cancel: Cancel, focus: Option<Arc<[String]>>,
     point: [f64; 2], selected: Option<u32>, joint: i64, modifiers: Modifiers, job: Job,
     /// Today's `pick` options: handles are shown (the Joints switch), segment bodies are picked (not by the Tweener),
     /// and neither artwork nor segment bodies are picked while handles are being edited (R held).
-    handles: bool, segments: bool, handle_edit: bool,
+    handles: bool, segments: bool, handle_edit: bool, repeat_tap: bool,
     /// What made the press: how near a joint or a segment it must be to take it.
     kind: crate::stage::input::PointerKind,
 }
@@ -43,7 +55,11 @@ enum Answer { Hit(Option<Hit>), Ids(Vec<u32>), Bounds(Option<[f64; 4]>) }
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// `root`: its figure's origin, which a two-finger turn of the figure pivots on (document units).
 /// `id`: the handle's id (`segment_id`, 0 for an origin or artwork), which a join names.
-struct Hit { uid: u32, joint: i32, kind: HitKind, select_only: bool, point: [f64; 2], root: [f64; 2], id: u32 }
+struct Hit {
+    uid: u32, joint: i32, kind: HitKind, select_only: bool, point: [f64; 2], root: [f64; 2], id: u32,
+    /// Another handle underneath. Never drag it; select it only on a short, still release.
+    behind: Option<(u32, i32)>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HitKind { Origin, Joint, Body, Artwork }
 impl Hit { fn pair(self) -> (u32, i32) { (self.uid, self.joint) } }
@@ -60,6 +76,8 @@ struct Gesture { pointer: u32, start: [f64; 2], last: [f64; 2], held: bool, drag
     /// How far the press may travel and still be a tap (its pointer's kind), and whether it has left that slop: a pen's or a
     /// finger's drag edits nothing until then, so a tap on a joint selects it and moves nothing (today's `pastSlop`).
     slop: f64, past: bool,
+    /// First-down time, then the release time. None after slop, hold, cancellation or another finger.
+    tap: Option<u64>,
     /// The Tweener: the figure a Shift press toggles on release when the press did not become a drag.
     toggle: Option<u32>,
     /// The modifiers of the last pointer event: each move reads its own, as today's `moveCanvasPointer` does.
@@ -155,6 +173,7 @@ pub struct Tools {
     submitted: bool,
     ready: Option<Reply>,
     gesture: Option<Gesture>,
+    cycle_taps: bool, last_tap: Option<JointTap>,
     /// The serial of the last session frame handed to the stage.
     shown: u64,
     tool: crate::stage::Tool,
@@ -193,6 +212,10 @@ impl Tools {
     pub fn set_hold(&mut self, hold: Hold, on: bool) {
         match hold { Hold::Isolate => self.isolate_held = on, Hold::IsolateMode => self.isolate_mode = on, Hold::Depth => self.depth_held = on, Hold::HandleEdit => self.handle_edit_held = on }
     }
+    pub(crate) fn cycle_taps(&mut self, enabled: bool) {
+        self.cycle_taps = enabled;
+        if !enabled { self.last_tap = None; }
+    }
     pub fn hold(&self, hold: Hold) -> bool {
         match hold { Hold::Isolate => self.isolate_held, Hold::IsolateMode => self.isolate_mode, Hold::Depth => self.depth_held, Hold::HandleEdit => self.handle_edit_held }
     }
@@ -203,7 +226,7 @@ impl Tools {
     pub fn tool(&self) -> crate::stage::Tool { self.tool }
     pub fn set_tool(&mut self, tool: crate::stage::Tool) {
         // Another tool ends the attach pick, as today'"'"'s `setTool` does.
-        if tool != self.tool { self.attach = None; }
+        if tool != self.tool { self.attach = None; self.last_tap = None; }
         self.tool = tool;
     }
     /// Rectangle selects: Bounds (`true`) or Origins.
@@ -250,7 +273,7 @@ impl Tools {
         Self::start_query(spawner, wake, pick)
     }
     fn start_query(spawner: &dyn Spawner, wake: Arc<dyn Fn() + Send + Sync>, query: impl FnMut(Request) -> Reply + Send + 'static) -> Result<Self, SpawnError> {
-        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None, twice: None, tween: TweenType::Breakdown,
+        Ok(Self { lane: Some(Worker::start(spawner, "styk-select", query, wake)?), retired: Vec::new(), current: None, serial: 0, pointer: None, waiting: None, submitted: false, ready: None, gesture: None, cycle_taps: false, last_tap: None, shown: 0, tool: crate::stage::Tool::Select, bounds: false, fit: None, menu: None, twice: None, tween: TweenType::Breakdown,
             isolate_held: false, isolate_mode: false, depth_held: false, handle_edit_held: false, unique_duplicates: false, twist: None, kind: crate::stage::input::PointerKind::Mouse, attach: None, notice: None, pressed: None })
     }
     pub fn cancel(&mut self) {
@@ -281,6 +304,7 @@ impl Tools {
 
     pub fn pointer(&mut self, pointer: Pointer, documents: &mut Documents, surface: &Surface, view_state: &crate::view_state::ViewState, session: &mut answers::Session) -> Result<(), Msg> {
         if pointer.phase == PointerPhase::Cancel {
+            self.last_tap = None;
             self.cancel_pointer(Some(pointer.id));
             if self.gesture.as_ref().is_some_and(|gesture| gesture.pointer == pointer.id) { self.abort(documents, surface, session); }
             return Ok(());
@@ -289,7 +313,14 @@ impl Tools {
             let Some(gesture) = self.gesture.as_mut().filter(|gesture| gesture.pointer == pointer.id) else { return Ok(()); };
             gesture.last = pointer.point;
             gesture.modifiers = pointer.modifiers;
-            if pointer.phase == PointerPhase::Up { gesture.held = false; }
+            if gesture.tap.is_some_and(|down| pointer.time.checked_sub(down).is_none_or(|t| t > crate::stage::touch::MULTI_TAP_MS))
+                || gesture.tap.is_some() && (gesture.travelled() || pointer.modifiers != Modifiers::NONE) {
+                gesture.tap = None;
+            }
+            if pointer.phase == PointerPhase::Up {
+                gesture.held = false;
+                gesture.tap = gesture.tap.map(|_| pointer.time);
+            }
             // The Tweener's press becomes a tween once it travels 3 px sideways (its pick has answered by then).
             if self.tool == crate::stage::Tool::Tweener && pointer.phase == PointerPhase::Move && !self.pending()
                 && let Some(gesture) = self.gesture.as_ref().filter(|g| g.drag.is_none() && g.held && (g.last[0] - g.start[0]).abs() >= WAIT_SLOP.max(g.slop)) {
@@ -328,6 +359,9 @@ impl Tools {
             let result = self.apply(pointer.phase == PointerPhase::Up, documents, surface, session);
             if pointer.phase == PointerPhase::Up {
                 let finished = self.finish(documents, surface, view_state, session);
+                if result.is_ok() && finished.is_ok() {
+                    self.complete_tap(documents, surface, view_state, session, false)?;
+                }
                 // A released marquee asks the worker which figures it takes.
                 if let Some(gesture) = self.gesture.take_if(|gesture| gesture.marquee.is_some()) {
                     let (toggle, initial) = gesture.marquee.unwrap_or_default();
@@ -335,6 +369,13 @@ impl Tools {
                     if (rect[2] - rect[0]).hypot(rect[3] - rect[1]) > MARQUEE_MIN.max(gesture.slop) {
                         let job = Job::Marquee { rect, bounds: self.bounds, toggle, initial };
                         return result.and(finished).and(self.submit_job(job, gesture.start, pointer.modifiers, documents, surface, view_state));
+                    }
+                    if !toggle && pointer.kind == crate::stage::input::PointerKind::Finger
+                        && let Some(id) = documents.active().map(|doc| doc.id()) {
+                        result?;
+                        finished?;
+                        select(documents, id, None, -1, false, false, session)?;
+                        return Ok(());
                     }
                     return result.and(finished);
                 }
@@ -362,7 +403,10 @@ impl Tools {
         if !takes { return Ok(()); }
         self.cancel();
         if self.gesture.is_some() { self.abort(documents, surface, session); }
-        self.gesture = Some(Gesture { pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None, slop: pointer.kind.slop(), past: pointer.kind.slop() == 0.0, toggle: None, modifiers: pointer.modifiers, wait: None, hit: None, stretch: false, bend: pointer.button == Button::Right });
+        let tap = (self.cycle_taps && pointer.kind == crate::stage::input::PointerKind::Finger
+            && pointer.button == Button::Left && pointer.modifiers == Modifiers::NONE && !self.handle_edit_held
+            && self.tool == crate::stage::Tool::Select).then_some(pointer.time);
+        self.gesture = Some(Gesture { tap, pointer: pointer.id, start: pointer.point, last: pointer.point, held: true, drag: None, marquee: None, slop: pointer.kind.slop(), past: pointer.kind.slop() == 0.0, toggle: None, modifiers: pointer.modifiers, wait: None, hit: None, stretch: false, bend: pointer.button == Button::Right });
         self.pointer = Some(pointer.id);
         self.kind = pointer.kind;
         self.submit_job(Job::Press, pointer.point, pointer.modifiers, documents, surface, view_state)
@@ -377,7 +421,14 @@ impl Tools {
         let cancel = Cancel::new();
         self.current = Some((key, cancel.clone()));
         let handles = surface.switches().joints;
-        self.waiting = Some(Press { serial: self.serial, key, cancel, focus: view_state.layer_focus_lock(document.id(), document.lineage()), point,
+        let previous = self.last_tap.take();
+        if let Some(gesture) = &mut self.gesture
+            && (view.selection.uids.len() > 1 || job != Job::Press || !handles) {
+            gesture.tap = None;
+        }
+        let repeat_tap = previous.zip(self.gesture.as_ref().and_then(|gesture| gesture.tap))
+            .is_some_and(|(tap, down)| tap.repeats(key, point, down, view.selection.uid, view.selection.joint));
+        self.waiting = Some(Press { repeat_tap, serial: self.serial, key, cancel, focus: view_state.layer_focus_lock(document.id(), document.lineage()), point,
             selected: view.selection.uid, joint: view.selection.joint, modifiers, job,
             handles, segments: handles && self.tool != crate::stage::Tool::Tweener, handle_edit: self.handle_edit_held, kind: self.kind });
         self.flush(documents);
@@ -514,6 +565,13 @@ impl Tools {
                 if let Some(gesture) = self.gesture.as_mut().filter(|gesture| gesture.held) { gesture.marquee = Some((true, initial)); }
                 return Ok(false);
             }
+            // The first finger may still become a two-finger camera gesture. A quick pick should not
+            // deselect earlier than a slow one: commit empty finger taps only after release.
+            if self.kind == crate::stage::input::PointerKind::Finger
+                && let Some(gesture) = self.gesture.as_mut().filter(|gesture| gesture.held) {
+                gesture.marquee = Some((false, Vec::new()));
+                return Ok(false);
+            }
             select(documents, id, None, -1, false, false, session)?;
             if self.gesture.as_ref().is_some_and(|gesture| !gesture.held) { self.gesture = None; }
             if let Some(gesture) = self.gesture.as_mut() { gesture.marquee = Some((false, Vec::new())); }
@@ -558,7 +616,29 @@ impl Tools {
             }
             return Ok(true);
         }
+        // A release may beat the worker's answer. It is the same tap, without even a provisional drag.
+        if self.complete_tap(documents, surface, view_state, session, true)? {
+            self.gesture = None;
+            return Ok(true);
+        }
         self.begin_figure(hit, modifiers, false, documents, surface, session)?;
+        Ok(true)
+    }
+
+    /// A resolved press already selected its joint. A still release may now take the next; once the finger
+    /// moved, the original drag owns the whole gesture. Both asynchronous orderings converge here.
+    fn complete_tap(&mut self, documents: &mut Documents, surface: &Surface, state: &crate::view_state::ViewState, session: &mut answers::Session, delayed: bool) -> Result<bool, Msg> {
+        let Some(gesture) = self.gesture.as_ref().filter(|g| !g.held) else { return Ok(false); };
+        let Some((up, hit)) = gesture.tap.zip(gesture.hit) else { return Ok(false); };
+        if !matches!(hit.kind, HitKind::Joint | HitKind::Origin) { return Ok(false); }
+        let Some((key, _)) = self.current.as_ref() else { return Ok(false); };
+        let Some(doc) = documents.active() else { return Ok(false); };
+        if doc.id() != key.document || doc.lineage() != key.lineage || doc.revision() != key.revision
+            || state.version() != key.focus_version || surface.view() != Some(key.view)
+            || !doc.view().is_ok_and(|view| view.tick == key.tick) { return Ok(false); }
+        let selected = hit.behind.unwrap_or_else(|| hit.pair());
+        if delayed || hit.behind.is_some() { select(documents, key.document, Some(selected.0), selected.1, false, false, session)?; }
+        self.last_tap = Some(JointTap { key: *key, at: gesture.start, up, selected });
         Ok(true)
     }
 
@@ -757,6 +837,7 @@ impl Tools {
     /// A pointer was lost (the platform cancelled it: a palm, a gesture the system took, a second finger): its pick is
     /// dropped and the edit its press began is undone. `None`: every pointer.
     pub fn cancel_gesture(&mut self, pointer: Option<u32>, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) {
+        self.last_tap = None;
         self.cancel_pointer(pointer);
         if self.gesture.as_ref().is_some_and(|gesture| pointer.is_none_or(|id| gesture.pointer == id)) { self.abort(documents, surface, session); }
     }
@@ -767,7 +848,9 @@ impl Tools {
     /// that has not answered, the Tweener) is left for the caller to undo, and the fingers move the view.
     pub fn second_finger(&mut self, documents: &mut Documents, surface: &Surface, session: &mut answers::Session) -> crate::stage::touch::Together {
         use crate::stage::touch::Together;
-        let Some(gesture) = self.gesture.as_ref().filter(|gesture| gesture.held) else { return Together::View };
+        self.last_tap = None;
+        let Some(gesture) = self.gesture.as_mut().filter(|gesture| gesture.held) else { return Together::View };
+        gesture.tap = None;
         let joint_drag = gesture.drag.as_ref().is_some_and(|drag| matches!(drag.kind, DragKind::Joint));
         let hit = gesture.hit;
         match hit {
@@ -989,14 +1072,21 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
     // hidden static endpoints, then the artwork (a segment's body before the figure's).
     let preferred = (request.modifiers.contains(Modifiers::ALT) && !request.handle_edit).then_some(request.selected).flatten();
     let root = |uid: u32| scene.objects.iter().find(|object| object.uid == uid).map_or([f64::NAN; 2], |object| object.root);
-    let handle_hit = |handle: &picking::Handle| Hit { uid: handle.uid, joint: handle.joint, root: root(handle.uid), id: handle.id,
+    let handle_hit = |handle: &picking::Handle| Hit { behind: None, uid: handle.uid, joint: handle.joint, root: root(handle.uid), id: handle.id,
         kind: if handle.kind == picking::Kind::Origin { HitKind::Origin } else { HitKind::Joint },
         select_only: handle.action == picking::Action::Select, point: handle.point };
     if targets.is_some() {
         return Ok(prepared.hover(world, matrix, None, request.kind.reach()).map(|hit| handle_hit(&handles.handles[hit.handle])));
     }
     if request.handles {
-        if let Some(hit) = prepared.hover(world, matrix, preferred, request.kind.reach()) { return Ok(Some(handle_hit(&handles.handles[hit.handle]))); }
+        if let Some(hit) = prepared.hover(world, matrix, preferred, request.kind.reach()) {
+            if request.repeat_tap && let Some(uid) = request.selected
+                && let Some((current, next)) = crate::stage::picking::overlapping(&handles.handles, (uid, request.joint as i32), hit.handle, world, matrix) {
+                let other = &handles.handles[next];
+                return Ok(Some(Hit { behind: Some((other.uid, other.joint)), ..handle_hit(&handles.handles[current]) }));
+            }
+            return Ok(Some(handle_hit(&handles.handles[hit.handle])));
+        }
         let static_handles = picking::handles(&scene, &frame, &picking::HandleOptions { select_static: true, ..options }).map_err(|_| ())?;
         let static_prepared = crate::stage::picking::Prepared { scene: &scene, frame: &frame, handles: &static_handles.handles };
         if let Some(hit) = static_prepared.hover(world, matrix, preferred, request.kind.reach()) { return Ok(Some(handle_hit(&static_handles.handles[hit.handle]))); }
@@ -1014,7 +1104,7 @@ fn query(request: &Request) -> Result<Option<Hit>, ()> {
         return Ok(Some(Hit { kind: HitKind::Body, ..handle_hit(handle) }));
     }
     // The figure's artwork only selects it.
-    Ok(body.map(|hit| Hit { uid: hit.uid, joint: -1, kind: HitKind::Artwork, select_only: true, root: root(hit.uid), id: 0,
+    Ok(body.map(|hit| Hit { behind: None, uid: hit.uid, joint: -1, kind: HitKind::Artwork, select_only: true, root: root(hit.uid), id: 0,
         point: root(hit.uid) }))
 }
 
@@ -1048,7 +1138,7 @@ mod tests {
             let view = View::default();
             let request = Request { press: Press {
                 serial: 1, key: Key { document: DocumentId::preview(1), lineage: generation.lineage, revision: generation.revision, tick: 0., view, focus_version: 0 },
-                cancel: Cancel::new(), focus: focus.map(|id| vec![id.to_owned()].into()), point: view.document_to_stage([480., 280.], [960, 540], None), selected: None, joint: -1, modifiers: Modifiers::NONE, job: Job::Press, handles: true, segments: true, handle_edit: false, kind: crate::stage::input::PointerKind::Mouse,
+                cancel: Cancel::new(), focus: focus.map(|id| vec![id.to_owned()].into()), point: view.document_to_stage([480., 280.], [960, 540], None), selected: None, joint: -1, modifiers: Modifiers::NONE, job: Job::Press, handles: true, segments: true, handle_edit: false, repeat_tap: false, kind: crate::stage::input::PointerKind::Mouse,
             }, records, source: source.clone() };
             assert_eq!(query(&request).unwrap().map(Hit::pair), expected, "saved={saved}, focus={focus:?}");
         }
@@ -1081,7 +1171,7 @@ mod tests {
             let cancel = Cancel::new();
             let key = Key { document: DocumentId::preview(1), lineage: generation.lineage, revision: generation.revision, tick: 0., view: View::default(), focus_version: 0 };
             tools.current = Some((key, cancel.clone()));
-            let request = Request { press: Press { serial: 1, key, cancel: cancel.clone(), focus: None, point: [0., 0.], selected: None, joint: -1, modifiers: Modifiers::NONE, job: Job::Press, handles: true, segments: true, handle_edit: false, kind: crate::stage::input::PointerKind::Mouse }, source: Arc::new(Source { generation, dropped }), records: Value::Null };
+            let request = Request { press: Press { serial: 1, key, cancel: cancel.clone(), focus: None, point: [0., 0.], selected: None, joint: -1, modifiers: Modifiers::NONE, job: Job::Press, handles: true, segments: true, handle_edit: false, repeat_tap: false, kind: crate::stage::input::PointerKind::Mouse }, source: Arc::new(Source { generation, dropped }), records: Value::Null };
             assert!(tools.lane.as_ref().unwrap().submit(request).is_ok());
             entered_rx.recv_timeout(Duration::from_secs(20)).unwrap();
             if teardown { drop(tools); } else { tools.cancel(); drop(tools); }

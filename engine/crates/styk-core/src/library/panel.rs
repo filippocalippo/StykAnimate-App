@@ -63,6 +63,7 @@ pub enum Ask {
 pub struct SaveStamp { pub document: DocumentId, pub revision: u64, pub uids: Vec<f64>, pub tick: f64 }
 
 struct Lanes {
+    mobile: Arc<std::sync::atomic::AtomicBool>,
     store: Worker<StoreJob, (u64, StoreDone)>,
     thumbs: Worker<ThumbJob, ThumbDone>,
     hover: Worker<HoverJob, (u64, HoverDone)>,
@@ -132,6 +133,8 @@ pub struct Panel {
     selected: Option<ItemId>,
     background: Background,
     viewport: [f64; 5],
+    // None uses the desktop grid as before. An explicit page of zero cards closes a paged mobile view.
+    page: Option<(usize, usize)>,
     visible: bool,
     status: Option<(Status, Option<u64>)>,
     rename: Option<model::Rename>,
@@ -193,7 +196,7 @@ impl Default for Panel {
         let mut panel = Panel {
             lanes: None, serial: 0, source: Source::Mine, search: String::new(), filter: Filter::All, folder: Arc::from(""),
             entries: Vec::new(), ids: HashMap::new(), available: false, selected: None, background: Background::Auto,
-            viewport: [0.0; 5], visible: false, status: None, rename: None, selection_count: 0, selection_due: None,
+            viewport: [0.0; 5], page: None, visible: false, status: None, rename: None, selection_count: 0, selection_due: None,
             store_flight: None, store_queue: VecDeque::new(), listing: None, thumbs: HashMap::new(), thumb_order: VecDeque::new(),
             thumb_flight: None, hover: Hover::Idle, hover_over: None, hover_closing: false, hover_failed: Default::default(),
             press: None, suppress: false, scroll_due: None, inserting: None, retry: None, menu_open: false, asks: Vec::new(),
@@ -243,7 +246,9 @@ impl Panel {
     /// Starts the lanes on the injected services; the panel lists its folder when it is first shown.
     pub fn start(&mut self, spawner: &dyn Spawner, services: Services, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), SpawnError> {
         let store = Store::new(services.root.clone(), services.files.clone());
+        store.mobile.store(self.page.is_some(), std::sync::atomic::Ordering::Relaxed);
         self.lanes = Some(Lanes {
+            mobile: store.mobile.clone(),
             store: lanes::store_lane(spawner, store.clone(), services.reveal.clone(), wake.clone())?,
             thumbs: lanes::thumb_lane(spawner, store.clone(), services.images.clone(), wake.clone())?,
             hover: lanes::hover_lane(spawner, store, services.clock, wake)?,
@@ -481,8 +486,27 @@ impl Panel {
         }
     }
 
-    /// The cards within 150 px of the grid's visible part.
+    /// A mobile sheet reports card indices directly rather than pretending to be a desktop dock.
+    pub(crate) fn visible_page(&mut self, first: usize, count: usize) {
+        if self.page.is_none() && let Some(lanes) = &self.lanes {
+            lanes.mobile.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.page = Some((first, count.min(48)));
+    }
+
+    /// The reserved root is identified by its store-relative identity, never a translated title.
+    pub fn is_mobile_bin(&self, id: ItemId) -> bool {
+        self.page.is_some() && self.ids.get(store::MOBILE_BIN) == Some(&id)
+    }
+
+    /// The current page, or the cards within 150 px of the grid's visible part.
     fn visible_cards(&self) -> Vec<&Entry2> {
+        if let Some((first, count)) = self.page {
+            if count == 0 { return Vec::new(); }
+            let shown = self.shown();
+            let start = first.min(shown.len().saturating_sub(1) / count * count);
+            return shown.into_iter().skip(start).take(count).collect();
+        }
         let [_, _, width, offset, height] = self.viewport;
         let shown = self.shown();
         let grid = grid::layout(width, shown.len());
@@ -501,7 +525,7 @@ impl Panel {
             }
             return;
         }
-        if !self.visible || self.fenced { return; }
+        if self.fenced || !self.page.map_or(self.visible, |(_, count)| count > 0) { return; }
         let wanted = self.visible_cards().into_iter().filter(|entry| entry.item.kind != Kind::Folder).map(|entry| Self::key(&entry.item)).find(|key| !self.thumbs.contains_key(key));
         let Some(key) = wanted else { return };
         let ticket = self.ticket();
@@ -614,7 +638,7 @@ impl Panel {
             Event::Filter(filter) => { self.filter = filter; self.stop_hover(); }
             Event::OpenFolder(folder) => {
                 if self.busy() { return effects; }
-                if super::store::parts(&folder).is_ok() { self.list(folder, now); }
+                if store::parts_for(&folder, self.page.is_some()).is_ok() { self.list(folder, now); }
             }
             // The click a drag ends with is swallowed (`suppressClick`), once, until the next press.
             Event::Select(item) => {
@@ -622,6 +646,15 @@ impl Panel {
                 if self.entry(item).is_some() { self.selected = Some(item); }
             }
             Event::Activate(item) => { if !std::mem::take(&mut self.suppress) { self.open(item, now); } }
+            Event::RestoreFromBin(id) => {
+                if self.page.is_some_and(|(_, count)| count > 0) && !self.busy() && !self.fenced
+                    && self.dialog.is_none() && self.folder.as_ref() == store::MOBILE_BIN
+                    && let Some(entry) = self.target().filter(|entry| entry.id == id).cloned() {
+                    let work = StoreWork::MobileBin { path: entry.item.path, restore: true };
+                    let report = Write::Move { folder: Arc::from(""), name: entry.item.name, dialog: false };
+                    self.enqueue(work, Purpose::Write(report), now);
+                }
+            }
             Event::Step(step) => {
                 let ids: Vec<_> = self.model.cards.iter().map(|card| card.id).collect();
                 if let Some(next) = self.model.tab_stop.and_then(|from| grid::neighbour(&ids, &self.model.grid.rects, from, step)) {
@@ -798,6 +831,17 @@ impl Panel {
     /// A registry command the panel owns (`Owner::Library`).
     pub fn run(&mut self, id: CommandId, cx: &Cx<'_>) -> Vec<Effect> {
         let mut effects = Vec::new();
+        // Keep the private bin reachable. Its contents can be restored or moved elsewhere,
+        // never permanently removed through the registry, even from a command palette.
+        if self.page.is_some() && self.source == Source::Mine {
+            let bin = store::MOBILE_BIN;
+            let reserved = self.target().is_some_and(|entry| entry.item.path.as_ref() == bin);
+            let inside = self.folder.split('/').next() == Some(bin);
+            if (reserved && matches!(id, CommandId::LibraryRename | CommandId::LibraryMove | CommandId::LibraryRemove))
+                || (inside && matches!(id, CommandId::LibraryRemove | CommandId::LibraryNewFolder | CommandId::AddToLibrary)) {
+                return effects;
+            }
+        }
         match id {
             CommandId::LibraryBackgroundAuto => self.background = Background::Auto,
             CommandId::LibraryBackgroundLight => self.background = Background::Light,
@@ -874,7 +918,7 @@ impl Panel {
         match result {
             Ok(listing) => {
                 *browse = listing.folder.clone();
-                *rows = listing.items.iter().filter(|item| item.kind == Kind::Folder && item.path != *path).map(|item| (item.path.clone(), item.name.clone())).collect();
+                *rows = listing.items.iter().filter(|item| item.kind == Kind::Folder && item.path != *path && item.path.as_ref() != store::MOBILE_BIN).map(|item| (item.path.clone(), item.name.clone())).collect();
                 *error = None;
                 if overlay.is_none() {
                     let initial = if listing.folder.is_empty() && rows.is_empty() { model::ids::DIALOG_CANCEL } else { model::ids::move_row(0) };
@@ -895,7 +939,13 @@ impl Panel {
                 *busy = true;
                 (StoreWork::Change { path: path.clone(), name: None, folder: Some(browse.clone()) }, Purpose::Write(Write::Move { folder: browse.clone(), name: name.clone(), dialog: true }))
             }
-            Some(Dialog::Remove { path, busy: busy @ false, .. }) => { *busy = true; (StoreWork::Trash(path.clone()), Purpose::Write(Write::Trash)) }
+            Some(Dialog::Remove { path, busy: busy @ false, .. }) => {
+                *busy = true;
+                let work = if self.page.is_some() {
+                    StoreWork::MobileBin { path: path.clone(), restore: false }
+                } else { StoreWork::Trash(path.clone()) };
+                (work, Purpose::Write(Write::Trash))
+            }
             _ => return,
         };
         self.enqueue(work.0, work.1, now);
@@ -1217,7 +1267,9 @@ impl Panel {
                 _ => Msg::new("userLibrary.nameDoubleClickToInsertOrDragOntoThe").with("name", name.clone()).with("value1", ""),
             } };
             Card {
-                id: entry.id, focus: model::ids::card(entry.id), name: Label::Plain(name.clone()), kind: item.kind,
+                id: entry.id, focus: model::ids::card(entry.id),
+                name: if item.path.as_ref() == store::MOBILE_BIN { Label::key("course.trash") } else { Label::Plain(name.clone()) },
+                kind: item.kind,
                 badge: match item.kind { Kind::Movieclip => Some(model::Badge::Clip), Kind::Set => Some(model::Badge::Set), _ => None },
                 thumbnail,
                 hint: (item.kind == Kind::Movieclip).then(|| Label::key(if playing.is_some() { "libraryHoverPreview.playing" } else { "userLibrary.hoverToPlay" })),
@@ -1237,7 +1289,8 @@ impl Panel {
             if !path.is_empty() { path.push('/'); }
             path.push_str(part);
             let index = crumbs.len();
-            crumbs.push(Crumb { folder: Arc::from(path.as_str()), label: Label::Plain(Arc::from(part)), title: Label::Plain(Arc::from(part)), current: false, drop_target: destination == Destination::Crumb(index) });
+            let label = if path == store::MOBILE_BIN { Label::key("course.trash") } else { Label::Plain(Arc::from(part)) };
+            crumbs.push(Crumb { folder: Arc::from(path.as_str()), label: label.clone(), title: label, current: false, drop_target: destination == Destination::Crumb(index) });
         }
         if let Some(last) = crumbs.last_mut() { last.current = true; }
         let busy = self.busy();

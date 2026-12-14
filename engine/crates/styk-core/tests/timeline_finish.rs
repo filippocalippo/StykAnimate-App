@@ -20,8 +20,38 @@ struct Rig {
     /// The files the documents host reads and writes through (Import audio reads a recording from them).
     files: Arc<styk_services::files::fake::MemoryFiles>,
 }
+#[test]
+fn advanced_add_after_undo_uses_the_restored_cursor_not_a_stale_held_pose() {
+    let mut rig = Rig::open(include_bytes!("../../../tests/edit/motion-path.document.json"));
+    rig.core.dispatch(Command::Run(Id::TimelineAdvanced));
+    rig.settle();
+    let initial = rig.core.timeline().model().total;
+    assert_eq!(initial, 21);
+    for _ in 0..2 {
+        rig.core.dispatch(Command::Run(Id::AddFrame));
+        rig.settle();
+        let model = rig.core.timeline().model();
+        assert_eq!(model.total, initial + 1, "the current key must be duplicated");
+        assert_eq!(model.tick, 1.);
+        assert_eq!(model.selected.first(), Some(1));
+        rig.core.dispatch(Command::Run(Id::Undo));
+        rig.settle();
+        let model = rig.core.timeline().model();
+        assert_eq!(model.total, initial);
+        assert_eq!(model.tick, 0.);
+        assert_ne!(model.selected.first(), Some(1), "the edit cursor cannot point at a held pose after undo");
+    }
+    rig.core.dispatch(Command::Run(Id::Redo));
+    rig.settle();
+    assert_eq!(rig.core.timeline().model().tick, 1.);
+    assert_eq!(rig.core.timeline().model().total, initial + 1);
+}
+
 impl Rig {
     fn new() -> Self {
+        Self::open(include_bytes!("../../../tests/edit/property-sheet.document.json"))
+    }
+    fn open(bytes: &[u8]) -> Self {
         let mut core = Core::default();
         let files = Arc::new(styk_services::files::fake::MemoryFiles::default());
         let (send, wake) = mpsc::channel();
@@ -38,7 +68,6 @@ impl Rig {
                 notify: notify.clone(),
             })
             .unwrap();
-        let bytes: &[u8] = include_bytes!("../../../tests/edit/property-sheet.document.json");
         assert!(matches!(
             core.dispatch_document(styk_core::documents::Request::OpenBytes { bytes: Arc::from(bytes), name: "Timeline.styk".into() }),
             Ok(styk_core::documents::Effect::Started(_))

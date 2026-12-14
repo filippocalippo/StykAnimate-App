@@ -311,6 +311,11 @@ impl Panel {
     /// Starts reading a recording for Import audio through `files`; it is added when read (`refresh_extras`, then `drain`).
     pub(super) fn import(&mut self, path: styk_services::files::FileTarget, files: Option<Arc<dyn styk_services::files::Files>>, track: Option<String>, start: Option<f64>) -> Result<(), Msg> {
         let files = files.ok_or_else(invalid)?;
+        let identity = self.model.identity.ok_or_else(invalid)?;
+        let owner = (identity.document, identity.lineage);
+        let start = start.unwrap_or_else(|| self.model.tick.max(0.) / self.model.fps.max(1.));
+        if !start.is_finite() || start < 0. { return Err(invalid()); }
+        if self.importing.is_some() || self.recording.is_some() { return Err(Msg::new("native.timeline.audioReading")); }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let id = format!("sound-{stamp:x}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
@@ -318,7 +323,7 @@ impl Panel {
         let decoder = self.audio.as_ref().map(|audio| audio.store().decoder().clone());
         match worker.submit(ImportJob { path, files, id, decoder }) {
             Ok(()) => {
-                self.importing = Some((track, start));
+                self.importing = Some(super::ImportTarget { owner, track, start });
                 self.model.audio.importing = true;
                 Ok(())
             }
@@ -399,8 +404,8 @@ impl Panel {
     }
     /// A recording that was read is added once the session is free.
     pub(super) fn add_recording(&mut self, documents: &mut Documents, session: &mut answers::Session) -> Result<(), Msg> {
-        let Some((asset, track, start)) = self.recording.take() else { return Ok(()) };
-        let start = start.unwrap_or(self.model.tick.max(0.) / self.model.fps.max(1.));
+        let Some((asset, super::ImportTarget { owner, track, start })) = self.recording.take() else { return Ok(()) };
+        if !documents.active().is_some_and(|doc| (doc.id(), doc.lineage()) == owner) { return Ok(()); }
         let mut options = Obj::new();
         if let Some(track) = track {
             options.set("trackId", Value::str(&track));
@@ -416,11 +421,12 @@ impl Panel {
     /// cards' pictures. Cheap: it reads the projection and the view state, never the document's tree.
     pub(super) fn refresh_extras(&mut self, documents: &Documents, view: &ViewState) {
         // The import lane's answer.
-        if let Some(read) = self.import.as_ref().and_then(Worker::take) {
-            let (track, start) = self.importing.take().unwrap_or_default();
+        if let Some(read) = self.import.as_ref().and_then(Worker::take)
+            && let Some(target) = self.importing.take()
+        {
             self.model.audio.importing = false;
             match read {
-                Ok(asset) => self.recording = Some((asset, track, start)),
+                Ok(asset) => self.recording = Some((asset, target)),
                 Err(message) => self.notices.push(message),
             }
         }

@@ -74,6 +74,12 @@ pub const WORKING_BYTES: f64 = 512.0 * 1024.0 * 1024.0;
 
 /// What the interface sends.
 pub enum Request {
+    /// A closed rectangle or ellipse in cel coordinates, rasterised by this same worker.
+    FillShape { id: u64, points: Vec<super::pixels::Point>, color: [f64; 4] },
+    /// Read-only, asynchronous mask operation; never enters history or changes the cel.
+    SelectPixels { token: u64, query: super::pixels::Query },
+    /// A COW pixel operation, published and undone through the same path as an external stroke.
+    EditPixels { id: u64, mask: Arc<styk_drawing::mask::Mask>, edit: super::pixels::Edit },
     Begin { id: u64, erase: bool, mapping: Mapping, settings: Arc<str> },
     Sample { id: u64, x: f64, y: f64, pressure: f64, time_ms: f64, lean: Option<(f64, f64)> },
     End { id: u64 },
@@ -172,6 +178,7 @@ pub struct WetDab {
 /// What the worker answers.
 #[derive(Debug)]
 pub enum Reply {
+    PixelMask { token: u64, result: styk_drawing::Result<Option<super::pixels::Selection>> },
     /// The dabs of batch `seq`, known before the batch is rasterised: the wet ink shows them until `Tiles` with a
     /// sequence of at least `seq` is on the screen. `generate_ms` is the time the brush took to make them.
     Dabs { stroke: u64, seq: u64, dabs: Vec<WetDab>, generate_ms: f64, newest_ns: u64 },
@@ -611,6 +618,20 @@ impl State {
         self.stamp
     }
 
+    /// Shape, bucket and selection commits share the same tile-delta publication and undo path.
+    fn finish_pixels(&mut self, id: u64, result: styk_drawing::Result<Vec<TileChange>>) {
+        match result {
+            Ok(changes) => {
+                let keys: Vec<_> = changes.iter().map(|c| (i64::from(c.tx), i64::from(c.ty))).collect();
+                let stamp = self.restamp(&keys);
+                self.reply(Reply::Changed { tiles: keys, stamp });
+                let changes = Arc::new(changes);
+                self.publish(Some(id), Some(changes.clone()), &changes);
+            }
+            Err(error) => self.reply(Reply::EncodeFailed { stroke: Some(id), message: error.to_string() }),
+        }
+    }
+
     fn handle(&mut self, request: Request) -> bool {
         match request {
             Request::Shutdown => return false,
@@ -640,19 +661,25 @@ impl State {
             }
             Request::Ping { token } => self.reply(Reply::Pong { token }),
             Request::External => self.external = true,
+            Request::SelectPixels { token, query } => {
+                let result = super::pixels::query(&mut self.cel, query);
+                self.reply(Reply::PixelMask { token, result });
+            }
+            Request::EditPixels { id, mask, edit } => {
+                self.cancel_open_for_history();
+                let result = super::pixels::edit(&mut self.cel, &mask, edit, WORKING_BYTES);
+                self.finish_pixels(id, result);
+            }
+            Request::FillShape { id, points, color } => {
+                self.cancel_open_for_history();
+                let result = super::pixels::filled_shape(&mut self.cel, &points, color, WORKING_BYTES);
+                self.finish_pixels(id, result);
+            }
             Request::Fill { id, x, y, color, tolerance, expansion, gap, bounds } => {
                 self.cancel_open_for_history();
                 let options = styk_drawing::fill::FillOptions { x, y, color, tolerance, expansion, gap, bounds: styk_drawing::tiles::Rect::new(bounds[0], bounds[1], bounds[2], bounds[3]), ..Default::default() };
-                match styk_drawing::fill::flood_tiles(&mut self.cel, &options) {
-                    Ok(changes) => {
-                        let keys: Vec<(i64, i64)> = changes.iter().map(|c| (c.tx as i64, c.ty as i64)).collect();
-                        let stamp = self.restamp(&keys);
-                        self.reply(Reply::Changed { tiles: keys, stamp });
-                        let changes = Arc::new(changes);
-                        self.publish(Some(id), Some(changes.clone()), &changes);
-                    }
-                    Err(error) => self.reply(Reply::EncodeFailed { stroke: Some(id), message: error.to_string() }),
-                }
+                let result = styk_drawing::fill::flood_tiles(&mut self.cel, &options);
+                self.finish_pixels(id, result);
             }
             Request::Apply { changes, after } => {
                 self.cancel_open_for_history();

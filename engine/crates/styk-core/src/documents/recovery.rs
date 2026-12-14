@@ -33,6 +33,13 @@ pub enum Event {
 /// The background checkpoint: the projects still owed a copy, what it has done, and when its budget ends.
 struct Flush { owed: Vec<DocumentId>, written: usize, failed: usize, due: Duration }
 
+/// A first stroke or a drag can be in the worker while its tab still looks clean (or has a current
+/// recovery copy). Keep the tab in the checkpoint until the worker has settled. A cancelled edit
+/// then drops out without a write; a real commit is copied at its new revision.
+fn owed_copy(tab: &Document, committing: Option<DocumentId>) -> bool {
+    committing == Some(tab.id) || tab.dirty() && tab.recovery.current != Some(Stamp::of(tab))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stamp { id: DocumentId, lineage: u64, revision: u64, epoch: u64, depth: usize }
 impl Stamp { fn of(tab: &Document) -> Self { Self { id: tab.id, lineage: tab.scopes.first().map_or(tab.lineage(), |scope| scope.parent.lineage), revision: tab.revision(), epoch: tab.epoch, depth: tab.scopes.len() } } }
@@ -240,7 +247,8 @@ impl Documents {
     pub fn checkpoint_all(&mut self, budget: Duration) -> usize {
         let Some(host) = self.recovery.as_mut() else { return 0; };
         if host.quitting { return 0; }
-        let owed: Vec<DocumentId> = self.tabs.iter().filter(|tab| tab.dirty() && tab.recovery.current != Some(Stamp::of(tab))).map(|tab| tab.id).collect();
+        let committing = self.active.filter(|_| host.activity.committing);
+        let owed: Vec<DocumentId> = self.tabs.iter().filter(|tab| owed_copy(tab, committing)).map(|tab| tab.id).collect();
         let due = host.clock.now().saturating_add(budget);
         let flush = host.flush.get_or_insert_with(|| Flush { owed: Vec::new(), written: 0, failed: 0, due });
         for id in owed { if !flush.owed.contains(&id) { flush.owed.push(id); } }
@@ -380,7 +388,8 @@ impl Documents {
         // The background checkpoint: done when no project is owed a copy any more, or at the end of its budget.
         if let Some(flush) = host.flush.as_mut() {
             let tabs = &self.tabs;
-            flush.owed.retain(|id| tabs.iter().any(|tab| tab.id == *id && tab.dirty() && tab.recovery.current != Some(Stamp::of(tab))));
+            let committing = self.active.filter(|_| host.activity.committing);
+            flush.owed.retain(|id| tabs.iter().any(|tab| tab.id == *id && owed_copy(tab, committing)));
             if flush.owed.is_empty() || now >= flush.due {
                 let flush = host.flush.take()?;
                 let complete = flush.owed.is_empty() && flush.failed == 0;
@@ -452,7 +461,8 @@ impl Documents {
             let cancelled = pending.cancel.is_cancelled() || matches!(failure, Some(HostError::Save(ref error)) if matches!(**error, styk_engine::save::SaveError::Cancelled));
             // A background checkpoint counts its copies: written once current, failed once (a cancelled one is tried again).
             if kind == Kind::Forced && let Some(flush) = host.flush.as_mut() && let Some(at) = flush.owed.iter().position(|id| *id == stamp.id) {
-                if current && failure.is_none() { flush.owed.remove(at); flush.written += 1; }
+                let committing = host.activity.committing && self.active == Some(stamp.id);
+                if current && failure.is_none() && !committing { flush.owed.remove(at); flush.written += 1; }
                 else if failure.is_some() && !cancelled { flush.owed.remove(at); flush.failed += 1; }
             }
             if current && failure.is_none() { host.copy_failure = None; }

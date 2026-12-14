@@ -132,7 +132,7 @@ impl Requirement {
 }
 
 /// Cheap facts read from the owning features at dispatch time. Never cached in the registry.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gates {
     pub mode: Option<Mode>,
     pub desktop: bool,

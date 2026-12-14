@@ -152,6 +152,8 @@ pub struct StrokeInput {
     barrel_held: bool,
     limit_hit: bool,
     last_end: Option<(f64, f64)>,
+    /// An Android contact can be revoked *after* accepted samples by palm rejection.
+    revocable: bool,
     interrupted: u64,
     damaged: u64,
 }
@@ -217,17 +219,48 @@ impl StrokeInput {
         }
     }
 
+    pub(super) fn set_revocable(&mut self, yes: bool) { self.revocable = yes; }
+
+    /// The non-brush tools use the same pen history and finger policy as brushes, including across tool changes.
+    pub(super) fn observe_contact(&mut self, event: &InputEvent) {
+        match event {
+            InputEvent::Sample(sample) if matches!(sample.tool, Tool::Pen | Tool::Eraser) => {
+                self.last_pen_ns = Some(sample.time_ns);
+                match sample.phase {
+                    Phase::Down => {
+                        self.pen_down = Some(sample.pointer);
+                        self.pen_seen = true;
+                    }
+                    Phase::Up if self.pen_down == Some(sample.pointer) => self.pen_down = None,
+                    _ => {}
+                }
+            }
+            InputEvent::Interrupted { pointer, .. } if self.pen_down == Some(*pointer) => self.pen_down = None,
+            _ => {}
+        }
+    }
+
+    pub(super) fn admitted(&self, sample: &PenSample, finger: FingerDraw) -> bool {
+        sample.tool != Tool::Touch || (!self.palm(sample) && match finger {
+            FingerDraw::Never => false,
+            FingerDraw::Auto => !self.pen_seen,
+            FingerDraw::Always => true,
+        })
+    }
+
     /// Takes one event.
     pub fn feed(&mut self, event: &InputEvent, context: &Context, out: &mut Vec<StrokeCommand>) {
+        self.observe_contact(event);
         match event {
             InputEvent::Sample(sample) => self.sample(sample, context, out),
             InputEvent::Interrupted { pointer, reason, .. } => {
-                if self.pen_down == Some(*pointer) {
-                    self.pen_down = None;
-                }
                 if self.active.is_some_and(|a| a.pointer == *pointer) {
                     self.interrupted += 1;
-                    self.end(out);
+                    if self.revocable && *reason == InterruptReason::Canceled {
+                        self.discard(out);
+                    } else {
+                        self.end(out);
+                    }
                 }
                 if *reason == InterruptReason::FocusLost {
                     self.barrel_held = false;
@@ -243,18 +276,6 @@ impl StrokeInput {
     }
 
     fn sample(&mut self, sample: &PenSample, context: &Context, out: &mut Vec<StrokeCommand>) {
-        let pen = matches!(sample.tool, Tool::Pen | Tool::Eraser);
-        if pen {
-            self.last_pen_ns = Some(sample.time_ns);
-            match sample.phase {
-                Phase::Down => {
-                    self.pen_down = Some(sample.pointer);
-                    self.pen_seen = true;
-                }
-                Phase::Up if self.pen_down == Some(sample.pointer) => self.pen_down = None,
-                _ => {}
-            }
-        }
         if sample.tool == Tool::Touch && self.palm(sample) {
             return;
         }
@@ -294,16 +315,7 @@ impl StrokeInput {
         if self.active.is_some() || context.playing || context.space_held || context.tool == ToolMode::Pan || !context.contains(sample.x, sample.y) {
             return;
         }
-        if sample.tool == Tool::Touch {
-            let draws = match context.finger {
-                FingerDraw::Always => true,
-                FingerDraw::Auto => !self.pen_seen,
-                FingerDraw::Never => false,
-            };
-            if !draws {
-                return;
-            }
-        }
+        if !self.admitted(sample, context.finger) { return; }
         self.barrel_held = sample.buttons.contains(PenButtons::BARREL);
         let modifiers = sample.modifiers;
         let id = self.next_id + 1;
@@ -614,6 +626,46 @@ mod tests {
         assert!(!input.active());
         input.discard(&mut out);
         assert_eq!(out.len(), 1, "nothing left to discard");
+    }
+
+    #[test]
+    fn only_a_revoked_mobile_contact_discards_its_samples_not_a_desktop_capture_loss() {
+        let mapping = Mapping::default();
+        for (revocable, reason, want_cancel) in [
+            (true, InterruptReason::Canceled, true),
+            (true, InterruptReason::CaptureLost, false),
+            (false, InterruptReason::Canceled, false),
+        ] {
+            let mut input = StrokeInput::new();
+            input.set_revocable(revocable);
+            let mut ctx = context(&mapping);
+            ctx.finger = FingerDraw::Always;
+            let mut touch = sample(1, Phase::Down);
+            touch.tool = Tool::Touch;
+            run(&mut input, &ctx, &[touch]);
+            assert!(input.active());
+            let mut out = Vec::new();
+            input.feed(&InputEvent::Interrupted { pointer: touch.pointer, time_ns: 2, reason }, &ctx, &mut out);
+            assert_eq!(out, vec![if want_cancel { StrokeCommand::Cancel { id: 1 } } else { StrokeCommand::End { id: 1 } }]);
+            assert!(!input.active());
+        }
+    }
+
+    #[test]
+    fn the_pen_used_for_a_shape_also_rejects_palms_when_switching_to_a_brush() {
+        let mut input = StrokeInput::new();
+        let mut touch = sample(25, Phase::Down);
+        touch.tool = Tool::Touch;
+        touch.pointer = 2;
+        assert!(input.admitted(&touch, FingerDraw::Auto));
+        input.observe_contact(&InputEvent::Sample(sample(1, Phase::Down)));
+        assert!(!input.admitted(&touch, FingerDraw::Always));
+        input.observe_contact(&InputEvent::Sample(sample(2, Phase::Up)));
+        assert!(!input.admitted(&touch, FingerDraw::Always));
+        touch.time_ns += PALM_WINDOW_NS;
+        assert!(!input.admitted(&touch, FingerDraw::Auto));
+        assert!(input.admitted(&touch, FingerDraw::Always));
+        assert!(!input.admitted(&touch, FingerDraw::Never));
     }
 
     #[test]

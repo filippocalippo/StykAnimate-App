@@ -41,6 +41,8 @@ pub struct Project {
     pub path: String,
     /// The display name of a provider's document (an address has no file name of its own); `None` for a path.
     pub name: Option<String>,
+    /// An attachment can be reopened but must never become writable just because Home remembered it.
+    pub read_only: bool,
     pub pinned: bool,
     /// The folder it is filed under, or empty.
     pub folder: String,
@@ -77,7 +79,8 @@ impl Project {
 
     /// The file, as the platform opens it.
     pub fn target(&self) -> FileTarget {
-        FileTarget::from_key(&self.path, self.name.as_deref())
+        let target = FileTarget::from_key(&self.path, self.name.as_deref());
+        if self.read_only { target.read_only() } else { target }
     }
 
     /// The extension, lower case, without its dot.
@@ -217,6 +220,7 @@ impl Library {
                 id: id.to_string(),
                 path: path.to_string(),
                 name,
+                read_only: FileTarget::is_address(path) && item.get("readOnly").and_then(Value::as_bool) == Some(true),
                 pinned: item.get("pinned").and_then(Value::as_bool) == Some(true),
                 folder,
                 opened_at: item.get("openedAt").and_then(Value::as_f64).filter(|t| t.is_finite()).unwrap_or(0.0),
@@ -240,6 +244,7 @@ impl Library {
                 if let Some(name) = &project.name {
                     item.set("name", Value::str(name));
                 }
+                if project.read_only { item.set("readOnly", Value::Bool(true)); }
                 item.set("pinned", Value::Bool(project.pinned));
                 item.set("folder", Value::str(&project.folder));
                 item.set("openedAt", Value::Num(project.opened_at));
@@ -302,6 +307,7 @@ impl Library {
             id: previous.as_ref().map_or_else(|| new_id(entropy), |p| p.id.clone()),
             path: path.to_string(),
             name,
+            read_only: target.is_read_only(),
             pinned: previous.as_ref().is_some_and(|p| p.pinned),
             folder: previous.as_ref().map(|p| p.folder.clone()).unwrap_or_default(),
             opened_at: now,
@@ -542,6 +548,12 @@ mod tests {
         let bytes = library.encode().unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("\"name\":\"Walk.styk\""));
         assert_eq!(Library::parse(&bytes), library);
+        library.remember(&walk.clone().read_only(), 4.0, 4).unwrap();
+        let reopened = Library::parse(&library.encode().unwrap());
+        assert!(reopened.projects[0].target().is_read_only());
+        assert_eq!(reopened.projects[0].id, project.id);
+        library.remember(&walk, 5.0, 5).unwrap();
+        assert!(!library.projects[0].target().is_read_only(), "explicit write access can be granted later");
         // A provider's document that is not a project is not listed, as a path's is not.
         assert!(library.remember(&FileTarget::content("content://provider/document/8", "photo.png"), 3.0, 3).is_none());
         assert!(listable("content://provider/document/9", Some("Old.piv")) && !listable("content://provider/document/9", None));
@@ -549,7 +561,7 @@ mod tests {
 
     #[test]
     fn names_directories_and_extensions_come_from_the_path() {
-        let project = Project { id: new_id(1), path: path("Rooftop fight.STYK"), name: None, pinned: false, folder: String::new(), opened_at: 0.0, stats: None, preview: false };
+        let project = Project { id: new_id(1), path: path("Rooftop fight.STYK"), name: None, read_only: false, pinned: false, folder: String::new(), opened_at: 0.0, stats: None, preview: false };
         assert_eq!(project.name(), "Rooftop fight");
         assert_eq!(project.extension(), "styk");
         assert!(project.directory().ends_with("work"));

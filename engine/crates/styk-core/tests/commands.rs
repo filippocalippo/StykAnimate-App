@@ -70,6 +70,9 @@ fn all_unported_commands_dispatch_the_typed_not_available_effect() {
         "drawing-eraser", "drawing-fill", "drawing-lasso", "drawing-shape", "drawing-smaller", "drawing-larger", "drawing-softer",
         "drawing-harder", "drawing-opacity-10", "drawing-opacity-20", "drawing-opacity-30", "drawing-opacity-40", "drawing-opacity-50",
         "drawing-opacity-60", "drawing-opacity-70", "drawing-opacity-80", "drawing-opacity-90", "drawing-opacity-100",
+        // The masked-pixel handler now dispatches these before fallback owner routing, even when
+        // there is no active document. The mobile Draw tests exercise their real edits and undo.
+        "drawing-apply", "drawing-select-all", "drawing-deselect", "drawing-invert-selection", "drawing-fill-selection",
         "drawing-mirror", "drawing-swap-colors"];
     let mut core = Core::default();
     for &id in CommandId::ALL {

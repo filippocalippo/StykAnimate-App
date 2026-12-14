@@ -112,8 +112,8 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
             last.tween = false;
         }
         let name = match id.as_str() {
-            "camera" => crate::i18n::Label::key("app.camera"),
-            "scene" => crate::i18n::Label::key("app.scene"),
+            "camera" => crate::i18n::Label::key("layerTimeline.camera"),
+            "scene" => crate::i18n::Label::key("layerTimeline.scene"),
             _ => crate::i18n::Label::plain(record.and_then(|r| r.get("name")).and_then(Value::as_str).unwrap_or(&id)),
         };
         let kind = match id.as_str() {
@@ -162,6 +162,16 @@ pub fn project(identity: Identity, report: &Value) -> Projection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixed_track_labels_are_localized_without_a_value_argument() {
+        let p = project(Identity { document: crate::identity::DocumentId::preview(1), lineage: 1, revision: 0 }, &Value::Null);
+        for (locale, camera, scene) in [("en", "Camera", "Scene"), ("it", "Camera", "Scena"), ("de", "Kamera", "Szene")] {
+            let language = crate::i18n::Presentation::new(locale).unwrap();
+            assert_eq!(language.label(&p.rows[0].name), camera);
+            assert_eq!(language.label(&p.rows[1].name), scene);
+        }
+    }
+
     #[test]
     fn frontmost_layers_and_separate_folders_match_the_legacy_row_contract() {
         let report = styk_doc::json::parse(br#"{"fps":24,"keyframes":[],"_styk":{"layers":{"order":["back","middle","front"],"byId":{"back":{"name":"Back"},"middle":{"name":"Middle","folderId":"group","visible":false},"front":{"name":"Front","folderId":"group","locked":true}},"folders":{"byId":{"empty":{"name":"Empty"},"group":{"name":"Group"}}}}}}"#).unwrap();

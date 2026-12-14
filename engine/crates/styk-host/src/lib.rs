@@ -136,6 +136,9 @@ pub struct Host {
     user_data: Option<PathBuf>,
     library: Option<library::Lane>,
     failure_serial: u64,
+    /// The notice and project behind the mobile Save As shortcut. A late
+    /// tap must never target a different tab, even after a rapid switch.
+    failed_save: Option<(u64, DocumentId)>,
     /// The file the open running now was asked for (an imported Pivot file keeps no file of its own).
     opening: Option<FileTarget>,
     export: Option<styk_core::export::jobs::Job>,
@@ -240,6 +243,7 @@ impl Host {
             user_data,
             library,
             failure_serial: 0,
+            failed_save: None,
             opening: None,
             export: None,
             ended: None,
@@ -571,6 +575,8 @@ impl Host {
         // Recovery in step with the person: the autosave interval, and what is being played, dragged, saved or exported.
         let exporting = self.export.as_ref().is_some_and(|job| job.outcome().is_none());
         self.core.drive_recovery(exporting);
+        // poll_document takes the completed job, so keep its identity here.
+        let writing = self.core.documents.save_job();
         if let Some(effect) = self.core.poll_document() {
             if !matches!(effect, Opened::None) {
                 // A transition can queue the next stage without a worker of its own: give it one more poll.
@@ -588,14 +594,20 @@ impl Host {
                     self.remember(id, asked);
                 }
                 Opened::Saved { document, .. } => {
+                    if self.failed_save.is_some_and(|(_, original)| original == document) {
+                        self.clear_save_failure();
+                    }
                     let now = self.now();
                     self.shell_ready(shell::Event::SaveLanded(document, now));
                     self.remember(document, None);
                 }
-                Opened::Failed { error, .. } => {
+                Opened::Failed { error, job } => {
                     self.busy = false;
                     let asked = self.opening.take();
                     match (&error, asked) {
+                        (HostError::File(reason), _) if writing.is_some_and(|(active, _)| active == job) => {
+                            if let Some((_, document)) = writing { self.report_save_failure(document, reason); }
+                        }
                         // A file that is gone, or a provider's document the app may no longer reach: today's words.
                         (HostError::File(styk_services::files::FileError::NotFound | styk_services::files::FileError::Denied), Some(target)) => self.gone(&target.name()),
                         _ => self.fail(error.to_string()),
@@ -702,17 +714,59 @@ impl Host {
 }
 
 impl Host {
+    /// A failed provider write can leave a truncated destination. Do not
+    /// imply that it is intact. Keep edits dirty and offer a distinct target.
+    fn report_save_failure(&mut self, document: DocumentId, reason: &styk_services::files::FileError) {
+        use styk_services::files::FileError;
+        self.clear_save_failure();
+        let key = match reason {
+            FileError::NotFound | FileError::Denied | FileError::ReadOnly => "native.files.saveDenied",
+            FileError::Full => "native.files.saveFull",
+            _ => "native.files.saveInterrupted",
+        };
+        let words = self.core.presentation().text(&styk_core::i18n::Msg::new(key));
+        let id = self.failure_notice(words);
+        self.failed_save = Some((id, document));
+    }
+
+    fn clear_save_failure(&mut self) {
+        if let Some((notice, _)) = self.failed_save.take() {
+            let event = styk_core::overlay::host::Event::MessageDismiss(notice);
+            self.send(Command::Overlay { event, now: self.now() });
+        }
+    }
+
+    /// The exact error must still be visible and the original project in front.
+    pub fn can_save_copy(&self, notice: u64) -> bool {
+        let Some((id, document)) = self.failed_save else { return false };
+        id == notice && self.core.overlays().messages().current().is_some_and(|message| message.id == id)
+            && self.core.documents.active().is_some_and(|active| active.id() == document)
+            && !self.core.documents.saving(document) && !self.busy
+    }
+
+    /// The normal command and picker own the outcome. A cancelled choice
+    /// neither marks the project saved nor removes the retry shortcut.
+    pub fn save_copy(&mut self, notice: u64) {
+        if self.can_save_copy(notice) { self.send(Command::Run(CommandId::SaveAs)); }
+    }
+
     /// Something the person asked for failed (an open the document host refused): it is said in the message slot, and
     /// stays until dismissed, as today's errors do.
     fn fail(&mut self, words: String) {
+        self.failure_notice(words);
+    }
+
+    fn failure_notice(&mut self, words: String) -> u64 {
         use styk_core::overlay::messages::{Message, Tone};
         self.failure_serial += 1;
-        let mut message = Message::new((1 << 50) + self.failure_serial, format!("failure-{}", self.failure_serial), Tone::Error, false, Vec::new());
+        let id = (1 << 50) + self.failure_serial;
+        let mut message = Message::new(id, format!("failure-{}", self.failure_serial), Tone::Error, false, Vec::new());
         message.text = words.clone();
         let now = self.now();
         let effects = self.core.dispatch(Command::Overlay { event: styk_core::overlay::host::Event::ShowMessage(message), now });
         self.absorb(effects);
         self.failures.push(words);
+        id
     }
 }
 
@@ -732,9 +786,10 @@ impl Host {
     /// Starts exporting the project in front to `destination`, written through the platform's files. The document is
     /// the one on show, taken as it is now.
     pub fn start_export(&mut self, kind: styk_core::export::jobs::Kind, destination: FileTarget) -> Result<(), String> {
-        let (tree, name) = self.export_source()?;
+        if self.export.as_ref().is_some_and(|job| job.outcome().is_none()) { return Err("an export is running".into()); }
+        let document = self.core.documents.active().ok_or("no project is open")?;
         let place = styk_core::export::jobs::Place { spawner: self.kept.spawner.clone(), files: self.kept.files.clone(), stage: self.kept.projects.clone() };
-        self.export = Some(styk_core::export::jobs::Job::start(kind, tree, name, destination, place, self.progress.wake())?);
+        self.export = Some(styk_core::export::jobs::Job::from_document(kind, document, destination, place, self.progress.wake())?);
         Ok(())
     }
 
@@ -758,6 +813,15 @@ impl Host {
         }
         let document = self.core.documents.active().ok_or("no project is open")?;
         Ok((document.records().map_err(|error| error.to_string())?.clone(), document.project_name().to_string()))
+    }
+
+    /// An opted-in mobile share must always settle its request, even when e.g. the file
+    /// changed while the picker was closing or no encoder service is available.
+    pub fn report_export_failure(&mut self, kind: styk_core::export::jobs::Kind, message: String) {
+        if self.export.as_ref().is_some_and(|job| job.outcome().is_none()) { return; }
+        let name = self.core.documents.active().map_or_else(String::new, |doc| doc.project_name().to_owned());
+        let serial = self.ended.as_ref().map_or(0, |ended| ended.serial) + 1;
+        self.ended = Some(EndedExport { serial, kind, name, outcome: styk_core::export::jobs::Outcome::Failed(message) });
     }
 
     /// The export running or just ended.

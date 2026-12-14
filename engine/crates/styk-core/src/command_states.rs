@@ -18,7 +18,20 @@ pub struct CommandState {
     pub checked: Option<bool>,
 }
 
+/// Complete inputs to the projected registry. A native front end may reuse the labels while
+/// these are equal; executing a command still checks its live gates, never a cached projection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandProjection {
+    gates: Gates,
+    checked: Vec<CommandId>,
+    locale: &'static str,
+}
+
 impl Core {
+    pub fn command_projection(&self) -> CommandProjection {
+        CommandProjection { gates: self.command_gates(), checked: self.checked_commands(), locale: self.presentation().locale() }
+    }
+
     /// What the registry's gates read now: the workspace's mode and the active document's selection. A phone has none of
     /// the desktop's window capabilities (new windows, recent files, updates, feedback).
     pub fn command_gates(&self) -> Gates {
@@ -28,6 +41,9 @@ impl Core {
             _ => Mode::Animate,
         };
         let mut gates = Gates { mode: Some(mode), desktop: false, new_window: false, recent_files: false, updates: false, feedback: false, update_ready: false, figure: false, selection_count: 0, selected_joint: false, movieclip: false, text: false, movieclip_session: false, camera_session: false, pixels: false, appearance: false };
+        // A copied part's appearance is local to the active builder. Include it in the projection key,
+        // so Paste refreshes even though Copy does not change the document's revision or selection.
+        gates.appearance = mode == Mode::Build && self.builder().model().can_paste;
         if let Some(document) = self.documents.active() {
             let selection = crate::inspector::facts::selection(document);
             gates.figure = selection.uid.is_some() || !selection.uids.is_empty();
@@ -46,16 +62,19 @@ impl Core {
     /// Every command of the registry, in its order ([`CommandId::ALL`]), with its state now. A command whose feature has no
     /// handler yet is disabled as "not available", as [`Core::dispatch`] answers it.
     pub fn command_states(&self) -> Vec<CommandState> {
-        let gates = self.command_gates();
-        let on = self.menu_facts().on;
+        let CommandProjection { gates, checked: on, .. } = self.command_projection();
         CommandId::ALL
             .iter()
             .map(|&id| {
                 let info = id.info();
+                // Build-only commands are claimed before the owner walk. Use its actual handler list;
+                // do not enable unimplemented rows (e.g. AddSpriteSegment), nor Finish outside a draft.
+                let implemented = info.owner != Owner::NotYet
+                    || (info.modes == [Mode::Build] && crate::builder::handles(id));
                 CommandState {
                     id,
                     label: self.presentation().label(&Label::key(info.label)),
-                    availability: info.availability(&gates, info.owner != Owner::NotYet),
+                    availability: info.availability(&gates, implemented),
                     checked: crate::menus::TOGGLES.contains(&id).then(|| on.contains(&id)),
                 }
             })
@@ -82,8 +101,10 @@ mod tests {
         let figure = CommandId::ALL.iter().copied().find(|id| id.info().owner != Owner::NotYet && id.info().modes.is_empty() && id.info().requires == [Requirement::Figure]).expect("a figure command");
         assert_eq!(state(figure).availability.disabled, Some(Disabled::Requirement(Requirement::Figure)));
         // A command whose feature has no handler is not available, as `dispatch` answers it.
-        let unported = CommandId::ALL.iter().copied().find(|id| id.info().owner == Owner::NotYet).expect("an unported command");
-        assert_eq!(state(unported).availability.disabled, Some(Disabled::NotAvailable));
+        assert_eq!(state(CommandId::AddSpriteSegment).availability.disabled, Some(Disabled::NotAvailable));
+        // Split is implemented but scoped to Build. It must not be offered on the Animate canvas.
+        assert_eq!(state(CommandId::SplitSegment).availability.disabled, Some(Disabled::Mode(Mode::Build)));
+        assert!(state(CommandId::SplitSegment).availability.hidden);
         // Toggles carry their state; a phone has no desktop window capabilities.
         assert_eq!(state(CommandId::ToggleGrid).checked, Some(false));
         assert_eq!(state(CommandId::Undo).checked, None);

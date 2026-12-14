@@ -81,6 +81,8 @@ pub enum Event {
     Select(ItemId),
     /// A double-click on a card: opens a folder, inserts an asset at the scene centre.
     Activate(ItemId),
+    /// Restore one currently selected item from the private mobile Recycle Bin to the library root.
+    RestoreFromBin(ItemId),
     /// An arrow, Home or End on the grid.
     Step(Step),
     /// The card's More button, under it.

@@ -177,6 +177,9 @@ fn edited(result: Result<(), crate::i18n::Msg>) -> Vec<Effect> {
 }
 
 fn draw_studio(core: &mut Core, id: CommandId) -> Option<Vec<Effect>> {
+    if let Some(action) = crate::drawing::pixels::Action::from_command(id) {
+        return Some(core.draw_event(crate::drawing::studio::Event::Pixels { token: None, action }));
+    }
     let changed = core.draw.studio_mut().run(id, core.now)?;
     if changed { core.draw.finish(); }
     Some(Vec::new())

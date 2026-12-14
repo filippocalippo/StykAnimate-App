@@ -214,6 +214,13 @@ impl Core {
     pub fn tool(&self) -> crate::stage::Tool { self.tools.as_ref().map_or(crate::stage::Tool::Select, crate::tools::Tools::tool) }
     /// The Draw workspace: its state, its quick bar and the ink of the strokes in progress.
     pub fn draw(&self) -> &crate::drawing::Draw { &self.draw }
+    /// The private cel mask stays in Rust. Mobile needs only the bounded projection on the current stage.
+    pub fn drawing_selection(&self) -> Option<crate::drawing::pixels::Overlay> {
+        if !self.draw.has_anchor() || self.dock.workspace() != crate::layout::Workspace::Draw { return None; }
+        self.draw.selection_overlay(&self.draw_stage()?, &self.documents)
+    }
+    /// For input sources that may reject a palm after a press: a first layer and its stroke are one edit.
+    pub fn defer_first_drawing_layer(&mut self) { self.draw.defer_first_layer(); }
     /// Gives the Draw workspace the platform's pen queue for the window (the front end attaches the source).
     pub fn set_pen_queue(&mut self, queue: styk_services::input::InputQueue) { self.draw.set_queue(queue); }
     /// Draw is the workspace and its tool paints: presses on the stage are strokes.
@@ -538,6 +545,8 @@ impl Core {
     /// The recovery views: the offer, the chooser and the close prompt.
     /// The Library panel: its views read `library().model()`.
     pub fn library(&self) -> &crate::library::Panel { &self.library }
+    /// A paged library view has no desktop scroller. A zero count closes its thumbnail window.
+    pub fn set_library_page(&mut self, first: usize, count: usize) { self.library.visible_page(first, count); }
     /// Starts the Library's lanes on the platform's store root and services (`styk_platform::shell::library_root`).
     pub fn start_library(&mut self, services: crate::library::lanes::Services) -> Result<(), styk_services::SpawnError> {
         let Some(runtime) = &self.runtime else { return Err(styk_services::SpawnError("the runtime is not started".into())) };
@@ -722,7 +731,7 @@ impl Core {
         // In Draw, Properties shows the tool's options; leaving Draw ends a stroke in progress (it keeps its ink).
         let drawing = (self.dock.workspace() == crate::layout::Workspace::Draw).then(|| self.draw.studio().tool().icon());
         if self.view.drawing() != drawing {
-            if drawing.is_none() { self.draw.finish(); }
+            if drawing.is_none() { self.draw.finish(); self.draw.deselect(); }
             self.view.set_drawing(drawing);
         }
         // The handles over the stage follow the selection; they are made with the frame they are drawn over.
@@ -988,7 +997,8 @@ impl Core {
         let choice = match result { Ok(choice) => Some(choice), Err(_) => { effects.push(warn(Msg::new("native.operationFailed"))); None } };
         match self.pickers.answer(id, choice) {
             Ok(crate::file_actions::Answer::Document(request)) => effects.extend(self.file_request(request)),
-            Ok(crate::file_actions::Answer::Audio { path, track, start }) => {
+            Ok(crate::file_actions::Answer::Audio { owner, path, track, start })
+                if self.documents.active().is_some_and(|doc| (doc.id(), doc.lineage()) == owner) => {
                 use crate::timeline::{Edit, Event, audio::Edit as Audio};
                 effects.extend(self.timeline_event(Event::Edit(Edit::Audio(Audio::Import { path: Some(path), track, start }))));
             }
@@ -1158,7 +1168,15 @@ impl Core {
         let mut effects = Vec::new();
         // Import audio with no file chosen yet: the picker first (`file_actions::Pickers::audio`).
         if let Event::Edit(crate::timeline::Edit::Audio(crate::timeline::audio::Edit::Import { path: None, track, start })) = &event {
-            if let Some((id, request)) = self.pickers.audio(&self.presentation, track.clone(), *start) { effects.push(Effect::Dialog { id, request }); }
+            // The chooser may stay open through rotation or a new VIEW intent. Pin the destination
+            // and time when the musician taps Import, never whichever project happens to be next.
+            let model = self.timeline.model();
+            let at = start.or(Some(model.tick.max(0.) / model.fps.max(1.)));
+            if let Some(doc) = self.documents.active()
+                && let Some((id, request)) = self.pickers.audio(&self.presentation, (doc.id(), doc.lineage()), track.clone(), at)
+            {
+                effects.push(Effect::Dialog { id, request });
+            }
             return effects;
         }
         if let Event::Action { id, payload, now } = &event {
@@ -1463,6 +1481,14 @@ impl Core {
 
     /// A view's event of the Draw workspace: a tool, a slider, a colour, a preset.
     fn draw_event(&mut self, event: crate::drawing::studio::Event) -> Vec<Effect> {
+        if let crate::drawing::studio::Event::Pixels { token, action } = event {
+            if self.dock.workspace() != crate::layout::Workspace::Draw { return Vec::new(); }
+            let Some(stage) = self.draw_stage() else { return Vec::new() };
+            return match self.draw.select_action(token, action, &stage, &self.documents) {
+                Ok(()) => vec![Effect::RequestFrame],
+                Err(error) => vec![warn(error)],
+            };
+        }
         if event == crate::drawing::studio::Event::NewLayer {
             let mut effects = Vec::new();
             if !self.finish_panels(&mut effects) || self.draw.busy() { effects.extend(self.defer(Command::Draw(event))); return effects; }
@@ -1482,6 +1508,9 @@ impl Core {
         if tool { self.draw.finish(); }
         let pan = matches!(event, crate::drawing::studio::Event::Tool(crate::drawing::studio::Tool::Pan));
         self.draw.studio_mut().handle(event, self.now);
+        if tool && !matches!(self.draw.studio().tool(), crate::drawing::studio::Tool::Select | crate::drawing::studio::Tool::Transform) {
+            self.draw.deselect();
+        }
         if tool && let Some(stage) = self.stage() { drop(stage.event(crate::stage::Event::PanTool(pan))); }
         Vec::new()
     }

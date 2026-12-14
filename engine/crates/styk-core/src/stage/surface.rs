@@ -48,6 +48,7 @@ pub struct Surface {
 struct Inner {
     host: Host,
     painter: Option<Painter>,
+    cpu_shown: Option<Arc<super::cpu::Shown>>,
     gpu: Option<GpuId>,
     spawner: Arc<dyn Spawner>,
     clock: Arc<dyn Clock>,
@@ -123,6 +124,7 @@ impl Surface {
             inner: Mutex::new(Inner {
                 host,
                 painter: None,
+                cpu_shown: None,
                 gpu: None,
                 spawner,
                 clock,
@@ -396,7 +398,12 @@ impl Surface {
     /// The joint handles over the picture on show, placed at that picture's view, so they never lag the figures they
     /// belong to. None while the picture is a camera view (playback) or the Joints switch is off.
     pub fn marks(&self) -> Vec<super::Mark> {
-        self.with(|inner| inner.painter.as_ref().and_then(Painter::marks)).flatten().unwrap_or_default()
+        self.with(|inner| inner.marks_in(None)).unwrap_or_default()
+    }
+
+    /// Just one selected figure's handles; no allocation proportional to the other figures in the frame.
+    pub fn marks_for(&self, uid: u32) -> Vec<super::Mark> {
+        self.with(|inner| inner.marks_in(Some(uid))).unwrap_or_default()
     }
 
     /// The camera's view of the picture on show, its corners in stage pixels (the canvas when the scene has no camera).
@@ -436,8 +443,43 @@ impl Surface {
             if !inner.closed && inner.place(place) {
                 if inner.dirty {
                     inner.request();
+                    // No GPU painter: the frame ticket is now with the CPU backend.
+                    inner.dirty = false;
+                    inner.status = PaintStatus::Pending;
                 }
                 inner.host.frames_mut().flush();
+            }
+        });
+    }
+
+    /// True only when the raster window already contains the exact requested ticket and view.
+    /// A repeated playback demand still needs its own acknowledgement and presentation.
+    pub fn cpu_can_retain(&self) -> bool {
+        self.with(|inner| {
+            if inner.closed || inner.dirty || inner.painter.is_some() || inner.status != PaintStatus::Ready {
+                return false;
+            }
+            let Some(shown) = &inner.cpu_shown else { return false };
+            if inner.transport.is_some_and(|d| inner.submitted != Some(d)) { return false; }
+            inner.host.presentation.as_ref() == Some(&shown.key.view)
+                && inner.host.frames().stage_ticket().is_some_and(|ticket| ticket.key() == &shown.key.prepared)
+        }).unwrap_or(false)
+    }
+
+    /// A successful window post, not a test readback, acknowledges a CPU frame. Otherwise the playback
+    /// transport waits forever for a GPU submission on a device which has no GPU painter.
+    pub fn cpu_submitted(&self, kept: &super::CpuPictures) {
+        let Some(shown) = &kept.rendered else { return };
+        self.with(|inner| {
+            if inner.closed || inner.painter.is_some() { return; }
+            let changed = inner.cpu_shown.as_ref().is_none_or(|old| old.key != shown.key);
+            inner.cpu_shown = Some(shown.clone());
+            inner.status = PaintStatus::Ready;
+            if let Some(demand) = inner.transport && shown.key.prepared.tick == demand.tick {
+                inner.submitted = Some(demand);
+                inner.progress.notify();
+            } else if changed {
+                inner.progress.notify();
             }
         });
     }
@@ -523,20 +565,33 @@ impl Surface {
         self.with(|inner| inner.status.clone()).unwrap_or(PaintStatus::Closed)
     }
 
+    /// A compositor may retain a submitted buffer on UI-only changes. Its ticket changes on
+    /// every painted picture (including a view change or a preview within the same revision).
+    /// A repeated playback demand still needs an actual post, even at the same tick.
+    pub fn gpu_picture_stamp(&self) -> Option<((u64, u64, u64, u64), bool)> {
+        self.with(|inner| {
+            let painter = inner.painter.as_ref()?;
+            let stamp = painter.shown_stamp()?;
+            let repeat = inner.transport.is_some_and(|demand| inner.submitted != Some(demand)
+                && painter.shown_key().is_some_and(|key| key.prepared.tick == demand.tick));
+            Some((stamp, repeat))
+        }).flatten()
+    }
+
     /// The frame of the animation the picture on show was painted for, once there is a picture.
     pub fn shown_tick(&self) -> Option<f64> {
-        self.with(|inner| inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.tick)).flatten()
+        self.with(|inner| inner.shown_key().map(|key| key.prepared.tick)).flatten()
     }
 
     /// The document revision the picture on show was painted from (Draw's wet ink leaves once it holds the stroke).
     pub fn shown_revision(&self) -> Option<u64> {
-        self.with(|inner| inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.revision)).flatten()
+        self.with(|inner| inner.shown_key().map(|key| key.prepared.revision)).flatten()
     }
 
     /// The document revision the stage asks frames of, and the one the picture on show was made from (the probe's check
     /// that an edit reaches the picture).
     pub fn revisions(&self) -> Option<(u64, Option<u64>)> {
-        self.with(|inner| (inner.host.frames().revision(), inner.painter.as_ref().and_then(Painter::shown_key).map(|key| key.prepared.revision)))
+        self.with(|inner| (inner.host.frames().revision(), inner.shown_key().map(|key| key.prepared.revision)))
     }
 
     /// How long the picture on show took to build and to paint, in milliseconds (the probe's breakdown).
@@ -563,6 +618,7 @@ impl Surface {
                 painter.close();
             }
             inner.gpu = None;
+            inner.cpu_shown = None;
             inner.fault = None;
             inner.status = PaintStatus::Pending;
             inner.dirty = true;
@@ -600,7 +656,7 @@ impl Surface {
 
     #[cfg(feature = "testing")]
     pub fn shown_key(&self) -> Option<super::PaintKey> {
-        self.with(|inner| inner.painter.as_ref().and_then(|p| p.shown_key().cloned())).flatten()
+        self.with(|inner| inner.shown_key().cloned()).flatten()
     }
 
     /// Screenshot and test seam: the shown picture's texture (never mapped on the interface thread).
@@ -634,6 +690,19 @@ pub struct Gpu<'a> {
 }
 
 impl Inner {
+    fn shown_key(&self) -> Option<&super::PaintKey> {
+        self.painter.as_ref().and_then(Painter::shown_key).or_else(|| self.cpu_shown.as_ref().map(|shown| &shown.key))
+    }
+
+    fn marks_in(&self, uid: Option<u32>) -> Vec<super::Mark> {
+        if let Some(painter) = &self.painter {
+            return painter.marks_in(uid).unwrap_or_default();
+        }
+        let Some(shown) = &self.cpu_shown else { return Vec::new() };
+        let Some(handles) = &shown.handles else { return Vec::new() };
+        Painter::project_marks(&shown.key, shown.matrix, handles, uid)
+    }
+
     /// Asks for the handles the switches and the selection call for. True when that changed the demand.
     fn handle_request(&mut self) -> bool {
         // A dense frame keeps the rule until it holds fewer than three quarters of the budget: the picture on show says
@@ -843,6 +912,7 @@ impl Inner {
             if let Some(mut old) = self.painter.take() {
                 old.close();
             }
+            self.cpu_shown = None;
             self.gpu = Some(gpu.id);
             self.fault = None;
             match Painter::new(gpu.device, gpu.queue, gpu.format, self.spawner.as_ref(), self.clock.clone(), self.progress.wake(), self.limits) {

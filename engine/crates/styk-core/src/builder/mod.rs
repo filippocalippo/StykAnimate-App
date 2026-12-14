@@ -440,6 +440,9 @@ pub struct Model {
     /// Every part selected together (Shift on the canvas or in Structure, the dock's Add, a tap while a finger is held), the
     /// active one among them. Structure's rows mark each.
     pub selected_parts: Vec<usize>,
+    /// Visible Structure rows highlighted by Select branch. A presentation range only: actions and
+    /// history must continue to distinguish one branch from several Shift-selected parts.
+    pub selected_branch_rows: std::ops::Range<usize>,
     /// The selected part, if one.
     pub selected: Option<usize>,
     pub can_paste: bool,
@@ -467,6 +470,7 @@ struct Key {
     bound: Option<Option<u32>>,
     /// The session's selected parts (their segment ids' bits).
     parts: Vec<u64>,
+    branch_selected: bool,
 }
 
 /// The Build workspace's state. One per application: Build is one session at a time.
@@ -1381,10 +1385,12 @@ impl Builder {
             folds: self.folds,
             fill: self.selected_fill,
             bound: self.bound.as_ref().map(|bound| bound.uid),
+            branch_selected: self.bound.is_some() && document.is_some_and(|doc| doc.branch_selected()),
             // Read from the session only while Build is bound: the parts are Build's.
             parts: document.filter(|_| self.bound.is_some()).map(|document| document.selected_segment_ids().iter().filter_map(|id| id.as_f64().map(f64::to_bits)).collect()).unwrap_or_default(),
         };
         if key == self.key && self.model.active == self.bound.is_some() && !self.preview_changed() { return; }
+        let branch_changed = key.branch_selected != self.key.branch_selected;
         let figure_changed = key.document != self.key.document || key.folds != self.key.folds || key.selection != self.key.selection || key.fill != self.key.fill || key.bound != self.key.bound || key.parts != self.key.parts;
         self.key = key;
         let selected = view.as_ref().map_or(-1, |view| view.selection.joint);
@@ -1416,7 +1422,18 @@ impl Builder {
             self.scale = self.bound_uid().and_then(|uid| document.and_then(|document| document.frame_records_ready()).and_then(|frame| object_of(&frame, uid)))
                 .and_then(|object| number(object.get("scale"))).unwrap_or(1.0);
         }
-        let model = self.build(selected, documents);
+        let mut model = self.build(selected, documents);
+        if self.key.branch_selected {
+            // Structure is preorder: descendants directly follow the root, until the next sibling.
+            // Retain this span across guide-only updates, even if the root is outside the visible page.
+            if !figure_changed && !branch_changed {
+                model.selected_branch_rows = self.model.selected_branch_rows.clone();
+            } else if let Some(first) = model.tree.rows.iter().position(|row| Some(row.index) == selected) {
+                let rows = &model.tree.rows;
+                let children = rows[first + 1..].iter().take_while(|row| row.depth > rows[first].depth).count();
+                model.selected_branch_rows = first..first + children + 1;
+            }
+        }
         if *self.model != model {
             self.model = Arc::new(model);
             self.version += 1;
@@ -1481,6 +1498,7 @@ impl Builder {
             preview: self.preview(selected, documents),
             question: self.question.map(|mode| Question { mode, name: if self.name.is_empty() { Label::Msg(Msg::new("vfxInspector.figure")) } else { Label::plain(self.name.as_str()) } }),
             selected_parts: self.parts.clone(),
+            selected_branch_rows: 0..0,
             selected,
             can_paste: self.appearance.is_some(),
             pick: self.pick.as_ref().map(|pick| pick.pick),

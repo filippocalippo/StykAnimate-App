@@ -189,6 +189,33 @@ mod content {
         let copies: Vec<_> = stores.files.snapshot(Path::new("/app/projects/.copies")).into_iter().filter_map(|(_, bytes)| bytes).collect();
         assert!(copies.len() == 1 && copies[0].len() > 16, "the kept copy holds the whole save");
         assert_eq!(provider.bytes(&picked).unwrap().len(), 16, "only the provider's document was cut short");
+
+        let original = document.id();
+        let notice = host.core.overlays().messages().current().expect("error is visible").id;
+        assert!(host.can_save_copy(notice));
+        let other = host.opened()[0];
+        assert_ne!(other, original);
+        host.send(Command::Activate(other));
+        host.save_copy(notice);
+        assert!(!host.can_save_copy(notice) && host.take_dialogs().is_empty(), "a stale tap does not save a different project");
+        host.send(Command::Activate(original));
+        host.save_copy(notice);
+        host.save_copy(notice);
+        let mut dialogs = host.take_dialogs();
+        assert_eq!(dialogs.len(), 1, "a double tap asks once");
+        let (prompt, _) = dialogs.remove(0);
+        host.answer_dialog(prompt, Ok(None));
+        assert!(host.can_save_copy(notice) && host.core.documents.active().unwrap().dirty());
+        provider.fail_writes_after(None);
+        host.save_copy(notice);
+        let (prompt, _) = host.take_dialogs().remove(0);
+        let new = provider.create("Rescued.styk");
+        host.answer_dialog(prompt, Ok(Some(new.clone())));
+        saved(&mut host, "saved a new copy");
+        assert_eq!(active_target(&host), Some(new));
+        assert!(!host.can_save_copy(notice));
+        assert_ne!(host.core.overlays().messages().current().map(|message| message.id), Some(notice));
+        assert_eq!(provider.bytes(&picked).unwrap().len(), 16, "Save As left the failed destination alone");
     }
 
     #[test]

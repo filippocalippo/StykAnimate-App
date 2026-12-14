@@ -132,6 +132,9 @@ impl Session {
         self.editor.selected_segment_ids(figure.as_ref())
     }
 
+    /// Branch selection is distinct from a list of individually selected segments.
+    pub fn branch_selected(&self) -> bool { self.editor.branch_selected() }
+
     pub fn view(&self) -> SessionView<'_> {
         let editor = &self.editor;
         SessionView {

@@ -13,6 +13,10 @@ use styk_services::Cancel;
 use super::model::Kind;
 use crate::i18n::{Label, Msg};
 
+/// A reserved app-private storage key, never a display label. Ordinary typed names cannot begin
+/// with a dot. Only mobile library lanes resolve this exact first path component.
+pub const MOBILE_BIN: &str = ".styk-recycle-v1";
+
 /// The asset extensions (`EXTENSIONS`).
 pub const EXTENSIONS: [&str; 2] = ["stkz", "stykmov"];
 /// The largest asset a read takes (`FileStreams` `maxBytes`).
@@ -72,12 +76,17 @@ fn is_device(value: &str) -> bool {
 /// `resolve(relative)`'s syntax: at most 2000 characters, `/` separators only, never absolute, no `.`, `..`, `:` or
 /// control characters, each part a valid name of up to 255 characters. Answers the parts.
 pub fn parts(relative: &str) -> Result<Vec<&str>, Label> {
+    parts_for(relative, false)
+}
+
+pub(super) fn parts_for(relative: &str, mobile: bool) -> Result<Vec<&str>, Label> {
     let invalid = || error("desktop.libraryStore.errors.invalidLibraryPath");
     if relative.encode_utf16().count() > 2000 || relative.contains('\\') || relative.starts_with('/') || Path::new(relative).is_absolute() {
         return Err(invalid());
     }
     let parts: Vec<&str> = relative.split('/').filter(|part| !part.is_empty()).collect();
-    for part in &parts {
+    for (index, part) in parts.iter().enumerate() {
+        if mobile && index == 0 && *part == MOBILE_BIN { continue; }
         if *part == "." || *part == ".." || part.chars().any(|c| c == ':' || (c as u32) < 0x20) { return Err(invalid()); }
         valid_name(part, 255)?;
     }
@@ -86,15 +95,20 @@ pub fn parts(relative: &str) -> Result<Vec<&str>, Label> {
 
 /// The store's root and its file service.
 #[derive(Clone)]
-pub struct Store { root: PathBuf, files: Arc<dyn Files> }
+pub struct Store {
+    root: PathBuf,
+    files: Arc<dyn Files>,
+    pub(super) mobile: Arc<std::sync::atomic::AtomicBool>,
+}
 
 impl Store {
-    pub fn new(root: PathBuf, files: Arc<dyn Files>) -> Store { Store { root, files } }
+    pub fn new(root: PathBuf, files: Arc<dyn Files>) -> Store { Store { root, files, mobile: Default::default() } }
+    fn mobile(&self) -> bool { self.mobile.load(std::sync::atomic::Ordering::Relaxed) }
     pub fn root(&self) -> &Path { &self.root }
 
     /// `resolve`: the path on disk, refusing a link anywhere along it. `Ok(None)` when a part is missing.
     fn resolve(&self, relative: &str, cancel: &Cancel) -> Result<Option<(PathBuf, DirEntry)>, Label> {
-        let parts = parts(relative)?;
+        let parts = parts_for(relative, self.mobile())?;
         let mut current = self.root.clone();
         let mut entry = match run_future(self.files.entry(&FileTarget::new(&current), cancel)).map_err(file_error)? { Some(entry) => entry, None => return Ok(None) };
         for part in parts {
@@ -141,11 +155,12 @@ impl Store {
             Err(FileError::NotFound) if !folder.is_empty() => return self.list("", maximum, cancel),
             Err(error) => return Err(file_error(error)),
         };
-        let prefix = parts(folder)?.join("/");
+        let prefix = parts_for(folder, self.mobile())?.join("/");
         let relative = |name: &str| -> Arc<str> { if prefix.is_empty() { Arc::from(name) } else { Arc::from(format!("{prefix}/{name}")) } };
         let mut items = Vec::new();
         for entry in &entries {
-            if entry.name.starts_with('.') || entry.kind == EntryKind::Link { continue; }
+            let bin = prefix.is_empty() && entry.name == MOBILE_BIN && entry.kind == EntryKind::Folder && self.mobile();
+            if (entry.name.starts_with('.') && !bin) || entry.kind == EntryKind::Link { continue; }
             if cancel.is_cancelled() { return Err(file_error(FileError::Cancelled)); }
             let kind = match entry.kind {
                 EntryKind::Folder => Kind::Folder,
@@ -259,7 +274,26 @@ impl Store {
     /// that fails moves the moved sidecars back in reverse, then the asset. A rollback that fails is reported with the
     /// first failure; nothing is retried and the next listing shows the real state. A folder moves in one step.
     pub fn change(&self, relative: &str, name: Option<&str>, folder: Option<&str>, cancel: &Cancel) -> Result<Wrote, Label> {
-        if relative.is_empty() { return Err(error("desktop.libraryStore.errors.theLibraryRootCannotBeMovedOrRenamed")); }
+        self.change_to(relative, name, folder, false, cancel)
+    }
+
+    /// Paged mobile clients have no system bin. Reuse the store's checked, no-replace move,
+    /// including sidecars and rollback. Neither repeated removals nor restore can overwrite a name.
+    pub(super) fn mobile_bin(&self, relative: &str, restore: bool, cancel: &Cancel) -> Result<Wrote, Label> {
+        let path = parts_for(relative, self.mobile())?;
+        let in_bin = path.first().is_some_and(|part| *part == MOBILE_BIN);
+        if !self.mobile() || path.is_empty() || in_bin != restore || (restore && path.len() != 2) {
+            return Err(error("desktop.libraryStore.errors.invalidLibraryPath"));
+        }
+        if !restore && self.resolve(MOBILE_BIN, cancel)?.is_none() {
+            let target = FileTarget::new(self.root.join(MOBILE_BIN));
+            run_future(self.files.create_dir_new(&target, cancel)).map_err(file_error)?;
+        }
+        self.change_to(relative, None, Some(if restore { "" } else { MOBILE_BIN }), true, cancel)
+    }
+
+    fn change_to(&self, relative: &str, name: Option<&str>, folder: Option<&str>, unique: bool, cancel: &Cancel) -> Result<Wrote, Label> {
+        if relative.is_empty() || relative == MOBILE_BIN { return Err(error("desktop.libraryStore.errors.theLibraryRootCannotBeMovedOrRenamed")); }
         let Some((source, entry)) = self.resolve(relative, cancel)? else { return Err(file_error(FileError::NotFound)) };
         let is_folder = entry.kind == EntryKind::Folder;
         if !is_folder && (entry.kind != EntryKind::File || !extension(&entry.name).is_some_and(|e| EXTENSIONS.contains(&e))) { return Err(error("desktop.libraryStore.errors.chooseASavedFigureOrMovieclip")); }
@@ -270,7 +304,7 @@ impl Store {
         let stem = match name { Some(name) => valid_name(name, super::MAX_NAME)?, None => current_stem.to_string() };
         if Some(parent.as_path()) == source.parent() && format!("{stem}{ext}") == entry.name { return Ok(Wrote { path: Some(Arc::from(relative)), warning: None }); }
         let desired = parent.join(format!("{stem}{ext}"));
-        let destination = if desired.to_string_lossy().to_lowercase() == source.to_string_lossy().to_lowercase() { desired } else { self.available(&parent, &stem, &ext, false, cancel)? };
+        let destination = if desired.to_string_lossy().to_lowercase() == source.to_string_lossy().to_lowercase() { desired } else { self.available(&parent, &stem, &ext, unique, cancel)? };
         let moved = |from: &Path, to: &Path| run_future(self.files.move_new(&FileTarget::new(from), &FileTarget::new(to), cancel));
         moved(&source, &destination).map_err(|failure| match failure {
             FileError::Exists => error("desktop.libraryStore.errors.anItemWithThisNameAlreadyExists"),

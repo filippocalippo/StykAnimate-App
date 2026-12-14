@@ -651,7 +651,7 @@ impl Documents {
             let stem = styk_services::recovery::display_name(tab.project_name());
             return self.save_to(id, SaveTo::New { folder, stem }, false);
         }
-        if save_as || tab.target.is_none() {
+        if save_as || tab.target.as_ref().is_none_or(FileTarget::is_read_only) {
             let (stamp, name) = (Stamp::of(tab), format!("{}.styk", tab.project_name()));
             let host = self.host()?;
             let prompt = PromptId(host.next()?);
@@ -1094,6 +1094,23 @@ mod close_wiring_regression {
         documents.call(id, "setFPS", &[Value::Num(30.0)], &Value::Null).unwrap().result.unwrap();
         crate::app::Core::new(documents)
     }
+    #[test]
+    fn saving_a_read_only_share_asks_for_a_destination_and_cancel_keeps_the_edit() {
+        let files = Arc::new(MemoryFiles::default());
+        let mut core = saving_core(files, Arc::new(|| {}));
+        let documents = &mut core.documents;
+        let id = documents.active().unwrap().id();
+        let original = FileTarget::content("content://shared/99", "Project.styk").read_only();
+        documents.tabs[0].target = Some(original.clone());
+        let Effect::SaveDialog { prompt, document, .. } = documents.begin_save(id, false).unwrap() else { panic!("no Save As prompt") };
+        assert_eq!(document, id);
+        documents.save_target(prompt, None).unwrap();
+        let tab = documents.active().unwrap();
+        assert_eq!(tab.target(), Some(&original));
+        assert!(tab.dirty() && tab.target().unwrap().is_read_only());
+        assert!(documents.host.as_ref().unwrap().pending.is_none());
+    }
+
     #[test]
     fn failed_or_cancelled_save_releases_quit_intent_and_edit_fence_preserving_work() {
         use styk_services::files::fake::Failure;

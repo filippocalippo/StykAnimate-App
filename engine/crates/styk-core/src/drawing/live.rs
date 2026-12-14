@@ -13,6 +13,8 @@
 //! - **Bounded.** The records the session's history no longer names are dropped when it says it retired some; the
 //!   history keeps at most its 80 entries and 48 MiB. Ink holds at most [`MAX_INK_POINTS`] points.
 
+mod selection;
+
 use super::cel::{self, Target};
 use super::mapping::{Mapping, apply};
 use super::stroke_input::{Context, FingerDraw, StrokeCommand, StrokeInput, ToolMode};
@@ -24,7 +26,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use styk_doc::{Obj, Value};
 use styk_drawing::tiles::TileChange;
-use styk_services::input::InputEvent;
+use styk_services::input::{InputEvent, Modifiers, PenSample, Phase, Tool as Device};
 use styk_services::{Clock, Spawner};
 
 /// Wet-ink points kept across the strokes on show (a stroke past it shows its newest points and its exact pixels).
@@ -85,10 +87,36 @@ struct Stroke {
     label: &'static str,
 }
 
+/// Android may revoke an accepted contact after pressure samples have already arrived. A shape is only
+/// previewed, and a fill is kept as a tap on the original seed, until the same pointer releases.
+struct PrimitiveContact {
+    pointer: u32,
+    device: Device,
+    document: DocumentId,
+    lineage: u64,
+    revision: u64,
+    layer: Option<String>,
+    tick: f64,
+    mapping: Mapping,
+    start: (f64, f64),
+    fill: Option<(f64, f64, f64)>,
+}
+
+impl PrimitiveContact {
+    fn current(&self, begin: &Begin<'_>, documents: &Documents) -> bool {
+        !begin.playing && !begin.space_held && begin.tick == self.tick && self.layer.as_deref() == begin.layer
+            && self.mapping == begin.mapping && documents.active().is_some_and(|doc| {
+                doc.id() == self.document && doc.lineage() == self.lineage
+                    && doc.view().is_ok_and(|view| view.revision == self.revision)
+            })
+    }
+}
+
 /// A shape being dragged out: where it began and ends, in window pixels.
 struct ShapeDrag {
     stroke: Stroke,
     kind: super::studio::ShapeKind,
+    fill: Option<[f64; 4]>,
     start: (f64, f64),
     end: (f64, f64),
     constrain: bool,
@@ -187,6 +215,9 @@ pub struct Live {
     stats: Stats,
     commands: Vec<StrokeCommand>,
     shape: Option<ShapeDrag>,
+    primitive: Option<PrimitiveContact>,
+    pixels: selection::PixelState,
+    clipboard: Option<(u64, super::pixels::Selection)>,
     next_gesture: u64,
 }
 
@@ -212,23 +243,117 @@ impl Live {
             stats: Stats::default(),
             commands: Vec::new(),
             shape: None,
+            primitive: None,
+            pixels: selection::PixelState::default(),
+            clipboard: None,
             next_gesture: GESTURE_IDS,
         }
+    }
+
+    pub(super) fn set_revocable(&mut self, yes: bool) { self.input.set_revocable(yes); }
+
+    pub(super) fn admits(&self, sample: &PenSample, finger: FingerDraw) -> bool { self.input.admitted(sample, finger) }
+
+    /// The release is owned by a pointer and its tool, not by the last sample in an Android MotionEvent.
+    pub(super) fn primitive_input(
+        &mut self, events: &[InputEvent], begin: &Begin<'_>, documents: &mut Documents,
+        studio: &super::studio::Studio, canvas: [u32; 2],
+    ) -> Result<(), Msg> {
+        let fill = studio.tool() == super::studio::Tool::Fill;
+        for event in events {
+            self.input.observe_contact(event);
+            let sample = match event {
+                InputEvent::Sample(sample) if sample.phase == Phase::Hover => continue,
+                InputEvent::Sample(sample) => sample,
+                InputEvent::Interrupted { pointer, .. } => {
+                    if self.primitive.as_ref().is_some_and(|p| p.pointer == *pointer) { self.discard(); }
+                    continue;
+                }
+                InputEvent::Overflowed { .. } => {
+                    self.discard();
+                    continue;
+                }
+            };
+            let at = (sample.x, sample.y);
+            let shift = sample.modifiers.contains(Modifiers::SHIFT);
+            if let Some(contact) = &self.primitive
+                && (contact.pointer != sample.pointer || contact.device != sample.tool)
+            {
+                if sample.phase == Phase::Down && contact.device == Device::Touch { self.discard(); }
+                continue;
+            }
+            if !at.0.is_finite() || !at.1.is_finite() {
+                self.discard();
+                continue;
+            }
+            if sample.phase == Phase::Down {
+                if begin.playing || begin.space_held || !self.input.admitted(sample, begin.finger)
+                    || begin.region.is_some_and(|(l, t, r, b)| !(l..r).contains(&at.0) || !(t..b).contains(&at.1)) { continue; }
+                if self.busy() { return Err(Msg::new("errors.editorSessions.finishTheCurrentOperationFirst")); }
+                let Some(document) = documents.active() else { continue };
+                let contact = PrimitiveContact {
+                    pointer: sample.pointer, device: sample.tool, document: document.id(), lineage: document.lineage(),
+                    revision: document.view().map_err(|_| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?.revision,
+                    layer: begin.layer.map(str::to_owned), tick: begin.tick, mapping: begin.mapping.clone(), start: at,
+                    fill: fill.then(|| studio.fill_options()),
+                };
+                if !fill {
+                    self.shape(Phase::Down, at, shift, studio.shape_kind(), studio.fill_shape(), begin, documents)?;
+                }
+                self.primitive = Some(contact);
+                continue;
+            }
+            let Some(contact) = self.primitive.as_ref() else { continue };
+            if sample.phase == Phase::Move {
+                if !fill { self.shape(Phase::Move, at, shift, studio.shape_kind(), studio.fill_shape(), begin, documents)?; }
+                continue;
+            }
+            if sample.phase != Phase::Up { continue; }
+            if contact.fill.is_some() != fill || !contact.current(begin, documents) {
+                self.discard();
+                continue;
+            }
+            let Some(contact) = self.primitive.take() else { continue };
+            if let Some((tolerance, gap, expansion)) = contact.fill {
+                self.fill(contact.start, begin, documents, tolerance, gap, expansion, canvas)?;
+            } else {
+                self.shape(Phase::Up, at, shift, studio.shape_kind(), studio.fill_shape(), begin, documents)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolves real sheet identities at the point they are needed: on press for an existing layer, or
+    /// at first commit for a new one. The two paths use the same pose, object and cel code.
+    fn target(documents: &Documents, layer: &str, tick: f64, ppu: f64, seed: u64) -> Result<Target, Msg> {
+        let document = documents.active().ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
+        let answer = match document.read("drawingTarget", &Value::array(vec![Value::str(layer), Value::Num(tick)])) {
+            Some(Ok(Some(answer))) => answer,
+            Some(Err(error)) => return Err(crate::commands::refusal(&error)),
+            _ => return Err(Msg::new("errors.editorDrawing.chooseADrawingLayer")),
+        };
+        let records = document.records().map_err(|_| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?;
+        cel::target(records, layer, tick, &answer, ppu, seed).ok_or_else(|| Msg::new("errors.drawingController.theDrawingPoseIsUnavailable"))
     }
 
     /// The cel a gesture at `begin` paints, its worker loaded.
     fn prepare(&mut self, begin: &Begin<'_>, documents: &mut Documents) -> Result<(DocumentId, Target), Msg> {
         let document = documents.active().ok_or_else(|| Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"))?;
         let document_id = document.id();
-        let layer = begin.layer.ok_or_else(|| Msg::new("errors.editorDrawing.chooseADrawingLayer"))?;
-        let answer = match document.read("drawingTarget", &Value::array(vec![Value::str(layer), Value::Num(begin.tick)])) {
-            Some(Ok(Some(answer))) => answer,
-            Some(Err(error)) => return Err(crate::commands::refusal(&error)),
-            _ => return Err(Msg::new("errors.editorDrawing.chooseADrawingLayer")),
-        };
         self.seed = self.seed.wrapping_add(1);
-        let records = document.records().map_err(|_| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?;
-        let target = cel::target(records, layer, begin.tick, &answer, begin.new_ppu, self.seed).ok_or_else(|| Msg::new("errors.drawingController.theDrawingPoseIsUnavailable"))?;
+        let target = match begin.layer {
+            Some(layer) => Self::target(documents, layer, begin.tick, begin.new_ppu, self.seed)?,
+            None => {
+                let records = document.records().map_err(|_| Msg::new("errors.editorSessions.finishTheCurrentOperationFirst"))?;
+                Target::pending(records, begin.tick, begin.new_ppu, self.seed)
+                    .ok_or_else(|| Msg::new("errors.drawingController.theDrawingPoseIsUnavailable"))?
+            }
+        };
+        self.load_cel(document_id, &target)?;
+        Ok((document_id, target))
+    }
+
+    fn load_cel(&mut self, document_id: DocumentId, target: &Target) -> Result<(), Msg> {
         let same = self.loaded.as_ref().is_some_and(|loaded| loaded.document == document_id && loaded.cel == target.cel);
         if !same {
             if !self.ending.is_empty() || !self.replays.is_empty() {
@@ -239,7 +364,7 @@ impl Live {
             worker.send(Request::External);
             self.loaded = Some(Loaded { document: document_id, cel: target.cel.clone(), worker, figure: target.figure.clone(), revision: target.revision });
         }
-        Ok((document_id, target))
+        Ok(())
     }
 
     /// A fill at window pixel `at` (`floodTiles` on the cel), committed like a stroke.
@@ -272,16 +397,17 @@ impl Live {
         let id = self.next_gesture;
         self.next_gesture += 1;
         let color = [f64::from(begin.color[0]), f64::from(begin.color[1]), f64::from(begin.color[2]), (begin.tip.opacity * 255.0).round()];
-        if let Some(loaded) = &self.loaded {
-            loaded.worker.send(Request::Fill { id, x, y, color, tolerance, expansion, gap, bounds: rect });
-        }
+        if !self.loaded.as_ref().is_some_and(|loaded| {
+            loaded.worker.send(Request::Fill { id, x, y, color, tolerance, expansion, gap, bounds: rect })
+        }) { return Err(Msg::new("errors.drawingController.theDrawingWorkerFailed")); }
         self.ending.push_back(Stroke { id, document, target, erase: false, mapping, flips: Vec::new(), label: "Fill" });
         Ok(())
     }
 
     /// A shape (line, rectangle, ellipse) dragged from a press to its release: its ink follows the drag, and the release
-    /// paints it as one brush stroke along its outline. `constrain` (Shift) makes 45° lines, squares and circles.
-    pub fn shape(&mut self, phase: styk_services::input::Phase, at: (f64, f64), constrain: bool, kind: super::studio::ShapeKind, begin: &Begin<'_>, documents: &mut Documents) -> Result<(), Msg> {
+    /// commits a single outline or a solid interior. Shift makes 45° lines, squares and circles.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape(&mut self, phase: styk_services::input::Phase, at: (f64, f64), constrain: bool, kind: super::studio::ShapeKind, filled: bool, begin: &Begin<'_>, documents: &mut Documents) -> Result<(), Msg> {
         use styk_services::input::Phase;
         match phase {
             Phase::Down => {
@@ -300,7 +426,10 @@ impl Live {
                 self.tip = begin.tip.clone();
                 self.ink.strokes.push(InkStroke { id, color: begin.color, opacity: begin.tip.opacity as f32, erase: false, paths: vec![Vec::new()], retire: Retire::Drawing });
                 let stroke = Stroke { id, document, target, erase: false, mapping, flips: vec![(false, false)], label: "Shape" };
-                self.shape = Some(ShapeDrag { stroke, kind, start: at, end: at, constrain, settings });
+                let [r, g, b] = begin.color.map(f64::from);
+                let fill = (filled && kind != super::studio::ShapeKind::Line)
+                    .then_some([r, g, b, (begin.tip.opacity * 255.).round()]);
+                self.shape = Some(ShapeDrag { stroke, kind, fill, start: at, end: at, constrain, settings });
                 self.shape_ink();
             }
             Phase::Move | Phase::Hover => {
@@ -314,9 +443,20 @@ impl Live {
                 let Some(mut drag) = self.shape.take() else { return Ok(()) };
                 drag.end = at;
                 drag.constrain = constrain;
-                let points = outline(drag.kind, drag.start, drag.end, drag.constrain);
                 let id = drag.stroke.id;
-                if let Some(loaded) = &self.loaded {
+                if let Some(color) = drag.fill {
+                    let points = shape_vertices(drag.kind, drag.start, drag.end, drag.constrain)
+                        .into_iter().map(|window| drag.stroke.mapping.cel_point((false, false), window)).collect::<Option<Vec<_>>>();
+                    let sent = points.is_some_and(|points| self.loaded.as_ref().is_some_and(|loaded| {
+                        loaded.worker.send(Request::FillShape { id, points, color })
+                    }));
+                    if !sent {
+                        self.ink.strokes.retain(|ink| ink.id != id);
+                        self.touch();
+                        return Err(Msg::new("errors.drawingController.theDrawingWorkerFailed"));
+                    }
+                } else if let Some(loaded) = &self.loaded {
+                    let points = outline(drag.kind, drag.start, drag.end, drag.constrain);
                     let modifiers = styk_services::input::Modifiers::NONE;
                     loaded.worker.command(StrokeCommand::Begin { id, erase: false, mapping: drag.stroke.mapping.clone(), modifiers }, &drag.settings);
                     for (index, (x, y)) in points.iter().enumerate() {
@@ -367,11 +507,11 @@ impl Live {
     }
     /// A stroke is being drawn, or one is still on its way into the document (`Activity::stroke`).
     pub fn busy(&self) -> bool {
-        self.input.active() || self.open.is_some() || !self.ending.is_empty() || !self.replays.is_empty()
+        self.primitive.is_some() || self.input.active() || self.shaping() || self.pixels.busy() || self.open.is_some() || !self.ending.is_empty() || !self.replays.is_empty()
     }
     /// The pen is down on the canvas.
     pub fn drawing(&self) -> bool {
-        self.input.active()
+        self.primitive.is_some() || self.input.active() || self.shaping() || self.pixels.drawing()
     }
     /// Records kept for undo and redo.
     pub fn records(&self) -> usize {
@@ -405,6 +545,12 @@ impl Live {
 
     /// Escape: the stroke in progress is discarded.
     pub fn discard(&mut self) {
+        self.primitive = None;
+        self.pixels.finish_drag();
+        if let Some(drag) = self.shape.take() {
+            self.ink.strokes.retain(|stroke| stroke.id != drag.stroke.id);
+            self.touch();
+        }
         let mut commands = Vec::new();
         self.input.discard(&mut commands);
         for command in commands {
@@ -416,6 +562,9 @@ impl Live {
 
     /// The window lost focus or the tool changed: the stroke ends and keeps its ink.
     pub fn finish(&mut self) {
+        // An outline that was never released is only a preview, not a committed brush stroke.
+        if self.primitive.is_some() || self.shaping() { self.discard(); }
+        self.pixels.finish_drag();
         let mut commands = Vec::new();
         self.input.finish(&mut commands);
         for command in commands {
@@ -533,6 +682,10 @@ impl Live {
         }
         for reply in replies {
             match reply {
+                Reply::PixelMask { token, result } => {
+                    self.pixels.answered(token, result, out);
+                    self.touch();
+                }
                 Reply::Tiles { seq, last, .. } => {
                     if last {
                         if let Some(loaded) = &self.loaded {
@@ -589,8 +742,39 @@ impl Live {
         }
     }
 
+    /// Nothing enters history until there are actual painted pixels. A first stroke and the layer it
+    /// needs are a single undo entry. Never roll back by undoing an unrelated earlier command.
+    fn record(stroke: &mut Stroke, pixels: Value, documents: &mut Documents, session: &mut answers::Session) -> Result<Option<Msg>, Msg> {
+        let publish = |target: &Target, documents: &mut Documents, session: &mut answers::Session| {
+            let args = [target.commit_target(), pixels, Value::str(stroke.label)];
+            answers::call(documents, stroke.document, "commitDrawingPixels", &args, session).map(drop)
+        };
+        let Some(seed) = stroke.target.pending_layer else {
+            return publish(&stroke.target, documents, session).map(|()| None);
+        };
+        if !documents.active().is_some_and(|doc| doc.id() == stroke.document) {
+            return Err(Msg::new("errors.editorSessions.thisProjectIsNoLongerOpen"));
+        }
+        answers::call(documents, stroke.document, "beginBatch", &[Value::str(stroke.label)], session)?;
+        let result = (|| {
+            let (layer, notice) = super::paint_layer(documents, session, None, stroke.target.tick)?;
+            let target = Self::target(documents, &layer, stroke.target.tick, stroke.target.ppu, seed)?;
+            if !target.created || target.cel != stroke.target.cel {
+                return Err(Msg::new("errors.editorDrawing.theDrawingExposureChangedBeforeTheEditFinished"));
+            }
+            publish(&target, documents, session)?;
+            answers::call(documents, stroke.document, "endBatch", &[], session)?;
+            stroke.target = target;
+            Ok(Some(notice))
+        })();
+        if result.is_err() {
+            let _ = answers::call(documents, stroke.document, "abortBatch", &[], session);
+        }
+        result
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn commit(&mut self, stroke: Stroke, changes: Arc<Vec<TileChange>>, blob: &Arc<[u8]>, bounds: Option<[i64; 4]>, documents: &mut Documents, session: &mut answers::Session, out: &mut Outcome) {
+    fn commit(&mut self, mut stroke: Stroke, changes: Arc<Vec<TileChange>>, blob: &Arc<[u8]>, bounds: Option<[i64; 4]>, documents: &mut Documents, session: &mut answers::Session, out: &mut Outcome) {
         let started = self.clock.now();
         if changes.is_empty() {
             // The stroke changed no pixel (a tap off the cel's reach): nothing to record.
@@ -604,10 +788,17 @@ impl Live {
         let mut pixels = Obj::new();
         pixels.set("record", Value::Num(record as f64));
         pixels.set("bytes", Value::Num(bytes));
-        let args = [stroke.target.commit_target(), Value::object(pixels), Value::str(stroke.label)];
-        let committed = answers::call(documents, stroke.document, "commitDrawingPixels", &args, session);
+        let committed = Self::record(&mut stroke, Value::object(pixels), documents, session);
         match committed {
-            Ok(_) => {
+            Ok(created) => {
+                if let Some(notice) = created {
+                    // Before the commit the worker's cel was provisional. Use the allocated figure type
+                    // from now on, including when publishing the first tile blob.
+                    if let Some(loaded) = self.loaded.as_mut().filter(|loaded| loaded.cel == stroke.target.cel) {
+                        loaded.figure = stroke.target.figure.clone();
+                    }
+                    out.notices.push(notice);
+                }
                 let seed = stroke.target.migrated_from.as_ref().map(|_| stroke.target.source.clone());
                 self.records.insert(record, Record { cel: stroke.target.cel.clone(), changes: changes.clone(), seed });
                 let revision = self.loaded.as_ref().map_or(stroke.target.revision, |loaded| loaded.revision) + 1.0;
@@ -655,6 +846,7 @@ impl Live {
     /// Before the session's undo (`redo == false`) or after its redo: the pixel commits that entry holds, applied to their cel.
     /// Returns false when a commit's record is gone (the entry is then left to the session alone).
     pub fn replay(&mut self, documents: &mut Documents, redo: bool) -> bool {
+        self.deselect();
         let Some(document) = documents.active() else { return true };
         let id = document.id();
         let steps = match document.read("drawingReplay", &Value::array(vec![Value::Bool(redo)])) {
@@ -702,6 +894,8 @@ impl Live {
 
     /// The document closed or changed under the stroke: everything here lets go.
     pub fn reset(&mut self) {
+        self.deselect();
+        self.clipboard = None;
         self.discard();
         self.open = None;
         self.ending.clear();
@@ -715,7 +909,7 @@ impl Live {
 
 /// A shape's outline in window pixels, a point every 1.5 pixels (today's dense outline samples): a line, a rectangle's
 /// four sides closed, an ellipse of 128 segments. `constrain` snaps a line to 45 degrees and makes squares and circles.
-pub fn outline(kind: super::studio::ShapeKind, start: (f64, f64), end: (f64, f64), constrain: bool) -> Vec<(f64, f64)> {
+pub fn shape_vertices(kind: super::studio::ShapeKind, start: (f64, f64), end: (f64, f64), constrain: bool) -> Vec<(f64, f64)> {
     use super::studio::ShapeKind;
     let (mut dx, mut dy) = (end.0 - start.0, end.1 - start.1);
     if constrain {
@@ -747,10 +941,17 @@ pub fn outline(kind: super::studio::ShapeKind, start: (f64, f64), end: (f64, f64
                 .collect()
         }
     };
+    corners
+}
+
+fn outline(kind: super::studio::ShapeKind, start: (f64, f64), end: (f64, f64), constrain: bool) -> Vec<(f64, f64)> {
+    let corners = shape_vertices(kind, start, end, constrain);
     let mut out = vec![corners[0]];
     for pair in corners.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        let steps = (styk_math::hypot(b.0 - a.0, b.1 - a.1) / 1.5).ceil().max(1.0) as usize;
+        // Bounded even when a device sends an extreme coordinate after pointer capture leaves the stage.
+        let limit = (8192 / (corners.len() - 1)).max(1) as f64;
+        let steps = (styk_math::hypot(b.0 - a.0, b.1 - a.1) / 1.5).ceil().clamp(1.0, limit) as usize;
         for i in 1..=steps {
             let t = i as f64 / steps as f64;
             out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
