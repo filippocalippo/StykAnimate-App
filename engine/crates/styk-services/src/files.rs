@@ -24,7 +24,7 @@ pub struct FileTarget {
 #[derive(Clone, Debug)]
 enum At {
     Path(PathBuf),
-    Content { address: Arc<str>, name: Arc<str> },
+    Content { address: Arc<str>, name: Arc<str>, read_only: bool },
 }
 
 impl PartialEq for FileTarget {
@@ -51,8 +51,15 @@ impl FileTarget {
     pub fn new(path: impl Into<PathBuf>) -> Self { Self { at: At::Path(path.into()), mime: None } }
     /// A provider's document at `address`, shown as `name` (the provider's display name, extension included).
     pub fn content(address: impl Into<String>, name: impl Into<String>) -> Self {
-        Self { at: At::Content { address: Arc::from(address.into()), name: Arc::from(name.into()) }, mime: None }
+        Self { at: At::Content { address: Arc::from(address.into()), name: Arc::from(name.into()), read_only: false }, mime: None }
     }
+    /// Mark a provider's read grant as import-only. The address and display name stay intact, but
+    /// a subsequent Save must ask for a different destination, not truncate a shared attachment.
+    pub fn read_only(mut self) -> Self {
+        if let At::Content { read_only, .. } = &mut self.at { *read_only = true; }
+        self
+    }
+    pub fn is_read_only(&self) -> bool { matches!(self.at, At::Content { read_only: true, .. }) }
     /// The same file, of type `mime`.
     pub fn with_mime(mut self, mime: impl Into<String>) -> Self { self.mime = Some(Arc::from(mime.into())); self }
     pub fn mime(&self) -> Option<&str> { self.mime.as_deref() }
@@ -90,7 +97,7 @@ impl FileTarget {
     /// `Walk.styk` to `Walk (1).styk`). A path's name is its own, so a path is returned unchanged.
     pub fn named(&self, name: &str) -> FileTarget {
         match &self.at {
-            At::Content { address, .. } => FileTarget { at: At::Content { address: address.clone(), name: Arc::from(name) }, mime: self.mime.clone() },
+            At::Content { address, read_only, .. } => FileTarget { at: At::Content { address: address.clone(), name: Arc::from(name), read_only: *read_only }, mime: self.mime.clone() },
             At::Path(_) => self.clone(),
         }
     }
@@ -340,6 +347,7 @@ impl Files for Routed {
         let Some(address) = target.address() else { return self.local.replace(target, bytes, cancel) };
         Box::pin(async move {
             cancelled(cancel)?;
+            if target.is_read_only() { return Err(FileError::Denied); }
             // A missing permission or document is said before anything is touched.
             if self.content.describe(address)?.is_none() { return Err(FileError::NotFound); }
             if !cancel.begin_commit() { return Err(FileError::Cancelled); }
@@ -744,6 +752,12 @@ mod tests {
         let picked = provider.document("Walk.styk", b"first");
         assert_eq!(&*run_future(files.read(&picked, 64, &cancel)).unwrap(), b"first");
         assert_eq!(run_future(files.read(&picked, 3, &cancel)), Err(FileError::TooLarge), "bounded before it is all read");
+        let shared = picked.clone().read_only().named("Read only.styk");
+        assert_eq!(picked, shared, "the permission is not the document's identity");
+        assert!(shared.is_read_only());
+        assert_eq!(&*run_future(files.read(&shared, 64, &cancel)).unwrap(), b"first");
+        assert_eq!(run_future(files.replace(&shared, b"forbidden", &Cancel::new())), Err(FileError::Denied));
+        assert_eq!(&*provider.bytes(&picked).unwrap(), b"first");
         run_future(files.replace(&picked, b"second", &Cancel::new())).unwrap();
         assert_eq!(&*provider.bytes(&picked).unwrap(), b"second");
         let entry = run_future(files.entry(&picked, &cancel)).unwrap().unwrap();

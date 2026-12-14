@@ -104,7 +104,11 @@ use std::sync::Arc;
 pub fn services(user_data: Option<&Path>) -> Result<styk_services::Services, String> {
     let spawner: Arc<dyn styk_services::Spawner> = Arc::new(spawn::ThreadSpawner);
     let store = |folder: &str| match user_data {
-        Some(dir) => match storage::LocalStorage::new(dir.join(folder), spawner.as_ref()) {
+        Some(dir) => match if folder == "settings" {
+            storage::LocalStorage::for_shared_preferences(dir.join(folder), spawner.as_ref())
+        } else {
+            storage::LocalStorage::new(dir.join(folder), spawner.as_ref())
+        } {
             Ok(storage) => Ok(Some(Arc::new(storage) as Arc<dyn styk_services::storage::Storage>)),
             // A target without a preference store yet: kept for the run, as without a data folder.
             Err(styk_services::files::FileError::Unsupported) => Ok(None),

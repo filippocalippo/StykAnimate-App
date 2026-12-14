@@ -520,6 +520,24 @@ fn lock_acquisition_is_woken_by_cancellation_and_by_dropping_the_future() {
 }
 
 #[test]
+fn preferences_and_presets_can_load_before_the_shared_worker_is_scheduled() {
+    let folder = Folder::new();
+    let (release, wait) = channel();
+    let spawner = TestSpawner::new(move || wait.recv_timeout(HANG).unwrap());
+    let storage = LocalStorage::for_shared_preferences(&folder.0, &spawner).unwrap();
+    // Exactly the startup order of Host::start. No sleeps: neither job can run yet.
+    let mut presets = storage.load("effect-presets.json", 1024);
+    let mut preferences = storage.load("settings.json", 1024);
+    let first = poll(&mut presets);
+    let second = poll(&mut preferences);
+    release.send(()).unwrap();
+    assert!(first.is_pending() && second.is_pending(), "{first:?} {second:?}");
+    assert!(finish(presets).unwrap().is_none());
+    assert!(finish(preferences).unwrap().is_none());
+    assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0, "reads must not create files");
+}
+
+#[test]
 fn bounded_lane_orders_updates_and_refuses_overflow_without_running_it() {
     let folder = Folder::new();
     folder.seed();

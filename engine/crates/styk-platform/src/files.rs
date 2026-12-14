@@ -50,6 +50,18 @@ impl Drop for Stage {
     fn drop(&mut self) { if !self.committed { let _ = fs::remove_file(&self.path); } }
 }
 
+// Android's app sandbox can deny hard links even inside its own files directory. Move the
+// flushed sibling with the platform's no-replace primitive. Never fall back to a plain rename
+// after an existence check. A failed move still owns its stage; a successful move no longer does.
+#[cfg(any(target_os = "android", test))]
+impl Stage {
+    fn commit_new_by_move(mut self, destination: &Path) -> Result<(), FileError> {
+        move_no_replace(&self.path, destination).map_err(exclusive)?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
 /// Shared bounded reader for documents and small preference files; worker-only.
 pub(crate) fn read_bounded(mut file: File, maximum: usize, cancel: &Cancel) -> Result<Arc<[u8]>, FileError> {
     cancelled(cancel)?;
@@ -145,11 +157,16 @@ impl Files for LocalFiles {
             file.sync_all().map_err(io)?;
             drop(file);
             if !cancel.begin_commit() { return Err(FileError::Cancelled); }
-            // The commit: a link refuses an existing name, so nothing is ever replaced. The stage (Drop) goes either way.
-            fs::hard_link(&stage.path, destination).map_err(exclusive)?;
-            drop(stage);
-            sync_folder(parent);
-            Ok(())
+            #[cfg(target_os = "android")]
+            { stage.commit_new_by_move(destination) }
+            #[cfg(not(target_os = "android"))]
+            {
+                // A link refuses an existing name. Drop removes the temporary name on either path.
+                fs::hard_link(&stage.path, destination).map_err(exclusive)?;
+                drop(stage);
+                sync_folder(parent);
+                Ok(())
+            }
         })
     }
 
@@ -349,6 +366,23 @@ mod library_write_tests {
         let stages: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect();
         assert!(stages.is_empty(), "no stage is left: {stages:?}");
         fs::remove_file(dir.join("A.stkz")).unwrap(); fs::remove_file(b.path().unwrap()).unwrap(); fs::remove_dir(sub.path().unwrap()).unwrap(); fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn mobile_stage_commit_never_overwrites_a_taken_name_or_leaves_a_stage() {
+        let dir = folder();
+        let target = dir.join("frame-00001.png");
+        let commit = |name: &str, data: &[u8]| {
+            let path = dir.join(name);
+            fs::write(&path, data).unwrap();
+            Stage { path, committed: false }.commit_new_by_move(&target)
+        };
+        commit("first.tmp", b"first").unwrap();
+        assert_eq!(commit("second.tmp", b"second"), Err(FileError::Exists));
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]

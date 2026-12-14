@@ -4,8 +4,9 @@
 //!
 //! - **Replacing a file** is `rename(2)` of a flushed stage beside it, then an `fsync` of the folder so the new name
 //!   survives a power cut (`sync_folder`).
-//! - **Creating without replacing** is `link(2)` of a flushed stage, which refuses an existing name (`files.rs`).
-//! - **Moving without replacing** is `renameat2(RENAME_NOREPLACE)` (Android from API 30); without it, a file is linked to its
+//! - **Creating without replacing** uses `link(2)` on Linux. Android moves its flushed sibling without replacing
+//!   the destination instead: its app sandbox can refuse hard links even in the app-private directory.
+//! - **Moving without replacing** is `renameat2(RENAME_NOREPLACE)` (Android from API 26); without it, a file is linked to its
 //!   new name and unlinked from the old (both refuse to replace), and a folder moves when nothing is at its new name.
 //! - **Locks** are `flock(LOCK_EX | LOCK_NB)` on a file opened without following links. The kernel releases them when
 //!   the holder dies, so a killed app's settings lock and recovery leases are free again; nothing reads a process id.
@@ -58,8 +59,10 @@ pub(crate) fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `renameat2` may be called. Android lets an app make it from Android 11 (API 30) on; before that the app's
-/// system-call filter ends the process on it instead of failing the call. Linux always may (a kernel without it fails).
+/// Android 11 is the first release with a named libc wrapper, not the first release with the
+/// atomic move. Both supported 64-bit ABIs already allow it on API 26 (AOSP bionic/libc/seccomp,
+/// arm64_policy.cpp and x86_64_policy.cpp in android-8.0.0_r1). Do not assume that on other ABIs.
+/// A kernel or filesystem lacking the flag gets the same non-overwriting fallback as Linux.
 #[cfg(target_os = "android")]
 fn renameat2_allowed() -> bool {
     static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -68,7 +71,8 @@ fn renameat2_allowed() -> bool {
         // SAFETY: a NUL-terminated name and a buffer of PROP_VALUE_MAX (92) bytes, which the call never exceeds.
         let length = unsafe { libc::__system_property_get(c"ro.build.version.sdk".as_ptr(), value.as_mut_ptr()) };
         let text: String = value[..length.clamp(0, 91) as usize].iter().map(|byte| *byte as u8 as char).collect();
-        text.trim().parse::<u32>().is_ok_and(|level| level >= 30)
+        let minimum = if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) { 26 } else { 30 };
+        text.trim().parse::<u32>().is_ok_and(|level| level >= minimum)
     })
 }
 

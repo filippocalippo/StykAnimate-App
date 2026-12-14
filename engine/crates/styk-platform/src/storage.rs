@@ -20,7 +20,8 @@ const LOCK_NAME: &str = ".storage.lock";
 const LOCK_RETRY_MS: u32 = 25;
 type Job = Box<dyn FnOnce(&Path) + Send>;
 
-/// One running request and at most one queued request. Overflow is a visible error, never a lost write.
+/// One worker and a bounded waiting room: one slot by default, two for the two independent
+/// host startup lanes. Overflow stays a visible error, never a lost write.
 pub struct LocalStorage {
     send: SyncSender<Job>,
     legacy: Option<PathBuf>,
@@ -50,9 +51,12 @@ impl LocalStorage {
 
     /// Explicit profile for hosts and isolated tests. The caller owns the choice of directory.
     pub fn new(directory: impl Into<PathBuf>, spawner: &dyn Spawner) -> Result<Self, FileError> {
-        let directory = directory.into();
+        Self::bounded(directory.into(), spawner, 1)
+    }
+
+    fn bounded(directory: PathBuf, spawner: &dyn Spawner, slots: usize) -> Result<Self, FileError> {
         let legacy = Some(directory.clone());
-        let (send, receive) = sync_channel::<Job>(1);
+        let (send, receive) = sync_channel::<Job>(slots);
         spawner
             .spawn(
                 "styk-storage",
@@ -64,6 +68,13 @@ impl LocalStorage {
             )
             .map_err(|error| FileError::Io(error.to_string()))?;
         Ok(Self { send, legacy })
+    }
+
+    /// The native host opens one shared profile for its settings and VFX presets.
+    pub(crate) fn for_shared_preferences(directory: impl Into<PathBuf>, spawner: &dyn Spawner) -> Result<Self, FileError> {
+        // The two single-flight clients can both submit before the worker gets its first timeslice.
+        // A single slot spuriously rejected the user's settings load during cold startup.
+        Self::bounded(directory.into(), spawner, 2)
     }
 
     /// Explicit native and read-only legacy roots, also used by migration tests.
