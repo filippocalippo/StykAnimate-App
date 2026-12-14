@@ -202,6 +202,7 @@ pub struct Renderer {
     pub(crate) prim_layout: wgpu::PipelineLayout,
     /// Samples per pixel of the frame and layer passes: [`SAMPLES`], or 1 for [`Edges::Crisp`].
     pub(crate) samples: u32,
+    pub(crate) multisampling_supported: bool,
     pub(crate) crisp: bool,
     pub(crate) drawing_grid: DrawingGrid,
     pub(crate) paint_context: paint::PaintContext,

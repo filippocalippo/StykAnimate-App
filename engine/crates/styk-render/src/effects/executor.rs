@@ -76,7 +76,7 @@ pub struct Executor {
     compiled: Vec<wgpu::RenderPipeline>,
     /// Pipelines a frame may create (`None`: every one it needs).
     compile_limit: Option<u32>,
-    /// The device compiles on the thread that draws (WebGL2, GL).
+    /// Only a WebGL2 stage can schedule another draw to finish compiling on the UI thread.
     slow_compiles: bool,
     /// For each run of the frame, the pipeline of each pass, or `None` while one is still to be created.
     passes: Vec<Option<Vec<usize>>>,
@@ -193,7 +193,7 @@ impl Executor {
             pipelines: HashMap::new(),
             compiled: Vec::new(),
             compile_limit: None,
-            slow_compiles: device.adapter_info().backend == wgpu::Backend::Gl,
+            slow_compiles: cfg!(target_arch = "wasm32") && device.adapter_info().backend == wgpu::Backend::Gl,
             passes: Vec::new(),
             sampler,
             uniforms: device.create_buffer(&wgpu::BufferDescriptor { label: Some("styk effect passes"), size: UNIFORM_STRIDE * 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
@@ -216,7 +216,7 @@ impl Executor {
         self.float
     }
 
-    /// Whether the device compiles a pipeline on the thread that draws (WebGL2: the interface thread), so that a frame should
+    /// Whether a pipeline competes with the UI on the browser thread (WebGL2), so that a frame should
     /// create few ([`Executor::set_compile_limit`]).
     pub fn slow_compiles(&self) -> bool {
         self.slow_compiles

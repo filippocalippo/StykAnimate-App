@@ -7,6 +7,24 @@ use crate::resources::*;
 use crate::shading::Shading;
 use crate::{Edges, Renderer, Stats, FORMAT, SAMPLES, UNIFORM_STRIDE};
 
+// Goldfish's GLES translator advertises 4× colour resolves. A resolve from a multisampled
+// depth pass into an array page leaves the virtual context clearing every later frame, even
+// after loading a new project. Keep analytic edge coverage, but never allocate that MSAA
+// path on this adapter. Physical GLES drivers and every other backend stay unchanged.
+fn supports_multisampling(backend: wgpu::Backend, name: &str) -> bool {
+    backend != wgpu::Backend::Gl || !name.starts_with("Android Emulator OpenGL ES Translator (")
+}
+
+#[test]
+fn the_virtual_resolve_quirk_never_disables_a_physical_device() {
+    let virtual_gl = "Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4070 SUPER/PCIe/SSE2)";
+    assert!(!supports_multisampling(wgpu::Backend::Gl, virtual_gl));
+    assert!(supports_multisampling(wgpu::Backend::Vulkan, virtual_gl));
+    for name in ["Mali-G76", "Adreno (TM) 740", "NVIDIA GeForce RTX 4070 SUPER", ""] {
+        assert!(supports_multisampling(wgpu::Backend::Gl, name));
+    }
+}
+
 impl Renderer {
     /// Explicitly change edge coverage for an export frame. Keep the resident
     /// list, images, glyphs and effect caches; only sample-dependent pipelines
@@ -31,6 +49,7 @@ impl Renderer {
 
     /// Changes the sample count: the sample-dependent pipelines and targets are rebuilt.
     fn use_samples(&mut self, samples: u32) {
+        let samples = if self.multisampling_supported { samples } else { 1 };
         if self.samples == samples { return; }
         self.samples = samples;
         self.pipeline = prim_pipeline(&self.device, &self.prim_layout, &self.prim_shader, None, self.samples);
@@ -50,7 +69,9 @@ impl Renderer {
 
     /// A renderer covering edges as `edges` says (exports choose; the editor's view is smooth).
     pub fn with_edges(device: &wgpu::Device, queue: &wgpu::Queue, present_format: wgpu::TextureFormat, edges: Edges) -> Renderer {
-        let samples = if edges == Edges::Crisp { 1 } else { SAMPLES };
+        let info = device.adapter_info();
+        let multisampling_supported = supports_multisampling(info.backend, &info.name);
+        let samples = if edges == Edges::Crisp || !multisampling_supported { 1 } else { SAMPLES };
         let device = device.clone();
         let float_effects = crate::effects::executor::float_by_default(&device);
         let queue = queue.clone();
@@ -176,10 +197,11 @@ impl Renderer {
             shading_pipelines: Default::default(),
             // Only a software rasterizer runs every branch of a fragment shader: on a graphics card the general shader is as
             // fast and one shader keeps the frame the same whatever compiler builds it (Direct3D 12's moved a pixel by a level).
-            shading_on: device.adapter_info().device_type == wgpu::DeviceType::Cpu,
+            shading_on: info.device_type == wgpu::DeviceType::Cpu,
             prim_shader: shader,
             prim_layout: pipeline_layout,
             samples,
+            multisampling_supported,
             crisp: edges == Edges::Crisp,
             drawing_grid: crate::DrawingGrid::World,
             paint_context: crate::paint::PaintContext::Native,
