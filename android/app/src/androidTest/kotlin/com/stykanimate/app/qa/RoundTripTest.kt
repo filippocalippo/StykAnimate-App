@@ -43,7 +43,7 @@ import com.stykanimate.app.onStage
 import com.stykanimate.app.shot
 import com.stykanimate.app.stagePixels
 import com.stykanimate.app.stageView
-import com.stykanimate.app.timeFrames
+import com.stykanimate.app.dragProjectedJoint
 import com.stykanimate.engine.generated.Preferences
 import com.stykanimate.engine.generated.recoveryAnswer
 import com.stykanimate.engine.generated.reset
@@ -619,17 +619,11 @@ class RoundTripTest {
             core.playhead.value.stageReady && core.playhead.value.shownTick == 0.0 && runCatching { rule.findJoint() != null }.getOrDefault(false)
         }
         pixels(core, "walker")
-        val joint = checkNotNull(rule.findJoint())
         val view = rule.stageView()
         report.put("stageWidth", view.width).put("stageHeight", view.height)
-        val pose = rule.timeFrames("Desktop fixture drag") {
-            rule.onStage {
-                down(joint)
-                for (i in 1..36) moveTo(joint + Offset(width * i / 300f, -height * i / 650f), delayMillis = 16)
-                up()
-            }
-            waitFor("drag committed") { core.editor.value.undo && core.active().unsaved && core.playhead.value.stageReady }
-        }
+        val (pose, displacement) = rule.dragProjectedJoint(core, "Desktop fixture drag")
+        waitFor("drag committed") { core.editor.value.undo && core.active().unsaved && core.playhead.value.stageReady }
+        assertTrue("The actual drag must present a frame", pose.frames > 0)
         metrics("poseWindow", pose)
         rule.onStage {
             val center = Offset(width / 2f, height / 2f)
@@ -638,9 +632,14 @@ class RoundTripTest {
             up(0)
             up(1)
         }
-        waitFor("two-finger undo") { core.editor.value.redo }
+        waitFor("two-finger undo restored the same joint") {
+            core.editor.value.redo && (displacement() ?: Double.MAX_VALUE) < 0.1
+        }
         core.run("redo")
-        waitFor("redo") { core.active().unsaved && !core.editor.value.redo && core.playhead.value.stageReady }
+        waitFor("redo") {
+            core.active().unsaved && !core.editor.value.redo && core.playhead.value.stageReady &&
+                (displacement() ?: 0.0) > 1.0
+        }
         core.run("save")
         waitFor("durable save") { !core.active().unsaved && !core.active().saving }
         assertEquals(source.name, core.active().file)
