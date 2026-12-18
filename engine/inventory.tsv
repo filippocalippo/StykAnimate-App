@@ -92,6 +92,7 @@ src/audio-model.mjs	engine	styk-export::audio	js	audio model and offline mix; th
 src/audio-pcm.mjs	engine	styk-export::audio	js	audio model and offline mix
 src/audio-timeline.mjs	ui	-	stays	
 src/audio-worker.mjs	platform	styk-export::audio	js	Web Audio preview
+src/easter-egg.mjs	ui	-	stays	the S‑P‑D easter egg (issue #23): a hidden "D" in the stage header's top‑right corner
 src/background-dialog.mjs	ui	-	stays	
 src/base64.mjs	engine	styk-formats::container	ported	Rust: styk-doc JSON base64
 src/browser-recovery.mjs	platform	-	stays	file, storage and network services

@@ -165,6 +165,7 @@ import { setAttr, setCanvasSize, setHidden, setMarkup, setProp, setText } from "
 import { installMenuBar, menuFor, openMenu } from "./ui/ui-menu.mjs";
 import { createToasts } from "./ui/ui-toast.mjs";
 import { createStageHead } from "./shell/stage-head.mjs";
+import { installEasterEgg } from "./easter-egg.mjs";
 import { UserActionError } from "./user-action-error.mjs";
 import { prompt as promptText, showLegacyDialog } from "./ui/ui-dialog.mjs";
 import { createCommandRegistry, fuzzyMatch } from "./ui/command-registry.mjs";
@@ -5857,6 +5858,8 @@ async function init() {
     onDonate: desktop?.openDonate ? () => desktop.openDonate() : undefined,
   });
   state.settings = editorSettings.value;
+  // The S‑P‑D easter egg (src/easter-egg.mjs): a hidden joke, no document or setting.
+  installEasterEgg();
   // Home shows first, over the editor that goes on starting behind it, unless the launch or the person's setting says otherwise.
   home.start();
   // The touch interface (docs/TOUCH.md): decided before the shell lays out, kept current as the window turns.

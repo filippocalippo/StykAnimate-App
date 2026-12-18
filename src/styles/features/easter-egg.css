@@ -1,0 +1,16 @@
+/* The S‑P‑D easter egg (src/easter-egg.mjs, issue #23): a "D" pinned to the
+ * window's top‑right corner in a monospace font and the current text colour.
+ * It is appended to body by the feature module; nothing reads or focuses it. */
+@layer features {
+  .easter-egg-d {
+    position: fixed;
+    inset-block-start: var(--space-2);
+    inset-inline-end: var(--space-3);
+    z-index: var(--z-floating);
+    font: var(--weight-regular) var(--text-16)/1 var(--font-mono);
+    color: var(--text-1);
+    pointer-events: none;
+    user-select: none;
+  }
+  .easter-egg-d[hidden] { display: none; }
+}

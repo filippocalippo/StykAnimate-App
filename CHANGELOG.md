@@ -8,6 +8,7 @@ What's new in each version of StykAnimate.
 
 ### Added
 
+- Press the empty space at the top right of the stage, then type **S-P-D**, to leave a "D" in the corner. Typing it again makes it go away.
 - A corner **+** on each panel region opens a menu of every panel, so you can change what a region shows; dragging it moves the region's panel.
 - Press **T** with a keyframe selected in the timeline to open the interpolation/easing menu.
 - A **Dope Sheet** panel shows each layer's keyframes across the timeline, and its property channels (Scale, Opacity, ...) when expanded; select a keyframe and press **T** to set its easing.
