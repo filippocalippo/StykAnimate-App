@@ -1,0 +1,39 @@
+# Maintainer: StykAnimate maintainers <maintainer@stykanimate.example.invalid>
+#
+# StykAnimate — free, open-source stick figure animation app (Windows, Linux, browser).
+#
+# This package repackages the official StykAnimate .deb that the repository's
+# own packaging (electron-builder, see package.json "linux" target) produces.
+# Keeping the PKGBUILD thin means every release's bytes are the ones the project
+# verified and signed, not a second, locally-built binary.
+#
+# HOW TO PUBLISH A NEW VERSION (maintainer step, not done from this checkout):
+#   1. Build the .deb (npm run dist:linux -- --publish never) and attach it to the
+#      v<version> release in github.com/filippocalippo/styk-animate-releases.
+#   2. Update pkgver and the source URL below to that tag and asset.
+#   3. Update sha256sums (updpkgsums).
+#   4. Submit the updated PKGBUILD to the AUR (https://aur.archlinux.org).
+#
+# The source URL and sha256sum below are PLACEHOLDERS: the .deb has not been
+# published yet, so there is no real artifact to point at. They are the only
+# values the owner must supply on the first publish.
+
+pkgname=stykanimate
+pkgver=1.3.1
+pkgrel=1
+pkgdesc='A free, open-source stick figure animation app for Windows, Linux and the browser'
+arch=('x86_64')
+url='https://stykanimate.com'
+license=('GPL-3.0-or-later')
+depends=('gtk3' 'libnotify' 'nss' 'xssstate' 'libxtst' 'libsecret' 'alsa-lib' 'libxss')
+optdepends=('libappindicator-gtk3: application indicator support')
+provides=('stykanimate')
+conflicts=('stykanimate')
+source=("https://github.com/filippocalippo/styk-animate-releases/releases/download/v${pkgver}/StykAnimate-${pkgver}-linux-x86_64.deb")
+sha256sums=('REPLACE_ME')
+
+package() {
+  # Extract the .deb (an ar archive) and lay its root into the package tree.
+  bsdtar -xf "${srcdir}/StykAnimate-${pkgver}-linux-x86_64.deb" -C "${srcdir}"
+  bsdtar -xf "${srcdir}/data.tar.xz" -C "${pkgdir}"
+}
