@@ -62,6 +62,7 @@ group('file', [
   ['new-window', english["commands.newWindow"], 'plus', {labelKey: "commands.newWindow", requires: ['desktop:newWindow']}],
   ['open', english["menu.openProject"], 'folder', {labelKey: 'menu.openProject', keywords: ['load', 'piv', 'stk']}],
   ['open-recent', english["menu.openRecent"], 'clock', {labelKey: 'menu.openRecent', requires: ['desktop:recentFiles']}],
+  ['reload-project', english["commands.reloadProject"], 'save', {labelKey: "commands.reloadProject", keywords: ['reload', 'refresh', 'disk', 'discard'], requires: ['desktop:saveTarget']}],
   ['save', english["common.save"], 'save', {labelKey: 'common.save'}],
   ['save-as', english["common.saveAs"], 'save', {labelKey: 'common.saveAs', keywords: ['copy', 'duplicate project']}],
   ['save-all', english["commands.saveAll"], 'save', {labelKey: "commands.saveAll", keywords: ['every', 'tabs']}],

@@ -245,6 +245,7 @@ export function createAppMenus(ctx) {
     return [
       messageTuple(["save", "save", interfaceText("common.save"), "Ctrl S"], {2: {key: "common.save", params: {}}}),
       messageTuple(["save-as", "save", interfaceText("common.saveAs"), "Ctrl Shift S"], {2: {key: "common.saveAs", params: {}}}),
+      messageTuple(["reload-project", "save", interfaceText("commands.reloadProject"), "", !desktop?.reloadCurrentFile || !state.hasSaveTarget], {2: {key: "commands.reloadProject", params: {}}}),
       messageTuple(["rename", "file", interfaceText("commands.rename")], {2: {key: "commands.rename", params: {}}}),
       null,
       messageTuple(["close-project", "close", interfaceText("commands.closeProject"), "Ctrl W"], {2: {key: "commands.closeProject", params: {}}}),

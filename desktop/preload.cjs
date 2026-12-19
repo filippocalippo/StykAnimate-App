@@ -177,6 +177,7 @@ contextBridge.exposeInMainWorld('stykDesktop', Object.freeze({
   activateDocument: (options) => ipcRenderer.invoke('styk:document-activate', options),
   selectDocument: (documentToken) => ipcRenderer.invoke('styk:document-select', documentToken),
   releaseDocument: (documentToken) => ipcRenderer.invoke('styk:document-release', documentToken),
+  reloadCurrentFile: (documentToken) => ipcRenderer.invoke('styk:reload-file', documentToken),
   openFile: () => ipcRenderer.invoke('styk:open-file'),
   listRecentFiles: () => ipcRenderer.invoke('styk:recent-list'),
   openRecentFile: id => ipcRenderer.invoke('styk:recent-open', id),

@@ -3,6 +3,7 @@ export default Object.freeze({
   "applicationMenu.newWindow": "New window",
   "applicationMenu.openProject": "Open project…",
   "applicationMenu.openRecent": "Open recent…",
+  "applicationMenu.reloadFromDisk": "Reload from disk",
   "applicationMenu.renameProject": "Rename project…",
   "applicationMenu.import": "Import",
   "applicationMenu.importFigures": "Import figures…",
