@@ -12,6 +12,7 @@ StykAnimate is licensed under the GNU GPL, version 3 or later (see [LICENSE](LIC
 | [Zstandard](https://github.com/facebook/zstd) (compiled into the engine's WebAssembly modules through the [zstd](https://github.com/gyscos/zstd-rs) crate, MIT) | Compressed project sections | BSD-3-Clause | [engine/licenses/zstd.LICENSE](engine/licenses/zstd.LICENSE) |
 | [Inter and Inter Tight](https://rsms.me/inter/) | Interface fonts and the logo wordmark | SIL OFL 1.1 | [assets/fonts/OFL-Inter.txt](assets/fonts/OFL-Inter.txt), [assets/fonts/OFL-InterTight.txt](assets/fonts/OFL-InterTight.txt), [assets/brand/Inter-LICENSE.txt](assets/brand/Inter-LICENSE.txt) |
 | [sticknodes-rs](https://github.com/vinceTheProgrammer/sticknodes-rs) | Adapted Stick Nodes format-reading logic | MIT | [src/sticknodes/decoder/THIRD_PARTY_NOTICES.md](src/sticknodes/decoder/THIRD_PARTY_NOTICES.md) |
+| [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) (`mcp/` only) | Local Model Context Protocol server | MIT | Listed in [mcp/package-lock.json](mcp/package-lock.json) |
 
 ## Bundled in desktop releases
 
@@ -22,7 +23,7 @@ StykAnimate is licensed under the GNU GPL, version 3 or later (see [LICENSE](LIC
 | [Electron](https://www.electronjs.org) and Chromium | Desktop runtime | MIT and Chromium's licenses | Shipped as `LICENSE.electron.txt` and `LICENSES.chromium.html` in every desktop build |
 | Python and the packages in [`backend/requirements-fast.txt`](backend/requirements-fast.txt) | The local codec service, packaged with PyInstaller | PSF and each package's license | Included in the packaged codec service |
 
-npm dependencies are listed with their licenses in [package-lock.json](package-lock.json).
+npm dependencies are listed with their licenses in [package-lock.json](package-lock.json). The local MCP server under `mcp/` has its own `package.json` and `package-lock.json` and is not part of the desktop or web builds; its npm dependencies are listed there.
 
 ## Compatibility
 

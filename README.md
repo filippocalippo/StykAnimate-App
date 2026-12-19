@@ -92,6 +92,7 @@ Browser tests (`tests/*.browser.mjs`) run against `npm run serve` with Chrome or
 | `tests/`, `scripts/` | Tests, smoke tests, build and release scripts |
 | `perf/` | Measuring the app's speed: scenarios, environments, reports (`npm run perf`, [docs/PERFORMANCE.md](docs/PERFORMANCE.md)) |
 | `docs/` | Feature contracts and architecture |
+| `mcp/` | Optional local MCP server for AI agents (own package, not part of the app builds) |
 
 Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Feature behavior is documented in `docs/`, for example [the timeline](docs/TIMELINE.md), [scene editing](docs/SCENE-EDITING.md) and [the engine's rendering](docs/engine/rendering.md).
 
