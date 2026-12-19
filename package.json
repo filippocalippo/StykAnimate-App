@@ -61,6 +61,7 @@
     "test:preferences:desktop": "node scripts/smoke-preferences.mjs",
     "test:project-files": "node --test scripts/project-files.test.mjs",
     "test:project-files:desktop": "node scripts/smoke-project-files.mjs",
+    "test:project-reload:desktop": "node scripts/smoke-project-reload.mjs",
     "test:project-tabs:desktop": "node scripts/smoke-project-tabs.mjs",
     "course:demo": "node scripts/course-demo.mjs",
     "test:course": "node scripts/check-course.mjs && node scripts/smoke-course.mjs",
@@ -260,12 +261,14 @@
     "linux": {
       "icon": "desktop/assets/stykanimate.png",
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb"
       ],
       "category": "Graphics",
       "executableName": "stykanimate",
       "syncDesktopName": true,
-      "synopsis": "Stick figure animation"
+      "synopsis": "Stick figure animation",
+      "maintainer": "StykAnimate maintainers <maintainer@stykanimate.example.invalid>"
     },
     "publish": [
       {

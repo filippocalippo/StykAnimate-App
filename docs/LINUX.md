@@ -37,10 +37,14 @@ node scripts/engine-build.mjs          # the engine and the Pivot codec (WebAsse
 uv venv .venv --python 3.12.9          # or: python3.12 -m venv .venv
 uv pip install --python .venv/bin/python -r scripts/requirements-build.txt
 npm run build:video-encoder            # stages the bundled ffmpeg
-version=$(node -p 'require("./package.json").version')
+version=$(node -p 'require("./package.json").version")
 npm run dist:linux -- --x64 --publish never "--config.directories.output=release/$version"
 npm run release:verify -- "release/$version" --platform=linux
 ```
+
+### Debian and Arch Linux packages
+
+The Linux target builds both the AppImage and a `.deb` (electron-builder `deb`). The DEB uses the project's real homepage from `package.json` and the documented `linux.maintainer` placeholder. An Arch `PKGBUILD` that repackages that DEB lives in `packaging/arch/`; it keeps the repository's own verified bytes as the single build, so publishing to a distro repository only needs the owner to attach the DEB to a release and point the PKGBUILD at it (see the instructions at the top of that file).
 
 `engine-build.mjs` needs the Rust toolchains it names (the pinned nightly with `rust-src`
 for the engine, stable for the codec, both with the `wasm32-unknown-unknown` target) and

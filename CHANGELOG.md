@@ -14,6 +14,7 @@ Shared course projects and smoother editing
 
 - Course accounts: sign in from Home to pick up your animations on another computer, work in group folders and read feedback on saved versions.
 - Teachers can manage student accounts and groups, share exercises and leave notes on any class project.
+- Debian (DEB) and Arch Linux (PKGBUILD) packaging config so StykAnimate can be installed through those package managers.
 
 ### Fixed
 
@@ -45,6 +46,7 @@ A redesigned VFX panel and a steadier canvas
 - New looks (Night, Sunset and Old film) and scene weather presets: Rain, Snow, Falling leaves and Embers.
 - More control over effects: tint blend modes, soft outlines, hue in Grade, a dissolve that sweeps in a direction, and grain, turbulence, waves and light sweeps that move by themselves.
 - More control over particles, auras, beams, smoke and explosions: speed, gravity direction, bounce, fade in, starting already in motion, and drawing behind or in front of the figure.
+- **Reload from disk** reopens the project you're working on from its file, so changes made outside the app appear in it. It asks before discarding unsaved edits and keeps the file you save to. Desktop app only.
 
 ### Changed
 
@@ -65,6 +67,7 @@ A redesigned VFX panel and a steadier canvas
 - Fixed the app freezing for a couple of seconds the first time an effect appeared on some computers.
 - Fixed particles vanishing all at once when the figure they come from disappears.
 - Fixed the file name field in the Export window showing a partly hidden blue outline when opened with the mouse.
+- Fixed clicking the canvas right after opening a project on some computers stopping the editor with an error.
 
 ### Performance
 
