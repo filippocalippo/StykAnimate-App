@@ -65,6 +65,7 @@ A redesigned VFX panel and a steadier canvas
 - Fixed the app freezing for a couple of seconds the first time an effect appeared on some computers.
 - Fixed particles vanishing all at once when the figure they come from disappears.
 - Fixed the file name field in the Export window showing a partly hidden blue outline when opened with the mouse.
+- Fixed clicking the canvas right after opening a project on some computers stopping the editor with an error.
 
 ### Performance
 
