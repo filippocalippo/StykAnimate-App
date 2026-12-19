@@ -87,6 +87,7 @@ import { createExportFlow } from "./export-flow.mjs";
 import { createAppDialogs } from "./app-dialogs.mjs";
 import { createAppMenus } from "./app-menus.mjs";
 import { createAppRecovery } from "./app-recovery.mjs";
+import { createReloadProject } from "./reload-project.mjs";
 import { installAppColorPickers } from "./app-color-pickers.mjs";
 import { dragSlop, beyondSlop, installPenMenuGuard } from "./pen-input.mjs";
 import { installCanvasPinch } from "./canvas-pinch.mjs";
@@ -201,6 +202,14 @@ const browserRecovery = desktop ? null : new BrowserRecoverySession();
 const manualSave = new DocumentSave(), recoveryDeadline = new RecoveryDeadline();
 let saveMutationEpoch = 0, finalizingDocument = false;
 let documentActivation = Promise.resolve();
+/** Applies a desktop document activation result to state: the token, and whether it has a save destination. */
+function applyDocumentActivation(result) {
+  if (result) {
+    state.documentToken = result.documentToken;
+    state.hasSaveTarget = Boolean(result.hasSaveTarget);
+  }
+  return result;
+}
 // The mutation epoch the project in front had when its recovery copy was last written (-1: it has none).
 let recoveredEpoch = -1;
 // A project is opening or closing: its save target is being bound, so nothing else may come to the front.
@@ -290,6 +299,7 @@ const state = {
   locked: new Set(),
   hidden: new Set(),
   documentToken: null,
+  hasSaveTarget: false,
   dirtyRender: true,
   drag: null,
   space: false,
@@ -3183,7 +3193,7 @@ async function openProject(load, { blank = false, openToken, recoveryId } = {}) 
     catch (error) { projects.failed(); throw error; }
     projects.opened({ blank });
     // The open document is a new project: nothing of the previous one in front applies to it.
-    state.documentToken = null; state.lastImport = null; state.lastImportWarnings = [];
+    state.documentToken = null; state.hasSaveTarget = false; state.lastImport = null; state.lastImportWarnings = [];
     lastSave = null; recoveredEpoch = -1; recoveryDeadline.reset(); state.recoveryBackoff = 1;
     if (!beside && replaced) void desktop?.releaseDocument?.(replaced)?.catch(fail);
     scheduleProjectPicture();
@@ -3191,10 +3201,10 @@ async function openProject(load, { blank = false, openToken, recoveryId } = {}) 
       // A launch-time file open races init()'s document activation; the file's
       // activation must be the one that binds the native save target.
       await documentActivation;
-      try { state.documentToken = (await desktop.activateDocument({ openToken, recoveryId })).documentToken; }
+      try { applyDocumentActivation(await desktop.activateDocument({ openToken, recoveryId })); }
       catch (error) {
         // The project is open either way; without its file it saves through Save as.
-        state.documentToken = (await desktop.activateDocument({})).documentToken;
+        applyDocumentActivation(await desktop.activateDocument({}));
         throw error;
       }
     }
@@ -3274,6 +3284,7 @@ function captureProject() {
     view: { ...state.view }, fitted: isFittedView(),
     hidden: new Set(state.hidden), locked: new Set(state.locked),
     documentToken: state.documentToken,
+    hasSaveTarget: state.hasSaveTarget,
     lastImport: state.lastImport, lastImportWarnings: state.lastImportWarnings, lastSave,
     recoveryCurrent: recoveredEpoch === saveMutationEpoch,
   };
@@ -3282,6 +3293,7 @@ function restoreProject(saved) { if (!saved) return;
   state.view = saved.view;
   state.hidden = saved.hidden; state.locked = saved.locked;
   state.documentToken = saved.documentToken;
+  state.hasSaveTarget = Boolean(saved.hasSaveTarget);
   state.lastImport = saved.lastImport; state.lastImportWarnings = saved.lastImportWarnings; lastSave = saved.lastSave;
   // Saves follow the project in front. Sent now, in order, so no save can reach the desktop before it.
   if (saved.documentToken) void desktop?.selectDocument?.(saved.documentToken)?.catch(fail);
@@ -3305,13 +3317,13 @@ function projectShown(saved) {
 /** The last project closed: the window keeps a new, empty one in its place. */
 function blankProject() {
   editor.newDocument();
-  state.documentToken = null; state.lastImport = null; state.lastImportWarnings = [];
+  state.documentToken = null; state.hasSaveTarget = false; state.lastImport = null; state.lastImportWarnings = [];
   state.hidden.clear(); state.locked.clear();
   lastSave = null;
   if (desktop?.activateDocument) {
     projectTransitions++;
     documentActivation = documentActivation.then(() => desktop.activateDocument({}))
-      .then((document) => { state.documentToken = document.documentToken; }).catch(fail).finally(() => { projectTransitions--; });
+      .then((document) => applyDocumentActivation(document)).catch(fail).finally(() => { projectTransitions--; });
   }
 }
 /** A project closed: what it held outside the editor ends with it. Its recovery copy goes too, as closing decided its changes. */
@@ -3580,6 +3592,15 @@ async function acceptNativeFileTracked(result) {
     openToken: result.openToken,
   });
 }
+const { reloadProject } = createReloadProject({
+  editor, state, desktop, dialogs, images, projects,
+  chooseSticknodesFile, fit, scheduleProjectPicture, warmPlayback, queueUI,
+  status, fail, pause,
+  trace: tracing ? { complete: (name, started, at, span, cat) => traceComplete(name, started, at, span, cat) } : null,
+  getLastSave: () => lastSave, setLastSave: (value) => { lastSave = value; },
+  getRecoveredEpoch: () => recoveredEpoch, setRecoveredEpoch: (value) => { recoveredEpoch = value; },
+  resetRecoveryState: () => { recoveryDeadline.reset(); state.recoveryBackoff = 1; },
+});
 async function openSample(path) {
   pause();
   status({messageKey: "app.decodingPivotFile", messageParams: {}}, false, true);
@@ -3668,6 +3689,7 @@ async function performNativeSave({saveAs}) {
     }
     if (saved) {
       if (editor.report === report && state.documentToken === documentToken) {
+        state.hasSaveTarget = true;
         if (matchesDocumentCheckpoint(checkpoint, editor, state.documentToken, {epoch: saveMutationEpoch})) {
           editor.markSaved();
           lastSave = {...checkpoint, time: Date.now()};
@@ -3896,6 +3918,7 @@ const actions = {
   menu: (e) =>
     showMenu(e?.closest?.("button") || document.querySelector(".brand")),
   open: openFile,
+  "reload-project": reloadProject,
   'new-window': () => desktop?.newWindow(),
   import: () => {
     if (builderMode?.active) return toast(interfaceText("app.finishTheFigureOrReturnToAnimateTo6"), "app.finishTheFigureOrReturnToAnimateTo6", {});
@@ -4470,7 +4493,7 @@ for (const [name, action] of Object.entries(actions)) {
     if(drawingBusy())
       return drawingController.afterGesture(()=>actions[name](...args));
     if (state.polygon) {
-      if (["new", "open", "open-recent", "close", "close-project", "close-saved-projects", "next-project", "previous-project", "recent-project"].includes(name))
+      if (["new", "open", "open-recent", "reload-project", "close", "close-project", "close-saved-projects", "next-project", "previous-project", "recent-project"].includes(name))
         cancelPolygonDraft();
       else if (
         !polygonSafeActions.has(name) &&
@@ -4860,6 +4883,7 @@ const commandRequirements = {
   desktop: () => onDesktop(desktop),
   "desktop:newWindow": () => onDesktop(desktop?.newWindow),
   "desktop:recentFiles": () => onDesktop(desktop?.listRecentFiles),
+  "desktop:saveTarget": () => (onDesktop(desktop?.reloadCurrentFile) && state.hasSaveTarget) || requirementReason("saveTarget"),
   "desktop:updates": () => onDesktop(desktop?.getUpdateState),
   "desktop:feedback": () => onDesktop(desktop?.supportRequest),
   "desktop:stats": () => onDesktop(desktop?.getStatsState),
@@ -5386,7 +5410,7 @@ async function init() {
   if (desktop?.activateDocument) {
     const activation = desktop.activateDocument({});
     documentActivation = activation.catch(() => {});
-    state.documentToken = (await activation).documentToken;
+    applyDocumentActivation(await activation);
   }
   const settingsValue = window.stykInitialEditorSettings
     ? await window.stykInitialEditorSettings

@@ -678,5 +678,6 @@ src/figure-types.mjs	ui	-	stays	what the interface asks of a document's figure t
 desktop/fs-utils.cjs	platform	-	stays	shared filesystem, binary transfer and serialization queue utilities for desktop services
 src/shell/dock-utils.mjs	ui	-	stays	shared pure layout/JSON/mode/name utilities for shell layout modules
 src/app-menus.mjs	ui	-	stays	application dialogs and menubar/context/rail/zoom/project menus wired from app.mjs
-src/app-recovery.mjs	ui	-	stays	autosave recovery scheduling and crash-recovery restore flow wired from app.mjs
 src/app-color-pickers.mjs	ui	-	stays	project palette binding and canvas/inspector color pickers wired from app.mjs
+src/app-recovery.mjs	ui	-	stays	autosave recovery scheduling and crash-recovery restore flow wired from app.mjs
+src/reload-project.mjs	ui	-	stays	reload from disk for saved desktop projects wired from app.mjs

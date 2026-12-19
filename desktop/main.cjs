@@ -221,7 +221,7 @@ function nativeMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function readImportFile(file) {
+async function readImportFile(file, { keepToken = false } = {}) {
   const started = performance.now();
   const extension = path.extname(file).toLowerCase();
   if (!['.piv', '.stk', '.styk', '.stkz', '.stykmov', '.json', '.nodes', '.nodemc', '.stknds', '.zip'].includes(extension)) throw messageError(new Error(''), 'desktop.main.errors.chooseAStykAnimatePivotOrStickNodesFile', {});
@@ -231,8 +231,10 @@ async function readImportFile(file) {
   if (stat.size > limit) throw messageError(new Error(''), 'desktop.main.errors.thisFileExceedsTheValueMBImportLimit', {value: limit / 1024 / 1024});
   const bytes = await fs.readFile(file);
   if (bytes.length > limit) throw messageError(new Error(''), 'desktop.main.errors.thisFileGrewPastTheImportLimitWhileBeingRead', {});
-  app.addRecentDocument(file);
-  await rememberRecent(file);
+  if (!keepToken) {
+    app.addRecentDocument(file);
+    await rememberRecent(file);
+  }
   // The renderer transfers these compact source bytes to its import worker.
   // Expanded JSON is never parsed or transported through Electron main.
   return {
@@ -240,11 +242,23 @@ async function readImportFile(file) {
     bytes: bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
     filename: path.basename(file),
     nativePath: file,
-    openToken: projectFiles.rememberOpen(path.resolve(file)),
+    openToken: keepToken ? undefined : projectFiles.rememberOpen(path.resolve(file)),
     kind: extension === '.stykmov' ? 'stykmov' : extension === '.stkz' ? 'stkz' : extension === '.stk' ? 'stk' : extension === '.piv' ? 'piv' : 'styk',
     sourceBytes: bytes.length,
     timings: { native_read_ms: +(performance.now() - started).toFixed(3) },
   };
+}
+
+/**
+ * Re-reads the file of the current document for a reload from disk. Unlike
+ * `readImportFile` it takes the path from the main process's own save target
+ * (never a renderer-supplied path) and returns no `openToken`, so the reload
+ * keeps the document's existing save destination.
+ */
+async function readReloadFile(documentToken) {
+  const document = projectFiles.requireCurrent(documentToken);
+  if (!document.filename) throw messageError(new Error(''), 'desktop.projectFiles.errors.chooseAStykProjectFilenamePivotSourceFilesAreSavedThroughExport', {});
+  return readImportFile(document.filename, { keepToken: true });
 }
 
 async function rememberRecent(file) {
@@ -534,6 +548,7 @@ function registerIpc() {
     return document;
   });
   handle('styk:document-release', (event, documentToken) => { trusted(event); return projectFiles.release(documentToken); });
+  handle('styk:reload-file', (event, documentToken) => { trusted(event); return readReloadFile(documentToken); });
   handle('styk:project-write-begin', async (event, options) => {
     trusted(event);
     fileStreams.validateSize(options?.size);

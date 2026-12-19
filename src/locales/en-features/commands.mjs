@@ -2,6 +2,7 @@ export default Object.freeze({
   "commands.newWindow": "New window",
   "commands.rename": "Rename project…",
   "commands.closeProject": "Close project",
+  "commands.reloadProject": "Reload from disk",
   "commands.closeSavedProjects": "Close saved projects",
   "commands.nextProject": "Next project",
   "commands.previousProject": "Previous project",
