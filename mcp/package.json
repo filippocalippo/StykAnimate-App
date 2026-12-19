@@ -1,0 +1,18 @@
+{
+  "name": "stykanimate-mcp",
+  "version": "0.1.0",
+  "description": "A local, opt-in Model Context Protocol server that drives StykAnimate's document model headlessly (create figures, pose bones, add keyframes, export). Binds to localhost only and never sends a project off the machine.",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "stykanimate-mcp": "src/server.mjs"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --import ./test/register-engine.mjs --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3"
+  }
+}
