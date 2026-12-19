@@ -73,6 +73,23 @@ The desktop keeps a save target per open document (`desktop/project-files.cjs`):
 opens one, `selectDocument` brings one to the front (only the front one can be written), and
 `releaseDocument` closes one. A page that loads again forgets the previous page's documents.
 
+### Reload from disk (desktop)
+
+A **Reload from disk** command (File menu and the active project tab's menu, desktop only)
+rereads the current saved project from its file in the same tab. It exists for the common case
+where an external tool updates an open `.styk` project and the person wants the editor to show it.
+
+It first asks about unsaved edits (Save, Don't save, or Cancel), like closing a project; the reload
+cannot save over an external update. A project that has never been saved has no reload target, so
+the command is unavailable for it. Reloading keeps the current save destination and leaves every
+other open project untouched. The desktop reads the file from its own stored path — never a path
+the renderer supplies — and returns no new open token, so the destination is retained.
+
+A successful reload swaps the document in place, like opening a file: the playhead returns to its
+start, undo/redo and the recovery schedule reset, and the view fits. If reading, decoding or
+applying the reload fails, the current document and its save destination stay exactly as they were.
+
+
 Each project has its own recovery copy: `recovery-<document token>.styk` in the instance directory
 (`desktop/recovery.cjs`), or a key of its own in the browser's store (`src/browser-recovery.mjs`). The copy
 of the project in front is written on the usual schedule; a project that leaves the front with changes

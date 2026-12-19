@@ -45,6 +45,7 @@ export default Object.freeze({
   'overlays.palette.settingIn': 'Settings › {tab}',
   // Why a command cannot run now (command-registry requirements).
   'overlays.requires.desktop': 'In the desktop app',
+  'overlays.requires.saveTarget': 'Save the project to a file first',
   'overlays.requires.figure': 'Select a figure first',
   'overlays.requires.figures': 'Select two or more figures',
   'overlays.requires.joint': 'Select a joint first',

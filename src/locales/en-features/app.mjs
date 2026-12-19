@@ -61,6 +61,8 @@ export default Object.freeze({
   "app.imported2": "Imported {name}",
   "app.importing": "Importing…",
   "app.openingFile": "Opening file…",
+  "app.reloadingProject": "Reloading project…",
+  "app.reloadedProject": "Reloaded {value}{value2}",
   "app.decodingPivotFile": "Decoding Pivot file…",
   "app.saveCancelled": "Save cancelled",
   "app.saveFailed": "Save failed",

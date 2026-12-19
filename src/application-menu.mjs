@@ -16,6 +16,7 @@ export function applicationMenuItems(name, editor, desktop) {
       messageTuple(['new-window', 'plus', interfaceText("applicationMenu.newWindow"), '', !desktop?.newWindow], {2: {key: "applicationMenu.newWindow", params: {}}}),
       messageTuple(['open', 'folder', interfaceText("applicationMenu.openProject"), 'Ctrl O'], {2: {key: "applicationMenu.openProject", params: {}}}),
       messageTuple(['open-recent', 'clock', interfaceText("applicationMenu.openRecent"), '', !desktop?.listRecentFiles], {2: {key: "applicationMenu.openRecent", params: {}}}),
+      messageTuple(['reload-project', 'save', interfaceText("applicationMenu.reloadFromDisk"), '', !desktop?.reloadCurrentFile], {2: {key: "applicationMenu.reloadFromDisk", params: {}}}),
       null,
       messageTuple(['save', 'save', interfaceText("common.save"), 'Ctrl S'], {2: {key: "common.save", params: {}}}),
       messageTuple(['save-as', 'save', interfaceText("common.saveAs"), 'Ctrl Shift S'], {2: {key: "common.saveAs", params: {}}}),
