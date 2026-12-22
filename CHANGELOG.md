@@ -6,6 +6,10 @@ What's new in each version of StykAnimate.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed some older Pivot figures (.stk) failing to import with “Unsupported STK layout”.
+
 ## [1.3.2]
 
 Shared course projects and smoother editing
