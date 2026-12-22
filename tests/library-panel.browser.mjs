@@ -1,5 +1,6 @@
 import {chromium} from './support/playwright.mjs';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 // Library panel states with stand-ins for the desktop library and community
 // library APIs: the web explanation, both sources, filtering, recovering from
 // an empty search, the card and library menus, and opening a website link.
@@ -87,6 +88,26 @@ try{
   await page.screenshot({path:'artifacts/library-panel-public.png'});
   await page.evaluate(()=>{const lib=styk.library;lib.publicCatalog=null;lib.desktop.listPublicLibrary=async()=>{throw new Error("Error invoking remote method 'styk:public-library-list': Error: Could not reach the community library. Check your connection and try again.");};return lib.loadPublic({refresh:true});});
   check('an unreachable community library says so in plain words, with a way to retry',await page.getByText('Community library is unavailable').isVisible()&&await page.locator('.ui-empty-text').first().textContent()==='Could not reach the community library. Check your connection and try again.'&&await page.getByRole('button',{name:'Try again',exact:true}).isVisible());
+  // A Pivot animation opens as dropping the file does: in a tab of its own, with the original it needs for an exact export.
+  const piv=(await readFile(new URL('../engine/crates/styk-piv/tests/fixtures/modern-media.piv',import.meta.url))).toString('base64');
+  await page.getByRole('button',{name:'My library',exact:true}).click();
+  await page.evaluate(async piv=>{
+    const bytes=Uint8Array.from(atob(piv),c=>c.charCodeAt(0));
+    Object.assign(styk.library.desktop,{listLibrary:async()=>({path:'',root:'Library',entries:[{kind:'animation',name:'Fight',path:'Fight.piv',extension:'.piv',modified:1}]}),cacheLibraryThumbnail:async()=>true,
+      beginLibraryRead:async()=>({token:'fight',size:bytes.length,name:'Fight.piv'}),readLibraryChunk:async()=>({bytes:bytes.slice().buffer,done:true}),cancelLibraryTransfer:async()=>{}});
+    await styk.library.refresh('');
+  },piv);
+  const fight=page.locator('[data-library-path="Fight.piv"]');
+  check('a Pivot animation card names its kind',await fight.locator('.library-kind').textContent()==='Pivot animation');
+  await fight.click({button:'right'});
+  check('a Pivot animation offers Open, as a folder does',(await labels(menu)).startsWith('Open|'));
+  await page.keyboard.press('Escape');
+  await fight.dblclick();
+  await page.waitForFunction(()=>styk.editor.name==='Fight'&&!styk.library.busy);
+  check('a Pivot animation opens with its original file',await page.evaluate(async piv=>{
+    const {editor,library}=styk,saved=await library.exporter.export(editor.report,{format:'piv',name:'Fight',revision:editor.revision});
+    const bytes=new Uint8Array(await saved.arrayBuffer());return btoa(Array.from(bytes,byte=>String.fromCharCode(byte)).join(''))===piv;
+  },piv));
   check('no uncaught browser errors',!errors.length);
 }finally{await browser.close();}
 if(errors.length)console.error(errors.join('\n'));
