@@ -8,6 +8,7 @@ What's new in each version of StykAnimate.
 
 ### Fixed
 
+- Fixed some older Pivot figures (.stk) failing to import with “Unsupported STK layout”.
 - Fixed deep or long folder paths in the Library pushing the panel off the screen.
 
 ## [1.3.2]

@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import random
 import struct
+import tempfile
 import unittest
 from unittest import mock
 import zlib
@@ -150,6 +151,25 @@ class StkTopologyTests(unittest.TestCase):
             self.assertEqual(checks, stop_at)
             self.assertEqual(segments, before)
             self.assertEqual(server.bridge._stk_joint_points(segments), historical_points(segments))
+
+    def test_compressed_figure_without_its_marker_byte_reads_as_with_it(self):
+        # Some Pivot versions wrote a compressed .stk as the zlib stream alone.
+        fixtures = Path(__file__).resolve().parents[1] / "engine/crates/styk-piv/tests/fixtures"
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("figure-legacy-zlib.stk", "figure-modern.stk", "figure-media.stk"):
+                with self.subTest(name=name):
+                    source = (fixtures / name).read_bytes()
+                    marked, bare = Path(folder) / "marked" / name, Path(folder) / "bare" / name
+                    marked.parent.mkdir(exist_ok=True)
+                    bare.parent.mkdir(exist_ok=True)
+                    marked.write_bytes(source)
+                    bare.write_bytes(source[1:])
+                    self.assertEqual(server.bridge.stk_document(bare, source[1:])["figure_types"],
+                        server.bridge.stk_document(marked, source)["figure_types"])
+            cut = Path(folder) / "cut.stk"
+            cut.write_bytes(source[1:-4])
+            with self.assertRaises(server.bridge.PivError):
+                server.bridge.stk_document(cut, source[1:-4])
 
 
 if __name__ == "__main__":
