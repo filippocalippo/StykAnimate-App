@@ -17,7 +17,11 @@ import {setAttr, setFlag, setProp, setText} from './ui/dom-write.mjs';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const folderIcon = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
-const KIND_KEYS = {folder:"userLibrary.folder", movieclip:"userLibrary.movieclip", set:"userLibrary.figureSet", figure:"userLibrary.figure"};
+const KIND_KEYS = {folder:"userLibrary.folder", movieclip:"userLibrary.movieclip", set:"userLibrary.figureSet", figure:"userLibrary.figure", animation:"userLibrary.pivotAnimation"};
+/** The kinds that move: they play on hover, and the Movieclips filter shows both. */
+const PLAYS = new Set(['movieclip', 'animation']);
+/** The kinds that open on their own instead of going into the scene. */
+const OPENS = new Set(['folder', 'animation']);
 const label = item => interfaceText(KIND_KEYS[item.kind] ?? "userLibrary.figure");
 const parentOf = path => path.split('/').slice(0, -1).join('/');
 // Electron prefixes what the main process throws; the person only needs the sentence.
@@ -38,9 +42,9 @@ export class UserLibrary {
    * stykanimate.com, desktop/public-library.cjs). Cards insert on double-click,
    * Enter or a drag to the stage; everything else is in a card's ⋯ menu.
    */
-  constructor({editor, desktop, exporter, importer, pause, finishEdit, setTool, vfxInspector, activate, playheadHeld, hotkeys = new HotkeyManager()}) {
+  constructor({editor, desktop, exporter, importer, pause, finishEdit, setTool, vfxInspector, activate, playheadHeld, openProject, hotkeys = new HotkeyManager()}) {
     this.hotkeys = hotkeys;
-    Object.assign(this, {editor, desktop, exporter, importer, pause, finishEdit, setTool, vfxInspector, activate, playheadHeld});
+    Object.assign(this, {editor, desktop, exporter, importer, pause, finishEdit, setTool, vfxInspector, activate, playheadHeld, openProject});
     this.source = 'mine'; this.folder = ''; this.entries = []; this.selected = null; this.generation = 0; this.busy = false; this.thumbnails = new Map();
     this.publicCatalog = null; this.publicState = 'idle'; this.publicError = ''; this.publicSelected = null; this.publicGeneration = 0;
     this.filterValue = 'all'; this.background = 'auto'; this.menu = null;
@@ -84,7 +88,7 @@ export class UserLibrary {
       const card = event.target.closest('.library-card');
       if (!card || card.contains(event.relatedTarget) || event.buttons || this.busy || this.menu || this.dialog.open || card.querySelector('input')) return;
       const item = this.source === 'mine' ? this.itemFor(card.dataset.libraryPath) : null;
-      if (item?.kind === 'movieclip') this.hoverPreview.start(card, item);
+      if (PLAYS.has(item?.kind)) this.hoverPreview.start(card, item);
     });
     this.grid.addEventListener('pointerout', event => {
       const card = event.target.closest('.library-card'); if (card && !card.contains(event.relatedTarget)) this.hoverPreview.stop();
@@ -154,7 +158,7 @@ export class UserLibrary {
   dragStarted(asset) { this.hoverPreview.stop(); this.closeMenu(); this.select(asset.path ?? asset.id); }
   visibleItems() {
     const locale = interfaceLocalization.locale, query = this.input.value.trim().toLocaleLowerCase(locale), filter = this.filterValue;
-    const kind = item => filter === 'all' || item.kind === filter || filter === 'figure' && item.kind === 'set';
+    const kind = item => filter === 'all' || item.kind === filter || filter === 'figure' && item.kind === 'set' || filter === 'movieclip' && PLAYS.has(item.kind);
     const view = this.itemView(), pub = this.source === 'public';
     if (query && view.searchLocale !== locale) {
       view.searchText = new Map(view.items.map(item => [item, (pub ? `${item.name} ${item.categoryName} ${item.author} ${item.tags.join(' ')} ${item.description}` : item.name).toLocaleLowerCase(locale)]));
@@ -374,11 +378,11 @@ export class UserLibrary {
       titleParams = {name:item.name, value1:'', value2:item.description ? `: ${item.description}` : ''};
     } else {
       titleKey = 'userLibrary.nameDoubleClickToInsertOrDragOntoThe';
-      titleParams = {name:item.name, value1:item.kind === 'movieclip' ? {messageKey:'userLibrary.hoverToPlay2'} : ''};
+      titleParams = {name:item.name, value1:PLAYS.has(item.kind) ? {messageKey:'userLibrary.hoverToPlay2'} : ''};
     }
     localizedAttribute(card, 'title', titleKey, titleParams);
-    const badge = ['movieclip', 'set'].includes(item.kind) ? `<span class="library-clip-badge" title="${label(item)}" ${messageAttributes(KIND_KEYS[item.kind]??"userLibrary.figure",{},"title")}>${icon(item.kind === 'movieclip' ? 'play' : 'duplicate')}</span>` : '';
-    const clip = item.kind === 'movieclip' && !pub ? `<span class="library-preview-hint" data-i18n="userLibrary.hoverToPlay">${messageHTML("userLibrary.hoverToPlay", {})}</span><span class="library-preview-progress"></span>` : '';
+    const badge = PLAYS.has(item.kind) || item.kind === 'set' ? `<span class="library-clip-badge" title="${label(item)}" ${messageAttributes(KIND_KEYS[item.kind]??"userLibrary.figure",{},"title")}>${icon(item.kind === 'set' ? 'duplicate' : 'play')}</span>` : '';
+    const clip = PLAYS.has(item.kind) && !pub ? `<span class="library-preview-hint" data-i18n="userLibrary.hoverToPlay">${messageHTML("userLibrary.hoverToPlay", {})}</span><span class="library-preview-progress"></span>` : '';
     localizedMarkup(card, `<div class="library-thumbnail">${item.kind === 'folder' ? folderIcon : '<span class="library-preview-loading"></span>'}${badge}${clip}</div><div class="library-card-info"><span class="library-name">${esc(item.name)}</span><span class="library-kind">${messageHTML(KIND_KEYS[item.kind]??"userLibrary.figure")}</span></div><button type="button" class="library-more" tabindex="-1" aria-label="Actions for ${esc(item.name)}" aria-haspopup="menu" ${messageAttributes("userLibrary.actionsFor", {name: item.name}, "aria-label")}>${icon('more')}</button>`);
     return card;
   }
@@ -392,8 +396,8 @@ export class UserLibrary {
         // Missing previews (for files copied in Explorer) are repaired one at a time.
         const generate = async () => {
           if (generation !== this.generation || !card.isConnected) return null;
-          const file = await readLibraryFile(this.desktop,path), result = await this.importer.importFile(file), report = result.document ?? result.report ?? result;
-          const thumbnail = await libraryPreview(file), kind = report.keyframes[0].objects.length > 1 ? 'set' : item.kind;
+          const file = await readLibraryFile(this.desktop,path), kind = item.kind === 'figure' ? await this.figureKind(file) : item.kind;
+          const thumbnail = await libraryPreview(file);
           await this.desktop.cacheLibraryThumbnail({path, thumbnail, modified:item.modified, kind});
           if (generation === this.generation && card.isConnected) { item.kind = kind; localizedAttribute(card, 'aria-label', 'userLibrary.assetLabel', {name:item.name, kind:{messageKey:KIND_KEYS[item.kind]??'userLibrary.figure'}}); localizedText(card.querySelector('.library-kind'), KIND_KEYS[item.kind]??'userLibrary.figure'); }
           return thumbnail;
@@ -403,6 +407,11 @@ export class UserLibrary {
       if (generation !== this.generation || !card.isConnected) return;
       this.showThumbnail(card, key, url, item.name);
     } catch { if (card.isConnected) this.showThumbnail(card, key, null, item.name); }
+  }
+  /** A figure file holds one figure or a set of them; only its document says which. */
+  async figureKind(file) {
+    const result = await this.importer.importFile(file), report = result.document ?? result.report ?? result;
+    return report.keyframes[0].objects.length > 1 ? 'set' : 'figure';
   }
   async loadPublicPreview(card, generation) {
     const id = card.dataset.publicId, item = this.itemView('public').byKey.get(id); if (!item) return;
@@ -492,7 +501,8 @@ export class UserLibrary {
       {label: interfaceText("userLibrary.viewOnStykanimateCom"), labelKey: "userLibrary.viewOnStykanimateCom", icon: 'link', run: run(() => this.desktop.openPublicLibraryPage(item.id))},
     ];
     else if (item) items = [
-      {label: item.kind === 'folder' ? interfaceText("userLibrary.open") : interfaceText('userLibrary.insert'), labelKey: (item.kind === 'folder' ? "userLibrary.open" : "userLibrary.insert"), labelParams: (item.kind === 'folder' ? {} : {}), icon: item.kind === 'folder' ? 'folder' : 'plus', shortcut: 'Enter', disabled: this.busy, run: run(() => this.open(item.path))},
+      OPENS.has(item.kind) ? {label: interfaceText("userLibrary.open"), labelKey: "userLibrary.open", icon: 'folder', shortcut: 'Enter', disabled: this.busy, run: run(() => this.open(item.path))}
+        : {label: interfaceText('userLibrary.insert'), labelKey: "userLibrary.insert", icon: 'plus', shortcut: 'Enter', disabled: this.busy, run: run(() => this.open(item.path))},
       {label: interfaceText("common.rename"), labelKey: "common.rename", icon: 'text', shortcut: 'F2', disabled: this.busy, run: run(() => this.rename())},
       {label: interfaceText("userLibrary.moveTo"), labelKey: "userLibrary.moveTo", icon: 'arrow-right', disabled: this.busy, run: run(() => this.move())},
       ...(this.desktop.revealLibrary ? [{label: interfaceText("userLibrary.showInFolder"), labelKey: "userLibrary.showInFolder", icon: 'folder', run: run(() => this.desktop.revealLibrary(item.kind === 'folder' ? item.path : parentOf(item.path)))}] : []),
@@ -590,7 +600,10 @@ export class UserLibrary {
     try {
       this.pause(); this.finishEdit();
       const report = this.editor.report, tick = this.editor.tick, layer = this.editor.activeLayerId;
-      const file = await this.readAsset(item), result = await this.importer.importFile(file);
+      const file = await this.readAsset(item);
+      // A Pivot animation is a whole project: the app opens the file itself, as when it is dropped on the window, so the project keeps its original.
+      if (item.kind === 'animation') { await this.openProject(file); this.say(''); return; }
+      const result = await this.importer.importFile(file);
       if (this.editor.report !== report || this.editor.tick !== tick || this.editor.activeLayerId !== layer) throw messageError(new Error(''), "errors.userLibrary.theDocumentOrInsertionFrameChangedInsertThe", {});
       const document = result.document ?? result.report ?? result;
       if (document.figure_types?.length === 1) document.figure_types[0].name = item.name;

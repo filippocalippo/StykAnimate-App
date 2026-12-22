@@ -5226,6 +5226,7 @@ const messages = {
   "userLibrary.cancel": "Batal",
   "userLibrary.folder": "Folder",
   "userLibrary.movieclip": "Klip animasi",
+  "userLibrary.pivotAnimation": "Animasi Pivot",
   "userLibrary.figureSet": "Kumpulan figur",
   "userLibrary.figure": "Figur",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "akan dihapus dari pustaka browser ini",

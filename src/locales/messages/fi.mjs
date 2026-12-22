@@ -5607,6 +5607,7 @@ const messages = {
   "userLibrary.cancel": "Peruuta",
   "userLibrary.folder": "Kansio",
   "userLibrary.movieclip": "Animaatioleike",
+  "userLibrary.pivotAnimation": "Pivot-animaatio",
   "userLibrary.figureSet": "Hahmojoukko",
   "userLibrary.figure": "Hahmo",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "poistetaan tämän selaimen kirjastosta",

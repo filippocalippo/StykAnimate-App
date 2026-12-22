@@ -7,6 +7,8 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {FileStreams} = require('./file-streams.cjs');
 const EXTENSIONS = new Set(['.stkz', '.stykmov']);
+/** What the library lists and opens: its own formats, plus Pivot figures (.stk) and animations (.piv) copied into the folder. */
+const READABLE = new Set([...EXTENSIONS, '.stk', '.piv']);
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 function validName(value, max = 120) {
@@ -58,10 +60,10 @@ class LibraryStore {
     for (const item of await fs.readdir(folder, {withFileTypes: true})) {
       if (item.name.startsWith('.') || item.isSymbolicLink()) continue;
       const extension = path.extname(item.name).toLowerCase();
-      if (!item.isDirectory() && (!item.isFile() || !EXTENSIONS.has(extension))) continue;
+      if (!item.isDirectory() && (!item.isFile() || !READABLE.has(extension))) continue;
       const target = path.join(folder, item.name), stat = await fs.stat(target).catch(() => null);
       if (!stat) continue;
-      let kind = item.isDirectory() ? 'folder' : extension === '.stykmov' ? 'movieclip' : 'figure';
+      let kind = item.isDirectory() ? 'folder' : extension === '.stykmov' ? 'movieclip' : extension === '.piv' ? 'animation' : 'figure';
       if (kind === 'figure') {
         try { const meta = await this.resolve(`${this.relative(target)}.json`); if ((await fs.stat(meta)).size < 4096 && JSON.parse(await fs.readFile(meta,'utf8')).kind === 'set') kind = 'set'; } catch { /* Optional metadata from older or external assets. */ }
       }
@@ -77,7 +79,7 @@ class LibraryStore {
     try { await this.resolve(this.relative(thumb)); const stat = await fs.stat(thumb); if (stat.size > 1024 * 1024) return null; const bytes = await fs.readFile(thumb); return bytes.subarray(0,8).equals(PNG) ? `data:image/png;base64,${bytes.toString('base64')}` : null; }
     catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   }
-  async asset(relative) { const target = await this.resolve(relative); if (!EXTENSIONS.has(path.extname(target).toLowerCase()) || !(await fs.stat(target)).isFile()) throw messageError(new Error(''), 'desktop.libraryStore.errors.chooseASavedFigureOrMovieclip', {}); return target; }
+  async asset(relative) { const target = await this.resolve(relative); if (!READABLE.has(path.extname(target).toLowerCase()) || !(await fs.stat(target)).isFile()) throw messageError(new Error(''), 'desktop.libraryStore.errors.chooseASavedFigureOrMovieclip', {}); return target; }
   beginSave({folder = '', name, extension, size, thumbnail, kind}) { return this.serial(async () => {
     if (!EXTENSIONS.has(extension)) throw messageError(new Error(''), 'desktop.libraryStore.errors.unsupportedLibraryFormat', {});
     if (typeof thumbnail !== 'string' || thumbnail.length > 1400000 || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(thumbnail)) throw messageError(new Error(''), 'desktop.libraryStore.errors.aPNGThumbnailIsRequired', {});

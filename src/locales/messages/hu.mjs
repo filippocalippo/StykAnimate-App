@@ -5607,6 +5607,7 @@ const messages = {
   "userLibrary.cancel": "Mégsem",
   "userLibrary.folder": "Mappa",
   "userLibrary.movieclip": "Animációs klip",
+  "userLibrary.pivotAnimation": "Pivot-animáció",
   "userLibrary.figureSet": "Figurakészlet",
   "userLibrary.figure": "Figura",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "törölve lesz a böngésző könyvtárából",

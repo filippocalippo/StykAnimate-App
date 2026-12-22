@@ -5679,6 +5679,7 @@ const messages = {
   "userLibrary.cancel": "Zrušit",
   "userLibrary.folder": "Složka",
   "userLibrary.movieclip": "Animační klip",
+  "userLibrary.pivotAnimation": "Animace Pivot",
   "userLibrary.figureSet": "Sada figur",
   "userLibrary.figure": "Figura",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "budou smazány z knihovny tohoto prohlížeče",

@@ -5643,6 +5643,7 @@ const messages = {
   "userLibrary.cancel": "Anulează",
   "userLibrary.folder": "Dosar",
   "userLibrary.movieclip": "Clip de animație",
+  "userLibrary.pivotAnimation": "Animație Pivot",
   "userLibrary.figureSet": "Set de figuri",
   "userLibrary.figure": "Figură",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "se vor șterge din biblioteca acestui browser",

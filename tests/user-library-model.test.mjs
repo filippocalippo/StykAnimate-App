@@ -95,3 +95,28 @@ test('playback ticks do not sync the selection state of the panel (it reads the 
   await new Promise(resolve => setTimeout(resolve, 400));
   assert.equal(syncs, 2, 'the playhead at rest syncs once');
 });
+
+test('a Pivot animation is handed to the app as the file it is, and nothing is placed in the scene', async () => {
+  const opened = [], placed = [], said = [], file = new File([new Uint8Array([1])], 'Fight.piv');
+  const library = owner({
+    busy: false, hoverPreview: {stop() {}}, syncSelection() {}, say: text => said.push(text), pause() {}, finishEdit() {}, setTool() {},
+    editor: {report: {}, tick: 0, activeLayerId: 'layer', importFigure: document => placed.push(document), getLayer: () => ({})},
+    readAsset: async () => file, openProject: async (...values) => opened.push(values),
+    // Decoded here, the project would lose the original file that opening it keeps (docs/asset-library.md).
+    importer: {importFile: async () => assert.fail('the library decoded the animation itself')},
+  });
+  await library.insert({source: 'mine', path: 'Fight.piv', name: 'Fight', kind: 'animation'});
+  assert.deepEqual(opened, [[file]]); assert.strictEqual(opened[0][0], file);
+  assert.deepEqual(placed, []);
+  assert.equal(said.at(-1), '', 'the "Inserting…" status does not linger once the tab is open');
+  assert.equal(library.busy, false);
+});
+
+test('the Movieclips filter shows Pivot animations, and the Figures filter leaves them out', () => {
+  const kinds = ['folder', 'figure', 'set', 'movieclip', 'animation'];
+  const library = owner({entries: kinds.map(kind => ({kind, name: kind, path: kind}))});
+  const shown = filter => { library.filterValue = filter; return library.visibleItems().map(item => item.kind); };
+  assert.deepEqual(shown('all'), kinds);
+  assert.deepEqual(shown('movieclip'), ['folder', 'movieclip', 'animation']);
+  assert.deepEqual(shown('figure'), ['folder', 'figure', 'set']);
+});

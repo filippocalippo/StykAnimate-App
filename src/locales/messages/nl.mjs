@@ -3328,6 +3328,7 @@ const messages = {
   "userLibrary.rigExamples2": "Rigvoorbeelden…",
   "userLibrary.cancel": "Annuleren",
   "userLibrary.movieclip": "Filmclip",
+  "userLibrary.pivotAnimation": "Pivot-animatie",
   "userLibrary.figure": "Figuur",
   "userLibrary.library2": "Bibliotheek",
   "userLibrary.open": "Openen",

@@ -5641,6 +5641,7 @@ const messages = {
   "userLibrary.cancel": "Cancelar",
   "userLibrary.folder": "Pasta",
   "userLibrary.movieclip": "Clipe de animação",
+  "userLibrary.pivotAnimation": "Animação do Pivot",
   "userLibrary.figureSet": "Conjunto de figuras",
   "userLibrary.figure": "Figura",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "serão excluídos da biblioteca deste navegador",

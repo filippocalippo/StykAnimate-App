@@ -5607,6 +5607,7 @@ const messages = {
   "userLibrary.cancel": "Annuller",
   "userLibrary.folder": "Mappe",
   "userLibrary.movieclip": "Filmklip",
+  "userLibrary.pivotAnimation": "Pivot-animation",
   "userLibrary.figureSet": "Figursæt",
   "userLibrary.figure": "Figur",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "slettes fra denne browsers bibliotek",

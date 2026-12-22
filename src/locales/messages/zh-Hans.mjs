@@ -5226,6 +5226,7 @@ const messages = {
   "userLibrary.cancel": "取消",
   "userLibrary.folder": "文件夹",
   "userLibrary.movieclip": "动画片段",
+  "userLibrary.pivotAnimation": "Pivot 动画",
   "userLibrary.figureSet": "图形集",
   "userLibrary.figure": "图形",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "将从此浏览器的资源库中删除",

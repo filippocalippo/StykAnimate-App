@@ -5679,6 +5679,7 @@ const messages = {
   "userLibrary.cancel": "Скасувати",
   "userLibrary.folder": "Папка",
   "userLibrary.movieclip": "Анімаційний кліп",
+  "userLibrary.pivotAnimation": "Анімація Pivot",
   "userLibrary.figureSet": "Набір фігур",
   "userLibrary.figure": "Фігура",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "буде видалено з бібліотеки цього браузера",

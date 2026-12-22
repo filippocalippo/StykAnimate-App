@@ -5256,6 +5256,7 @@ const messages = {
   "userLibrary.cancel": "ביטול",
   "userLibrary.folder": "תיקייה",
   "userLibrary.movieclip": "קליפ אנימציה",
+  "userLibrary.pivotAnimation": "אנימציית Pivot",
   "userLibrary.figureSet": "קבוצת דמויות",
   "userLibrary.figure": "דמות",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "יימחקו מהספרייה של דפדפן זה",
