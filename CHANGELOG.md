@@ -6,6 +6,10 @@ What's new in each version of StykAnimate.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed deep or long folder paths in the Library pushing the panel off the screen.
+
 ## [1.3.2]
 
 Shared course projects and smoother editing
