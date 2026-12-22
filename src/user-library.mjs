@@ -248,10 +248,19 @@ export class UserLibrary {
     this.folder = result.path; this.entries = result.entries; this.localView = null; this.root = result.root;
     const nav = this.container.querySelector('nav'); replaceLocalized(nav);
     let current = ''; const parts = messageTuple([interfaceText("userLibrary.library2"), ...this.folder.split('/').filter(Boolean)], {0: {key: "userLibrary.library2", params: {}}});
+    const separator = () => { const sep = document.createElement('span'); sep.className = 'ui-crumb-sep'; sep.setAttribute('aria-hidden', 'true'); sep.textContent = '›'; appendLocalized(nav, sep); };
+    // A deep path keeps Library and the current folder; the folders between fold into a … menu.
+    const folded = parts.length > 3 ? [] : null;
     for (const [i, part] of parts.entries()) {
       if (i) current += `${current ? '/' : ''}${part}`;
-      if (i) { const sep = document.createElement('span'); sep.className = 'ui-crumb-sep'; sep.setAttribute('aria-hidden', 'true'); sep.textContent = '›'; appendLocalized(nav, sep); }
-      const path = current, button = document.createElement('button'); button.type = 'button'; button.className = 'ui-crumb-item'; button.textContent = part;
+      const path = current;
+      if (folded && i > 0 && i < parts.length - 1) {
+        folded.push({label: part, icon: 'folder', run: () => this.run(() => this.refresh(path))});
+        if (folded.length === 1) { separator(); appendLocalized(nav, this.foldedCrumb(folded)); }
+        continue;
+      }
+      if (i) separator();
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'ui-crumb-item'; button.textContent = part;
       button.title = i ? part : this.root; button.dataset.libraryFolder = path;
       if (i === parts.length - 1) button.setAttribute('aria-current', 'location');
       button.onclick = () => this.run(() => this.refresh(path));
@@ -259,6 +268,18 @@ export class UserLibrary {
     }
     this.syncSelection();
     this.render();
+  }
+
+  /** The … part of a deep folder path: a menu of the folders it stands for (`items`, outermost first). */
+  foldedCrumb(items) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'ui-crumb-item library-crumb-more'; button.textContent = '…';
+    button.setAttribute('aria-haspopup', 'menu'); localizedAttribute(button, 'aria-label', "userLibrary.libraryFolders", {}); localizedAttribute(button, 'title', "userLibrary.libraryFolders", {});
+    button.onclick = () => {
+      this.closeMenu();
+      const menu = this.menu = openMenu({items, anchor: button, icon: name => icon(name), label: interfaceText("userLibrary.libraryFolders"), labelKey: "userLibrary.libraryFolders", labelParams: {}, invoker: button,
+        onClose: () => { if (this.menu === menu) this.menu = null; }});
+    };
+    return button;
   }
 
   // ---- Public library ----

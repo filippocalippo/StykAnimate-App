@@ -57,6 +57,16 @@ try{
   check('Add selection is pinned to the foot',await page.locator('.library-foot .library-add').isVisible());
   await page.evaluate(()=>styk.library.refresh('Characters'));
   check('an empty folder offers next steps',await page.getByText('Empty folder').isVisible()&&await page.locator('.library-breadcrumbs [aria-current="location"]').textContent()==='Characters');
+  const deep=['Characters','Wrestling and stunt figures','A very long folder name from an old figure pack','Third level','The folder you are in, with a long name'];
+  await page.evaluate(path=>styk.library.refresh(path),deep.join('/'));
+  check('a deep folder path keeps Library and the current folder, with the rest behind …',(await page.locator('.library-breadcrumbs button').allTextContents()).join('|')===`Library|…|${deep[4]}`);
+  check('a deep folder path never widens the Library',await page.locator('#user-library').evaluate(node=>node.scrollWidth<=node.clientWidth)&&await page.locator('.library-breadcrumbs').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  check('the folder you are in keeps room to be read',await page.locator('.library-breadcrumbs [aria-current]').evaluate(node=>node.getBoundingClientRect().width>=72));
+  await page.locator('.library-crumb-more').click();
+  const folders=page.getByRole('menu',{name:'Library folders'});
+  check('… lists the folders it stands for',await labels(folders)===deep.slice(0,4).join('|'));
+  await folders.getByRole('menuitem',{name:deep[1]}).click();
+  check('choosing a folder from … opens it',await page.locator('.library-breadcrumbs [aria-current="location"]').textContent()===deep[1]);
   await page.locator('.library-breadcrumbs button').first().click();
 
   await page.getByRole('button',{name:'Community library',exact:true}).click();
