@@ -376,19 +376,32 @@ pub(crate) fn scaffold_frames(fps: &[u8; 4]) -> Vec<u8> {
     out
 }
 
-/// `codec_bridge.inflate_stk`: the figure stream of a compressed STK (a marker
-/// byte `0x79`/`0x7a`, then a zlib stream), or `None` for a plain legacy file.
+/// `codec_bridge.inflate_stk`: the figure stream of a compressed STK, or `None`
+/// for a plain legacy file. A compressed STK is a marker byte `0x79`/`0x7a`, then
+/// a zlib stream; some Pivot versions wrote the zlib stream alone. Such a bare
+/// stream is taken only when it inflates exactly, so a plain file whose first
+/// bytes happen to look like a zlib header still reads as a plain file.
 pub(crate) fn inflate_stk(source: &[u8]) -> PyResult<Option<Vec<u8>>> {
-    if source.len() < 3 || !matches!(source[0], 0x79 | 0x7a) || source[1] != 0x78 {
+    if source.len() < 3 {
         return Ok(None);
     }
-    // A damaged stream is a `zlib.error`, which the service reported as a codec failure.
-    let inflated = zlib::inflate(&source[1..], MAX_SOURCE + 1).map_err(crate::error::zlib_error)?;
+    let bare = source[0] == 0x78 && (u16::from(source[0]) << 8 | u16::from(source[1])) % 31 == 0;
+    if !bare && (!matches!(source[0], 0x79 | 0x7a) || source[1] != 0x78) {
+        return Ok(None);
+    }
+    let stream = if bare { source } else { &source[1..] };
+    let inflated = match zlib::inflate(stream, MAX_SOURCE + 1) {
+        Ok(inflated) => inflated,
+        Err(_) if bare => return Ok(None),
+        // A damaged stream is a `zlib.error`, which the service reported as a codec failure.
+        Err(message) => return Err(crate::error::zlib_error(message)),
+    };
     if inflated.end == zlib::StreamEnd::Limit || inflated.data.len() > MAX_SOURCE {
         return Err(piv("Decompressed STK exceeds the 256 MiB limit"));
     }
     match inflated.end {
-        zlib::StreamEnd::Complete { consumed } if consumed == source.len() - 1 => Ok(Some(inflated.data)),
+        zlib::StreamEnd::Complete { consumed } if consumed == stream.len() => Ok(Some(inflated.data)),
+        _ if bare => Ok(None),
         _ => Err(piv("Truncated STK stream or unexpected trailing data")),
     }
 }

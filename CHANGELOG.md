@@ -10,6 +10,11 @@ What's new in each version of StykAnimate.
 
 - My library now shows Pivot figures (.stk) and animations (.piv) copied into its folder; an animation opens in a new tab.
 
+### Fixed
+
+- Fixed some older Pivot figures (.stk) failing to import with “Unsupported STK layout”.
+- Fixed deep or long folder paths in the Library pushing the panel off the screen.
+
 ## [1.3.2]
 
 Shared course projects and smoother editing

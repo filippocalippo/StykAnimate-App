@@ -144,6 +144,22 @@ fn files_the_decoder_refuses_are_codec_errors() {
     assert_eq!((error.status, error.code.as_str()), (499, "cancelled"));
 }
 
+#[test]
+fn a_compressed_figure_without_its_marker_byte_reads_as_with_it() {
+    // Some Pivot versions wrote a compressed .stk as the zlib stream alone, without
+    // the 0x79/0x7a byte in front; such files used to fail as an unknown layout.
+    for name in ["figure-legacy-zlib.stk", "figure-modern.stk", "figure-media.stk"] {
+        let source = fixture(name);
+        assert_eq!(source[1], 0x78, "{name} is a marked zlib stream");
+        let (marked, bare) = (decode(&source, name), decode(&source[1..], name));
+        assert_eq!(text(&at(&bare, "figure_types")), text(&at(&marked, "figure_types")), "{name}: the same figure");
+    }
+    // A bare stream counts only when it inflates exactly: one cut short is not a figure.
+    let source = fixture("figure-modern.stk");
+    let error = decode_document(&source[1..source.len() - 4], "cut.stk", NEVER).expect_err("a truncated stream");
+    assert_eq!(error.status, 422, "{error}");
+}
+
 // ---- writing ----------------------------------------------------------------------
 
 #[test]

@@ -17,12 +17,12 @@
  * sheet keeps only the drag cursors, which need !important. */
 @layer features {
   :where(#user-library) {
-    display: flex; flex-direction: column; flex: 1; min-block-size: 0;
+    display: flex; flex-direction: column; flex: 1; min-block-size: 0; min-inline-size: 0;
     font: var(--type-ui); color: var(--text-1); background: var(--surface);
   }
 
   /* ---- The head: source, search and where you are ---- */
-  .library-head { display: grid; gap: var(--space-2); padding: var(--space-3) var(--island-pad) var(--space-1); }
+  .library-head { display: grid; grid-template-columns: minmax(0, 1fr); container-type: inline-size; gap: var(--space-2); padding: var(--space-3) var(--island-pad) var(--space-1); }
   .library-source > .ui-segmented-item > svg { inline-size: var(--icon-sm); block-size: var(--icon-sm); }
   .library-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1-5); }
   .library-search { --_h: var(--control-md); padding-inline: var(--space-2-5) var(--space-2); color: var(--text-3); }
@@ -32,6 +32,13 @@
   .library-location { display: flex; align-items: center; gap: var(--space-1); min-block-size: var(--control-md); }
   .library-location > .library-breadcrumbs { flex: 1; min-inline-size: 0; margin-inline-start: calc(-1 * var(--space-2)); overflow-x: auto; scrollbar-width: none; }
   .library-breadcrumbs > .ui-crumb-item:where([aria-current]) { color: var(--text-1); font: var(--type-ui-strong); }
+  /* A long folder name shrinks to an ellipsis (its title holds the full name) instead of widening the panel. */
+  .library-breadcrumbs > .ui-crumb-item:not(.library-crumb-more) { display: block; flex: 0 4 auto; min-inline-size: 0; max-inline-size: 16ch; overflow: hidden; text-overflow: ellipsis; line-height: var(--control-md); }
+  /* Library itself never shrinks; a folder in between gives way before the folder you are in. */
+  .library-breadcrumbs > .ui-crumb-item:first-child { flex-shrink: 0; }
+  .library-breadcrumbs > .ui-crumb-item:where([aria-current]):not(:first-child) { flex-shrink: 1; max-inline-size: 24ch; }
+  /* In a narrow panel a folded path needs the item count's room for the folder you are in. */
+  @container (max-width: 380px) { .library-location:has(.library-crumb-more) > .library-count { display: none; } }
   .library-location > .library-origin { display: none; flex: 1; align-items: center; gap: var(--space-1-5); min-inline-size: 0; font: var(--type-small); color: var(--text-2); }
   .library-origin > svg { flex: none; inline-size: var(--icon-sm); block-size: var(--icon-sm); color: var(--accent-text); }
   .library-location > .library-count { flex: none; padding-inline: var(--space-1); font: var(--type-small); color: var(--text-3); font-variant-numeric: tabular-nums; }
