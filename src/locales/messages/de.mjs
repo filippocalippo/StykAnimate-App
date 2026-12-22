@@ -1784,6 +1784,7 @@ const messages = {
   "movieclipUi.movieclip": "Movieclip",
   "studioShell.movieclip": "Movieclip",
   "userLibrary.movieclip": "Movieclip",
+  "userLibrary.pivotAnimation": "Pivot-Animation",
   "applicationMenu.newMovieclip": "Neuer Movieclip…",
   "commands.movieclipNew": "Neuer Movieclip…",
   "applicationMenu.movieclipFromFrameRange": "Movieclip aus Einzelbildbereich…",

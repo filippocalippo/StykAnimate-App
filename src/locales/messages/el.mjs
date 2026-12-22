@@ -5607,6 +5607,7 @@ const messages = {
   "userLibrary.cancel": "Ακύρωση",
   "userLibrary.folder": "Φάκελος",
   "userLibrary.movieclip": "Κλιπ κίνησης",
+  "userLibrary.pivotAnimation": "Κινούμενο σχέδιο Pivot",
   "userLibrary.figureSet": "Σύνολο φιγούρων",
   "userLibrary.figure": "Φιγούρα",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "θα διαγραφούν από τη βιβλιοθήκη αυτού του προγράμματος περιήγησης",

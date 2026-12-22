@@ -15,6 +15,8 @@ The desktop library is in the OS Documents folder at `StykAnimate/library`, incl
 
 Single figures and sets use native, compressed `.stkz` files; movieclips use `.stykmov`. Each file has a transparent 320 × 320 PNG sidecar (`name.stkz.png`) and small optional metadata (`name.stkz.json`). Rename and Move carry the sidecars along. Files copied into the library without previews have their previews generated when visible. Refresh, switching to Library, or returning focus to the app detects external changes. Copy the sidecars too to avoid regenerating previews.
 
+Pivot figures (`.stk`) and animations (`.piv`) copied into the folder are listed too, so an existing Pivot collection can be browsed without converting it. A `.stk` card inserts like a figure; a `.piv` card is a **Pivot animation**: its hover plays it, and inserting it opens it as a project in a new tab, as dropping it on the window does. The library reads these files and never writes them: Add selection always saves `.stkz` or `.stykmov`.
+
 Version 0.4.0 extends `.stkz` to contain a set of figures in one pose. Earlier app versions can still open single-figure files but do not support sets.
 
 Preview rendering and native export run in workers. Hover playback decodes the native file in its own worker with one frame in flight and no retained rendered-frame sequence. Native transfers use acknowledged 256 KiB chunks and commit complete files exclusively without overwriting another asset. Colliding names gain a numeric suffix. Library IPC accepts only paths inside the library, rejects links and traversal, and never accepts renderer-selected absolute filesystem paths.

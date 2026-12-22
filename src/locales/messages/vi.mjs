@@ -5226,6 +5226,7 @@ const messages = {
   "userLibrary.cancel": "Hủy",
   "userLibrary.folder": "Thư mục",
   "userLibrary.movieclip": "Clip hoạt ảnh",
+  "userLibrary.pivotAnimation": "Hoạt ảnh Pivot",
   "userLibrary.figureSet": "Bộ hình",
   "userLibrary.figure": "Hình",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "sẽ bị xóa khỏi thư viện của trình duyệt này",

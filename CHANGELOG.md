@@ -6,6 +6,10 @@ What's new in each version of StykAnimate.
 
 ## [Unreleased]
 
+### Added
+
+- My library now shows Pivot figures (.stk) and animations (.piv) copied into its folder; an animation opens in a new tab.
+
 ## [1.3.2]
 
 Shared course projects and smoother editing

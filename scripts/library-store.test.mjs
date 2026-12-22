@@ -38,3 +38,11 @@ test('external files are discoverable and a concurrent external save is protecte
   const job=await s.beginSave({name:'Taken',extension:'.stkz',size:1,thumbnail}); await s.write(job.token,new Uint8Array([9])); await writeFile(path.join(s.root,'Taken.stkz'),'external');
   await assert.rejects(s.finish(job.token),/taken/); assert.equal(await readFile(path.join(s.root,'Taken.stkz'),'utf8'),'external');
 });
+test('Pivot figures and animations copied into the library are listed and readable, never saved',async t=>{
+  const s=await store(t); await writeFile(path.join(s.root,'Hero.stk'),new Uint8Array([1,2])); await writeFile(path.join(s.root,'Fight.PIV'),new Uint8Array([3]));
+  await writeFile(path.join(s.root,'notes.txt'),'not an asset');
+  const entries=(await s.list()).entries; assert.deepEqual(entries.map(item=>[item.name,item.kind,item.extension]),[['Fight','animation','.piv'],['Hero','figure','.stk']]);
+  const job=await s.beginRead('Hero.stk'), chunk=await s.read(job.token); assert.equal(job.name,'Hero.stk'); assert.deepEqual([...new Uint8Array(chunk.bytes)],[1,2]);
+  assert.equal(await s.cacheThumbnail({path:'Fight.PIV',thumbnail,modified:entries[0].modified,kind:'animation'}),true); assert.equal(await s.thumbnail('Fight.PIV'),thumbnail);
+  for(const extension of ['.stk','.piv']) await assert.rejects(s.beginSave({name:'Copy',extension,size:1,thumbnail}),/format/i);
+});

@@ -5643,6 +5643,7 @@ const messages = {
   "userLibrary.cancel": "Odustani",
   "userLibrary.folder": "Mapa",
   "userLibrary.movieclip": "Animacijski isječak",
+  "userLibrary.pivotAnimation": "Animacija za Pivot",
   "userLibrary.figureSet": "Skup figura",
   "userLibrary.figure": "Figura",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "Sadržaj će se izbrisati iz knjižnice ovog preglednika",

@@ -5259,6 +5259,7 @@ const messages = {
   "userLibrary.cancel": "Болдырмау",
   "userLibrary.folder": "Бума",
   "userLibrary.movieclip": "Анимациялық клип",
+  "userLibrary.pivotAnimation": "Pivot анимациясы",
   "userLibrary.figureSet": "Фигуралар жиыны",
   "userLibrary.figure": "Фигура",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "осы браузердің кітапханасынан жойылады",

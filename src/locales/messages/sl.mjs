@@ -5679,6 +5679,7 @@ const messages = {
   "userLibrary.cancel": "Prekliči",
   "userLibrary.folder": "Mapa",
   "userLibrary.movieclip": "Animacijski izsek",
+  "userLibrary.pivotAnimation": "Animacija Pivot",
   "userLibrary.figureSet": "Nabor figur",
   "userLibrary.figure": "Figura",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "bo izbrisano iz knjižnice tega brskalnika",

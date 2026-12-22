@@ -5679,6 +5679,7 @@ const messages = {
   "userLibrary.cancel": "Anuluj",
   "userLibrary.folder": "Folder",
   "userLibrary.movieclip": "Klip animacji",
+  "userLibrary.pivotAnimation": "Animacja Pivot",
   "userLibrary.figureSet": "Zestaw figur",
   "userLibrary.figure": "Figura",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "zostanie usunięty z biblioteki tej przeglądarki",

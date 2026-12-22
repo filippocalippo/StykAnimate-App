@@ -5607,6 +5607,7 @@ const messages = {
   "userLibrary.cancel": "İptal",
   "userLibrary.folder": "Klasör",
   "userLibrary.movieclip": "Animasyon klibi",
+  "userLibrary.pivotAnimation": "Pivot animasyonu",
   "userLibrary.figureSet": "Figür seti",
   "userLibrary.figure": "Figür",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "bu tarayıcının kütüphanesinden silinecek",

@@ -5101,6 +5101,7 @@ const messages = {
   "userLibrary.cancel": "إلغاء",
   "userLibrary.folder": "مجلد",
   "userLibrary.movieclip": "مقطع متحرك",
+  "userLibrary.pivotAnimation": "رسم Pivot متحرك",
   "userLibrary.figureSet": "مجموعة أشكال",
   "userLibrary.figure": "شكل",
   "userLibrary.willBeDeletedFromThisBrowserSLibrary": "سيُحذف من مكتبة هذا المتصفح",
