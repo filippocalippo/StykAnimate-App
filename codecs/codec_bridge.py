@@ -113,13 +113,27 @@ def attach_source(document: dict, source: bytes, path: Path, kind: str) -> dict:
 
 
 def inflate_stk(source: bytes) -> bytes | None:
-    if len(source) < 3 or source[0] not in (0x79, 0x7a) or source[1] != 0x78:
+    """The figure stream of a compressed STK (a 0x79/0x7a marker, then zlib), or None
+    for a plain file. Some Pivot versions wrote the zlib stream without the marker;
+    such a bare stream counts only when it inflates exactly."""
+    if len(source) < 3:
         return None
+    bare = source[0] == 0x78 and (source[0] << 8 | source[1]) % 31 == 0
+    if not bare and (source[0] not in (0x79, 0x7a) or source[1] != 0x78):
+        return None
+    stream = source if bare else source[1:]
     inflater = zlib.decompressobj()
-    payload = inflater.decompress(source[1:], MAX_SOURCE + 1)
+    try:
+        payload = inflater.decompress(stream, MAX_SOURCE + 1)
+    except zlib.error:
+        if bare:
+            return None
+        raise
     if len(payload) > MAX_SOURCE or inflater.unconsumed_tail:
         raise PivError("Decompressed STK exceeds the 256 MiB limit")
     if not inflater.eof or inflater.unused_data:
+        if bare:
+            return None
         raise PivError("Truncated STK stream or unexpected trailing data")
     return payload
 

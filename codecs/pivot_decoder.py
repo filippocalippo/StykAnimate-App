@@ -2090,6 +2090,19 @@ def _parse_legacy_payload(payload: bytes, options: DecodeOptions) -> dict[str, A
     }
 
 
+def _bare_zlib_payload(raw: bytes) -> bytes | None:
+    """The payload of an STK that is a zlib stream without a marker byte, when the
+    whole file inflates exactly; None for every other file."""
+    if len(raw) < 3 or raw[0] != 0x78 or (raw[0] << 8 | raw[1]) % 31:
+        return None
+    inflater = zlib.decompressobj()
+    try:
+        payload = inflater.decompress(raw)
+    except zlib.error:
+        return None
+    return payload if inflater.eof and not inflater.unused_data else None
+
+
 def decode_stk_file(
     path: Path,
     assets_root: Path | None = None,
@@ -2110,10 +2123,12 @@ def decode_stk_file(
     if options.include_full_raw_hex:
         report["raw_bytes_hex"] = raw.hex()
 
-    # Compressed containers start with marker byte 0x79 or 0x7A followed by zlib 0x78.
-    if len(raw) > 2 and raw[1] == 0x78 and raw[0] in (0x79, 0x7A):
-        marker = raw[0]
-        payload = zlib.decompress(raw[1:])
+    # Compressed containers start with marker byte 0x79 or 0x7A followed by zlib 0x78;
+    # some Pivot versions wrote the zlib stream without the marker (marker None).
+    bare = _bare_zlib_payload(raw)
+    if bare is not None or (len(raw) > 2 and raw[1] == 0x78 and raw[0] in (0x79, 0x7A)):
+        marker = None if bare is not None else raw[0]
+        payload = bare if bare is not None else zlib.decompress(raw[1:])
 
         # Some compressed files still use legacy payload layout.
         legacy = _parse_legacy_payload(payload, options)
@@ -2127,7 +2142,7 @@ def decode_stk_file(
                     "payload_size": len(payload),
                     "segment_count": legacy["segment_count"],
                     "segments": legacy["segments"],
-                    "notes": legacy["notes"] + [f"compression_marker=0x{marker:02x}"],
+                    "notes": legacy["notes"] + ["compression_marker=none" if marker is None else f"compression_marker=0x{marker:02x}"],
                 }
             )
             if options.include_payload_hex:
