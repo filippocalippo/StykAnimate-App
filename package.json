@@ -260,12 +260,14 @@
     "linux": {
       "icon": "desktop/assets/stykanimate.png",
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb"
       ],
       "category": "Graphics",
       "executableName": "stykanimate",
       "syncDesktopName": true,
-      "synopsis": "Stick figure animation"
+      "synopsis": "Stick figure animation",
+      "maintainer": "StykAnimate maintainers <maintainer@stykanimate.example.invalid>"
     },
     "publish": [
       {

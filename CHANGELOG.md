@@ -23,6 +23,7 @@ Shared course projects and smoother editing
 
 - Course accounts: sign in from Home to pick up your animations on another computer, work in group folders and read feedback on saved versions.
 - Teachers can manage student accounts and groups, share exercises and leave notes on any class project.
+- Debian (DEB) and Arch Linux (PKGBUILD) packaging config so StykAnimate can be installed through those package managers.
 
 ### Fixed
 
