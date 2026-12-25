@@ -42,12 +42,22 @@ Run what your change can affect, and say in your report what you ran and what it
 - `npm run check`: syntax, stylesheets, language files, the engine inventory and the size limit of `src/app.mjs`. `npm run lint`: mistakes such as an undefined name (no style rules). Both after any JavaScript change.
 - `npm test`: the unit tests, about three minutes. One file: `node --import ./tests/support/register-engine.mjs --test tests/<name>.test.mjs`.
 - `npm run engine:test`: the Rust tests. One crate: `cargo test --manifest-path engine/Cargo.toml -p styk-eval`. One test file of `styk-edit` or `styk-eval`: add `--test suite -- <file>::`.
-- `npm run engine:build`: the engine into `src/engine/pkg/`. Needed before the app or the JavaScript tests can run, and again after any change under `engine/`.
+- `npm run engine:build`: the engine into `src/engine/pkg/`. Needed before the app or the JavaScript tests can run, and again after any change under `engine/`. While you iterate on the engine use `npm run engine:build -- --dev`: the same results from a build that takes seconds after an edit instead of minutes. Finish on the ordinary build, and measure speed only on that one.
 - `npm run test:browser -- <words>`: the browser tests whose file names contain a word, against a server it starts. Without words it runs all of them (about fifteen minutes).
 - `scripts/smoke-*.mjs`: the desktop app in a real window, for a change to saving, files, windows or exports.
 - `npm run engine:parity`: the engine against its recorded fixtures. Slow; run it for a change to evaluation, formats or editing commands.
 - `npm run perf -- run`: the app's speed, scenario by scenario, with where each one's time went (about four minutes; `--scenario`, `--workload` and `--env` narrow it to seconds). `npm run perf -- compare <before>` says what a change made better or worse beyond noise, and `npm run perf -- engine` measures the engine alone. `docs/PERFORMANCE.md`.
 - `npm run stats`: what real people experience with a release, from the app's anonymous statistics: the four promises (work is safe, the editor stays responsive, old files open, no crashes), what needs attention with a brief for an agent, and responsiveness by scene size and machine (`docs/STATISTICS.md`). It needs the read-only key in `STYK_STATS_KEY`, which is never written into the repository. Read it before choosing what to fix or optimise, and after a release to confirm that a fix reached people.
+
+### Waiting less
+
+Most of the time agents lose here goes into waiting, not into the checks. Every check above still runs, just as often; what changes is what you do meanwhile.
+
+- Start what takes more than about half a minute in the background (a Rust or engine build, `npm test`, `npm run test:browser`, `npm run engine:parity`) and go on with work that does not need its result. You are told when it ends: do not `sleep` for it or read its log in a loop.
+- Commands sent together can run one after another. A slow one holds up every file read sent behind it, so send the reads first, or the slow one in the background.
+- While iterating, run the test files your edit can affect; run the whole suite once the change is finished.
+- Run independent checks at the same time, but not two builds or suites that each use every core, and nothing beside a speed measurement.
+- Do not walk `engine/target/`, `node_modules/` or `artifacts/` (`du`, `find`, an unscoped `grep -r`): that alone takes minutes. `git grep` and `git ls-files` see only the source.
 
 The Tests workflow runs the checks and unit tests on Linux and Windows for every pull request, the Rust tests on Linux when `engine/` or `tests/fixtures/` changed, and builds the browser version and a packaged Linux app. It is meant to finish in about five minutes for a change outside the engine and under ten for one inside it: a job that makes it slower needs a reason. It does not run the full browser suite or the desktop smoke scripts, which need a real GPU and a real window that the runners lack: run the ones your change affects on your own machine, and all of `npm run test:browser` before a release. Parity runs weekly and after an engine change reaches `main`.
 
