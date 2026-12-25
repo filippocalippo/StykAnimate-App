@@ -93,8 +93,12 @@ strip = false
 [profile.wasm-dev.package."*"]
 opt-level = 3
 
-# Dependencies stay fast in debug builds so tests on real files finish in seconds.
+# Dependencies stay fast in debug builds so tests on real files finish in seconds. A panic still names its file and line;
+# the full debug information, which only a debugger reads, was most of a checkout's build folder. For a debugging session:
+# CARGO_PROFILE_DEV_DEBUG=2.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
