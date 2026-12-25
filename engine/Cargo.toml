@@ -98,3 +98,6 @@ opt-level = 3
 opt-level = 3
 [profile.dev]
 opt-level = 1
+# File and line for a panic and its backtrace. The full information, which only a debugger reads, is written into every test
+# binary again: a third of each rebuild. A debugging session asks for it: CARGO_PROFILE_DEV_DEBUG=full.
+debug = "line-tables-only"
