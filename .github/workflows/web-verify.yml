@@ -3,10 +3,13 @@ on:
   workflow_call:
     inputs:
       engine-artifact:
-        description: >
-          Name of an artifact of this run that holds src/engine/pkg. Empty builds the engine here.
+        description: Name of an artifact of this run that holds src/engine/pkg.
         type: string
-        default: ''
+        required: true
+      engine-per-platform:
+        description: Each platform has an engine of its own, in an artifact whose name ends in -Linux or -Windows.
+        type: boolean
+        default: false
 permissions:
   contents: read
 defaults:
@@ -50,17 +53,10 @@ jobs:
             npx playwright install chromium
           fi
       - name: Engine build (from this run)
-        if: inputs.engine-artifact != ''
         uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.engine-artifact }}
+          name: ${{ inputs.engine-artifact }}${{ inputs.engine-per-platform && format('-{0}', runner.os) || '' }}
           path: src/engine/pkg
-      # A release builds its own modules, with wasm-opt as the desktop release does.
-      - name: Engine build
-        if: inputs.engine-artifact == ''
-        uses: ./.github/actions/engine-build
-        with:
-          optimize: 'true'
       - name: Build and verify the browser release
         run: |
           npm run web:build

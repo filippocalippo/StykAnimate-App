@@ -29,7 +29,33 @@ defaults:
   run:
     shell: bash
 jobs:
+  engine:
+    # The optimized engine, compiled once on each platform. The app package and the browser release of a platform both
+    # ship these files, so they hold the same bytes and neither compiles them again.
+    if: inputs.verify_windows_run == ''
+    name: Engine build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.11.0'
+      - uses: ./.github/actions/engine-build
+        with:
+          optimize: 'true'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-pkg-${{ runner.os }}
+          path: src/engine/pkg
+          retention-days: 3
+          if-no-files-found: error
   desktop:
+    needs: engine
     if: inputs.verify_windows_run == ''
     name: Package and verify (${{ matrix.platform }})
     strategy:
@@ -66,9 +92,11 @@ jobs:
           command -v xvfb-run > /dev/null || { sudo apt-get update; sudo apt-get install -y xvfb; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The unit tests open Pivot files through the codec module the engine build produces.
-      - uses: ./.github/actions/engine-build
+      - name: Engine build (from this run)
+        uses: actions/download-artifact@v8
         with:
-          optimize: 'true'
+          name: engine-pkg-${{ runner.os }}
+          path: src/engine/pkg
       - name: Validate release and source
         run: |
           npm run changelog:check
@@ -134,8 +162,12 @@ jobs:
             artifacts/release-install/evidence.json
           retention-days: 30
   web:
+    needs: engine
     if: inputs.verify_windows_run == ''
     uses: ./.github/workflows/web-verify.yml
+    with:
+      engine-artifact: engine-pkg
+      engine-per-platform: true
   windows-upgrade:
     name: Verify retained Windows installer
     if: github.event_name == 'workflow_dispatch' && inputs.verify_windows_run != ''
