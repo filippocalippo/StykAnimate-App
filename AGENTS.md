@@ -45,7 +45,7 @@ Run what your change can affect, and say in your report what you ran and what it
 - `npm run engine:build`: the engine into `src/engine/pkg/`. Needed before the app or the JavaScript tests can run, and again after any change under `engine/`.
 - `npm run test:browser -- <words>`: the browser tests whose file names contain a word, against a server it starts. Without words it runs all of them (about fifteen minutes).
 - `scripts/smoke-*.mjs`: the desktop app in a real window, for a change to saving, files, windows or exports.
-- `npm run engine:parity`: the engine against its recorded fixtures. Slow; run it for a change to evaluation, formats or editing commands.
+- `npm run engine:parity`: the engine against its recorded fixtures: about five minutes once built, twenty the first time. Run it for a change to evaluation, formats or editing commands.
 - `npm run perf -- run`: the app's speed, scenario by scenario, with where each one's time went (about four minutes; `--scenario`, `--workload` and `--env` narrow it to seconds). `npm run perf -- compare <before>` says what a change made better or worse beyond noise, and `npm run perf -- engine` measures the engine alone. `docs/PERFORMANCE.md`.
 - `npm run stats`: what real people experience with a release, from the app's anonymous statistics: the four promises (work is safe, the editor stays responsive, old files open, no crashes), what needs attention with a brief for an agent, and responsiveness by scene size and machine (`docs/STATISTICS.md`). It needs the read-only key in `STYK_STATS_KEY`, which is never written into the repository. Read it before choosing what to fix or optimise, and after a release to confirm that a fix reached people.
 

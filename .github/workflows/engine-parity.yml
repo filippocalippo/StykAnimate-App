@@ -33,11 +33,6 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-      # Release test builds without link-time optimisation: the same optimisation level and results in a fraction of
-      # the build time. The WebAssembly build sets its own profile and is not affected.
-      CARGO_PROFILE_RELEASE_LTO: 'off'
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
-      CARGO_PROFILE_RELEASE_DEBUG: '0'
       # The runner has no GPU: the tests that need one say so and pass.
       STYK_ALLOW_NO_GPU: '1'
     steps:
