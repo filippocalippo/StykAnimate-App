@@ -15,9 +15,10 @@ console.log(`${source.references} source message references checked.`);
 errors.push(...validateCatalog({locale: {id: 'en', name: 'English', nativeName: 'English', direction: 'ltr'}, messages: english}, english).errors.map(error => `English: ${error}`));
 const files = (await readdir('src/locales/packs')).filter(file => file.endsWith('.json') && (!requested || file === `${requested}.json`)).sort();
 if (!files.length) errors.push(`No language pack matches ${requested}.`);
-for (const file of files) {
+const texts = await Promise.all(files.map(file => readFile(`src/locales/packs/${file}`, 'utf8')));
+for (const [at, file] of files.entries()) {
   let pack;
-  try { pack = parseLanguagePack(await readFile(`src/locales/packs/${file}`, 'utf8')); }
+  try { pack = parseLanguagePack(texts[at]); }
   catch (error) { errors.push(`${file}: ${error.message}`); continue; }
   const report = validateCatalog(pack, english);
   if (!pack?.locale?.id) { errors.push(`${file}: missing locale metadata`); continue; }
