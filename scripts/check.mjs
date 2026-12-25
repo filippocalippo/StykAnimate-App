@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
-import { execFile, spawnSync } from 'node:child_process';
-import os from 'node:os';
+import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkSyntax } from './check-syntax.mjs';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sources = [];
@@ -18,30 +18,26 @@ async function discover(directory) {
   }
 }
 for (const directory of ['src', 'desktop', 'scripts', 'tests', 'perf']) await discover(directory);
-// One `node --check` per file, several at a time: starting the processes is what takes the time.
-const errors = new Array(sources.length);
-const check = (index) => new Promise((resolve) => {
-  execFile(process.execPath, ['--check', sources[index]], { cwd: appRoot, encoding: 'utf8', windowsHide: true }, (error, _stdout, stderr) => {
-    if (error) errors[index] = stderr || error.message || `${sources[index]}: check failed.`;
-    resolve();
+/** Runs another check of scripts/ in a process of its own; resolves to its exit status and what it printed. */
+const run = (script, ...args) => new Promise((resolve) => {
+  execFile(process.execPath, [script, ...args], { cwd: appRoot, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    resolve({ status: error ? 1 : 0, stdout, stderr: stderr || (error && !stdout ? `${error.message}\n` : '') });
   });
 });
-let next = 0;
-await Promise.all(Array.from({ length: Math.min(os.availableParallelism(), 16) }, async () => { while (next < sources.length) await check(next++); }));
-// Reported in the order the files were found, whichever check finished first.
-const failures = errors.filter(Boolean).length;
-for (const error of errors) if (error) console.error(error);
+// None of them needs another's result: they run at the same time and are reported in this order.
+const [errors, css, locales, inventory] = await Promise.all([
+  checkSyntax(appRoot, sources),
+  // Stylesheet lint (layers, tokens, specificity) and its legacy ratchet: scripts/check-css.mjs.
+  run('scripts/check-css.mjs'),
+  run('scripts/build-locales.mjs', '--check'),
+  // Every source module has a row in engine/inventory.tsv (scripts/engine-inventory.mjs): only its problems are printed here.
+  run('scripts/engine-inventory.mjs'),
+]);
+const failures = errors.length;
+for (const error of errors) console.error(error);
 console.log(`${sources.length} JavaScript files checked; ${failures} syntax errors.`);
-// Stylesheet lint (layers, tokens, specificity) and its legacy ratchet: scripts/check-css.mjs.
-const css = spawnSync(process.execPath, ['scripts/check-css.mjs'], { cwd: appRoot, encoding: 'utf8', windowsHide: true });
-process.stdout.write(css.stdout ?? '');
-process.stderr.write(css.stderr || (css.error ? `${css.error.message}\n` : ''));
-const locales = spawnSync(process.execPath, ['scripts/build-locales.mjs', '--check'], { cwd: appRoot, encoding: 'utf8', windowsHide: true });
-process.stdout.write(locales.stdout ?? '');
-process.stderr.write(locales.stderr ?? '');
-// Every source module has a row in engine/inventory.tsv (scripts/engine-inventory.mjs): only its problems are printed here.
-const inventory = spawnSync(process.execPath, ['scripts/engine-inventory.mjs'], { cwd: appRoot, encoding: 'utf8', windowsHide: true });
-if (inventory.status !== 0) process.stderr.write(`${inventory.stdout ?? ''}${inventory.stderr || (inventory.error ? `${inventory.error.message}\n` : '')}`);
+for (const { stdout, stderr } of [css, locales]) { process.stdout.write(stdout); process.stderr.write(stderr); }
+if (inventory.status !== 0) process.stderr.write(`${inventory.stdout}${inventory.stderr}`);
 else console.log('Engine inventory: every source module has a row.');
 // src/app.mjs wires the application together and has grown far past what one module should hold. It may shrink, not grow:
 // a feature goes in a module of its own that app.mjs calls, and this number goes down when code moves out.

@@ -5,12 +5,20 @@ import {readdir, readFile} from 'node:fs/promises';
 // behavioral tests. Context is generated from the same source scan for reviewers.
 export function inspectMessageReferences(source, file, english) {
   const references = [], errors = [], seen = new Set();
+  // Where each line starts, so that the line of a match is looked up instead of counted from the top of the file.
+  const starts = [0];
+  for (let at = source.indexOf('\n'); at !== -1; at = source.indexOf('\n', at + 1)) starts.push(at + 1);
+  const lineAt = offset => {
+    let low = 0, high = starts.length;
+    while (low < high) { const middle = (low + high) >> 1; if (starts[middle] <= offset) low = middle + 1; else high = middle; }
+    return low;
+  };
   const add = (key, offset, required = false) => {
     if (!Object.hasOwn(english, key)) {
-      if (required && !key.includes('${')) errors.push(`${file}:${source.slice(0, offset).split('\n').length}: unknown message ${key}`);
+      if (required && !key.includes('${')) errors.push(`${file}:${lineAt(offset)}: unknown message ${key}`);
       return;
     }
-    const line = source.slice(0, offset).split('\n').length;
+    const line = lineAt(offset);
     const identity = `${key}:${line}`;
     if (seen.has(identity)) return;
     seen.add(identity);
@@ -45,8 +53,10 @@ export async function inspectApplicationMessages(english) {
   await walk('src'); await walk('desktop');
   const contexts = {}, errors = [];
   let references = 0;
-  for (const file of files.sort()) {
-    const report = inspectMessageReferences(await readFile(file, 'utf8'), file, english);
+  files.sort();
+  const sources = await Promise.all(files.map(file => readFile(file, 'utf8')));
+  for (const [at, file] of files.entries()) {
+    const report = inspectMessageReferences(sources[at], file, english);
     errors.push(...report.errors);
     for (const {key, ...context} of report.references) {
       references++;
