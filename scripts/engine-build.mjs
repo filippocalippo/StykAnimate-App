@@ -5,6 +5,7 @@
  *   node scripts/engine-build.mjs --dev      iteration build (profile wasm-dev): seconds, for diagnosis, never for a measured result
  *   node scripts/engine-build.mjs --names    release build that keeps the function names, for a CPU profile of the app (the code is the
  *                                            release build's; only the name section is kept)
+ *   node scripts/engine-build.mjs --fresh    compiles even when these sources were built before in this clone
  *
  * - The engine (`styk-wasm`, styk_engine.js) uses WebAssembly threads over one shared
  *   memory, which needs the standard library rebuilt with atomics: the pinned nightly
@@ -16,11 +17,16 @@
  *   either (docs/engine/decisions/0017-drawing-raster-engine.md).
  *
  * Both need wasm-bindgen-cli at the version below.
+ *
+ * Sources that this clone or one of its worktrees has built before are not compiled again: their modules come back from
+ * scripts/engine-build-cache.mjs in about a second. CI and release builds (STYK_REQUIRE_WASM_OPT=1) always compile.
  */
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, statSync, writeFileSync, readFileSync, copyFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
+import {buildKey, restoreBuild, storeBuild} from './engine-build-cache.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const engine = path.join(root, 'engine');
@@ -56,6 +62,20 @@ function has(command, args = ['--version']) {
 
 // A release asks for wasm-opt (the engine-build action): it fails here instead of shipping the larger modules silently.
 if (!dev && process.env.STYK_REQUIRE_WASM_OPT === '1' && !has('wasm-opt')) throw new Error('wasm-opt is required for this build (STYK_REQUIRE_WASM_OPT=1): install binaryen.');
+
+// What decides the modules' bytes besides the sources. Cargo's own configuration and profile overrides are part of it.
+const cargoHome = process.env.CARGO_HOME ?? path.join(os.homedir(), '.cargo');
+const cargoConfig = ['config.toml', 'config'].map(name => path.join(cargoHome, name)).filter(existsSync).map(file => readFileSync(file, 'utf8'));
+const settings = {profile, names, platform: `${process.platform}-${process.arch}`, toolchain: TOOLCHAIN, codecToolchain: CODEC_TOOLCHAIN, wasmBindgen: WASM_BINDGEN,
+  wasmOpt: dev ? null : has('wasm-opt'), cargoConfig, profileOverrides: Object.entries(process.env).filter(([name]) => name.startsWith('CARGO_PROFILE_')).sort()};
+const reusable = !process.env.CI && process.env.STYK_REQUIRE_WASM_OPT !== '1';
+const key = reusable ? buildKey(root, settings) : null;
+if (!process.argv.includes('--fresh') && restoreBuild(root, key, out)) {
+  const {sha256} = JSON.parse(readFileSync(path.join(out, 'build-info.json'), 'utf8'));
+  console.log(`engine: these sources were built before; reused that build (${sha256.slice(0, 12)}, profile ${profile}). --fresh compiles them again.`);
+  process.exit(0);
+}
+
 const bindgen = has('wasm-bindgen');
 if (!bindgen?.endsWith(WASM_BINDGEN))
   throw new Error(`wasm-bindgen ${WASM_BINDGEN} is required (found ${bindgen ?? 'none'}): cargo install wasm-bindgen-cli --version ${WASM_BINDGEN} --locked`);
@@ -109,6 +129,8 @@ const info = {profile, toolchain: TOOLCHAIN, wasmBindgen: WASM_BINDGEN, maxMemor
   drawing: {toolchain: CODEC_TOOLCHAIN, wasmBytes: drawingBytes.length, wasmBytesBeforeOpt: drawingBefore,
     jsBytes: statSync(path.join(out, 'styk_drawing.js')).size, sha256: sha256(drawingBytes)}};
 writeFileSync(path.join(out, 'build-info.json'), JSON.stringify(info, null, 2));
+// Sources edited while they compiled are not what this key names.
+if (key && key === buildKey(root, settings)) storeBuild(root, key, out);
 const unoptimized = !dev && !has('wasm-opt') ? ' — wasm-opt not found, module not size-optimized' : '';
 console.log(`engine: ${path.relative(root, wasm)} ${(bytes.length / 1024).toFixed(0)} KiB (${info.sha256.slice(0, 12)})${unoptimized}`);
 console.log(`codec: ${path.relative(root, codecWasm)} ${(codecBytes.length / 1024).toFixed(0)} KiB (${info.codec.sha256.slice(0, 12)})${unoptimized}`);

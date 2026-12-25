@@ -6,10 +6,10 @@
 // drawing raster engine's (docs/engine/drawing.md).
 import {existsSync, readFileSync, statSync} from 'node:fs';
 import path from 'node:path';
+import {PACKAGE_FILES} from './engine-build-cache.mjs';
 
 const pkg = path.resolve(import.meta.dirname, '../src/engine/pkg');
-const required = ['styk_engine.js', 'styk_engine_bg.wasm', 'styk_codec.js', 'styk_codec_bg.wasm', 'styk_drawing.js', 'styk_drawing_bg.wasm', 'build-info.json'];
-const missing = required.filter(name => !existsSync(path.join(pkg, name)));
+const missing = PACKAGE_FILES.filter(name => !existsSync(path.join(pkg, name)));
 if (missing.length) {
   console.error(`The engine build is missing (${missing.join(', ')} in src/engine/pkg). Run npm run engine:build.`);
   process.exit(1);

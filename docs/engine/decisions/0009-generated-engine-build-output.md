@@ -16,4 +16,4 @@ A 4 MiB binary per engine change would bloat history.
 
 ## Consequences
 
-A fresh checkout needs `npm run engine:build` (README, AGENTS.md) before the app can use the engine; without it the app keeps the JavaScript renderer and logs why.
+A fresh checkout needs `npm run engine:build` (README, AGENTS.md; it reuses an earlier build of the same sources in the clone, `docs/engine/threading.md`) before the app can use the engine; without it the app keeps the JavaScript renderer and logs why.

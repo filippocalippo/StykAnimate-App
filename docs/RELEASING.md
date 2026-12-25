@@ -44,7 +44,7 @@ For a local Windows release, install the locked dependencies and build prerequis
 
 ```powershell
 npm run changelog:check
-node scripts/engine-build.mjs
+node scripts/engine-build.mjs --fresh
 npm run build:vfw
 npm run build:video-encoder
 $releaseVersion = (Get-Content package.json | ConvertFrom-Json).version
