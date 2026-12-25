@@ -199,18 +199,45 @@ jobs:
       STYK_ALLOW_NO_GPU: '1'
     steps:
       - uses: actions/checkout@v7
+      # A push to main that changes nothing these tests read would repeat a run that passed. The key holds every file
+      # they read or build from, this workflow and the runner image; a failed run saves nothing, so it is never reused.
+      - name: Runner image
+        id: image
+        run: echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Look for a pass of these exact files
+        id: passed
+        # A run started by hand always runs the tests.
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@v6
+        with:
+          path: engine-tests-passed.txt
+          key: engine-tests-passed-${{ runner.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('engine/**', '!engine/target/**', 'tests/fixtures/**', 'package.json', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
+      - name: Name the run that passed
+        if: steps.passed.outputs.cache-hit == 'true'
+        run: echo "These files already passed on this runner image in $(cat engine-tests-passed.txt)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Rust toolchain (the pinned stable, rust-toolchain.toml)
+        if: steps.passed.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
           rustc --version
       # Compiled dependencies only: the workspace's own crates are rebuilt from the checkout. Pull requests read the
       # cache main wrote, so their builds do not push each other out of the repository's cache space.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.passed.outputs.cache-hit != 'true'
         with:
           workspaces: engine -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Engine tests
-        run: cargo test --manifest-path engine/Cargo.toml --workspace --exclude styk-wasm --no-fail-fast
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: |
+          cargo test --manifest-path engine/Cargo.toml --workspace --exclude styk-wasm --no-fail-fast
+          echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > engine-tests-passed.txt
+      - name: Remember the pass
+        if: steps.passed.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/save@v6
+        with:
+          path: engine-tests-passed.txt
+          key: ${{ steps.passed.outputs.cache-primary-key }}
 
   web:
     needs: [changes, engine-wasm]
