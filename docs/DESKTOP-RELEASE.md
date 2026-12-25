@@ -2,7 +2,7 @@
 
 The **Build and verify release** workflow builds Windows x64 Setup and Portable executables and a Linux x64 AppImage from the same commit. It verifies packaged files, startup, exports and update controls on both hosts. A disposable Windows runner also installs the previous public version and upgrades it to the exact candidate through the real updater and NSIS installer. Browser checks must pass before any upload to the public release repository.
 
-A release builds the engine's WebAssembly modules itself and runs `wasm-opt` on them (binaryen, its version and checksum pinned in `.github/actions/engine-build/action.yml`), which the Tests workflow skips to stay fast. The release's own unit tests and packaged checks then run on those optimized modules.
+A release builds the engine's WebAssembly modules itself and runs `wasm-opt` on them (binaryen, its version and checksum pinned in `.github/actions/engine-build/action.yml`), which the Tests workflow skips to stay fast. Each platform compiles them once, and its app package and browser checks use the same files. The release's own unit tests and packaged checks then run on those optimized modules.
 
 A manual run with both inputs off keeps candidates and evidence in private workflow artifacts for 30 days. `upload_draft` uploads a draft; `publish` or a matching `v<version>` tag publishes. Automatic in-app installation supports Windows Setup and, starting with the next release after 1.2.0, writable Linux AppImages. The Linux job also runs a real isolated AppImage download/replacement/relaunch probe. See [Linux support](LINUX.md), [updates](UPDATES.md), and [release history and shipping](RELEASING.md). macOS packaging is unverified. Windows artifacts use the existing unsigned configuration.
 
