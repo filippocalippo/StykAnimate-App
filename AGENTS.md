@@ -40,7 +40,7 @@ Several agents and people work in this repository at the same time. Run `git sta
 Run what your change can affect, and say in your report what you ran and what it printed. A claim about a build, a speed or a release needs evidence from the bytes that changed.
 
 - `npm run check`: syntax, stylesheets, language files, the engine inventory and the size limit of `src/app.mjs`. `npm run lint`: mistakes such as an undefined name (no style rules). Both after any JavaScript change.
-- `npm test`: the unit tests, about three minutes. One file: `node --import ./tests/support/register-engine.mjs --test tests/<name>.test.mjs`.
+- `npm test`: the unit tests, about two minutes. One file: `node --import ./tests/support/register-engine.mjs --test tests/<name>.test.mjs`.
 - `npm run engine:test`: the Rust tests. One crate: `cargo test --manifest-path engine/Cargo.toml -p styk-eval`. One test file of `styk-edit` or `styk-eval`: add `--test suite -- <file>::`.
 - `npm run engine:build`: the engine into `src/engine/pkg/`. Needed before the app or the JavaScript tests can run, and again after any change under `engine/`.
 - `npm run test:browser -- <words>`: the browser tests whose file names contain a word, against a server it starts. Without words it runs all of them (about fifteen minutes).
