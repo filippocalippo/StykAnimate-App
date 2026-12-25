@@ -15,6 +15,15 @@ lto = "thin"
 codegen-units = 4
 debug = "line-tables-only"
 
+# The native builds of `npm run engine:parity`: the release build's optimisation level, and so its results, without
+# link-time optimisation. Every test binary repeated that over the whole engine, which was most of the suite's time.
+# Speed is measured with `release`, never with this.
+[profile.parity]
+inherits = "release"
+lto = "off"
+codegen-units = 64
+debug = false
+
 # The WebAssembly module: opt-level = 3 for std/core/alloc and every StykAnimate crate so
 # evaluation, editing, rasterization, and saving run at peak speed, while cold/heavy
 # third-party shader/GPU/parsing crates (naga, wgpu, web-sys, lyon, image codecs) compile

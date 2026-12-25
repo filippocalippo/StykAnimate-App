@@ -28,13 +28,15 @@ const run = (name, command, commandArgs, options = {}) => {
 };
 const windows = process.platform === 'win32';
 const nice = windows ? [] : ['nice', '-n', '10'];
-const styk = path.join(process.env.CARGO_TARGET_DIR ?? 'engine/target', 'release', `styk${windows ? '.exe' : ''}`);
+// Optimised like a release, but without link-time optimisation (engine/Cargo.toml): a folder of its own in the target directory.
+const PROFILE = 'parity';
+const styk = path.join(process.env.CARGO_TARGET_DIR ?? 'engine/target', PROFILE, `styk${windows ? '.exe' : ''}`);
 /** Whether `paths` are as committed: no changed file and no new one (`git diff` misses new files). */
 const unchanged = (...paths) => spawnSync('git', ['status', '--porcelain', '--untracked-files=all', '--', ...paths], {cwd: root, encoding: 'utf8'}).stdout.trim() === '';
 const cargo = (...rest) => [nice[0] ?? 'cargo', [...nice.slice(1), ...(nice.length ? ['cargo'] : []), ...rest, '--manifest-path', 'engine/Cargo.toml']];
 
 // Fixture suites (fast: a few seconds once built).
-run('Rust fixture suites', ...cargo('test', '--release', '-p', 'styk-doc', '-p', 'styk-formats', '-p', 'styk-draw', '-p', 'styk-eval', '-p', 'styk-engine', '-p', 'styk-render', '-p', 'styk-raster', '-p', 'styk-export', '-p', 'styk-piv', '-p', 'styk-edit', '-p', 'styk-math', '-p', 'styk-drawing'));
+run('Rust fixture suites', ...cargo('test', '--profile', PROFILE, '-p', 'styk-doc', '-p', 'styk-formats', '-p', 'styk-draw', '-p', 'styk-eval', '-p', 'styk-engine', '-p', 'styk-render', '-p', 'styk-raster', '-p', 'styk-export', '-p', 'styk-piv', '-p', 'styk-edit', '-p', 'styk-math', '-p', 'styk-drawing'));
 
 // V8's Math results for styk-math are byte-stable unless V8 changes.
 run('math fixtures regenerate unchanged', process.execPath, ['engine/tools/math-fixtures.mjs'], {quiet: true,
@@ -45,7 +47,7 @@ run('math fixtures regenerate unchanged', process.execPath, ['engine/tools/math-
 // byte-stable); files of the local asset packs and artifacts are compared too where they exist.
 run('container fixtures regenerate unchanged', process.execPath, ['engine/tools/container-fixtures.mjs'], {quiet: true,
   check: () => unchanged('engine/tests/containers')});
-run('styk CLI build', ...cargo('build', '--release', '-p', 'styk-cli'), {quiet: true});
+run('styk CLI build', ...cargo('build', '--profile', PROFILE, '-p', 'styk-cli'), {quiet: true});
 // Complete-return recordings identify the admitted live-worker pairs; async
 // preflight tapes have no admitted return recording and remain explicit guards.
 const livePairs = readdirSync(path.join(root, 'engine/tests/session-live-return'))
@@ -67,7 +69,7 @@ try {
   const list = path.join(temp, 'native-files.txt');
   writeFileSync(list, natives.join('\n') + '\n');
   // A stage that compares nothing must not pass: engine/tests/containers always holds files.
-  if (natives.length) run(`containers (${natives.length} repository files)`, process.execPath, ['engine/tools/container-parity.mjs', list], {quiet: true});
+  if (natives.length) run(`containers (${natives.length} repository files)`, process.execPath, ['engine/tools/container-parity.mjs', list, '--styk', styk], {quiet: true});
   else results.push({name: 'containers (no native files found)', ok: false, seconds: 0});
 } finally { rmSync(temp, {recursive: true, force: true}); }
 
@@ -75,7 +77,7 @@ try {
 // (engine/tools/piv/parity.sh records it).
 if (args.has('--corpus')) {
   const recording = path.join(root, 'engine/target/piv-parity');
-  if (existsSync(recording)) run('Pivot codec replay', ...cargo('run', '--release', '-p', 'styk-piv', '--bin', 'styk-piv', '--', 'replay', recording), {quiet: true});
+  if (existsSync(recording)) run('Pivot codec replay', ...cargo('run', '--profile', PROFILE, '-p', 'styk-piv', '--bin', 'styk-piv', '--', 'replay', recording), {quiet: true});
   else results.push({name: 'Pivot codec replay (no recording: engine/tools/piv/parity.sh makes one)', ok: true, seconds: 0});
 }
 
