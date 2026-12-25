@@ -14,7 +14,7 @@ The lockfile pins Electron, electron-builder, and Playwright. `scripts/engine-bu
 
 ```text
 npm ci --no-audit --no-fund
-node scripts/engine-build.mjs
+node scripts/engine-build.mjs --fresh
 python -m pip install -r scripts/requirements-build.txt
 npm run build:video-encoder
 ```

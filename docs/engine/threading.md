@@ -232,6 +232,8 @@ bit for bit (checked on 1.4 million inputs for `sin`, `cos`, `asin`, `acos`, `lo
 
 `npm run engine:build -- --dev` is the iteration build (profile `wasm-dev`: no LTO, 256 codegen units, incremental, D10 kept): a change in `styk-eval` rebuilds in about 25 s against about 5 minutes for the release profile. It is for iterating and diagnosis, and no number measured on it is a result. The first build on a machine compiles the dependencies once (about 8 minutes).
 
+Sources that this clone has built before are not compiled again. `scripts/engine-build-cache.mjs` keeps the last eight builds in the clone's Git folder (`.git/styk-engine-builds`, about 15 MB each), shared by its worktrees, under a key of everything that decides the bytes: every file under `engine/` except Rust test code and notes, the build script, the toolchains, the profile and Cargo's configuration. So a new worktree, or a branch switched back, has its modules in a few seconds. `--fresh` compiles anyway. CI and builds that require `wasm-opt` never read or fill the store, and the local release steps pass `--fresh`.
+
 ## Memory growth
 
 Rust's allocator on `wasm32-unknown-unknown` (dlmalloc) asks the host for more linear memory
