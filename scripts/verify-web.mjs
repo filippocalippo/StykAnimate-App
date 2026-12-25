@@ -8,7 +8,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CODEC_FILES, precacheList } from './build-web.mjs';
+import { CODEC_FILES, eachFile, precacheList } from './build-web.mjs';
 import { headersFor, parseHeaders } from './serve-web.mjs';
 import { isDeveloperPath } from './check-devtools-shipping.mjs';
 
@@ -19,13 +19,11 @@ const REQUIRED = ['index.html', '_headers', 'build-info.json', 'src/app.mjs', 's
   'src/web-offline.mjs', 'src/web-support.js', 'src/web-library.mjs', 'src/community-library.mjs', 'sw.js', 'manifest.webmanifest', 'robots.txt', ...CODEC_FILES];
 const PRIVATE = /(^|\/)(\.env[^/]*|build-channel\.json|[^/]+\.(pem|key|p12)|desktop|backend|codecs|cloud|node_modules)(\/|$)/;
 
-async function listFiles(root, directory = root, out = new Map()) {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) await listFiles(root, full, out);
-    else out.set(path.relative(root, full).split(path.sep).join('/'), (await stat(full)).size);
-  }
-  return out;
+/** Every file of the site with its size. */
+async function listFiles(root) {
+  const files = (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) => !entry.isDirectory()).map((entry) => path.join(entry.parentPath, entry.name));
+  const sizes = await eachFile(files, async (file) => (await stat(file)).size);
+  return new Map(files.map((file, at) => [path.relative(root, file).split(path.sep).join('/'), sizes[at]]));
 }
 
 function withoutComments(source) {
@@ -96,10 +94,11 @@ export async function verifyWeb(root = path.join(appRoot, 'build', 'web')) {
   }
 
   // Every module the app can load must have been shipped.
-  for (const name of files.keys()) {
-    if (!/\.(mjs|js)$/.test(name)) continue;
+  const modules = [...files.keys()].filter((name) => /\.(mjs|js)$/.test(name));
+  const references = await eachFile(modules, async (name) => relativeReferences(await readFile(path.join(root, name), 'utf8')));
+  for (const [at, name] of modules.entries()) {
     const directory = path.posix.dirname(name);
-    for (const reference of relativeReferences(await readFile(path.join(root, name), 'utf8'))) {
+    for (const reference of references[at]) {
       const target = path.posix.normalize(path.posix.join(directory, reference));
       // A reference ending in "/" names a directory, which must contain files.
       const present = reference.endsWith('/') ? [...files.keys()].some((file) => file.startsWith(target)) : files.has(target);

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, readFile, rm, cp, access} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, readFile, readdir, rm, cp, copyFile, link, access} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {buildWeb, markCodecMode, markInstallable, precacheList, selectFiles, webFilter, writeServiceWorker, CODEC_FILES} from '../scripts/build-web.mjs';
+import {buildWeb, eachFile, markCodecMode, markInstallable, precacheList, selectFiles, webFilter, writeServiceWorker, CODEC_FILES} from '../scripts/build-web.mjs';
 import {verifyWeb, relativeReferences, LIMITS} from '../scripts/verify-web.mjs';
 import {parseHeaders, headersFor, startWebServer} from '../scripts/serve-web.mjs';
 
@@ -12,10 +12,18 @@ let shared;
 async function site(t) {
   shared ??= await mkdtemp(path.join(os.tmpdir(), 'styk-web-unit-')).then(async directory => ({directory, ...(await buildWeb({output: path.join(directory, 'site')}))}));
   const copy = await mkdtemp(path.join(os.tmpdir(), 'styk-web-copy-'));
-  await cp(shared.output, copy, {recursive: true});
   t.after(() => rm(copy, {recursive: true, force: true}));
+  // The tests write the files at the top of the site; what is in its folders is linked, not copied, so a test that changes one of
+  // those removes it first (`replace`).
+  const entries = await readdir(shared.output, {recursive: true, withFileTypes: true});
+  const at = entry => path.relative(shared.output, path.join(entry.parentPath, entry.name));
+  for (const folder of entries.filter(entry => entry.isDirectory())) await mkdir(path.join(copy, at(folder)), {recursive: true});
+  await eachFile(entries.filter(entry => entry.isFile()).map(at), name =>
+    (path.dirname(name) === '.' ? copyFile : link)(path.join(shared.output, name), path.join(copy, name)));
   return copy;
 }
+/** Gives a file in a folder of a site other content, without touching the build it is linked from. */
+const replace = async (file, text) => { await rm(file); await writeFile(file, text); };
 test.after(() => shared && rm(shared.directory, {recursive: true, force: true}));
 
 test('the site ships exactly what the desktop app ships, plus the codec', async t => {
@@ -119,7 +127,7 @@ test('the built site is installable and its service worker lists exactly its fil
   // The version follows the content: the same files give the same version, any change gives another.
   assert.equal((await precacheList(built)).version, precache.version);
   const theme = path.join(built, 'src', 'theme-bootstrap.js');
-  await writeFile(theme, (await readFile(theme, 'utf8')) + '\n// changed\n');
+  await replace(theme, (await readFile(theme, 'utf8')) + '\n// changed\n');
   const changed = await writeServiceWorker(built);
   assert.notEqual(changed.version, precache.version);
   assert.deepEqual(changed.core.filter(([, hash], index) => hash !== precache.core[index][1]).map(([name]) => name), ['src/theme-bootstrap.js'], 'only the changed file has a new hash');

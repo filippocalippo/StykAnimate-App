@@ -35,6 +35,14 @@ async function* walk(directory) {
   }
 }
 
+/** `work` on every item, 32 at a time: a site is hundreds of small files, and one after another each waits for the disk. Results keep the order of `items`. */
+export async function eachFile(items, work) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(32, items.length) }, async () => { while (next < items.length) { const at = next++; results[at] = await work(items[at]); } }));
+  return results;
+}
+
 /** Files under `root` selected by patterns of the forms `name`, `*.ext` and `dir/**\/*`. The developer tools (src/devtools/) are never
  * selected: only the developer build carries them (docs/DEVTOOLS.md). */
 export async function selectFiles(root, patterns) {
@@ -84,13 +92,13 @@ const isCodecFile = (name) => CODEC_FILES.includes(name);
 
 /** The files of a built site as [path, hash] pairs in two groups, and a version that changes when any of them does. The page is the empty path. */
 export async function precacheList(root) {
-  const core = [], codec = [];
+  const core = [], codec = [], names = [];
   for await (const file of walk(root)) {
     const name = path.relative(root, file).split(path.sep).join('/');
-    if (NOT_PRECACHED.has(name)) continue;
-    const hash = createHash('sha256').update(await readFile(file)).digest('hex').slice(0, 20);
-    (isCodecFile(name) ? codec : core).push([name === 'index.html' ? '' : name, hash]);
+    if (!NOT_PRECACHED.has(name)) names.push(name);
   }
+  const hashes = await eachFile(names, async (name) => createHash('sha256').update(await readFile(path.join(root, name))).digest('hex').slice(0, 20));
+  for (const [at, name] of names.entries()) (isCodecFile(name) ? codec : core).push([name === 'index.html' ? '' : name, hashes[at]]);
   const byPath = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
   core.sort(byPath);
   codec.sort(byPath);
@@ -122,12 +130,12 @@ export async function buildWeb({ root = appRoot, output = path.join(root, 'build
   await mkdir(output, { recursive: true });
 
   const files = await selectFiles(root, filter);
-  for (const relative of files) {
+  for (const directory of new Set(files.map((relative) => path.dirname(path.join(output, relative))))) await mkdir(directory, { recursive: true });
+  await eachFile(files, async (relative) => {
     const target = path.join(output, relative);
-    await mkdir(path.dirname(target), { recursive: true });
     if (relative === 'index.html') await writeFile(target, markInstallable(markCodecMode(await readFile(path.join(root, relative), 'utf8'))));
     else await copyFile(path.join(root, relative), target);
-  }
+  });
 
   // The Pivot codec's module is built, not committed: a site without it could not open Pivot files.
   const shipped = new Set(files.map((name) => name.split(path.sep).join('/')));
@@ -146,8 +154,9 @@ export async function buildWeb({ root = appRoot, output = path.join(root, 'build
   for (const icon of await readdir(path.join(root, 'web', 'icons'))) await copyFile(path.join(root, 'web', 'icons', icon), path.join(output, 'icons', icon));
   const precache = await writeServiceWorker(output, root);
 
-  let bytes = 0, count = 0;
-  for await (const file of walk(output)) { bytes += (await stat(file)).size; count++; }
+  const written = [];
+  for await (const file of walk(output)) written.push(file);
+  const count = written.length, bytes = (await eachFile(written, async (file) => (await stat(file)).size)).reduce((sum, size) => sum + size, 0);
   // No timestamp: the same inputs produce the same site.
   await writeFile(path.join(output, 'build-info.json'), JSON.stringify({ app: 'StykAnimate', version, codec: { wasmBytes: codec.wasmBytes, sha256: codec.sha256 }, offline: precache.version, files: count + 1 }, null, 2) + '\n');
   return { output, files: count + 1, bytes, version };
