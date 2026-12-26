@@ -63,6 +63,8 @@ export default [
   {files: ['**/*.cjs'], languageOptions: {sourceType: 'commonjs'}},
   // The Stick Nodes reader also runs in Node (its tests, the tools): it asks whether `process` and `Buffer` exist before using them.
   {files: ['src/sticknodes/**'], languageOptions: {globals: {process: 'readonly', Buffer: 'readonly'}}},
+  // The local MCP server and its tests run in Node (mcp/ has its own package.json and lockfile and is not part of the app builds).
+  {files: ['mcp/**'], languageOptions: {globals: globals.node}},
   // Scripts that drive the app hold functions that run in its page, where the page's own names exist: an undefined
   // name cannot be told from one of those here. Their mistakes show when the script runs.
   {
