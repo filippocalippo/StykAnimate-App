@@ -24,6 +24,7 @@
 - **Particle effects** (explosions, auras, beams, smoke) and brushes for drawing.
 - **Community library:** insert figures and movieclips shared by other animators.
 - **Export** MP4, WebM (with transparency), GIF, APNG, PNG/JPEG/SVG frames, and editable `.piv`/`.stk`.
+- **Keyboard layouts:** letter shortcuts follow your layout (AZERTY, QWERTZ and others).
 - **27 interface languages**, light and dark themes, a touch interface for phones and tablets.
 
 Everything (decoding, editing, saving and rendering) runs locally.
