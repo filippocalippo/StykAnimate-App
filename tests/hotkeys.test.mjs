@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HotkeyManager, HOTKEY_COMMANDS, DEFAULT_HOTKEYS, DESKTOP_PANEL_KEYS, normalizeBinding, normalizeHotkeys, eventBinding, findHotkeyConflicts, isHotkeyInput, shortcutLabel} from '../src/hotkeys.mjs';
+import {HotkeyManager, HOTKEY_COMMANDS, DEFAULT_HOTKEYS, DESKTOP_PANEL_KEYS, normalizeBinding, normalizeHotkeys, eventBinding, findHotkeyConflicts, isHotkeyInput, shortcutLabel, loadKeyboardLayout, formatBinding} from '../src/hotkeys.mjs';
 import {normalizeEditorSettings} from '../src/settings.mjs';
 
 function key(code, props = {}) {
@@ -234,4 +234,37 @@ test('the shell keys reach their commands in every scope without taking another 
     for (const binding of keys) assert.deepEqual(findHotkeyConflicts(desktop, id, binding, false).map(command => command.id), [], `${binding} is free`);
   }
   assert.deepEqual(Object.values(DESKTOP_PANEL_KEYS).flat(), ['Mod+Digit1', 'Mod+Digit2', 'Mod+Digit3', 'Mod+Digit4']);
+});
+
+test('AZERTY letters and moved punctuation follow the layout', () => {
+  const manager = new HotkeyManager({mac: false});
+  const press = (code, typed, props) => manager.resolve(key(code, {key: typed, ...props}))?.id;
+  assert.equal(press('KeyQ', 'a'), 'add-frame');
+  assert.equal(press('KeyW', 'z', {ctrlKey: true}), 'undo');
+  assert.equal(press('KeyQ', 'a', {ctrlKey: true}), 'select-all');
+  assert.equal(press('Semicolon', 'm'), 'toggle-motion-paths');
+  assert.equal(press('KeyM', ','), 'previous-frame');
+  assert.equal(press('KeyM', '?', {shiftKey: true}), 'help');
+  assert.equal(press('Digit1', '&'), undefined);
+  assert.equal(press('Digit1', '1', {shiftKey: true}), 'zoom-reset');
+});
+
+test('non-Latin layouts keep shortcuts on their physical keys', () => {
+  assert.equal(eventBinding(key('KeyZ', {key: 'я', ctrlKey: true}), false), 'Mod+KeyZ');
+});
+
+test('typed symbols work away from their US positions, and drawing keeps its digits', () => {
+  const manager = new HotkeyManager({mac: false});
+  const minus = key('Digit6', {key: '-'});
+  assert.equal(manager.resolve(minus).id, 'zoom-out');
+  assert.equal(manager.resolve(minus, ['drawing']).id, 'drawing-opacity-60');
+});
+
+test('shortcut labels show what the layout prints', async () => {
+  const layout = {getLayoutMap: async () => new Map([['Comma', ';'], ['Semicolon', 'm']])};
+  await loadKeyboardLayout(layout);
+  assert.equal(formatBinding('Comma', false), ';');
+  assert.equal(formatBinding('Semicolon', false), ';');
+  await loadKeyboardLayout(null);
+  assert.equal(formatBinding('Comma', false), ',');
 });

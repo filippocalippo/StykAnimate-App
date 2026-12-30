@@ -1,5 +1,6 @@
 /** Single command catalog for dispatch, preferences, help and shortcut hints.
- * Bindings use physical KeyboardEvent.code values. Mod means Ctrl on Windows /
+ * Bindings are named like KeyboardEvent.code values; layoutCode() says which
+ * name a key press has on the user's layout. Mod means Ctrl on Windows /
  * Linux and Command on macOS. More specific scopes override general commands.
  * [] explicitly disables a command; missing entries inherit future defaults.
  */
@@ -160,10 +161,32 @@ export function normalizeBinding(value) {
   return [...modifierOrder.filter(p => parts.includes(p)), code].join('+');
 }
 export function isMacPlatform() { return /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || ''); }
+/** Letters follow the layout (AZERTY's A is KeyA, not its position KeyQ); other keys, and
+ * layouts that type no Latin letters, keep their position. */
+const movedPunctuation = {',': 'Comma', '.': 'Period', ';': 'Semicolon', '/': 'Slash', '?': 'Slash'};
+function layoutCode({code, key = ''}) {
+  if (/^[a-z]$/i.test(key)) return `Key${key.toUpperCase()}`;
+  // A letter position that types punctuation (AZERTY's comma sits on KeyM).
+  if (code?.startsWith('Key') && Object.hasOwn(movedPunctuation, key)) return movedPunctuation[key];
+  return code || (key === ' ' ? 'Space' : key);
+}
+/** Symbols that also work wherever the layout types them (AZERTY's - is on Digit6). */
+const typedAliases = {'-': 'Minus', '=': 'Equal', '+': 'Equal'};
+/** What the layout prints on punctuation positions, where the browser can tell (Chromium and Electron). */
+const relabelled = ['Comma', 'Period', 'Semicolon', 'Quote', 'Backslash', 'BracketLeft', 'BracketRight', 'Backquote'];
+const layoutLabels = new Map();
+export async function loadKeyboardLayout(keyboard = globalThis.navigator?.keyboard) {
+  const map = await keyboard?.getLayoutMap?.().catch(() => null);
+  layoutLabels.clear();
+  for (const code of relabelled) {
+    const printed = map?.get(code);
+    // A letter here means the position is matched by its letter instead.
+    if (printed && !/^[a-z]$/i.test(printed)) layoutLabels.set(code, printed);
+  }
+}
 export function eventBinding(event, mac = isMacPlatform()) {
   if (event.isComposing || event.keyCode === 229 || event.getModifierState?.('AltGraph')) return null;
-  let code = event.code;
-  if (!code) code = /^[a-z]$/i.test(event.key) ? `Key${event.key.toUpperCase()}` : event.key === ' ' ? 'Space' : event.key;
+  const code = layoutCode(event);
   if (!codePattern.test(code)) return null;
   return [...((mac ? event.metaKey : event.ctrlKey) ? ['Mod'] : []), ...((mac ? event.ctrlKey : event.metaKey) ? [mac ? 'Ctrl' : 'Meta'] : []), ...(event.altKey ? ['Alt'] : []), ...(event.shiftKey ? ['Shift'] : []), code].join('+');
 }
@@ -211,7 +234,7 @@ export function normalizeHotkeys(value, mac = isMacPlatform()) {
 }
 const keyLabels = {Space: 'Space', Escape: 'Esc', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Minus: '−', Equal: '=', Backquote: '`', CapsLock: 'Caps Lock'};
 export function formatBinding(binding, mac = isMacPlatform()) {
-  return binding.split('+').map(part => part === 'Mod' ? (mac ? 'Cmd' : 'Ctrl') : part === 'Meta' ? (mac ? 'Cmd' : 'Meta') : keyLabels[part] || part.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ')).join('+');
+  return binding.split('+').map(part => part === 'Mod' ? (mac ? 'Cmd' : 'Ctrl') : part === 'Meta' ? (mac ? 'Cmd' : 'Meta') : layoutLabels.get(part) || keyLabels[part] || part.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ')).join('+');
 }
 export function shortcutLabel(bindings, id) { return (bindings?.[id] ?? DEFAULT_HOTKEYS[id] ?? []).map(key => formatBinding(key)).join(' / '); }
 export function isHotkeyInput(target) { return Boolean(target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')); }
@@ -225,13 +248,15 @@ export class HotkeyManager {
   match(event, scopes = []) {
     const key = eventBinding(event, this.mac);
     if (!key) return null;
+    const alias = Object.hasOwn(typedAliases, event.key) && typedAliases[event.key];
+    const keys = alias ? [key, key.replace(/[^+]+$/, alias)] : [key];
     for (const scope of [...scopes, 'global']) {
       const candidates = commands.filter(c => c.scope === scope);
       // Exact bindings win over the optional Shift gesture modifier, including
       // when a command has both a plain and a shifted alternative.
-      for (const extraShift of [false, true]) for (const command of candidates) {
+      for (const pressed of keys) for (const extraShift of [false, true]) for (const command of candidates) {
         const binding = this.bindings[command.id].find(b => (!extraShift || (command.extraShift && !b.includes('Shift+'))) &&
-          physical(extraShift ? `Shift+${b}` : b, this.mac) === physical(key, this.mac));
+          physical(extraShift ? `Shift+${b}` : b, this.mac) === physical(pressed, this.mac));
         if (binding) return {command, binding, shift: command.extraShift ? extraShift : Boolean(event.shiftKey)};
       }
     }

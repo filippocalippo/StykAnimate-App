@@ -12,6 +12,7 @@ What's new in each version of StykAnimate.
 
 ### Fixed
 
+- Fixed keyboard shortcuts on AZERTY and other layouts: letter shortcuts now follow the letters on your keys, the - key zooms out, and shortcut labels match your keyboard in Chrome, Edge and the desktop app. If you recorded your own shortcuts on such a keyboard, check them in Settings → Shortcuts.
 - Fixed some older Pivot figures (.stk) failing to import with “Unsupported STK layout”.
 - Fixed deep or long folder paths in the Library pushing the panel off the screen.
 

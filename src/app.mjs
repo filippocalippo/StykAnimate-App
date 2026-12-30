@@ -139,6 +139,7 @@ import {
 import { EditorSettings, normalizeEditorSettings, storedEditorSettings } from "./settings.mjs";
 import { HotkeyManager, isHotkeyInput } from "./hotkeys.mjs";
 import { hotkeyCommandId, refreshHotkeyHints } from "./hotkey-hints.mjs";
+import { loadKeyboardLayout } from "./hotkeys.mjs";
 import { runTimelineHotkey } from "./timeline-hotkeys.mjs";
 
 import { layerIdForUid, layerVisible, layerLocked } from "./layers.mjs";
@@ -5450,6 +5451,7 @@ async function init() {
   window.styk.hotkeys = hotkeys;
   appLocalization.bindChrome();
   refreshHotkeyHints(hotkeys);
+  void loadKeyboardLayout().then(() => refreshHotkeyHints(hotkeys));
   appLocalization.updatePlayback($("play-button"), state);
   window.styk.localization = appLocalization;
   // The page's own message catalogs: a script that needs another language loads it through here, not through a second copy of the module.
